@@ -2,6 +2,8 @@
 
 Date: 26 October 2026. Input: the user-supplied `road_texture_github.zip`.
 
+> Recovery update: the later user-supplied `missing.zip` restored all 21 identified application files. The combined tree now has no missing local imports in the static audit, and four baseline API/export tests pass. The initial-snapshot findings below remain as historical analysis. Read `PROJECT_RECOVERY.md` for the current state, confirmed server integration, and remaining verification limits.
+
 ## 1. Main conclusions
 
 The available project is a Python road-texture and geometry processing system with a Three.js browser interface. It already includes an early Dynamic creation building editor. This is a useful place to integrate a richer modular-building workflow inspired by hausTools.

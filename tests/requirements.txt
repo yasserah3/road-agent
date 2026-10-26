@@ -1,0 +1,2 @@
+# Extra dependency for the in-process FastAPI baseline tests.
+httpx>=0.28,<1

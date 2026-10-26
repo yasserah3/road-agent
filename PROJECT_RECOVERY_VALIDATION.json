@@ -1,0 +1,37 @@
+{
+  "date": "2026-10-26",
+  "server_version": "2026.10.18-coords20",
+  "ui_version": "2026.10.18-coords20",
+  "versions_match": true,
+  "python_files_syntax_checked": 46,
+  "missing_absolute_local_imports": {},
+  "active_ui_syntax_passed": true,
+  "overlap_files_identical": 188,
+  "original_files_added": 21,
+  "application_source_modified": false,
+  "api_export_tests": {
+    "command": "python tests/phase0_smoke.py",
+    "passed": 4,
+    "failed": 0,
+    "isolated_workspace": true
+  },
+  "pip_check": "No broken requirements found.",
+  "browser_tested": false,
+  "full_road_generation_tested": false,
+  "python": "3.12.14",
+  "packages": {
+    "fastapi": "0.162.0",
+    "starlette": "1.10.0",
+    "httpx": "0.28.1",
+    "uvicorn": "0.54.0",
+    "numpy": "2.3.5",
+    "scipy": "1.18.1",
+    "scikit-image": "0.26.0",
+    "pillow": "12.3.0",
+    "mapbox-earcut": "2.1.0",
+    "shapely": "2.2.0",
+    "trimesh": "5.2.0",
+    "protobuf": "7.36.2",
+    "python-multipart": "0.0.32"
+  }
+}

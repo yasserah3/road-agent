@@ -1,0 +1,1474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Road Texture Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Dark desktop-tool palette in both viewer themes: images are judged against a neutral dark surround */
+  :root{
+    --app:#1E2226; --panel:#262B30; --panel-2:#2E343A; --field:#1A1E22;
+    --line:#383F46; --ink:#E4E7EA; --muted:#98A0A8; --faint:#6C747C;
+    --view:#34393F; --view-2:#2A2F34;
+    --blue:#3D7BE0; --blue-ink:#8FB6F2; --red:#D8604C; --green:#5CAF7F; --amber:#D9A441;
+    box-sizing:border-box;
+    padding-top:env(safe-area-inset-top,0px);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+  }
+  @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --app:#1E2226; } }
+  :root[data-theme="dark"]{ --app:#1E2226; }
+  html{ height:100%; scroll-padding-top:env(safe-area-inset-top,0px); }
+  *{ box-sizing:border-box; }
+  /* anything marked hidden stays hidden, whatever display rule it also has */
+  [hidden]{ display:none !important; }
+  body{
+    margin:0; height:100%; background:var(--app); color:var(--ink);
+    font-family:'IBM Plex Sans',system-ui,sans-serif; font-size:13.5px; line-height:1.45;
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+  button,select,input{ font:inherit; color:inherit; }
+  :focus-visible{ outline:2px solid var(--blue); outline-offset:1px; }
+  .mono{ font-family:'IBM Plex Mono',ui-monospace,monospace; }
+
+  .topbar{ height:46px; flex-shrink:0; display:flex; align-items:stretch; gap:22px; padding:0 16px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .app-name{ display:flex; align-items:center; gap:9px; font-weight:600; }
+  .app-mark{ width:16px; height:16px; border-radius:3px; background:
+      linear-gradient(90deg, transparent 43%, #E8E3D3 43%, #E8E3D3 57%, transparent 57%) 0 0/100% 5px repeat-y, #4A5058; }
+  .tabs{ display:flex; gap:2px; }
+  .tab{ background:none; border:none; padding:0 16px; cursor:pointer; color:var(--muted); font-weight:500; border-bottom:2px solid transparent; }
+  .tab:hover{ color:var(--ink); }
+  .tab[aria-selected="true"]{ color:var(--ink); border-bottom-color:var(--blue); }
+  .engine{ margin-left:auto; display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12.5px; }
+  .engine i{ width:8px; height:8px; border-radius:50%; background:var(--amber); }
+
+  .workspace{ flex:1; min-height:0; display:grid; grid-template-columns:290px 1fr 290px; grid-template-rows:1fr 190px; gap:6px; padding:6px; }
+  .tabpane{ display:contents; }
+  .tabpane[hidden]{ display:none; }
+
+  .left{ grid-row:1 / 3; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+  .right{ grid-column:3; grid-row:1 / 2; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+  .pane-wide{ grid-column:2 / 4; grid-row:1; overflow-y:auto; }
+  .bottom{ grid-column:2 / 4; grid-row:2; display:grid; grid-template-columns:1fr 300px; gap:6px; min-height:0; }
+
+  .panel{ background:var(--panel); border:1px solid var(--line); border-radius:6px; }
+  .panel-h{ display:flex; align-items:center; justify-content:space-between; padding:10px 12px 8px; font-weight:600; font-size:14px; }
+  .panel-h small{ font-weight:400; color:var(--muted); font-size:12px; }
+  .panel-b{ padding:0 12px 12px; }
+  .panel-b.tight{ padding:0 8px 8px; }
+
+  .imgrow{ display:grid; grid-template-columns:62px 1fr auto; gap:10px; align-items:center; padding:7px 6px; border-radius:5px; cursor:pointer; }
+  .imgrow:hover{ background:var(--panel-2); }
+  .imgrow.sel{ background:var(--panel-2); box-shadow:inset 2px 0 0 var(--blue); }
+  .thumb{ width:62px; height:46px; border-radius:3px; background:var(--field); border:1px solid var(--line); overflow:hidden; display:grid; place-items:center; color:var(--faint); font-size:18px; }
+  .thumb canvas{ width:100%; height:100%; object-fit:cover; display:block; }
+  .imgrow-t{ font-weight:500; }
+  .imgrow-s{ color:var(--muted); font-size:12px; }
+  .imgrow-s.bad{ color:var(--red); }
+  .load{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:4px 9px; cursor:pointer; font-size:12px; color:var(--muted); }
+  .load:hover{ color:var(--ink); border-color:var(--blue); }
+
+  .pair{ border:1px solid var(--line); border-radius:5px; padding:8px; margin-bottom:8px; background:var(--field); }
+  .pair-h{ display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:12.5px; }
+  .pair-h .dot{ width:8px; height:8px; border-radius:50%; background:var(--faint); flex-shrink:0; }
+  .pair-h .dot.ok{ background:var(--green); } .pair-h .dot.bad{ background:var(--red); }
+  .pair-h .x{ margin-left:auto; background:none; border:none; color:var(--faint); cursor:pointer; font-size:15px; line-height:1; }
+  .pair-h .x:hover{ color:var(--red); }
+  .pair-slots{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; }
+  .pslot{ display:flex; flex-direction:column; gap:3px; align-items:stretch; cursor:pointer; background:none; border:none; padding:0; text-align:left; }
+  .pslot .thumb{ width:100%; height:52px; }
+  .pslot span{ font-size:11.5px; color:var(--muted); }
+  .pslot.sel .thumb{ border-color:var(--blue); }
+  .pslot:disabled{ cursor:not-allowed; opacity:.45; }
+
+  .field{ display:grid; grid-template-columns:1fr 130px; align-items:center; gap:8px; padding:4px 0; }
+  .field label{ color:var(--muted); }
+  .field input[type=number], .select-full{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:5px 8px; width:100%; }
+  .minmax{ display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+  .field .minmax input[type=number]{ padding:5px 5px; min-width:0; }
+  .field input[type=range]{ width:100%; accent-color:var(--blue); }
+  .field select{ background:var(--field); border:1px solid var(--line); border-radius:4px; color:var(--ink); font:inherit; padding:4px 6px; width:100%; min-width:0; }
+  /* Dynamic creation: the building editor (ui/building.js) */
+  .bd-view{ grid-column:2; grid-row:1; user-select:none; -webkit-user-select:none; }
+  .dc-modes{ position:absolute; top:10px; left:50%; transform:translateX(-50%); display:flex; gap:2px; padding:3px;
+             background:rgba(26,30,34,.85); border:1px solid var(--line); border-radius:7px; z-index:2; }
+  .dc-mode{ background:none; border:none; color:var(--muted); padding:6px 14px; border-radius:5px; cursor:pointer; font:inherit; font-weight:500; }
+  .dc-mode[aria-pressed="true"]{ background:var(--blue); color:#fff; }
+  .dc-mode:disabled{ cursor:not-allowed; color:var(--faint); }
+  .dc-mode small, .seg-b small{ font-size:10.5px; color:var(--faint); margin-left:3px; }
+  .bd-view .bd-tools{ position:absolute; top:10px; right:10px; bottom:auto; z-index:2; }
+  .bd-view .bd-tools .bd-snap[aria-pressed="true"]{ background:var(--blue); color:#fff; border-color:var(--blue); }
+  .bd-msg{ pointer-events:none; position:absolute; left:50%; bottom:14px; transform:translateX(-50%); max-width:80%; text-align:center; z-index:2;
+           background:rgba(26,30,34,.88); border:1px solid var(--blue); border-radius:6px; padding:7px 12px; font-size:12.5px; }
+  .seg{ display:grid; grid-template-columns:1fr 1fr; gap:2px; padding:3px; background:var(--field); border:1px solid var(--line); border-radius:6px; margin-bottom:6px; }
+  .seg-b{ background:none; border:none; color:var(--muted); padding:6px; border-radius:4px; cursor:pointer; font:inherit; }
+  .seg-b[aria-pressed="true"]{ background:var(--panel-2); color:var(--ink); }
+  .seg-b:disabled{ cursor:not-allowed; color:var(--faint); }
+  input.txt{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:5px 8px; width:100%; color:var(--ink); font:inherit; min-width:0; }
+  .bd-list{ display:flex; flex-direction:column; gap:3px; margin-top:4px; max-height:150px; overflow-y:auto; }
+  .bd-item{ display:flex; justify-content:space-between; gap:6px; padding:5px 8px; border-radius:5px; cursor:pointer; background:none; border:1px solid transparent;
+            color:var(--ink); font:inherit; text-align:left; }
+  .bd-item:hover{ background:var(--panel-2); }
+  .bd-item[aria-pressed="true"]{ background:var(--panel-2); border-color:var(--blue); }
+  .bd-item small{ color:var(--muted); }
+  .bd-presets{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .bd-preset{ display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 6px; border-radius:6px; background:var(--panel-2);
+              border:1px solid var(--line); color:var(--ink); cursor:pointer; font:inherit; font-size:12px; }
+  .bd-preset[aria-pressed="true"]{ border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) inset; }
+  .bd-preset:disabled{ cursor:not-allowed; color:var(--faint); border-style:dashed; }
+  .bd-preset svg{ width:54px; height:44px; }
+  .bd-levels{ display:flex; flex-direction:column; gap:3px; }
+  .bd-lv{ display:grid; grid-template-columns:12px 1fr auto auto; align-items:center; gap:6px; padding:6px 6px; border-radius:5px;
+          background:var(--panel-2); border:1px solid var(--line); cursor:pointer; }
+  .bd-lv[aria-selected="true"]{ border-color:var(--blue); box-shadow:inset 2px 0 0 var(--blue); }
+  .bd-lv .sw{ width:12px; height:12px; border-radius:3px; border:1px solid rgba(0,0,0,.4); }
+  .bd-lv b{ font-weight:600; font-size:12.5px; }
+  .bd-lv small{ display:block; color:var(--muted); font-size:11px; }
+  .bd-lv small.warn{ color:var(--amber); }
+  .bd-lv button{ background:var(--field); border:1px solid var(--line); color:var(--ink); border-radius:4px; width:26px; height:24px; cursor:pointer; font-size:13px; padding:0; }
+  .bd-lv button:disabled{ color:var(--faint); cursor:not-allowed; }
+  .bd-plan{ border:1px solid var(--line); border-radius:6px; padding:6px; margin-top:6px; cursor:pointer; background:var(--field); }
+  .bd-plan[aria-selected="true"]{ border-color:var(--blue); }
+  .bd-plan .h{ display:flex; justify-content:space-between; font-size:12px; margin-bottom:3px; }
+  .bd-plan .h small{ color:var(--muted); }
+  .bd-plan svg{ display:block; width:100%; }
+  .bd-plan .w{ color:var(--amber); font-size:11px; margin-top:3px; }
+  /* an automatic placement (laid on the islands) has no rectangle: none of its settings */
+  #plBox.auto .hand-only{ display:none; }
+  .select-full{ margin:4px 0 10px; }
+
+  .btn{ width:100%; border:none; border-radius:5px; padding:10px; font-weight:500; cursor:pointer; background:var(--blue); color:#fff; margin-top:8px; }
+  .btn:disabled{ background:var(--panel-2); color:var(--faint); cursor:not-allowed; }
+  .btn.secondary{ background:var(--panel-2); color:var(--ink); border:1px solid var(--line); }
+  .btn.secondary:hover:not(:disabled){ border-color:var(--blue); }
+  .btn.secondary:disabled{ color:var(--faint); cursor:not-allowed; }
+  .btn.red:not(:disabled){ background:var(--red); } .btn.green:not(:disabled){ background:var(--green); }
+  .btn-row{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .sky-list{ display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:2px 0 8px; }
+  .sky-card{ display:flex; flex-direction:column; gap:3px; padding:4px; border-radius:6px; border:1px solid var(--line); background:var(--field);
+             color:inherit; font:inherit; text-align:left; cursor:pointer; min-width:0; }
+  .sky-card:hover{ border-color:var(--blue); }
+  .sky-card[aria-pressed="true"]{ border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) inset; }
+  .sky-card .sky-thumb{ height:34px; border-radius:4px; background-size:cover; background-position:center; }
+  .sky-card b{ font-weight:500; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sky-card small{ color:var(--muted); font-size:11px; margin-top:-3px; }
+  .matChips{ display:grid; gap:6px; margin:6px 0 4px; }
+  .matChip{ display:grid; grid-template-columns:40px 1fr auto; align-items:center; gap:10px; width:100%; padding:5px 8px; border-radius:6px;
+            background:var(--panel-2); border:1px solid var(--line); color:var(--ink); cursor:pointer; text-align:left; }
+  .matChip:hover{ border-color:var(--blue); }
+  .matChip img{ width:40px; height:40px; border-radius:50%; object-fit:cover; background:radial-gradient(circle at 35% 30%, #777, #333); }
+  .matChip .mc-t{ display:flex; flex-direction:column; min-width:0; }
+  .matChip .mc-t small{ color:var(--muted); font-size:11.5px; }
+  .matChip .mc-t b{ font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .matChip .mc-c{ color:var(--blue); font-size:12px; }
+  .matPop{ position:fixed; z-index:50; width:476px; max-width:calc(100vw - 24px); max-height:calc(100vh - 24px); overflow:auto;
+           background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 12px 32px rgba(0,0,0,.45); padding:10px 12px 12px; }
+  .matPop .mp-h{ display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+  .matPop .mp-x{ background:none; border:none; color:var(--muted); font-size:20px; cursor:pointer; line-height:1; }
+  .matPop .mp-grid{ display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
+  .matPop .mp-group{ grid-column:1 / -1; color:var(--muted); font-size:12px; margin-top:6px; }
+  .matPop .mp-card{ display:flex; flex-direction:column; align-items:center; gap:4px; padding:8px 4px 6px; border-radius:6px; cursor:pointer;
+                    background:var(--panel-2); border:1px solid var(--line); color:var(--ink); }
+  .matPop .mp-card:hover{ border-color:var(--blue); }
+  .matPop .mp-card[aria-pressed="true"]{ border-color:var(--blue); background:rgba(70,130,220,.22); }
+  .matPop .mp-card img, .matPop .mp-card .mp-none{ width:76px; height:76px; border-radius:50%; }
+  .matPop .mp-card .mp-none{ background:radial-gradient(circle at 35% 30%, #666, #2a2a2a); display:flex; align-items:center; justify-content:center; color:#bbb; font-size:11px; }
+  .matPop .mp-card span{ font-size:12px; text-align:center; line-height:1.25; }
+  .matPop .mp-card small{ font-size:11px; color:var(--muted); }
+  .matPop .mp-foot{ margin-top:8px; }
+  .btn-row.three{ grid-template-columns:1fr 1fr 1fr; }
+  .dc-layer{ border:1px solid var(--line); border-radius:6px; padding:6px 8px 8px; margin-top:6px; background:rgba(255,255,255,.015); }
+  /* road markings: the guide's values, the chain, the warning */
+  .rm-box{ border:1px solid var(--line); border-radius:6px; padding:8px; margin:10px 0 8px; background:rgba(255,255,255,.015); }
+  .rm-h{ display:flex; align-items:flex-start; gap:8px; font-weight:600; font-size:13px; margin-bottom:6px; }
+  .rm-h .rm-src{ display:block; font-weight:400; font-size:11px; color:var(--faint); }
+  .rm-presets .rm-src{ font-weight:400; font-size:11px; color:var(--faint); }
+  .rm-h .rm-chain{ margin-left:auto; }
+  .rm-l{ display:block; font-size:11.5px; color:var(--muted); margin-top:6px; }
+  .rm-l select, .rm-l .seg{ margin-top:3px; }
+  .rm-l .seg{ margin-bottom:0; }
+  .rm-kind{ margin-top:8px; }
+  .rm-kn{ font-size:12px; color:var(--ink); }
+  .rm-kn small{ color:var(--faint); font-size:10.5px; }
+  .rm-3{ display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px; margin-top:3px; }
+  .rm-in span{ font-size:10.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .rm-chain{ display:inline-flex; align-items:center; gap:5px; background:var(--field); border:1px solid var(--line); color:var(--muted);
+             border-radius:5px; padding:3px 8px; font:inherit; font-size:11.5px; cursor:pointer; }
+  .rm-chain svg{ width:14px; height:14px; }
+  .rm-chain[aria-pressed="true"]{ color:var(--blue-ink); border-color:var(--blue); background:rgba(61,123,224,.14); }
+  .rm-box select, .rm-presets select, .rm-card select{ background:var(--field); border:1px solid var(--line); border-radius:4px;
+             padding:5px 8px; width:100%; color:var(--ink); font:inherit; }
+  .rm-grid{ width:100%; border-collapse:collapse; margin-top:6px; font-size:11.5px; }
+  .rm-grid th{ color:var(--faint); font-weight:500; text-align:left; padding:2px 3px; font-size:10.5px; }
+  .rm-grid td{ padding:2px 3px; vertical-align:top; }
+  .rm-grid td:first-child{ color:var(--muted); width:38%; padding-top:6px; }
+  .rm-grid td:first-child small{ display:block; color:var(--faint); font-size:10px; }
+  .rm-in{ display:flex; flex-direction:column; gap:1px; min-width:0; }
+  .rm-in input{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:3px 5px; color:var(--ink);
+                width:100%; font:inherit; font-variant-numeric:tabular-nums; }
+  .rm-in small{ font-size:9.5px; color:var(--faint); white-space:nowrap; }
+  .rm-in.off input{ border-color:var(--amber); }
+  .rm-in.off small{ color:var(--amber); }
+  .rm-in.flash input{ animation:rmflash .9s ease-out; }
+  @keyframes rmflash{ from{ background:rgba(61,123,224,.45); } to{ background:var(--field); } }
+  .rm-ok{ font-size:11px; color:var(--muted); margin:6px 0 2px; }
+  .rm-ok b{ color:var(--green); font-weight:500; }
+  .rm-warn{ font-size:11.5px; line-height:1.45; color:var(--ink); background:rgba(217,164,65,.12); border:1px solid rgba(217,164,65,.55);
+            border-radius:5px; padding:6px 8px; margin:6px 0 2px; }
+  .rm-warn b{ color:var(--amber); }
+  .rm-warn ul{ margin:3px 0 4px 16px; padding:0; }
+  .rm-warn button{ margin-top:2px; }
+  .rm-stale{ font-size:11.5px; color:var(--blue-ink); margin-top:6px; }
+  .rm-foot{ display:flex; gap:6px; align-items:center; margin-top:6px; }
+  .rm-foot .btn{ margin:0; }
+  .rm-presets{ border:1px solid var(--line); border-radius:6px; padding:8px; margin-bottom:8px; }
+  .rm-presets > label{ font-size:12.5px; font-weight:500; }
+  .rm-add{ display:grid; grid-template-columns:1fr auto; gap:6px; margin:6px 0 4px; }
+  .rm-add .btn{ margin:0; }
+  .rm-card .dc-head{ grid-template-columns:52px minmax(0, 1fr) auto; }
+  .rm-card .dc-thumb{ width:52px; height:52px; background:#4a4d52; }
+  .rm-card .rm-row{ display:flex; align-items:center; gap:6px; margin-top:6px; }
+  .rm-card .rm-row select{ flex:1; }
+  .rm-fields{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:5px 8px; margin-top:6px; }
+  .rm-fields .rm-in span{ white-space:normal; line-height:1.25; }
+  .rm-card .rm-note{ font-size:11px; color:var(--faint); margin-top:5px; line-height:1.4; }
+  .rm-on{ font-size:11.5px; color:var(--muted); display:flex; align-items:center; gap:5px; cursor:pointer; margin-left:auto; }
+  .rm-on input{ accent-color:var(--blue); margin:0; }
+  .dc-head{ display:grid; grid-template-columns:44px 1fr auto; gap:8px; align-items:center; }
+  .dc-thumb{ width:44px; height:44px; border-radius:4px; object-fit:contain; border:1px solid var(--line);
+             background:repeating-conic-gradient(#3a3d42 0% 25%, #2a2c30 0% 50%) 50% / 12px 12px; }
+  .dc-head b{ font-weight:500; font-size:12.5px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dc-head small{ color:var(--muted); font-size:11px; }
+  .dc-x{ background:none; border:none; color:var(--muted); font-size:17px; cursor:pointer; }
+  .dc-x:hover{ color:var(--red); }
+  .dc-chk{ display:flex; align-items:center; gap:6px; font-size:12px; margin-top:5px; cursor:pointer; }
+  .dc-chk input{ accent-color:var(--blue); margin:0; }
+  .dc-sub{ margin-left:20px; }
+  .dc-nums{ display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; margin-top:6px; }
+  .dc-nums label{ display:flex; flex-direction:column; font-size:11px; color:var(--muted); gap:2px; }
+  .dc-nums input{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:3px 6px; color:var(--ink); width:100%; }
+  .dc-nums label[hidden]{ display:none; }
+  .dc-sub[hidden], .dc-chk[hidden]{ display:none; }
+  .dc-side{ display:flex; gap:14px; }
+  .dc-w{ display:grid; grid-template-columns:auto 1fr 30px; align-items:center; gap:8px; font-size:11px; color:var(--muted); margin-top:5px; }
+  .dc-w input{ accent-color:var(--blue); width:100%; margin:0; }
+  .dc-w output{ color:var(--ink); text-align:right; font-variant-numeric:tabular-nums; }
+  .modal{ position:fixed; inset:0; z-index:60; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:16px; }
+  .modal[hidden]{ display:none; }
+  .modal-card{ width:440px; max-width:100%; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+               box-shadow:0 18px 48px rgba(0,0,0,.5); padding:14px 16px 16px; }
+  .modal-card .mp-h{ display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:15px; }
+  .modal-card .mp-x{ background:none; border:none; color:var(--muted); font-size:22px; cursor:pointer; line-height:1; }
+  .modal-card .field{ margin-top:6px; grid-template-columns:1fr 230px; }
+  .modal-card .note{ margin:2px 0 8px; }
+  .fronts{ display:flex; flex-direction:column; gap:4px; margin-bottom:6px; }
+  .front-opt{ display:grid; grid-template-columns:18px 1fr; gap:8px; align-items:start; padding:7px 8px; border:1px solid var(--line);
+              border-radius:6px; background:var(--panel-2); cursor:pointer; font-size:12.5px; color:var(--muted); }
+  .front-opt b{ color:var(--ink); margin-right:4px; }
+  .front-opt:has(input:checked){ border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) inset; }
+  .front-opt input{ margin-top:2px; accent-color:var(--blue); }
+  .isl-box{ border:1px solid var(--line); border-radius:6px; padding:8px; margin:4px 0 8px; background:rgba(255,255,255,.015); }
+  .isl-box .isl-h{ display:flex; justify-content:space-between; align-items:baseline; font-size:12.5px; font-weight:600; }
+  .isl-box .isl-h span{ font-weight:400; color:var(--muted); font-size:11.5px; }
+  .lanes-bar{ display:flex; gap:6px; flex-wrap:wrap; }
+  .lanes-bar button, #laneEdit button{ background:var(--panel-2); border:1px solid var(--line); color:var(--ink); border-radius:5px; padding:6px 9px; cursor:pointer; font:inherit; font-size:12px; }
+  .lanes-bar button:hover:not(:disabled), #laneEdit button:hover:not(:disabled){ border-color:var(--blue); }
+  .lanes-bar button[aria-pressed="true"]{ background:rgba(70,130,220,.3); border-color:var(--blue); color:#fff; }
+  .lanes-bar button:disabled, #laneEdit button:disabled{ opacity:.45; cursor:default; }
+  #laneEdit{ margin-top:8px; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--panel-2); font-size:12px; }
+  #laneEdit .le-h{ font-weight:600; margin-bottom:4px; }
+  #laneEdit .le-sides{ display:grid; grid-template-columns:auto auto 1fr; gap:6px 8px; align-items:center; margin:6px 0; }
+  #laneEdit .le-sw{ width:12px; height:12px; border-radius:3px; display:inline-block; vertical-align:middle; margin-right:5px; }
+  #laneEdit .le-step{ display:inline-flex; align-items:center; gap:4px; }
+  #laneEdit .le-step b{ min-width:20px; text-align:center; font-size:14px; }
+  #laneEdit .le-step button{ padding:2px 9px; font-size:14px; }
+  #laneEdit .le-out{ color:var(--muted); margin-top:2px; }
+  #laneEdit .le-cut{ color:var(--amber, #e0a040); }
+  #lanesList{ margin-top:6px; font-size:12px; color:var(--muted); }
+  #lanesList .ll-row{ display:flex; align-items:center; gap:6px; padding:2px 0; cursor:pointer; }
+  #lanesList .ll-row:hover{ color:var(--ink); }
+  #lanesList .ll-x{ background:none; border:none; color:var(--muted); font-size:15px; cursor:pointer; padding:0 2px; margin-left:auto; }
+  #lanesList .ll-x:hover{ color:var(--red); }
+  .bridge-layer .lane-lbl{ pointer-events:none; font-family:system-ui, sans-serif; font-weight:700; paint-order:stroke; stroke:rgba(0,0,0,.8); fill:#fff; text-anchor:middle; dominant-baseline:central; }
+  .isl-slot{ display:grid; grid-template-columns:6px 1fr auto auto; gap:6px; align-items:center; margin-top:6px; }
+  .isl-slot .isl-sw{ align-self:stretch; border-radius:3px; }
+  .isl-slot .matChip{ grid-template-columns:34px 1fr; gap:8px; padding:4px 6px; }
+  .isl-slot .matChip img{ width:34px; height:34px; }
+  .isl-slot .isl-pick{ background:var(--panel-2); border:1px solid var(--line); color:var(--ink); border-radius:5px; padding:6px 9px; cursor:pointer; font:inherit; font-size:12px; }
+  .isl-slot .isl-pick:hover:not(:disabled){ border-color:var(--blue); }
+  .isl-slot .isl-pick[aria-pressed="true"]{ background:rgba(70,130,220,.3); border-color:var(--blue); color:#fff; }
+  .isl-slot .isl-pick:disabled{ opacity:.45; cursor:default; }
+  .isl-slot .isl-x{ background:none; border:none; color:var(--muted); font-size:17px; cursor:pointer; padding:0 2px; }
+  .isl-slot .isl-x:hover{ color:var(--red); }
+  .isl-slot .isl-ids{ grid-column:2 / -1; width:100%; background:var(--field); border:1px solid var(--line); border-radius:4px; padding:4px 6px;
+                      color:var(--ink); font-size:11.5px; font-family:ui-monospace, Menlo, Consolas, monospace; }
+  .isl-slot .isl-ids:disabled{ opacity:.55; }
+  .isl-slot .isl-mix{ grid-column:2 / -1; display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; align-items:end; }
+  .isl-slot .isl-mix .matChip{ grid-column:1 / -1; }
+  .isl-slot .isl-mix[hidden]{ display:none; }
+  .isl-slot .isl-mix .matChip{ grid-template-columns:26px 1fr; gap:6px; padding:3px 6px; }
+  .isl-slot .isl-mix .matChip img{ width:26px; height:26px; }
+  .isl-slot .isl-mix label{ display:flex; flex-direction:column; font-size:10.5px; color:var(--muted); gap:2px; }
+  .isl-slot .isl-mix input[type=range]{ width:100%; accent-color:var(--blue); margin:0; }
+  .isl-slot .isl-mix output{ color:var(--ink); }
+  .isl-slot .isl-mix select{ width:100%; background:var(--field); border:1px solid var(--line); border-radius:4px; color:var(--ink); font:inherit; font-size:11px; padding:2px 4px; }
+  .btn.secondary.attention{ border-color:var(--blue); box-shadow:0 0 0 2px rgba(70,130,220,.45); color:#fff; }
+  .btn.attention{ box-shadow:0 0 0 2px rgba(70,130,220,.55); }
+  .btn.secondary.toggle[aria-pressed="true"]{ background:rgba(70,130,220,.28); border-color:var(--blue); }
+  .co-grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px 8px; margin:2px 0 4px; }
+  .co-grid label, .co-files label{ display:grid; gap:3px; color:var(--muted); font-size:12px; }
+  .co-grid input, .co-files input{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:5px 7px; width:100%; min-width:0; color:var(--ink); font:inherit; }
+  .co-files{ margin-top:6px; } .co-files summary{ cursor:pointer; color:var(--muted); font-size:12.5px; }
+  .co-files label{ margin-top:6px; } .co-files summary span{ color:var(--faint); }
+  .co-bar{ position:relative; height:18px; border-radius:4px; background:var(--field); border:1px solid var(--line); margin-top:8px; overflow:hidden; }
+  .co-bar i{ position:absolute; left:0; top:0; bottom:0; width:0; background:rgba(70,130,220,.55); transition:width .4s; }
+  .co-bar span{ position:relative; display:block; font-size:11.5px; line-height:18px; padding:0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .co-thumbs{ display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0, 1fr); gap:6px; margin-top:8px; }
+  .co-thumbs figure[hidden]{ display:none; }
+  .co-thumbs figure{ margin:0; cursor:pointer; } .co-thumbs .thumb{ width:100%; height:52px; }
+  .co-thumbs .thumb img{ width:100%; height:100%; object-fit:cover; display:block; }
+  .co-thumbs figcaption{ font-size:11px; color:var(--muted); text-align:center; margin-top:2px; }
+  .sat-card{ position:absolute; top:48px; right:10px; width:250px; background:rgba(26,30,34,.92); border:1px solid var(--line); border-radius:6px; padding:9px 11px 10px; font-size:12px; box-shadow:0 4px 16px rgba(0,0,0,.35); }
+  .sat-h{ font-weight:600; font-size:12.5px; cursor:pointer; user-select:none; } .sat-h span{ color:var(--muted); font-weight:400; }
+  .sat-fold{ float:right; font-style:normal; color:var(--muted); } .sat-card.folded .sat-fold{ transform:rotate(-90deg); }
+  .sat-card.folded canvas, .sat-card.folded .sat-tip, .sat-card.folded .sat-sum, .sat-card.folded .btn-row{ display:none !important; }
+  .sat-card canvas{ display:block; margin-top:8px; width:228px; image-rendering:pixelated; cursor:crosshair; }
+  .sat-tip{ color:var(--muted); margin-top:5px; min-height:30px; } .sat-sum{ margin-top:4px; }
+  .sat-sum b{ font-weight:600; } .sat-card .btn{ padding:6px 4px; font-size:12px; }
+  .sat-place{ margin-top:9px; padding-top:8px; border-top:1px solid var(--line); } .sat-ph{ font-weight:600; margin-bottom:5px; }
+  .sat-row{ display:flex; align-items:center; gap:6px; } .sat-row input{ width:58px; padding:3px 5px; background:var(--field); border:1px solid var(--line); border-radius:4px; color:var(--ink); }
+  .sat-chk{ display:flex; align-items:center; gap:6px; margin:6px 0 7px; color:var(--muted); cursor:pointer; }
+  .sat-card.folded .sat-place{ display:none !important; }
+  .sat-card{ max-height:calc(100% - 60px); overflow-y:auto; }
+  .sat-card.folded .sat-save{ display:none !important; } .sat-save .btn{ width:100%; }
+  .sat-card.folded .sat-tex{ display:none !important; }
+  .lay-thumb{ display:block; width:100%; padding:0; margin:0 0 6px; border:1px solid var(--line); border-radius:4px; background:var(--field); cursor:zoom-in; overflow:hidden; }
+  .lay-thumb img{ display:block; width:100%; height:auto; }
+  .ds-group{ padding:8px 2px 2px; color:var(--muted); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+  /* Save to the dataset: the popup's list of kinds */
+  .ds-all{ display:flex; align-items:center; gap:8px; padding:6px 2px; border-bottom:1px solid var(--line); font-weight:600; cursor:pointer; }
+  .ds-list{ max-height:300px; overflow-y:auto; margin:4px 0 8px; }
+  .ds-row{ display:grid; grid-template-columns:20px 1fr auto; align-items:center; gap:6px; padding:5px 2px; cursor:pointer; font-size:13px; }
+  .ds-row small{ color:var(--muted); font-size:11.5px; text-align:right; } .ds-row:hover{ background:var(--panel-2); border-radius:4px; }
+  .ds-all input, .ds-row input{ accent-color:var(--blue); }
+  /* background tasks, bottom right: one bar, and each task's bars when opened */
+  .bg-tasks{ position:fixed; right:16px; bottom:16px; width:320px; z-index:55; font-size:12px; }
+  .bg-tasks[hidden]{ display:none; }
+  .bg-bar{ display:grid; grid-template-columns:1fr auto 14px; grid-template-rows:auto 8px; gap:4px 8px; width:100%; text-align:left;
+           background:rgba(26,30,34,.96); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px;
+           cursor:pointer; box-shadow:0 6px 20px rgba(0,0,0,.4); font:inherit; }
+  .bg-bar .bg-t{ font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .bg-bar .bg-s{ color:var(--muted); white-space:nowrap; }
+  .bg-bar .bg-chev{ font-style:normal; color:var(--muted); transition:transform .2s; } .bg-tasks.open .bg-chev{ transform:rotate(180deg); }
+  .bg-track{ grid-column:1 / 4; position:relative; height:6px; border-radius:3px; background:var(--field); overflow:hidden; }
+  .bg-track i{ position:absolute; left:0; top:0; bottom:0; width:0; background:var(--blue); transition:width .3s; }
+  .bg-track.done i{ background:var(--green); } .bg-track.bad i{ background:var(--red); }
+  .bg-panel{ margin-bottom:6px; max-height:52vh; overflow-y:auto; background:rgba(26,30,34,.96); border:1px solid var(--line);
+             border-radius:8px; padding:8px 10px; box-shadow:0 6px 20px rgba(0,0,0,.4); }
+  .bg-panel[hidden]{ display:none; }
+  .bg-job + .bg-job{ margin-top:10px; padding-top:9px; border-top:1px solid var(--line); }
+  .bg-jh{ display:flex; justify-content:space-between; gap:8px; align-items:baseline; } .bg-jh b{ font-weight:600; }
+  .bg-jh button{ background:none; border:1px solid var(--line); color:var(--muted); border-radius:4px; font-size:11px; padding:1px 7px; cursor:pointer; }
+  .bg-js{ color:var(--muted); margin:2px 0 5px; }
+  .bg-cat{ display:grid; grid-template-columns:1fr auto; gap:2px 8px; margin:5px 0; }
+  .bg-cat span{ color:var(--muted); white-space:nowrap; } .bg-cat .bg-track{ grid-column:1 / 3; }
+  .note{ color:var(--muted); font-size:12px; margin-top:6px; }
+  .note.bad{ color:var(--red); }
+
+  .viewport{
+    grid-column:2; grid-row:1; position:relative; overflow:hidden; border-radius:6px; border:1px solid var(--line);
+    background:radial-gradient(ellipse at 50% 40%, var(--view), var(--view-2));
+    cursor:grab; touch-action:none; min-height:260px;
+  }
+  .viewport.dragging{ cursor:grabbing; }
+  .viewport.inspect .stage{ cursor:crosshair; }
+  .stage{ position:absolute; left:0; top:0; transform-origin:0 0; }
+  .stage canvas{ display:block; box-shadow:0 10px 40px rgba(0,0,0,.45); }
+  .bridge-layer{ position:absolute; left:0; top:0; pointer-events:none; overflow:visible; }
+  .bridge-layer .grab{ pointer-events:all; cursor:move; }
+  .bridge-layer .corner{ pointer-events:all; cursor:nwse-resize; }
+  .bridge-layer .spin{ pointer-events:all; cursor:grab; }
+  .bridge-layer .pt{ pointer-events:all; cursor:move; }
+  .field .pair{ display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+  .field .pair input{ background:var(--field); border:1px solid var(--line); border-radius:4px; padding:5px 6px; width:100%; min-width:0; }
+  .pkg{ border:1px solid var(--line); border-radius:6px; padding:8px; margin-top:8px; }
+  .pkg .pkg-name{ flex:1; background:var(--field); border:1px solid var(--line); border-radius:4px; padding:4px 6px; font-weight:600; min-width:0; }
+  .pkg .swatch{ display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
+  .pkg .slot input{ width:52px; background:var(--field); border:1px solid var(--line); border-radius:4px; padding:2px 4px; }
+  .bridge-item{ display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:12.5px;
+                padding:5px 8px; border:1px solid var(--line); border-radius:4px; margin-bottom:5px; cursor:pointer; }
+  .bridge-item.sel{ border-color:var(--red); }
+  .bridge-item .x{ background:none; border:none; color:var(--faint); cursor:pointer; font-size:15px; }
+  .stage.pixelated canvas{ image-rendering:pixelated; }
+  /* the island outlines and lane labels, drawn at screen size over the texture (app.js drawOverlay) */
+  .stage canvas.vp-overlay, .stage.pixelated canvas.vp-overlay{ position:absolute; left:0; top:0; transform-origin:0 0;
+    box-shadow:none; pointer-events:none; image-rendering:auto; }
+  .stage canvas.vp-overlay[hidden]{ display:none; }
+  .vp-label{ position:absolute; top:10px; left:12px; font-size:13px; background:rgba(26,30,34,.75); padding:3px 9px; border-radius:4px; pointer-events:none; }
+  .vp-tools{ position:absolute; top:10px; right:10px; display:flex; gap:4px; }
+  .vp-tools button, .chip{ background:rgba(26,30,34,.8); border:1px solid var(--line); border-radius:4px; padding:4px 10px; cursor:pointer; font-size:12px; color:var(--muted); }
+  .vp-tools button:hover{ color:var(--ink); }
+  .vp-empty{ position:absolute; inset:0; display:grid; place-items:center; color:var(--faint); text-align:center; padding:20px; pointer-events:none; }
+  .vp-tools{ align-items:center; }
+  .vp-tools [data-in], .vp-tools [data-out]{ width:28px; padding:4px 0; font-size:14px; line-height:1; }
+  .vp-zoom{ min-width:52px; text-align:center; font-size:12.5px; color:var(--ink);
+            background:rgba(26,30,34,.8); border:1px solid var(--line); border-radius:4px; padding:4px 6px; }
+  .vp-zoom.enlarged{ color:var(--amber); border-color:var(--amber); }
+  .vp-enlarged{ position:absolute; bottom:10px; right:12px; font-size:12px; color:var(--amber);
+                background:rgba(26,30,34,.85); border:1px solid rgba(217,164,65,.4);
+                padding:4px 9px; border-radius:4px; pointer-events:none; }
+
+  .preview{ aspect-ratio:4/3; background:var(--view-2); border:1px solid var(--line); border-radius:4px; overflow:hidden; display:grid; place-items:center; position:relative; cursor:pointer; }
+  .preview canvas{ max-width:100%; max-height:100%; display:block; }
+  .preview .ph{ color:var(--faint); font-size:12px; text-align:center; padding:10px; }
+  .slider-row{ display:flex; align-items:center; gap:8px; margin-top:8px; color:var(--muted); font-size:12px; }
+  .slider-row input{ flex:1; accent-color:var(--blue); }
+
+  .layers{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+  .layer{ background:none; border:1px solid var(--line); border-radius:4px; padding:4px; cursor:pointer; text-align:left; }
+  .layer .preview{ aspect-ratio:16/9; border:none; cursor:inherit; }
+  .layer span{ display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--muted); margin-top:4px; white-space:nowrap; }
+  .layer span::before{ content:""; width:9px; height:9px; border-radius:2px; border:1px solid var(--muted); }
+  .layer[aria-pressed="true"]{ border-color:var(--blue); }
+  .layer[aria-pressed="true"] span{ color:var(--ink); }
+  .layer[aria-pressed="true"] span::before{ background:var(--blue); border-color:var(--blue); }
+
+  .tree ul{ list-style:none; margin:0; padding-left:14px; border-left:1px solid var(--line); }
+  .tree > ul{ padding-left:0; border-left:none; }
+  .node{ background:none; border:none; padding:3px 6px; border-radius:4px; cursor:pointer; text-align:left; display:inline-flex; gap:6px; align-items:baseline; font-size:12.5px; }
+  .node:hover{ background:var(--panel-2); }
+  .node .a{ color:var(--faint); }
+  .cdot{ width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0; }
+  .tree-tabs{ display:flex; gap:4px; margin-bottom:8px; }
+  .chip[aria-pressed="true"]{ color:var(--ink); border-color:var(--blue); }
+
+  dl.kv{ display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; font-size:12.5px; }
+  dl.kv dt{ color:var(--muted); }
+  dl.kv dd{ margin:0; }
+  .bar{ height:4px; background:var(--field); border-radius:2px; margin-top:3px; overflow:hidden; }
+  .bar i{ display:block; height:100%; }
+  .lesson{ background:var(--field); border-radius:4px; padding:8px 9px; font-size:12.5px; margin-top:8px; }
+  .routes{ list-style:none; padding:0; margin:6px 0 0; font-size:12px; }
+  .routes li{ display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px solid var(--line); }
+  .routes li.tried{ color:var(--faint); text-decoration:line-through; }
+  .routes li.cur{ color:var(--blue-ink); }
+  .empty{ color:var(--faint); font-size:12.5px; margin:0; }
+
+  .console{ background:var(--field); border:1px solid var(--line); border-radius:6px; display:flex; flex-direction:column; min-height:0; }
+  .console .panel-h{ padding:8px 12px 4px; font-size:13.5px; }
+  .log{ list-style:none; margin:0; padding:0 12px 10px; overflow-y:auto; flex:1; font-family:'IBM Plex Mono',monospace; font-size:12.5px; }
+  .log li{ padding:1px 0; color:var(--muted); }
+  .log li.ok{ color:var(--green); } .log li.bad{ color:var(--red); } .log li.hi{ color:var(--ink); }
+  .info{ overflow-y:auto; }
+  .info dl.kv{ font-family:'IBM Plex Mono',monospace; gap:6px 16px; }
+
+  .statusbar{ height:26px; flex-shrink:0; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 14px; border-top:1px solid var(--line); background:var(--panel); color:var(--muted); font-size:12px; }
+
+  @media (max-width:1100px){
+    body{ overflow:auto; height:auto; }
+    .workspace{ grid-template-columns:1fr; grid-template-rows:auto; }
+    .left,.right,.viewport,.bottom,.pane-wide{ grid-column:1; grid-row:auto; }
+    .viewport{ height:60vh; }
+    /* the 3D view keeps its size whatever the panels above it hold */
+    .pane-wide:has(#view3d){ height:70vh; }
+    .bottom{ grid-template-columns:1fr; }
+    .console{ height:180px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="app-name"><span class="app-mark" aria-hidden="true"></span>Road Texture Agent
+    <span title="Interface version" id="uiVersion" style="font-weight:400;font-size:11px;color:var(--faint);margin-left:6px"></span></div>
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" data-tab="train">Train</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="generate">Generate</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="view3d">3D</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="create">Dynamic creation</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="memory">Memory</button>
+  </div>
+  <div class="engine" title="Connection to the local Python server"><i></i>Engine not connected</div>
+</header>
+
+<div class="workspace">
+
+  <!-- ===================== TRAIN TAB ===================== -->
+  <div class="tabpane" id="pane-train">
+    <aside class="left">
+      <section class="panel">
+        <div class="panel-h">Prime <small id="primeCount">0 of 3</small></div>
+        <div class="panel-b tight" id="primeList">
+          <div class="imgrow" data-prime="material">
+            <div class="thumb">+</div>
+            <div><div class="imgrow-t">Material alone</div><div class="imgrow-s">Plain surface, no paint or cracks</div></div>
+            <button class="load" type="button">Load</button>
+          </div>
+          <div class="imgrow" data-prime="line">
+            <div class="thumb">+</div>
+            <div><div class="imgrow-t">Line alone</div><div class="imgrow-s">Real photo of road paint</div></div>
+            <button class="load" type="button">Load</button>
+          </div>
+          <div class="imgrow" data-prime="noisy">
+            <div class="thumb">+</div>
+            <div><div class="imgrow-t">Material with noise</div><div class="imgrow-s">Same surface, with cracks and wear</div></div>
+            <button class="load" type="button">Load</button>
+          </div>
+          <div class="imgrow" id="swRow" title="Optional: a close-up of the sidewalk paving">
+            <div class="thumb">+</div>
+            <div><div class="imgrow-t">Sidewalk paving <span style="color:var(--faint);font-weight:400">(optional)</span></div><div class="imgrow-s">Close-up of the paving. Without it, sidewalks are light concrete</div></div>
+            <button class="load" type="button">Load</button>
+          </div>
+          <button class="btn" id="btnPrime" disabled>Run priming</button>
+          <div class="note" id="primeNote">Load all three images.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Training pairs <small id="pairCount">0 aligned</small></div>
+        <div class="panel-b">
+          <div id="pairList"></div>
+          <div class="field" style="margin-top:8px"><label for="trainScale">Scale (m per px)</label>
+            <input type="number" id="trainScale" value="0.25" step="0.05" min="0.01"></div>
+          <button class="btn secondary" id="btnAddPair">Add pair</button>
+          <button class="btn" id="btnTrain" disabled>Train on pairs</button>
+          <div class="note" id="trainNote">Run priming first, then add at least one aligned pair.</div>
+        </div>
+      </section>
+    </aside>
+
+    <div class="viewport" id="trainVp">
+      <div class="stage"><canvas></canvas></div>
+      <div class="vp-empty">Load an image on the left.<br>It opens here at full resolution.</div>
+      <div class="vp-label" hidden></div>
+      <div class="vp-tools">
+        <button type="button" data-out aria-label="Zoom out" title="Zoom out">−</button>
+        <span class="vp-zoom mono" title="Current zoom">—</span>
+        <button type="button" data-in aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" data-fit title="Fit the whole image">Fit</button>
+        <button type="button" data-one title="Show at real size, one image pixel per screen pixel">100%</button>
+      </div>
+      <div class="vp-enlarged" hidden>Past 100%: enlarging existing pixels. Generate at 2× or 4× for more detail.</div>
+    </div>
+
+    <aside class="right">
+      <section class="panel">
+        <div class="panel-h">Isolated noise</div>
+        <div class="panel-b">
+          <div class="preview" id="noisePrev" title="Open in the viewport"><div class="ph">Material with noise minus material alone</div></div>
+          <div class="note" id="noiseNote">Needs both material images.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Alignment <small id="alignWhich"></small></div>
+        <div class="panel-b">
+          <div class="preview" id="alignPrev" title="Open in the viewport"><div class="ph">Mask drawn over the photo</div></div>
+          <div class="slider-row">Mask <input type="range" id="overlayOpacity" min="0" max="100" value="45" aria-label="Mask opacity"></div>
+          <div class="note" id="alignNote">Select a pair to check it.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Training results <small id="trainState"></small></div>
+        <div class="panel-b" id="trainResults"><p class="empty">Train on a pair to see what each part of the road looks like.</p></div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Priming results <small id="primeState"></small></div>
+        <div class="panel-b" id="primeResults"><p class="empty">Run priming to see what the three methods measured.</p></div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Junctions <small id="juncState"></small></div>
+        <div class="panel-b">
+          <div class="preview" id="juncPrev" title="Open in the viewport"><div class="ph">Select a pair mask, then detect junctions</div></div>
+          <button class="btn secondary" id="btnJunctions" disabled>Detect junctions</button>
+          <div id="juncList"></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Memory <small id="memState">empty</small></div>
+        <div class="panel-b">
+          <div id="memSummary"></div>
+          <div class="tree-tabs" style="margin-top:8px;">
+            <button class="chip" aria-pressed="true" data-tree="material">Material</button>
+            <button class="chip" aria-pressed="false" data-tree="noise">Noise</button>
+            <button class="chip" aria-pressed="false" data-tree="lines">Lines</button>
+          </div>
+          <div class="tree" id="treeView"></div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- ===================== GENERATE TAB ===================== -->
+  <div class="tabpane" id="pane-generate" hidden>
+    <aside class="left">
+      <section class="panel">
+        <div class="panel-h">Input</div>
+        <div class="panel-b tight">
+          <div class="btn-row" id="inputMode" style="margin-bottom:6px">
+            <button type="button" class="btn secondary toggle" data-mode="alpha" aria-pressed="true" style="margin-top:0">Alpha map</button>
+            <button type="button" class="btn secondary toggle" data-mode="coords" aria-pressed="false" style="margin-top:0">Coordinates</button>
+          </div>
+          <div id="coordsBox" hidden>
+            <div class="co-grid">
+              <label>Left longitude<input type="number" id="coLeft" step="0.0001" placeholder="46.6702"></label>
+              <label>Right longitude<input type="number" id="coRight" step="0.0001" placeholder="46.6735"></label>
+              <label>Top latitude<input type="number" id="coTop" step="0.0001" placeholder="24.7198"></label>
+              <label>Bottom latitude<input type="number" id="coBottom" step="0.0001" placeholder="24.7178"></label>
+            </div>
+            <div class="field"><label for="coZoom">Zoom</label><input type="number" id="coZoom" min="15" max="22" step="1" value="20"></div>
+            <div class="field"><label for="coStreets">Streets from</label>
+              <select id="coStreets">
+                <option value="16">the street map at zoom 16 (no buildings over them)</option>
+                <option value="0">the street map at the zoom above (Google's own widths)</option>
+              </select></div>
+            <div class="note" id="coEstimate">Decimal degrees, as in the OSM tool. Zoom 20: 0.136 m a pixel in Riyadh.</div>
+            <details class="co-files" id="coFiles">
+              <summary>Downloader and PBF <span id="coFilesState"></span></summary>
+              <label>Universal Maps Downloader: downloader.exe (with combiner.exe beside it)
+                <input type="text" id="coDownloader" spellcheck="false" placeholder="C:\…\Universal Maps Downloader\downloader.exe"></label>
+              <label>Saudi Arabia OSM file (.osm.pbf)
+                <input type="text" id="coPbf" spellcheck="false" placeholder="C:\…\gcc-states-latest.osm.pbf"></label>
+              <label>Buildings map: a Universal Maps Downloader map type number (0: read from the street map)
+                <input type="number" id="coBldMap" min="0" step="1" value="0"></label>
+              <div class="note" id="coFilesNote">Paste each file's full path (in Explorer: Shift + right-click the file, Copy as path).</div>
+            </details>
+            <button type="button" class="btn" id="btnCoords">Download and make the alpha</button>
+            <button type="button" class="btn secondary" id="btnCoordsStop" hidden>Stop</button>
+            <div class="co-bar" id="coBar" hidden><i></i><span></span></div>
+            <div class="co-thumbs" id="coThumbs" hidden>
+              <figure data-k="satellite"><div class="thumb"></div><figcaption>Satellite</figcaption></figure>
+              <figure data-k="street"><div class="thumb"></div><figcaption>Street map</figcaption></figure>
+              <figure data-k="street_low" hidden><div class="thumb"></div><figcaption>Zoom 16</figcaption></figure>
+              <figure data-k="alpha"><div class="thumb"></div><figcaption>Alpha</figcaption></figure>
+              <figure data-k="check"><div class="thumb"></div><figcaption>Check</figcaption></figure>
+            </div>
+            <div class="note" id="coNote"></div>
+          </div>
+          <div class="imgrow" id="genMaskRow">
+            <div class="thumb">+</div>
+            <div><div class="imgrow-t">Street mask</div><div class="imgrow-s">White is road</div></div>
+            <button class="load" type="button">Load</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Project Area <small id="pareaCount"></small></div>
+        <div class="panel-b">
+          <div class="note" id="pareaNote" style="margin:0 0 6px">Load a street mask, then pick the islands (blocks, squares, traffic islands) your project takes.</div>
+          <div class="lanes-bar"><button type="button" id="btnParea" aria-pressed="false" disabled title="Click islands on the map to make them street; Done builds them in at once">Select islands</button>
+            <button type="button" id="btnPareaClear" disabled title="Take every island out of the Project Area">Clear</button></div>
+        </div>
+      </section>
+
+      <section class="panel" id="layPanel">
+        <div class="panel-h">Layout <small id="layCount"></small></div>
+        <div class="panel-b">
+          <div class="note" id="layNote" style="margin:0 0 6px">Load an area with Coordinates: its buildings are read from its street map.</div>
+          <button type="button" class="lay-thumb" id="layThumb" hidden title="Show the buildings read from the map: each one's rectangle, a tick on its front"><img alt="The area's buildings"></button>
+          <label class="sat-chk"><input type="checkbox" id="layShow" disabled> Show the buildings on the map</label>
+          <button type="button" class="btn" id="btnLayout" disabled title="Put an object on every building: the ticked one whose shape fits it best, stretched to its width and depth, its height its own">Create layout from dataset</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Objects <small id="objCount"></small></div>
+        <div class="panel-b">
+          <button class="btn secondary" id="btnImportObj">Import object (GLB, OBJ, FBX)</button>
+          <div class="note" style="color:var(--amber);margin-top:6px">Importing asks which way the object's front faces in its file (+Y as Blender's green arrow, +X as Unreal's, -Y or -X): it is turned so its front is +Y here, the arrow on the map. ↻ on a layer still turns it a quarter turn. Sizes are read in metres; check the size shown and fix it with the scale if the file's units were off.</div>
+          <div id="objList" style="margin-top:8px"></div>
+          <button class="btn secondary" id="btnAddObj" disabled>Add selected object to the map</button>
+          <button class="btn secondary" id="btnAutoObj" disabled title="Lay the selected object on the islands by rule: one in the middle of each side, its front (+Y) to the street, as many per side as the weight and the side's length allow">Place automatically on islands</button>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnDupPl" disabled title="A copy of the selected placement, just behind it, with all its settings">Duplicate placement</button>
+            <button class="btn secondary" id="btnMirrorPl" disabled title="The mirror image of the selected placement, left to right along its rows: the order reverses, a curve bends the other way, single turns mirror; fronts face the same side">Flip placement</button>
+          </div>
+          <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:8px">
+            <div style="font-size:12.5px;font-weight:600">Packages <small id="pkgCount" style="color:var(--muted);font-weight:400"></small></div>
+            <div class="note" style="margin-top:2px">A package mixes several objects in one placement. Import objects into its slots; each spot on the map gets a random one (the weight sets how often), never the same twice in a row. Each object takes its own width, and fronts line up.</div>
+            <div id="pkgList"></div>
+            <button class="btn secondary" id="btnCreatePkg">Create package</button>
+          </div>
+          <div id="objPlHost"><div id="plBox" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
+            <div style="font-size:12.5px;font-weight:600;margin-bottom:6px" id="plTitle">Placement</div>
+            <div id="autoBox" hidden>
+              <div class="field"><label for="auWeight">Objects per side</label><input type="number" id="auWeight" value="1" step="1" min="1" max="50" title="The weight: how many objects each side of an island gets, as long as the side is long enough. A side too short for them gets fewer; an island too small for one on each side gets them on its longest sides first, and one too small for any gets one in its middle, or none"></div>
+              <div class="field"><label for="auIslands">Islands</label><select id="auIslands">
+                <option value="all">All islands</option>
+                <option value="picked">Islands I pick</option>
+                <option value="slot">Islands of a material slot</option>
+              </select></div>
+              <div class="field" id="auSlotRow" hidden><label for="auSlot">Material slot</label><select id="auSlot"></select></div>
+              <button class="btn secondary toggle" id="btnAuPick" aria-pressed="false" hidden title="Click islands on the map to lay objects on them; click one again to take it out">Pick islands</button>
+              <div class="field"><label for="auSetback">From the kerb (m)</label><input type="number" id="auSetback" value="3" step="0.5" min="0" max="50" title="From the island's kerb to each object's front: room for the sidewalk"></div>
+              <div class="field"><label for="auGap">Gap between objects (m)</label><input type="number" id="auGap" value="2" step="0.5" min="0" max="50" title="The least room between two objects, on a side and round a corner"></div>
+              <button class="btn secondary" id="btnAuLay" title="Lay the objects again on the islands of the texture now generated">Lay again</button>
+              <div class="note" id="autoInfo"></div>
+            </div>
+            <div class="field hand-only"><label for="gapX" id="gapXLabel">Gap along X (m)</label><input type="number" id="gapX" value="0" step="0.1" min="0"></div>
+            <div class="field hand-only"><label for="gapY" id="gapYLabel">Gap along Y (m)</label><input type="number" id="gapY" value="0" step="0.1" min="0"></div>
+            <div data-only="foliage">
+              <div style="font-size:12px;font-weight:600;margin-top:6px">Random transform <span style="font-weight:400;color:var(--muted)">min – max, per plant</span></div>
+              <div class="field"><label for="jScMin">Scale (×)</label><span class="minmax"><input type="number" id="jScMin" value="1" step="0.05" min="0.01" aria-label="Scale min"><input type="number" id="jScMax" value="1" step="0.05" min="0.01" aria-label="Scale max"></span></div>
+              <div class="field"><label for="jRotMin">Rotation (°)</label><span class="minmax"><input type="number" id="jRotMin" value="0" step="5" aria-label="Rotation min"><input type="number" id="jRotMax" value="0" step="5" aria-label="Rotation max"></span></div>
+              <div class="field"><label for="jOffMin">Offset (m)</label><span class="minmax"><input type="number" id="jOffMin" value="0" step="0.1" min="0" aria-label="Offset min"><input type="number" id="jOffMax" value="0" step="0.1" min="0" aria-label="Offset max"></span></div>
+              <div class="field"><label for="jOverlap">Overlap</label><input type="checkbox" id="jOverlap" checked style="justify-self:start;accent-color:var(--blue)" title="On: the plants keep their spots and vary on them, so big ones may overlap. Off: each plant takes the room of its size, turn and offset, so none overlap"></div>
+              <button class="btn secondary" id="btnJitter" title="New random values within the same ranges">New random set</button>
+              <div class="note" id="jInfo"></div>
+            </div>
+            <div data-only="objects" class="hand-only">
+            <div style="font-size:12px;font-weight:600;margin-top:6px">Random spaces <span style="font-weight:400;color:var(--muted)">min – max, metres</span></div>
+            <div class="field"><label for="spXmin">X, along the rows</label><span class="minmax"><input type="number" id="spXmin" value="1" step="0.1" min="0" aria-label="X min"><input type="number" id="spXmax" value="4" step="0.1" min="0" aria-label="X max"></span></div>
+            <div class="field"><label for="spYmin">Y, between rows</label><span class="minmax"><input type="number" id="spYmin" value="2" step="0.1" min="0" aria-label="Y min"><input type="number" id="spYmax" value="6" step="0.1" min="0" aria-label="Y max"></span></div>
+            <div class="btn-row">
+              <button class="btn secondary" id="btnRandSpaces" title="Each space becomes a random distance between min and max; press again for another set">Randomize spaces</button>
+              <button class="btn secondary" id="btnEvenSpaces" title="Back to the even gaps above">Even spaces</button>
+            </div>
+            </div>
+            <div id="plCurveBox" hidden>
+              <div class="field"><label for="plRows">Rows</label><input type="number" id="plRows" value="1" step="1" min="1"></div>
+              <div class="btn-row" data-only="objects">
+                <button class="btn secondary" id="btnAddLine" title="Another curve line: the first shapes the front row, the last the back row, the others spread between; rows between two lines follow a blend. At most one per row">Add curve line</button>
+                <button class="btn secondary" id="btnRemoveLine" title="One curve line fewer: the rest spread over the rows again">Remove curve line</button>
+              </div>
+              <div class="note" id="plLinesInfo" data-only="objects"></div>
+              <div class="btn-row">
+                <button class="btn secondary" id="btnAddPt" title="Add a point in the middle of the longest stretch of the line">Add point</button>
+                <button class="btn secondary" id="btnFlipPl" title="Turn every copy to face the other side of the line">Flip side</button>
+              </div>
+              <button class="btn secondary" id="btnStraight">Make straight again</button>
+            </div>
+            <div data-only="objects">
+            <div class="hand-only">
+            <div style="font-size:12px;font-weight:600;margin-top:10px">Inner streets &amp; islands</div>
+            <button class="btn secondary" id="btnDrawStreets" title="Turn spaces between the objects into streets">Draw inner streets</button>
+            <div id="streetBox" hidden>
+              <div class="note">Click a space to make it a street (green), or press and drag across several; click again to take it back. The small cells where spaces cross are junctions. Streets reaching the edge continue straight on to the nearest street, up to the distance set in <b>Join streets up to</b> below. Areas between streets become islands, paved like the sidewalks.</div>
+            </div>
+            <div class="field"><label for="stRoad">Road width (m)</label><input type="number" id="stRoad" value="6" step="0.5" min="1" title="The road comes first: it gets this width before the sidewalks get any room. A space narrower than this is road from side to side; a wider one gives the sidewalks their width, and any more widens the road"></div>
+            <div class="field"><label for="stSidewalk">Sidewalk width (m)</label><input type="number" id="stSidewalk" value="2" step="0.5" min="0.5" title="Between the road and the objects, from the room the road leaves"></div>
+            <div class="field"><label for="stCorner">Corner radius (m)</label><input type="number" id="stCorner" value="4" step="0.5" min="0"></div>
+            <div class="field"><label for="stReach">Join streets up to (m)</label><input type="number" id="stReach" value="200" step="10" min="0" max="2000" title="A street drawn to the edge of the placement goes straight on to the nearest street within this distance, at either end. Further away, or with objects in the way, it ends at the edge. 0: never"></div>
+            <div class="field"><label for="stMarkings">Markings on inner streets</label><input type="checkbox" id="stMarkings" checked style="justify-self:start;accent-color:var(--blue)" title="Ticked: the inner streets get the markings of the main streets. Unticked: no markings on them"></div>
+            <div class="note" id="stInfo"></div>
+            </div>
+            <div style="font-size:12px;font-weight:600;margin-top:10px">Single objects</div>
+            <button class="btn secondary" id="btnEditObjs" title="Pick single objects by their id and turn them">Turn single objects</button>
+            <div id="objEditBox" hidden>
+              <div class="note" id="objEditNote">Click an object to pick it, Shift-click to pick more. Ids are row-column, counted from the top left.</div>
+              <div class="field"><label for="objTurn">Rotation (°, clockwise)</label><input type="number" id="objTurn" value="0" step="5"></div>
+              <div class="btn-row">
+                <button class="btn secondary" id="btnTurnL" title="A quarter turn anticlockwise">↺ 90°</button>
+                <button class="btn secondary" id="btnTurnR" title="A quarter turn clockwise">↻ 90°</button>
+              </div>
+              <button class="btn secondary" id="btnTurnReset">Reset picked objects</button>
+            </div>
+            <div class="note" id="objEditInfo"></div>
+            <button class="btn secondary" id="btnSpaceObjs" title="Click objects to make them empty spots (and click a spot to bring its object back): the rest of the grid stays where it is">Draw spaced</button>
+            <div id="spaceBox" hidden>
+              <div class="note">Click an object to make it an empty spot (dashed outline); click a spot again to bring its object back. The other objects do not move. Press and drag across several to empty them all.</div>
+              <button class="btn secondary" id="btnSpaceReset">Bring every object back</button>
+            </div>
+            <div class="note" id="spaceInfo"></div>
+            <div class="hand-only">
+            <div style="font-size:12px;font-weight:600;margin-top:10px">Objects alignment</div>
+            <div class="btn-row">
+              <button class="btn secondary toggle" id="btnAlignRows" aria-pressed="false" title="On or off: every second row faces the other way. Row 1 stays as placed, row 2 is turned round, row 3 as row 1, and so on">Alternate rows</button>
+              <button class="btn secondary toggle" id="btnAlignLast" aria-pressed="false" title="On or off: the last row faces the other way from where it faces now">Flip last row</button>
+            </div>
+            <button class="btn secondary toggle" id="btnAlignCols" aria-pressed="false" title="On or off: the objects at either end of each row face out of that end. The left column is turned 270°, the right column 90°, from row 1's direction (clockwise)">Flip columns</button>
+            <div class="field"><label for="alignExclude">Exclude rows from columns</label><input type="checkbox" id="alignExclude" style="justify-self:start;accent-color:var(--blue)" title="The first and last rows keep their end objects (the four corners) facing as their row"></div>
+            <div class="note" id="alignInfo"></div>
+            </div>
+            </div>
+            <button class="btn secondary" id="btnShuffle" hidden title="A new random mix of the package's objects">Shuffle the mix</button>
+            <button class="btn secondary" id="btnCurve" title="Turn this rectangle into a line you can bend to follow a curved street">Bend into a curve</button>
+            <div class="note" id="plInfo"></div>
+            <button class="btn secondary" id="btnRemovePl">Remove this placement</button>
+          </div></div>
+          <div class="note">Drag a rectangle to move it, its corners to add copies (it never shrinks below one object), the round handle to rotate. Blue shows the gaps; copies on the road are crossed out and left out of the 3D model.</div>
+          <div class="note"><b>Curves:</b> select a placement and press <i>Bend into a curve</i>. Double-click the line (or press <i>Add point</i>) to add a point, drag points to bend the line, double-click a point to remove it. Copies fill the line and turn with it; drag an end point to make the line longer or shorter.</div>
+          <div class="note"><b>Automatic:</b> <i>Place automatically on islands</i> (or <i>Place automatically</i> on a package) lays the object on the islands of the generated texture by rule: one in the middle of each side, its front (+Y) to the street, set back from the kerb; the weight is objects per side. A side too short gets fewer, a small island gets its longest sides first; nothing ever overlaps. It lays them again when its settings change or the texture is generated again; click one of its objects to select it.</div>
+          <div class="note"><b>Curve lines:</b> <i>Add curve line</i> gives the rows more lines to bend them by (one per row at most): the first shapes the front row, the last the back row. A point added goes on every line. Drag a point along its line and only that point moves; drag it across and the points at the same place on the other lines move with it.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Foliage <small id="folCount"></small></div>
+        <div class="panel-b">
+          <button class="btn secondary" id="btnImportFol">Import plant (GLB, OBJ, FBX)</button>
+          <div class="note" style="margin-top:6px">Trees, bushes and other plants. A plant imported here is a layer, like an object: select it and add it to the map. Placements work as for objects (drag, corners, the round handle, Bend into a curve), and each plant can vary by a random scale, rotation and offset.</div>
+          <div id="folList" style="margin-top:8px"></div>
+          <button class="btn secondary" id="btnAddFol" disabled>Add selected plant to the map</button>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnDupFol" disabled title="A copy of the selected foliage placement, just behind it, with all its settings">Duplicate placement</button>
+            <button class="btn secondary" id="btnMirrorFol" disabled title="The mirror image of the selected foliage placement, left to right along its rows: the order reverses, a curve bends the other way">Flip placement</button>
+          </div>
+          <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:8px">
+            <div style="font-size:12.5px;font-weight:600">Plant packages <small id="folPkgCount" style="color:var(--muted);font-weight:400"></small></div>
+            <div class="note" style="margin-top:2px">A package mixes several plants in one placement: import plants into its slots; each spot gets a random one (the weight sets how often), never the same twice in a row.</div>
+            <div id="folPkgList"></div>
+            <button class="btn secondary" id="btnCreateFolPkg">Create package</button>
+          </div>
+          <div id="folPlHost"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Decals <small id="decalCount"></small></div>
+        <div class="panel-b">
+          <div class="rm-presets">
+            <label for="rmPreset">Road marking presets <span class="rm-src">by the guide</span></label>
+            <div class="rm-add"><select id="rmPreset"></select><button type="button" class="btn secondary" id="btnAddPreset">Add</button></div>
+            <div class="note">Drawn to the road marking guide's measurements and laid where each junction needs them: crossings, stop and give way lines, an arrow in each lane, at junctions and roundabout entries. Each is a layer you can change; add the same one again for a second layer.</div>
+          </div>
+          <button class="btn secondary" id="btnImportDecal">Import decal (PNG)</button>
+          <div class="rm-row" style="margin-top:6px">
+            <button type="button" class="btn secondary" id="btnFitAllDecals">Fit all decals to roads</button>
+            <button type="button" class="btn secondary" id="btnFixedAllDecals">Turn relative fit off</button>
+          </div>
+          <div class="note">Fit is optional for each layer. Saudi markings retain prescribed paint widths and gaps. Imported artwork scales from a 6 m reference road; arrows and words fit their lane. Press Update 2D texture after changing fit.</div>
+          <div class="note" style="margin-top:6px">A picture laid on the streets: an arrow, a crossing, a manhole cover, a stain. A PNG with a transparent background; the top of the picture is its front, its width goes across the road. Each decal is a layer with where it goes. How they lie in the 3D model: 3D model, Decals.</div>
+          <div id="decalList" style="margin-top:4px"></div>
+          <button class="btn" id="btnPlaceDecals" disabled title="Lay the decals on the generated texture (Generate texture lays them too)">Place decals</button>
+          <div class="note" id="decalNote"></div>
+          <input type="file" id="decalFile" accept="image/png,image/webp,image/jpeg" hidden>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Bridges <small id="bridgeCount"></small></div>
+        <div class="panel-b">
+          <button class="btn secondary" id="btnAddBridge" disabled>Add bridge</button>
+          <div id="bridgeList" style="margin-top:8px"></div>
+          <div class="field"><label for="brHeight">Height (m)</label><input type="number" id="brHeight" value="5" step="0.5" min="0.5"></div>
+          <div class="field"><label for="brRamp">Ramp length (m)</label><input type="number" id="brRamp" value="120" step="10" min="10"></div>
+          <div class="field"><label for="brDeck">Deck thickness (m)</label><input type="number" id="brDeck" value="1" step="0.1" min="0.1"></div>
+          <div class="note">Place the red rectangle along the road that goes over. Drag it to move, a corner to resize, the round handle to rotate. Grey shows where that road ramps up and down; the road it crosses stays on the ground.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Settings</div>
+        <div class="panel-b">
+          <div class="field"><label for="scale">Scale (m per px)</label><input type="number" id="scale" value="1.1" step="0.1" min="0.1"></div>
+          <div class="field"><label for="grainAmt">Surface grain <span id="grainVal" class="mono" style="color:var(--faint)">50</span></label><input type="range" id="grainAmt" min="0" max="100" value="50"></div>
+          <div class="note" style="margin:-2px 0 6px">0 clean, 50 as learned, 100 dirty</div>
+          <div class="field"><label for="noiseAmt">Wear amount</label><input type="range" id="noiseAmt" min="0" max="100" value="50"></div>
+          <div class="field"><label for="matchMat">Match my material colour</label><input type="checkbox" id="matchMat" style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="seed">Variation seed</label><input type="number" id="seed" value="7" step="1" min="1"></div>
+          <div id="satTexBox" hidden>
+            <div style="margin-top:12px;font-weight:600;font-size:13px">From the satellite</div>
+            <div class="note" style="margin:2px 0 6px">This alpha came from coordinates: Generate texture makes it in the satellite analysis's tiles, side by side, with one set of materials for all of them, so they join without a seam.</div>
+            <div class="field"><label for="satTone">Asphalt tone from the satellite <span id="satToneVal" class="mono" style="color:var(--faint)">50</span></label><input type="range" id="satTone" min="0" max="100" value="50"></div>
+            <div class="note" id="satToneNote" style="margin:-2px 0 6px">0: one tone everywhere. Higher: each street lighter or darker as the satellite shows it (new black asphalt, old grey), in the tiles it saw well (at or above the card's "Rules in tiles under"); the other tiles keep the area's usual tone.</div>
+          </div>
+          <div class="rm-box" id="rmBox"><div class="note">Loading the road marking guide…</div></div>
+          <div style="margin-top:12px;font-weight:600;font-size:13px">Lanes</div>
+          <div class="note" id="lanesNote" style="margin:2px 0 6px">Every street's lanes are split evenly between its two sides, as many as its width holds (3 m a lane at least). Generate texture, then Set lanes and click a street to choose its own; Done lays just that street's lines on the texture (no new texture).</div>
+          <div class="lanes-bar"><button type="button" id="btnLanes" aria-pressed="false" disabled>Set lanes on the map</button>
+            <button type="button" id="btnLanesEven" disabled title="Every street back to the even split">All even</button></div>
+          <div id="laneEdit" hidden></div>
+          <div id="lanesList"></div>
+          <div style="margin-top:12px;font-weight:600;font-size:13px">Markings area</div>
+          <div class="note" id="mareaNote" style="margin:2px 0 6px">Markings everywhere. Markings area puts a rectangle on the map: lane lines and decals only inside it (move it, size it from its corners, turn it from its handle).</div>
+          <div class="lanes-bar"><button type="button" id="btnMarea" aria-pressed="false" disabled title="A rectangle on the map: lane lines and decals only inside it">Markings area</button>
+            <button type="button" id="btnMareaAll" disabled title="Take the area away: markings everywhere again">Everywhere</button></div>
+          <div class="field"><label for="quality">Quality (1 to 3)</label><input type="number" id="quality" value="1" step="1" min="1" max="3"></div>
+          <div class="field"><label for="outScale">Output size</label>
+            <select id="outScale" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+              <option value="1">1× mask size</option>
+              <option value="2">2× (about 4× slower)</option>
+              <option value="4">4× (about 16× slower)</option>
+            </select></div>
+          <div class="field"><label for="softEdges">Smooth edges</label><input type="checkbox" id="softEdges" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div style="margin-top:12px;font-weight:600;font-size:13px">Materials</div>
+          <div class="matChips">
+            <button type="button" class="matChip" data-part="street" title="Choose the street surface"><img alt=""><span class="mc-t"><small>Streets</small><b>Your tiles</b></span><span class="mc-c">Change</span></button>
+            <button type="button" class="matChip" data-part="sidewalk" title="Choose the sidewalk surface (blocks and islands too, unless they have their own below)"><img alt=""><span class="mc-t"><small>Sidewalks</small><b>Your tiles</b></span><span class="mc-c">Change</span></button>
+            <button type="button" class="matChip" data-part="kerb" title="Choose the kerb surface (bridge decks use it too)"><img alt=""><span class="mc-t"><small>Kerbs</small><b>Your tiles</b></span><span class="mc-c">Change</span></button>
+            <button type="button" class="matChip" data-part="square" title="Choose the surface of the squares, blocks and islands between the roads"><img alt=""><span class="mc-t"><small>Squares, blocks and islands</small><b>Same as sidewalks</b></span><span class="mc-c">Change</span></button>
+          </div>
+          <input type="hidden" id="matStreet" value="tiles"><input type="hidden" id="matSidewalk" value="tiles"><input type="hidden" id="matKerb" value="tiles"><input type="hidden" id="matSquare" value="same">
+          <div class="field"><label for="matTone">Match the tone of your tiles</label><input type="checkbox" id="matTone" style="justify-self:start;accent-color:var(--blue)" title="A scanned material takes on the mean colour of what it replaces, so it fits the generated texture's tone. Unticked: its own colour"></div>
+          <div class="note" style="margin:-2px 0 6px" id="matNote">Generate texture lays the street surface into the texture; its Top view and the 3D tab show streets, sidewalks and kerbs.</div>
+          <button class="btn secondary" id="btnGenJunctions" disabled>Detect junctions</button>
+          <button class="btn secondary" type="button" id="btnUpdate2d" disabled>Update 2D texture</button>
+          <div id="textureLogs" class="note" hidden><a id="textureSettingsLog" download>Saved values</a> · <a id="textureUpdatesLog" download>Update history</a></div>
+          <button class="btn" id="btnGenerate" disabled>Generate texture</button>
+          <div style="margin-top:14px;font-weight:600;font-size:13px">3D model</div>
+          <div class="field"><label for="meshMode">Mesh</label>
+            <select id="meshMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+              <option value="tiled">Tiled material, sharp up close</option>
+              <option value="quads">Quads, generated image baked on</option>
+              <option value="traced">Traced outline, triangles</option>
+            </select></div>
+          <div class="field"><label for="meshDetail">Mesh detail</label>
+            <select id="meshDetail" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+              <option value="full">Full: a row every 2 m</option>
+              <option value="optimised">Optimised: rows only where the road bends</option>
+            </select></div>
+          <div class="field"><label for="straight">Straightness <span id="straightVal" class="mono" style="color:var(--faint)">70</span></label><input type="range" id="straight" min="0" max="100" value="70"></div>
+          <div class="note" style="margin:-2px 0 6px">0 follows the mask, 100 one constant width per street</div>
+          <div class="field"><label for="rowSpacing">Row spacing (m)</label><input type="number" id="rowSpacing" value="2" step="0.5" min="0.5"></div>
+          <div class="field"><label for="variation">Large variation <span id="variationVal" class="mono" style="color:var(--faint)">100</span></label><input type="range" id="variation" min="0" max="150" value="100"></div>
+          <div class="note" style="margin:-2px 0 6px">Lighter and darker areas across the city, which hide the tile repeating</div>
+          <div class="field"><label for="markMode">Markings</label>
+            <select id="markMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+              <option value="strips">Separate strips on the road</option>
+              <option value="painted">Painted into the road texture</option>
+            </select></div>
+          <div class="field"><label for="decalMode">Decals</label>
+            <select id="decalMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="Separate: the decals are an object of their own in the 3D model, and a layer of their own beside the road texture. Painted: they are painted into the road texture, and part of the road object in the 3D model">
+              <option value="separate">Separate objects on the road</option>
+              <option value="painted">Painted into the road texture</option>
+            </select></div>
+          <div class="field"><label for="swOn">Sidewalks</label><input type="checkbox" id="swOn" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="swHeight">Sidewalk height (cm)</label><input type="number" id="swHeight" value="10" step="1" min="0" max="40"></div>
+          <div class="field"><label for="swShare">Width, % of road</label><input type="number" id="swShare" value="30" step="5" min="5" max="100"></div>
+          <div class="field"><label for="swMin">Width, min to max (m)</label>
+            <div style="display:flex;gap:4px"><input type="number" id="swMin" value="1.5" step="0.1" min="0.5" style="width:50%;background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 6px"><input type="number" id="swMax" value="2.5" step="0.1" min="0.5" style="width:50%;background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 6px"></div></div>
+          <div class="note" style="margin:-2px 0 6px">Never more than half the space to the next road, so facing sidewalks cannot overlap</div>
+          <div class="field"><label for="blocksOn">Blocks and islands</label><input type="checkbox" id="blocksOn" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="note" style="margin:-2px 0 6px">Fills the areas between roads as flat planes at sidewalk height, with the sidewalk paving</div>
+          <div class="isl-box" id="islandBox">
+            <div class="isl-h">Island materials <span id="islandCount">no islands yet</span></div>
+            <div id="islandSlots"></div>
+            <div class="btn-row">
+              <button type="button" class="btn secondary" id="btnAddSlot" title="A new material slot: choose its material, then Pick the islands that get it">Add material slot</button>
+              <button type="button" class="btn secondary toggle" id="btnShowIslands" aria-pressed="false" disabled title="Show every island's outline and number on the map">Show islands</button>
+            </div>
+            <button type="button" class="btn" id="btnIslandsTex" disabled title="Make a texture of only the islands, each with its material, the same size as the road texture">Generate islands texture</button>
+            <div class="btn-row" id="islandSaves" hidden>
+              <a class="btn secondary" id="saveIslands" download style="text-align:center;text-decoration:none" title="The islands only, the roads transparent (PNG with alpha)">Save islands</a>
+              <a class="btn secondary" id="saveFull" download style="text-align:center;text-decoration:none" title="The road texture with the islands laid under it (PNG)">Save roads + islands</a>
+            </div>
+            <div class="note" id="islandNote">Generate texture finds the islands (the areas between the roads) and numbers them. Then add a slot, choose its material and press Pick to click the islands that get it. Islands in no slot use the Squares, blocks and islands material.</div>
+          </div>
+          <div class="field"><label for="surfDetail">Surface detail</label>
+            <select id="surfDetail" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="Bump and roughness maps, so light catches the surface (in the 3D tab, the photo render, Blender and other glTF viewers)">
+              <option value="scan" selected>Scanned (real asphalt and concrete)</option>
+              <option value="grain">From each tile's grain</option>
+              <option value="off">Off (colour only, smaller file)</option>
+            </select></div>
+          <div class="note" style="margin:-2px 0 6px">Scanned: measured bump and roughness of real asphalt and concrete where bundled (paving always follows its own joints); the rest from each tile's grain</div>
+          <div class="field"><label for="swSkip">Skip interchanges and roads over 20 m</label><input type="checkbox" id="swSkip" style="justify-self:start;accent-color:var(--blue)"></div>
+          <button class="btn secondary" id="btn3d" disabled title="Build the 3D model and download it: choose GLB, FBX or OBJ, and what is combined">Download 3D model</button>
+          <div class="note" id="genNote">Load a street mask.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h">Review</div>
+        <div class="panel-b">
+          <div class="note" style="margin:0 0 8px;" id="reviewNote">Generate a result first.</div>
+          <label for="problem" style="color:var(--muted); font-size:12.5px;">What's wrong here?</label>
+          <select id="problem" class="select-full" disabled>
+            <option value="">Choose a problem</option>
+            <option value="material_too_noisy">Material is too noisy</option>
+            <option value="material_too_flat">Material looks too flat</option>
+            <option value="lines_not_aligned">Lines are not aligned with the road</option>
+            <option value="bad_quality">Image has bad quality</option>
+            <option value="wrong_library">Material looks wrong, try the next library</option>
+          </select>
+          <div class="note" id="correctionNote" style="margin:0 0 8px"></div>
+          <button class="btn red" id="btnNext" disabled>Apply and generate again</button>
+          <div class="btn-row">
+            <button class="btn green" id="btnAccept" disabled>Looks right</button>
+            <button class="btn secondary" id="btnFlag" disabled>Flag it</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <div class="viewport inspect" id="genVp">
+      <div class="stage"><canvas></canvas><svg id="bridgeLayer" class="bridge-layer"></svg></div>
+      <div class="vp-empty">Your generated texture appears here.<br>Click any spot on it to review that route.</div>
+      <div class="vp-label" hidden>Result</div>
+      <div class="vp-tools">
+        <button type="button" data-out aria-label="Zoom out" title="Zoom out">−</button>
+        <span class="vp-zoom mono" title="Current zoom">—</span>
+        <button type="button" data-in aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" data-fit title="Fit the whole image">Fit</button>
+        <button type="button" data-one title="Show at real size, one image pixel per screen pixel">100%</button>
+      </div>
+      <div class="vp-enlarged" hidden>Past 100%: enlarging existing pixels. Generate at 2× or 4× for more detail.</div>
+      <div class="sat-card" id="satCard" hidden>
+        <div class="sat-h" id="satHead" title="Fold or unfold">Satellite analysis <span id="satState"></span><i class="sat-fold">▾</i></div>
+        <div class="co-bar" id="satBar"><i></i><span></span></div>
+        <canvas id="satTiles" width="228" height="120"></canvas>
+        <div class="sat-tip" id="satTip">Each square a tile: 100 until it is looked at, then how well its road is seen.</div>
+        <div class="sat-sum" id="satSum"></div>
+        <div class="btn-row three" id="satBtns" hidden>
+          <button type="button" class="btn secondary" data-pic="findings" style="margin-top:6px">Findings</button>
+          <button type="button" class="btn secondary" data-pic="confidence" style="margin-top:6px">Confidence</button>
+          <button type="button" class="btn secondary" data-pic="satellite" style="margin-top:6px">Satellite</button>
+        </div>
+        <div class="sat-place sat-tex" id="satTex" hidden>
+          <div class="sat-ph">Texture tiles</div>
+          <div class="sat-tip" id="satTexNote" style="min-height:0;margin:0 0 6px"></div>
+          <button type="button" class="btn secondary" id="btnSatTexPic" hidden style="width:100%" title="The texture with its tiles: where each tile's asphalt tone came from">Show the texture tiles</button>
+        </div>
+        <div class="sat-place" id="satPlace" hidden>
+          <div class="sat-ph">Decals from what it saw</div>
+          <label class="sat-row" title="A tile whose markings confidence is under this: its decals are laid by the rules (the Saudi rules when they are on), that tile only">
+            <span>Rules in tiles under</span><input type="number" id="satThr" min="0" max="100" step="5" value="60"><span>%</span></label>
+          <label class="sat-chk" title="In the tiles the satellite saw well, the rules also lay the markings it did not see there"><input type="checkbox" id="satFill"> Rules also where it saw none</label>
+          <div class="sat-tip" id="satPlaceNote" style="min-height:0;margin:0 0 6px"></div>
+          <div class="btn-row">
+            <button type="button" class="btn" id="btnSatPlace" disabled title="Lay the crossings, stop and give way lines, cyclist crossings and arrows the satellite saw, where it saw them">Place decals</button>
+            <button type="button" class="btn secondary" id="btnSatRules" disabled title="Lay the decals by the rules alone again, as before">Rules only</button>
+          </div>
+          <button type="button" class="btn secondary" id="btnSatPlaced" hidden style="margin-top:6px;width:100%">Show placed decals</button>
+        </div>
+        <div class="sat-place sat-save" id="satSave" hidden>
+          <div class="sat-ph">Dataset</div>
+          <div class="sat-tip" id="satSaveNote" style="min-height:0;margin:0 0 6px"></div>
+          <button type="button" class="btn" id="btnSatSave" disabled title="Keep what the analysis found as training examples: you choose which kinds">Save to the dataset</button>
+        </div>
+      </div>
+    </div>
+
+    <aside class="right">
+      <section class="panel">
+        <div class="panel-h">Mask</div>
+        <div class="panel-b"><div class="preview" id="genMaskPrev"><div class="ph">No mask loaded</div></div></div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Layers</div>
+        <div class="panel-b">
+          <div class="layers">
+            <button class="layer" aria-pressed="true" data-layer="material"><div class="preview" id="lp-material"><div class="ph">—</div></div><span>Material</span></button>
+            <button class="layer" aria-pressed="true" data-layer="noise"><div class="preview" id="lp-noise"><div class="ph">—</div></div><span>Noise</span></button>
+            <button class="layer" aria-pressed="true" data-layer="markings"><div class="preview" id="lp-markings"><div class="ph">Needs engine</div></div><span>Markings</span></button>
+            <button class="layer" aria-pressed="false" data-layer="top" title="The 3D model from straight above: streets, sidewalks, kerbs, blocks and objects with their materials"><div class="preview" id="lp-top"><div class="ph">—</div></div><span>Top view</span></button>
+            <button class="layer" aria-pressed="false" data-layer="decals" title="The decals on their own (Place decals): painted into the road texture or not, as Decals is set under 3D model"><div class="preview" id="lp-decals"><div class="ph">—</div></div><span>Decals</span></button>
+            <button class="layer" aria-pressed="false" data-layer="islands" title="The islands texture: only the islands, each with its material, the roads transparent (Generate islands texture)"><div class="preview" id="lp-islands"><div class="ph">—</div></div><span>Islands</span></button>
+            <button class="layer" aria-pressed="false" data-layer="full" title="The road texture with the islands texture laid under it"><div class="preview" id="lp-full"><div class="ph">—</div></div><span>Roads + islands</span></button>
+          </div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Inspector</div>
+        <div class="panel-b" id="inspector"><p class="empty">Click a spot on the result to see which route painted it.</p></div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- ===================== MEMORY TAB ===================== -->
+  <div class="tabpane" id="pane-memory" hidden>
+    <aside class="left">
+      <section class="panel">
+        <div class="panel-h">Libraries <small id="libState"></small></div>
+        <div class="panel-b">
+          <div id="libList"><p class="empty">Train on a pair to build the libraries.</p></div>
+          <button class="btn" id="btnRecalc">Recalculate</button>
+          <div class="note">Rebuilds one library for each part of the road from the pairs listed here.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Memory</div>
+        <div class="panel-b" id="memSummary2"></div>
+      </section>
+    </aside>
+
+    <section class="panel pane-wide">
+      <div class="panel-h">Trained pairs <small id="pairsState"></small></div>
+      <div class="panel-b" id="pairsTable"><p class="empty">No pairs yet.</p></div>
+      <div class="panel-h" style="margin-top:6px">Material tiles <small id="tilesState"></small></div>
+      <div class="panel-b">
+        <div class="note" style="margin:0 0 10px">Small seamless squares of road surface that repeat along every street in 3D. Each is shown repeating, as it will be seen. Close-up detail comes from your priming close-up; each part's tone from training.</div>
+        <div id="tilesView"><p class="empty">Tiles are built after priming and training.</p></div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:10px">
+          <div class="field" style="grid-template-columns:1fr"><label for="tSwPhoto">Paving photo width (m)</label><input type="number" id="tSwPhoto" value="2" step="0.5" min="0.2"></div>
+          <div class="field" style="grid-template-columns:1fr"><label for="tPhoto">Priming photo width (m)</label><input type="number" id="tPhoto" value="2" step="0.5" min="0.2"></div>
+          <div class="field" style="grid-template-columns:1fr"><label for="tSize">Tile covers (m)</label><input type="number" id="tSize" value="4" step="0.5" min="0.5"></div>
+          <div class="field" style="grid-template-columns:1fr"><label for="tPx">Tile pixels</label>
+            <select id="tPx" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px"><option>512</option><option selected>1024</option><option>2048</option></select></div>
+          <div class="field" style="grid-template-columns:1fr"><label for="tVar">Variants per part</label><input type="number" id="tVar" value="3" min="1" max="6" step="1"></div>
+        </div>
+        <button class="btn secondary" id="btnTiles" style="max-width:260px">Rebuild tiles</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================== 3D TAB ===================== -->
+  <div class="tabpane" id="pane-view3d" hidden>
+    <aside class="left">
+      <section class="panel">
+        <div class="panel-h">3D scene</div>
+        <div class="panel-b">
+          <div class="btn-row">
+            <button class="btn" id="btnScene3d" title="Build the streets, inner streets, sidewalks, kerbs, blocks and objects of the last generated texture, and frame the whole place">Generate 3D scene</button>
+            <button class="btn secondary" id="btnScene3dUpdate" disabled title="Build the scene again with the current materials and settings, keeping the camera">Update view</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnBuildFrom" hidden title="A big map is built in 1 km patches, the ones round where you look first. Click this, then a spot on the map: the patches round that spot are built first, wherever you look meanwhile">Build from a point</button>
+          </div>
+          <div class="field"><label for="dotsLook">While it is built</label>
+            <select id="dotsLook" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="What the view shows of the parts not built yet">
+              <option value="dots">The map as dots</option><option value="flat">As before (big maps: the texture flat)</option></select></div>
+          <div class="field"><label for="dotsColour">Dot colours</label>
+            <select id="dotsColour" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="By height: blue on the road, cyan on the sidewalks and blocks, green to yellow up the objects. Or the map's own colours">
+              <option value="height">By height</option><option value="map">The map's own colours</option></select></div>
+          <div class="note bad" id="scene3dStale" hidden>Materials or settings changed since this scene was built: press Update view.</div>
+          <div class="note" id="scene3dNote">Builds the last generated texture in 3D: streets and inner streets, sidewalks and kerbs, blocks and your objects, with the 3D model settings of the Generate tab, and street lamps along the sidewalks.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Sky <small>physical or a photographed HDRI</small></div>
+        <div class="panel-b">
+          <div class="sky-list" id="skyList" role="listbox" aria-label="Sky"></div>
+          <div class="field"><label for="skyRotation">Rotation <span id="skyRotationVal" class="mono" style="color:var(--faint)">0°</span></label><input type="range" id="skyRotation" min="0" max="359" value="0" disabled title="Turns the sky round, its sun and its shadows with it. Double-click: back to 0"></div>
+          <div class="field"><label for="skyStrength">Strength <span id="skyStrengthVal" class="mono" style="color:var(--faint)">0 EV</span></label><input type="range" id="skyStrength" min="-30" max="30" value="0" disabled title="How bright the sky and its sun are, in stops: +1 twice as bright, -1 half. Double-click: back to 0"></div>
+          <div class="field" id="skyKindRow" hidden><label for="skyKind">Light like</label>
+            <select id="skyKind" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="An HDR picture does not say how bright its sky really was: what kind of light it is decides the exposure and whether the street lamps are on">
+              <option value="day">Day</option><option value="overcast">Overcast</option><option value="sunset">Sunset or dawn</option><option value="night">Night</option></select></div>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnSkyImport" title="Use your own sky: an equirectangular (2:1) panorama, .hdr or .exr (or a .jpg or .png). Kept in the workspace">Import HDRI…</button>
+            <button class="btn secondary" id="btnSkyDelete" disabled title="Remove this sky of yours from the workspace">Delete</button>
+          </div>
+          <input type="file" id="skyFile" accept=".hdr,.exr,.jpg,.jpeg,.png" hidden>
+          <div class="note" id="skyNote"></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Time of day</div>
+        <div class="panel-b">
+          <div class="btn-row three">
+            <button class="btn secondary toggle" data-time3d="dawn" aria-pressed="false" title="Low sun in the east, long warm shadows, street lamps still on">Dawn</button>
+            <button class="btn secondary toggle" data-time3d="day" aria-pressed="true" title="High sun, clear sky with a few clouds">Day</button>
+            <button class="btn secondary toggle" data-time3d="night" aria-pressed="false" title="Moonlight and stars, the street lamps lighting the streets">Night</button>
+          </div>
+          <div class="note">The sun, sky and shadows change with the time; at dawn and at night the street lamps are on. With an HDRI sky, the sky sets the light: a time here goes back to the physical sky.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Light</div>
+        <div class="panel-b">
+          <div class="field"><label for="sunStrength">Sun strength <span id="sunStrengthVal" class="mono" style="color:var(--faint)">100%</span></label><input type="range" id="sunStrength" min="0" max="200" value="100" title="How bright the sun (or the moon at night) is"></div>
+          <div class="field"><label for="lampStrength">Street lamps <span id="lampStrengthVal" class="mono" style="color:var(--faint)">100%</span></label><input type="range" id="lampStrength" min="0" max="300" value="100" title="How bright the street lamps are when they are on (at dawn and at night). 0: off"></div>
+          <div class="field"><label for="wetRoads">Wet roads <span id="wetRoadsVal" class="mono" style="color:var(--faint)">0%</span></label><input type="range" id="wetRoads" min="0" max="100" value="0" title="How wet the streets, sidewalks and kerbs are: darker, and glossy so the lamps and the sky shine in them. 0: dry"></div>
+          <div class="field"><label for="puddles">Puddles <span id="puddlesVal" class="mono" style="color:var(--faint)">40%</span></label><input type="range" id="puddles" min="0" max="100" value="40" title="Standing water on wet streets (live view): patches smooth as a mirror, reflecting the buildings, lamps and sky. Shows when Wet roads is above 0"></div>
+          <div class="field"><label for="reliefAmt">Surface relief <span id="reliefAmtVal" class="mono" style="color:var(--faint)">100%</span></label><input type="range" id="reliefAmt" min="0" max="200" value="100" title="How deep the stones, pebbles, pores and joints of the street, sidewalk, kerb and island materials look (parallax from each material's height map, no extra faces): they stand up, hide the ones behind them and cast their own small shadows towards the sun. 100%: their real depth. 0: flat, and quicker on a slow graphics card"></div>
+          <div class="field"><label for="liveMirror">Live reflections</label><input type="checkbox" id="liveMirror" checked style="justify-self:start;accent-color:var(--blue)" title="On wet streets the live view mirrors the scene in the water (buildings, lamps, sky), drawing it a second time at half size. Unticked: only the sky shines in them (faster). Render photo traces its own reflections either way"></div>
+          <div class="field"><label for="lampColour">Lamp colour</label><input type="color" id="lampColour" value="#ffcf96" title="The colour of the street lamps' light" style="justify-self:start;width:52px;height:26px;padding:0;border:1px solid var(--line);background:none"></div>
+          <div class="note">Kept for the next time. They also apply to Render photo.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Photo render</div>
+        <div class="panel-b">
+          <button class="btn" id="btnPhoto" disabled title="Trace the light for a photo-like still of this view">Render photo</button>
+          <button class="btn secondary" id="btnSaveImg" disabled title="Save what the view shows now as a PNG">Save image</button>
+          <div class="field"><label for="photoDenoise">Denoise</label><input type="checkbox" id="photoDenoise" checked style="justify-self:start;accent-color:var(--blue)" title="Ticked: the photo's grain is cleared by Intel Open Image Denoise (as in Blender and Cycles), after 4 samples and again each time the samples grow four times over. Unticked: the raw samples"></div>
+          <div class="note" id="photoNote">Render photo traces the light through the scene (bounces, soft shadows, the sky's light): a still of this view that gets sharper for as long as the camera stays put, its grain cleared by Open Image Denoise. Moving the camera goes back to the live view. Save image keeps the view as a PNG.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Baked light <small>the photo's light, live</small></div>
+        <div class="panel-b">
+          <div class="field"><label for="bakeArea">Bake</label>
+            <select id="bakeArea" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="What you see: the ground in the view now, as sharp as its size allows (10 cm a pixel close up, coarser from high above). The whole place: all of it, coarser (20 cm a pixel or more on a big place)">
+              <option value="view" selected>What you see</option><option value="whole">Whole place</option></select></div>
+          <div class="field"><label for="bakeWalls">Walls and objects</label>
+            <select id="bakeWalls" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="Also bake the light on walls, kerb faces, lamp poles and your objects, traced from where the camera stands: what you see now, or all round you (four views, about four times longer). Moving away, what those views did not see keeps the live light. None: only the ground, from above">
+              <option value="view" selected>What you see</option><option value="around">All round you (4 views)</option><option value="none">None (the ground only)</option></select></div>
+          <div class="field"><label for="bakeQuality">Quality</label>
+            <select id="bakeQuality" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="How many light paths are traced per spot before the noise is cleared: more is smoother and slower">
+              <option value="32">Draft (32)</option><option value="128" selected>Good (128)</option><option value="512">Best (512)</option><option value="1024">Very high (1024)</option><option value="2048">Ultra (2048)</option></select></div>
+          <div class="field"><label for="bakeRes">Resolution</label>
+            <select id="bakeRes" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="The light map's longest side, in pixels: 2048 is sharper (shadow edges, lamp pools), 1024 bakes in about a quarter of the time and uses a quarter of the memory">
+              <option value="1024">1024 px (faster, softer)</option><option value="2048" selected>2048 px (sharper)</option></select></div>
+          <button class="btn" id="btnBake" disabled title="Trace the light on the streets, sidewalks and islands (and walls and objects, as chosen) as Render photo does, and keep it for the live view">Bake light</button>
+          <div class="field"><label for="bakeOn">Baked light</label><input type="checkbox" id="bakeOn" disabled style="justify-self:start;accent-color:var(--blue)" title="Ticked: the live view shows the baked light on the ground (soft shadows, bounced light, lamp pools) while you move round. Unticked: the live light"></div>
+          <div class="note" id="bakeNote"></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Look <small>after the render</small></div>
+        <div class="panel-b">
+          <select id="lookPreset" class="select-full" title="A built-in preset, a look that came with the program, or one you saved"></select>
+          <div class="field"><label for="lookFilm">Film response</label>
+            <select id="lookFilm" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="How the scene's light becomes the picture's tones. AgX: as Blender (soft highlights, natural colour in bright light). Neutral (Khronos): truer, stronger colours. ACES: the film industry's, contrasty">
+              <option value="agx">AgX (Blender)</option><option value="neutral">Neutral (Khronos)</option><option value="aces">ACES filmic</option></select></div>
+          <div id="lookSliders"></div>
+          <div class="field"><label for="lookLut">LUT</label>
+            <div style="display:flex;gap:4px;align-items:center"><select id="lookLut" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="A colour lookup table: a film emulation or a colour grade from a .cube file or a Hald CLUT picture. Import one with Import"><option value="">None</option></select>
+            <button class="btn secondary" id="btnLutDelete" disabled title="Remove this LUT of yours from the workspace" style="width:auto;margin:0;padding:4px 8px">×</button></div></div>
+          <div id="lookLutMix"></div>
+          <div style="margin-top:10px;font-weight:600;font-size:13px">Depth of field</div>
+          <div class="field"><label for="camLens">Lens</label>
+            <select id="camLens" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="The camera's focal length on a 35 mm frame: a wider lens sees more and keeps more sharp, a longer one sees less (zoomed in) and blurs more behind and before the focus. Applies to the live view and Render photo">
+              <option value="0">25 mm (the view as it was)</option><option value="18">18 mm, very wide</option><option value="35">35 mm</option><option value="50">50 mm, as the eye</option><option value="85">85 mm, portrait</option><option value="135">135 mm, telephoto</option></select></div>
+          <div class="field"><label for="dofOn">Blur by distance</label><input type="checkbox" id="dofOn" style="justify-self:start;accent-color:var(--blue)" title="What is at the focus distance stays sharp; nearer and further is blurred, as a camera lens does. Render photo traces the lens itself, with the same settings"></div>
+          <div class="field"><label for="dofFstop">Aperture <span id="dofFstopVal" class="mono" style="color:var(--faint)">f/2.8</span></label><input type="range" id="dofFstop" min="0" max="100" value="75" title="The lens opening, as a camera's f-stop: a small number (f/1.4) blurs a lot, a large one (f/16) keeps more sharp. Below f/1 is more than real lenses do: towards f/0.005 a whole street looks like a model (a miniature look). The blur also grows with a longer Lens"></div>
+          <div class="field"><label for="dofFocus">Focus</label>
+            <select id="dofFocus" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="Where the lens is focused">
+              <option value="auto">On the middle of the view</option><option value="fixed">At a fixed distance</option></select></div>
+          <div class="field"><label for="dofDist">Distance (m) <span id="dofFocusVal" class="mono" style="color:var(--faint)"></span></label><input type="number" id="dofDist" min="0.3" step="0.5" value="25" title="The focus distance in metres (Focus: at a fixed distance). Pick focus sets it by clicking a spot in the view"></div>
+          <button class="btn secondary" id="btnDofPick" title="Click a spot in the view: the lens focuses at its distance">Pick focus in the view</button>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnLookImport" title="Import a LUT (.cube, or a Hald CLUT .png) or a look file (.look.json) downloaded from here">Import…</button>
+            <button class="btn secondary" id="btnLookDownload" title="Download this look as a file (its LUT inside), to keep or to share">Download</button>
+          </div>
+          <input type="file" id="lookFile" accept=".cube,.png,.json" multiple hidden>
+          <div class="field"><label for="lookName">Name</label><input type="text" id="lookName" placeholder="My look" maxlength="80" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%"></div>
+          <div class="btn-row three">
+            <button class="btn" id="btnLookSave" title="Keep these settings as a look of yours (in the workspace), under the name above. With the name of a look of yours: that look is updated">Save</button>
+            <button class="btn secondary" id="btnLookDelete" disabled title="Delete the picked look of yours">Delete</button>
+            <button class="btn secondary" id="btnLookReset" title="Back to Neutral: the picture as rendered">Reset</button>
+          </div>
+          <div class="note" id="lookNote">Applied to the live view and to Render photo, without rendering again; Save image keeps it. Double-click a slider to put it back.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">View</div>
+        <div class="panel-b">
+          <button class="btn secondary" id="btnView3dReset">Reset view</button>
+          <div class="note">Wheel: zoom towards the mouse. Left drag: orbit round the middle of the view. Right drag (or Shift + drag): pan.
+            W A S D or the arrows: walk; Q / E: down / up; hold Shift: faster. Double-click: bring that spot to the middle.
+            B: baked light on / off.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Ground plane <small>the land round the place</small></div>
+        <div class="panel-b">
+          <div class="field"><label for="gndShow">Show</label><input type="checkbox" id="gndShow" checked style="justify-self:start;accent-color:var(--blue)" title="The land round the place, fading into the haze. Unticked: none (the streets float in the sky)"></div>
+          <div class="field"><label for="gndX">Position X (m)</label><input type="number" id="gndX" value="0" step="10" title="Moves the plane east (+) or west (-) of the middle of the place"></div>
+          <div class="field"><label for="gndY">Position Y (m)</label><input type="number" id="gndY" value="-0.3" step="0.05" title="Its height: the streets are at 0, so below 0 it lies under them (the default, 30 cm under, never shows through the blocks and islands)"></div>
+          <div class="field"><label for="gndZ">Position Z (m)</label><input type="number" id="gndZ" value="0" step="10" title="Moves the plane south (+) or north (-) of the middle of the place"></div>
+          <div class="field"><label for="gndTurn">Turn (°)</label><input type="number" id="gndTurn" value="0" step="5" title="Turns it round the up axis (shows when Width and Length differ)"></div>
+          <div class="field"><label for="gndW">Width (m)</label><input type="number" id="gndW" value="12000" step="100" min="1" title="Across, east to west before turning"></div>
+          <div class="field"><label for="gndL">Length (m)</label><input type="number" id="gndL" value="12000" step="100" min="1" title="Along, north to south before turning"></div>
+          <div class="field"><label for="gndAuto">Colour by time</label><input type="checkbox" id="gndAuto" checked style="justify-self:start;accent-color:var(--blue)" title="Ticked: the land's colour follows the time of day. Unticked: the colour below"></div>
+          <div class="field"><label for="gndColour">Colour</label><input type="color" id="gndColour" value="#5c6648" disabled title="The land's own colour (untick Colour by time)" style="justify-self:start;width:52px;height:26px;padding:0;border:1px solid var(--line);background:none"></div>
+          <button class="btn secondary" id="btnGndReset">Reset ground</button>
+          <div class="note">Kept in this browser. Render photo and Bake light trace it too.</div>
+        </div>
+      </section>
+    </aside>
+    <section class="panel pane-wide" style="overflow:hidden;position:relative">
+      <div id="view3d" style="position:absolute;inset:0"></div>
+      <div id="view3dMsg" class="note" style="position:absolute;left:12px;top:10px;margin:0"></div>
+    </section>
+  </div>
+
+  <!-- ===================== DYNAMIC CREATION TAB ===================== -->
+  <div class="tabpane" id="pane-create" hidden>
+    <aside class="left">
+      <section class="panel">
+        <div class="panel-h">Building <small id="bdSaved"></small></div>
+        <div class="panel-b">
+          <div class="seg" role="group" aria-label="Create or import a building">
+            <button type="button" class="seg-b" aria-pressed="true">Create</button>
+            <button type="button" class="seg-b" disabled title="Importing a building comes later">Import <small>later</small></button>
+          </div>
+          <div class="field"><label for="bdName">Name</label><input id="bdName" class="txt" value="" placeholder="Building" disabled></div>
+          <div id="bdList" class="bd-list"></div>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnBdNew" title="A new building: pick a preset to start it">New building</button>
+            <button class="btn secondary" id="btnBdDelete" disabled title="Delete this building (an object made from it stays in the Objects panel)">Delete building</button>
+          </div>
+          <div class="note">Saved as you go, in the workspace.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Presets <small>its shape</small></div>
+        <div class="panel-b">
+          <div id="bdPresets" class="bd-presets"></div>
+          <div class="note">A preset decides the building's shape. Presets you import later will show here; for now every level is a box.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Levels <small id="bdLevelCount"></small></div>
+        <div class="panel-b">
+          <div id="bdLevels" class="bd-levels" aria-label="Levels, the top one first"></div>
+          <button class="btn" id="btnLvAdd" disabled title="A new level on top of the others (under the roof): then draw its rectangle in the viewport">Create floor level</button>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnLvDelete" disabled title="Delete the selected level: the levels above move down and are named again">Delete floor level</button>
+            <button class="btn secondary" id="btnRoof" disabled title="The roof: always the top level">Create roof</button>
+          </div>
+          <button class="btn secondary" id="btnBdUndo" disabled title="Undo the last change (Ctrl+Z)">Undo</button>
+          <div class="note">Levels are named by where they stand: the first is the ground floor, then the first floor, the second, and so on. ↑ and ↓ move a level up or down the building; the roof always stays on top, and a level made after it goes under it.</div>
+        </div>
+      </section>
+    </aside>
+    <section class="panel bd-view" style="overflow:hidden;position:relative">
+      <div id="bdView" style="position:absolute;inset:0"></div>
+      <div class="dc-modes" role="group" aria-label="What to create">
+        <button type="button" class="dc-mode" aria-pressed="true">Building</button>
+        <button type="button" class="dc-mode" disabled title="Comes later">Foliage <small>later</small></button>
+        <button type="button" class="dc-mode" disabled title="Comes later">Traffic <small>later</small></button>
+        <button type="button" class="dc-mode" disabled title="Comes later">Assets <small>later</small></button>
+      </div>
+      <div id="bdMsg" class="bd-msg" hidden></div>
+      <div class="vp-tools bd-tools">
+        <button type="button" id="btnSnap" class="bd-snap" aria-pressed="true" title="Snap: a new rectangle's edges go onto the edges of the floor below when they come within the snap distance (set under Snapping, right). Ctrl or Alt while drawing: free">Snap</button>
+        <button type="button" id="btnBdFit" title="Frame the building">Fit</button>
+      </div>
+    </section>
+    <aside class="right">
+      <section class="panel">
+        <div class="panel-h"><span id="bdLvTitle">No level selected</span> <small id="bdLvRange"></small></div>
+        <div class="panel-b" id="bdLvBox">
+          <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
+          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled title="Across: along X"></div>
+          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled title="Front to back: along Z (the front faces the top of the map)"></div>
+          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled title="Its middle, across"></div>
+          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled title="Its middle, front to back"></div>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnLvDraw" disabled title="Draw this level's rectangle again in the viewport">Draw rectangle</button>
+            <button class="btn secondary" id="btnLvSame" disabled title="The same rectangle as the level below">Same as below</button>
+          </div>
+          <div class="note" id="bdLvNote"></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Snapping <small>while drawing</small></div>
+        <div class="panel-b">
+          <div class="field"><label for="snapBelow">Snap to the floor below</label><input type="checkbox" id="snapBelow" checked style="justify-self:start;accent-color:var(--blue)" title="A rectangle's edges go onto the edges of the floor below when they come within the distance below (the Snap button in the viewport too)"></div>
+          <div class="field"><label for="snapReach">Snap within (m)</label><input type="number" id="snapReach" value="1" step="0.1" min="0.05" max="20" title="How close an edge must come to an edge of the floor below to go onto it"></div>
+          <div class="field"><label for="snapGrid">Snap to the half metre</label><input type="checkbox" id="snapGrid" checked style="justify-self:start;accent-color:var(--blue)" title="Otherwise to the centimetre"></div>
+          <div class="note">The edges that snap light up green while you draw. Hold Ctrl or Alt while drawing to draw freely.</div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Floor plans <small>the top level first</small></div>
+        <div class="panel-b" id="bdPlans"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-h">Use</div>
+        <div class="panel-b">
+          <button class="btn" id="btnBdObject" disabled title="Make this building an object layer in the Generate tab: place it, put it in a package, or lay it automatically on islands">Use as object</button>
+          <div class="note" id="bdObjNote">Its front, towards the top of the plans, is the object's front (+Y): the side that faces the street.</div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- ===================== SHARED BOTTOM ===================== -->
+  <div class="bottom">
+    <section class="console">
+      <div class="panel-h">Console</div>
+      <ul class="log" id="log"></ul>
+    </section>
+    <section class="panel info">
+      <div class="panel-h" id="infoTitle">Training info</div>
+      <div class="panel-b" id="info"></div>
+    </section>
+  </div>
+
+</div>
+
+<footer class="statusbar">
+  <span id="status">Ready.</span>
+  <span>Wheel: zoom &nbsp;|&nbsp; Drag: pan<span id="clickHint" hidden> &nbsp;|&nbsp; Click: inspect</span></span>
+</footer>
+
+<input type="file" id="picker" accept="image/png,image/jpeg,image/webp" hidden>
+
+<div id="dsPop" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="dsTitle">
+  <div class="modal-card">
+    <div class="mp-h"><b id="dsTitle">Save to the dataset</b><button type="button" class="mp-x" id="dsClose" title="Close (Esc)">×</button></div>
+    <div class="note" id="dsNote">What the satellite analysis of this area found. Tick what to keep as training examples.</div>
+    <label class="ds-all"><input type="checkbox" id="dsAll"> Select all</label>
+    <div class="ds-list" id="dsList"></div>
+    <div class="note" id="dsWhere"></div>
+    <div class="btn-row">
+      <button type="button" class="btn secondary" id="dsCancel">Cancel</button>
+      <button type="button" class="btn" id="dsGo">Save</button>
+    </div>
+  </div>
+</div>
+<div id="layPop" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="layTitle">
+  <div class="modal-card">
+    <div class="mp-h"><b id="layTitle">Create layout from dataset</b><button type="button" class="mp-x" id="layClose" title="Close (Esc)">×</button></div>
+    <div class="note" id="layPopNote">Tick the objects to stand on the buildings. Each building takes the one whose shape fits it best (long and narrow, or square); its width and depth are stretched to the building's, its height stays its own, its front faces the building's street.</div>
+    <label class="ds-all"><input type="checkbox" id="layAll"> Select all</label>
+    <div class="ds-list" id="layList"></div>
+    <label class="sat-chk" id="layCreamRow" hidden><input type="checkbox" id="layCream" checked> Objects on the cream buildings too (Google's shops, halls and stands; teal on the map)</label>
+    <label class="sat-chk"><input type="checkbox" id="layEdge" checked> Leave out the buildings cut by the map's edge</label>
+    <div class="note" id="layWhere"></div>
+    <div class="btn-row">
+      <button type="button" class="btn secondary" id="layCancel">Cancel</button>
+      <button type="button" class="btn" id="layGo">OK</button>
+    </div>
+  </div>
+</div>
+<div id="bgTasks" class="bg-tasks" hidden>
+  <div class="bg-panel" id="bgPanel" hidden></div>
+  <button type="button" class="bg-bar" id="bgBar" title="Show or hide each task's progress">
+    <span class="bg-t" id="bgTitle"></span><span class="bg-s" id="bgSub"></span><i class="bg-chev">▴</i>
+    <span class="bg-track" id="bgTrack"><i id="bgFill"></i></span>
+  </button>
+</div>
+<div id="exportPop" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+  <div class="modal-card">
+    <div class="mp-h"><b id="exportTitle">Download 3D model</b><button type="button" class="mp-x" id="exClose" title="Close (Esc)">×</button></div>
+    <div class="field"><label for="exFormat">Format</label>
+      <select id="exFormat" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+        <option value="glb">GLB (glTF binary, one file)</option>
+        <option value="fbx">FBX (with its textures, zipped)</option>
+        <option value="obj">OBJ (with .mtl and textures, zipped)</option>
+      </select></div>
+    <div class="field"><label for="exGround">Combine streets and kerbs</label><input type="checkbox" id="exGround" style="justify-self:start;accent-color:var(--blue)"></div>
+    <div class="note">On: the streets, sidewalks and kerbs are one object (each keeps its materials). The blocks and islands and the markings stay objects of their own. Off: each is separate.</div>
+    <div class="field"><label for="exObjects">Combine objects</label><input type="checkbox" id="exObjects" style="justify-self:start;accent-color:var(--blue)"></div>
+    <div class="note">On: every placed object is one object. Off: each copy is its own object (in GLB and FBX the copies share one mesh; OBJ writes each out).</div>
+    <div class="field"><label for="exPatches">Big maps: 1 km patch files</label><input type="checkbox" id="exPatches" style="justify-self:start;accent-color:var(--blue)"></div>
+    <div class="note">A map too big to build at once is built in 1 km patches. Off (the default): they are joined into one model, by kind (Road, Sidewalk, Kerb, Blocks, Markings…), in the format above. On: a zip of the patch GLBs as they are.</div>
+    <div class="field"><label for="exFront">Objects' front</label>
+      <select id="exFront" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+        <option value="+y">+Y (Blender's green arrow, as here)</option>
+        <option value="+x">+X (Unreal Engine)</option>
+        <option value="-y">-Y</option>
+        <option value="-x">-X</option>
+      </select></div>
+    <div class="note" id="exFrontNote"></div>
+    <div class="note" id="exNote"></div>
+    <div class="btn-row">
+      <button type="button" class="btn secondary" id="exCancel">Cancel</button>
+      <button type="button" class="btn" id="exGo">Download</button>
+    </div>
+  </div>
+</div>
+<div id="importPop" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="importTitle">
+  <div class="modal-card">
+    <div class="mp-h"><b id="importTitle">Import object</b><button type="button" class="mp-x" id="imClose" title="Cancel (Esc)">×</button></div>
+    <div class="note" id="imFiles"></div>
+    <div style="font-weight:600;margin:6px 0 4px">Which way does its front face in the file?</div>
+    <div class="fronts" role="radiogroup" aria-label="Its front in the file">
+      <label class="front-opt"><input type="radio" name="imFront" value="+y"><span><b>+Y</b> Blender's green arrow: this app's front. Models made for this app, and most from Blender, Maya, 3ds Max and Unity set up this way</span></label>
+      <label class="front-opt"><input type="radio" name="imFront" value="+x"><span><b>+X</b> Unreal Engine's front: models made for or exported from Unreal</span></label>
+      <label class="front-opt"><input type="radio" name="imFront" value="-y"><span><b>-Y</b> What Blender's Front view looks at: many characters and store models</span></label>
+      <label class="front-opt"><input type="radio" name="imFront" value="-x"><span><b>-X</b></span></label>
+    </div>
+    <div class="note">As Blender shows the file's axes once imported (Z up). The object is turned so its front is this app's front (+Y, the arrow on the map), so every object faces its street the same way. The choice is remembered for the next import.</div>
+    <div class="btn-row">
+      <button type="button" class="btn secondary" id="imCancel">Cancel</button>
+      <button type="button" class="btn" id="imGo">Import</button>
+    </div>
+  </div>
+</div>
+<div id="matPop" class="matPop" hidden role="dialog" aria-label="Choose a material">
+  <div class="mp-h"><b id="matPopTitle">Street surface</b><button type="button" class="mp-x" title="Close (Esc)">×</button></div>
+  <div class="mp-grid" id="matPopGrid"></div>
+  <div class="note mp-foot" id="matPopFoot">Scanned materials: CC0, from Poly Haven, shown at their real size on a ball 1 m across.</div>
+</div>
+<script src="app.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.min.js",
+  "three/addons/": "./vendor/three/addons/",
+  "three/examples/jsm/": "./vendor/three/addons/",
+  "three-mesh-bvh": "./vendor/three-mesh-bvh/index.module.js",
+  "three-gpu-pathtracer": "./vendor/three-gpu-pathtracer/index.module.js"
+} }
+</script>
+<script type="module" src="view3d.js"></script>
+<script type="module" src="topview.js"></script>
+<script type="module" src="building.js"></script>
+</body>
+</html>

@@ -4,22 +4,47 @@ Road Texture Agent source snapshot and research for extending its Dynamic creati
 
 ## Repository contents
 
-- [`road_texture/`](road_texture/) — source and bundled assets supplied in `road_texture_github.zip`.
+- [`road_texture/`](road_texture/) — application source and assets restored from `road_texture_github.zip` and `missing.zip`.
+- [`PROJECT_RECOVERY.md`](PROJECT_RECOVERY.md) — current restoration status and verified integration points.
+- [`DYNAMIC_CREATION_ROADMAP.md`](DYNAMIC_CREATION_ROADMAP.md) — staged plan for the modular building editor.
 - [`ROAD_PROJECT_ANALYSIS.md`](ROAD_PROJECT_ANALYSIS.md) — architecture review, missing files, verification results, and proposed development path.
 - [`PROJECT_IMPORT_MANIFEST.json`](PROJECT_IMPORT_MANIFEST.json) — archive fingerprint, imported file hashes, and excluded cache inventory.
+- [`PROJECT_RECOVERY_MANIFEST.json`](PROJECT_RECOVERY_MANIFEST.json) — supplementary archive fingerprint and the 21 recovered files.
+- [`PROJECT_RECOVERY_VALIDATION.json`](PROJECT_RECOVERY_VALIDATION.json) — current baseline verification results.
 - [`PROJECT_VALIDATION.json`](PROJECT_VALIDATION.json) — checks performed on this snapshot.
 - [`HAUSTOOLS_ANALYSIS_AND_HANDOFF.md`](HAUSTOOLS_ANALYSIS_AND_HANDOFF.md) — detailed reference-tool study.
 - [`HAUSTOOLS_SOURCES.md`](HAUSTOOLS_SOURCES.md) — reference sources and research limits.
 
 ## Snapshot status
 
-**This upload is not a complete runnable application.** It contains 27 Python source files, seven application JavaScript modules, a historical `app.js` backup, third-party JavaScript libraries, scanned materials, skies, and denoiser weights. It does not contain `server.py`, the HTML/CSS application shell, the active `ui/app.js`, or several required Python sources.
+**The missing application sources have been restored.** The combined snapshot contains 46 Python files, the active browser controller, the HTML shell with inline CSS, rendering libraries, and supplied assets. Server and UI identify themselves as `2026.10.18-coords20`.
 
-The included update notes describe files intended to be merged into an existing installation. Do not use `update.bat` as a setup procedure for this standalone snapshot: the script expects a complete build and uses mirror-copy operations.
+Four baseline API/export tests pass in a disposable workspace. They cover static serving, building save/reload, linked-object updates, two-instance GLB output, and deletion semantics. No live-browser interaction or full trained road-generation session has been verified yet.
 
-The original supplied code has been preserved. This import adds documentation and provenance; it does not implement hausTools-style features or silently reconstruct missing application files.
+The original supplied application code is preserved. Recovery adds original files, documentation, and tests; it does not implement the proposed modular-building features.
 
-The complete original project is required before application startup and end-to-end behavior can be verified. See the analysis for the exact gaps.
+The earlier project analysis and validation describe the initial incomplete ZIP. Their missing-source findings are historical; read the recovery report for current status. Included patch/update notes are also historical, not the setup procedure for this checkout.
+
+## Run locally
+
+From the repository root, using a Python environment with the declared dependencies:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r road_texture\requirements.txt
+.\.venv\Scripts\python.exe road_texture\server.py
+```
+
+Open `http://127.0.0.1:8765`. The server defaults to `road_texture/workspace/`; an existing workspace can be selected with `RTA_WORKSPACE` or the application's `workspace.txt` setting. Runtime data is ignored by Git. Python 3.12 was used for the baseline checks; this is not a tested-version matrix.
+
+## Verify the baseline
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r tests\requirements.txt
+.\.venv\Scripts\python.exe tests\phase0_smoke.py
+```
+
+The tests override the data location with a temporary workspace and do not start a listening server or invoke external downloaders. Dependencies use the supplied ranges; the validation record captures the tested versions.
 
 ## Existing technical direction
 
