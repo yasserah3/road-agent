@@ -1,0 +1,48 @@
+{
+  "date": "2026-10-26",
+  "python_syntax": {
+    "files": 27,
+    "lines": 8605,
+    "errors": []
+  },
+  "javascript_syntax": {
+    "application_modules": 7,
+    "historical_backup_checked": true,
+    "errors": []
+  },
+  "supplied_json_parses": true,
+  "missing_direct_python_modules": [
+    "app.generation",
+    "app.lanes",
+    "app.memory",
+    "app.progress",
+    "app.quadmesh"
+  ],
+  "smoke_checks_passed": [
+    "building roof normalization",
+    "undrawn-level elevation",
+    "box part geometry dimensions",
+    "box outward triangle orientation",
+    "settings/history round trip",
+    "straight-curve placement count and length",
+    "Web Mercator coordinate round trip"
+  ],
+  "reproduced_issue": {
+    "input": {
+      "levels": {
+        "unexpected": true
+      }
+    },
+    "function": "app.buildings.check",
+    "exception": "KeyError"
+  },
+  "full_application_tested": false,
+  "limitations": [
+    "server.py missing",
+    "HTML/CSS shell missing",
+    "active ui/app.js missing",
+    "required local Python sources missing",
+    "full Python dependency environment unavailable"
+  ],
+  "application_source_modified": false
+}

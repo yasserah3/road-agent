@@ -1,0 +1,1924 @@
+{
+  "source_archive": "road_texture_github.zip",
+  "source_archive_sha256": "17c07673a1c0ff32802140ba559f7e6479a81d40d8cdf3c3479fb92d30884a61",
+  "wrapper_removed": "New folder/",
+  "destination": "road_texture/",
+  "archive_file_count": 239,
+  "included_file_count": 195,
+  "excluded_cache_count": 44,
+  "included_bytes": 37716508,
+  "files": [
+    {
+      "archive_path": "New folder/.gitignore",
+      "workspace_path": "road_texture/.gitignore",
+      "bytes": 63,
+      "sha256": "e4a2687601ef6990bfd86bed4665ed824111bae7a9539417c645897df7446d0d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/analysis.py",
+      "workspace_path": "road_texture/app/analysis.py",
+      "bytes": 18731,
+      "sha256": "9ccab8014092168d2a4b79e1298186a739f21f257346ec3f622f7d9be024ac21",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/autoplace.py",
+      "workspace_path": "road_texture/app/autoplace.py",
+      "bytes": 21361,
+      "sha256": "3249d957bb3169b65c89155b6fecf95d5cc2b7552c81fe141ce1f836d7c43112",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/bridges.py",
+      "workspace_path": "road_texture/app/bridges.py",
+      "bytes": 10623,
+      "sha256": "3451bc0f8950c88d8ceeac5bb8ab1262a985efcb599ae4137384d3506d10b134",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/buildings.py",
+      "workspace_path": "road_texture/app/buildings.py",
+      "bytes": 4554,
+      "sha256": "dd20349e26c7a8be0a7e7e5c4d2730ead0f3ccc505e8e2653e59e37778b63444",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/curves.py",
+      "workspace_path": "road_texture/app/curves.py",
+      "bytes": 30119,
+      "sha256": "4dca80cca7b1b2d7420a05f67b588ceeb823e812eb95ba54011b578f89dbaf2e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/decals.py",
+      "workspace_path": "road_texture/app/decals.py",
+      "bytes": 35532,
+      "sha256": "5a1285af67382aa0e1fd4d3f704aebf7a8a799aeaf406e534e6824af3bd4f2b6",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/highways.py",
+      "workspace_path": "road_texture/app/highways.py",
+      "bytes": 18037,
+      "sha256": "1eefb8671e3c38f4c77ac0d626cbb002fe8c813478e5f696d5e84ac9898c31d5",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/images.py",
+      "workspace_path": "road_texture/app/images.py",
+      "bytes": 1734,
+      "sha256": "85ff947065f571ea48de347e20e90bef4d6cd098d8d3935b8ae45169fac3fd19",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/islands.py",
+      "workspace_path": "road_texture/app/islands.py",
+      "bytes": 23416,
+      "sha256": "bd6f182dec4f3a532dd3e48b77c178d88e0bd51734a69961f79263649b32eede",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/junctions.py",
+      "workspace_path": "road_texture/app/junctions.py",
+      "bytes": 13281,
+      "sha256": "625c0218f4dcc893aa5031699a872f728d7c3d3432cae3515788cca78aa4d39f",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/library.py",
+      "workspace_path": "road_texture/app/library.py",
+      "bytes": 16833,
+      "sha256": "bb8aff09b56e5ffa22ba5c69a41915d033988b0a0c98ad84694cbcb6f7d8f39d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/looks/README.md",
+      "workspace_path": "road_texture/app/looks/README.md",
+      "bytes": 553,
+      "sha256": "68f35508425c2d5a5c618ae107b53e62ff1ced5abafa3da06b873501a903e7a5",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/looks.py",
+      "workspace_path": "road_texture/app/looks.py",
+      "bytes": 11897,
+      "sha256": "c3e2741f36e00e584a62cff69df9b5c57069e628be6467bad3192f71371345d0",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/objects.py",
+      "workspace_path": "road_texture/app/objects.py",
+      "bytes": 20458,
+      "sha256": "bff7a91d7a669bcca12162c07e98d9f23e3b2510c3ad766a640029a38530b95f",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/osm/core.py",
+      "workspace_path": "road_texture/app/osm/core.py",
+      "bytes": 12877,
+      "sha256": "a55388999be64e53459369b69a478daf0ffba3c6223112ee64909376d12461c1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/osm/pbf_reader.py",
+      "workspace_path": "road_texture/app/osm/pbf_reader.py",
+      "bytes": 4825,
+      "sha256": "bc94d8a9895e1101f62bff6a342ea09f56dff61bebb9e6446f6a085f538df60b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/osm/satellite.py",
+      "workspace_path": "road_texture/app/osm/satellite.py",
+      "bytes": 9890,
+      "sha256": "3bd8b8f3a5bd564753885b977a98eab917b87065efdff19e9215cdd4a4deb71e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/osm/__init__.py",
+      "workspace_path": "road_texture/app/osm/__init__.py",
+      "bytes": 596,
+      "sha256": "a720fa930f11f6e9a182e7621857e917ba296253538ab568923cbd2c5a064ed4",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/osm/__pycache__/core.cpython-314.pyc",
+      "workspace_path": "road_texture/app/osm/__pycache__/core.cpython-314.pyc",
+      "bytes": 21741,
+      "sha256": "0f221d49a7416c655dbd05eb98b9dc3d74db508c01dccc02adc1fe1cfe41b219",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/osm/__pycache__/satellite.cpython-314.pyc",
+      "workspace_path": "road_texture/app/osm/__pycache__/satellite.cpython-314.pyc",
+      "bytes": 19875,
+      "sha256": "2b40c8cff534719388ef140e4f0321a44dfe4f21faca74cfc48e6beaf98e0343",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/osm/__pycache__/__init__.cpython-314.pyc",
+      "workspace_path": "road_texture/app/osm/__pycache__/__init__.cpython-314.pyc",
+      "bytes": 794,
+      "sha256": "52529b629bae8218f6c0e0236ba7e0038a435a3fdf8f73246b55326c07596877",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/pointcloud.py",
+      "workspace_path": "road_texture/app/pointcloud.py",
+      "bytes": 7487,
+      "sha256": "6ec148c011346206944fedbffa9cc2e01f82a0532e75e4edaaa46b4ad2a7c678",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/preview3d.py",
+      "workspace_path": "road_texture/app/preview3d.py",
+      "bytes": 8170,
+      "sha256": "b41eb5d58928deb023327e1773b8ee25653198863a79e30bc8bb8424ea685833",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/roadmarks.py",
+      "workspace_path": "road_texture/app/roadmarks.py",
+      "bytes": 75544,
+      "sha256": "ac61be0a7c865b348f4fc8444157969864ac20c02249374e37b30f0ad9a90632",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/routing.py",
+      "workspace_path": "road_texture/app/routing.py",
+      "bytes": 10507,
+      "sha256": "dd6f8363cbdd5b04880deab2434e7fb99df038eb18f04333237fa87917998816",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/saudi_rules.py",
+      "workspace_path": "road_texture/app/saudi_rules.py",
+      "bytes": 1908,
+      "sha256": "60e05eb215147aa010fbff18bfb47504df13f331e921c904b9de1657667c45d3",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_04_ao.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_04_ao.jpg",
+      "bytes": 120677,
+      "sha256": "b11cb69dcb3d8c793ffa13c70827bcd163dad47fab10765ac733796650817d36",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_04_diff.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_04_diff.jpg",
+      "bytes": 369998,
+      "sha256": "d04fee20707e75db0a0cfee4d317dc95741adb2c162ce6b5f90bcfe0c49d22e1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_04_height.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_04_height.jpg",
+      "bytes": 222788,
+      "sha256": "83a3273d7fb6bfffa3fc5e65cc41c2b5cde487eebc6ca9f45da10c2c21b075d8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_04_normal.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_04_normal.jpg",
+      "bytes": 342808,
+      "sha256": "bb0cac5d462ae78bc8e55d4d9e69d86af2e284b547c1b15ddbb34c86a6da407e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_04_rough.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_04_rough.jpg",
+      "bytes": 119441,
+      "sha256": "eef3157cf619bdbf73217c4306b3c5f5a4d7438a30d9734103b824418657728b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_pit_lane_ao.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_pit_lane_ao.jpg",
+      "bytes": 249083,
+      "sha256": "887733615c1fa58a71d10adcabf5addf506f9c964543f9cce58473db32668c4d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_pit_lane_diff.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_pit_lane_diff.jpg",
+      "bytes": 371312,
+      "sha256": "8a233d1d85ef54debf40150a7a3f308f7773027dcdc0703b4a6b94048a0a5e62",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_pit_lane_height.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_pit_lane_height.jpg",
+      "bytes": 449172,
+      "sha256": "1d5c33519adda7f68e28369eb0044d8797cf3bdfaa3fb3cc11ca5d75bc81ad8b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_pit_lane_normal.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_pit_lane_normal.jpg",
+      "bytes": 372796,
+      "sha256": "335d5af165edcedbd30b2a88e6d25756eed4dd68ef4cb57956aeb0f44c2a64ea",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/asphalt_pit_lane_rough.jpg",
+      "workspace_path": "road_texture/app/scans/asphalt_pit_lane_rough.jpg",
+      "bytes": 105441,
+      "sha256": "59d129e8a0a76fd48ae3fd554b95af27761a0e222f93c248eedf6598e4dbf280",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brick_pavement_ao.jpg",
+      "workspace_path": "road_texture/app/scans/brick_pavement_ao.jpg",
+      "bytes": 278624,
+      "sha256": "1f20f52351aee65649c15c2a74bebda113e2da6ffb6ecb74719b9189e66d87bf",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brick_pavement_diff.jpg",
+      "workspace_path": "road_texture/app/scans/brick_pavement_diff.jpg",
+      "bytes": 230374,
+      "sha256": "ba6408715a1aa0ed5c7d4c66b26c7423a85f26771bb5d4764290e18617123a6c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brick_pavement_height.jpg",
+      "workspace_path": "road_texture/app/scans/brick_pavement_height.jpg",
+      "bytes": 251783,
+      "sha256": "026de0ef914ada0f96b051cbb1a18a1aa9a35925b51bf6087e8d95267fab6ef9",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brick_pavement_normal.jpg",
+      "workspace_path": "road_texture/app/scans/brick_pavement_normal.jpg",
+      "bytes": 300248,
+      "sha256": "fb31adf587c2296edde431c8b3fcb0840f9a2a4d08b7fbaaa3aea380c9835007",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brick_pavement_rough.jpg",
+      "workspace_path": "road_texture/app/scans/brick_pavement_rough.jpg",
+      "bytes": 54967,
+      "sha256": "d94522aad0da44773a6580ed42ec5dfb4b2806b174772d3236976f68414a9a74",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brown_mud_dry_ao.jpg",
+      "workspace_path": "road_texture/app/scans/brown_mud_dry_ao.jpg",
+      "bytes": 384444,
+      "sha256": "2e6a49b7ddd7c2ff11dd126a6a9526a2f9959e7c43a5dabac62fee0f2123ab31",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brown_mud_dry_diff.jpg",
+      "workspace_path": "road_texture/app/scans/brown_mud_dry_diff.jpg",
+      "bytes": 472703,
+      "sha256": "4c69e927d12d54440fd05b256733cf851eec0d999b0ab2753176f3a6d1ceac3c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brown_mud_dry_height.jpg",
+      "workspace_path": "road_texture/app/scans/brown_mud_dry_height.jpg",
+      "bytes": 157663,
+      "sha256": "e02e7e89ec522b3a177335631e5f405b206a549f70bd20e8ff4cb9855078c369",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brown_mud_dry_normal.jpg",
+      "workspace_path": "road_texture/app/scans/brown_mud_dry_normal.jpg",
+      "bytes": 434167,
+      "sha256": "f0abed21124f3d6c4e2c6098272d6cb3d444a2db25acba6baee878fb9698e202",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brown_mud_dry_rough.jpg",
+      "workspace_path": "road_texture/app/scans/brown_mud_dry_rough.jpg",
+      "bytes": 205158,
+      "sha256": "1b93f4dee76b8061c773bed779bce152f610b3366e52c16d80368ef7720fb7d6",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brushed_concrete_03_ao.jpg",
+      "workspace_path": "road_texture/app/scans/brushed_concrete_03_ao.jpg",
+      "bytes": 261260,
+      "sha256": "7c1e626171ad0cdfbb73be6de1dc028964c13e09416ccb254d7f68ddcb84f405",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brushed_concrete_03_diff.jpg",
+      "workspace_path": "road_texture/app/scans/brushed_concrete_03_diff.jpg",
+      "bytes": 332149,
+      "sha256": "bcb3d6f3d71cc2d038f634703ef365547dbc1ea67a90bf2b2bdfff919e559229",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brushed_concrete_03_height.jpg",
+      "workspace_path": "road_texture/app/scans/brushed_concrete_03_height.jpg",
+      "bytes": 391806,
+      "sha256": "6521d238f48f38fa828134e5e27f85f116a66af3ecf42a1bdd5032eaed73a5ac",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brushed_concrete_03_normal.jpg",
+      "workspace_path": "road_texture/app/scans/brushed_concrete_03_normal.jpg",
+      "bytes": 448473,
+      "sha256": "6b07fc31d29b4b064bee0f148a723a36e1eee9a217bb83a67d874b7eb248da62",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/brushed_concrete_03_rough.jpg",
+      "workspace_path": "road_texture/app/scans/brushed_concrete_03_rough.jpg",
+      "bytes": 163129,
+      "sha256": "f2157c903887344714e4197f6599e0fffc828ccb3f1a730e973d1ae082069edb",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/clean_asphalt_ao.jpg",
+      "workspace_path": "road_texture/app/scans/clean_asphalt_ao.jpg",
+      "bytes": 229216,
+      "sha256": "bcaf7947126be456682c6d68b8edba9e98cac4e2d20ef6c16af41c5ee05cb6b1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/clean_asphalt_diff.jpg",
+      "workspace_path": "road_texture/app/scans/clean_asphalt_diff.jpg",
+      "bytes": 235171,
+      "sha256": "456c40f4af4402d84f4d6358259a8b7211126885c0e9a2e850984d6e50bf708b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/clean_asphalt_height.jpg",
+      "workspace_path": "road_texture/app/scans/clean_asphalt_height.jpg",
+      "bytes": 516940,
+      "sha256": "f098dc921408079fd847e888e505f55b5986d11fa262b00072a45ecfbf074596",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/clean_asphalt_normal.jpg",
+      "workspace_path": "road_texture/app/scans/clean_asphalt_normal.jpg",
+      "bytes": 232161,
+      "sha256": "b509b5c97c96818bb29fd4b2532537140b176b1326914a556682614641ea4de4",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/clean_asphalt_rough.jpg",
+      "workspace_path": "road_texture/app/scans/clean_asphalt_rough.jpg",
+      "bytes": 227426,
+      "sha256": "1384cb9ce645d768f28379c0c1d4bc7f32f754007d894ee0b8117824e5067a95",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_floor_01_ao.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_floor_01_ao.jpg",
+      "bytes": 228938,
+      "sha256": "b414e0223f401c28b94cf6fe9430e57f61cf8dd9a81f7e493d20bc217f78f56c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_floor_01_diff.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_floor_01_diff.jpg",
+      "bytes": 411548,
+      "sha256": "7588e5e2103cb4091ecddaec4a38a5fe35f07d0d6638fa98daf252315fd87bc8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_floor_01_height.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_floor_01_height.jpg",
+      "bytes": 275579,
+      "sha256": "9361b9812a333e5774843560c752d470d1c523377bd9842cda504bee8aa2f77a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_floor_01_normal.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_floor_01_normal.jpg",
+      "bytes": 361061,
+      "sha256": "4c1843a103ddbf28c3089f3a92e6ef899dc6d8a83b054230e98eabc2031e1ac1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_floor_01_rough.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_floor_01_rough.jpg",
+      "bytes": 195680,
+      "sha256": "37a3aec958387d7333320fdd08d2921a3629cbb4acb401e70736c7120aeaeb6e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_pavers_02_ao.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_pavers_02_ao.jpg",
+      "bytes": 97779,
+      "sha256": "5d992c05cbc3c201f235c5954c3470081e3909abc2f52d88dd5e9b29c2d9c01e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_pavers_02_diff.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_pavers_02_diff.jpg",
+      "bytes": 217488,
+      "sha256": "6b7a8455206b2de7785739f9c9c8e425d1235755ce23d4a827161c9e7687e223",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_pavers_02_height.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_pavers_02_height.jpg",
+      "bytes": 106509,
+      "sha256": "68c191610a59726ba370cfda593959ad51504df39792c3ee4b11a32cc234806b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_pavers_02_normal.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_pavers_02_normal.jpg",
+      "bytes": 203226,
+      "sha256": "eec315dcc81e0a00193209372cc0538fc9cc8845bd9a0901288d9b3271ebcf65",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/concrete_pavers_02_rough.jpg",
+      "workspace_path": "road_texture/app/scans/concrete_pavers_02_rough.jpg",
+      "bytes": 50936,
+      "sha256": "ec90fab1b90ce738887ef715b27d6a7f74cd178cf183c19b6e0ff3cdee759b5a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dense_sand_ao.jpg",
+      "workspace_path": "road_texture/app/scans/dense_sand_ao.jpg",
+      "bytes": 199017,
+      "sha256": "b89d5d9ab09af265df50443a4153d4041a74f08232794208ee0ffd0967d9a55b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dense_sand_diff.jpg",
+      "workspace_path": "road_texture/app/scans/dense_sand_diff.jpg",
+      "bytes": 182483,
+      "sha256": "22cf9182892a7c5ff7de3e147554e18f23a52ebd632573c924d1a47d1c7cccb5",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dense_sand_height.jpg",
+      "workspace_path": "road_texture/app/scans/dense_sand_height.jpg",
+      "bytes": 211797,
+      "sha256": "c7673d7464b9bd9a34cc6e639afe465c48f234fef97bed03b0a634ff9a8662f4",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dense_sand_normal.jpg",
+      "workspace_path": "road_texture/app/scans/dense_sand_normal.jpg",
+      "bytes": 206572,
+      "sha256": "fc4525e6afeb4b3b0cbcbde17729010a45976e4a0797ad9d7a2dea4e7139e503",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dense_sand_rough.jpg",
+      "workspace_path": "road_texture/app/scans/dense_sand_rough.jpg",
+      "bytes": 114675,
+      "sha256": "a2defa6ab344fd95586b8c69fa9287d8603a1c960d01b5e8807aadb27f49e5d8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dry_ground_rocks_ao.jpg",
+      "workspace_path": "road_texture/app/scans/dry_ground_rocks_ao.jpg",
+      "bytes": 460524,
+      "sha256": "672282123b4c6596793974b76e6aeced74a8303033a6b13f48c734ce701c401d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dry_ground_rocks_diff.jpg",
+      "workspace_path": "road_texture/app/scans/dry_ground_rocks_diff.jpg",
+      "bytes": 385359,
+      "sha256": "ede575714255de70bd8d8c6c43f3ef9bf36c2600f60ea89f5416e5d0ceaa1caf",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dry_ground_rocks_height.jpg",
+      "workspace_path": "road_texture/app/scans/dry_ground_rocks_height.jpg",
+      "bytes": 231440,
+      "sha256": "23cbfdf26f6bc0eb2cd20d6bff89726b4af3a71df801a7161e5d2d0d773458a1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dry_ground_rocks_normal.jpg",
+      "workspace_path": "road_texture/app/scans/dry_ground_rocks_normal.jpg",
+      "bytes": 323275,
+      "sha256": "7cabe1d95b5e3d3bc8985522103944bc4cf7401bb4bac37d8400723bde23b1ab",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/dry_ground_rocks_rough.jpg",
+      "workspace_path": "road_texture/app/scans/dry_ground_rocks_rough.jpg",
+      "bytes": 253108,
+      "sha256": "5f18f821aed590362af279ef61a9df37f6d40f3a2c8888076b7e25171d4e8106",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/floor_pattern_02_ao.jpg",
+      "workspace_path": "road_texture/app/scans/floor_pattern_02_ao.jpg",
+      "bytes": 322275,
+      "sha256": "a4313a71410a4b09cb9eaedd02af1243367e416c2ce6a4df1d5f4227ae67bded",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/floor_pattern_02_diff.jpg",
+      "workspace_path": "road_texture/app/scans/floor_pattern_02_diff.jpg",
+      "bytes": 376979,
+      "sha256": "8257f9a400b337b02e11bdb7ce363acfea2b49a0bd671718128313ed0e15142c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/floor_pattern_02_height.jpg",
+      "workspace_path": "road_texture/app/scans/floor_pattern_02_height.jpg",
+      "bytes": 180211,
+      "sha256": "d9efc7ad8d6ec91ed120113cfde28d7d348b804fe9a87df52d45addf87c07dfe",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/floor_pattern_02_normal.jpg",
+      "workspace_path": "road_texture/app/scans/floor_pattern_02_normal.jpg",
+      "bytes": 394202,
+      "sha256": "92bcb06a259a5dc7ac56ee8b3f9de56a3801263c01cbcbfaf0c21d6fb920e682",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/floor_pattern_02_rough.jpg",
+      "workspace_path": "road_texture/app/scans/floor_pattern_02_rough.jpg",
+      "bytes": 319545,
+      "sha256": "00a0ae32cb0dc33449d5372206f58f18f74748f944528e58b839e23cb5217686",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/gravelly_sand_ao.jpg",
+      "workspace_path": "road_texture/app/scans/gravelly_sand_ao.jpg",
+      "bytes": 347328,
+      "sha256": "5fde8693e499f8798484cf0f5d55e7eb155073b75c9d3cda9d0cc67763d5d12b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/gravelly_sand_diff.jpg",
+      "workspace_path": "road_texture/app/scans/gravelly_sand_diff.jpg",
+      "bytes": 354034,
+      "sha256": "2e10a180fafa14f514865005f29cf4ffed22d338e258f07b0d3ed970a13fd889",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/gravelly_sand_height.jpg",
+      "workspace_path": "road_texture/app/scans/gravelly_sand_height.jpg",
+      "bytes": 290546,
+      "sha256": "e5710e8cfda15f461ccf961ff62678f06ccb9912b8d346a024f6189ac2465672",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/gravelly_sand_normal.jpg",
+      "workspace_path": "road_texture/app/scans/gravelly_sand_normal.jpg",
+      "bytes": 379517,
+      "sha256": "3dc4ff942e1f9db3e7665058f21350ccb07d9daa701d70b3cf275ad5cd85a603",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/gravelly_sand_rough.jpg",
+      "workspace_path": "road_texture/app/scans/gravelly_sand_rough.jpg",
+      "bytes": 77975,
+      "sha256": "4516944b4a4b8af09bc0dee3c9e88f30e66d00b9e41a1fb4860d8ce25b0beafc",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/hexagonal_concrete_paving_ao.jpg",
+      "workspace_path": "road_texture/app/scans/hexagonal_concrete_paving_ao.jpg",
+      "bytes": 90425,
+      "sha256": "3675b2386508f42786e23d10282ca4adc2d8ccdd45082bc52769501b0def1b7d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/hexagonal_concrete_paving_diff.jpg",
+      "workspace_path": "road_texture/app/scans/hexagonal_concrete_paving_diff.jpg",
+      "bytes": 379177,
+      "sha256": "23f56a0d217034d67ce4122b6a9a747c3139fe94bc5e402ea4600ecada7642ab",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/hexagonal_concrete_paving_height.jpg",
+      "workspace_path": "road_texture/app/scans/hexagonal_concrete_paving_height.jpg",
+      "bytes": 250719,
+      "sha256": "65e6146afd7a8bcf09f6f8ba96cb252e169cdd2e6d0944895aaf4a863da1a12f",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/hexagonal_concrete_paving_normal.jpg",
+      "workspace_path": "road_texture/app/scans/hexagonal_concrete_paving_normal.jpg",
+      "bytes": 277505,
+      "sha256": "647f389ae5bc9362e45bbccdc4748d5f487d9d1131bfdd84655a85fde71ee93e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/hexagonal_concrete_paving_rough.jpg",
+      "workspace_path": "road_texture/app/scans/hexagonal_concrete_paving_rough.jpg",
+      "bytes": 283928,
+      "sha256": "6cdf4edd2d5b3f54f0d8367ce3d2b65a84f265b9b2fc9c149834fdcfd0a7aa6e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/library.json",
+      "workspace_path": "road_texture/app/scans/library.json",
+      "bytes": 12159,
+      "sha256": "6a5967573d028675b75e64a93919b3c3f1db5a4fa794adb039fb76a144466e0f",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/mud_cracked_dry_03_ao.jpg",
+      "workspace_path": "road_texture/app/scans/mud_cracked_dry_03_ao.jpg",
+      "bytes": 361003,
+      "sha256": "c7d2816cf1084295b7df5dba451be593a527f83395961e17af9e0335ea6ade62",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/mud_cracked_dry_03_diff.jpg",
+      "workspace_path": "road_texture/app/scans/mud_cracked_dry_03_diff.jpg",
+      "bytes": 319149,
+      "sha256": "c6fcdc012a4c1ca0b7594df855e351eb1d429f727ac4ab5f92c43934c8a7d013",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/mud_cracked_dry_03_height.jpg",
+      "workspace_path": "road_texture/app/scans/mud_cracked_dry_03_height.jpg",
+      "bytes": 207954,
+      "sha256": "3928936efc85b2af9fc531ba3d0934547ecb00a1f5969246ebe9b62f0cdb79e8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/mud_cracked_dry_03_normal.jpg",
+      "workspace_path": "road_texture/app/scans/mud_cracked_dry_03_normal.jpg",
+      "bytes": 343330,
+      "sha256": "fb12cd12d441fe9c93d1c3bd5ba25df5c4488260fea3073ea589af7f191d0830",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/mud_cracked_dry_03_rough.jpg",
+      "workspace_path": "road_texture/app/scans/mud_cracked_dry_03_rough.jpg",
+      "bytes": 91907,
+      "sha256": "0fdac4d07d457d926eca25d87f96d6de28e525a6a2db1379c70c291e57356662",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/patterned_cobblestone_ao.jpg",
+      "workspace_path": "road_texture/app/scans/patterned_cobblestone_ao.jpg",
+      "bytes": 334425,
+      "sha256": "045741ea9df691c40438358699c09d6f6ee97fee8343d5597b468b5448c0fa8c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/patterned_cobblestone_diff.jpg",
+      "workspace_path": "road_texture/app/scans/patterned_cobblestone_diff.jpg",
+      "bytes": 295326,
+      "sha256": "814344c05e57e246eb37daaadaa6e65920ce06b98ff3e6490fd00a1641094e18",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/patterned_cobblestone_height.jpg",
+      "workspace_path": "road_texture/app/scans/patterned_cobblestone_height.jpg",
+      "bytes": 229345,
+      "sha256": "6c84ec652adab6ba1c4b590eaf050e5b5f13d4181a959c83caa25d73394cead8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/patterned_cobblestone_normal.jpg",
+      "workspace_path": "road_texture/app/scans/patterned_cobblestone_normal.jpg",
+      "bytes": 453289,
+      "sha256": "c4ff8ba118d6e941d13f4f7914102c0220e920e94c992ebc919570b769721c97",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/patterned_cobblestone_rough.jpg",
+      "workspace_path": "road_texture/app/scans/patterned_cobblestone_rough.jpg",
+      "bytes": 217525,
+      "sha256": "e36f4d1373401f2c32573c5d7af06b4ca50845e8cfcbf88255985f7962afc1c7",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/README.md",
+      "workspace_path": "road_texture/app/scans/README.md",
+      "bytes": 4459,
+      "sha256": "c997c66980a89c3e47dcaa8b1617a5c4a37a5daa9de163a58cf922bd551afe4b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/red_sand_ao.jpg",
+      "workspace_path": "road_texture/app/scans/red_sand_ao.jpg",
+      "bytes": 228947,
+      "sha256": "ec38580aee9730afa040b823b599e106ddfbd5cb3bcee79f2c7df55a534e9384",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/red_sand_diff.jpg",
+      "workspace_path": "road_texture/app/scans/red_sand_diff.jpg",
+      "bytes": 79999,
+      "sha256": "b7d27fec00c1d6f000c1415abdd029ed245e7d02ee32d883f0d3648fc9196e84",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/red_sand_height.jpg",
+      "workspace_path": "road_texture/app/scans/red_sand_height.jpg",
+      "bytes": 273252,
+      "sha256": "fff8afd1e8140ebb1e15cb43d9f423e495cf3294a05d1adbaa535f23ee0d2c5b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/red_sand_normal.jpg",
+      "workspace_path": "road_texture/app/scans/red_sand_normal.jpg",
+      "bytes": 265271,
+      "sha256": "afc7a874c53ef1c7fd571c14fe2024670299e64428db2671e51e94660cbf83bc",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/red_sand_rough.jpg",
+      "workspace_path": "road_texture/app/scans/red_sand_rough.jpg",
+      "bytes": 113809,
+      "sha256": "9d9c52a82dadf85d8f734f15c8b2967f3e7744b24e51fdff269a3498b1da5649",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_02_ao.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_02_ao.jpg",
+      "bytes": 349404,
+      "sha256": "66a4a2eaa4c7359cbc5d51a72559790cf2af4edea57b28ddea47900cdf5e29c6",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_02_diff.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_02_diff.jpg",
+      "bytes": 297411,
+      "sha256": "64c7d141ec52895017dbc4e0e7ecddd17a3fa03806d8f49fcbb3f27d2b57f612",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_02_height.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_02_height.jpg",
+      "bytes": 238464,
+      "sha256": "66ea119ef16b3ab98343f03de49be311b7728d5fee6671a4222dee980de5e407",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_02_normal.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_02_normal.jpg",
+      "bytes": 279301,
+      "sha256": "3d05fb00659293decd08ab96df2b0d27a3e58d58c8592c7f1e24b6688fce703c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_02_rough.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_02_rough.jpg",
+      "bytes": 56389,
+      "sha256": "9431d7fc90ab48c97c3e08e09006b6486667210c53dabd5386325a0b82a98ee0",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_ao.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_ao.jpg",
+      "bytes": 337981,
+      "sha256": "47e1b8c189343d50e910c8098c33069c21fbf165b735f61bddee05b8ee08e84a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_diff.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_diff.jpg",
+      "bytes": 226777,
+      "sha256": "e2420328a9aa3182bfc4a2a3390e524cb09bce3f78935f5eaad645f07e2fa062",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_height.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_height.jpg",
+      "bytes": 430848,
+      "sha256": "51741643a0869249ecc309b03189620b5e1106a1b3b2c8bbf4985d6a8e2d78b1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_normal.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_normal.jpg",
+      "bytes": 265674,
+      "sha256": "0a068f2e6436f9643aeb1d73f8f654e13e23d046e8d08826386f2e77a0b05237",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sandy_gravel_rough.jpg",
+      "workspace_path": "road_texture/app/scans/sandy_gravel_rough.jpg",
+      "bytes": 58233,
+      "sha256": "a30d7b1e5551d865ba173cf063bffab3f0d20d3f3d4e6a6c7270513e31bf0bba",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sand_01_ao.jpg",
+      "workspace_path": "road_texture/app/scans/sand_01_ao.jpg",
+      "bytes": 168922,
+      "sha256": "bfc4ac7432eadec11553f961b4e40721848c80b070cedc7ad59fceed0cf82d50",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sand_01_diff.jpg",
+      "workspace_path": "road_texture/app/scans/sand_01_diff.jpg",
+      "bytes": 220954,
+      "sha256": "3f942cc006fa9375f545b66e7fef3d599b0ce40f4b54055a0c0be00bc4774b49",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sand_01_height.jpg",
+      "workspace_path": "road_texture/app/scans/sand_01_height.jpg",
+      "bytes": 100979,
+      "sha256": "4a21235857b2d179e7de8d006b9df805cb06d8d0b7791929f1ffedb3ab46f410",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sand_01_normal.jpg",
+      "workspace_path": "road_texture/app/scans/sand_01_normal.jpg",
+      "bytes": 233150,
+      "sha256": "073cabec73aae4347323dcad6c0c45a6f5d3d9734cd0ef836fc5f43ebcb25904",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/sand_01_rough.jpg",
+      "workspace_path": "road_texture/app/scans/sand_01_rough.jpg",
+      "bytes": 92527,
+      "sha256": "72a3b229a30bd14a619827c8d16596133c1d3cf7628d78c18c9fa8be874ad323",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/square_concrete_pavers_ao.jpg",
+      "workspace_path": "road_texture/app/scans/square_concrete_pavers_ao.jpg",
+      "bytes": 299865,
+      "sha256": "5def5cd2b7a6d9a91250a7205536c6d06fa72c54a435206572e1fa4bfc2ee093",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/square_concrete_pavers_diff.jpg",
+      "workspace_path": "road_texture/app/scans/square_concrete_pavers_diff.jpg",
+      "bytes": 252206,
+      "sha256": "18593fa8af723a34633a89770a16f42ac9c3fc69b0b937e90b6aeee1d55b7e40",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/square_concrete_pavers_height.jpg",
+      "workspace_path": "road_texture/app/scans/square_concrete_pavers_height.jpg",
+      "bytes": 254995,
+      "sha256": "76e1910b35b8bbefb78c42f735db824c956be8407e5d358fb9444a13286474ab",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/square_concrete_pavers_normal.jpg",
+      "workspace_path": "road_texture/app/scans/square_concrete_pavers_normal.jpg",
+      "bytes": 315691,
+      "sha256": "6e655fe273fc1b331fa0b9962a43609aa622788a6a39e9d8ab875fdbe933dce8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/scans/square_concrete_pavers_rough.jpg",
+      "workspace_path": "road_texture/app/scans/square_concrete_pavers_rough.jpg",
+      "bytes": 229659,
+      "sha256": "af217da17a3210a990502feafe8a73f2734c1bf0903458742a8cf4aa98a099c3",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/surface.py",
+      "workspace_path": "road_texture/app/surface.py",
+      "bytes": 13824,
+      "sha256": "df2cae15ea69daeff625453e218c01504d8805a3cd0d256eb30d99281308931b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/tiles.py",
+      "workspace_path": "road_texture/app/tiles.py",
+      "bytes": 10163,
+      "sha256": "f791586b93a61fedd8d1debf6620a5acd647af130b9c4f7d2f957b96ff436061",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/training.py",
+      "workspace_path": "road_texture/app/training.py",
+      "bytes": 21023,
+      "sha256": "52a429d9f5cbffb9d091dfe66a4721fbdb0d7dbcbdf2c52237f609e964cb8f01",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/updates.py",
+      "workspace_path": "road_texture/app/updates.py",
+      "bytes": 2334,
+      "sha256": "b7b18cf634ea458d18e860a0cde6af8ad86a1eab70e11ae34b40e2c607fe5de1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/__init__.py",
+      "workspace_path": "road_texture/app/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/analysis.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/analysis.cpython-314.pyc",
+      "bytes": 28779,
+      "sha256": "ad9faa2b46eb1c898c32b1e0b84977ed0396dd28a453fc78dc0e8bf1993ec8ed",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/autoplace.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/autoplace.cpython-314.pyc",
+      "bytes": 32545,
+      "sha256": "baee3868d72f9eb8250ac513089c65e071896c87f906226642c38b3026573753",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/bridges.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/bridges.cpython-314.pyc",
+      "bytes": 18065,
+      "sha256": "37ae5044b69595316089f53e1b0681c5dbbc7588578ca9e8c436d3e73f06baec",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/buildings.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/buildings.cpython-314.pyc",
+      "bytes": 7491,
+      "sha256": "0c4ce44fd1f12f47bb21150b53994b21f886a7a26c9fe4d8d4e6cd80f88123ce",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/caches.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/caches.cpython-314.pyc",
+      "bytes": 6803,
+      "sha256": "eabe4452bb40aed489cd86a3377b446313c561261ee063bd46fcaee1982f632a",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/coords.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/coords.cpython-314.pyc",
+      "bytes": 131544,
+      "sha256": "98f9a88578a3eca06e4701a0d520af3ba51dc591551275b35688219660aef183",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/curves.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/curves.cpython-314.pyc",
+      "bytes": 45882,
+      "sha256": "a007aebef044dc6759ff04faa53020e9eac0327c37b9f71a373d973e68e7ec5d",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/dataset.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/dataset.cpython-314.pyc",
+      "bytes": 25888,
+      "sha256": "5ab7d89aa2a01014fc5186e8ad2e5d7809c321127e96d0a9ca1057337bb1e6b4",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/decals.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/decals.cpython-314.pyc",
+      "bytes": 59498,
+      "sha256": "93a25d57c42a01920348337036b0f0d40dbf6606963c0f2fa52f33c742578dfd",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/footprints.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/footprints.cpython-314.pyc",
+      "bytes": 34395,
+      "sha256": "c4decbb0eb0619f7f6967363efa550ace2a877777683fc90bf93e745a1f5fdc6",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/formats.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/formats.cpython-314.pyc",
+      "bytes": 72045,
+      "sha256": "e8840d501f63a1dc26a0b66d02023592b54ccb13f49a8bfd65ee39ece5f125c3",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/generation.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/generation.cpython-314.pyc",
+      "bytes": 114886,
+      "sha256": "f0eaedd1c186ee1d87bf1ef60a1b2255ad088b96d4e1616c9e75d824a716eca9",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/highways.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/highways.cpython-314.pyc",
+      "bytes": 28241,
+      "sha256": "6ba2c848383d3a01cf4e614efa1abb80d32fc263dfc6cdcffd1fef49ab9ee00a",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/images.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/images.cpython-314.pyc",
+      "bytes": 4182,
+      "sha256": "942693134ccdc11da8d066e4ca6a214d87b951510075133bf33faa2f1a3e8942",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/islands.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/islands.cpython-314.pyc",
+      "bytes": 41170,
+      "sha256": "43a26c75ad88f647ce5a7f624a76038cf454b148084382a691b9bd5f84ea6099",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/junctions.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/junctions.cpython-314.pyc",
+      "bytes": 25610,
+      "sha256": "1c51fc3cf29986479afdfc58e1262d0c17b1890a4e920b3e5861626c75acf808",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/lanes.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/lanes.cpython-314.pyc",
+      "bytes": 55912,
+      "sha256": "4a68782fd36f2ea0cc4bf2a084a8298fda9e628f9fafb59d4dff0c884c9f2067",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/layout.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/layout.cpython-314.pyc",
+      "bytes": 6234,
+      "sha256": "c171b9bc09f92f928c1a417bebfbe0ea970f9881afbe7b7d7bc17b951ee870bc",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/library.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/library.cpython-314.pyc",
+      "bytes": 32862,
+      "sha256": "bccc1308784800777c87b897df9373518b67e7953edabcbe0af7ff96e86bef8c",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/looks.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/looks.cpython-314.pyc",
+      "bytes": 21602,
+      "sha256": "dcea2c4901835f7d69b91a64f222c3e0d422cc01a6d3ef915bc7c70d9581540b",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/memory.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/memory.cpython-314.pyc",
+      "bytes": 41771,
+      "sha256": "845c373bbb39a2b80725d2f7cf7536a66f7b0593e38117d4103d240caa4e22db",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/model3d.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/model3d.cpython-314.pyc",
+      "bytes": 195053,
+      "sha256": "861d6115400c533add0b9848a64af1b4ceb37ccd7f2d6b2c2a21a0dbb09138a4",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/objects.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/objects.cpython-314.pyc",
+      "bytes": 34086,
+      "sha256": "e723d13fef588ed6bf45df1268dd8e92e71248cee627ce2ec7cacf950c29c528",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/observed.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/observed.cpython-314.pyc",
+      "bytes": 70703,
+      "sha256": "757645a309820082034623a85d29c92c6d40a626be04898fdfb9768b8f4ea0fa",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/patches.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/patches.cpython-314.pyc",
+      "bytes": 48782,
+      "sha256": "826a74e78ef03a61075e3a6f2a8b0b5943b07b3f11ce42ab921dcc6824441fb3",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/placements.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/placements.cpython-314.pyc",
+      "bytes": 13867,
+      "sha256": "e93d1e0b7369a2cf1795f9674ed24482618fe084dea751f7dab6dbc340d812ed",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/pointcloud.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/pointcloud.cpython-314.pyc",
+      "bytes": 13911,
+      "sha256": "d2588e931fdd762bd04497902a6c2575e8fb64d4a6cf5bc5d09f1290a3bf46fb",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/preview3d.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/preview3d.cpython-314.pyc",
+      "bytes": 16385,
+      "sha256": "7d2ffa110c4c7c6d0b1f7faba346b19be6fb09c772ad56834e426fb0b3cdec80",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/progress.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/progress.cpython-314.pyc",
+      "bytes": 11076,
+      "sha256": "54cab94e0f73d11dfb256a2a583c1f0ca4a146066403d28149c18405d04a09bb",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/quadmesh.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/quadmesh.cpython-314.pyc",
+      "bytes": 198889,
+      "sha256": "10a408bdbee39118fbb477be6206eb609dca3853e0df3b6bd3d8dec87deb8b6e",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/roadmarks.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/roadmarks.cpython-314.pyc",
+      "bytes": 104158,
+      "sha256": "ddd651eb621dd1392c29d36f9459ed71f69619c01dcc4c2ea2d02b543a38e6fd",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/routing.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/routing.cpython-314.pyc",
+      "bytes": 15053,
+      "sha256": "b6a2068ee8d5fc60128632d95740ac7243d893b9b7d4d38fe6c19cc67941e7ad",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/sat_analysis.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/sat_analysis.cpython-314.pyc",
+      "bytes": 79048,
+      "sha256": "b30c9621280026b3ea0a999e4994ebab97ec2ac7bcb49d4b385355db05a84124",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/saudi_rules.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/saudi_rules.cpython-314.pyc",
+      "bytes": 2628,
+      "sha256": "b57d60bae1bae0d6debeb18b569eb1d8b80ef126270a6b93cf6a2f41026e579c",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/streets.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/streets.cpython-314.pyc",
+      "bytes": 44045,
+      "sha256": "3bd2306677612e69909efbfcc7280394aef57e38210b2fd66ed8db0cdc126fbb",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/surface.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/surface.cpython-314.pyc",
+      "bytes": 23704,
+      "sha256": "3c4b06e6aa9b467c76eedca1db66da07b45ea17d54960ebe1a5126cfcdccbc86",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/tiled.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/tiled.cpython-314.pyc",
+      "bytes": 51017,
+      "sha256": "da9ba874ac5e5aad59ff8b33bd7feaca2a82424da1948b5f13e0c273d67f2f86",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/tiles.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/tiles.cpython-314.pyc",
+      "bytes": 16260,
+      "sha256": "2c40c2d393132278ecb978940520ff91da8b8ec9b74d0ce5daffa56484fa5baf",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/training.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/training.cpython-314.pyc",
+      "bytes": 29552,
+      "sha256": "a4cbad9dfb0ee46f9e99c794502122a9ea60e9992d94ddf0b8dcbf35f39576d6",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/updates.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/updates.cpython-314.pyc",
+      "bytes": 4709,
+      "sha256": "cf9db2d299a4c69b0e4e419abf040f92d41a0d8fba148ebef96291d8259a715a",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/app/__pycache__/__init__.cpython-314.pyc",
+      "workspace_path": "road_texture/app/__pycache__/__init__.cpython-314.pyc",
+      "bytes": 181,
+      "sha256": "24cc8ae86fd3a5bcebfbb23ee15b7fc294c4ac7eebb9719f8ebd1d03f16e93ff",
+      "included_in_git": false,
+      "reason": "generated Python cache"
+    },
+    {
+      "archive_path": "New folder/MARKING_LOGIC_FIX.txt",
+      "workspace_path": "road_texture/MARKING_LOGIC_FIX.txt",
+      "bytes": 1797,
+      "sha256": "a0d9576d070e1837ef0322c689a97207df0340557a3d942e6e3b286051735df1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/OSM_TRAINING_SPEC.md",
+      "workspace_path": "road_texture/OSM_TRAINING_SPEC.md",
+      "bytes": 3222,
+      "sha256": "408c93d27ad01f14ae7e3d4dc82ee98fcdd988ec9df85e5c464f7e16deb74275",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/PLACEMENT_FIX.txt",
+      "workspace_path": "road_texture/PLACEMENT_FIX.txt",
+      "bytes": 3207,
+      "sha256": "e9707edd8037ec6f1100f496f81073f178e03aaa532c60166962ad8623b29b97",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/requirements.txt",
+      "workspace_path": "road_texture/requirements.txt",
+      "bytes": 169,
+      "sha256": "b97442055e016b86d40ac6718a3af0770d5f76ee74096615627b5767f9abff6b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/SAUDI_FIT_UPDATE.txt",
+      "workspace_path": "road_texture/SAUDI_FIT_UPDATE.txt",
+      "bytes": 5042,
+      "sha256": "2342831b79e5f569d9ca244c0676a54bf17c806739e406df19d08f0549e03947",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/app.js.backup-20261012-112034",
+      "workspace_path": "road_texture/ui/app.js.backup-20261012-112034",
+      "bytes": 320560,
+      "sha256": "818e5eeadddf0d927befb7a5118b83efe2420260143a101ff28dfdc9cc2024cd",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/building.js",
+      "workspace_path": "road_texture/ui/building.js",
+      "bytes": 37103,
+      "sha256": "12cbe31d68be70725428faa71f456b22c4e1f5e34fc97907bd00d4dc754bca19",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/denoise.js",
+      "workspace_path": "road_texture/ui/denoise.js",
+      "bytes": 25987,
+      "sha256": "ec80fe5ea41a6dad201de98aa7f1add30792860d90b41ccf64cc59606ea1c7d8",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/look.js",
+      "workspace_path": "road_texture/ui/look.js",
+      "bytes": 28967,
+      "sha256": "a1535ce5cccfab363f04e14cae0271699e48f72b0e501012d25ffb7d2647b2aa",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/belfast_sunset_puresky.jpg",
+      "workspace_path": "road_texture/ui/skies/belfast_sunset_puresky.jpg",
+      "bytes": 391155,
+      "sha256": "73f48d9e1b7efbe2dc8bf37863d821848790a6f52270d1b7e48259c65e0e9ea3",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/belfast_sunset_puresky_light.hdr",
+      "workspace_path": "road_texture/ui/skies/belfast_sunset_puresky_light.hdr",
+      "bytes": 1190247,
+      "sha256": "cec532d8dd382bcdca98d7010fa951a782f3295f98e8bd72ee453be8d0a64e98",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/belfast_sunset_puresky_thumb.jpg",
+      "workspace_path": "road_texture/ui/skies/belfast_sunset_puresky_thumb.jpg",
+      "bytes": 4073,
+      "sha256": "58fd57d0fc85c41eaedb6142857573e5e5a2de910a4e4fe3ad7572869f1577dd",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloofendal_48d_partly_cloudy_puresky.jpg",
+      "workspace_path": "road_texture/ui/skies/kloofendal_48d_partly_cloudy_puresky.jpg",
+      "bytes": 586777,
+      "sha256": "c8a7a250249b82d754b6cf5b5bc027fdc53574b2c763af996ab8227a4a726693",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloofendal_48d_partly_cloudy_puresky_light.hdr",
+      "workspace_path": "road_texture/ui/skies/kloofendal_48d_partly_cloudy_puresky_light.hdr",
+      "bytes": 1435119,
+      "sha256": "fd94c84997b8a3c353b62c2125a9b44e19509956986a126e472684432a02d798",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloofendal_48d_partly_cloudy_puresky_thumb.jpg",
+      "workspace_path": "road_texture/ui/skies/kloofendal_48d_partly_cloudy_puresky_thumb.jpg",
+      "bytes": 7257,
+      "sha256": "043ced8865a2f73c843ea57bf2ec4223593566fb0ecc002f90f566de76323142",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloofendal_overcast_puresky.jpg",
+      "workspace_path": "road_texture/ui/skies/kloofendal_overcast_puresky.jpg",
+      "bytes": 321825,
+      "sha256": "21f0fbb23e9a8147a9293cdd17408b87408e384c1cd7b6c501f884bfe1297fe9",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloofendal_overcast_puresky_light.hdr",
+      "workspace_path": "road_texture/ui/skies/kloofendal_overcast_puresky_light.hdr",
+      "bytes": 1174053,
+      "sha256": "5f98aa01d43a49cd899299751a978b3e5559a76300198b5dd2d9c68ecc4ad130",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloofendal_overcast_puresky_thumb.jpg",
+      "workspace_path": "road_texture/ui/skies/kloofendal_overcast_puresky_thumb.jpg",
+      "bytes": 3553,
+      "sha256": "6054fadafbbd3a140429be84f34ae71638bb87a8d616e32d8d8459317dccfbc5",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloppenheim_07_puresky.jpg",
+      "workspace_path": "road_texture/ui/skies/kloppenheim_07_puresky.jpg",
+      "bytes": 440084,
+      "sha256": "2d18bbbee03d7bfcac5966a14b73b4e5218f5a190b6adb0d60e1cad06053acab",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloppenheim_07_puresky_light.hdr",
+      "workspace_path": "road_texture/ui/skies/kloppenheim_07_puresky_light.hdr",
+      "bytes": 1282823,
+      "sha256": "c18aa40364d1b5aa788f309f1c64d891c386e6f8e7d958c329f7470489e04f8a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/kloppenheim_07_puresky_thumb.jpg",
+      "workspace_path": "road_texture/ui/skies/kloppenheim_07_puresky_thumb.jpg",
+      "bytes": 4945,
+      "sha256": "71fde73e50caf263ff5dbba6ed832c3ae347b2b56475b58d21c6f62dc1393386",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/README.md",
+      "workspace_path": "road_texture/ui/skies/README.md",
+      "bytes": 1535,
+      "sha256": "e107794ff69168e802bdde99738b46483019d2edf7ac3d8b8b4340e20434cc8c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/skies/skies.json",
+      "workspace_path": "road_texture/ui/skies/skies.json",
+      "bytes": 2129,
+      "sha256": "b9734983ec5576687bb45fb7f7fcbc82331ec8beb1240b592e693ffd6aef6d82",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/sky_blender.js",
+      "workspace_path": "road_texture/ui/sky_blender.js",
+      "bytes": 19918,
+      "sha256": "6119752734b321cddf6db646d05fd85f5c0f53977bf91303a947abd983c2afde",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/sky_worker.js",
+      "workspace_path": "road_texture/ui/sky_worker.js",
+      "bytes": 344,
+      "sha256": "222407dfcfd84255649dd52df988717a44952169f4ddb6e10023eca1e5c6fbf1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/topview.js",
+      "workspace_path": "road_texture/ui/topview.js",
+      "bytes": 6988,
+      "sha256": "ad218435271a0495c2c1c22154a40ae166ec208b3c6d5fa831f430a6758d070a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/blender-sky/LICENSES.txt",
+      "workspace_path": "road_texture/ui/vendor/blender-sky/LICENSES.txt",
+      "bytes": 2478,
+      "sha256": "8799bdd836d308c7d8f76fdfa94b20dcb1152e5f9e97153b1245735dfc83fa51",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/oidn/LICENSE.txt",
+      "workspace_path": "road_texture/ui/vendor/oidn/LICENSE.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/oidn/README.txt",
+      "workspace_path": "road_texture/ui/vendor/oidn/README.txt",
+      "bytes": 655,
+      "sha256": "c795cef0732428e229a6f1b3a651c06d1881c8daa187ca86b20e1a267dfb3bd1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/oidn/rt_hdr_calb_cnrm.tza",
+      "workspace_path": "road_texture/ui/vendor/oidn/rt_hdr_calb_cnrm.tza",
+      "bytes": 1841160,
+      "sha256": "d0057057bd76c64e3e67b449728ef8f4fd2f11ccfb74c1e59b9d50dafd50ee0e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/controls/OrbitControls.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/controls/OrbitControls.js",
+      "bytes": 40755,
+      "sha256": "3d79d07ecb686b4e5d93232eedab255331c1beef711e13164eaa1f68655a5f2b",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/libs/fflate.module.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/libs/fflate.module.js",
+      "bytes": 89384,
+      "sha256": "209a4412eb48ce609edb4391992a792ffcc3983d30ee7e2b0b89a8c470f3cd8a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/loaders/EXRLoader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/loaders/EXRLoader.js",
+      "bytes": 86154,
+      "sha256": "1355b32a2ee1226bffd0f96558f3d21e300832813ab70d51ec971025ebc34d5d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/loaders/GLTFLoader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/loaders/GLTFLoader.js",
+      "bytes": 117570,
+      "sha256": "131c0f78c01d19368ae495caa65b3adaa10487810a36a05bb5901b769a35ac16",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/loaders/HDRLoader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/loaders/HDRLoader.js",
+      "bytes": 12079,
+      "sha256": "0986b578f9acd14cec74e5ee85e07f45e681b40bcd229a601a0391201f9b5ff1",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/math/SimplexNoise.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/math/SimplexNoise.js",
+      "bytes": 15148,
+      "sha256": "4b1455617135e6b477de76244de07547d95570643379b72f4758e50161b06072",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/objects/Sky.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/objects/Sky.js",
+      "bytes": 11526,
+      "sha256": "34121b60a3bd9adc004a5a637f6135e9d2b72757eeb9e476ae1988fe2db6a9fb",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/EffectComposer.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/EffectComposer.js",
+      "bytes": 8501,
+      "sha256": "4e079a5886152d7e529a59aef644e968ab4d32c6a33ce016b36bf29b2eac26f7",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/GTAOPass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/GTAOPass.js",
+      "bytes": 19910,
+      "sha256": "a277f848d1035c751c54d9706e579aeb74689126ced25723e53d52ac3f26f445",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/MaskPass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/MaskPass.js",
+      "bytes": 4694,
+      "sha256": "7cd08eee9d5d6f5578beaddbdcbe9c384f6873810af27f22ab7db3ceeb127aa3",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/OutputPass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/OutputPass.js",
+      "bytes": 4184,
+      "sha256": "02e4a261af34de71338185e9e87f0cbe5cba9115608d984363e1269dec1d2272",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/Pass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/Pass.js",
+      "bytes": 4218,
+      "sha256": "444b409c235ead986893c472e720da1b779a56985c7d10b279c7944b52bd61c5",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/RenderPass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/RenderPass.js",
+      "bytes": 4280,
+      "sha256": "817f6c3cdcd0fd41515d112359ea0532568eefb5aabd3b33903957ebca1b8a6a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/ShaderPass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/ShaderPass.js",
+      "bytes": 3228,
+      "sha256": "e2500a5913b26bbf5148ceaae644c6edcff06a18b01494ee37bf856353d2ab9d",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/postprocessing/UnrealBloomPass.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/postprocessing/UnrealBloomPass.js",
+      "bytes": 15397,
+      "sha256": "ba8f2fcadfa6588384c9473498f974d81d120f02f0e63a0e59c265202a006b5a",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/shaders/CopyShader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/shaders/CopyShader.js",
+      "bytes": 729,
+      "sha256": "a33057d5ac91c43304c186ac0e8816e62bb2ed471d3a00ff3018dfd5c0389718",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/shaders/GTAOShader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/shaders/GTAOShader.js",
+      "bytes": 12166,
+      "sha256": "cdea7be60452f61105375d2c18e4da2e8ce7b39a89246b1bb8fbf79319d58cfd",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/shaders/LuminosityHighPassShader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/shaders/LuminosityHighPassShader.js",
+      "bytes": 1291,
+      "sha256": "5044f780b6e6cf863947f64c36fe1587132f7fbe395ada863cd1e5f0388dcf1e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/shaders/OutputShader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/shaders/OutputShader.js",
+      "bytes": 1876,
+      "sha256": "353479f77a8d7e2629d49ccac9fc2f5dbfdda5442e0adf867b00377a2fcb0cb2",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/shaders/PoissonDenoiseShader.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/shaders/PoissonDenoiseShader.js",
+      "bytes": 7080,
+      "sha256": "61da074a9ad8b2139dd164c96b8b62c299f056ce06c216e1f707c5151d997602",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/utils/BufferGeometryUtils.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/utils/BufferGeometryUtils.js",
+      "bytes": 37712,
+      "sha256": "9fb63427ce6641fa14fd0baff9cc4d1b5f9c3d85fd084bf2e90e803c44ec1797",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/addons/utils/SkeletonUtils.js",
+      "workspace_path": "road_texture/ui/vendor/three/addons/utils/SkeletonUtils.js",
+      "bytes": 11535,
+      "sha256": "b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/LICENSE",
+      "workspace_path": "road_texture/ui/vendor/three/LICENSE",
+      "bytes": 1081,
+      "sha256": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/OrbitControls.js",
+      "workspace_path": "road_texture/ui/vendor/three/OrbitControls.js",
+      "bytes": 32150,
+      "sha256": "e9c4f26866d39a36c8c9e8215e7d2a90a8a0b50ea6d44a005906e3d1fc726b8f",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/README.txt",
+      "workspace_path": "road_texture/ui/vendor/three/README.txt",
+      "bytes": 918,
+      "sha256": "ed8dc2d66fea25ed8ac8958ad8b673e967c68f7c1f84f5843b1390705f2684af",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/three.core.min.js",
+      "workspace_path": "road_texture/ui/vendor/three/three.core.min.js",
+      "bytes": 389488,
+      "sha256": "28c11e72749c6d4457030f78548fa3fe1738fb197d384bc0505e28ce32cc8d3e",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three/three.module.min.js",
+      "workspace_path": "road_texture/ui/vendor/three/three.module.min.js",
+      "bytes": 376099,
+      "sha256": "0132715e4999a46b3cdc531f5492e372942156cd2575c91375da32210f5499df",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three-gpu-pathtracer/index.module.js",
+      "workspace_path": "road_texture/ui/vendor/three-gpu-pathtracer/index.module.js",
+      "bytes": 254672,
+      "sha256": "fa6ee541aa68fff894622a02606874db392051299f7d99dac174ec4dfffe87cf",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three-gpu-pathtracer/LICENSE",
+      "workspace_path": "road_texture/ui/vendor/three-gpu-pathtracer/LICENSE",
+      "bytes": 1072,
+      "sha256": "2df239f3787d174fbd6ead7bc4c748bee526564aa2e67315afcae47e15552e00",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three-mesh-bvh/index.module.js",
+      "workspace_path": "road_texture/ui/vendor/three-mesh-bvh/index.module.js",
+      "bytes": 290630,
+      "sha256": "4a1f29ae93208d5f97a1652182c2d3133ce9cf51a6ffffc04f4d20255bf21afe",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/vendor/three-mesh-bvh/LICENSE",
+      "workspace_path": "road_texture/ui/vendor/three-mesh-bvh/LICENSE",
+      "bytes": 1072,
+      "sha256": "b106ef6198a9862ed2b5b873e944ecf3583c631a84a7462d400ecc1910ce7fee",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/ui/view3d.js",
+      "workspace_path": "road_texture/ui/view3d.js",
+      "bytes": 179798,
+      "sha256": "d7f24e1e3e9177afad3a25107f08f54c616f0475620939d61fd857ccad46637c",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/update.bat",
+      "workspace_path": "road_texture/update.bat",
+      "bytes": 2357,
+      "sha256": "dedfc8d90c418cf7b5b56c5be6157b1250433799f854575d2823c47b7fd73bef",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    },
+    {
+      "archive_path": "New folder/UPDATE_NOTES.md",
+      "workspace_path": "road_texture/UPDATE_NOTES.md",
+      "bytes": 3567,
+      "sha256": "12247b4cf78a2dc13282f7657196d8717a30e8771dadf34c6deb975c1cb56c72",
+      "included_in_git": true,
+      "reason": "supplied project file"
+    }
+  ]
+}

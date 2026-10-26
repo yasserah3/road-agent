@@ -1,0 +1,442 @@
+{
+  "materials": [
+    {
+      "id": "asphalt_pit_lane",
+      "name": "Asphalt, fine grey",
+      "kind": "asphalt",
+      "size_m": [
+        2.0,
+        2.0
+      ],
+      "colour": "asphalt_pit_lane_diff.jpg",
+      "normal": "asphalt_pit_lane_normal.jpg",
+      "roughness": "asphalt_pit_lane_rough.jpg",
+      "source": "https://polyhaven.com/a/asphalt_pit_lane",
+      "title": "Asphalt Pit Lane",
+      "authors": [
+        "Dimitrios Savva"
+      ],
+      "licence": "CC0 1.0",
+      "bump_default": "asphalt",
+      "height": "asphalt_pit_lane_height.jpg",
+      "ao": "asphalt_pit_lane_ao.jpg",
+      "relief_m": 0.004
+    },
+    {
+      "id": "clean_asphalt",
+      "name": "Asphalt, new and dark",
+      "kind": "asphalt",
+      "size_m": [
+        2.1,
+        2.1
+      ],
+      "colour": "clean_asphalt_diff.jpg",
+      "normal": "clean_asphalt_normal.jpg",
+      "roughness": "clean_asphalt_rough.jpg",
+      "source": "https://polyhaven.com/a/clean_asphalt",
+      "title": "Clean Asphalt",
+      "authors": [
+        "Dimitrios Savva"
+      ],
+      "licence": "CC0 1.0",
+      "height": "clean_asphalt_height.jpg",
+      "ao": "clean_asphalt_ao.jpg",
+      "relief_m": 0.004
+    },
+    {
+      "id": "asphalt_04",
+      "name": "Asphalt, old and worn",
+      "kind": "asphalt",
+      "size_m": [
+        4.04,
+        4.04
+      ],
+      "colour": "asphalt_04_diff.jpg",
+      "normal": "asphalt_04_normal.jpg",
+      "roughness": "asphalt_04_rough.jpg",
+      "source": "https://polyhaven.com/a/asphalt_04",
+      "title": "Asphalt 04",
+      "authors": [
+        "Jenelle van Heerden",
+        "Sergej Majboroda"
+      ],
+      "licence": "CC0 1.0",
+      "height": "asphalt_04_height.jpg",
+      "ao": "asphalt_04_ao.jpg",
+      "relief_m": 0.008
+    },
+    {
+      "id": "concrete_pavers_02",
+      "name": "Concrete pavers, grey blocks",
+      "kind": "paving",
+      "size_m": [
+        2.0,
+        2.0
+      ],
+      "colour": "concrete_pavers_02_diff.jpg",
+      "normal": "concrete_pavers_02_normal.jpg",
+      "roughness": "concrete_pavers_02_rough.jpg",
+      "source": "https://polyhaven.com/a/concrete_pavers_02",
+      "title": "Concrete Pavers 02",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0 1.0",
+      "height": "concrete_pavers_02_height.jpg",
+      "ao": "concrete_pavers_02_ao.jpg",
+      "relief_m": 0.012
+    },
+    {
+      "id": "square_concrete_pavers",
+      "name": "Square concrete slabs",
+      "kind": "paving",
+      "size_m": [
+        1.8,
+        1.8
+      ],
+      "colour": "square_concrete_pavers_diff.jpg",
+      "normal": "square_concrete_pavers_normal.jpg",
+      "roughness": "square_concrete_pavers_rough.jpg",
+      "source": "https://polyhaven.com/a/square_concrete_pavers",
+      "title": "Square Concrete Pavers",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0 1.0",
+      "height": "square_concrete_pavers_height.jpg",
+      "ao": "square_concrete_pavers_ao.jpg",
+      "relief_m": 0.012
+    },
+    {
+      "id": "hexagonal_concrete_paving",
+      "name": "Hexagonal concrete paving",
+      "kind": "paving",
+      "size_m": [
+        1.6,
+        1.6
+      ],
+      "colour": "hexagonal_concrete_paving_diff.jpg",
+      "normal": "hexagonal_concrete_paving_normal.jpg",
+      "roughness": "hexagonal_concrete_paving_rough.jpg",
+      "source": "https://polyhaven.com/a/hexagonal_concrete_paving",
+      "title": "Hexagonal Concrete Paving",
+      "authors": [
+        "Stephan Seeliger"
+      ],
+      "licence": "CC0 1.0",
+      "height": "hexagonal_concrete_paving_height.jpg",
+      "ao": "hexagonal_concrete_paving_ao.jpg",
+      "relief_m": 0.01
+    },
+    {
+      "id": "brick_pavement",
+      "name": "Red brick pavement",
+      "kind": "paving",
+      "size_m": [
+        2.0,
+        2.0
+      ],
+      "colour": "brick_pavement_diff.jpg",
+      "normal": "brick_pavement_normal.jpg",
+      "roughness": "brick_pavement_rough.jpg",
+      "source": "https://polyhaven.com/a/brick_pavement",
+      "title": "Brick Pavement",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "licence": "CC0 1.0",
+      "height": "brick_pavement_height.jpg",
+      "ao": "brick_pavement_ao.jpg",
+      "relief_m": 0.015
+    },
+    {
+      "id": "floor_pattern_02",
+      "name": "Cobblestone fans, grey granite",
+      "kind": "paving",
+      "pattern": "fan",
+      "quarter_turns": false,
+      "size_m": [
+        1.2,
+        1.2
+      ],
+      "colour": "floor_pattern_02_diff.jpg",
+      "normal": "floor_pattern_02_normal.jpg",
+      "roughness": "floor_pattern_02_rough.jpg",
+      "source": "https://polyhaven.com/a/floor_pattern_02",
+      "title": "Floor Pattern 02",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0 1.0",
+      "height": "floor_pattern_02_height.jpg",
+      "ao": "floor_pattern_02_ao.jpg",
+      "relief_m": 0.008
+    },
+    {
+      "id": "patterned_cobblestone",
+      "name": "Cobblestone fans, dark and worn",
+      "kind": "paving",
+      "pattern": "fan",
+      "quarter_turns": false,
+      "size_m": [
+        2.5,
+        2.5
+      ],
+      "colour": "patterned_cobblestone_diff.jpg",
+      "normal": "patterned_cobblestone_normal.jpg",
+      "roughness": "patterned_cobblestone_rough.jpg",
+      "source": "https://polyhaven.com/a/patterned_cobblestone",
+      "title": "Patterned Cobblestone",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0 1.0",
+      "height": "patterned_cobblestone_height.jpg",
+      "ao": "patterned_cobblestone_ao.jpg",
+      "relief_m": 0.025
+    },
+    {
+      "id": "concrete_floor_01",
+      "name": "Concrete, exposed aggregate",
+      "kind": "concrete",
+      "size_m": [
+        2.0,
+        2.0
+      ],
+      "colour": "concrete_floor_01_diff.jpg",
+      "normal": "concrete_floor_01_normal.jpg",
+      "roughness": "concrete_floor_01_rough.jpg",
+      "source": "https://polyhaven.com/a/concrete_floor_01",
+      "title": "Concrete Floor 01",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0 1.0",
+      "bump_default": "concrete",
+      "height": "concrete_floor_01_height.jpg",
+      "ao": "concrete_floor_01_ao.jpg",
+      "relief_m": 0.003
+    },
+    {
+      "id": "brushed_concrete_03",
+      "name": "Concrete, brushed",
+      "quarter_turns": false,
+      "kind": "concrete",
+      "size_m": [
+        2.0,
+        2.0
+      ],
+      "colour": "brushed_concrete_03_diff.jpg",
+      "normal": "brushed_concrete_03_normal.jpg",
+      "roughness": "brushed_concrete_03_rough.jpg",
+      "source": "https://polyhaven.com/a/brushed_concrete_03",
+      "title": "Brushed Concrete 03",
+      "authors": [
+        "Amal Kumar"
+      ],
+      "licence": "CC0 1.0",
+      "height": "brushed_concrete_03_height.jpg",
+      "ao": "brushed_concrete_03_ao.jpg",
+      "relief_m": 0.003
+    },
+    {
+      "id": "dense_sand",
+      "name": "Sand, pale desert",
+      "kind": "ground",
+      "size_m": [
+        1.8,
+        1.8
+      ],
+      "colour": "dense_sand_diff.jpg",
+      "normal": "dense_sand_normal.jpg",
+      "roughness": "dense_sand_rough.jpg",
+      "source": "https://polyhaven.com/a/dense_sand",
+      "title": "Dense Sand",
+      "authors": [
+        "Dimitrios Savva"
+      ],
+      "licence": "CC0 1.0",
+      "height": "dense_sand_height.jpg",
+      "ao": "dense_sand_ao.jpg",
+      "relief_m": 0.012,
+      "mix_with": "sandy_gravel_02"
+    },
+    {
+      "id": "sand_01",
+      "name": "Sand, pale with patches",
+      "kind": "ground",
+      "size_m": [
+        1.5,
+        1.5
+      ],
+      "colour": "sand_01_diff.jpg",
+      "normal": "sand_01_normal.jpg",
+      "roughness": "sand_01_rough.jpg",
+      "source": "https://polyhaven.com/a/sand_01",
+      "title": "Sand 01",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0 1.0",
+      "height": "sand_01_height.jpg",
+      "ao": "sand_01_ao.jpg",
+      "relief_m": 0.015,
+      "mix_with": "dense_sand"
+    },
+    {
+      "id": "gravelly_sand",
+      "name": "Sand with gravel",
+      "kind": "ground",
+      "size_m": [
+        2.48,
+        2.48
+      ],
+      "colour": "gravelly_sand_diff.jpg",
+      "normal": "gravelly_sand_normal.jpg",
+      "roughness": "gravelly_sand_rough.jpg",
+      "source": "https://polyhaven.com/a/gravelly_sand",
+      "title": "Gravelly Sand",
+      "authors": [
+        "Dario Barresi"
+      ],
+      "licence": "CC0 1.0",
+      "height": "gravelly_sand_height.jpg",
+      "ao": "gravelly_sand_ao.jpg",
+      "relief_m": 0.02,
+      "mix_with": "dry_ground_rocks"
+    },
+    {
+      "id": "sandy_gravel_02",
+      "name": "Gravel, sandy brown",
+      "kind": "ground",
+      "size_m": [
+        2.53,
+        2.53
+      ],
+      "colour": "sandy_gravel_02_diff.jpg",
+      "normal": "sandy_gravel_02_normal.jpg",
+      "roughness": "sandy_gravel_02_rough.jpg",
+      "source": "https://polyhaven.com/a/sandy_gravel_02",
+      "title": "Sandy Gravel 02",
+      "authors": [
+        "Dario Barresi"
+      ],
+      "licence": "CC0 1.0",
+      "height": "sandy_gravel_02_height.jpg",
+      "ao": "sandy_gravel_02_ao.jpg",
+      "relief_m": 0.025,
+      "mix_with": "dense_sand"
+    },
+    {
+      "id": "sandy_gravel",
+      "name": "Gravel, pale grey",
+      "kind": "ground",
+      "size_m": [
+        2.1,
+        2.1
+      ],
+      "colour": "sandy_gravel_diff.jpg",
+      "normal": "sandy_gravel_normal.jpg",
+      "roughness": "sandy_gravel_rough.jpg",
+      "source": "https://polyhaven.com/a/sandy_gravel",
+      "title": "Sandy Gravel",
+      "authors": [
+        "Charlotte Baglioni"
+      ],
+      "licence": "CC0 1.0",
+      "height": "sandy_gravel_height.jpg",
+      "ao": "sandy_gravel_ao.jpg",
+      "relief_m": 0.03,
+      "mix_with": "sand_01"
+    },
+    {
+      "id": "dry_ground_rocks",
+      "name": "Dry ground with stones",
+      "kind": "ground",
+      "size_m": [
+        4.0,
+        4.0
+      ],
+      "colour": "dry_ground_rocks_diff.jpg",
+      "normal": "dry_ground_rocks_normal.jpg",
+      "roughness": "dry_ground_rocks_rough.jpg",
+      "source": "https://polyhaven.com/a/dry_ground_rocks",
+      "title": "Dry Ground Rocks",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0 1.0",
+      "height": "dry_ground_rocks_height.jpg",
+      "ao": "dry_ground_rocks_ao.jpg",
+      "relief_m": 0.06,
+      "mix_with": "gravelly_sand"
+    },
+    {
+      "id": "brown_mud_dry",
+      "name": "Dry earth, brown",
+      "kind": "ground",
+      "size_m": [
+        1.3,
+        1.3
+      ],
+      "colour": "brown_mud_dry_diff.jpg",
+      "normal": "brown_mud_dry_normal.jpg",
+      "roughness": "brown_mud_dry_rough.jpg",
+      "source": "https://polyhaven.com/a/brown_mud_dry",
+      "title": "Brown Mud Dry",
+      "authors": [
+        "Rob Tuytel"
+      ],
+      "licence": "CC0 1.0",
+      "height": "brown_mud_dry_height.jpg",
+      "ao": "brown_mud_dry_ao.jpg",
+      "relief_m": 0.02,
+      "mix_with": "red_sand"
+    },
+    {
+      "id": "mud_cracked_dry_03",
+      "name": "Cracked dry mud",
+      "kind": "ground",
+      "size_m": [
+        1.5,
+        1.5
+      ],
+      "colour": "mud_cracked_dry_03_diff.jpg",
+      "normal": "mud_cracked_dry_03_normal.jpg",
+      "roughness": "mud_cracked_dry_03_rough.jpg",
+      "source": "https://polyhaven.com/a/mud_cracked_dry_03",
+      "title": "Mud Cracked Dry 03",
+      "authors": [
+        "Dario Barresi",
+        "Dimitrios Savva"
+      ],
+      "licence": "CC0 1.0",
+      "height": "mud_cracked_dry_03_height.jpg",
+      "ao": "mud_cracked_dry_03_ao.jpg",
+      "relief_m": 0.02,
+      "mix_with": "sand_01"
+    },
+    {
+      "id": "red_sand",
+      "name": "Red sand",
+      "kind": "ground",
+      "size_m": [
+        3.0,
+        3.0
+      ],
+      "colour": "red_sand_diff.jpg",
+      "normal": "red_sand_normal.jpg",
+      "roughness": "red_sand_rough.jpg",
+      "source": "https://polyhaven.com/a/red_sand",
+      "title": "Red Sand",
+      "authors": [
+        "Rohit Seervi"
+      ],
+      "licence": "CC0 1.0",
+      "height": "red_sand_height.jpg",
+      "ao": "red_sand_ao.jpg",
+      "relief_m": 0.015,
+      "mix_with": "brown_mud_dry"
+    }
+  ]
+}

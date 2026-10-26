@@ -1,0 +1,11 @@
+# Runtime and generated data; the supplied source and asset libraries remain tracked.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.env
+.env.*
+!.env.example
+road_texture/workspace/
+road_texture/workspace-backup-*.zip
