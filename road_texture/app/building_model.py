@@ -1,0 +1,236 @@
+"""Versioned building design data. No render meshes or editor state live here."""
+
+from copy import deepcopy
+import math
+import uuid
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+
+SCHEMA_VERSION = 2
+EntityId = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{2,63}$")]
+BuildingId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]
+Coordinate = Annotated[float, Field(strict=True, ge=-5000, le=5000, allow_inf_nan=False)]
+Size = Annotated[float, Field(strict=True, ge=0.5, le=2000, allow_inf_nan=False)]
+Height = Annotated[float, Field(strict=True, ge=0.1, le=100, allow_inf_nan=False)]
+MaterialId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+
+def new_id(prefix):
+    return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def legacy_id(building_id, path, prefix):
+    return f"{prefix}_{uuid.uuid5(uuid.NAMESPACE_URL, 'rta:' + building_id + ':' + path).hex}"
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", validate_default=True)
+
+
+class Axes(Record):
+    up: Literal["Y"] = "Y"
+    front: Literal["-Z"] = "-Z"
+
+
+class Defaults(Record):
+    wall_thickness_m: Annotated[float, Field(strict=True, ge=0.02, le=5, allow_inf_nan=False)] = 0.2
+    slab_thickness_m: Annotated[float, Field(strict=True, ge=0.02, le=5, allow_inf_nan=False)] = 0.2
+
+
+class Rect(Record):
+    x: Coordinate
+    z: Coordinate
+    w: Size
+    l: Size
+
+
+class Footprint(Record):
+    id: EntityId
+    kind: Literal["rectangle"] = "rectangle"
+    rect: Rect
+
+
+class Point(Record):
+    x: Coordinate
+    z: Coordinate
+
+
+class WallMaterials(Record):
+    left: MaterialId | None = None
+    right: MaterialId | None = None
+
+
+class Wall(Record):
+    id: EntityId
+    start: Point
+    end: Point
+    thickness_m: Annotated[float, Field(strict=True, ge=0.02, le=5, allow_inf_nan=False)] = 0.2
+    height_m: Height | None = None  # None inherits the storey's height.
+    materials: WallMaterials = Field(default_factory=WallMaterials)
+
+    @model_validator(mode="after")
+    def nonzero(self):
+        if math.hypot(self.end.x - self.start.x, self.end.z - self.start.z) < 0.001:
+            raise ValueError("wall endpoints must be distinct")
+        return self
+
+
+class BoundaryEdge(Record):
+    wall_id: EntityId
+    reversed: bool = False
+
+
+class RoomMaterials(Record):
+    floor: MaterialId | None = None
+    ceiling: MaterialId | None = None
+
+
+class Room(Record):
+    id: EntityId
+    name: Annotated[str, StringConstraints(min_length=1, max_length=80)] = "Room"
+    boundary: Annotated[list[BoundaryEdge], Field(min_length=3, max_length=2000)]
+    materials: RoomMaterials = Field(default_factory=RoomMaterials)
+
+
+class Opening(Record):
+    id: EntityId
+    wall_id: EntityId
+    kind: Literal["door", "window"] = "door"
+    offset_m: Annotated[float, Field(strict=True, ge=0, le=10000, allow_inf_nan=False)] = 0.0
+    width_m: Size = 1.0
+    height_m: Height = 2.1
+    sill_m: Annotated[float, Field(strict=True, ge=0, le=100, allow_inf_nan=False)] = 0.0
+    facing: Literal["left", "right"] = "left"
+    asset_id: MaterialId | None = None
+
+
+class Storey(Record):
+    id: EntityId
+    kind: Literal["floor", "roof"] = "floor"
+    height_m: Height = 3.0
+    footprint: Footprint | None = None
+    walls: Annotated[list[Wall], Field(max_length=2000)] = Field(default_factory=list)
+    rooms: Annotated[list[Room], Field(max_length=1000)] = Field(default_factory=list)
+    openings: Annotated[list[Opening], Field(max_length=1000)] = Field(default_factory=list)
+
+
+class Building(Record):
+    schema_version: Literal[2] = SCHEMA_VERSION
+    id: BuildingId
+    revision: Annotated[int, Field(strict=True, ge=0)] = 0
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] = "Building"
+    preset: Annotated[str, StringConstraints(min_length=1, max_length=40)] = "block"
+    units: Literal["m"] = "m"
+    axes: Axes = Field(default_factory=Axes)
+    defaults: Defaults = Field(default_factory=Defaults)
+    storeys: Annotated[list[Storey], Field(max_length=200)] = Field(default_factory=list)
+    object: BuildingId | None = None
+
+    @model_validator(mode="after")
+    def relationships(self):
+        seen = {self.id}
+        def claim(entity):
+            if entity.id in seen:
+                raise ValueError(f"duplicate entity id: {entity.id}")
+            seen.add(entity.id)
+        for index, storey in enumerate(self.storeys):
+            claim(storey)
+            if storey.kind == "roof" and index != len(self.storeys) - 1:
+                raise ValueError("only the final storey may be a roof")
+            if storey.footprint:
+                claim(storey.footprint)
+            walls = {wall.id: wall for wall in storey.walls}
+            for entity in [*storey.walls, *storey.rooms, *storey.openings]:
+                claim(entity)
+            if storey.kind == "roof" and (storey.walls or storey.rooms or storey.openings):
+                raise ValueError("structural entities belong to floor storeys")
+            for room in storey.rooms:
+                refs = [edge.wall_id for edge in room.boundary]
+                if len(set(refs)) != len(refs) or any(ref not in walls for ref in refs):
+                    raise ValueError(f"room {room.id} needs distinct walls on its own storey")
+            for opening in storey.openings:
+                wall = walls.get(opening.wall_id)
+                if wall is None:
+                    raise ValueError(f"opening {opening.id} references a missing wall")
+                length = math.hypot(wall.end.x - wall.start.x, wall.end.z - wall.start.z)
+                if opening.offset_m + opening.width_m > length + 1e-6:
+                    raise ValueError(f"opening {opening.id} extends beyond its wall")
+                if opening.sill_m + opening.height_m > (wall.height_m or storey.height_m) + 1e-6:
+                    raise ValueError(f"opening {opening.id} extends above its wall")
+        return self
+
+
+def _legacy_number(value, low, high, default):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return default if math.isnan(number) else round(min(high, max(low, number)), 3)
+
+
+def migrate_legacy(raw, building_id):
+    """Non-mutating v1 migration; identity derives from file ID and original index."""
+    if not isinstance(raw, dict):
+        raise ValueError("building must be an object")
+    if "storeys" in raw:
+        raise ValueError("storeys require schema_version 2; legacy levels cannot replace them")
+    levels = raw.get("levels", [])
+    if levels is None:
+        levels = []
+    if not isinstance(levels, list):
+        raise ValueError("levels must be a list")
+    storeys = []
+    for index, level in enumerate(levels[:200]):
+        if not isinstance(level, dict):
+            continue  # Preserve the old legacy parser's behavior.
+        sid = legacy_id(building_id, f"levels/{index}", "sty")
+        rect = level.get("rect")
+        footprint = None
+        if isinstance(rect, dict):
+            normalized = {key: _legacy_number(rect.get(key), *limits) for key, limits in {
+                "x": (-5000, 5000, 0.0), "z": (-5000, 5000, 0.0),
+                "w": (0.5, 2000, 10.0), "l": (0.5, 2000, 10.0),
+            }.items()}
+            footprint = {"id": legacy_id(building_id, f"levels/{index}/rect", "fp"), "rect": normalized}
+        storeys.append({"id": sid, "kind": "roof" if level.get("kind") == "roof" else "floor",
+                        "height_m": _legacy_number(level.get("h"), 0.1, 100, 3.0), "footprint": footprint})
+    roofs = [s for s in storeys if s["kind"] == "roof"]
+    result = {"schema_version": SCHEMA_VERSION, "id": building_id,
+              "name": str(raw.get("name") or "Building").strip()[:80] or "Building",
+              "preset": str(raw.get("preset") or "block")[:40],
+              "storeys": [s for s in storeys if s["kind"] != "roof"] + roofs[-1:]}
+    if raw.get("object"):
+        result["object"] = raw["object"]
+    return result
+
+
+def check(raw, building_id=None):
+    """Canonicalize v1/v2 input. Unknown future versions never downgrade silently."""
+    if not isinstance(raw, dict):
+        raise ValueError("building must be an object")
+    version = raw.get("schema_version", 1)
+    if type(version) is not int or version not in (1, SCHEMA_VERSION):
+        raise ValueError(f"unsupported building schema version: {version}")
+    bid = building_id or raw.get("id") or uuid.uuid4().hex[:12]
+    if version == 1:
+        data = migrate_legacy(raw, bid)
+    else:
+        data = deepcopy(raw)
+        data.pop("migration_required", None)  # Read-only API transport metadata.
+        data.pop("export_revision", None)
+        if building_id and raw.get("id", building_id) != building_id:
+            raise ValueError("building id cannot change")
+        data["id"] = bid
+    try:
+        return Building.model_validate(data).model_dump(mode="json", exclude_none=False)
+    except ValidationError as exc:
+        raise ValueError("; ".join(f"{'.'.join(map(str, e['loc'])) or 'building'}: {e['msg']}" for e in exc.errors())) from exc
+
+
+def has_structure(building):
+    return any(s["walls"] or s["rooms"] or s["openings"] for s in building["storeys"])
+
+
+def elevation(building, index):
+    return sum(storey["height_m"] for storey in building["storeys"][:index])

@@ -1,0 +1,11 @@
+{
+  "name": "Legacy stepped block",
+  "preset": "block",
+  "object": "111111111111",
+  "levels": [
+    {"kind": "floor", "h": 4.0, "rect": {"x": 2.0, "z": -1.0, "w": 16.0, "l": 12.0}},
+    {"kind": "floor", "h": 3.0, "rect": null},
+    {"kind": "floor", "h": 3.0, "rect": {"x": 2.0, "z": -1.0, "w": 12.0, "l": 10.0}},
+    {"kind": "roof", "h": 0.6, "rect": {"x": 2.0, "z": -1.0, "w": 12.0, "l": 10.0}}
+  ]
+}

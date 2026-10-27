@@ -70,7 +70,7 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     const expanded = workspace.classList.toggle('dc-console-open');
     find('#dcConsoleToggle').setAttribute('aria-expanded', String(expanded));
   });
-  find('#dcFloorSelect').addEventListener('change', event => selectLevel(Number(event.target.value)));
+  find('#dcFloorSelect').addEventListener('change', event => selectLevel(state().cur.storeys.findIndex(s => s.id === event.target.value)));
   find('#dcFloorDown').addEventListener('click', () => selectLevel(state().sel - 1));
   find('#dcFloorUp').addEventListener('click', () => selectLevel(state().sel + 1));
   find('#btnBdGrid').addEventListener('click', () => {
@@ -78,28 +78,28 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     button.setAttribute('aria-pressed', String(visible)); toggleGrid(visible);
   });
   function render() {
-    const model = state(), building = model.cur, levels = building ? building.levels : [];
+    const model = state(), building = model.cur, levels = building ? building.storeys : [];
     const level = levels[model.sel], drawing = !!model.draw;
     const label = index => levelName(levels, index);
     const select = find('#dcFloorSelect');
-    const signature = levels.map((level, index) => `${index}:${level.kind}`).join('|');
+    const signature = levels.map(level => `${level.id}:${level.kind}`).join('|');
     if (select.dataset.signature !== signature) {
       select.replaceChildren();
       if (!levels.length) select.add(new Option('No levels', ''));
-      else levels.forEach((_, index) => select.add(new Option(label(index), String(index))));
+      else levels.forEach((storey, index) => select.add(new Option(label(index), storey.id)));
       select.dataset.signature = signature;
     }
-    select.disabled = !levels.length; select.value = level ? String(model.sel) : '';
+    select.disabled = !levels.length; select.value = level ? level.id : '';
     find('#dcFloorDown').disabled = !level || model.sel <= 0;
     find('#dcFloorUp').disabled = !level || model.sel >= levels.length - 1;
-    find('[data-dc-tool="footprint"]').disabled = !level;
+    find('[data-dc-tool="footprint"]').disabled = find('#btnLvDraw').disabled;
     find('[data-dc-tool="footprint"]').setAttribute('aria-pressed', String(drawing));
     find('[data-dc-tool="select"]').setAttribute('aria-pressed', String(!drawing));
-    find('#dcSelectionWidget').hidden = !level || drawing;
+    find('#dcSelectionWidget').hidden = !level || drawing || find('#btnLvDraw').disabled;
     find('#dcLibraryEmpty').hidden = !!model.list.length;
     find('#dcViewTitle').textContent = building ? building.name : 'New building';
     find('#dcToolStatus').textContent = drawing ? 'Footprint tool · drag to draw' : 'Select tool';
-    find('#dcSummary').textContent = building ? `${levels.length} level${levels.length === 1 ? '' : 's'} · ${levels.filter(l => l.rect).length} drawn` : 'No building selected';
+    find('#dcSummary').textContent = building ? `${levels.length} level${levels.length === 1 ? '' : 's'} · ${levels.filter(l => l.footprint).length} drawn` : 'No building selected';
     find('#dcCatalogLevel').textContent = level ? label(model.sel) : 'Select a level';
     find('#dcCatalogHelp').textContent = !level ? 'Create a building and add a floor to start drawing.' : drawing ? 'Drag two corners in the viewport. Snapped edges light up green.' : 'Draw a footprint or match the level below. Adjust exact dimensions in Properties.';
     all('[data-dc-command]').forEach(button => { button.disabled = find('#' + button.dataset.dcCommand).disabled; });
