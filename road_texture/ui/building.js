@@ -10,8 +10,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
-import { structural, rectangleRoom, setRectangleRoom, roomBoxes, geometryError } from './room-geometry.js';
-import { createBuilding, createStorey, readBuilding, rectOf, setFootprint, elevation, snapshot, restore, takeHistory, createSaveQueue } from './building-model.js';
+import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, geometryError } from './room-geometry.js';
+import { createOpeningEditor } from './opening-editor.js';
+import { wallBox } from './opening-model.js';
+import { createBuilding, createStorey, readBuilding, rectOf, setFootprint, elevation, snapshot as designSnapshot, restore, takeHistory, createSaveQueue } from './building-model.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#bdView'), msgEl = $('#bdMsg');
@@ -58,8 +60,9 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false };
-let editorShell = null, gridVisible = true;
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null };
+let editorShell = null, openingEditor = null, gridVisible = true;
+const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   const result = await response.json();
@@ -166,16 +169,21 @@ function build(){
   lv.forEach((l, i) => {
     if(structural(l)){
       for(const piece of roomBoxes(l, base, B.cur.defaults.slab_thickness_m)){
-        const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel;
+        const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
+        const rgba=piece.colour;
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,z1-z0), new THREE.MeshStandardMaterial({
-          color: piece.role === 'slab' ? 0x928775 : 0xdbd9d1, roughness:0.85,
-          emissive:sel ? 0x1d4f9a : 0, emissiveIntensity:sel ? 0.12 : 0 }));
+          color: rgba ? new THREE.Color(...rgba.slice(0,3)) : piece.role === 'slab' ? 0x928775 : 0xdbd9d1, roughness:piece.role==='glass' ? .15 : .85,
+          transparent:piece.role==='glass',opacity:rgba?.[3] ?? 1,depthWrite:piece.role!=='glass',
+          emissive:sel ? 0x1d4f9a : 0, emissiveIntensity:selectedOpening ? .6 : sel ? .12 : 0 }));
         mesh.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
-        mesh.castShadow = mesh.receiveShadow = true;
-        mesh.userData = {level:i,entity_id:piece.id,role:piece.role};
+        mesh.castShadow = mesh.receiveShadow = piece.role!=='glass';
+        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role};
         levelsGroup.add(mesh);
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:sel ? 0x8fb6f2 : 0x555b62}));
-        edges.position.copy(mesh.position); levelsGroup.add(edges); all.expandByObject(mesh);
+        if(piece.role!=='wall' || piece.id===piece.wall_id){
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:selectedOpening ? 0x4fe08a : sel ? 0x8fb6f2 : 0x555b62}));
+          edges.position.copy(mesh.position); levelsGroup.add(edges);
+        }
+        all.expandByObject(mesh);
       }
     }else if(!rectOf(l)){
       // not drawn yet: a ghost of its height on the footprint of the level below, so what stands
@@ -296,6 +304,7 @@ const snappedText = (d, belowName) => !d.snapped || !d.snapped.length ? ''
   : d.snapped.length === 4 ? `the same rectangle as the ${belowName}`
   : `on the ${belowName}'s ${d.snapped.map(k => SIDES[k]).join(d.snapped.length === 2 ? ' and ' : ', ')} edge${d.snapped.length > 1 ? 's' : ''}`;
 function startDraw(i, mode = null){
+  openingEditor?.cancel(); B.openingId=null;
   const lv = B.cur.storeys;
   B.draw = { i, start: null, before: null, mode: mode || (structural(lv[i]) ? 'room' : 'footprint'), thickness: structural(lv[i]) ? rectangleRoom(lv[i]).thickness : B.cur.defaults.wall_thickness_m };
   const y = baseOf(lv, i), below = belowOf(lv, i);
@@ -311,7 +320,8 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
-  if(!B.draw) return;
+  const openingActive=B.openingTool; openingEditor?.cancel();
+  if(!B.draw){if(openingActive)renderAll();return;}
   const d = B.draw;
   if(d.start){ B.cur.storeys[d.i] = JSON.parse(JSON.stringify(d.before)); if(!d.created) B.undo.pop(); }
   if(d.created){ B.sel = restore(B.cur, d.creation); B.undo.pop(); }
@@ -324,7 +334,7 @@ function selectLevel(index){
   cancelDraw();
   const found=B.cur.storeys.findIndex(storey=>storey.id===id);
   if(found>=0) B.sel=found;
-  renderAll();
+  B.openingId=null; renderAll();
 }
 function drawMessage(){
   if(!B.draw) return null;
@@ -387,14 +397,19 @@ window.addEventListener('pointerup', e => {
     const moved = Math.hypot(e.clientX - B.press.x, e.clientY - B.press.y);
     B.press = null;
     if(moved > 4 || e.target !== renderer.domElement) return;
-    ray.setFromCamera(ndc(e), camera);
-    const hit = ray.intersectObjects(levelsGroup.children.filter(o => o.isMesh), false)[0];
-    if(hit){ B.sel = hit.object.userData.level; renderAll(); }
+    if(B.openingTool){openingEditor.place(e);return;}
+    const hit=hitAt(e);
+    if(hit){ openingEditor.selectHit(hit); renderAll(); }
   }
 });
+function hitAt(e){camera.updateMatrixWorld();ray.setFromCamera(ndc(e),camera);return ray.intersectObjects(levelsGroup.children.filter(o=>o.isMesh),false)[0] || null;}
+host.addEventListener('pointermove',e=>openingEditor?.pointerMove(e));
+host.addEventListener('pointerleave',()=>openingEditor?.leave());
 window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
+  if(e.key==='Escape' && B.openingTool){e.preventDefault();cancelDraw();return;}
+  if(e.key==='Delete' && B.openingId && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('#btnOpeningDelete').click();return;}
   if(e.key === 'Escape' && B.draw){
     e.preventDefault(); cancelDraw(); return;
   }
@@ -413,27 +428,30 @@ function pushUndo(){
   if(B.undo.length > 60) B.undo.shift();
 }
 function undo(){
-  if(!B.cur || !B.undo.length) return;
-  if(B.draw){ cancelDraw(); return; }
+  if(!B.cur) return;
+  if(B.draw || B.openingTool){ cancelDraw(); return; }
+  if(!B.undo.length) return;
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
   B.redo.push(snapshot(B.cur, B.sel));
-  B.sel = restore(B.cur, previous);
+  B.sel = restore(B.cur, previous); B.openingId=previous.selected_opening_id || null;
   say('Undone.');
   changed();
 }
 $('#btnBdUndo').addEventListener('click', undo);
 function redo(){
-  if(!B.cur || !B.redo.length) return;
-  if(B.draw) cancelDraw();
+  if(!B.cur) return;
+  if(B.draw || B.openingTool){cancelDraw();return;}
+  if(!B.redo.length) return;
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
   B.undo.push(snapshot(B.cur, B.sel));
-  B.sel = restore(B.cur, next);
+  B.sel = restore(B.cur, next); B.openingId=next.selected_opening_id || null;
   say('Redone.'); changed();
 }
 $('#btnBdRedo').addEventListener('click', redo);
 function changed(){
+  openingEditor?.clearError();
   B.editVersion += 1;
   renderAll();
   $('#bdSaved').textContent = 'saving…';
@@ -657,7 +675,7 @@ for(const id of ['roomName','roomWallThickness','roomSlabThickness']){
         else B.cur.defaults.slab_thickness_m=thickness;
       }
       el.setCustomValidity(''); changed();
-    }catch(error){ el.setCustomValidity(error.message); say(error.message,'bad'); }
+    }catch(error){ el.setCustomValidity(error.message); openingEditor?.showError(error.message); say(error.message,'bad'); }
   });
   el.addEventListener('blur',()=>{el.setCustomValidity('');renderAll();});
 }
@@ -665,17 +683,18 @@ const FIELDS = [['#lvH', 'height_m'], ['#lvW', 'w'], ['#lvL', 'l'], ['#lvX', 'x'
 FIELDS.forEach(([id, key]) => {
   const el = $(id);
   el.addEventListener('focus', () => pushUndo());
+  el.addEventListener('blur',()=>renderAll());
   el.addEventListener('input', () => {
     const l = B.cur && B.cur.storeys[B.sel]; if(!l) return;
     const v = parseFloat(el.value); if(!Number.isFinite(v)) return;
     try {
-      if(key === 'height_m') { l.height_m = Math.min(100, Math.max(0.1, v)); if(structural(l)) l.walls.forEach(w => { w.height_m=null; }); }
+      if(key === 'height_m') { const height=Math.min(100,Math.max(.1,v));if(structural(l)) setRoomHeight(l,height);else l.height_m=height; }
       else if(rectOf(l)){
         const r={...rectOf(l)}, room=rectangleRoom(l);
         r[key]=key === 'w' || key === 'l' ? Math.min(2000,Math.max(room ? 2*room.thickness+0.5 : 0.5,v)) : Math.min(5000,Math.max(-5000,v));
         if(room) setRectangleRoom(l,r,room.thickness); else setFootprint(l,r);
       }
-    } catch(error){ say(error.message,'bad'); return; }
+    } catch(error){ openingEditor?.showError(error.message);say(error.message,'bad'); return; }
     changed();
   });
 });
@@ -713,6 +732,7 @@ $('#btnBdObject').addEventListener('click', async () => {
 function renderMsg(){
   const t = !B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
     : geometryError(B.cur) ? geometryError(B.cur)
+    : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
     : !B.cur.storeys.length ? 'Choose Room, or add a floor for the box workflow.'
     : structural(B.cur.storeys[B.sel]) ? `${B.cur.storeys[B.sel].rooms[0].name}: ${m(rectOf(B.cur.storeys[B.sel]).w)} × ${m(rectOf(B.cur.storeys[B.sel]).l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls` : null;
@@ -798,7 +818,18 @@ function renderPlans(){
     if(below) svg += R(rectBox(below.rect), 'fill="none" stroke="#98A0A8" stroke-width="1.2" stroke-dasharray="4 3"');
     if(rectOf(l)){
       svg += R(rectBox(rectOf(l)), `fill="${hex(colourOf(lv, i))}" fill-opacity=".85" stroke="${i === B.sel ? '#8FB6F2' : '#E4E7EA'}" stroke-width="${i === B.sel ? 2 : 1.2}"`);
-      if(structural(l) && !geometryError(B.cur)){ const t=rectangleRoom(l).thickness, b=rectBox(rectOf(l)); svg += R({x0:b.x0+t,x1:b.x1-t,z0:b.z0+t,z1:b.z1-t}, 'fill="#444b53" stroke="#E4E7EA" stroke-width="1"'); }
+      if(structural(l) && !geometryError(B.cur)){
+        const t=rectangleRoom(l).thickness, b=rectBox(rectOf(l));
+        svg += R({x0:b.x0+t,x1:b.x1-t,z0:b.z0+t,z1:b.z1-t}, 'fill="#444b53" stroke="#E4E7EA" stroke-width="1"');
+        for(const o of l.openings){
+          const wall=l.walls.find(w=>w.id===o.wall_id), bounds=wallBox(wall,o.offset_m,o.offset_m+o.width_m,0,1,t+.02);
+          svg+=R({x0:bounds[0],x1:bounds[1],z0:bounds[4],z1:bounds[5]},'fill="#444b53" stroke="none"');
+        }
+        for(const piece of roomBoxes(l,0,B.cur.defaults.slab_thickness_m).filter(p=>p.opening_id && p.bounds[2]<=1.2 && p.bounds[3]>=1.2)){
+          const v=piece.bounds;
+          svg+=R({x0:v[0],x1:v[1],z0:v[4],z1:v[5]},`fill="${piece.role==='glass'?'#83b7d9':piece.role==='door-leaf'?'#a98255':'#303943'}" stroke="#b6c6d6" stroke-width=".6"`);
+        }
+      }
       oh.parts.forEach(p => { svg += R(p, 'fill="#D9A441" fill-opacity=".75" stroke="none"'); });
     }
     svg += '</svg>';
@@ -828,7 +859,8 @@ function renderAll(){
   $('#btnBdObject').disabled = !drawnAny;
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
-  renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); renderMsg();
+  if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
+  renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
@@ -836,6 +868,7 @@ editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
+openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page

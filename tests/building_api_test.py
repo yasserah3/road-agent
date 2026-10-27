@@ -7,6 +7,47 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_openings_save_reload_export_glass_and_invalid_save(self):
+        import numpy as np
+        from types import SimpleNamespace
+        from shapely.geometry import box
+        from app import objects,model3d
+        raw=json.loads((Path(__file__).parent/'fixtures/openings-v2.json').read_text());raw['id']='ee0000000001'
+        response=self.client.post('/api/buildings',json=raw)
+        self.assertEqual(response.status_code,200,response.text)
+        endpoint='/api/buildings/'+raw['id'];loaded=self.client.get(endpoint).json()
+        self.assertEqual(loaded['storeys'][0]['openings'],raw['storeys'][0]['openings'])
+        response=self.client.post(endpoint+'/object');self.assertEqual(response.status_code,200,response.text)
+        meta=response.json();parts=objects.load_saved(self.server.OBJECTS/meta['id'])
+        self.assertGreater(len(parts),5)
+        self.assertEqual(sum(p['colour'][3]<1 for p in parts),3)
+        scatter={'objects':{meta['id']:{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'test','object':meta['id'],'x':20,'y':20,'a':0}]}]}
+        images,materials,meshes=[],[],[]
+        stats=model3d._object_meshes(SimpleNamespace(kerb_surface=box(0,0,5,5)),scatter,1,1,1,100,100,0,images,materials,meshes)
+        self.assertEqual(stats['problems'],[]);self.assertEqual(stats['copies'],1)
+        self.assertEqual(sum(m.get('alphaMode')=='BLEND' for m in materials),3)
+        output=Path(self.temporary.name)/'openings.glb';model3d.write_glb_scene(output,meshes,materials,images)
+        self.assertEqual(output.read_bytes()[:4],b'glTF')
+        loaded=self.client.get(endpoint).json();target=self.server.BUILDINGS/(raw['id']+'.json');before=target.read_bytes()
+        loaded['storeys'][0]['openings'][0]['offset_m']=0
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,400)
+        self.assertEqual(target.read_bytes(),before)
+
+    def test_exterior_door_flip_does_not_shift_source_building_pivot(self):
+        import numpy as np
+        from app import objects
+        raw=json.loads((Path(__file__).parent/'fixtures/openings-v2.json').read_text());raw['id']='ee0000000002'
+        raw['storeys'][0]['openings']=raw['storeys'][0]['openings'][:1]
+        self.assertEqual(self.client.post('/api/buildings',json=raw).status_code,200)
+        endpoint='/api/buildings/'+raw['id'];first=self.client.post(endpoint+'/object').json()
+        before=next(p['pos'] for p in objects.load_saved(self.server.OBJECTS/first['id']) if p['name'].endswith('_floor')).copy()
+        loaded=self.client.get(endpoint).json();loaded['storeys'][0]['openings'][0]['facing']='right'
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        second=self.client.post(endpoint+'/object').json()
+        self.assertEqual(first['id'],second['id'])
+        after=next(p['pos'] for p in objects.load_saved(self.server.OBJECTS/second['id']) if p['name'].endswith('_floor'))
+        np.testing.assert_allclose(before,after,atol=0,rtol=0)
+
     def test_hollow_room_save_export_resize_keeps_object_and_entity_identity(self):
         import numpy as np
         from app import objects

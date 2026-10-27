@@ -158,6 +158,8 @@ class Building(Record):
                     raise ValueError(f"opening {opening.id} extends beyond its wall")
                 if opening.sill_m + opening.height_m > (wall.height_m or storey.height_m) + 1e-6:
                     raise ValueError(f"opening {opening.id} extends above its wall")
+            from app.opening_geometry import validate_openings
+            validate_openings(storey.model_dump(mode="json"))
         return self
 
 
