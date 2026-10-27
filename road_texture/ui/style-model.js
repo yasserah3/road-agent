@@ -1,3 +1,4 @@
+import {roomRegion} from './plan-model.js';
 // One shared catalog is loaded by the application and explicitly by Node tests.
 let catalog={materials:[],styles:[],packs:[]};
 export function configureCatalog(data){
@@ -18,26 +19,29 @@ export function configureCatalog(data){
 export const getCatalog=()=>catalog;
 export const getStyle=id=>catalog.styles.find(s=>s.id===id) || null;
 export const getMaterial=id=>catalog.materials.find(m=>m.id===id) || null;
-export function applyStyle(storey,id){
+export function applyStyle(storey,id,roomId=null){
+  const room=storey.rooms.find(r=>r.id===roomId)||storey.rooms[0];
   const style=getStyle(id);if(!style)throw new Error('Choose an available style.');
-  if(storey.rooms.length!==1 || storey.walls.length!==4)throw new Error('Select a rectangular room first.');
-  storey.rooms[0].style_id=id;
-  for(const wall of storey.walls)wall.materials={...wall.materials,left:style.materials.interior,right:style.materials.exterior};
-  storey.rooms[0].materials.floor=style.materials.floor;
+  if(!room)throw new Error('Select a room first.');
+  room.style_id=id;
+  for(const e of room.boundary){const wall=storey.walls.find(w=>w.id===e.wall_id),inside=e.reversed?'right':'left',outside=e.reversed?'left':'right';wall.materials[inside]=style.materials.interior;if(storey.rooms.filter(r=>r.boundary.some(b=>b.wall_id===wall.id)).length===1)wall.materials[outside]=style.materials.exterior;}
+  room.materials.floor=style.materials.floor;
 }
-export function applyFinish(storey,role,id,target='all'){
+export function applyFinish(storey,role,id,target='all',roomId=null){
+  const room=storey.rooms.find(r=>r.id===roomId)||storey.rooms[0];
   if(id!==null && !getMaterial(id))throw new Error('Choose an available finish.');
-  if(role==='floor'){if(!storey.rooms[0])throw new Error('Select a room first.');storey.rooms[0].materials.floor=id;return;}
+  if(role==='floor'){if(!room)throw new Error('Select a room first.');room.materials.floor=id;return;}
   if(!['interior','exterior'].includes(role))throw new Error('Unknown finish role.');
-  const walls=target==='all'?storey.walls:storey.walls.filter(w=>w.id===target);if(!walls.length)throw new Error('Select a wall first.');
-  for(const wall of walls)wall.materials[role==='interior'?'left':'right']=id;
+  const walls=storey.walls.filter(w=>room.boundary.some(e=>e.wall_id===w.id)&&(target==='all'||w.id===target));if(!walls.length)throw new Error('Select a wall first.');
+  for(const wall of walls){const e=room.boundary.find(e=>e.wall_id===wall.id);if(role==='exterior' && storey.rooms.filter(r=>r.boundary.some(e=>e.wall_id===wall.id)).length>1)continue;wall.materials[(role==='interior')!==e.reversed?'left':'right']=id;}
 }
-export const needsFinishes=s=>!!s.rooms[0]?.style_id || s.walls.some(w=>w.materials.left || w.materials.right) || !!s.rooms[0]?.materials.floor;
+export const needsFinishes=s=>s.rooms.some(r=>!!r.style_id || !!r.materials.floor) || s.walls.some(w=>w.materials.left || w.materials.right);
 const DEFAULTS={wall:[.86,.85,.82,1],slab:[.57,.53,.46,1],frame:[.24,.28,.32,1],glass:[.45,.7,.9,.3],'door-leaf':[.40,.25,.13,1]};
 const NORMALS=[[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
 const QUADS=[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[3,7,6,2],[0,1,5,4]];
 export function surfaceFaces(piece,storey,base=0){
-  const [x0,x1,y0,y1,z0,z1]=piece.bounds,style=getStyle(storey.rooms[0]?.style_id);
+  const [x0,x1,y0,y1,z0,z1]=piece.bounds;
+  const owner=storey.rooms.find(r=>piece.id.startsWith(r.id+'_'))||storey.rooms[0];let style=getStyle(owner?.style_id);
   const corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
   const wall=storey.walls.find(w=>w.id===piece.wall_id || w.id===piece.id || piece.id.startsWith(w.id+'_cut_'));
   const opening=storey.openings.find(o=>o.id===piece.opening_id || piece.id.startsWith(o.id+'_'));
@@ -47,9 +51,11 @@ export function surfaceFaces(piece,storey,base=0){
   QUADS.forEach((indices,face)=>{
     const normal=NORMALS[face],side=wall && piece.role==='wall' ? normal[0]*(-dz)+normal[2]*dx : 0;
     const surface=Math.abs(side)>.5?(side>0?'left':'right'):piece.role==='slab' && normal[1]>.5?'floor':'edge';
+    const sideRoom=wall && storey.rooms.find(r=>r.boundary.some(e=>e.wall_id===wall.id && e.reversed===(surface==='right')));
+    if(sideRoom)style=getStyle(sideRoom.style_id);else if(wall){const r=storey.rooms.find(r=>r.boundary.some(e=>e.wall_id===wall.id));style=getStyle(r?.style_id);}
     let material_id=null;
-    if(piece.role==='wall')material_id=wall.materials[surface==='left'?'left':'right'] ?? style?.materials[surface==='left'?'interior':'exterior'] ?? null;
-    else if(piece.role==='slab')material_id=surface==='floor'?(storey.rooms[0].materials.floor ?? style?.materials.floor ?? null):(style?.materials.exterior ?? null);
+    if(piece.role==='wall')material_id=wall.materials[surface==='left'?'left':'right'] ?? style?.materials[sideRoom?'interior':'exterior'] ?? null;
+    else if(piece.role==='slab')material_id=surface==='floor'?(owner.materials.floor ?? style?.materials.floor ?? null):(style?.materials.exterior ?? null);
     else if(piece.role==='corner-trim')material_id=style?.slots.corner.material_id ?? null;
     else if(piece.role==='frame')material_id=style?.slots[opening?.kind==='door'?'door_frame':'window_frame'].material_id ?? null;
     else if(piece.role==='door-leaf')material_id=style?.materials.leaf ?? null;
@@ -74,6 +80,14 @@ export function surfaceFaces(piece,storey,base=0){
   return result;
 }
 export function cornerBoxes(storey,base){
+  if(storey.rooms.length>1 || storey.walls.length>4 || storey.rooms[0]?.boundary.some(e=>e.reversed)){
+    const result=[];
+    for(const room of storey.rooms){const region=roomRegion(storey,room),t=region.thickness/2,r={...region.rect,w:region.rect.w+2*t,l:region.rect.l+2*t};const mini={...storey,rooms:[room],walls:[],footprint:{rect:r}};
+      mini.rooms=[{...room,boundary:room.boundary.map(e=>({...e,reversed:false}))}];const corners=cornerBoxes(mini,base);
+      for(const piece of corners){const [sx,sz]=piece.id.slice((room.id+'_corner_').length).split('_').map(Number),p={x:region.rect.x+sx*region.rect.w/2,z:region.rect.z+sz*region.rect.l/2};
+        const incident=storey.walls.filter(w=>[w.start,w.end].some(q=>Math.hypot(q.x-p.x,q.z-p.z)<1e-6));if(incident.length===2 && incident.every(w=>storey.rooms.filter(r=>r.boundary.some(e=>e.wall_id===w.id)).length===1))result.push(piece);}
+    }return result;
+  }
   const style=getStyle(storey.rooms[0]?.style_id),r=storey.footprint?.rect;if(!style || !r)return[];
   const {width_m:w,projection_m:p}=style.slots.corner,top=base+storey.height_m,result=[];
   for(const sx of [-1,1])for(const sz of [-1,1]){

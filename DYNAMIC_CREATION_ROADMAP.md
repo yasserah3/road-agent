@@ -160,6 +160,8 @@ Deferred: general wall-network topology, multi-storey interiors, adaptive stairs
 
 ## Phase 7 — Expand plans and storeys
 
+The rectangular joined-room slice is implemented: shared full/partial edges, T-junctions, one hosted connecting door, room-specific finishes, independent floor duplication and editor-only storey isolation. See `docs/STEP7_JOINED_ROOMS_STOREYS.md`. Free wall editing, split/merge resizing, diagonals and view cutaways remain further work.
+
 Work:
 
 - Support joined rooms, shared walls, open wall drawing, junctions, and derived closed regions.
@@ -211,4 +213,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Immediate next step: Phase 7, expand joined rooms and storeys, beginning with shared-wall ownership and opening/finish inheritance rules.
+Current checkpoint: Step 7 rectangular joined rooms and independent storeys are implemented and verified. Define the next slice explicitly before expanding into general wall editing, diagonals or Phase 8 foundations/decks.

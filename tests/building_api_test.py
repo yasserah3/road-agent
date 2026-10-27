@@ -7,6 +7,29 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_joined_storeys_save_reload_publish_and_road_export(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/joined-storeys-v2.json').read_text())
+        saved=self.client.post('/api/buildings',json=raw)
+        self.assertEqual(saved.status_code,200,saved.text);b=saved.json()
+        loaded=self.client.get('/api/buildings/'+b['id']).json();self.assertEqual(loaded['storeys'],b['storeys'])
+        preview=self.client.post('/api/buildings/'+b['id']+'/road-preview',json={'count':2,'gap_m':4})
+        self.assertEqual(preview.status_code,200,preview.text);scene=preview.json();self.assertEqual(scene['scatter']['copies'],4)
+        glb=self.glb_document(self.client.get(scene['url']).content)
+        self.assertTrue(any(m.get('extras',{}).get('building_material')=='slate' for m in glb['materials']))
+        source=self.client.get('/api/buildings/'+b['id']).json();source['storeys'][1]['rooms'][1]['name']='Upper kitchen'
+        self.assertEqual(self.client.post('/api/buildings',json=source).status_code,200)
+        refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh')
+        self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['object'],scene['object']);self.assertEqual(refreshed.json()['placements'],scene['placements'])
+        loaded=self.client.get('/api/buildings/'+b['id']).json();self.assertEqual(loaded['storeys'][0]['rooms'][1]['name'],'Kitchen')
+
+    def test_broken_joined_topology_rejected_without_overwriting_source(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/joined-storeys-v2.json').read_text())
+        saved=self.client.post('/api/buildings',json=raw).json();broken=deepcopy(saved)
+        broken['storeys'][0]['rooms'][1]['boundary'].pop()
+        response=self.client.post('/api/buildings',json=broken)
+        self.assertEqual(response.status_code,400,response.text)
+        self.assertEqual(self.client.get('/api/buildings/'+saved['id']).json()['storeys'],saved['storeys'])
+
     def road_source(self,bid):
         raw=json.loads((Path(__file__).parent/'fixtures/styled-room-v2.json').read_text());raw['id']=bid
         response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text)

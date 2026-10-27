@@ -64,6 +64,8 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create #bdRoadSceneProperties{margin:10px 0;padding:10px;border:1px solid #465b76;border-radius:5px;background:#263345}
 #pane-create #bdRoadSceneProperties>b{display:block;margin-bottom:8px}
 #pane-create #btnBuildingRoadPreview{width:100%}
+#pane-create #bdPlanProperties,#pane-create #bdStoreyProperties{margin:10px 0;padding:10px 0;border-bottom:1px solid #46515f}
+#pane-create #bdPlanProperties>b,#pane-create #bdStoreyProperties>b{display:block;margin-bottom:8px}
 #pane-create #bdFinishProperties select{width:100%;min-width:0;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:inherit;padding:5px 3px}
 #pane-create #dcStyleCards{display:flex;gap:8px;align-items:stretch}
 #pane-create .dc-style-card{width:155px;flex-shrink:0;text-align:left;background:#2d3742;border:1px solid #47596c;border-radius:6px;padding:7px;color:#e4e8ed;cursor:pointer}

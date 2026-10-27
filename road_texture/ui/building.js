@@ -11,6 +11,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, geometryError } from './room-geometry.js';
+import {createPlanEditor} from './plan-editor.js';
+import {roomRegion,isJoinedPlan} from './plan-model.js';
 import { createOpeningEditor } from './opening-editor.js';
 import { wallBox } from './opening-model.js';
 import {configureCatalog,needsFinishes,surfaceFaces} from './style-model.js';
@@ -65,9 +67,9 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null };
-let editorShell = null, openingEditor = null, styleEditor=null, gridVisible = true;
-const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId});
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null,roomId:null,storeyVisibility:'all' };
+let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, gridVisible = true;
+const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   const result = await response.json();
@@ -209,11 +211,11 @@ function build(){
           emissive:sel ? 0x1d4f9a : 0, emissiveIntensity:selectedOpening ? .6 : sel ? .12 : 0 }));
         if(!finished)mesh.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
         mesh.castShadow = mesh.receiveShadow = piece.role!=='glass';
-        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role};
+        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
         levelsGroup.add(mesh);
         if(piece.role!=='wall' || piece.id===piece.wall_id){
           const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:selectedOpening ? 0x4fe08a : sel ? 0x8fb6f2 : 0x555b62}));
-          edges.position.copy(mesh.position); levelsGroup.add(edges);
+          edges.position.copy(mesh.position); edges.userData.level=i;levelsGroup.add(edges);
         }
         all.expandByObject(mesh);
       }
@@ -227,7 +229,7 @@ function build(){
       ghost.userData.level = i;
       levelsGroup.add(ghost);
       const ed = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineDashedMaterial({ color: sel ? 0x8fb6f2 : 0xd9a441, dashSize: 0.5, gapSize: 0.35 }));
-      ed.computeLineDistances(); ed.position.copy(ghost.position);
+      ed.computeLineDistances(); ed.position.copy(ghost.position);ed.userData.level=i;
       levelsGroup.add(ed);
     }
     if(rectOf(l) && !structural(l)){
@@ -241,12 +243,13 @@ function build(){
       levelsGroup.add(box);
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry),
         new THREE.LineBasicMaterial({ color: sel ? 0x8fb6f2 : 0x22272c }));
-      edges.position.copy(box.position);
+      edges.position.copy(box.position);edges.userData.level=i;
       levelsGroup.add(edges);
       all.expandByObject(box);
     }
     base += l.height_m;
   });
+  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel;});
   // the front arrow just past the building; the sun's shadows cover it
   ground.position.y = Math.min(0, all.isEmpty() ? 0 : all.min.y) - 0.03;
   const c = all.isEmpty() ? new THREE.Vector3() : all.getCenter(new THREE.Vector3());
@@ -366,7 +369,7 @@ function selectLevel(index){
   cancelDraw();
   const found=B.cur.storeys.findIndex(storey=>storey.id===id);
   if(found>=0) B.sel=found;
-  B.openingId=null; renderAll();
+  B.openingId=null; B.roomId=null; renderAll();
 }
 function drawMessage(){
   if(!B.draw) return null;
@@ -434,7 +437,7 @@ window.addEventListener('pointerup', e => {
     if(hit){ openingEditor.selectHit(hit); renderAll(); }
   }
 });
-function hitAt(e){camera.updateMatrixWorld();ray.setFromCamera(ndc(e),camera);return ray.intersectObjects(levelsGroup.children.filter(o=>o.isMesh),false)[0] || null;}
+function hitAt(e){camera.updateMatrixWorld();ray.setFromCamera(ndc(e),camera);return ray.intersectObjects(levelsGroup.children.filter(o=>o.isMesh&&o.visible),false)[0] || null;}
 host.addEventListener('pointermove',e=>openingEditor?.pointerMove(e));
 host.addEventListener('pointerleave',()=>openingEditor?.leave());
 window.addEventListener('pointercancel',()=>cancelDraw());
@@ -466,7 +469,7 @@ function undo(){
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
   B.redo.push(snapshot(B.cur, B.sel));
-  B.sel = restore(B.cur, previous); B.openingId=previous.selected_opening_id || null;
+  B.sel = restore(B.cur, previous); B.openingId=previous.selected_opening_id || null; B.roomId=previous.selected_room_id||null;
   say('Undone.');
   changed();
 }
@@ -478,7 +481,7 @@ function redo(){
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
   B.undo.push(snapshot(B.cur, B.sel));
-  B.sel = restore(B.cur, next); B.openingId=next.selected_opening_id || null;
+  B.sel = restore(B.cur, next); B.openingId=next.selected_opening_id || null; B.roomId=next.selected_room_id||null;
   say('Redone.'); changed();
 }
 $('#btnBdRedo').addEventListener('click', redo);
@@ -624,12 +627,13 @@ function usePreset(p){
 function beginRoom(){
   if(B.exporting || geometryError(B.cur)) return;
   cancelDraw();
+  if(B.cur?.storeys[B.sel]?.rooms.length){$('#bdPlanProperties').scrollIntoView({block:'nearest'});say('Use Add joined room to extend this storey, or Add floor / Duplicate storey above for another level.');return;}
   if(!B.cur){ B.cur = createBuilding(`Building ${B.list.length+1}`, 'room'); B.loadedLegacy = false; B.exportRevision = null; B.undo=[]; B.redo=[]; }
   const creation = snapshot(B.cur,B.sel);
   pushUndo();
-  const lv=B.cur.storeys, at=hasRoof(lv) ? lv.length-1 : lv.length;
-  lv.splice(at,0,createStorey('floor',3)); B.sel=at;
-  startDraw(at,'room'); B.draw.created=true; B.draw.creation=creation;
+  const lv=B.cur.storeys, empty=lv[B.sel]?.kind==='floor'&&!rectOf(lv[B.sel]),at=empty?B.sel:hasRoof(lv)?lv.length-1:lv.length;
+  if(!empty)lv.splice(at,0,createStorey('floor',3));B.sel=at;
+  startDraw(at,'room'); B.draw.created=!empty; B.draw.creation=creation;
   say('Room tool: drag two outside corners. Escape cancels the new room.');
 }
 $('#btnRoom').addEventListener('click',beginRoom);
@@ -643,7 +647,7 @@ $('#btnLvAdd').addEventListener('click', () => {
   lv.splice(at, 0, createStorey('floor', at === 0 ? HEIGHT.ground : HEIGHT.floor));
   B.sel = at;
   say(`${levelName(lv, at)} created${hasRoof(lv) ? ', under the roof' : ''}: draw its rectangle in the viewport.`);
-  changed(); startDraw(at);
+  changed(); startDraw(at,B.cur.storeys.some(l=>structural(l))?'room':undefined);
 });
 $('#btnRoof').addEventListener('click', () => {
   const lv = B.cur && B.cur.storeys;
@@ -682,7 +686,7 @@ function moveLevel(i, d){
 
 // ----------------------------------------------------------------- the selected level's options
 function renderRoomProperties(storey){
-  const error=geometryError(B.cur), room=storey && !error ? rectangleRoom(storey) : null;
+  const error=geometryError(B.cur), room=storey && !error ? rectangleRoom(storey,B.roomId) : null;
   $('#bdRoomProperties').hidden=!room;
   if(!room) return;
   const values={roomName:room.room.name,roomWallThickness:room.thickness,roomSlabThickness:B.cur.defaults.slab_thickness_m};
@@ -690,7 +694,8 @@ function renderRoomProperties(storey){
     const el=$('#'+id); el.disabled=B.exporting || !!B.draw;
     if(document.activeElement !== el) el.value=value;
   }
-  const r=rectOf(storey);
+  const r=room.rect;
+  $('#roomWallThickness').disabled=B.exporting||!!B.draw||isJoinedPlan(storey);
   $('#bdRoomInterior').textContent=`Clear interior: ${m(r.w-2*room.thickness)} × ${m(r.l-2*room.thickness)} m. Slab thickness applies to all rooms in this building.`;
 }
 for(const id of ['roomName','roomWallThickness','roomSlabThickness']){
@@ -698,7 +703,7 @@ for(const id of ['roomName','roomWallThickness','roomSlabThickness']){
   el.addEventListener('focus',pushUndo);
   el.addEventListener('input',()=>{
     const storey=B.cur?.storeys[B.sel]; if(!storey || geometryError(B.cur) || B.exporting) return;
-    const room=rectangleRoom(storey); if(!room) return;
+    const room=rectangleRoom(storey,B.roomId); if(!room) return;
     try{
       if(id==='roomName') room.room.name=el.value.trim() || 'Room';
       else{
@@ -786,7 +791,7 @@ function renderMsg(){
     : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
     : !B.cur.storeys.length ? 'Choose Room, or add a floor for the box workflow.'
-    : structural(B.cur.storeys[B.sel]) ? `${B.cur.storeys[B.sel].rooms[0].name}: ${m(rectOf(B.cur.storeys[B.sel]).w)} × ${m(rectOf(B.cur.storeys[B.sel]).l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls` : null;
+    : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} × ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls` : null;
   msgEl.hidden = !t; if(t) msgEl.textContent = t;
 }
 function renderLevels(){
@@ -817,10 +822,10 @@ function renderLevels(){
   }
   const has = !!B.cur;
   const locked = !!geometryError(B.cur) || B.exporting || !!B.draw;
-  $('#btnLvAdd').disabled = !has || locked;
+  $('#btnLvAdd').disabled = !has || locked || lv.length>=200;
   $('#btnLvDelete').disabled = !has || B.sel < 0 || locked;
   $('#btnLvDelete').textContent = B.sel >= 0 && lv[B.sel] && lv[B.sel].kind === 'roof' ? 'Delete roof' : 'Delete floor level';
-  $('#btnRoof').disabled = !has || !lv.length || hasRoof(lv) || locked;
+  $('#btnRoof').disabled = !has || !lv.length || hasRoof(lv) || locked || lv.length>=200;
   $('#btnRoof').title = !lv.length ? 'Create a floor level first' : hasRoof(lv) ? 'This building has its roof (always the top level)' : 'The roof: always the top level';
   $('#btnBdUndo').disabled = !B.undo.length || !!geometryError(B.cur) || B.exporting;
   $('#btnBdRedo').disabled = !B.redo.length || locked;
@@ -829,13 +834,13 @@ function renderLevelBox(){
   const lv = B.cur ? B.cur.storeys : [], l = lv[B.sel];
   FIELDS.forEach(([id, key]) => {
     const el = $(id);
-    el.disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || (key !== 'height_m' && !rectOf(l));
-    if(document.activeElement !== el) el.value = !l ? '' : key === 'height_m' ? m(l.height_m) : rectOf(l) ? m(rectOf(l)[key]) : '';
+    el.disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || (key !== 'height_m' && (!rectOf(l)||isJoinedPlan(l)));
+    if(document.activeElement !== el) el.value = !l ? '' : key === 'height_m' ? m(l.height_m) : rectOf(l) ? m((structural(l)&&!geometryError(B.cur)?rectangleRoom(l,B.roomId).rect:rectOf(l))[key]) : '';
   });
-  $('#btnLvDraw').disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw;
+  $('#btnLvDraw').disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || isJoinedPlan(l);
   $('#btnLvDraw').textContent = structural(l) ? 'Redraw room' : !l || !rectOf(l) ? 'Draw footprint' : 'Redraw footprint';
   const below = l && belowOf(lv, B.sel);
-  $('#btnLvSame').disabled = !below || geometryError(B.cur) || B.exporting || !!B.draw;
+  $('#btnLvSame').disabled = !below || geometryError(B.cur) || B.exporting || !!B.draw || isJoinedPlan(l);
   if(!l){ $('#bdRoomProperties').hidden=true; $('#bdLvTitle').textContent = 'No level selected'; $('#bdLvRange').textContent = ''; $('#bdLvNote').textContent = ''; return; }
   renderRoomProperties(l);
   const y0 = baseOf(lv, B.sel);
@@ -847,7 +852,7 @@ function renderLevelBox(){
     : oh.all ? `It stands wholly off the ${levelName(lv, below.k)}: nothing holds it up (orange on its plan).`
     : oh.most > 0 ? `It sticks out past the ${levelName(lv, below.k)} by up to ${m(oh.most)} m (orange on its plan).`
     : B.sel > 0 && !below ? 'The levels below it are not drawn yet.' : '';
-  if(structural(l) && !geometryError(B.cur)) $('#bdLvNote').textContent = 'Outside dimensions. Open top; floor slab sits below finished floor level. Resize keeps all four wall identities.';
+  if(structural(l) && !geometryError(B.cur)) $('#bdLvNote').textContent = isJoinedPlan(l)?'Joined rooms share wall geometry. Select a room to edit its name and finishes. Duplicate the storey for another independent level.':'Outside dimensions. Open top; floor slab sits below finished floor level. Resize keeps all four wall identities.';
 }
 function renderPlans(){
   const lv = B.cur ? B.cur.storeys : [], box = $('#bdPlans');
@@ -868,10 +873,11 @@ function renderPlans(){
     let svg = `<svg viewBox="${x0} ${z0} ${x1 - x0} ${z1 - z0}" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${1 / aspect}">`;
     if(below) svg += R(rectBox(below.rect), 'fill="none" stroke="#98A0A8" stroke-width="1.2" stroke-dasharray="4 3"');
     if(rectOf(l)){
-      svg += R(rectBox(rectOf(l)), `fill="${hex(colourOf(lv, i))}" fill-opacity=".85" stroke="${i === B.sel ? '#8FB6F2' : '#E4E7EA'}" stroke-width="${i === B.sel ? 2 : 1.2}"`);
+      if(!structural(l))svg += R(rectBox(rectOf(l)), `fill="${hex(colourOf(lv, i))}" fill-opacity=".85" stroke="${i === B.sel ? '#8FB6F2' : '#E4E7EA'}" stroke-width="${i === B.sel ? 2 : 1.2}"`);
       if(structural(l) && !geometryError(B.cur)){
         const t=rectangleRoom(l).thickness, b=rectBox(rectOf(l));
-        svg += R({x0:b.x0+t,x1:b.x1-t,z0:b.z0+t,z1:b.z1-t}, 'fill="#444b53" stroke="#E4E7EA" stroke-width="1"');
+        for(const room of l.rooms){const r=roomRegion(l,room),[a,c,d,e]=r.bounds;svg+=R({x0:a-t/2,x1:c+t/2,z0:d-t/2,z1:e+t/2},'fill="#dbd9d1" stroke="#E4E7EA" stroke-width="1"');}
+        for(const room of l.rooms){const r=roomRegion(l,room),[a,c,d,e]=r.bounds;svg+=R({x0:a+t/2,x1:c-t/2,z0:d+t/2,z1:e-t/2},'fill="#444b53" stroke="#E4E7EA" stroke-width="1"');}
         for(const o of l.openings){
           const wall=l.walls.find(w=>w.id===o.wall_id), bounds=wallBox(wall,o.offset_m,o.offset_m+o.width_m,0,1,t+.02);
           svg+=R({x0:bounds[0],x1:bounds[1],z0:bounds[4],z1:bounds[5]},'fill="#444b53" stroke="none"');
@@ -914,7 +920,7 @@ function renderAll(){
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
-  renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); renderMsg();
+  planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
@@ -923,6 +929,7 @@ editorShell = createBuildingShell({
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 renderAll();
 loadList();

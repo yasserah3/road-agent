@@ -1,3 +1,4 @@
+import {wallLabel} from './plan-model.js';
 // DOM and placement adapter for hosted openings; design rules live in opening-model.js.
 import * as THREE from 'three';
 import { rectangleRoom,geometryError } from './room-geometry.js';
@@ -49,7 +50,7 @@ export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,
     return true;
   }
   function selectHit(hit){
-    const B=state();B.sel=hit.object.userData.level;B.openingId=hit.object.userData.opening_id || null;feedback='';
+    const B=state();B.sel=hit.object.userData.level;B.openingId=hit.object.userData.opening_id || null;const s=current(),wallId=hit.object.userData.wall_id;B.roomId=hit.object.userData.room_id || (s.rooms.find(r=>r.id===B.roomId&&r.boundary.some(e=>e.wall_id===wallId))||s.rooms.find(r=>r.boundary.some(e=>e.wall_id===wallId)))?.id || s.rooms[0]?.id;feedback='';
   }
   function mutate(action,checkpoint=true){
     const B=state(),s=current();if(!s || B.draw || B.exporting || B.openingTool)return;
@@ -84,15 +85,15 @@ export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,
     const o=selected();if(!o)B.openingId=null;
     $('#openingDetails').hidden=!o;
     const picker=$('#openingSelect');
-    const signature=s.openings.map(o=>`${o.id}:${o.kind}:${o.wall_id}:${o.offset_m}`).join('|');
+    const signature=s.rooms.map(r=>r.name).join('|')+s.openings.map(o=>`${o.id}:${o.kind}:${o.wall_id}:${o.offset_m}`).join('|');
     if(picker.dataset.signature!==signature){
       picker.replaceChildren(new Option('Select an opening',''));
-      s.openings.forEach((o,i)=>picker.add(new Option(`${i+1}. ${o.kind==='door'?'Door':'Window'} · ${WALL_NAMES[room.walls.findIndex(w=>w.id===o.wall_id)]} · ${+o.offset_m.toFixed(2)} m`,o.id)));
+      s.openings.forEach((o,i)=>picker.add(new Option(`${i+1}. ${o.kind==='door'?'Door':'Window'} · ${wallLabel(s,s.walls.find(w=>w.id===o.wall_id))} · ${+o.offset_m.toFixed(2)} m`,o.id)));
       picker.dataset.signature=signature;
     }
     picker.value=o?.id || '';picker.disabled=locked || !!B.openingTool;
-    const wallPicker=$('#openingWall'),wallSignature=room.walls.map(w=>w.id).join('|');
-    if(wallPicker.dataset.signature!==wallSignature){wallPicker.replaceChildren();room.walls.forEach((wall,i)=>wallPicker.add(new Option(WALL_NAMES[i],wall.id)));wallPicker.dataset.signature=wallSignature;}
+    const wallPicker=$('#openingWall'),wallSignature=s.walls.map(w=>w.id).join('|');
+    if(wallPicker.dataset.signature!==wallSignature+':'+s.rooms.map(r=>r.name).join('|')){wallPicker.replaceChildren();s.walls.forEach((wall,i)=>wallPicker.add(new Option(wallLabel(s,wall),wall.id)));wallPicker.dataset.signature=wallSignature+':'+s.rooms.map(r=>r.name).join('|');}
     wallPicker.value=o?.wall_id || '';wallPicker.disabled=locked || !o || !!B.openingTool;
     for(const [id,key] of Object.entries(fields)){
       const el=$('#'+id);el.disabled=locked || !o || !!B.openingTool || (key==='sill_m' && o.kind==='door');

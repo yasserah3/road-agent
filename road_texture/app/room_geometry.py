@@ -16,6 +16,9 @@ def has_structure(storey):
 def rectangle_room(storey):
     if not has_structure(storey):
         return None
+    if (len(storey['rooms'])>1 or len(storey['walls'])>4 or any(e['reversed'] for r in storey['rooms'] for e in r['boundary'])):
+        from app.room_plan import room_plan
+        return room_plan(storey)['regions'][0]
     def unsupported():
         raise ValueError('Structural geometry supports one rectangular room with four equal-thickness walls per floor. This design is preserved but cannot be generated yet.')
     fp = storey['footprint']
@@ -47,6 +50,11 @@ def rectangle_room(storey):
 
 
 def room_boxes(storey, base, slab_thickness):
+    if (len(storey['rooms'])>1 or len(storey['walls'])>4 or any(e['reversed'] for r in storey['rooms'] for e in r['boundary'])):
+        from app.room_plan import room_plan,wall_bounds,plan_slabs
+        plan=room_plan(storey)
+        result=[part for wall in storey['walls'] for part in cut_wall_boxes(wall,wall_bounds(storey,wall,base),storey['openings'],base,get_style(plan['uses'][wall['id']][0]['room'].get('style_id')))]
+        return result+corner_boxes(storey,base)+plan_slabs(storey,base,slab_thickness)
     layout = rectangle_room(storey)
     if layout is None:
         return []
