@@ -9,3 +9,4 @@ node_modules/
 !.env.example
 road_texture/workspace/
 road_texture/workspace-backup-*.zip
+.dev-workspace/

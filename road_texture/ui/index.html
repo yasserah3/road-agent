@@ -476,6 +476,7 @@
     .console{ height:180px; }
   }
 </style>
+<link rel="stylesheet" href="building-shell.css">
 </head>
 <body>
 
@@ -1257,95 +1258,130 @@
 
   <!-- ===================== DYNAMIC CREATION TAB ===================== -->
   <div class="tabpane" id="pane-create" hidden>
-    <aside class="left">
-      <section class="panel">
-        <div class="panel-h">Building <small id="bdSaved"></small></div>
-        <div class="panel-b">
-          <div class="seg" role="group" aria-label="Create or import a building">
-            <button type="button" class="seg-b" aria-pressed="true">Create</button>
-            <button type="button" class="seg-b" disabled title="Importing a building comes later">Import <small>later</small></button>
-          </div>
-          <div class="field"><label for="bdName">Name</label><input id="bdName" class="txt" value="" placeholder="Building" disabled></div>
-          <div id="bdList" class="bd-list"></div>
-          <div class="btn-row">
-            <button class="btn secondary" id="btnBdNew" title="A new building: pick a preset to start it">New building</button>
-            <button class="btn secondary" id="btnBdDelete" disabled title="Delete this building (an object made from it stays in the Objects panel)">Delete building</button>
-          </div>
-          <div class="note">Saved as you go, in the workspace.</div>
-        </div>
-      </section>
-      <section class="panel">
-        <div class="panel-h">Presets <small>its shape</small></div>
-        <div class="panel-b">
-          <div id="bdPresets" class="bd-presets"></div>
-          <div class="note">A preset decides the building's shape. Presets you import later will show here; for now every level is a box.</div>
-        </div>
-      </section>
+    <svg hidden aria-hidden="true"><defs>
+      <symbol id="dc-icon-select" viewBox="0 0 24 24"><path d="m5 3 14 10-7 1-3 7z"/></symbol>
+      <symbol id="dc-icon-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/><path d="M2 5h4M4 3v4m14 12h4m-2-2v4M8 9h8v6H8z"/></symbol>
+      <symbol id="dc-icon-floor" viewBox="0 0 24 24"><path d="m3 12 9-5 9 5-9 5zM3 16l9 5 9-5M12 1v6M9 4h6"/></symbol>
+      <symbol id="dc-icon-roof" viewBox="0 0 24 24"><path d="m2 12 10-8 10 8M5 10v10h14V10M9 20v-6h6v6"/></symbol>
+      <symbol id="dc-icon-wall" viewBox="0 0 24 24"><path d="M3 5h18v15H3zM3 10h18M3 15h18M9 5v5m6 0v5m-6 0v5"/></symbol>
+      <symbol id="dc-icon-opening" viewBox="0 0 24 24"><path d="M4 21V3h16v18M8 21V7h8v14M2 21h20M13 13v2"/></symbol>
+      <symbol id="dc-icon-grid" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M4 15h16M9 4v16M15 4v16"/></symbol>
+      <symbol id="dc-icon-fit" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M8 8h8v8H8z"/></symbol>
+    </defs></svg>
+    <header class="dc-heading">
+      <span class="dc-heading-mark" aria-hidden="true"><svg fill="none" stroke="currentColor" stroke-width="1.5"><use href="#dc-icon-roof"/></svg></span>
+      <div class="dc-title">Building studio<small>Dynamic creation</small></div>
+      <input id="bdName" class="txt dc-name" aria-label="Building name" placeholder="Untitled building" disabled>
+      <small id="bdSaved" class="dc-save" role="status" aria-live="polite"></small>
+      <div class="dc-heading-actions">
+        <button type="button" class="dc-button dc-icon-button" id="btnBdUndo" disabled title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+        <button type="button" class="dc-button dc-icon-button" id="btnBdRedo" disabled title="Redo (Ctrl+Shift+Z or Ctrl+Y)" aria-label="Redo">↷</button>
+        <button type="button" class="dc-button" data-dc-panel="library" aria-expanded="true" aria-controls="dcLibrary" title="Show or hide the building library">Library</button>
+        <button type="button" class="dc-button" data-dc-panel="inspector" aria-expanded="true" aria-controls="dcInspector" title="Show or hide selection properties">Properties</button>
+        <button type="button" class="dc-button primary" id="btnBdObject" disabled title="Send the building to the road scene's reusable object library">Use as object</button>
+      </div>
+    </header>
+    <div class="dc-toolbar" role="toolbar" aria-label="Building tools">
+      <div class="dc-tool-group" role="group" aria-label="Edit tools">
+        <button type="button" class="dc-tool" data-dc-tool="select" aria-pressed="true" title="Select a level; Escape cancels drawing"><svg><use href="#dc-icon-select"/></svg><span>Select</span></button>
+        <button type="button" class="dc-tool" data-dc-tool="footprint" aria-pressed="false" disabled title="Draw the selected level's footprint"><svg><use href="#dc-icon-rect"/></svg><span>Footprint</span></button>
+      </div>
+      <div class="dc-tool-group" role="group" aria-label="Add a level">
+        <button type="button" class="dc-tool" id="btnLvAdd" disabled title="Add a floor level, then draw its footprint"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span></button>
+        <button type="button" class="dc-tool" id="btnRoof" disabled title="Add a block roof level"><svg><use href="#dc-icon-roof"/></svg><span>Block roof</span></button>
+      </div>
+      <div class="dc-tool-group" role="group" aria-label="Planned building tools">
+        <button type="button" class="dc-tool" disabled title="Wall drawing is planned for a later milestone"><small class="dc-later">Later</small><svg><use href="#dc-icon-wall"/></svg><span>Walls</span></button>
+        <button type="button" class="dc-tool" disabled title="Doors and windows are planned for a later milestone"><small class="dc-later">Later</small><svg><use href="#dc-icon-opening"/></svg><span>Openings</span></button>
+      </div>
+      <div class="dc-tool-group" role="group" aria-label="Viewport options">
+        <button type="button" class="dc-tool" id="btnSnap" aria-pressed="true" title="Snap to edges on the level below"><svg><use href="#dc-icon-rect"/></svg><span>Snap</span></button>
+        <button type="button" class="dc-tool" id="btnBdGrid" aria-pressed="true" title="Show or hide the viewport grids"><svg><use href="#dc-icon-grid"/></svg><span>Grid</span></button>
+        <button type="button" class="dc-tool" id="btnBdFit" title="Frame the building"><svg><use href="#dc-icon-fit"/></svg><span>Frame</span></button>
+      </div>
+      <div class="dc-tool-group">
+        <div><div class="dc-storeys-label">Active level</div><div class="dc-storeys">
+          <button type="button" class="dc-button" id="dcFloorDown" disabled aria-label="Select level below">‹</button>
+          <select id="dcFloorSelect" aria-label="Active level" disabled><option>No levels</option></select>
+          <button type="button" class="dc-button" id="dcFloorUp" disabled aria-label="Select level above">›</button>
+        </div></div>
+      </div>
+    </div>
+    <aside class="dc-library" id="dcLibrary" aria-label="Building library">
+      <div class="dc-pane-heading">Your buildings<button type="button" class="dc-button dc-icon-button" data-dc-panel="library" aria-label="Collapse building library" title="Collapse library">‹</button></div>
+      <div class="dc-library-actions"><button type="button" class="dc-button" id="btnBdNew" title="Start a new building">＋ New building</button></div>
+      <div id="bdList" class="bd-list"></div>
+      <div id="dcLibraryEmpty" class="dc-empty-library">Your saved buildings appear here.<br>Choose Simple block below to begin.</div>
       <section class="panel">
         <div class="panel-h">Levels <small id="bdLevelCount"></small></div>
-        <div class="panel-b">
-          <div id="bdLevels" class="bd-levels" aria-label="Levels, the top one first"></div>
-          <button class="btn" id="btnLvAdd" disabled title="A new level on top of the others (under the roof): then draw its rectangle in the viewport">Create floor level</button>
-          <div class="btn-row">
-            <button class="btn secondary" id="btnLvDelete" disabled title="Delete the selected level: the levels above move down and are named again">Delete floor level</button>
-            <button class="btn secondary" id="btnRoof" disabled title="The roof: always the top level">Create roof</button>
-          </div>
-          <button class="btn secondary" id="btnBdUndo" disabled title="Undo the last change (Ctrl+Z)">Undo</button>
-          <div class="note">Levels are named by where they stand: the first is the ground floor, then the first floor, the second, and so on. ↑ and ↓ move a level up or down the building; the roof always stays on top, and a level made after it goes under it.</div>
-        </div>
+        <div id="bdLevels" class="bd-levels" role="listbox" aria-label="Levels, the top one first"></div>
       </section>
+      <div class="panel-b"><button type="button" class="btn secondary" id="btnBdDelete" disabled title="Delete the source building; its reusable object stays">Delete building</button></div>
     </aside>
-    <section class="panel bd-view" style="overflow:hidden;position:relative">
+    <section class="bd-view" aria-label="Building viewport">
       <div id="bdView" style="position:absolute;inset:0"></div>
-      <div class="dc-modes" role="group" aria-label="What to create">
-        <button type="button" class="dc-mode" aria-pressed="true">Building</button>
-        <button type="button" class="dc-mode" disabled title="Comes later">Foliage <small>later</small></button>
-        <button type="button" class="dc-mode" disabled title="Comes later">Traffic <small>later</small></button>
-        <button type="button" class="dc-mode" disabled title="Comes later">Assets <small>later</small></button>
+      <div class="dc-viewport-label"><b id="dcViewTitle">New building</b>Perspective · metres · Y up</div>
+      <div class="dc-view-actions"><button type="button" class="dc-button" data-dc-panel="inspector" aria-label="Toggle properties panel" title="Selection properties">☷</button></div>
+      <div class="dc-selection-widget" id="dcSelectionWidget" role="toolbar" aria-label="Selected level actions" hidden>
+        <button type="button" class="dc-button" data-dc-command="btnLvDraw">Draw footprint</button>
+        <button type="button" class="dc-button" data-dc-command="btnLvSame">Match below</button>
+        <button type="button" class="dc-button" data-dc-command="btnLvDelete">Delete level</button>
       </div>
-      <div id="bdMsg" class="bd-msg" hidden></div>
-      <div class="vp-tools bd-tools">
-        <button type="button" id="btnSnap" class="bd-snap" aria-pressed="true" title="Snap: a new rectangle's edges go onto the edges of the floor below when they come within the snap distance (set under Snapping, right). Ctrl or Alt while drawing: free">Snap</button>
-        <button type="button" id="btnBdFit" title="Frame the building">Fit</button>
-      </div>
+      <div id="bdMsg" class="bd-msg" role="status" hidden></div>
+      <div class="dc-viewport-hint">Drag to orbit · Wheel to zoom · Right-drag to pan</div>
     </section>
-    <aside class="right">
+    <aside class="dc-inspector" id="dcInspector" aria-label="Selection properties">
+      <div class="dc-pane-heading">Properties<button type="button" class="dc-button dc-icon-button" data-dc-panel="inspector" aria-label="Collapse properties" title="Collapse properties">›</button></div>
       <section class="panel">
-        <div class="panel-h"><span id="bdLvTitle">No level selected</span> <small id="bdLvRange"></small></div>
+        <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">
           <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
-          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled title="Across: along X"></div>
-          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled title="Front to back: along Z (the front faces the top of the map)"></div>
-          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled title="Its middle, across"></div>
-          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled title="Its middle, front to back"></div>
-          <div class="btn-row">
-            <button class="btn secondary" id="btnLvDraw" disabled title="Draw this level's rectangle again in the viewport">Draw rectangle</button>
-            <button class="btn secondary" id="btnLvSame" disabled title="The same rectangle as the level below">Same as below</button>
-          </div>
+          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled></div>
+          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled></div>
+          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled></div>
+          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled></div>
+          <div class="btn-row"><button type="button" class="btn secondary" id="btnLvDraw" disabled>Draw footprint</button><button type="button" class="btn secondary" id="btnLvSame" disabled>Match below</button></div>
+          <button type="button" class="btn secondary" id="btnLvDelete" disabled>Delete level</button>
           <div class="note" id="bdLvNote"></div>
         </div>
       </section>
       <section class="panel">
-        <div class="panel-h">Snapping <small>while drawing</small></div>
+        <div class="panel-h">Snapping <small>during drawing</small></div>
         <div class="panel-b">
-          <div class="field"><label for="snapBelow">Snap to the floor below</label><input type="checkbox" id="snapBelow" checked style="justify-self:start;accent-color:var(--blue)" title="A rectangle's edges go onto the edges of the floor below when they come within the distance below (the Snap button in the viewport too)"></div>
-          <div class="field"><label for="snapReach">Snap within (m)</label><input type="number" id="snapReach" value="1" step="0.1" min="0.05" max="20" title="How close an edge must come to an edge of the floor below to go onto it"></div>
-          <div class="field"><label for="snapGrid">Snap to the half metre</label><input type="checkbox" id="snapGrid" checked style="justify-self:start;accent-color:var(--blue)" title="Otherwise to the centimetre"></div>
-          <div class="note">The edges that snap light up green while you draw. Hold Ctrl or Alt while drawing to draw freely.</div>
+          <div class="field"><label for="snapBelow">Level below</label><input type="checkbox" id="snapBelow" checked></div>
+          <div class="field"><label for="snapReach">Reach (m)</label><input type="number" id="snapReach" value="1" step="0.1" min="0.05" max="20"></div>
+          <div class="field"><label for="snapGrid">0.5 m grid</label><input type="checkbox" id="snapGrid" checked></div>
+          <div class="note">Snapped edges light up green. Hold Ctrl or Alt to draw freely.</div>
         </div>
       </section>
-      <section class="panel">
-        <div class="panel-h">Floor plans <small>the top level first</small></div>
-        <div class="panel-b" id="bdPlans"></div>
-      </section>
-      <section class="panel">
-        <div class="panel-h">Use</div>
-        <div class="panel-b">
-          <button class="btn" id="btnBdObject" disabled title="Make this building an object layer in the Generate tab: place it, put it in a package, or lay it automatically on islands">Use as object</button>
-          <div class="note" id="bdObjNote">Its front, towards the top of the plans, is the object's front (+Y): the side that faces the street.</div>
-        </div>
-      </section>
+      <section class="panel"><div class="panel-h">Road scene</div><div class="panel-b"><div class="note" id="bdObjNote">Use as object adds this building to your reusable object library.</div></div></section>
     </aside>
+    <section class="dc-catalog" aria-label="Building asset catalog">
+      <div class="dc-catalog-heading">
+        <span class="dc-pack"><small>PACK</small>Starter essentials</span>
+        <div class="dc-catalog-tabs" role="tablist" aria-label="Building catalog">
+          <button type="button" class="dc-catalog-tab" data-dc-catalog="presets" role="tab" aria-selected="true" aria-controls="dcCatalogPresets">Presets</button>
+          <button type="button" class="dc-catalog-tab" data-dc-catalog="levels" role="tab" aria-selected="false" aria-controls="dcCatalogLevels">Level tools</button>
+          <button type="button" class="dc-catalog-tab" data-dc-catalog="plans" role="tab" aria-selected="false" aria-controls="dcCatalogPlans">Floor plans</button>
+        </div>
+        <span class="dc-catalog-caption" id="dcCatalogCaption">Building presets</span>
+        <button type="button" class="dc-button dc-icon-button" id="dcCatalogToggle" aria-expanded="true" aria-label="Collapse asset catalog" title="Collapse asset catalog">⌄</button>
+      </div>
+      <div class="dc-catalog-body">
+        <div class="dc-catalog-panel" id="dcCatalogPresets" role="tabpanel">
+          <div id="bdPresets" class="bd-presets"></div>
+          <div class="dc-catalog-guide"><b>Start with a simple block</b><p>Create a building, add its levels, and draw each footprint in the viewport.</p><small>Wall drawing and openings are coming in later milestones.</small></div>
+        </div>
+        <div class="dc-catalog-panel" id="dcCatalogLevels" role="tabpanel" hidden>
+          <button type="button" class="dc-asset" data-dc-command="btnLvDraw"><svg><use href="#dc-icon-rect"/></svg><span>Draw footprint</span><small>Drag two corners</small></button>
+          <button type="button" class="dc-asset" data-dc-command="btnLvSame"><svg><use href="#dc-icon-floor"/></svg><span>Match below</span><small>Copy the lower footprint</small></button>
+          <button type="button" class="dc-asset" data-dc-command="btnLvAdd"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span><small>Build another level</small></button>
+          <div class="dc-catalog-guide"><b id="dcCatalogLevel">Select a level</b><p id="dcCatalogHelp">Create a building and add a floor to start drawing.</p><small>Esc cancels · Ctrl+Z undoes</small></div>
+        </div>
+        <div class="dc-catalog-panel" id="dcCatalogPlans" role="tabpanel" hidden><div id="bdPlans"></div></div>
+      </div>
+    </section>
+    <footer class="dc-footer"><span id="dcToolStatus">Select tool</span><span>Units: metres</span><button type="button" class="dc-button" id="dcConsoleToggle" aria-expanded="false" aria-controls="log">Console</button><span class="dc-footer-summary" id="dcSummary">No building selected</span></footer>
   </div>
 
   <!-- ===================== SHARED BOTTOM ===================== -->

@@ -2,7 +2,7 @@
 
 Planning draft — 26 October 2026.
 
-Recovery status: `missing.zip` has supplied the original server, active UI, HTML/CSS shell, and 18 missing modules. The Phase 0 API/export baseline now passes four disposable-workspace tests. A visual browser baseline remains to be captured before changing the interface. The next implementation milestone is the Phase 1 editor shell. See `PROJECT_RECOVERY.md`.
+Status, 27 October 2026: the Phase 0 baseline and Phase 1 interface are implemented and verified. Dynamic creation now has a grouped toolbar, contextual catalog, collapsible panels, level navigation, and undo/redo. Drawing, editing, saving, and object updates were checked in the browser at desktop and compact widths. See `docs/STEP1_INTERFACE.md`. The next milestone is the Phase 2 authoritative building model; structural rooms and openings remain later work.
 
 ## Goal
 
@@ -209,4 +209,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Immediate next step: capture the unchanged Dynamic creation interface in the restored application, then implement and visually review the Phase 1 shell while retaining the tested box-building workflow. Do not add room topology, openings, or advanced roofs in that first interface change.
+Immediate next step: review the completed Phase 1 interface, then begin the Phase 2 building model and migration contract. Keep structural geometry work separate from the presentation adapter.
