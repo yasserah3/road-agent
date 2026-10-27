@@ -891,16 +891,55 @@ function assignPool(){
 // ----------------------------------------------------------------- the scene
 // what the scene was built from (the texture and the 3D model settings, materials
 // included), to tell when it is out of date
-let builtFrom = null;
+let builtFrom = null, roadPreview=null;
 // what the model in the view was built from but its parts (the server's model_base: the
 // paving, the objects, the decals, the lanes): a model of the same base takes a change
 // in those as the changed parts alone
 let worldBase = null, worldParts = null;
-const buildKey = () => JSON.stringify([window.lastGeneration && window.lastGeneration(), window.exportSettings ? window.exportSettings() : null, window.textureRevision ? window.textureRevision() : 0]);
+const normalBuildKey = () => JSON.stringify([window.lastGeneration && window.lastGeneration(), window.exportSettings ? window.exportSettings() : null, window.textureRevision ? window.textureRevision() : 0]);
+
+const buildKey=()=>roadPreview?JSON.stringify(['building-road-preview',roadPreview.scene_id,window.buildingSceneRevision?.(roadPreview.object)||roadPreview.content_revision]):normalBuildKey();
+
+async function loadRoadPreview(result,keep=false){
+  if(!renderer && !init())throw new Error('The 3D renderer is unavailable.');
+  if(PATCHES)endPatches();stopPhoto();
+  note('Loading the styled building road scene…');
+  const gltf=await new GLTFLoader().loadAsync(result.url);
+  if(window.refreshSceneObjects)await window.refreshSceneObjects();
+  endDots();dropBakes();
+  if(world){scene.remove(world);const geometries=new Set(),materials=new Set(),textures=new Set();world.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)for(const m of [].concat(o.material)){materials.add(m);for(const t of [m.map,m.normalMap,m.roughnessMap])if(t)textures.add(t);}});geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());}
+  world=gltf.scene;roadPreview=result;worldBase=null;worldParts=null;
+  await loadRelief(gltf);prepare(world);scene.add(world);buildLamps([]);
+  const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
+  const box=new THREE.Box3().setFromObject(world),c=box.getCenter(new THREE.Vector3()).setY(0),rad=Math.max(24,box.getSize(new THREE.Vector3()).length()/2);
+  if(keep){centre.copy(c);radius=rad;controls.maxDistance=Math.max(400,3*rad);}else frame(c,rad);
+  const link=$('#buildingSceneDownload');link.href=result.url+'&name=styled-road-scene.glb';link.hidden=false;
+  $('#btnPhoto').disabled=false;$('#btnSaveImg').disabled=false;$('#btnBake').disabled=false;
+  builtFrom=buildKey();staleCheck();applyBake();
+  note(`Styled road preview: ${result.scatter.copies} building copies, ${result.materials} materials. Update view publishes the saved source and keeps these placements.${result.scatter.skipped_on_road?' '+result.scatter.skipped_on_road+' copies overlap the road and were omitted.':''}`);
+}
+window.openBuildingRoadScene=async result=>{
+  if(busy)throw new Error('Wait for the current 3D operation to finish.');
+  busy=true;$('#btnScene3d').disabled=true;$('#btnScene3dUpdate').disabled=true;
+  try{document.querySelector('[data-tab="view3d"]').click();await loadRoadPreview(result,false);}
+  finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
+};
+async function refreshRoadPreview(){
+  const previous=roadPreview;if(!previous)return;
+  busy=true;$('#btnScene3dUpdate').disabled=true;$('#btnScene3d').disabled=true;
+  try{
+    if(window.buildingEditor?.saveIfCurrent && !await window.buildingEditor.saveIfCurrent(previous.building))throw new Error('Save the source building first.');
+    const r=await fetch(`/api/building-scenes/${previous.scene_id}/refresh`,{method:'POST'}),result=await r.json();
+    if(!r.ok)throw new Error(result.detail || r.statusText);
+    await loadRoadPreview(result,true);
+  }catch(error){note('Road preview not updated: '+error.message,true);}
+  finally{busy=false;$('#btnScene3dUpdate').disabled=!world;$('#btnScene3d').disabled=false;}
+}
 
 // keep: Update view, the same camera (and time of day and look); else the whole place framed
 async function generate(keep = false){
   if(busy) return;
+  if(keep && roadPreview)return refreshRoadPreview();
   if(keep && window.updateTexture2D && !await window.updateTexture2D(true)) return;
   const gid = window.lastGeneration && window.lastGeneration();
   if(!gid){ note('Generate the texture first (Generate tab), then come back and press Generate 3D scene.', true); return; }
@@ -912,7 +951,7 @@ async function generate(keep = false){
   busy = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   stopPhoto();
   note(keep ? 'Updating the scene with the current materials and settings…' : 'Building the 3D model: streets, sidewalks, kerbs, blocks and objects…');
-  const key = buildKey();
+  const key = normalBuildKey();
   // its line in the console: the server's stages with the time left, then the loading
   const job = window.trackJob ? window.trackJob(keep ? 'Updating the 3D scene' : 'Building the 3D scene') : null;
   // a whole new model: the map as dots meanwhile, every square of it being built (the
@@ -963,6 +1002,7 @@ async function generate(keep = false){
     if(world){ scene.remove(world); world.traverse(o => { if(o.geometry) o.geometry.dispose(); }); }
     endDots();
     dropBakes();
+    roadPreview=null;$('#buildingSceneDownload').hidden=true;
     world = gltf.scene;
     worldBase = res.model_base || null;
     worldParts = res.model_parts || null;
@@ -1026,6 +1066,7 @@ async function generatePatches(keep, gid){
     if(!r.ok) throw new Error(res.detail || 'the 3D model could not be built');
     if(PATCHES && PATCHES.job && PATCHES.job !== job) PATCHES.job.done(true, 'replaced by a newer build');
     if(update) updatePatches(res); else await startPatches(res, gid, early);
+    roadPreview=null;$('#buildingSceneDownload').hidden=true;
     PATCHES.job = job;
     builtFrom = buildKey();
     staleCheck();
@@ -1491,13 +1532,13 @@ function prepare(root){
     o.receiveShadow = true;
     const name = (o.material && o.material.name) || '';
     const part = (o.parent && o.parent.name) || o.name || '';
-    o.castShadow = !/^Road|Markings/.test(part) && !/^Road|Block_paving|RoadMarkings/.test(name);
+    o.castShadow = !/^Road|Markings/.test(part) && !/^Road|Block_paving|RoadMarkings/.test(name) && ![].concat(o.material).every(m=>m.transparent && m.opacity<1);
     for(const m of [].concat(o.material)){
       const rel = RELIEF.get(m);
       for(const t of [m.map, m.normalMap, m.roughnessMap, ...(rel && rel.mix ? [rel.mix.map, rel.mix.normal, rel.mix.orh] : [])])
         if(t) t.anisotropy = aniso;
       // the street surfaces, as built: what Wet roads starts from
-      if(/^(Road|Sidewalk|Kerb|Block|Bridge)/.test(m.name) && !m.userData.dry)
+      if(!m.userData.building_material && /^(Road|Sidewalk|Kerb|Block|Bridge)/.test(m.name) && !m.userData.dry)
         m.userData.dry = { colour: m.color.clone(), roughness: m.roughness, normalScale: m.normalScale ? m.normalScale.clone() : null,
                            paint: /Markings/.test(m.name) };
       if(/Road_fill|Road_interchange/.test(m.name)){
@@ -3022,6 +3063,7 @@ host.addEventListener('click', e => {
 }, true);
 $('#btnScene3dUpdate').addEventListener('click', () => generate(true));
 window.addEventListener('materials', staleCheck);
+window.addEventListener('scene-objects-changed',staleCheck);
 // settings changed in the Generate tab show when coming back here
 document.addEventListener('change', e => { if(!e.target.closest('#pane-view3d')) staleCheck(); });
 // the Light panel

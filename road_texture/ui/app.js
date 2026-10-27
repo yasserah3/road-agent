@@ -2,6 +2,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 (function(){
   const $ = (s,r=document)=>r.querySelector(s);
   const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
+  const ROAD_BUILDINGS=window.RoadBuildingIntegration;
   const API = '';                       // served by the Python server, same origin
 
   const S = {
@@ -1688,6 +1689,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           lane_picks: LANES.picks, mark_area: MAREA.area,
           decals: $('#decalMode').value, decal_version: S.gen.decalVersion || 0,
           scatter: S.gen.placements,
+          object_versions: ROAD_BUILDINGS.versions(S.gen.placements,S.gen.objects||[],S.gen.packages||[]),
           bridges: S.gen.bridges, bridge_height_m: +$('#brHeight').value,
           bridge_ramp_m: +$('#brRamp').value, bridge_deck_m: +$('#brDeck').value });
   window.exportSettings = exportSettings;
@@ -3954,11 +3956,11 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   S.gen.packages = [];
   const pkgById = id => S.gen.packages.find(k => k.id === id);
   const SLOT_COLOURS = ['216,96,76', '76,163,107', '201,162,39', '142,107,201', '63,167,201', '201,107,160', '122,143,61', '181,112,58'];
-  function pkgSlots(pk){
+  function pkgSlots(pk,placement=null){
     // the slots whose object is there, with footprints in metres (w along a row, d across)
     return (pk ? pk.slots : []).map((sl, k) => {
       const o = objById(sl.object); if(!o) return null;
-      const [w, d] = objSize(o);
+      const [w, d] = objSize(placement?ROAD_BUILDINGS.spacingObject(placement,o):o);
       return { o, w, d, weight: sl.weight, turn: o.turn || 0, colour: SLOT_COLOURS[k % SLOT_COLOURS.length] };
     }).filter(Boolean);
   }
@@ -4438,6 +4440,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   }
 
   function placementGeom(p){
+    ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages);
     const m = mppMask();
     // one copy: its footprint in mask pixels (w, d in metres), turned so its X points along a
     const copyAt = (cx, cy, a, w, d, slot, id) => {
@@ -4535,32 +4538,32 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if(p.package){
       // a package: its mix along a line, straight through the rectangle or curved,
       // worked out in metres exactly as the 3D export does, then back to mask pixels
-      const slots = pkgSlots(pkgById(p.package)); if(!slots.length) return null;
+      const slots = pkgSlots(pkgById(p.package),p); if(!slots.length) return null;
       const curve = isCurve(p), a = p.angle * Math.PI / 180, Lx = p.length || 0;
       // a rectangle is a straight line; mirrored, it is laid out from the other end, facing the same way
       const straight = [[p.cx - Math.cos(a)*Lx/2, p.cy - Math.sin(a)*Lx/2], [p.cx + Math.cos(a)*Lx/2, p.cy + Math.sin(a)*Lx/2]].map(q => [q[0]*m, q[1]*m]);
       const P = curve ? curvePoints(p, m) : p.mirror ? straight.reverse() : straight;
       const r = packageCopies(P, slots.map(s => [s.w, s.d, s.weight]),
                               p.gap_x, p.gap_y, p.ny, curve ? !!p.flip : !!p.mirror, p.seed >>> 0, spacesOf(p), null, p.turns, p.align, p.jitter);
-      const copies = r.spots.map(([x, y, ang, k], n) => copyAt(x / m, y / m, ang, slots[k].w, slots[k].d, slots[k], r.layout.ids[n]));
+      const copies = r.spots.map(([x, y, ang, k], n) => copyAt(x / m, y / m, ang, ...objSize(slots[k].o).slice(0,2), slots[k], r.layout.ids[n]));
       const Ly = r.Ly / m;
       const base = { pkg: true, slots, copies, counts: r.counts, length_m: r.L, layout: r.layout };
       if(curve) return { ...base, curve: true, ...curveShape(r) };
       return { ...base, ...box(a, Lx, Ly, front0(r.layout)) };
     }
     const o = objById(p.object); if(!o) return null;
-    const [w, d] = objSize(o);
+    const [w, d] = objSize(ROAD_BUILDINGS.spacingObject(p,o)), [shownW,shownD]=objSize(o);
     if(isCurve(p)){
       // worked out in metres, as the 3D export does, then back to mask pixels
       const r = curveCopies(curvePoints(p, m), w, d, p.gap_x, p.gap_y, p.ny, !!p.flip, spacesOf(p), null, p.turns, p.align, p.jitter);
-      return { curve: true, copies: r.spots.map(([x, y, a], n) => copyAt(x / m, y / m, a, w, d, null, r.layout.ids[n])),
+      return { curve: true, copies: r.spots.map(([x, y, a], n) => copyAt(x / m, y / m, a, shownW, shownD, null, r.layout.ids[n])),
                counts: r.counts, along: r.n, length_m: r.L, w: w/m, d: d/m, layout: r.layout, ...curveShape(r) };
     }
     // a rectangle of copies, in metres as the 3D export does; with random spaces
     // each row has its own length, and the rectangle is as long as the longest
     const a = p.angle * Math.PI / 180;
     const r = gridCopies([p.cx*m, p.cy*m], a, w, d, p.nx, p.ny, p.gap_x, p.gap_y, spacesOf(p), null, p.turns, !!p.mirror, p.align, p.jitter);
-    const copies = r.spots.map(([x, y, ang], n) => copyAt(x / m, y / m, ang, w, d, null, r.layout.ids[n]));
+    const copies = r.spots.map(([x, y, ang], n) => copyAt(x / m, y / m, ang, shownW, shownD, null, r.layout.ids[n]));
     return { ...box(a, Math.max(...r.lengths) / m, r.Ly / m, front0(r.layout)), w: w/m, d: d/m, copies, layout: r.layout };
   }
   const turnOf = (p, id) => ((p.turns || {})[id] || 0) * Math.PI / 180;
@@ -4916,16 +4919,19 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   });
   addEventListener('pointerup', () => { if(sdrag){ sdrag = null; saveScatter(); } });
 
+  let scatterSaveTail=Promise.resolve();
   function saveScatter(){
+    S.gen.placements.forEach(p=>ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages));
     drawBridges();
     if(!S.gen.mask) return;
-    api('/api/scatter', { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ mask: S.gen.mask.id, placements: S.gen.placements }) }).catch(() => {});
+    const payload=JSON.stringify({mask:S.gen.mask.id,placements:S.gen.placements});
+    scatterSaveTail=scatterSaveTail.catch(()=>{}).then(()=>api('/api/scatter',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).catch(error=>log('Placements could not be saved: '+error.message,'bad'));
   }
 
   function renderPlacementBox(){
     const box = $('#plBox');
     const p = S.gen.placements[S.gen.plSel];
+    $('#btnReflowBuilding').hidden=!p?.spacing || laid(p);
     // duplicate and flip act on the selected placement, from its own panel
     Object.values(KIND).forEach(K => { $(K.dup).disabled = $(K.flip).disabled = !p || kindOf(p) !== K || laid(p); });
     if(AUTO.pick >= 0 && AUTO.pick !== S.gen.plSel) AUTO.pick = -1;      // picking belongs to the selected placement
@@ -5635,21 +5641,40 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           renderObjList(); saveScatter();
         }catch(err){ log(err.message, 'bad'); }
       });
+      if(o.building){
+        const source=document.createElement('div');source.style.cssText='width:100%;display:flex;align-items:center;gap:6px;font-size:11px';
+        const label=document.createElement('span');label.textContent=o.source_missing?'Source unavailable':o.source_stale?'Building source changed':'Building source linked';label.style.color=o.source_stale?'var(--amber)':'var(--muted)';source.append(label);
+        const edit=document.createElement('button');edit.type='button';edit.className='x';edit.textContent='Edit source';edit.disabled=!!o.source_missing;
+        edit.addEventListener('click',ev=>{ev.stopPropagation();document.querySelector('[data-tab="create"]').click();window.dispatchEvent(new CustomEvent('building-open',{detail:o.building}));});source.append(edit);
+        const update=document.createElement('button');update.type='button';update.className='x';update.textContent='Update building';update.disabled=!!o.source_missing;
+        update.addEventListener('click',async ev=>{ev.stopPropagation();update.disabled=true;try{if(window.buildingEditor?.saveIfCurrent && !await window.buildingEditor.saveIfCurrent(o.building))throw new Error('Save the building source first.');await api('/api/buildings/'+o.building+'/object',{method:'POST'});await loadObjects();log(o.name+': all placed copies use the updated building.');}catch(error){log(error.message,'bad');update.disabled=false;}});source.append(update);row.append(source);
+      }
       list.appendChild(row);
     });
     $(K.add).disabled = !(S.gen[K.sel] && S.gen.mask);
     if(!K.foliage) $('#btnAutoObj').disabled = $(K.add).disabled;
   }
 
+  $('#btnReflowBuilding').addEventListener('click',()=>{const p=S.gen.placements[S.gen.plSel];if(!p)return;delete p.spacing;ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages);saveScatter();log('Placement reflowed using current object dimensions.');});
+
   // a building made an object in the Dynamic creation tab (ui/building.js): the lists again
+  let objectRefreshNumber=0,pendingSpacingSave=false;
   window.addEventListener('objects-changed', () => loadObjects());
   async function loadObjects(){
+    const request=++objectRefreshNumber;
     try{
-      S.gen.objects = (await api('/api/objects')).objects;
-      S.gen.packages = (await api('/api/packages')).packages;
+      pendingSpacingSave=S.gen.placements.map(p=>ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages)).some(Boolean) || pendingSpacingSave;
+      const objects=(await api('/api/objects')).objects,packages=(await api('/api/packages')).packages;
+      if(request!==objectRefreshNumber)return;
+      S.gen.objects=objects;S.gen.packages=packages;
       renderObjList(); drawBridges();
-    }catch(_){}
+      if(pendingSpacingSave){saveScatter();pendingSpacingSave=false;}
+      window.dispatchEvent(new Event('scene-objects-changed'));
+    }catch(error){log('Objects could not be refreshed: '+error.message,'bad');}
   }
+  window.refreshSceneObjects=loadObjects;
+  window.buildingSceneRevision=id=>ROAD_BUILDINGS.versions([{object:id}],S.gen.objects,S.gen.packages,true);
+  window.addEventListener('building-source-saved',()=>loadObjects());
   loadObjects();
 
   /* ------------------------------------------------ packages */

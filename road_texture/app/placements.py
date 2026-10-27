@@ -27,6 +27,7 @@ import math
 import numpy as np
 
 from app import curves as CV
+from app.scene_buildings import spacing_meta
 
 
 def sized(meta):
@@ -105,7 +106,7 @@ def copies_of(p, objects, packages, mpp_mask):
     if "package" in p:
         pk = packages[p["package"]]
         slots = [sl for sl in pk["slots"] if sl["object"] in objects]
-        sizes = [sized(objects[sl["object"]]["meta"]) for sl in slots]
+        sizes = [sized(spacing_meta(p,sl["object"],objects[sl["object"]]["meta"])) for sl in slots]
         flip = p.get("flip", False)
         if p.get("path"):
             pts = curve_points(p, mpp_mask)
@@ -121,7 +122,7 @@ def copies_of(p, objects, packages, mpp_mask):
                                         p.get("turns"), align, jitter)
         spots = [(slots[si]["object"], np.array([x, y]), ang) for x, y, ang, si in spots]
     else:
-        k, turn, w, d = sized(objects[p["object"]]["meta"])
+        k, turn, w, d = sized(spacing_meta(p,p["object"],objects[p["object"]]["meta"]))
         if p.get("path"):
             spots, _, _ = CV.copies(curve_points(p, mpp_mask), w, d,
                                     p["gap_x"], p["gap_y"], p["ny"], p.get("flip", False), spaces, layout, p.get("turns"),

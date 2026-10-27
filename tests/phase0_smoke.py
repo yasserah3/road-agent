@@ -67,7 +67,7 @@ class RestoredBaseline(unittest.TestCase):
         html = self.client.get("/")
         self.assertEqual(html.status_code, 200)
         self.assertIn('id="bdView"', html.text)
-        for filename in ("app.js", "building.js", "building-shell.js", "building-model.js", "room-geometry.js", "opening-model.js", "opening-editor.js", "style-model.js", "style-editor.js", "view3d.js"):
+        for filename in ("app.js", "building.js", "building-shell.js", "building-model.js", "room-geometry.js", "opening-model.js", "opening-editor.js", "style-model.js", "style-editor.js", "scene-buildings.js", "view3d.js"):
             script = self.client.get("/" + filename)
             self.assertEqual(script.status_code, 200, filename)
             self.assertIn("javascript", script.headers["content-type"])
