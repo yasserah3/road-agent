@@ -1,0 +1,520 @@
+{
+  "$defs": {
+    "Axes": {
+      "additionalProperties": false,
+      "properties": {
+        "up": {
+          "const": "Y",
+          "default": "Y",
+          "title": "Up",
+          "type": "string"
+        },
+        "front": {
+          "const": "-Z",
+          "default": "-Z",
+          "title": "Front",
+          "type": "string"
+        }
+      },
+      "title": "Axes",
+      "type": "object"
+    },
+    "BoundaryEdge": {
+      "additionalProperties": false,
+      "properties": {
+        "wall_id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Wall Id",
+          "type": "string"
+        },
+        "reversed": {
+          "default": false,
+          "title": "Reversed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "wall_id"
+      ],
+      "title": "BoundaryEdge",
+      "type": "object"
+    },
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "wall_thickness_m": {
+          "default": 0.2,
+          "maximum": 5,
+          "minimum": 0.02,
+          "title": "Wall Thickness M",
+          "type": "number"
+        },
+        "slab_thickness_m": {
+          "default": 0.2,
+          "maximum": 5,
+          "minimum": 0.02,
+          "title": "Slab Thickness M",
+          "type": "number"
+        }
+      },
+      "title": "Defaults",
+      "type": "object"
+    },
+    "Footprint": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "rectangle",
+          "default": "rectangle",
+          "title": "Kind",
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect"
+        }
+      },
+      "required": [
+        "id",
+        "rect"
+      ],
+      "title": "Footprint",
+      "type": "object"
+    },
+    "Opening": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "wall_id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Wall Id",
+          "type": "string"
+        },
+        "kind": {
+          "default": "door",
+          "enum": [
+            "door",
+            "window"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "offset_m": {
+          "default": 0.0,
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset M",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 1.0,
+          "maximum": 2000,
+          "minimum": 0.5,
+          "title": "Width M",
+          "type": "number"
+        },
+        "height_m": {
+          "default": 2.1,
+          "maximum": 100,
+          "minimum": 0.1,
+          "title": "Height M",
+          "type": "number"
+        },
+        "sill_m": {
+          "default": 0.0,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Sill M",
+          "type": "number"
+        },
+        "facing": {
+          "default": "left",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "title": "Facing",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        }
+      },
+      "required": [
+        "id",
+        "wall_id"
+      ],
+      "title": "Opening",
+      "type": "object"
+    },
+    "Point": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "X",
+          "type": "number"
+        },
+        "z": {
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "Z",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "z"
+      ],
+      "title": "Point",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "X",
+          "type": "number"
+        },
+        "z": {
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "Z",
+          "type": "number"
+        },
+        "w": {
+          "maximum": 2000,
+          "minimum": 0.5,
+          "title": "W",
+          "type": "number"
+        },
+        "l": {
+          "maximum": 2000,
+          "minimum": 0.5,
+          "title": "L",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "z",
+        "w",
+        "l"
+      ],
+      "title": "Rect",
+      "type": "object"
+    },
+    "Room": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "Room",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "boundary": {
+          "items": {
+            "$ref": "#/$defs/BoundaryEdge"
+          },
+          "maxItems": 2000,
+          "minItems": 3,
+          "title": "Boundary",
+          "type": "array"
+        },
+        "materials": {
+          "$ref": "#/$defs/RoomMaterials"
+        }
+      },
+      "required": [
+        "id",
+        "boundary"
+      ],
+      "title": "Room",
+      "type": "object"
+    },
+    "RoomMaterials": {
+      "additionalProperties": false,
+      "properties": {
+        "floor": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Floor"
+        },
+        "ceiling": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ceiling"
+        }
+      },
+      "title": "RoomMaterials",
+      "type": "object"
+    },
+    "Storey": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "default": "floor",
+          "enum": [
+            "floor",
+            "roof"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "height_m": {
+          "default": 3.0,
+          "maximum": 100,
+          "minimum": 0.1,
+          "title": "Height M",
+          "type": "number"
+        },
+        "footprint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Footprint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "walls": {
+          "items": {
+            "$ref": "#/$defs/Wall"
+          },
+          "maxItems": 2000,
+          "title": "Walls",
+          "type": "array"
+        },
+        "rooms": {
+          "items": {
+            "$ref": "#/$defs/Room"
+          },
+          "maxItems": 1000,
+          "title": "Rooms",
+          "type": "array"
+        },
+        "openings": {
+          "items": {
+            "$ref": "#/$defs/Opening"
+          },
+          "maxItems": 1000,
+          "title": "Openings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Storey",
+      "type": "object"
+    },
+    "Wall": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/Point"
+        },
+        "end": {
+          "$ref": "#/$defs/Point"
+        },
+        "thickness_m": {
+          "default": 0.2,
+          "maximum": 5,
+          "minimum": 0.02,
+          "title": "Thickness M",
+          "type": "number"
+        },
+        "height_m": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0.1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height M"
+        },
+        "materials": {
+          "$ref": "#/$defs/WallMaterials"
+        }
+      },
+      "required": [
+        "id",
+        "start",
+        "end"
+      ],
+      "title": "Wall",
+      "type": "object"
+    },
+    "WallMaterials": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Left"
+        },
+        "right": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Right"
+        }
+      },
+      "title": "WallMaterials",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 2,
+      "default": 2,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "id": {
+      "pattern": "^[0-9a-f]{12}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "revision": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "name": {
+      "default": "Building",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "preset": {
+      "default": "block",
+      "maxLength": 40,
+      "minLength": 1,
+      "title": "Preset",
+      "type": "string"
+    },
+    "units": {
+      "const": "m",
+      "default": "m",
+      "title": "Units",
+      "type": "string"
+    },
+    "axes": {
+      "$ref": "#/$defs/Axes"
+    },
+    "defaults": {
+      "$ref": "#/$defs/Defaults"
+    },
+    "storeys": {
+      "items": {
+        "$ref": "#/$defs/Storey"
+      },
+      "maxItems": 200,
+      "title": "Storeys",
+      "type": "array"
+    },
+    "object": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{12}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Object"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "title": "Building",
+  "type": "object"
+}

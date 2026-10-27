@@ -2,7 +2,7 @@
 
 Planning draft — 26 October 2026.
 
-Status, 27 October 2026: the Phase 0 baseline and Phase 1 interface are implemented and verified. Dynamic creation now has a grouped toolbar, contextual catalog, collapsible panels, level navigation, and undo/redo. Drawing, editing, saving, and object updates were checked in the browser at desktop and compact widths. See `docs/STEP1_INTERFACE.md`. The next milestone is the Phase 2 authoritative building model; structural rooms and openings remain later work.
+Status, 27 October 2026: Phases 0 and 1 are verified, and Step 2 now provides the versioned building model, stable entity IDs, legacy migration, complete design history, revision-safe persistence, and wall/room/opening records. See `docs/STEP2_BUILDING_MODEL.md`. The next milestone is Phase 3: one real hollow room. Structural geometry and style catalogs remain later work.
 
 ## Goal
 
@@ -10,7 +10,7 @@ Develop a modular building editor inside the existing Dynamic creation tab, insp
 
 The reference workflow is: draw a design, generate its structure, dress it with modular assets, adjust materials, and publish a reusable building. Both the interface and its underlying relationships matter.
 
-This is a proposed development plan. No new building functionality has been implemented by this document. Scope and milestones can be adjusted before implementation.
+This roadmap records the intended sequence. Implementation status is recorded above and in the step documents; later phases remain planned.
 
 ## Starting point
 
@@ -209,4 +209,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Immediate next step: review the completed Phase 1 interface, then begin the Phase 2 building model and migration contract. Keep structural geometry work separate from the presentation adapter.
+Immediate next step: Phase 3, a rectangular hollow room with four stable walls and a floor slab. Use the Step 2 model and require browser/output geometry parity before extending topology.

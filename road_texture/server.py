@@ -1229,12 +1229,31 @@ def delete_object(oid: str):
 # Buildings made in the Dynamic creation tab (app/buildings.py), one buildings/<id>.json
 # each. Use as object makes one an object layer, as an imported object, so it can be
 # placed, put in a package or laid automatically on islands like any other.
+_building_lock = threading.RLock()
+
+
+def _store_building(bid, model):
+    """Preserve legacy bytes once, then atomically replace the source design."""
+    target = BUILDINGS / (bid + ".json")
+    if target.exists() and json.loads(target.read_text()).get("schema_version", 1) == 1:
+        backup_dir = BUILDINGS / "_legacy"
+        backup_dir.mkdir(exist_ok=True)
+        backup = backup_dir / (bid + ".v1.json")
+        if not backup.exists():
+            with backup.open("xb") as stream:
+                stream.write(target.read_bytes())
+    _write_json(target, model)
+
+
 def _building(bid):
     bid = _safe_id(bid)
     f = BUILDINGS / ("%s.json" % bid)
     if not f.exists():
         raise HTTPException(404, "unknown building")
-    return bid, json.loads(f.read_text())
+    try:
+        return bid, BLD.check(json.loads(f.read_text()), building_id=bid)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/buildings")
@@ -1245,7 +1264,9 @@ def list_buildings():
             b = json.loads(f.read_text())
         except ValueError:
             continue
-        out.append({"id": f.stem, "name": b.get("name", "Building"), "levels": len(b.get("levels", [])),
+        storeys = b.get("storeys", []) if b.get("schema_version") == 2 else b.get("levels", [])
+        out.append({"id": f.stem, "name": b.get("name", "Building"), "levels": len(storeys) if isinstance(storeys, list) else 0,
+                    "schema_version": b.get("schema_version", 1),
                     "object": b.get("object") if b.get("object") and _object_meta(b["object"]) else None,
                     "updated": round(f.stat().st_mtime)})
     return {"buildings": out}
@@ -1253,32 +1274,61 @@ def list_buildings():
 
 @app.get("/api/buildings/{bid}")
 def get_building(bid: str):
-    bid, b = _building(bid)
-    if b.get("object") and not _object_meta(b["object"]):
-        b.pop("object")                                  # its object was deleted since
-    return {"id": bid, **b}
+    with _building_lock:
+        bid, b = _building(bid)
+        if b.get("object") and not _object_meta(b["object"]):
+            b["object"] = None
+        response = dict(b)
+        metadata = _object_meta(b["object"]) if b.get("object") else None
+        if metadata and "source_revision" in metadata:
+            response["export_revision"] = metadata["source_revision"]
+        if json.loads((BUILDINGS / (bid + ".json")).read_text()).get("schema_version", 1) == 1:
+            response["migration_required"] = True
+        return response
 
 
 @app.post("/api/buildings")
 def save_building(payload: dict):
-    """Save a building (a new one without an id): its name, preset and levels."""
-    b = BLD.check(payload)
-    bid = payload.get("id")
-    if bid:
-        bid, old = _building(bid)
-        if old.get("object") and "object" not in b:
-            b["object"] = old["object"]
-    else:
-        bid = uuid.uuid4().hex[:12]
-    _write_json(BUILDINGS / ("%s.json" % bid), b)
-    return {"id": bid, **b}
+    """Save canonical source data with stable client identity and a revision lease."""
+    with _building_lock:
+        bid = _safe_id(payload["id"]) if payload.get("id") else uuid.uuid4().hex[:12]
+        target = BUILDINGS / (bid + ".json")
+        old = _building(bid)[1] if target.exists() else None
+        try:
+            b = BLD.check(payload, building_id=bid)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if old:
+            legacy = json.loads(target.read_text()).get("schema_version", 1) == 1
+            if payload.get("schema_version", 1) == 1 and not legacy:
+                raise HTTPException(409, "This building uses model v2. Reload it before saving.")
+            if b.get("object") and b["object"] != old.get("object"):
+                raise HTTPException(409, "The linked object is managed by Use as object.")
+            b["object"] = old.get("object")
+            comparable = lambda value: {key: item for key, item in value.items() if key != "revision"}
+            if not legacy and comparable(b) == comparable(old):
+                return old  # Idempotent create retries and unchanged saves.
+            if b["revision"] != old["revision"]:
+                raise HTTPException(409, "The building changed in another session. Reload before saving.")
+            b["revision"] = old["revision"] + 1
+        else:
+            if b["revision"] != 0:
+                raise HTTPException(404, "The building no longer exists.")
+            if payload.get("id") and payload.get("schema_version", 1) == 1:
+                raise HTTPException(404, "unknown building")
+            if b.get("object"):
+                raise HTTPException(400, "Create the linked object with Use as object.")
+            b["revision"] = 1
+        _store_building(bid, b)
+        return b
 
 
 @app.delete("/api/buildings/{bid}")
 def delete_building(bid: str):
     """Delete a building; an object made from it stays (delete it in the Objects panel)."""
-    bid, _ = _building(bid)
-    (BUILDINGS / ("%s.json" % bid)).unlink(missing_ok=True)
+    with _building_lock:
+        bid, _ = _building(bid)
+        (BUILDINGS / ("%s.json" % bid)).unlink(missing_ok=True)
     return {"ok": True}
 
 
@@ -1289,36 +1339,43 @@ def building_object(bid: str):
     base at 0, its front (-Z) the object's front. Sent again, the same layer is
     updated (its scale and quarter turn kept), so its placements follow.
     """
-    bid, b = _building(bid)
-    parts = BLD.parts(b)
-    if not parts:
-        raise HTTPException(400, "draw at least one level first")
-    allp = np.vstack([p["pos"] for p in parts])
-    lo, hi = allp.min(axis=0), allp.max(axis=0)
-    shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
-    for p in parts:
-        p["pos"] = p["pos"] - shift
-    size = hi - lo
-    oid = b.get("object") if b.get("object") and _object_meta(b["object"]) else None
-    old = _object_meta(oid) if oid else None
-    if oid is None:
-        oid = uuid.uuid4().hex[:12]
-    folder = OBJECTS / oid
-    OB.save(parts, folder)
-    meta = {"name": b["name"], "file": "building", "format": "building", "building": bid,
-            "scale": (old or {}).get("scale", 1.0), "turn": (old or {}).get("turn", 0),
-            "frame": "the building's own axes, its front towards the top of the map",
-            "width_m": round(float(size[0]), 3), "depth_m": round(float(size[2]), 3), "height_m": round(float(size[1]), 3),
-            "triangles": int(sum(len(p["faces"]) for p in parts)), "parts": len(parts)}
-    if old and old.get("package"):
-        meta["package"] = old["package"]                  # a slot of a package stays one
-    _write_json(folder / "meta.json", meta)
-    if b.get("object") != oid:
-        b["object"] = oid
-        _write_json(BUILDINGS / ("%s.json" % bid), b)
-    mem.record("building_object", "%s %s as an object: %.1f x %.1f x %.1f m, %d levels" % (
-        b["name"], "updated" if old else "made", meta["width_m"], meta["depth_m"], meta["height_m"], len(parts)), {"id": oid, "building": bid})
-    return {"id": oid, "updated": bool(old), **meta}
+    with _building_lock:
+        bid, b = _building(bid)
+        try:
+            parts = BLD.parts(b)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not parts:
+            raise HTTPException(400, "draw at least one level first")
+        allp = np.vstack([p["pos"] for p in parts])
+        lo, hi = allp.min(axis=0), allp.max(axis=0)
+        shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
+        for p in parts:
+            p["pos"] = p["pos"] - shift
+        size = hi - lo
+        oid = b.get("object") if b.get("object") and _object_meta(b["object"]) else None
+        old = _object_meta(oid) if oid else None
+        if oid is None:
+            oid = uuid.uuid4().hex[:12]
+        if b.get("object") != oid:
+            b["revision"] += 1
+        folder = OBJECTS / oid
+        OB.save(parts, folder)
+        meta = {"name": b["name"], "file": "building", "format": "building", "building": bid,
+                "scale": (old or {}).get("scale", 1.0), "turn": (old or {}).get("turn", 0),
+                "frame": "the building's own axes, its front towards the top of the map",
+                "width_m": round(float(size[0]), 3), "depth_m": round(float(size[2]), 3), "height_m": round(float(size[1]), 3),
+                "source_revision": b["revision"], "schema_version": b["schema_version"],
+                "triangles": int(sum(len(p["faces"]) for p in parts)), "parts": len(parts)}
+        if old and old.get("package"):
+            meta["package"] = old["package"]                  # a slot of a package stays one
+        _write_json(folder / "meta.json", meta)
+        if b.get("object") != oid:
+            b["object"] = oid
+            _store_building(bid, b)
+        mem.record("building_object", "%s %s as an object: %.1f x %.1f x %.1f m, %d levels" % (
+            b["name"], "updated" if old else "made", meta["width_m"], meta["depth_m"], meta["height_m"], len(parts)), {"id": oid, "building": bid})
+        return {"id": oid, "updated": bool(old), "building_revision": b["revision"], **meta}
 
 
 # ------------------------------------------------------------------ packages

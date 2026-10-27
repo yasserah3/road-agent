@@ -67,7 +67,7 @@ class RestoredBaseline(unittest.TestCase):
         html = self.client.get("/")
         self.assertEqual(html.status_code, 200)
         self.assertIn('id="bdView"', html.text)
-        for filename in ("app.js", "building.js", "building-shell.js", "view3d.js"):
+        for filename in ("app.js", "building.js", "building-shell.js", "building-model.js", "view3d.js"):
             script = self.client.get("/" + filename)
             self.assertEqual(script.status_code, 200, filename)
             self.assertIn("javascript", script.headers["content-type"])
@@ -79,12 +79,12 @@ class RestoredBaseline(unittest.TestCase):
         building = self.create_building()
         bid = building["id"]
         self.assertEqual(self.client.get("/api/buildings/" + bid).json(), building)
-        building["levels"][0]["rect"]["w"] = 12
+        building["storeys"][0]["footprint"]["rect"]["w"] = 12
         saved = self.client.post("/api/buildings", json=building)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()["id"], bid)
         on_disk = json.loads((self.server.BUILDINGS / (bid + ".json")).read_text())
-        self.assertEqual(on_disk["levels"][0]["rect"]["w"], 12)
+        self.assertEqual(on_disk["storeys"][0]["footprint"]["rect"]["w"], 12)
         entries = self.client.get("/api/buildings").json()["buildings"]
         self.assertEqual(sum(entry["id"] == bid for entry in entries), 1)
 
@@ -101,7 +101,8 @@ class RestoredBaseline(unittest.TestCase):
         self.assertFalse(first.json()["updated"])
         adjusted = self.client.post("/api/objects/" + oid, json={"scale": 1.5, "turn": 1})
         self.assertEqual(adjusted.status_code, 200, adjusted.text)
-        building["levels"][0]["rect"]["w"] = 12
+        building = self.client.get("/api/buildings/" + building["id"]).json()
+        building["storeys"][0]["footprint"]["rect"]["w"] = 12
         saved = self.client.post("/api/buildings", json=building)
         self.assertEqual(saved.status_code, 200, saved.text)
         second = self.client.post(endpoint)

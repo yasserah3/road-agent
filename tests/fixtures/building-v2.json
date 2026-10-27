@@ -1,0 +1,115 @@
+{
+  "schema_version": 2,
+  "id": "222222222222",
+  "revision": 0,
+  "name": "Room design",
+  "preset": "block",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "sty_990bdbb37c0858b9b195d8474ce8de57",
+      "kind": "floor",
+      "height_m": 4.0,
+      "footprint": null,
+      "walls": [
+        {
+          "id": "wall_ab",
+          "start": {
+            "x": 0.0,
+            "z": 0.0
+          },
+          "end": {
+            "x": 10.0,
+            "z": 0.0
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": "plaster",
+            "right": null
+          }
+        },
+        {
+          "id": "wall_bc",
+          "start": {
+            "x": 10.0,
+            "z": 0.0
+          },
+          "end": {
+            "x": 5.0,
+            "z": 10.0
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_ca",
+          "start": {
+            "x": 5.0,
+            "z": 10.0
+          },
+          "end": {
+            "x": 0.0,
+            "z": 0.0
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_one",
+          "name": "Studio",
+          "boundary": [
+            {
+              "wall_id": "wall_ab",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_bc",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_ca",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": "concrete",
+            "ceiling": null
+          }
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_front",
+          "wall_id": "wall_ab",
+          "kind": "door",
+          "offset_m": 2.0,
+          "width_m": 1.2,
+          "height_m": 2.1,
+          "sill_m": 0.0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ]
+    }
+  ],
+  "object": null
+}
