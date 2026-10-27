@@ -55,6 +55,10 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create .field{grid-template-columns:minmax(0,1fr) 93px;gap:5px;font-size:11px}
 #pane-create .field input{min-width:0;padding:5px 6px}
 #pane-create #roomName{width:100%;box-sizing:border-box;background:#20262d;border:1px solid #46515f;border-radius:4px;color:#e4e8ed;font:inherit}
+#pane-create #bdOpeningProperties{margin:12px 0;padding:12px 0;border-top:1px solid #46515f;border-bottom:1px solid #46515f}
+#pane-create #bdOpeningProperties>b{display:block;margin-bottom:10px}
+#pane-create #bdOpeningProperties select{width:100%;min-width:0;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:inherit;padding:5px 3px}
+#pane-create #bdOpeningProperties .btn-row{flex-wrap:wrap}
 #pane-create .note{font-size:10px;line-height:1.5;color:#93a3b6}
 #pane-create .btn{font-size:11px;padding:7px;margin-top:6px}
 #pane-create .bd-list{max-height:180px;padding:0 8px 8px;gap:4px}

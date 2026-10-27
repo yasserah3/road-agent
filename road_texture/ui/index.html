@@ -1293,7 +1293,10 @@
       </div>
       <div class="dc-tool-group" role="group" aria-label="Planned building tools">
         <button type="button" class="dc-tool" disabled title="Wall drawing is planned for a later milestone"><small class="dc-later">Later</small><svg><use href="#dc-icon-wall"/></svg><span>Walls</span></button>
-        <button type="button" class="dc-tool" disabled title="Doors and windows are planned for a later milestone"><small class="dc-later">Later</small><svg><use href="#dc-icon-opening"/></svg><span>Openings</span></button>
+      </div>
+      <div class="dc-tool-group" role="group" aria-label="Openings">
+        <button type="button" class="dc-tool" id="btnDoor" disabled aria-pressed="false" title="Place a door on a room wall"><svg><use href="#dc-icon-opening"/></svg><span>Door</span></button>
+        <button type="button" class="dc-tool" id="btnWindow" disabled aria-pressed="false" title="Place a window on a room wall"><svg><use href="#dc-icon-rect"/></svg><span>Window</span></button>
       </div>
       <div class="dc-tool-group" role="group" aria-label="Viewport options">
         <button type="button" class="dc-tool" id="btnSnap" aria-pressed="true" title="Snap to edges on the level below"><svg><use href="#dc-icon-rect"/></svg><span>Snap</span></button>
@@ -1343,6 +1346,20 @@
             <div class="field"><label for="roomSlabThickness">Floor slab (m)</label><input type="number" id="roomSlabThickness" min="0.02" max="5" step="0.05"></div>
             <div class="note" id="bdRoomInterior"></div>
           </div>
+          <section id="bdOpeningProperties" hidden aria-label="Doors and windows">
+            <b>Doors &amp; windows</b>
+            <div class="field"><label for="openingSelect">Opening</label><select id="openingSelect"><option value="">Select an opening</option></select></div>
+            <div id="openingDetails" hidden>
+            <div class="field"><label for="openingWall">Host wall</label><select id="openingWall"></select></div>
+            <div class="field"><label for="openingOffset">Distance from wall start (m)</label><input type="number" id="openingOffset" min="0" step="0.1"></div>
+            <div class="field"><label for="openingWidth">Opening width (m)</label><input type="number" id="openingWidth" min="0.5" step="0.1"></div>
+            <div class="field"><label for="openingHeight">Opening height (m)</label><input type="number" id="openingHeight" min="0.1" step="0.1"></div>
+            <div class="field"><label for="openingSill">Sill height (m)</label><input type="number" id="openingSill" min="0" step="0.1"></div>
+            <div class="field"><label for="openingFacing">Facing</label><select id="openingFacing"><option value="left">Inside</option><option value="right">Outside</option></select></div>
+            <div class="btn-row"><button type="button" id="btnOpeningFlip" class="btn secondary">Flip facing</button><button type="button" id="btnOpeningCopy" class="btn secondary">Duplicate</button><button type="button" id="btnOpeningDelete" class="btn secondary">Delete opening</button></div>
+            </div>
+            <div class="note" id="openingFeedback" role="status"></div>
+          </section>
           <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled></div>
           <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled></div>
           <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled></div>

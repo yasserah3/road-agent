@@ -1349,10 +1349,16 @@ def building_object(bid: str):
             raise HTTPException(400, "draw at least one level first")
         allp = np.vstack([p["pos"] for p in parts])
         lo, hi = allp.min(axis=0), allp.max(axis=0)
-        shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
+        # Keep the source footprint's pivot when an open door swings outside it.
+        envelope = [box[3:] for box in BLD.boxes(b) if box[1] not in ("frame", "glass", "door-leaf")]
+        cx = (min(box[0] for box in envelope) + max(box[1] for box in envelope)) / 2
+        cz = (min(box[4] for box in envelope) + max(box[5] for box in envelope)) / 2
+        shift = np.array([cx, lo[1], cz])
         for p in parts:
             p["pos"] = p["pos"] - shift
         size = hi - lo
+        size[0] = 2 * max(abs(lo[0] - cx), abs(hi[0] - cx))
+        size[2] = 2 * max(abs(lo[2] - cz), abs(hi[2] - cz))
         oid = b.get("object") if b.get("object") and _object_meta(b["object"]) else None
         old = _object_meta(oid) if oid else None
         if oid is None:

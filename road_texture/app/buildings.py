@@ -76,5 +76,6 @@ def parts(b):
         faces = [(4, 5, 6, 7), (1, 0, 3, 2), (5, 1, 2, 6), (0, 4, 7, 3), (3, 7, 6, 2), (0, 1, 5, 4)]
         pos = np.array([c[k] for f in faces for k in f])
         tri = np.array([[4 * n, 4 * n + 1, 4 * n + 2, 4 * n, 4 * n + 2, 4 * n + 3] for n in range(6)]).reshape(-1, 3)
-        out.append(OB._part(pos, tri, colour=tuple(colour) + (1.0,), name=name.replace(" ", "_")))
+        rgba = tuple(colour) if len(colour) == 4 else tuple(colour) + (1.0,)
+        out.append(OB._part(pos, tri, colour=rgba, name=name.replace(" ", "_")))
     return out

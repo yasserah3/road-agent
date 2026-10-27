@@ -2,7 +2,7 @@
 
 Planning draft — 26 October 2026.
 
-Status, 27 October 2026: Steps 0–3 are implemented. Dynamic creation now has the editor shell, versioned building data and a rectangular hollow room with four walls, a floor slab, resizing, undo/redo, save/reload and reusable object export. See `docs/STEP3_HOLLOW_ROOM.md`. The next milestone is Phase 4: hosted door and window openings; joined rooms and general wall runs remain later work.
+Status, 27 October 2026: Steps 0–4 are implemented. Dynamic creation now supports rectangular rooms, hosted doors/windows with real wall cuts, frames, open door leaves, transparent glazing, placement checks, editing, undo/redo, save/reload and reusable object updates. See `docs/STEP4_DOORS_WINDOWS.md`. The next milestone is Phase 5: materials and a minimal modular pack.
 
 ## Goal
 
@@ -209,4 +209,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Immediate next step: Phase 4, one hosted door and window with procedural wall cuts, placement validation and resizing rules. Preserve the Step 3 room geometry and browser/output parity checks.
+Immediate next step: Phase 5, separate interior/exterior material assignments and a minimal original modular pack. Preserve the room/opening geometry, stable identities and browser/output parity checks.

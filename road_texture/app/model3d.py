@@ -2332,6 +2332,8 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
                 mat = {"name": "%s_%s" % (o["meta"]["name"], part["name"]), "doubleSided": True,
                        "pbrMetallicRoughness": {"baseColorFactor": col, "metallicFactor": 0.0,
                                                 "roughnessFactor": 0.8}}
+                if col[3] < 1.0:
+                    mat["alphaMode"] = "BLEND"
             materials.append(mat)
             prims.append({"positions": part["pos"], "normals": normals,
                           "uv0": part["uv"] if (part["image"] is not None and part["uv"] is not None) else None,
