@@ -329,6 +329,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     $('#pane-memory').hidden = S.tab !== 'memory';
     $('#pane-view3d').hidden = S.tab !== 'view3d';
     $('#pane-create').hidden = S.tab !== 'create';
+    $('.workspace').classList.toggle('dc-active', S.tab === 'create');
+    $('.statusbar > span:last-child').firstChild.textContent = S.tab === 'create' ? 'Wheel: zoom  |  Drag: orbit' : 'Wheel: zoom  |  Drag: pan';
     window.dispatchEvent(new CustomEvent('view3d', { detail: S.tab === 'view3d' }));   // ui/view3d.js draws only while showing
     window.dispatchEvent(new CustomEvent('create-tab', { detail: S.tab === 'create' })); // and ui/building.js
     if(S.tab === 'memory') renderPairs2();

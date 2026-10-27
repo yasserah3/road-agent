@@ -9,6 +9,7 @@
 // street with. Saved as it changes; Use as object makes it an object layer for the map.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createBuildingShell } from './building-shell.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#bdView'), msgEl = $('#bdMsg');
@@ -53,7 +54,8 @@ function belowOf(lv, i){
 }
 
 // ----------------------------------------------------------------- state
-const B = { list: [], cur: null, sel: -1, draw: null, undo: [], timer: null, saving: null, visible: false, sent: null };
+const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null };
+let editorShell = null, gridVisible = true;
 
 // ----------------------------------------------------------------- the viewport
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -113,6 +115,7 @@ function showDrawGrid(y, around){
   drawGrid = new THREE.GridHelper(span, span * 2, 0x3d7be0, 0x2f5fae);
   drawGrid.material.transparent = true; drawGrid.material.opacity = 0.4; drawGrid.material.depthWrite = false;
   drawGrid.position.set(Math.round(c.x), y + 0.02, Math.round(c.z));
+  drawGrid.visible = gridVisible;
   scene.add(drawGrid);
 }
 const belowLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xd9a441 }));
@@ -282,6 +285,15 @@ function startDraw(i){
   renderAll();
 }
 function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
+function cancelDraw(){
+  if(!B.draw) return;
+  if(B.draw.start){ B.cur.levels[B.draw.i].rect = B.draw.before; B.undo.pop(); }
+  B.press = null; endDraw();
+}
+function selectLevel(index){
+  if(!B.cur || !Number.isInteger(index) || index < 0 || index >= B.cur.levels.length) return;
+  cancelDraw(); B.sel = index; renderAll();
+}
 function drawMessage(){
   if(!B.draw) return null;
   const lv = B.cur.levels, i = B.draw.i, name = levelName(lv, i), below = i > 0 ? levelName(lv, i - 1) : null;
@@ -331,7 +343,7 @@ window.addEventListener('pointerup', e => {
     }
     const first = !d.before, fb = belowOf(lv, d.i), on = fb ? snappedText(d, levelName(lv, fb.k)) : '';
     endDraw(); changed();
-    say(`${name}: ${m(r.w)} × ${m(r.l)} m, ${m(lv[d.i].h)} m high${on ? ', ' + on : ''}${first && d.i === 0 ? '. Create floor level adds the First floor on top of it' : ''}.`, 'ok');
+    say(`${name}: ${m(r.w)} × ${m(r.l)} m, ${m(lv[d.i].h)} m high${on ? ', ' + on : ''}${first && d.i === 0 ? '. Add floor adds the First floor on top of it' : ''}.`, 'ok');
     if(first && B.cur.levels.filter(l => l.rect).length === 1) fit();
     return;
   }
@@ -347,11 +359,12 @@ window.addEventListener('pointerup', e => {
 window.addEventListener('keydown', e => {
   if(!B.visible) return;
   if(e.key === 'Escape' && B.draw){
-    if(B.draw.start){ B.cur.levels[B.draw.i].rect = B.draw.before; B.undo.pop(); }
-    endDraw(); return;
+    e.preventDefault(); cancelDraw(); return;
   }
-  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
-    e.preventDefault(); undo();
+  if((e.ctrlKey || e.metaKey) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
+    const key = e.key.toLowerCase();
+    if(key === 'z'){ e.preventDefault(); if(e.shiftKey) redo(); else undo(); }
+    else if(key === 'y'){ e.preventDefault(); redo(); }
   }
 });
 
@@ -359,17 +372,28 @@ window.addEventListener('keydown', e => {
 function pushUndo(){
   if(!B.cur) return;
   B.undo.push(JSON.stringify({ levels: B.cur.levels, sel: B.sel }));
+  B.redo = [];
   if(B.undo.length > 60) B.undo.shift();
 }
 function undo(){
   if(!B.cur || !B.undo.length) return;
-  if(B.draw) endDraw();
+  if(B.draw){ cancelDraw(); if(!B.undo.length) return; }
+  B.redo.push(JSON.stringify({ levels: B.cur.levels, sel: B.sel }));
   const u = JSON.parse(B.undo.pop());
   B.cur.levels = u.levels; B.sel = Math.min(u.sel, u.levels.length - 1);
   say('Undone.');
   changed();
 }
 $('#btnBdUndo').addEventListener('click', undo);
+function redo(){
+  if(!B.cur || !B.redo.length) return;
+  if(B.draw) cancelDraw();
+  B.undo.push(JSON.stringify({ levels: B.cur.levels, sel: B.sel }));
+  const next = JSON.parse(B.redo.pop());
+  B.cur.levels = next.levels; B.sel = Math.min(next.sel, next.levels.length - 1);
+  say('Redone.'); changed();
+}
+$('#btnBdRedo').addEventListener('click', redo);
 function changed(){
   renderAll();
   $('#bdSaved').textContent = 'saving…';
@@ -411,7 +435,7 @@ async function open(id){
     if(!r.ok) throw new Error((await r.json()).detail || r.statusText);
     B.cur = await r.json();
   }catch(err){ say('Building not opened: ' + err.message, 'bad'); return; }
-  B.sel = B.cur.levels.length ? B.cur.levels.length - 1 : -1; B.undo = []; B.sent = null;
+  B.sel = B.cur.levels.length ? B.cur.levels.length - 1 : -1; B.undo = []; B.redo = []; B.sent = null;
   if(B.draw) endDraw();
   $('#bdSaved').textContent = 'saved';
   renderAll(); fit();
@@ -427,14 +451,15 @@ function renderList(){
     it.addEventListener('click', () => { if(!B.cur || B.cur.id !== b.id) open(b.id); });
     box.appendChild(it);
   });
+  editorShell?.render();
 }
 $('#btnBdNew').addEventListener('click', async () => {
   if(B.timer) await save();
   if(B.draw) endDraw();
-  B.cur = null; B.sel = -1; B.undo = []; B.sent = null;
+  B.cur = null; B.sel = -1; B.undo = []; B.redo = []; B.sent = null;
   $('#bdSaved').textContent = '';
   renderAll(); fit();
-  say('New building: pick a preset on the left to start it.');
+  say('New building: pick a preset in the catalog to start it.');
 });
 $('#btnBdDelete').addEventListener('click', async () => {
   const b = B.cur; if(!b) return;
@@ -442,7 +467,7 @@ $('#btnBdDelete').addEventListener('click', async () => {
   clearTimeout(B.timer); B.timer = null;
   if(b.id) try{ await fetch('/api/buildings/' + b.id, { method: 'DELETE' }); }catch(_){}
   if(B.draw) endDraw();
-  B.cur = null; B.sel = -1; B.undo = [];
+  B.cur = null; B.sel = -1; B.undo = []; B.redo = [];
   say(`Deleted the building ${b.name}.`);
   $('#bdSaved').textContent = '';
   await loadList(true); renderAll(); fit();
@@ -467,17 +492,13 @@ function renderPresets(){
     b.addEventListener('click', () => usePreset(p));
     box.appendChild(b);
   });
-  const later = document.createElement('button');
-  later.type = 'button'; later.className = 'bd-preset'; later.disabled = true; later.title = 'Presets you import later';
-  later.innerHTML = '<svg viewBox="0 0 54 44" aria-hidden="true"><path d="M27 12 V32 M17 22 H37" stroke="#6C747C" stroke-width="3" fill="none"/></svg><span>Imported (later)</span>';
-  box.appendChild(later);
 }
 function usePreset(p){
   if(!B.cur){
     const n = B.list.length + 1;
     B.cur = { name: `Building ${n}`, preset: p.id, levels: [] };
-    B.sel = -1; B.undo = [];
-    say(`${B.cur.name}: ${p.name}. Press Create floor level: the Ground floor comes first, then draw its rectangle.`, 'ok');
+    B.sel = -1; B.undo = []; B.redo = [];
+    say(`${B.cur.name}: ${p.name}. Press Add floor: the Ground floor comes first, then draw its rectangle.`, 'ok');
     changed();
     return;
   }
@@ -574,9 +595,9 @@ $('#btnBdObject').addEventListener('click', async () => {
 
 // ----------------------------------------------------------------- drawing the panels
 function renderMsg(){
-  const t = !B.cur ? 'Pick a preset on the left to start a building.'
+  const t = !B.cur ? 'Choose Simple block in the catalog below to start a building.'
     : B.draw ? drawMessage()
-    : !B.cur.levels.length ? 'Press Create floor level: the Ground floor comes first.' : null;
+    : !B.cur.levels.length ? 'Press Add floor: the Ground floor comes first.' : null;
   msgEl.hidden = !t; if(t) msgEl.textContent = t;
 }
 function renderLevels(){
@@ -598,7 +619,7 @@ function renderLevels(){
     row.querySelector('b').textContent = levelName(lv, i);
     row.addEventListener('click', ev => {
       if(ev.target.closest('button')) return;
-      B.sel = i; renderAll();
+      selectLevel(i);
     });
     row.querySelector('.up').addEventListener('click', () => moveLevel(i, +1));
     row.querySelector('.down').addEventListener('click', () => moveLevel(i, -1));
@@ -611,6 +632,7 @@ function renderLevels(){
   $('#btnRoof').disabled = !has || !lv.length || hasRoof(lv);
   $('#btnRoof').title = !lv.length ? 'Create a floor level first' : hasRoof(lv) ? 'This building has its roof (always the top level)' : 'The roof: always the top level';
   $('#btnBdUndo').disabled = !B.undo.length;
+  $('#btnBdRedo').disabled = !B.redo.length;
 }
 function renderLevelBox(){
   const lv = B.cur ? B.cur.levels : [], l = lv[B.sel];
@@ -620,7 +642,7 @@ function renderLevelBox(){
     if(document.activeElement !== el) el.value = !l ? '' : key === 'h' ? m(l.h) : l.rect ? m(l.rect[key]) : '';
   });
   $('#btnLvDraw').disabled = !l;
-  $('#btnLvDraw').textContent = !l || !l.rect ? 'Draw rectangle' : 'Draw again';
+  $('#btnLvDraw').textContent = !l || !l.rect ? 'Draw footprint' : 'Redraw footprint';
   const below = l && belowOf(lv, B.sel);
   $('#btnLvSame').disabled = !below;
   if(!l){ $('#bdLvTitle').textContent = 'No level selected'; $('#bdLvRange').textContent = ''; $('#bdLvNote').textContent = ''; return; }
@@ -628,8 +650,8 @@ function renderLevelBox(){
   $('#bdLvTitle').textContent = levelName(lv, B.sel);
   $('#bdLvRange').textContent = `${m(y0)} to ${m(y0 + l.h)} m`;
   const oh = overhang(l.rect, below && below.rect);
-  $('#bdLvNote').textContent = !l.rect ? 'Not drawn yet: press Draw rectangle, then press and drag in the viewport.'
-    + (below ? ` Same as below copies the ${levelName(lv, below.k)}.` : '')
+  $('#bdLvNote').textContent = !l.rect ? 'Not drawn yet: press Draw footprint, then press and drag in the viewport.'
+    + (below ? ` Match below copies the ${levelName(lv, below.k)}.` : '')
     : oh.all ? `It stands wholly off the ${levelName(lv, below.k)}: nothing holds it up (orange on its plan).`
     : oh.most > 0 ? `It sticks out past the ${levelName(lv, below.k)} by up to ${m(oh.most)} m (orange on its plan).`
     : B.sel > 0 && !below ? 'The levels below it are not drawn yet.' : '';
@@ -661,7 +683,7 @@ function renderPlans(){
     card.innerHTML = `<div class="h"><b></b><small>${head}</small></div>${svg}`
       + (oh.most > 0 ? `<div class="w">Sticks out ${m(oh.most)} m past the ${levelName(lv, below.k)}${oh.all ? ', wholly off it' : ''}.</div>` : '');
     card.querySelector('b').textContent = levelName(lv, i);
-    card.addEventListener('click', () => { B.sel = i; renderAll(); });
+    card.addEventListener('click', () => selectLevel(i));
     box.appendChild(card);
   }
 }
@@ -672,14 +694,19 @@ function renderAll(){
   $('#btnBdDelete').disabled = !has;
   const drawnAny = has && B.cur.levels.some(l => l.rect);
   $('#btnBdObject').disabled = !drawnAny;
-  $('#btnBdObject').textContent = has && B.cur.object ? 'Update its object' : 'Use as object';
+  $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   $('#bdObjNote').textContent = !has ? 'Its front, towards the top of the plans, is the object\'s front (+Y): the side that faces the street.'
-    : B.cur.object ? (B.sent && B.sent !== JSON.stringify(B.cur.levels) ? 'Changed since it was made an object: press Update its object; its placements follow.'
-                       : 'An object in the Generate tab (Objects). Update its object after changes; its placements follow.')
+    : B.cur.object ? (B.sent && B.sent !== JSON.stringify(B.cur.levels) ? 'Changed since it was made an object: press Update object; its placements follow.'
+                       : 'An object in the Generate tab (Objects). Update object after changes; its placements follow.')
     : 'Its front, towards the top of the plans, is the object\'s front (+Y): the side that faces the street.';
   renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); renderMsg();
   build();
+  editorShell?.render();
 }
+editorShell = createBuildingShell({
+  state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
+  toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
+});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page

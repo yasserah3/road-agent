@@ -1,0 +1,112 @@
+// Presentation adapter for Dynamic creation. Geometry and persistence stay in building.js.
+export function createBuildingShell({ state, cancelDrawing, selectLevel, levelName, toggleGrid }) {
+  const root = document.querySelector('#pane-create');
+  const workspace = document.querySelector('.workspace');
+  const find = selector => root.querySelector(selector);
+  const all = selector => [...root.querySelectorAll(selector)];
+  let catalog = 'presets', lastDrawing = false, lastSelection = null;
+  let preferences = {};
+  try { preferences = JSON.parse(localStorage.getItem('rta.building.panels') || '{}'); } catch (_) {}
+  for (const key of ['library', 'inspector', 'catalog']) {
+    const fallback = key === 'inspector' ? window.innerWidth <= 900 : key === 'library' && window.innerWidth <= 650;
+    root.dataset[key + 'Collapsed'] = String(typeof preferences[key] === 'boolean' ? preferences[key] : fallback);
+  }
+  function persist() {
+    try { localStorage.setItem('rta.building.panels', JSON.stringify(preferences)); } catch (_) {}
+  }
+  function panels() {
+    for (const key of ['library', 'inspector']) {
+      const expanded = root.dataset[key + 'Collapsed'] !== 'true';
+      all(`[data-dc-panel="${key}"]`).forEach(button => button.setAttribute('aria-expanded', String(expanded)));
+    }
+    const expanded = root.dataset.catalogCollapsed !== 'true';
+    const button = find('#dcCatalogToggle');
+    button.setAttribute('aria-expanded', String(expanded));
+    button.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} asset catalog`);
+    button.title = button.getAttribute('aria-label');
+    button.textContent = expanded ? '⌄' : '⌃';
+  }
+  function showCatalog(name) {
+    catalog = name;
+    const names = { presets: 'Building presets', levels: 'Selected level tools', plans: 'Building / floor plans' };
+    all('[data-dc-catalog]').forEach(button => {
+      const selected = button.dataset.dcCatalog === name;
+      button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
+    });
+    for (const [key, id] of Object.entries({ presets: 'dcCatalogPresets', levels: 'dcCatalogLevels', plans: 'dcCatalogPlans' })) find('#' + id).hidden = key !== name;
+    find('#dcCatalogCaption').textContent = names[name];
+  }
+  root.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    if (button.dataset.dcPanel) {
+      const key = button.dataset.dcPanel;
+      const collapse = root.dataset[key + 'Collapsed'] !== 'true';
+      root.dataset[key + 'Collapsed'] = String(collapse); preferences[key] = collapse;
+      persist(); panels();
+    } else if (button.dataset.dcCatalog) {
+      showCatalog(button.dataset.dcCatalog);
+    } else if (button.dataset.dcCommand) {
+      find('#' + button.dataset.dcCommand).click();
+    } else if (button.dataset.dcTool === 'select') {
+      cancelDrawing(); showCatalog('presets'); render();
+    } else if (button.dataset.dcTool === 'footprint') {
+      find('#btnLvDraw').click(); showCatalog('levels');
+    }
+  });
+  root.addEventListener('keydown', event => {
+    if (!event.target.matches('[data-dc-catalog]')) return;
+    const tabs = all('[data-dc-catalog]'), current = tabs.indexOf(event.target);
+    const next = event.key === 'ArrowRight' ? (current + 1) % tabs.length : event.key === 'ArrowLeft' ? (current + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault(); tabs[next].focus(); tabs[next].click();
+  });
+  find('#dcCatalogToggle').addEventListener('click', () => {
+    const collapse = root.dataset.catalogCollapsed !== 'true';
+    root.dataset.catalogCollapsed = String(collapse); preferences.catalog = collapse;
+    persist(); panels();
+  });
+  find('#dcConsoleToggle').addEventListener('click', () => {
+    const expanded = workspace.classList.toggle('dc-console-open');
+    find('#dcConsoleToggle').setAttribute('aria-expanded', String(expanded));
+  });
+  find('#dcFloorSelect').addEventListener('change', event => selectLevel(Number(event.target.value)));
+  find('#dcFloorDown').addEventListener('click', () => selectLevel(state().sel - 1));
+  find('#dcFloorUp').addEventListener('click', () => selectLevel(state().sel + 1));
+  find('#btnBdGrid').addEventListener('click', () => {
+    const button = find('#btnBdGrid'), visible = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed', String(visible)); toggleGrid(visible);
+  });
+  function render() {
+    const model = state(), building = model.cur, levels = building ? building.levels : [];
+    const level = levels[model.sel], drawing = !!model.draw;
+    const label = index => levelName(levels, index);
+    const select = find('#dcFloorSelect');
+    const signature = levels.map((level, index) => `${index}:${level.kind}`).join('|');
+    if (select.dataset.signature !== signature) {
+      select.replaceChildren();
+      if (!levels.length) select.add(new Option('No levels', ''));
+      else levels.forEach((_, index) => select.add(new Option(label(index), String(index))));
+      select.dataset.signature = signature;
+    }
+    select.disabled = !levels.length; select.value = level ? String(model.sel) : '';
+    find('#dcFloorDown').disabled = !level || model.sel <= 0;
+    find('#dcFloorUp').disabled = !level || model.sel >= levels.length - 1;
+    find('[data-dc-tool="footprint"]').disabled = !level;
+    find('[data-dc-tool="footprint"]').setAttribute('aria-pressed', String(drawing));
+    find('[data-dc-tool="select"]').setAttribute('aria-pressed', String(!drawing));
+    find('#dcSelectionWidget').hidden = !level || drawing;
+    find('#dcLibraryEmpty').hidden = !!model.list.length;
+    find('#dcViewTitle').textContent = building ? building.name : 'New building';
+    find('#dcToolStatus').textContent = drawing ? 'Footprint tool · drag to draw' : 'Select tool';
+    find('#dcSummary').textContent = building ? `${levels.length} level${levels.length === 1 ? '' : 's'} · ${levels.filter(l => l.rect).length} drawn` : 'No building selected';
+    find('#dcCatalogLevel').textContent = level ? label(model.sel) : 'Select a level';
+    find('#dcCatalogHelp').textContent = !level ? 'Create a building and add a floor to start drawing.' : drawing ? 'Drag two corners in the viewport. Snapped edges light up green.' : 'Draw a footprint or match the level below. Adjust exact dimensions in Properties.';
+    all('[data-dc-command]').forEach(button => { button.disabled = find('#' + button.dataset.dcCommand).disabled; });
+    if (drawing && !lastDrawing) { showCatalog('levels'); root.dataset.catalogCollapsed = 'false'; panels(); }
+    if (lastSelection !== building) { if (!drawing) showCatalog('presets'); lastSelection = building; }
+    lastDrawing = drawing;
+  }
+  panels(); showCatalog(catalog);
+  return { render };
+}
