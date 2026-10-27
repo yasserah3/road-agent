@@ -1294,8 +1294,8 @@
         <button type="button" class="dc-tool" id="btnLvAdd" disabled title="Add a floor level, then draw its footprint"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span></button>
         <button type="button" class="dc-tool" id="btnRoof" disabled title="Add a block roof level"><svg><use href="#dc-icon-roof"/></svg><span>Block roof</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Planned building tools">
-        <button type="button" class="dc-tool" disabled title="Wall drawing is planned for a later milestone"><small class="dc-later">Later</small><svg><use href="#dc-icon-wall"/></svg><span>Walls</span></button>
+      <div class="dc-tool-group" role="group" aria-label="Interior walls">
+        <button type="button" class="dc-tool" id="btnWalls" disabled aria-pressed="false" title="Draw interior walls and divide floors into rooms"><svg><use href="#dc-icon-wall"/></svg><span>Walls</span></button>
       </div>
       <div class="dc-tool-group" role="group" aria-label="Openings">
         <button type="button" class="dc-tool" id="btnDoor" disabled aria-pressed="false" title="Place a door on a room wall"><svg><use href="#dc-icon-opening"/></svg><span>Door</span></button>
@@ -1331,7 +1331,7 @@
     </aside>
     <section class="bd-view" aria-label="Building viewport">
       <div id="bdView" style="position:absolute;inset:0"></div>
-      <div class="dc-viewport-label"><b id="dcViewTitle">New building</b>Perspective · metres · Y up</div>
+      <div class="dc-viewport-label"><b id="dcViewTitle">New building</b><span id="dcViewMode">Perspective · metres · Y up</span></div>
       <div class="dc-view-actions"><button type="button" class="dc-button" data-dc-panel="inspector" aria-label="Toggle properties panel" title="Selection properties">☷</button></div>
       <div class="dc-selection-widget" id="dcSelectionWidget" role="toolbar" aria-label="Selected level actions" hidden>
         <button type="button" class="dc-button" data-dc-command="btnLvDraw">Draw footprint</button>
@@ -1392,6 +1392,13 @@
       <section class="panel">
         <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">
+          <section id="bdWallProperties" hidden aria-label="Interior wall drawing">
+            <b>Draw interior walls</b>
+            <div class="note" id="wallDrawingFeedback" role="status"></div>
+            <button type="button" class="btn secondary" id="btnWallStart">Start wall drawing</button>
+            <button type="button" class="btn secondary" id="btnWallDone" hidden>Finish drawing</button>
+            <div class="note">Drag inside a room in plan view. A straight partition reaches its opposite boundaries. Repeat for T-junctions. Snap uses the grid and existing wall junctions; hold Ctrl or Alt to draw freely. Finish drawing or Escape restores the previous view and storey visibility.</div>
+          </section>
           <section id="bdPlanProperties" hidden aria-label="Rooms on this storey">
             <b>Rooms on this storey</b>
             <div class="field"><label for="roomSelect">Selected room</label><select id="roomSelect"></select></div>
@@ -1402,6 +1409,8 @@
             <button type="button" class="btn secondary" id="btnJoinRoom">Add joined room</button>
             <div class="field"><label for="sharedWallSelect">Shared wall</label><select id="sharedWallSelect"></select></div>
             <button type="button" class="btn secondary" id="btnSharedDoor">Add connecting door</button>
+            <button type="button" class="btn secondary" id="btnPartitionRemove">Remove shared partition</button>
+            <div class="note">Removing a partition merges rectangular neighbors, removes its hosted openings and keeps the selected room's floor finish. Undo restores both rooms.</div>
             <button type="button" class="btn secondary" id="btnRoomDelete">Delete selected room</button>
             <div class="note" id="planFeedback" role="status"></div>
           </section>

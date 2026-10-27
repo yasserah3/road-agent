@@ -1,0 +1,642 @@
+{
+  "schema_version": 2,
+  "id": "aa9900000001",
+  "revision": 0,
+  "name": "Partition house",
+  "preset": "room",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "sty_0a1dae0c7ca74ef9854ac89ee888178b",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_c889fd72a92f4c609f36e8a0b4d3741b",
+        "kind": "rectangle",
+        "rect": {
+          "x": 0,
+          "z": 0,
+          "w": 10,
+          "l": 8
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_9cd525d77b0f457b9068c4f493732ded",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": -4.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 0,
+            "z": -3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_874ba62438174ea68558e871d5d1d7ec",
+          "start": {
+            "x": 0,
+            "z": -3.9
+          },
+          "end": {
+            "x": 0,
+            "z": 0
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_a209295541cf40dba158f7897566f78a",
+          "start": {
+            "x": 0,
+            "z": 0
+          },
+          "end": {
+            "x": -4.9,
+            "z": 0
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_c9a5215a658e434b8db6466792ba4671",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": -4.9,
+            "z": 0
+          },
+          "end": {
+            "x": -4.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_a74d9181dd86409a9dc6371a47c49850",
+          "start": {
+            "x": 0,
+            "z": 0
+          },
+          "end": {
+            "x": 0,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_037fb4cd17d04e59bcde38d6d5793d03",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 0,
+            "z": 3.9
+          },
+          "end": {
+            "x": -4.9,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_89c8aec95d604e059edf9eb9b51c4db1",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": -4.9,
+            "z": 3.9
+          },
+          "end": {
+            "x": -4.9,
+            "z": 0
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_2ed873c1eaa74a49b90a360ace86d4b9",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 0,
+            "z": -3.9
+          },
+          "end": {
+            "x": 4.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_63628f3b45ea4bf78fea0e22bba07ac3",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 4.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 4.9,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_f5202dac0f0d4f01a95a2553cec7b14f",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 4.9,
+            "z": 3.9
+          },
+          "end": {
+            "x": 0,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_7732bd26adc5490986fe934ca6f398d9",
+          "name": "Living",
+          "materials": {
+            "floor": "oak",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse",
+          "boundary": [
+            {
+              "wall_id": "wall_9cd525d77b0f457b9068c4f493732ded",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_874ba62438174ea68558e871d5d1d7ec",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_a209295541cf40dba158f7897566f78a",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_c9a5215a658e434b8db6466792ba4671",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_64b1d800a0a4436eb46f197ad6ac43cd",
+          "name": "Study",
+          "materials": {
+            "floor": "sandstone",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse",
+          "boundary": [
+            {
+              "wall_id": "wall_a209295541cf40dba158f7897566f78a",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_a74d9181dd86409a9dc6371a47c49850",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_037fb4cd17d04e59bcde38d6d5793d03",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_89c8aec95d604e059edf9eb9b51c4db1",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_114bb375d9fe44ec931e9071c6fe818d",
+          "name": "Kitchen",
+          "materials": {
+            "floor": "slate",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse",
+          "boundary": [
+            {
+              "wall_id": "wall_2ed873c1eaa74a49b90a360ace86d4b9",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_63628f3b45ea4bf78fea0e22bba07ac3",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_f5202dac0f0d4f01a95a2553cec7b14f",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_a74d9181dd86409a9dc6371a47c49850",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_874ba62438174ea68558e871d5d1d7ec",
+              "reversed": true
+            }
+          ]
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_485b977884cc4b5e9ab0149734f312bf",
+          "wall_id": "wall_9cd525d77b0f457b9068c4f493732ded",
+          "kind": "window",
+          "offset_m": 1,
+          "width_m": 1.2,
+          "height_m": 1.2,
+          "sill_m": 0.9,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_28e0bec1a97642309aff53b41f8383d9",
+          "wall_id": "wall_874ba62438174ea68558e871d5d1d7ec",
+          "kind": "door",
+          "offset_m": 0.7,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ]
+    },
+    {
+      "id": "sty_e733e423b252465ba274a8deb2a04e04",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_176127e4963942fd8218e67e1b995c41",
+        "kind": "rectangle",
+        "rect": {
+          "x": 0,
+          "z": 0,
+          "w": 10,
+          "l": 8
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_fd12a4f7fd5441ffb8b900d4fe8be86c",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": -4.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 0,
+            "z": -3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_6420b39177324e88ab036497572ef82c",
+          "start": {
+            "x": 0,
+            "z": -3.9
+          },
+          "end": {
+            "x": 0,
+            "z": 0
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_1f4d50c8a61a4516bfe04c0c42dcbf0c",
+          "start": {
+            "x": 0,
+            "z": 0
+          },
+          "end": {
+            "x": -4.9,
+            "z": 0
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_3f5c742b07d44e959cbb632b73d05769",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": -4.9,
+            "z": 0
+          },
+          "end": {
+            "x": -4.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_db3f17ef21ef4050936fbaa715f02a52",
+          "start": {
+            "x": 0,
+            "z": 0
+          },
+          "end": {
+            "x": 0,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_23514b7562c042fb979ad9c9a316c0d6",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 0,
+            "z": 3.9
+          },
+          "end": {
+            "x": -4.9,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_dfdb37d3547049838c9d4383f516573b",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": -4.9,
+            "z": 3.9
+          },
+          "end": {
+            "x": -4.9,
+            "z": 0
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_cd20fa45da0c44ec9ef7e02779505b7c",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 0,
+            "z": -3.9
+          },
+          "end": {
+            "x": 4.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_f285330977244a598eada86e7f695bdb",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 4.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 4.9,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_6bf1c88a28b748339838a34d1fad9b85",
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          },
+          "start": {
+            "x": 4.9,
+            "z": 3.9
+          },
+          "end": {
+            "x": 0,
+            "z": 3.9
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_5a09ee560ae242d3820181c635251749",
+          "name": "Living",
+          "materials": {
+            "floor": "oak",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse",
+          "boundary": [
+            {
+              "wall_id": "wall_fd12a4f7fd5441ffb8b900d4fe8be86c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_6420b39177324e88ab036497572ef82c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_1f4d50c8a61a4516bfe04c0c42dcbf0c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_3f5c742b07d44e959cbb632b73d05769",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_afe8c25eeb06441dbe89117fbd6ded97",
+          "name": "Study",
+          "materials": {
+            "floor": "sandstone",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse",
+          "boundary": [
+            {
+              "wall_id": "wall_1f4d50c8a61a4516bfe04c0c42dcbf0c",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_db3f17ef21ef4050936fbaa715f02a52",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_23514b7562c042fb979ad9c9a316c0d6",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_dfdb37d3547049838c9d4383f516573b",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_d9bb462f28b04966b5a4454abff4021c",
+          "name": "Kitchen",
+          "materials": {
+            "floor": "slate",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse",
+          "boundary": [
+            {
+              "wall_id": "wall_cd20fa45da0c44ec9ef7e02779505b7c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_f285330977244a598eada86e7f695bdb",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_6bf1c88a28b748339838a34d1fad9b85",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_db3f17ef21ef4050936fbaa715f02a52",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_6420b39177324e88ab036497572ef82c",
+              "reversed": true
+            }
+          ]
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_7043719f570a42f7b0ac7446fc9a9639",
+          "wall_id": "wall_fd12a4f7fd5441ffb8b900d4fe8be86c",
+          "kind": "window",
+          "offset_m": 1,
+          "width_m": 1.2,
+          "height_m": 1.2,
+          "sill_m": 0.9,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_a2b3f3b25bf94794be49cb1e9d61d945",
+          "wall_id": "wall_6420b39177324e88ab036497572ef82c",
+          "kind": "door",
+          "offset_m": 0.7,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ]
+    }
+  ],
+  "object": null,
+  "site": {
+    "foundation_height_m": 0.6,
+    "foundation_material": "sandstone",
+    "deck_elevation_m": 0,
+    "deck_thickness_m": 0.18,
+    "deck_material": "oak",
+    "deck_supports": true,
+    "deck_fence": false,
+    "deck_fence_height_m": 1.1,
+    "deck_fence_spacing_m": 1.8,
+    "deck_fence_material": "charcoal",
+    "entry_side": "front",
+    "entry_width_m": 1.2,
+    "decks": [
+      {
+        "id": "deck_4b4e0195e1324d6db7e292c3fbb2b747",
+        "name": "Deck 1",
+        "rect": {
+          "x": 0,
+          "z": -5.5,
+          "w": 10,
+          "l": 3
+        }
+      }
+    ],
+    "fences": []
+  }
+}

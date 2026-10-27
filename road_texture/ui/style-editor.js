@@ -8,7 +8,7 @@ export function createStyleEditor({state,pushUndo,changed,renderAll,cancelDrawin
  const selected=s=>s?.rooms.find(r=>r.id===state().roomId)||s?.rooms[0];
  function supported(){const s=current();try{return s && !geometryError(state().cur) && rectangleRoom(s)?s:null;}catch(_){return null;}}
  function commit(action){
-  const s=supported();if(!s || state().exporting || state().draw || state().openingTool)return;
+  const s=supported();if(!s || state().exporting || state().draw || state().openingTool||state().wallTool)return;
   const copy=structuredClone(s);
   try{action(copy);if(JSON.stringify(copy)===JSON.stringify(s))return;pushUndo();state().cur.storeys[state().sel]=copy;feedback='';changed();}
   catch(error){feedback=error.message;render();}
@@ -36,7 +36,7 @@ export function createStyleEditor({state,pushUndo,changed,renderAll,cancelDrawin
   el.value=value || '';
  }
  function render(){
-  const s=supported(),B=state(),locked=!s || B.exporting || !!B.draw || !!B.openingTool;
+  const s=supported(),B=state(),locked=!s || B.exporting || !!B.draw || !!B.openingTool||B.wallTool;
   $('#btnStyles').disabled=!s || B.exporting;
   $('#bdFinishProperties').hidden=!s;
   for(const button of cards.children){button.disabled=locked;button.setAttribute('aria-pressed',String(selected(s)?.style_id===button.dataset.style));}

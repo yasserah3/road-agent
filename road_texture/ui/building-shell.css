@@ -65,6 +65,8 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create #bdRoadSceneProperties>b{display:block;margin-bottom:8px}
 #pane-create #btnBuildingRoadPreview{width:100%}
 #pane-create #bdPlanProperties,#pane-create #bdStoreyProperties{margin:10px 0;padding:10px 0;border-bottom:1px solid #46515f}
+#pane-create #bdWallProperties{margin:10px 0;padding:10px;border:1px solid #516d8d;border-radius:5px;background:#263345}
+#pane-create #bdWallProperties>b{display:block;margin-bottom:8px}
 #pane-create #bdPlanProperties>b,#pane-create #bdStoreyProperties>b{display:block;margin-bottom:8px}
 #pane-create .dc-site{padding:12px;border-bottom:1px solid #46515f;background:#263345}
 #pane-create .dc-site summary{cursor:pointer;font-size:11px;font-weight:600;padding:7px 0;color:#dbe7f8}
