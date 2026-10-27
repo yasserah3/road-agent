@@ -1190,6 +1190,15 @@ def list_objects():
     for d in sorted(OBJECTS.glob("*"), key=lambda p: p.stat().st_mtime):
         m = _object_meta(d.name)
         if m:
+            if m.get('building'):
+                source=BUILDINGS/(m['building']+'.json')
+                try:
+                    current=BLD.check(json.loads(source.read_text()),building_id=m['building']) if source.exists() else None
+                    m['source_current_revision']=current['revision'] if current else None
+                    m['source_missing']=current is None
+                    m['source_stale']=current is not None and current['revision']!=m.get('source_revision')
+                except ValueError:
+                    m['source_missing']=True
             out.append({"id": d.name, **m})
     return {"objects": out}
 
@@ -1368,6 +1377,7 @@ def building_object(bid: str):
         folder = OBJECTS / oid
         OB.save(parts, folder)
         meta = {"name": b["name"], "file": "building", "format": "building", "building": bid,
+                "content_revision": uuid.uuid4().hex[:12],
                 "scale": (old or {}).get("scale", 1.0), "turn": (old or {}).get("turn", 0),
                 "frame": "the building's own axes, its front towards the top of the map",
                 "width_m": round(float(size[0]), 3), "depth_m": round(float(size[2]), 3), "height_m": round(float(size[1]), 3),
@@ -1382,6 +1392,57 @@ def building_object(bid: str):
         mem.record("building_object", "%s %s as an object: %.1f x %.1f x %.1f m, %d levels" % (
             b["name"], "updated" if old else "made", meta["width_m"], meta["depth_m"], meta["height_m"], len(parts)), {"id": oid, "building": bid})
         return {"id": oid, "updated": bool(old), "building_revision": b["revision"], **meta}
+
+
+# Standalone authoring preview; does not alter trained masks, generation settings or scatters.
+def _building_scene_doc(sid):
+    sid=_safe_id(sid)
+    path=ARTIFACTS/f"building_scene_{sid}.json"
+    if not path.exists():raise HTTPException(404,'unknown building road scene')
+    return json.loads(path.read_text())
+
+
+def _write_building_scene(sid,doc,exported=None):
+    from app import building_road_scene as BRS
+    # Explicit preview/update publishes the latest saved source, using the same object path.
+    exported=exported or building_object(doc['building'])
+    doc['object']=exported['id']
+    final=ARTIFACTS/f"building_scene_{sid}.glb"
+    temporary=ARTIFACTS/f"building_scene_{sid}.{uuid.uuid4().hex[:8]}.part.glb"
+    try:
+        info=BRS.write(temporary,doc,_scatter_for_export(doc['placements']))
+        os.replace(temporary,final)
+    finally:temporary.unlink(missing_ok=True)
+    doc['content_revision']=uuid.uuid4().hex[:12]
+    doc['building_revision']=exported['building_revision']
+    _write_json(ARTIFACTS/f"building_scene_{sid}.json",doc)
+    aid=f"building_scene_{sid}"
+    mem.add_artifact(aid,'building_scene',final,{'building':doc['building'],'object':doc['object']})
+    return {**info,'scene_id':sid,'building':doc['building'],'object':doc['object'],'building_revision':exported['building_revision'],'source_revision':exported['source_revision'],
+            'content_revision':doc['content_revision'],'placements':doc['placements'],'url':f"/api/download/{aid}?v={doc['content_revision']}",'lamps':[]}
+
+
+@app.post('/api/buildings/{bid}/road-preview')
+def building_road_preview(bid:str,payload:dict):
+    from app import building_road_scene as BRS
+    with _building_lock:
+        bid,b=_building(bid)
+        try:count,gap=BRS.settings(payload.get('count',3),float(payload.get('gap_m',4)))
+        except (ValueError,TypeError) as exc:raise HTTPException(400,str(exc)) from exc
+        exported=building_object(bid)
+        doc=BRS.layout(exported['id'],exported,count,gap)
+        doc['building']=bid
+        return _write_building_scene(uuid.uuid4().hex[:12],doc,exported)
+
+
+@app.post('/api/building-scenes/{sid}/refresh')
+def refresh_building_road_scene(sid:str):
+    with _building_lock:return _write_building_scene(_safe_id(sid),_building_scene_doc(sid))
+
+
+@app.get('/api/building-scenes/{sid}')
+def get_building_road_scene(sid:str):
+    with _building_lock:return _building_scene_doc(sid)
 
 
 # ------------------------------------------------------------------ packages
@@ -1496,6 +1557,12 @@ def _scatter_for_export(raw, parts=True):
     return {"placements": keep, "objects": objs, "packages": pkgs}
 
 
+def _object_dependencies(raw):
+    from app.scene_buildings import dependency_signature
+    scatter=_scatter_for_export(raw,parts=False)
+    return dependency_signature(scatter['objects'],OBJECTS) if scatter else {}
+
+
 # a copy's id: "row-column" (an automatic placement's "island-number"), or a layout's "b" and its building
 COPY_ID = r"\d{1,6}-\d{1,4}|b\d{1,7}"
 
@@ -1513,6 +1580,9 @@ def _placement_list(raw):
                       "angle": float(p.get("angle", 0.0)), "nx": max(1, int(p.get("nx", 1))),
                       "ny": max(1, int(p.get("ny", 1))), "gap_x": max(0.0, float(p.get("gap_x", 0.0))),
                       "gap_y": max(0.0, float(p.get("gap_y", 0.0)))})
+            from app.scene_buildings import spacing_list
+            spacing=spacing_list(p.get('spacing'))
+            if spacing:q['spacing']=spacing
             # random spaces: each gap a random distance in metres between min and max,
             # along the rows (x) and between them (y); kept when off, so the values stay
             sp = p.get("spaces")
@@ -1598,6 +1668,10 @@ def save_scatter(payload: dict):
     if not rec:
         raise HTTPException(400, "unknown mask")
     pl = _placement_list(payload.get("placements"))
+    from app.scene_buildings import capture_spacing
+    objects={d.name:_object_meta(d.name) for d in OBJECTS.iterdir() if d.is_dir()}
+    packages={p['package']:_package(p['package']) for p in pl if p.get('package')}
+    for placement in pl:capture_spacing(placement,objects,packages)
     path = ARTIFACTS / f"scatter_{rec['id']}.json"
     _write_json(path, pl)
     mem.add_artifact(f"scatter_{rec['id']}", "scatter", path, {"mask": rec["id"], "count": len(pl)})
@@ -3388,7 +3462,7 @@ def export3d(payload: dict):
 # build again on its own (app/model3d.py: the paving with the island material slots,
 # the objects, the decals, the streets' lanes): a model whose only changes are in
 # those parts builds just them again and the view swaps just them, not the whole model
-PART_FIELDS = {"surfaces": ("materials", "match_tone", "variation", "texture_revision"), "paving": ("island_slots",), "objects": ("scatter",), "decals": ("decals", "decal_version"),
+PART_FIELDS = {"surfaces": ("materials", "match_tone", "variation", "texture_revision"), "paving": ("island_slots",), "objects": ("scatter", "object_versions"), "decals": ("decals", "decal_version"),
                "lanes": ("lane_picks", "mark_area")}
 _models = {}                       # base key -> {"rebuild", "parts", "info", "tileset", "lock", "at"}
 _models_lock = threading.Lock()
@@ -3412,7 +3486,7 @@ def _model_keys(gid, payload, streets_sig, picks, area=None, ends=None):
                          payload.get("variation"), revision_of("surfaces")], sort_keys=True),
              "paving": json.dumps([payload.get("island_slots"), {k:v for k,v in payload.get("materials", {}).items() if k != "street"},
                                    payload.get("match_tone"), revision_of("paving")], sort_keys=True, default=str),
-             "objects": json.dumps(payload.get("scatter"), sort_keys=True, default=str),
+             "objects": json.dumps([payload.get("scatter"),_object_dependencies(payload.get('scatter'))], sort_keys=True, default=str),
              "decals": json.dumps([payload.get("decals"), hashlib.sha1(dc.read_bytes()).hexdigest() if dc.exists() else None]),
              "lanes": json.dumps([picks, area, ends, marks_now, revision_of("lanes"),
                                  revision_of("surfaces") if payload.get("markings") == "painted" else 0], sort_keys=True)}

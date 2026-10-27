@@ -7,6 +7,99 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def road_source(self,bid):
+        raw=json.loads((Path(__file__).parent/'fixtures/styled-room-v2.json').read_text());raw['id']=bid
+        response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text)
+        return response.json()
+
+    @staticmethod
+    def glb_document(raw):
+        import struct
+        size=struct.unpack_from('<I',raw,12)[0]
+        return json.loads(raw[20:20+size].decode())
+
+    def test_road_preview_has_multiple_textured_instances_and_download(self):
+        b=self.road_source('aa6600000001')
+        response=self.client.post('/api/buildings/'+b['id']+'/road-preview',json={'count':3,'gap_m':5})
+        self.assertEqual(response.status_code,200,response.text);scene=response.json()
+        self.assertEqual(scene['scatter']['copies'],6);self.assertEqual(scene['scatter']['skipped_on_road'],0)
+        self.assertEqual(scene['scatter']['problems'],[])
+        download=self.client.get(scene['url']);self.assertEqual(download.status_code,200)
+        doc=self.glb_document(download.content)
+        self.assertTrue(any(m.get('alphaMode')=='BLEND' for m in doc['materials']))
+        self.assertTrue(any(m.get('extras',{}).get('building_material')=='brick-warm' for m in doc['materials']))
+        indices=[i for i,m in enumerate(doc['meshes']) if m.get('name')==b['name']]
+        nodes=[n for n in doc['nodes'] if n.get('mesh') in indices]
+        self.assertEqual(len(nodes),6)
+        self.assertEqual(self.client.get('/api/building-scenes/'+scene['scene_id']).json()['placements'],scene['placements'])
+
+    def test_road_refresh_changes_geometry_and_materials_without_moving_copies(self):
+        import numpy as np
+        b=self.road_source('aa6600000002');endpoint='/api/buildings/'+b['id']
+        first=self.client.post(endpoint+'/road-preview',json={'count':2,'gap_m':4}).json()
+        original_download=self.client.get(first['url']).content;before=self.glb_document(original_download)
+        loaded=self.client.get(endpoint).json();s=loaded['storeys'][0];r=s['footprint']['rect'];r['w']=12
+        t=s['walls'][0]['thickness_m'];x0=r['x']-r['w']/2+t/2;x1=r['x']+r['w']/2-t/2;z0=r['z']-r['l']/2+t/2;z1=r['z']+r['l']/2-t/2
+        points=[(x0,z0),(x1,z0),(x1,z1),(x0,z1)]
+        for i,w in enumerate(s['walls']):w['start']=dict(zip(('x','z'),points[i]));w['end']=dict(zip(('x','z'),points[(i+1)%4]));w['materials']['left']='paint-sage'
+        s['height_m']=4
+        saved=self.client.post('/api/buildings',json=loaded);self.assertEqual(saved.status_code,200,saved.text)
+        response=self.client.post('/api/building-scenes/'+first['scene_id']+'/refresh');self.assertEqual(response.status_code,200,response.text)
+        second=response.json();after=self.glb_document(self.client.get(second['url']).content)
+        def transforms(doc):
+            ids=[i for i,m in enumerate(doc['meshes']) if m.get('name')==b['name']]
+            return [(n['translation'],n['rotation'],n['scale']) for n in doc['nodes'] if n.get('mesh') in ids]
+        self.assertEqual(transforms(before),transforms(after));self.assertEqual(second['placements'],first['placements'])
+        self.assertEqual(second['object'],first['object']);self.assertNotEqual(second['content_revision'],first['content_revision'])
+        self.assertTrue(any(m.get('extras',{}).get('building_material')=='paint-sage' for m in after['materials']))
+        self.assertNotEqual(self.client.get(second['url']).content,original_download)
+        self.assertEqual(second['scatter']['copies'],4)
+
+    def test_road_model_cache_depends_on_real_object_version_not_client_stamps(self):
+        b=self.road_source('aa6600000003');meta=self.client.post('/api/buildings/'+b['id']+'/object').json()
+        placement={'object':meta['id'],'cx':30,'cy':30,'angle':0,'nx':2,'ny':1,'gap_x':4,'gap_y':0}
+        payload={'scatter':[placement],'object_versions':['untrusted-client-value']}
+        key,parts=self.server._model_keys('abcdef112233',payload,None,[])
+        payload['object_versions']=['another-client-value']
+        same_key,same_parts=self.server._model_keys('abcdef112233',payload,None,[])
+        self.assertEqual(key,same_key);self.assertEqual(parts,same_parts)
+        loaded=self.client.get('/api/buildings/'+b['id']).json();loaded['storeys'][0]['walls'][0]['materials']['left']='paint-sage'
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        self.assertEqual(self.client.post('/api/buildings/'+b['id']+'/object').status_code,200)
+        new_key,new_parts=self.server._model_keys('abcdef112233',payload,None,[])
+        self.assertEqual(new_key,key);self.assertNotEqual(parts['objects'],new_parts['objects'])
+        self.assertEqual(parts['surfaces'],new_parts['surfaces'])
+
+    def test_road_spacing_is_saved_and_source_status_tracks_publish(self):
+        import numpy as np
+        from PIL import Image
+        from app import placements as PL
+        b=self.road_source('aa6600000004');meta=self.client.post('/api/buildings/'+b['id']+'/object').json()
+        path=self.server.UPLOADS/'road-scene-mask.png';Image.new('RGB',(100,100),'black').save(path)
+        self.server.mem.add_image('road-scene-mask','mask','Road test',path,100,100,'road-test')
+        p={'object':meta['id'],'cx':40,'cy':40,'angle':23,'nx':3,'ny':2,'gap_x':5,'gap_y':4,'turns':{'1-2':90},'empty':['2-2']}
+        saved=self.client.post('/api/scatter',json={'mask':'road-scene-mask','placements':[p]});self.assertEqual(saved.status_code,200,saved.text)
+        placements=self.client.get('/api/scatter',params={'mask':'road-scene-mask'}).json()['placements']
+        self.assertIn(meta['id'],placements[0]['spacing'])
+        before=PL.copies_of(placements[0],self.server._scatter_for_export(placements)['objects'],{},1)[0]
+        loaded=self.client.get('/api/buildings/'+b['id']).json();loaded['name']='Updated source name'
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        status=next(o for o in self.client.get('/api/objects').json()['objects'] if o['id']==meta['id']);self.assertTrue(status['source_stale'])
+        self.assertEqual(self.client.post('/api/buildings/'+b['id']+'/object').status_code,200)
+        status=next(o for o in self.client.get('/api/objects').json()['objects'] if o['id']==meta['id']);self.assertFalse(status['source_stale'])
+        after=PL.copies_of(placements[0],self.server._scatter_for_export(placements)['objects'],{},1)[0]
+        self.assertEqual([(o[0],o[2],o[3],o[4]) for o in before],[(o[0],o[2],o[3],o[4]) for o in after]);np.testing.assert_allclose([o[1] for o in before],[o[1] for o in after])
+
+    def test_road_preview_invalid_options_and_missing_source_preserve_artifacts(self):
+        b=self.road_source('aa6600000005');endpoint='/api/buildings/'+b['id']
+        for count in (0,9,'3',True):
+            response=self.client.post(endpoint+'/road-preview',json={'count':count});self.assertEqual(response.status_code,400,response.text)
+        self.assertIsNone(self.client.get(endpoint).json()['object'])
+        first=self.client.post(endpoint+'/road-preview',json={'count':1}).json();original=self.client.get(first['url']).content
+        self.assertEqual(self.client.delete(endpoint).status_code,200)
+        self.assertEqual(self.client.post('/api/building-scenes/'+first['scene_id']+'/refresh').status_code,404)
+        self.assertEqual(self.client.get(first['url']).content,original)
+
     def test_styled_room_materials_textures_and_glb_survive_save_and_export(self):
         from app import objects,model3d
         from types import SimpleNamespace

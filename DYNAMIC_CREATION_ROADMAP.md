@@ -137,6 +137,8 @@ Deliverable: a small usable asset catalog and a building that remains editable a
 
 ## Phase 6 — Complete the first road-scene integration slice
 
+Implemented: see `docs/STEP6_ROAD_INTEGRATION.md`. The main viewer and GLB were verified using a six-building sample road; production placement and export contracts have automated coverage. A complete trained road-generation session remains unverified.
+
 Work:
 
 - Convert the new building's generated parts through the existing object/export contract.
@@ -209,4 +211,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Immediate next step: Phase 6, verify the styled source building through multiple road-scene placements, object updates and actual supported export, preserving placement transforms and material/opening geometry.
+Immediate next step: Phase 7, expand joined rooms and storeys, beginning with shared-wall ownership and opening/finish inheritance rules.

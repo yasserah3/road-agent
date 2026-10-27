@@ -19,7 +19,7 @@ Road Texture Agent source snapshot and research for extending its Dynamic creati
 
 **The missing application sources have been restored.** The combined snapshot contains 46 Python files, the active browser controller, the HTML shell with inline CSS, rendering libraries, and supplied assets. Server and UI identify themselves as `2026.10.18-coords20`.
 
-Steps 1–5 are implemented: the editor shell, versioned building data, hollow rooms, hosted doors/windows and independent interior/exterior finishes with a small original modular catalog. There are 73 automated checks, plus browser verification of the authoring workflow. See `docs/STEP5_MATERIALS_STYLES.md` for current behavior, limits and validation commands. A full trained road-generation session remains to be verified.
+Steps 1–6 are implemented: the editor shell, versioned building data, hollow rooms, hosted doors/windows, independent finishes with a small original modular catalog, and road-scene placements, source updates and GLB export. There are 91 distinct automated checks, plus browser verification of authoring and the six-building road preview. See `docs/STEP6_ROAD_INTEGRATION.md` for behavior, limits and validation commands. A full trained road-generation session remains to be verified.
 
 Recovery restored the supplied source; subsequent step documents record the implemented building-editor changes.
 
@@ -48,6 +48,6 @@ The tests override the data location with a temporary workspace and do not start
 
 ## Existing technical direction
 
-The available code uses a Python processing backend and a Three.js browser interface. Dynamic creation supports the existing box workflow and rectangular hollow rooms with hosted openings, independent finishes and a small modular style kit. Source designs feed the existing reusable-object placement workflow; the next milestone verifies the complete styled road-scene integration slice.
+The available code uses a Python processing backend and a Three.js browser interface. Dynamic creation supports the existing box workflow and rectangular hollow rooms with hosted openings, independent finishes and a small modular style kit. Source designs feed reusable road-scene objects with stable placement spacing and revision-aware updates. Phase 7 expands room plans and storeys.
 
 Third-party licenses and asset attribution files remain beside the supplied libraries and assets. No new license has been assigned to the user's application code.

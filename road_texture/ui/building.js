@@ -501,6 +501,7 @@ async function save(){
     await B.saving;
     if(B.cur === b){
       B.loadedLegacy = false;
+      window.dispatchEvent(new Event('building-source-saved'));
       renderObjectNote();
       $('#bdSaved').removeAttribute('title');
       $('#bdSaved').textContent = B.editVersion === editVersion ? 'saved' : 'unsaved changes';
@@ -760,6 +761,24 @@ $('#btnBdObject').addEventListener('click', async () => {
   B.exporting = false; renderAll();
 });
 
+$('#btnBuildingRoadPreview').addEventListener('click',async()=>{
+  const b=B.cur;if(!b || B.exporting)return;
+  cancelDraw();B.exporting=true;renderAll();
+  try{
+    if(!await save())throw new Error('Save the building before making the road preview.');
+    $('#roadPreviewNote').textContent='Building the styled road scene…';
+    const r=await fetch(`/api/buildings/${b.id}/road-preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:Number($('#roadPreviewCount').value),gap_m:Number($('#roadPreviewGap').value)})});
+    const result=await r.json();if(!r.ok)throw new Error(result.detail || r.statusText);
+    b.object=result.object;b.revision=result.building_revision;B.exportRevision=result.source_revision;B.sent=objectSource(b);
+    await loadList(true);window.dispatchEvent(new Event('objects-changed'));
+    if(!window.openBuildingRoadScene)throw new Error('The 3D viewer is still loading; try again.');
+    await window.openBuildingRoadScene(result);
+    $('#roadPreviewNote').textContent='Road preview opened in 3D. Update view keeps its placements; download its self-contained GLB there.';
+  }catch(error){$('#roadPreviewNote').textContent='Road preview failed: '+error.message;say(error.message,'bad');}
+  finally{B.exporting=false;renderAll();}
+});
+window.addEventListener('building-open',event=>open(event.detail));
+
 // ----------------------------------------------------------------- drawing the panels
 function renderMsg(){
   const t = !B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
@@ -889,6 +908,9 @@ function renderAll(){
   $('#btnBdNew').disabled = B.exporting;
   const drawnAny = has && !B.draw && !geometryError(B.cur) && !B.exporting && B.cur.storeys.some(l => rectOf(l));
   $('#btnBdObject').disabled = !drawnAny;
+  $('#bdRoadSceneProperties').hidden=!has || !B.cur.storeys.some(l=>structural(l));
+  $('#btnBuildingRoadPreview').disabled=!drawnAny;
+  $('#roadPreviewCount').disabled=$('#roadPreviewGap').disabled=B.exporting;
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
@@ -905,7 +927,7 @@ styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDraw
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page
-window.buildingEditor = { state: B, fit, toScreen: (x, y, z) => {
+window.buildingEditor = { state: B, fit, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
   camera.updateMatrixWorld();
   const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect();
   return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];
