@@ -7,6 +7,44 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_hollow_room_save_export_resize_keeps_object_and_entity_identity(self):
+        import numpy as np
+        from app import objects
+        raw=json.loads((Path(__file__).parent/'fixtures/room-v2.json').read_text())
+        raw['id']='dd0000000001'
+        saved=self.client.post('/api/buildings',json=raw)
+        self.assertEqual(saved.status_code,200,saved.text)
+        bid=raw['id']; endpoint='/api/buildings/'+bid
+        self.assertEqual(self.client.get(endpoint).json()['storeys'],raw['storeys'])
+        first=self.client.post(endpoint+'/object')
+        self.assertEqual(first.status_code,200,first.text)
+        meta=first.json();self.assertEqual(meta['parts'],5)
+        self.assertEqual((meta['width_m'],meta['depth_m'],meta['height_m']),(8,6,3.2))
+        parts=objects.load_saved(self.server.OBJECTS/meta['id'])
+        self.assertEqual(len(parts),5)
+        # Export centers X/Z and grounds the slab's underside, retaining an empty interior.
+        for part in parts:
+            lo=part['pos'].min(axis=0);hi=part['pos'].max(axis=0)
+            self.assertFalse(np.all(lo < [0,1.5,0]) and np.all(hi > [0,1.5,0]))
+        loaded=self.client.get(endpoint).json();ids=[w['id'] for w in loaded['storeys'][0]['walls']]
+        loaded['storeys'][0]['height_m']=4
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        second=self.client.post(endpoint+'/object').json()
+        self.assertEqual(second['id'],meta['id']);self.assertTrue(second['updated'])
+        self.assertEqual(second['height_m'],4.2)
+        self.assertEqual([w['id'] for w in self.client.get(endpoint).json()['storeys'][0]['walls']],ids)
+
+    def test_unsupported_room_export_preserves_previous_object(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/room-v2.json').read_text());raw['id']='dd0000000002'
+        self.assertEqual(self.client.post('/api/buildings',json=raw).status_code,200)
+        endpoint='/api/buildings/'+raw['id'];meta=self.client.post(endpoint+'/object').json()
+        folder=self.server.OBJECTS/meta['id'];original={p.name:p.read_bytes() for p in folder.iterdir() if p.is_file()}
+        loaded=self.client.get(endpoint).json();loaded['storeys'][0]['walls'][0]['end']['x']-=1
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        response=self.client.post(endpoint+'/object')
+        self.assertEqual(response.status_code,409,response.text)
+        self.assertEqual({p.name:p.read_bytes() for p in folder.iterdir() if p.is_file()},original)
+
     def test_legacy_read_is_non_destructive_and_first_save_backs_up_exact_bytes(self):
         bid = 'aa0000000001'
         raw = json.loads((Path(__file__).parent / 'fixtures/building-v1.json').read_text())

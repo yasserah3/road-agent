@@ -2,7 +2,7 @@
 Compatibility mesh output for versioned Dynamic creation designs.
 
 The canonical design schema lives in app/building_model.py. Existing box geometry
-remains the output for this milestone; structural designs cannot silently export boxes.
+remains available alongside four-wall rectangular rooms and their floor slabs.
 
 Legacy shape (accepted and migrated by check):
 
@@ -39,17 +39,20 @@ def level_name(levels, i):
 
 
 # Public compatibility entry point; the versioned design validator owns normalization.
-from app.building_model import check, has_structure
+from app.building_model import check
+from app.room_geometry import has_structure as structural, room_boxes
 
 
 def boxes(b):
     """The drawn levels as boxes: (name, kind, colour, x0, x1, y0, y1, z0, z1), from the ground up."""
     out, base = [], 0.0
     b = check(b)
-    if has_structure(b):
-        raise ValueError("Structural wall/room output is not available yet; use the design editor to preserve this model")
     levels = b["storeys"]
     for i, lv in enumerate(levels):
+        if structural(lv):
+            out.extend(room_boxes(lv, base, b['defaults']['slab_thickness_m']))
+            base += lv['height_m']
+            continue
         r = lv["footprint"]["rect"] if lv["footprint"] else None
         if r:
             colour = (ROOF_RGB if lv["kind"] == "roof" else GROUND_RGB if i == 0 else FLOOR_RGB[(i - 1) % 2])
@@ -61,7 +64,7 @@ def boxes(b):
 
 def parts(b):
     """
-    The building as an object's parts (app/objects.py): a box for each drawn level,
+    The building as an object's parts (app/objects.py): legacy blocks or room walls/slabs,
     flat-shaded (four corners for each face, so every face keeps its own normal).
     """
     from app import objects as OB
