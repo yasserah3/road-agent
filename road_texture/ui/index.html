@@ -146,6 +146,7 @@
   .btn.secondary:disabled{ color:var(--faint); cursor:not-allowed; }
   .btn.red:not(:disabled){ background:var(--red); } .btn.green:not(:disabled){ background:var(--green); }
   .btn-row{ display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  #buildingSceneDownload:not([hidden]){ display:block; box-sizing:border-box; margin:12px 0 8px; text-align:center; text-decoration:none; line-height:1.4; }
   .sky-list{ display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:2px 0 8px; }
   .sky-card{ display:flex; flex-direction:column; gap:3px; padding:4px; border-radius:6px; border:1px solid var(--line); background:var(--field);
              color:inherit; font:inherit; text-align:left; cursor:pointer; min-width:0; }
@@ -1344,6 +1345,25 @@
       <section class="panel">
         <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">
+          <section id="bdPlanProperties" hidden aria-label="Rooms on this storey">
+            <b>Rooms on this storey</b>
+            <div class="field"><label for="roomSelect">Selected room</label><select id="roomSelect"></select></div>
+            <div class="field"><label for="joinSide">Join side</label><select id="joinSide"><option value="right">Right</option><option value="back">Back</option><option value="left">Left</option><option value="front">Front</option></select></div>
+            <div class="field"><label for="joinDepth">New room depth (m)</label><input type="number" id="joinDepth" value="4" min="1" max="2000" step="0.5"></div>
+            <div class="field"><label for="joinSpan">Join span (m)</label><input type="number" id="joinSpan" min="0.5" step="0.5" placeholder="Whole side"></div>
+            <div class="field"><label for="joinOffset">Join offset (m)</label><input type="number" id="joinOffset" value="0" min="0" step="0.5"></div>
+            <button type="button" class="btn secondary" id="btnJoinRoom">Add joined room</button>
+            <div class="field"><label for="sharedWallSelect">Shared wall</label><select id="sharedWallSelect"></select></div>
+            <button type="button" class="btn secondary" id="btnSharedDoor">Add connecting door</button>
+            <button type="button" class="btn secondary" id="btnRoomDelete">Delete selected room</button>
+            <div class="note" id="planFeedback" role="status"></div>
+          </section>
+          <section id="bdStoreyProperties" aria-label="Storey tools">
+            <b>Storey tools</b>
+            <button type="button" class="btn secondary" id="btnStoreyCopy">Duplicate storey above</button>
+            <div class="field"><label for="storeyVisibility">Show storeys</label><select id="storeyVisibility"><option value="all">All storeys</option><option value="below">Active and below</option><option value="active">Active storey only</option></select></div>
+            <div class="note">Visibility affects this editor only. Export includes every storey. Height is finished floor to finished floor.</div>
+          </section>
           <section id="bdFinishProperties" hidden aria-label="Room finishes">
             <b>Room finishes</b>
             <div class="note" id="finishStyleName">No modular style</div>

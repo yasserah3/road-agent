@@ -13,7 +13,7 @@ def get_catalog():
 def get_style(sid):return next((s for s in get_catalog()['styles'] if s['id']==sid),None)
 def get_material(mid):return next((m for m in get_catalog()['materials'] if m['id']==mid),None)
 def needs_finishes(storey):
-    return bool(storey['rooms'] and (storey['rooms'][0].get('style_id') or storey['rooms'][0]['materials']['floor'])) or any(w['materials']['left'] or w['materials']['right'] for w in storey['walls'])
+    return any(r.get('style_id') or r['materials']['floor'] for r in storey['rooms']) or any(w['materials']['left'] or w['materials']['right'] for w in storey['walls'])
 
 
 NORMALS=[(0,0,1),(0,0,-1),(1,0,0),(-1,0,0),(0,1,0),(0,-1,0)]
@@ -22,7 +22,8 @@ DEFAULTS={'wall':[.86,.85,.82,1],'slab':[.57,.53,.46,1],'frame':[.24,.28,.32,1],
 
 
 def surface_faces(piece,storey,base=0):
-    x0,x1,y0,y1,z0,z1=piece['bounds'];style=get_style(storey['rooms'][0].get('style_id'))
+    x0,x1,y0,y1,z0,z1=piece['bounds']
+    owner=next((r for r in storey['rooms'] if piece['id'].startswith(r['id']+'_')),storey['rooms'][0]);style=get_style(owner.get('style_id'))
     corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]
     wall=next((w for w in storey['walls'] if w['id']==piece.get('wall_id') or w['id']==piece['id'] or piece['id'].startswith(w['id']+'_cut_')),None)
     opening=next((o for o in storey['openings'] if o['id']==piece.get('opening_id') or piece['id'].startswith(o['id']+'_')),None)
@@ -33,9 +34,12 @@ def surface_faces(piece,storey,base=0):
     for face,indices in enumerate(QUADS):
         normal=NORMALS[face];side=normal[0]*(-dz)+normal[2]*dx if wall and piece['role']=='wall' else 0
         surface=('left' if side>0 else 'right') if abs(side)>.5 else 'floor' if piece['role']=='slab' and normal[1]>.5 else 'edge'
+        side_room=next((r for r in storey['rooms'] if any(e['wall_id']==wall['id'] and e['reversed']==(surface=='right') for e in r['boundary'])),None) if wall else None
+        if side_room:style=get_style(side_room.get('style_id'))
+        elif wall:style=get_style(next((r for r in storey['rooms'] if any(e['wall_id']==wall['id'] for e in r['boundary'])),{}).get('style_id'))
         mid=None;style_m=style['materials'] if style else {}
-        if piece['role']=='wall':mid=wall['materials']['left' if surface=='left' else 'right'] or style_m.get('interior' if surface=='left' else 'exterior')
-        elif piece['role']=='slab':mid=(storey['rooms'][0]['materials']['floor'] or style_m.get('floor')) if surface=='floor' else style_m.get('exterior')
+        if piece['role']=='wall':mid=wall['materials']['left' if surface=='left' else 'right'] or style_m.get('interior' if side_room else 'exterior')
+        elif piece['role']=='slab':mid=(owner['materials']['floor'] or style_m.get('floor')) if surface=='floor' else style_m.get('exterior')
         elif piece['role']=='corner-trim':mid=style['slots']['corner']['material_id'] if style else None
         elif piece['role']=='frame':mid=style['slots']['door_frame' if opening and opening['kind']=='door' else 'window_frame']['material_id'] if style else None
         elif piece['role']=='door-leaf':mid=style_m.get('leaf')
@@ -64,6 +68,17 @@ def surface_faces(piece,storey,base=0):
 
 
 def corner_boxes(storey,base):
+    if len(storey['rooms'])>1 or len(storey['walls'])>4 or any(e['reversed'] for r in storey['rooms'] for e in r['boundary']):
+        from app.room_plan import room_region,equal
+        result=[]
+        for room in storey['rooms']:
+            region=room_region(storey,room);t=region['thickness']/2;r={**region['rect'],'w':region['rect']['w']+2*t,'l':region['rect']['l']+2*t}
+            mini={**storey,'walls':[],'rooms':[{**room,'boundary':[{**e,'reversed':False} for e in room['boundary']]}],'footprint':{'rect':r}}
+            for piece in corner_boxes(mini,base):
+                sx,sz=map(int,piece[0][len(room['id']+'_corner_'):].split('_')[:2]);p={'x':region['rect']['x']+sx*region['rect']['w']/2,'z':region['rect']['z']+sz*region['rect']['l']/2}
+                incident=[w for w in storey['walls'] if any(equal(q,p) for q in (w['start'],w['end']))]
+                if len(incident)==2 and all(sum(any(e['wall_id']==w['id'] for e in r['boundary']) for r in storey['rooms'])==1 for w in incident):result.append(piece)
+        return result
     style=get_style(storey['rooms'][0].get('style_id'));fp=storey['footprint']
     if not style or not fp:return []
     r=fp['rect'];slot=style['slots']['corner'];w=slot['width_m'];p=slot['projection_m'];top=base+storey['height_m'];result=[]

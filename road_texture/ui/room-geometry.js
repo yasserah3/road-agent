@@ -2,11 +2,13 @@
 import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
 import { validateOpenings, cutWallBoxes } from './opening-model.js';
 import { getStyle,cornerBoxes } from './style-model.js';
+import {roomPlan,outerRect,joinedWallBounds,planSlabs} from './plan-model.js';
 
 export const structural = storey => !!storey && ['walls', 'rooms', 'openings'].some(key => storey[key].length);
 const close = (a, b) => Math.abs(a-b) <= 1e-6;
-export function rectangleRoom(storey) {
+export function rectangleRoom(storey,roomId=null) {
   if (!structural(storey)) return null;
+  if((storey.rooms.length>1 || storey.walls.length>4 || storey.rooms[0]?.boundary.some(e=>e.reversed))){const plan=roomPlan(storey),r=plan.regions.find(r=>r.room.id===roomId)||plan.regions[0];return {...r,rect:outerRect(r)};}
   const unsupported = () => { throw new Error('Structural geometry supports one rectangular room with four equal-thickness walls per floor. This design is preserved but cannot be generated yet.'); };
   const r = rectOf(storey);
   if (storey.kind !== 'floor' || !r || storey.walls.length !== 4 || storey.rooms.length !== 1) unsupported();
@@ -23,13 +25,14 @@ export function rectangleRoom(storey) {
     if (![wall.start.x,wall.start.z,wall.end.x,wall.end.z].every((v,k) => close(v,[...points[i],...points[(i+1)%4]][k]))) unsupported();
   });
   validateOpenings(storey);
-  return { room, walls, thickness:t, bounds:[x0,x1,z0,z1] };
+  return { room, walls, thickness:t, bounds:[x0,x1,z0,z1],rect:{...r} };
 }
 
 export function setRectangleRoom(storey, rect, thickness = 0.2) {
   // Validate before mutation; resizing never replaces semantic identities/materials.
   if (storey.kind !== 'floor') throw new Error('Rooms belong to floor storeys.');
   const old = rectangleRoom(storey);
+  if((storey.rooms.length>1 || storey.walls.length>4 || storey.rooms[0]?.boundary.some(e=>e.reversed)))throw new Error('Joined room dimensions are fixed here. Add or remove joined rooms; edit storey height or duplicate the floor.');
   if (![rect.x,rect.z,rect.w,rect.l,thickness].every(Number.isFinite) || thickness < 0.02 || thickness > 5 || Math.min(rect.w,rect.l) - 2*thickness < 0.5-1e-6) throw new Error('Room needs at least 0.5 m clear interior width and length.');
   const points = [[rect.x-rect.w/2+thickness/2,rect.z-rect.l/2+thickness/2], [rect.x+rect.w/2-thickness/2,rect.z-rect.l/2+thickness/2], [rect.x+rect.w/2-thickness/2,rect.z+rect.l/2-thickness/2], [rect.x-rect.w/2+thickness/2,rect.z+rect.l/2-thickness/2]];
   if (rect.w > 2000 || rect.l > 2000 || points.flat().some(v => Math.abs(v) > 5000)) throw new Error('Room exceeds the supported building coordinate range.');
@@ -49,6 +52,10 @@ export function setRoomHeight(storey,height) {
 }
 
 export function roomBoxes(storey, base, slab) {
+  if((storey.rooms.length>1 || storey.walls.length>4 || storey.rooms[0]?.boundary.some(e=>e.reversed))){
+    const plan=roomPlan(storey);
+    return [...storey.walls.flatMap(w=>{const owner=plan.uses.get(w.id)[0].room;return cutWallBoxes(w,joinedWallBounds(storey,w,base),storey.openings,base,getStyle(owner.style_id));}),...cornerBoxes(storey,base),...planSlabs(storey,base,slab)];
+  }
   const layout = rectangleRoom(storey);
   if (!layout) return [];
   const [x0,x1,z0,z1] = layout.bounds, t = layout.thickness, top = base+storey.height_m;
