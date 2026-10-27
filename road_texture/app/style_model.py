@@ -1,0 +1,76 @@
+"""Original building catalog and semantic face bindings (style-model.js parity)."""
+from functools import lru_cache
+from pathlib import Path
+import json
+import math
+
+
+@lru_cache(maxsize=1)
+def get_catalog():
+    return json.loads((Path(__file__).resolve().parents[1]/'ui/building-catalog.json').read_text(encoding='utf-8'))
+
+
+def get_style(sid):return next((s for s in get_catalog()['styles'] if s['id']==sid),None)
+def get_material(mid):return next((m for m in get_catalog()['materials'] if m['id']==mid),None)
+def needs_finishes(storey):
+    return bool(storey['rooms'] and (storey['rooms'][0].get('style_id') or storey['rooms'][0]['materials']['floor'])) or any(w['materials']['left'] or w['materials']['right'] for w in storey['walls'])
+
+
+NORMALS=[(0,0,1),(0,0,-1),(1,0,0),(-1,0,0),(0,1,0),(0,-1,0)]
+QUADS=[(4,5,6,7),(1,0,3,2),(5,1,2,6),(0,4,7,3),(3,7,6,2),(0,1,5,4)]
+DEFAULTS={'wall':[.86,.85,.82,1],'slab':[.57,.53,.46,1],'frame':[.24,.28,.32,1],'glass':[.45,.7,.9,.3],'door-leaf':[.40,.25,.13,1]}
+
+
+def surface_faces(piece,storey,base=0):
+    x0,x1,y0,y1,z0,z1=piece['bounds'];style=get_style(storey['rooms'][0].get('style_id'))
+    corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]
+    wall=next((w for w in storey['walls'] if w['id']==piece.get('wall_id') or w['id']==piece['id'] or piece['id'].startswith(w['id']+'_cut_')),None)
+    opening=next((o for o in storey['openings'] if o['id']==piece.get('opening_id') or piece['id'].startswith(o['id']+'_')),None)
+    length=math.hypot(wall['end']['x']-wall['start']['x'],wall['end']['z']-wall['start']['z']) if wall else 1
+    dx=(wall['end']['x']-wall['start']['x'])/length if wall else 0;dz=(wall['end']['z']-wall['start']['z'])/length if wall else 0
+    def station(p):return (p[0]-wall['start']['x'])*dx+(p[2]-wall['start']['z'])*dz
+    result=[]
+    for face,indices in enumerate(QUADS):
+        normal=NORMALS[face];side=normal[0]*(-dz)+normal[2]*dx if wall and piece['role']=='wall' else 0
+        surface=('left' if side>0 else 'right') if abs(side)>.5 else 'floor' if piece['role']=='slab' and normal[1]>.5 else 'edge'
+        mid=None;style_m=style['materials'] if style else {}
+        if piece['role']=='wall':mid=wall['materials']['left' if surface=='left' else 'right'] or style_m.get('interior' if surface=='left' else 'exterior')
+        elif piece['role']=='slab':mid=(storey['rooms'][0]['materials']['floor'] or style_m.get('floor')) if surface=='floor' else style_m.get('exterior')
+        elif piece['role']=='corner-trim':mid=style['slots']['corner']['material_id'] if style else None
+        elif piece['role']=='frame':mid=style['slots']['door_frame' if opening and opening['kind']=='door' else 'window_frame']['material_id'] if style else None
+        elif piece['role']=='door-leaf':mid=style_m.get('leaf')
+        material=get_material(mid);colour=material['colour'] if material else piece.get('colour') or DEFAULTS.get(piece['role'],DEFAULTS['wall'])
+        colour=list(colour)+([1] if len(colour)==3 else [])
+        original=[list(corners[i]) for i in indices];runs=[]
+        if style and abs(side)>.5:
+            values=[station(p) for p in original];a=min(values);end=max(values)
+            while end-a>1e-8:
+                slot='wall_long' if end-a>style['slots']['wall_short']['nominal_length_m']+1e-8 else 'wall_short'
+                b=min(end,a+style['slots'][slot]['nominal_length_m']);runs.append({'a':a,'b':b,'slot':slot});a=b
+        else:runs=[{'slot':'corner' if piece['role']=='corner-trim' else ('door_frame' if opening and opening['kind']=='door' else 'window_frame') if piece['role']=='frame' else None}]
+        for i,run in enumerate(runs):
+            points=[list(p) for p in original]
+            if 'a' in run:
+                values=[station(p) for p in original];lo=min(values);hi=max(values)
+                points=[[p[0]+dx*((run['a'] if abs(u-lo)<abs(u-hi) else run['b'])-u),p[1],p[2]+dz*((run['a'] if abs(u-lo)<abs(u-hi) else run['b'])-u)] for p,u in zip(points,values)]
+            tile=material['tile_m'] if material else [1,1]
+            uv=[]
+            for p in points:
+                if abs(normal[1])>.5:uv.append([p[0]/tile[0],p[2]/tile[1]])
+                elif wall and piece['role']=='wall':uv.append([(station(p) if abs(side)>.5 else -dz*p[0]+dx*p[2])/tile[0],(p[1]-base)/tile[1]])
+                else:uv.append([(p[2] if abs(normal[0])>.5 else p[0])/tile[0],(p[1]-base)/tile[1]])
+            result.append({'id':f"{piece['id']}_{surface}_{face}_{i}",'surface_id':f"{wall['id']}:{surface}" if wall and piece['role']=='wall' else piece['id'],'slot':run['slot'],'points':points,'normal':list(normal),'uv':uv,'material_id':mid,'colour':colour,'roughness':material['roughness'] if material else .15 if piece['role']=='glass' else .85,'image':material['image'] if material else None})
+    return result
+
+
+def corner_boxes(storey,base):
+    style=get_style(storey['rooms'][0].get('style_id'));fp=storey['footprint']
+    if not style or not fp:return []
+    r=fp['rect'];slot=style['slots']['corner'];w=slot['width_m'];p=slot['projection_m'];top=base+storey['height_m'];result=[]
+    def ordered(a,b):return (min(a,b),max(a,b))
+    for sx in (-1,1):
+        for sz in (-1,1):
+            x=r['x']+sx*r['w']/2;z=r['z']+sz*r['l']/2
+            result.append((f"{storey['rooms'][0]['id']}_corner_{sx}_{sz}_x",'corner-trim',(.24,.28,.32),*ordered(x-sx*w,x+sx*p),base,top,*ordered(z,z+sz*p)))
+            result.append((f"{storey['rooms'][0]['id']}_corner_{sx}_{sz}_z",'corner-trim',(.24,.28,.32),*ordered(x,x+sx*p),base,top,*ordered(z-sz*w,z)))
+    return result

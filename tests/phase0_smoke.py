@@ -67,13 +67,20 @@ class RestoredBaseline(unittest.TestCase):
         html = self.client.get("/")
         self.assertEqual(html.status_code, 200)
         self.assertIn('id="bdView"', html.text)
-        for filename in ("app.js", "building.js", "building-shell.js", "building-model.js", "room-geometry.js", "opening-model.js", "opening-editor.js", "view3d.js"):
+        for filename in ("app.js", "building.js", "building-shell.js", "building-model.js", "room-geometry.js", "opening-model.js", "opening-editor.js", "style-model.js", "style-editor.js", "view3d.js"):
             script = self.client.get("/" + filename)
             self.assertEqual(script.status_code, 200, filename)
             self.assertIn("javascript", script.headers["content-type"])
         stylesheet = self.client.get("/building-shell.css")
         self.assertEqual(stylesheet.status_code, 200)
         self.assertIn("text/css", stylesheet.headers["content-type"])
+        catalog=self.client.get('/building-catalog.json')
+        self.assertEqual(catalog.status_code,200)
+        self.assertEqual(len(catalog.json()['styles']),3)
+        for material in catalog.json()['materials']:
+            texture=self.client.get('/'+material['image'])
+            self.assertEqual(texture.status_code,200,material['id'])
+            self.assertIn('image/png',texture.headers['content-type'])
 
     def test_building_save_reload_update(self):
         building = self.create_building()

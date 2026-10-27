@@ -7,6 +7,40 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_styled_room_materials_textures_and_glb_survive_save_and_export(self):
+        from app import objects,model3d
+        from types import SimpleNamespace
+        from shapely.geometry import box
+        raw=json.loads((Path(__file__).parent/'fixtures/styled-room-v2.json').read_text());raw['id']='ff0000000001'
+        response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text)
+        endpoint='/api/buildings/'+raw['id'];loaded=self.client.get(endpoint).json();self.assertEqual(loaded['storeys'],raw['storeys'])
+        exported=self.client.post(endpoint+'/object');self.assertEqual(exported.status_code,200,exported.text)
+        meta=exported.json();parts=objects.load_saved(self.server.OBJECTS/meta['id'])
+        self.assertTrue(any(p.get('material_id')=='brick-warm' and p['image'] is not None for p in parts))
+        self.assertTrue(any(p.get('material_id')=='plaster-ivory' for p in parts))
+        self.assertTrue(any(p.get('style_slot')=='corner' for p in parts))
+        scatter={'objects':{meta['id']:{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'style-test','object':meta['id'],'x':20,'y':20,'a':0}]}]}
+        images,materials,meshes=[],[],[]
+        stats=model3d._object_meshes(SimpleNamespace(kerb_surface=box(0,0,5,5)),scatter,1,1,1,100,100,0,images,materials,meshes)
+        self.assertEqual(stats['problems'],[]);self.assertEqual(stats['copies'],1)
+        self.assertLessEqual(len(images),8)
+        self.assertTrue(any(m.get('extras',{}).get('building_material')=='brick-warm' for m in materials))
+        self.assertTrue(any(m.get('alphaMode')=='BLEND' for m in materials))
+        output=Path(self.temporary.name)/'styled.glb';model3d.write_glb_scene(output,meshes,materials,images);self.assertEqual(output.read_bytes()[:4],b'glTF')
+
+    def test_style_and_finish_updates_keep_reusable_object_identity(self):
+        from app import objects
+        raw=json.loads((Path(__file__).parent/'fixtures/styled-room-v2.json').read_text());raw['id']='ff0000000002'
+        self.assertEqual(self.client.post('/api/buildings',json=raw).status_code,200)
+        endpoint='/api/buildings/'+raw['id'];first=self.client.post(endpoint+'/object').json()
+        loaded=self.client.get(endpoint).json();before=[w['id'] for w in loaded['storeys'][0]['walls']]
+        loaded['storeys'][0]['walls'][0]['materials']['left']='paint-sage'
+        loaded['storeys'][0]['rooms'][0]['style_id']='stone-studio'
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        second=self.client.post(endpoint+'/object').json();self.assertEqual(second['id'],first['id'])
+        self.assertEqual([w['id'] for w in self.client.get(endpoint).json()['storeys'][0]['walls']],before)
+        self.assertTrue(any(p.get('material_id')=='paint-sage' for p in objects.load_saved(self.server.OBJECTS/second['id'])))
+
     def test_openings_save_reload_export_glass_and_invalid_save(self):
         import numpy as np
         from types import SimpleNamespace

@@ -19,9 +19,9 @@ Road Texture Agent source snapshot and research for extending its Dynamic creati
 
 **The missing application sources have been restored.** The combined snapshot contains 46 Python files, the active browser controller, the HTML shell with inline CSS, rendering libraries, and supplied assets. Server and UI identify themselves as `2026.10.18-coords20`.
 
-Four baseline API/export tests pass in a disposable workspace. They cover static serving, building save/reload, linked-object updates, two-instance GLB output, and deletion semantics. No live-browser interaction or full trained road-generation session has been verified yet.
+Steps 1–5 are implemented: the editor shell, versioned building data, hollow rooms, hosted doors/windows and independent interior/exterior finishes with a small original modular catalog. There are 73 automated checks, plus browser verification of the authoring workflow. See `docs/STEP5_MATERIALS_STYLES.md` for current behavior, limits and validation commands. A full trained road-generation session remains to be verified.
 
-The original supplied application code is preserved. Recovery adds original files, documentation, and tests; it does not implement the proposed modular-building features.
+Recovery restored the supplied source; subsequent step documents record the implemented building-editor changes.
 
 The earlier project analysis and validation describe the initial incomplete ZIP. Their missing-source findings are historical; read the recovery report for current status. Included patch/update notes are also historical, not the setup procedure for this checkout.
 
@@ -48,6 +48,6 @@ The tests override the data location with a temporary workspace and do not start
 
 ## Existing technical direction
 
-The available code uses a Python processing backend and a Three.js browser interface. The Dynamic creation editor currently builds rectangular solid levels, then sends a building into the existing object-placement workflow. A future modular building tool can build on that integration while introducing a richer design model and geometry builders.
+The available code uses a Python processing backend and a Three.js browser interface. Dynamic creation supports the existing box workflow and rectangular hollow rooms with hosted openings, independent finishes and a small modular style kit. Source designs feed the existing reusable-object placement workflow; the next milestone verifies the complete styled road-scene integration slice.
 
 Third-party licenses and asset attribution files remain beside the supplied libraries and assets. No new license has been assigned to the user's application code.

@@ -28,12 +28,12 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
   }
   function showCatalog(name) {
     catalog = name;
-    const names = { presets: 'Building presets', levels: 'Selected level tools', plans: 'Building / floor plans' };
+    const names = { presets: 'Building presets', levels: 'Selected level tools', plans: 'Building / floor plans', styles:'Modular styles and finishes' };
     all('[data-dc-catalog]').forEach(button => {
       const selected = button.dataset.dcCatalog === name;
       button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
     });
-    for (const [key, id] of Object.entries({ presets: 'dcCatalogPresets', levels: 'dcCatalogLevels', plans: 'dcCatalogPlans' })) find('#' + id).hidden = key !== name;
+    for (const [key, id] of Object.entries({ presets: 'dcCatalogPresets', levels: 'dcCatalogLevels', plans: 'dcCatalogPlans',styles:'dcCatalogStyles' })) find('#' + id).hidden = key !== name;
     find('#dcCatalogCaption').textContent = names[name];
   }
   root.addEventListener('click', event => {
@@ -108,5 +108,5 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     lastDrawing = drawing;
   }
   panels(); showCatalog(catalog);
-  return { render };
+  return { render,showStyles:()=>{showCatalog('styles');root.dataset.catalogCollapsed='false';panels();} };
 }

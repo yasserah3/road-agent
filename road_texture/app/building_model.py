@@ -91,6 +91,7 @@ class Room(Record):
     name: Annotated[str, StringConstraints(min_length=1, max_length=80)] = "Room"
     boundary: Annotated[list[BoundaryEdge], Field(min_length=3, max_length=2000)]
     materials: RoomMaterials = Field(default_factory=RoomMaterials)
+    style_id: MaterialId | None = None
 
 
 class Opening(Record):

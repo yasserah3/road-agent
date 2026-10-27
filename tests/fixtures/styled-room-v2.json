@@ -1,0 +1,190 @@
+{
+  "schema_version": 2,
+  "id": "cc0000000001",
+  "revision": 0,
+  "name": "Building",
+  "preset": "block",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "storey_ground",
+      "kind": "floor",
+      "height_m": 3.0,
+      "footprint": {
+        "id": "footprint_ground",
+        "kind": "rectangle",
+        "rect": {
+          "x": 2.0,
+          "z": -1.0,
+          "w": 8.0,
+          "l": 6.0
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_0",
+          "start": {
+            "x": -1.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          }
+        },
+        {
+          "id": "wall_1",
+          "start": {
+            "x": 5.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": 1.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          }
+        },
+        {
+          "id": "wall_2",
+          "start": {
+            "x": 5.9,
+            "z": 1.9
+          },
+          "end": {
+            "x": -1.9,
+            "z": 1.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          }
+        },
+        {
+          "id": "wall_3",
+          "start": {
+            "x": -1.9,
+            "z": 1.9
+          },
+          "end": {
+            "x": -1.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": "plaster-ivory",
+            "right": "brick-warm"
+          }
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_ground",
+          "name": "Studio",
+          "boundary": [
+            {
+              "wall_id": "wall_0",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_1",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_2",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_3",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": "oak",
+            "ceiling": null
+          },
+          "style_id": "brick-townhouse"
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_front_door",
+          "wall_id": "wall_0",
+          "kind": "door",
+          "offset_m": 1.0,
+          "width_m": 1.0,
+          "height_m": 2.1,
+          "sill_m": 0.0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_front_window",
+          "wall_id": "wall_0",
+          "kind": "window",
+          "offset_m": 3.0,
+          "width_m": 1.2,
+          "height_m": 1.2,
+          "sill_m": 0.9,
+          "facing": "right",
+          "asset_id": null
+        },
+        {
+          "id": "op_right_window",
+          "wall_id": "wall_1",
+          "kind": "window",
+          "offset_m": 1.0,
+          "width_m": 1.2,
+          "height_m": 1.2,
+          "sill_m": 0.9,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_back_window",
+          "wall_id": "wall_2",
+          "kind": "window",
+          "offset_m": 2.0,
+          "width_m": 1.2,
+          "height_m": 1.2,
+          "sill_m": 0.9,
+          "facing": "right",
+          "asset_id": null
+        },
+        {
+          "id": "op_left_door",
+          "wall_id": "wall_3",
+          "kind": "door",
+          "offset_m": 1.0,
+          "width_m": 1.0,
+          "height_m": 2.1,
+          "sill_m": 0.0,
+          "facing": "right",
+          "asset_id": null
+        }
+      ]
+    }
+  ],
+  "object": null
+}

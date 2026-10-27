@@ -1298,6 +1298,9 @@
         <button type="button" class="dc-tool" id="btnDoor" disabled aria-pressed="false" title="Place a door on a room wall"><svg><use href="#dc-icon-opening"/></svg><span>Door</span></button>
         <button type="button" class="dc-tool" id="btnWindow" disabled aria-pressed="false" title="Place a window on a room wall"><svg><use href="#dc-icon-rect"/></svg><span>Window</span></button>
       </div>
+      <div class="dc-tool-group" role="group" aria-label="Finishes">
+        <button type="button" class="dc-tool" id="btnStyles" disabled title="Choose modular styles and independent wall finishes"><svg><use href="#dc-icon-wall"/></svg><span>Finishes</span></button>
+      </div>
       <div class="dc-tool-group" role="group" aria-label="Viewport options">
         <button type="button" class="dc-tool" id="btnSnap" aria-pressed="true" title="Snap to edges on the level below"><svg><use href="#dc-icon-rect"/></svg><span>Snap</span></button>
         <button type="button" class="dc-tool" id="btnBdGrid" aria-pressed="true" title="Show or hide the viewport grids"><svg><use href="#dc-icon-grid"/></svg><span>Grid</span></button>
@@ -1339,6 +1342,16 @@
       <section class="panel">
         <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">
+          <section id="bdFinishProperties" hidden aria-label="Room finishes">
+            <b>Room finishes</b>
+            <div class="note" id="finishStyleName">No modular style</div>
+            <div class="field"><label for="finishTarget">Apply to</label><select id="finishTarget"></select></div>
+            <div class="field"><label for="finishInterior">Interior finish</label><select id="finishInterior"></select></div>
+            <div class="field"><label for="finishExterior">Exterior finish</label><select id="finishExterior"></select></div>
+            <div class="field"><label for="finishFloor">Floor finish</label><select id="finishFloor"></select></div>
+            <div class="btn-row"><button type="button" class="btn secondary" id="btnFinishReset">Reset room finishes</button></div>
+            <div class="note" id="finishFeedback" role="status"></div>
+          </section>
           <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
           <div id="bdRoomProperties" hidden>
             <div class="field"><label for="roomName">Room name</label><input type="text" id="roomName" maxlength="80"></div>
@@ -1387,6 +1400,7 @@
           <button type="button" class="dc-catalog-tab" data-dc-catalog="presets" role="tab" aria-selected="true" aria-controls="dcCatalogPresets">Presets</button>
           <button type="button" class="dc-catalog-tab" data-dc-catalog="levels" role="tab" aria-selected="false" aria-controls="dcCatalogLevels">Level tools</button>
           <button type="button" class="dc-catalog-tab" data-dc-catalog="plans" role="tab" aria-selected="false" aria-controls="dcCatalogPlans">Floor plans</button>
+          <button type="button" class="dc-catalog-tab" data-dc-catalog="styles" role="tab" aria-selected="false" aria-controls="dcCatalogStyles">Styles</button>
         </div>
         <span class="dc-catalog-caption" id="dcCatalogCaption">Building presets</span>
         <button type="button" class="dc-button dc-icon-button" id="dcCatalogToggle" aria-expanded="true" aria-label="Collapse asset catalog" title="Collapse asset catalog">⌄</button>
@@ -1403,6 +1417,7 @@
           <div class="dc-catalog-guide"><b id="dcCatalogLevel">Select a level</b><p id="dcCatalogHelp">Create a building and add a floor to start drawing.</p><small>Esc cancels · Ctrl+Z undoes</small></div>
         </div>
         <div class="dc-catalog-panel" id="dcCatalogPlans" role="tabpanel" hidden><div id="bdPlans"></div></div>
+        <div class="dc-catalog-panel" id="dcCatalogStyles" role="tabpanel" hidden><div id="dcStyleCards"></div><div class="dc-catalog-guide"><b>Starter architecture</b><p>Three original styles with fitted wall finishes, corner trim and opening frames.</p><small>Apply a style, then customize interior, exterior and floor finishes independently.</small></div></div>
       </div>
     </section>
     <footer class="dc-footer"><span id="dcToolStatus">Select tool</span><span>Units: metres</span><button type="button" class="dc-button" id="dcConsoleToggle" aria-expanded="false" aria-controls="log">Console</button><span class="dc-footer-summary" id="dcSummary">No building selected</span></footer>

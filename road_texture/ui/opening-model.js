@@ -52,7 +52,7 @@ export function wallBox(wall,s0,s1,y0,y1,depth=wall.thickness_m,normalOffset=0) 
   const z0=wall.start.z+dz*s0+dx*normalOffset, z1=wall.start.z+dz*s1+dx*normalOffset;
   return [Math.min(x0,x1)-Math.abs(dz)*depth/2,Math.max(x0,x1)+Math.abs(dz)*depth/2,y0,y1,Math.min(z0,z1)-Math.abs(dx)*depth/2,Math.max(z0,z1)+Math.abs(dx)*depth/2];
 }
-export function cutWallBoxes(wall,bounds,openings,base) {
+export function cutWallBoxes(wall,bounds,openings,base,style=null) {
   const holes=openings.filter(o=>o.wall_id===wall.id).sort((a,b)=>a.offset_m-b.offset_m);
   if(!holes.length) return [{id:wall.id,wall_id:wall.id,role:'wall',bounds}];
   const length=Math.hypot(wall.end.x-wall.start.x,wall.end.z-wall.start.z), dx=(wall.end.x-wall.start.x)/length,dz=(wall.end.z-wall.start.z)/length;
@@ -69,7 +69,8 @@ export function cutWallBoxes(wall,bounds,openings,base) {
   }
   for(const o of holes){
     const a=o.offset_m,b=a+o.width_m,lo=base+o.sill_m,hi=lo+o.height_m;
-    const f=Math.min(.06,o.width_m/8,o.height_m/8), depth=Math.min(wall.thickness_m,.12),sign=o.facing==='left'?1:-1,face=sign*(wall.thickness_m-depth)/2;
+    const slot=style?.slots[o.kind==='door'?'door_frame':'window_frame'];
+    const f=Math.min(slot?.member_width_m ?? .06,o.width_m/8,o.height_m/8), depth=Math.min(wall.thickness_m,slot?.depth_m ?? .12),sign=o.facing==='left'?1:-1,face=sign*(wall.thickness_m-depth)/2;
     const frame=[ [a,a+f,lo,hi], [b-f,b,lo,hi], [a+f,b-f,hi-f,hi] ];
     if(o.kind==='window') frame.push([a+f,b-f,lo,lo+f]);
     frame.forEach(([s0,s1,y0,y1],i)=>emit(`${o.id}_frame_${i}`,'frame',wallBox(wall,s0,s1,y0,y1,depth,face),o.id,[.24,.28,.32,1]));

@@ -13,6 +13,11 @@ import { createBuildingShell } from './building-shell.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, geometryError } from './room-geometry.js';
 import { createOpeningEditor } from './opening-editor.js';
 import { wallBox } from './opening-model.js';
+import {configureCatalog,needsFinishes,surfaceFaces} from './style-model.js';
+import {createStyleEditor} from './style-editor.js';
+const catalogResponse=await fetch('/building-catalog.json');
+if(!catalogResponse.ok)throw new Error('Building style catalog could not be loaded.');
+configureCatalog(await catalogResponse.json());
 import { createBuilding, createStorey, readBuilding, rectOf, setFootprint, elevation, snapshot as designSnapshot, restore, takeHistory, createSaveQueue } from './building-model.js';
 
 const $ = s => document.querySelector(s);
@@ -61,7 +66,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null };
-let editorShell = null, openingEditor = null, gridVisible = true;
+let editorShell = null, openingEditor = null, styleEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -158,9 +163,35 @@ window.addEventListener('create-tab', e => {
   if(B.visible){ resize(); if(!B.list.length) loadList(); }
 });
 
+const finishTextures=new Map();
+function finishedMesh(piece,storey,base,selected,selectedOpening){
+  const faces=surfaceFaces(piece,storey,base), positions=[],normals=[],uv=[],indices=[],materials=[],bindings=new Map();
+  const geometry=new THREE.BufferGeometry();
+  for(const face of faces){
+    const offset=positions.length/3;
+    positions.push(...face.points.flat());normals.push(...face.points.flatMap(()=>face.normal));uv.push(...face.uv.flat());
+    const key=JSON.stringify([face.material_id,face.colour,face.roughness]);
+    if(!bindings.has(key)){
+      let texture=null;
+      if(face.image){
+        if(!finishTextures.has(face.image)){
+          const t=new THREE.TextureLoader().load('/'+face.image);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.flipY=false;finishTextures.set(face.image,t);
+        }
+        texture=finishTextures.get(face.image);
+      }
+      const alpha=face.colour[3] ?? 1;
+      const material=new THREE.MeshStandardMaterial({map:texture,color:texture?0xffffff:new THREE.Color(...face.colour.slice(0,3)),roughness:face.roughness,opacity:alpha,transparent:alpha<1,depthWrite:alpha>=1,emissive:selected?0x1d4f9a:0,emissiveIntensity:selectedOpening?.3:selected?.025:0});
+      bindings.set(key,materials.length);materials.push(material);
+    }
+    geometry.addGroup(indices.length,6,bindings.get(key));indices.push(offset,offset+1,offset+2,offset,offset+2,offset+3);
+  }
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.setIndex(indices);
+  return new THREE.Mesh(geometry,materials);
+}
+
 // every drawn level as a box, on the levels below it; the selected one tinted blue
 function build(){
-  levelsGroup.children.forEach(o => { o.geometry.dispose(); o.material.dispose(); });
+  levelsGroup.children.forEach(o => { o.geometry.dispose(); (Array.isArray(o.material)?o.material:[o.material]).forEach(mat=>mat.dispose()); });
   levelsGroup.clear();
   const lv = B.cur ? B.cur.storeys : [];
   if(geometryError(B.cur)) return new THREE.Box3();
@@ -171,11 +202,12 @@ function build(){
       for(const piece of roomBoxes(l, base, B.cur.defaults.slab_thickness_m)){
         const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
         const rgba=piece.colour;
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,z1-z0), new THREE.MeshStandardMaterial({
+        const finished=needsFinishes(l);
+        const mesh = finished ? finishedMesh(piece,l,base,sel,selectedOpening) : new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,z1-z0), new THREE.MeshStandardMaterial({
           color: rgba ? new THREE.Color(...rgba.slice(0,3)) : piece.role === 'slab' ? 0x928775 : 0xdbd9d1, roughness:piece.role==='glass' ? .15 : .85,
           transparent:piece.role==='glass',opacity:rgba?.[3] ?? 1,depthWrite:piece.role!=='glass',
           emissive:sel ? 0x1d4f9a : 0, emissiveIntensity:selectedOpening ? .6 : sel ? .12 : 0 }));
-        mesh.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
+        if(!finished)mesh.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
         mesh.castShadow = mesh.receiveShadow = piece.role!=='glass';
         mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role};
         levelsGroup.add(mesh);
@@ -860,7 +892,7 @@ function renderAll(){
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
-  renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); renderMsg();
+  renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
@@ -869,6 +901,7 @@ editorShell = createBuildingShell({
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page
