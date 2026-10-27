@@ -1,0 +1,536 @@
+{
+  "version": 1,
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "packs": [
+    {
+      "id": "starter-architecture",
+      "name": "Starter architecture",
+      "styles": [
+        "brick-townhouse",
+        "stone-studio",
+        "coastal-render"
+      ],
+      "attribution": "Original procedural assets created for Road Agent"
+    }
+  ],
+  "materials": [
+    {
+      "id": "plaster-ivory",
+      "name": "Ivory plaster",
+      "colour": [
+        0.88,
+        0.85,
+        0.77,
+        1
+      ],
+      "roughness": 0.9,
+      "tile_m": [
+        1,
+        1
+      ],
+      "image": "building-materials/plaster-ivory.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "paint-sage",
+      "name": "Sage plaster",
+      "colour": [
+        0.53,
+        0.64,
+        0.53,
+        1
+      ],
+      "roughness": 0.9,
+      "tile_m": [
+        1,
+        1
+      ],
+      "image": "building-materials/paint-sage.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "brick-warm",
+      "name": "Warm brick",
+      "colour": [
+        0.57,
+        0.27,
+        0.17,
+        1
+      ],
+      "roughness": 0.94,
+      "tile_m": [
+        1.2,
+        0.45
+      ],
+      "image": "building-materials/brick-warm.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "sandstone",
+      "name": "Sandstone blocks",
+      "colour": [
+        0.72,
+        0.63,
+        0.45,
+        1
+      ],
+      "roughness": 0.95,
+      "tile_m": [
+        1.2,
+        0.6
+      ],
+      "image": "building-materials/sandstone.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "render-white",
+      "name": "Chalk render",
+      "colour": [
+        0.93,
+        0.92,
+        0.86,
+        1
+      ],
+      "roughness": 0.9,
+      "tile_m": [
+        1,
+        1
+      ],
+      "image": "building-materials/render-white.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "oak",
+      "name": "Natural oak",
+      "colour": [
+        0.53,
+        0.34,
+        0.17,
+        1
+      ],
+      "roughness": 0.65,
+      "tile_m": [
+        1.2,
+        1.2
+      ],
+      "image": "building-materials/oak.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "slate",
+      "name": "Slate tile",
+      "colour": [
+        0.27,
+        0.31,
+        0.33,
+        1
+      ],
+      "roughness": 0.82,
+      "tile_m": [
+        1.2,
+        1.2
+      ],
+      "image": "building-materials/slate.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    },
+    {
+      "id": "charcoal",
+      "name": "Charcoal metal",
+      "colour": [
+        0.12,
+        0.15,
+        0.18,
+        1
+      ],
+      "roughness": 0.45,
+      "tile_m": [
+        1,
+        1
+      ],
+      "image": "building-materials/charcoal.png",
+      "roles": [
+        "interior",
+        "exterior",
+        "floor",
+        "trim"
+      ]
+    }
+  ],
+  "styles": [
+    {
+      "id": "brick-townhouse",
+      "name": "Brick Townhouse",
+      "pack_id": "starter-architecture",
+      "materials": {
+        "interior": "plaster-ivory",
+        "exterior": "brick-warm",
+        "floor": "oak",
+        "leaf": "oak"
+      },
+      "slots": {
+        "wall_short": {
+          "kind": "wall_surface",
+          "nominal_length_m": 1,
+          "min_length_m": 0.02,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "start-bottom-on-wall-face",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_length": true,
+            "stretch_height": true,
+            "stretch_texture": false
+          },
+          "material_slot": "wall-side"
+        },
+        "wall_long": {
+          "kind": "wall_surface",
+          "nominal_length_m": 2,
+          "min_length_m": 0.02,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "start-bottom-on-wall-face",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_length": true,
+            "stretch_height": true,
+            "stretch_texture": false
+          },
+          "material_slot": "wall-side"
+        },
+        "corner": {
+          "kind": "corner_trim",
+          "width_m": 0.05,
+          "projection_m": 0.008,
+          "axes": {
+            "up": "+Y"
+          },
+          "anchor": "outer-room-corner",
+          "seating_offset_m": 0,
+          "fit": {
+            "stretch_height": true,
+            "compatible_wall_thickness_m": [
+              0.02,
+              5
+            ]
+          },
+          "material_slot": "trim",
+          "material_id": "charcoal"
+        },
+        "door_frame": {
+          "kind": "door_frame",
+          "member_width_m": 0.06,
+          "depth_m": 0.12,
+          "min_opening_width_m": 0.5,
+          "min_opening_height_m": 0.1,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "hosted-opening-bottom-start",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_width": true,
+            "cut_height": true,
+            "fit_depth_to_wall": true,
+            "cap_member_to_opening": true
+          },
+          "material_slot": "frame",
+          "material_id": "charcoal"
+        },
+        "window_frame": {
+          "kind": "window_frame",
+          "member_width_m": 0.06,
+          "depth_m": 0.12,
+          "min_opening_width_m": 0.5,
+          "min_opening_height_m": 0.1,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "hosted-opening-bottom-start",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_width": true,
+            "cut_height": true,
+            "fit_depth_to_wall": true,
+            "cap_member_to_opening": true
+          },
+          "material_slot": "frame",
+          "material_id": "charcoal"
+        }
+      }
+    },
+    {
+      "id": "stone-studio",
+      "name": "Stone Studio",
+      "pack_id": "starter-architecture",
+      "materials": {
+        "interior": "plaster-ivory",
+        "exterior": "sandstone",
+        "floor": "slate",
+        "leaf": "oak"
+      },
+      "slots": {
+        "wall_short": {
+          "kind": "wall_surface",
+          "nominal_length_m": 1,
+          "min_length_m": 0.02,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "start-bottom-on-wall-face",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_length": true,
+            "stretch_height": true,
+            "stretch_texture": false
+          },
+          "material_slot": "wall-side"
+        },
+        "wall_long": {
+          "kind": "wall_surface",
+          "nominal_length_m": 2,
+          "min_length_m": 0.02,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "start-bottom-on-wall-face",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_length": true,
+            "stretch_height": true,
+            "stretch_texture": false
+          },
+          "material_slot": "wall-side"
+        },
+        "corner": {
+          "kind": "corner_trim",
+          "width_m": 0.05,
+          "projection_m": 0.008,
+          "axes": {
+            "up": "+Y"
+          },
+          "anchor": "outer-room-corner",
+          "seating_offset_m": 0,
+          "fit": {
+            "stretch_height": true,
+            "compatible_wall_thickness_m": [
+              0.02,
+              5
+            ]
+          },
+          "material_slot": "trim",
+          "material_id": "charcoal"
+        },
+        "door_frame": {
+          "kind": "door_frame",
+          "member_width_m": 0.055,
+          "depth_m": 0.12,
+          "min_opening_width_m": 0.5,
+          "min_opening_height_m": 0.1,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "hosted-opening-bottom-start",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_width": true,
+            "cut_height": true,
+            "fit_depth_to_wall": true,
+            "cap_member_to_opening": true
+          },
+          "material_slot": "frame",
+          "material_id": "charcoal"
+        },
+        "window_frame": {
+          "kind": "window_frame",
+          "member_width_m": 0.055,
+          "depth_m": 0.12,
+          "min_opening_width_m": 0.5,
+          "min_opening_height_m": 0.1,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "hosted-opening-bottom-start",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_width": true,
+            "cut_height": true,
+            "fit_depth_to_wall": true,
+            "cap_member_to_opening": true
+          },
+          "material_slot": "frame",
+          "material_id": "charcoal"
+        }
+      }
+    },
+    {
+      "id": "coastal-render",
+      "name": "Coastal Render",
+      "pack_id": "starter-architecture",
+      "materials": {
+        "interior": "paint-sage",
+        "exterior": "render-white",
+        "floor": "oak",
+        "leaf": "oak"
+      },
+      "slots": {
+        "wall_short": {
+          "kind": "wall_surface",
+          "nominal_length_m": 1,
+          "min_length_m": 0.02,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "start-bottom-on-wall-face",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_length": true,
+            "stretch_height": true,
+            "stretch_texture": false
+          },
+          "material_slot": "wall-side"
+        },
+        "wall_long": {
+          "kind": "wall_surface",
+          "nominal_length_m": 2,
+          "min_length_m": 0.02,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "start-bottom-on-wall-face",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_length": true,
+            "stretch_height": true,
+            "stretch_texture": false
+          },
+          "material_slot": "wall-side"
+        },
+        "corner": {
+          "kind": "corner_trim",
+          "width_m": 0.05,
+          "projection_m": 0.008,
+          "axes": {
+            "up": "+Y"
+          },
+          "anchor": "outer-room-corner",
+          "seating_offset_m": 0,
+          "fit": {
+            "stretch_height": true,
+            "compatible_wall_thickness_m": [
+              0.02,
+              5
+            ]
+          },
+          "material_slot": "trim",
+          "material_id": "render-white"
+        },
+        "door_frame": {
+          "kind": "door_frame",
+          "member_width_m": 0.07,
+          "depth_m": 0.12,
+          "min_opening_width_m": 0.5,
+          "min_opening_height_m": 0.1,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "hosted-opening-bottom-start",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_width": true,
+            "cut_height": true,
+            "fit_depth_to_wall": true,
+            "cap_member_to_opening": true
+          },
+          "material_slot": "frame",
+          "material_id": "render-white"
+        },
+        "window_frame": {
+          "kind": "window_frame",
+          "member_width_m": 0.07,
+          "depth_m": 0.12,
+          "min_opening_width_m": 0.5,
+          "min_opening_height_m": 0.1,
+          "axes": {
+            "length": "+X",
+            "up": "+Y",
+            "normal": "+Z"
+          },
+          "anchor": "hosted-opening-bottom-start",
+          "seating_offset_m": 0,
+          "fit": {
+            "cut_width": true,
+            "cut_height": true,
+            "fit_depth_to_wall": true,
+            "cap_member_to_opening": true
+          },
+          "material_slot": "frame",
+          "material_id": "render-white"
+        }
+      }
+    }
+  ]
+}

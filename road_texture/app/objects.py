@@ -433,16 +433,21 @@ def face_front(parts, front):
 def save(parts, folder):
     """Store normalised parts: one npz for geometry, one PNG per textured part."""
     folder.mkdir(parents=True, exist_ok=True)
-    arrays, meta = {}, []
+    arrays, meta, saved_images = {}, [], {}
     for i, p in enumerate(parts):
         arrays["pos_%d" % i] = p["pos"]; arrays["faces_%d" % i] = p["faces"]
         if p["uv"] is not None:
             arrays["uv_%d" % i] = p["uv"]
         img = None
         if p["image"] is not None:
-            img = "tex_%d.png" % i
-            p["image"].save(folder / img)
-        meta.append({"colour": list(p["colour"]), "image": img, "name": p["name"]})
+            key=id(p['image'])
+            if key not in saved_images:
+                saved_images[key]="tex_%d.png" % i
+                p["image"].save(folder / saved_images[key])
+            img=saved_images[key]
+        entry={"colour": list(p["colour"]), "image": img, "name": p["name"]}
+        entry.update({key:p[key] for key in ('material_id','roughness','surface_id','style_slot') if key in p})
+        meta.append(entry)
     np.savez_compressed(folder / "geometry.npz", **arrays)
     (folder / "parts.json").write_text(json.dumps(meta))
 
@@ -450,10 +455,15 @@ def save(parts, folder):
 def load_saved(folder):
     z = np.load(folder / "geometry.npz")
     meta = json.loads((folder / "parts.json").read_text())
-    parts = []
+    parts,images = [],{}
     for i, m in enumerate(meta):
-        img = Image.open(folder / m["image"]).convert("RGB") if m.get("image") else None
+        img=None
+        if m.get('image'):
+            if m['image'] not in images:
+                with Image.open(folder/m['image']) as source:images[m['image']]=source.convert('RGB')
+            img=images[m['image']]
         parts.append(_part(z["pos_%d" % i], z["faces_%d" % i],
                            z["uv_%d" % i] if ("uv_%d" % i) in z.files else None, img,
                            tuple(m["colour"]), m.get("name", "part")))
+        parts[-1].update({key:m[key] for key in ('material_id','roughness','surface_id','style_slot') if key in m})
     return parts

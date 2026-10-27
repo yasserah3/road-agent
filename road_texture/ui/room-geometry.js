@@ -1,6 +1,7 @@
 // Rectangular room authoring and geometry contract, mirrored in app/room_geometry.py.
 import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
 import { validateOpenings, cutWallBoxes } from './opening-model.js';
+import { getStyle,cornerBoxes } from './style-model.js';
 
 export const structural = storey => !!storey && ['walls', 'rooms', 'openings'].some(key => storey[key].length);
 const close = (a, b) => Math.abs(a-b) <= 1e-6;
@@ -33,7 +34,7 @@ export function setRectangleRoom(storey, rect, thickness = 0.2) {
   const points = [[rect.x-rect.w/2+thickness/2,rect.z-rect.l/2+thickness/2], [rect.x+rect.w/2-thickness/2,rect.z-rect.l/2+thickness/2], [rect.x+rect.w/2-thickness/2,rect.z+rect.l/2-thickness/2], [rect.x-rect.w/2+thickness/2,rect.z+rect.l/2-thickness/2]];
   if (rect.w > 2000 || rect.l > 2000 || points.flat().some(v => Math.abs(v) > 5000)) throw new Error('Room exceeds the supported building coordinate range.');
   const walls = points.map(([x,z],i) => ({ ...(old?.walls[i] || {id:entityId('wall'),height_m:null,materials:{left:null,right:null}}), start:{x,z}, end:{x:points[(i+1)%4][0],z:points[(i+1)%4][1]}, thickness_m:thickness }));
-  const room = old?.room || { id:entityId('room'), name:'Room', materials:{floor:null,ceiling:null} };
+  const room = old?.room || { id:entityId('room'), name:'Room', materials:{floor:null,ceiling:null},style_id:null };
   validateOpenings({...storey,walls});
   setFootprint(storey,rect);
   storey.walls = walls;
@@ -52,7 +53,7 @@ export function roomBoxes(storey, base, slab) {
   if (!layout) return [];
   const [x0,x1,z0,z1] = layout.bounds, t = layout.thickness, top = base+storey.height_m;
   const bounds = [[x0,x1,base,top,z0,z0+t], [x1-t,x1,base,top,z0+t,z1-t], [x0,x1,base,top,z1-t,z1], [x0,x0+t,base,top,z0+t,z1-t]];
-  return [...layout.walls.flatMap((wall,i) => cutWallBoxes(wall,bounds[i],storey.openings,base)), {id:layout.room.id+'_floor',role:'slab',bounds:[x0,x1,base-slab,base,z0,z1]}];
+  return [...layout.walls.flatMap((wall,i) => cutWallBoxes(wall,bounds[i],storey.openings,base,getStyle(layout.room.style_id))), ...cornerBoxes(storey,base), {id:layout.room.id+'_floor',role:'slab',bounds:[x0,x1,base-slab,base,z0,z1]}];
 }
 
 export function geometryError(model) {

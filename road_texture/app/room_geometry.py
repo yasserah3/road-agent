@@ -6,6 +6,7 @@ with side walls fitted between them, so wall volumes do not overlap.
 """
 import math
 from app.opening_geometry import validate_openings, cut_wall_boxes
+from app.style_model import get_style,corner_boxes
 
 
 def has_structure(storey):
@@ -54,6 +55,7 @@ def room_boxes(storey, base, slab_thickness):
               (x1-t, x1, base, top, z0+t, z1-t),
               (x0, x1, base, top, z1-t, z1),
               (x0, x0+t, base, top, z0+t, z1-t)]
-    result = [part for wall, box in zip(layout['walls'], bounds) for part in cut_wall_boxes(wall,box,storey['openings'],base)]
+    result = [part for wall, box in zip(layout['walls'], bounds) for part in cut_wall_boxes(wall,box,storey['openings'],base,get_style(layout['room'].get('style_id')))]
+    result.extend(corner_boxes(storey,base))
     result.append((layout['room']['id'] + '_floor', 'slab', (0.57, 0.53, 0.46), x0, x1, base-slab_thickness, base, z0, z1))
     return result

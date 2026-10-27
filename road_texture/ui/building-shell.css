@@ -59,6 +59,18 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create #bdOpeningProperties>b{display:block;margin-bottom:10px}
 #pane-create #bdOpeningProperties select{width:100%;min-width:0;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:inherit;padding:5px 3px}
 #pane-create #bdOpeningProperties .btn-row{flex-wrap:wrap}
+#pane-create #bdFinishProperties{margin:10px 0;padding:10px 0;border-bottom:1px solid #46515f}
+#pane-create #bdFinishProperties>b{display:block;margin-bottom:8px}
+#pane-create #bdFinishProperties select{width:100%;min-width:0;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:inherit;padding:5px 3px}
+#pane-create #dcStyleCards{display:flex;gap:8px;align-items:stretch}
+#pane-create .dc-style-card{width:155px;flex-shrink:0;text-align:left;background:#2d3742;border:1px solid #47596c;border-radius:6px;padding:7px;color:#e4e8ed;cursor:pointer}
+#pane-create .dc-style-card[aria-pressed=true]{border-color:#8fb6f2;box-shadow:inset 0 0 0 1px #8fb6f2}
+#pane-create .dc-style-card:disabled{opacity:.45;cursor:default}
+#pane-create .dc-style-card b{font-size:12px;display:block;margin:6px 0 3px}
+#pane-create .dc-style-card small{font-size:10px;line-height:1.3;display:block;color:#b1bdc9}
+#pane-create .dc-style-preview{display:grid;grid-template-columns:2fr 1fr;grid-template-rows:36px 13px;border-radius:3px;overflow:hidden}
+#pane-create .dc-style-preview span{background-size:64px 48px}
+#pane-create .dc-style-floor{grid-column:1/-1}
 #pane-create .note{font-size:10px;line-height:1.5;color:#93a3b6}
 #pane-create .btn{font-size:11px;padding:7px;margin-top:6px}
 #pane-create .bd-list{max-height:180px;padding:0 8px 8px;gap:4px}

@@ -93,7 +93,8 @@
           "materials": {
             "floor": "concrete",
             "ceiling": null
-          }
+          },
+          "style_id": null
         }
       ],
       "openings": [

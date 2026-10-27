@@ -2318,23 +2318,29 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
       try:
         o = scatter["objects"][oid]
         prims = []
+        object_image_indices = {}
         for part in o["parts"]:
             normals = _vertex_normals(part["pos"], part["faces"])
             if part["image"] is not None and part["uv"] is not None:
-                buf = io.BytesIO(); part["image"].save(buf, "PNG")
-                images.append((buf.getvalue(), "image/png"))
+                image_key=id(part['image'])
+                if image_key not in object_image_indices:
+                    buf = io.BytesIO(); part["image"].save(buf, "PNG")
+                    object_image_indices[image_key] = _image_index(images, buf.getvalue(), "image/png")
+                image_index = object_image_indices[image_key]
                 mat = {"name": "%s_%s" % (o["meta"]["name"], part["name"]), "doubleSided": True,
-                       "pbrMetallicRoughness": {"baseColorTexture": {"index": len(images) - 1},
-                                                "metallicFactor": 0.0, "roughnessFactor": 0.8}}
+                       "pbrMetallicRoughness": {"baseColorTexture": {"index": image_index},
+                                                "metallicFactor": 0.0, "roughnessFactor": float(part.get("roughness",0.8))}}
             else:
                 col = [float(x) for x in part["colour"]][:4]
                 col += [1.0] * (4 - len(col))
                 mat = {"name": "%s_%s" % (o["meta"]["name"], part["name"]), "doubleSided": True,
                        "pbrMetallicRoughness": {"baseColorFactor": col, "metallicFactor": 0.0,
-                                                "roughnessFactor": 0.8}}
+                                                "roughnessFactor": float(part.get("roughness",0.8))}}
                 if col[3] < 1.0:
                     mat["alphaMode"] = "BLEND"
             materials.append(mat)
+            if part.get('material_id'):
+                mat['extras']={'building_material':part['material_id'],'building_surface':part.get('surface_id'),'style_slot':part.get('style_slot')}
             prims.append({"positions": part["pos"], "normals": normals,
                           "uv0": part["uv"] if (part["image"] is not None and part["uv"] is not None) else None,
                           "indices": part["faces"], "material": len(materials) - 1})

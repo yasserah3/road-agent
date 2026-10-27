@@ -35,7 +35,7 @@ def wall_box(wall,s0,s1,y0,y1,depth=None,normal_offset=0):
     return (min(x0,x1)-abs(dz)*depth/2,max(x0,x1)+abs(dz)*depth/2,y0,y1,min(z0,z1)-abs(dx)*depth/2,max(z0,z1)+abs(dx)*depth/2)
 
 
-def cut_wall_boxes(wall,bounds,openings,base):
+def cut_wall_boxes(wall,bounds,openings,base,style=None):
     holes=sorted((o for o in openings if o['wall_id']==wall['id']),key=lambda o:o['offset_m'])
     colour=(.86,.85,.82)
     if not holes:return [(wall['id'],'wall',colour,*bounds)]
@@ -52,7 +52,8 @@ def cut_wall_boxes(wall,bounds,openings,base):
             if hi-lo>EPS:result.append((f"{wall['id']}_cut_{i}_{j}",'wall',colour,*wall_box(wall,a,b,lo,hi)))
     for opening in holes:
         oid=opening['id'];a=opening['offset_m'];b=a+opening['width_m'];lo=base+opening['sill_m'];hi=lo+opening['height_m']
-        f=min(.06,opening['width_m']/8,opening['height_m']/8);depth=min(wall['thickness_m'],.12)
+        slot=style['slots']['door_frame' if opening['kind']=='door' else 'window_frame'] if style else {}
+        f=min(slot.get('member_width_m',.06),opening['width_m']/8,opening['height_m']/8);depth=min(wall['thickness_m'],slot.get('depth_m',.12))
         sign=1 if opening['facing']=='left' else -1;face=sign*(wall['thickness_m']-depth)/2
         frame=[(a,a+f,lo,hi),(b-f,b,lo,hi),(a+f,b-f,hi-f,hi)]
         if opening['kind']=='window':frame.append((a+f,b-f,lo,lo+f))

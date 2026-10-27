@@ -1,0 +1,86 @@
+// One shared catalog is loaded by the application and explicitly by Node tests.
+let catalog={materials:[],styles:[],packs:[]};
+export function configureCatalog(data){
+  if(data.version!==1 || data.units!=='m' || data.axes?.up!=='Y' || data.axes?.front!=='-Z')throw new Error('Unsupported building catalog.');
+  const ids=new Set();for(const item of [...data.materials,...data.styles,...data.packs]){if(ids.has(item.id))throw new Error('Duplicate catalog identity.');ids.add(item.id);}
+  for(const m of data.materials){if(!m.image.startsWith('building-materials/') || m.image.includes('..') || m.tile_m.some(v=>!Number.isFinite(v)||v<=0))throw new Error('Invalid material definition.');}
+  for(const s of data.styles){
+    if(!data.packs.some(p=>p.id===s.pack_id))throw new Error('Style needs a pack.');
+    for(const ref of [...Object.values(s.materials),...Object.values(s.slots).map(v=>v.material_id).filter(Boolean)])if(!data.materials.some(m=>m.id===ref))throw new Error('Style references a missing material.');
+    for(const key of ['wall_short','wall_long','corner','door_frame','window_frame'])if(!s.slots[key])throw new Error('Style is missing a semantic slot.');
+    const corner=s.slots.corner;
+    if(![corner.width_m,corner.projection_m].every(v=>Number.isFinite(v)&&v>0) || corner.width_m>.1 || corner.projection_m>.02)throw new Error('Style cannot fit the room corner contract.');
+    for(const key of ['wall_short','wall_long'])if(!Number.isFinite(s.slots[key].nominal_length_m) || s.slots[key].nominal_length_m<=0 || s.slots[key].nominal_length_m>2)throw new Error('Invalid wall module length.');
+    for(const key of ['door_frame','window_frame'])if(![s.slots[key].member_width_m,s.slots[key].depth_m].every(v=>Number.isFinite(v)&&v>0))throw new Error('Invalid frame fit.');
+  }
+  catalog=structuredClone(data);return catalog;
+}
+export const getCatalog=()=>catalog;
+export const getStyle=id=>catalog.styles.find(s=>s.id===id) || null;
+export const getMaterial=id=>catalog.materials.find(m=>m.id===id) || null;
+export function applyStyle(storey,id){
+  const style=getStyle(id);if(!style)throw new Error('Choose an available style.');
+  if(storey.rooms.length!==1 || storey.walls.length!==4)throw new Error('Select a rectangular room first.');
+  storey.rooms[0].style_id=id;
+  for(const wall of storey.walls)wall.materials={...wall.materials,left:style.materials.interior,right:style.materials.exterior};
+  storey.rooms[0].materials.floor=style.materials.floor;
+}
+export function applyFinish(storey,role,id,target='all'){
+  if(id!==null && !getMaterial(id))throw new Error('Choose an available finish.');
+  if(role==='floor'){if(!storey.rooms[0])throw new Error('Select a room first.');storey.rooms[0].materials.floor=id;return;}
+  if(!['interior','exterior'].includes(role))throw new Error('Unknown finish role.');
+  const walls=target==='all'?storey.walls:storey.walls.filter(w=>w.id===target);if(!walls.length)throw new Error('Select a wall first.');
+  for(const wall of walls)wall.materials[role==='interior'?'left':'right']=id;
+}
+export const needsFinishes=s=>!!s.rooms[0]?.style_id || s.walls.some(w=>w.materials.left || w.materials.right) || !!s.rooms[0]?.materials.floor;
+const DEFAULTS={wall:[.86,.85,.82,1],slab:[.57,.53,.46,1],frame:[.24,.28,.32,1],glass:[.45,.7,.9,.3],'door-leaf':[.40,.25,.13,1]};
+const NORMALS=[[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
+const QUADS=[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[3,7,6,2],[0,1,5,4]];
+export function surfaceFaces(piece,storey,base=0){
+  const [x0,x1,y0,y1,z0,z1]=piece.bounds,style=getStyle(storey.rooms[0]?.style_id);
+  const corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
+  const wall=storey.walls.find(w=>w.id===piece.wall_id || w.id===piece.id || piece.id.startsWith(w.id+'_cut_'));
+  const opening=storey.openings.find(o=>o.id===piece.opening_id || piece.id.startsWith(o.id+'_'));
+  const len=wall?Math.hypot(wall.end.x-wall.start.x,wall.end.z-wall.start.z):1,dx=wall?(wall.end.x-wall.start.x)/len:0,dz=wall?(wall.end.z-wall.start.z)/len:0;
+  const station=p=>(p[0]-wall.start.x)*dx+(p[2]-wall.start.z)*dz;
+  const result=[];
+  QUADS.forEach((indices,face)=>{
+    const normal=NORMALS[face],side=wall && piece.role==='wall' ? normal[0]*(-dz)+normal[2]*dx : 0;
+    const surface=Math.abs(side)>.5?(side>0?'left':'right'):piece.role==='slab' && normal[1]>.5?'floor':'edge';
+    let material_id=null;
+    if(piece.role==='wall')material_id=wall.materials[surface==='left'?'left':'right'] ?? style?.materials[surface==='left'?'interior':'exterior'] ?? null;
+    else if(piece.role==='slab')material_id=surface==='floor'?(storey.rooms[0].materials.floor ?? style?.materials.floor ?? null):(style?.materials.exterior ?? null);
+    else if(piece.role==='corner-trim')material_id=style?.slots.corner.material_id ?? null;
+    else if(piece.role==='frame')material_id=style?.slots[opening?.kind==='door'?'door_frame':'window_frame'].material_id ?? null;
+    else if(piece.role==='door-leaf')material_id=style?.materials.leaf ?? null;
+    const material=getMaterial(material_id),colour=material?.colour || piece.colour || DEFAULTS[piece.role] || DEFAULTS.wall;
+    const original=indices.map(i=>[...corners[i]]),runs=[];
+    if(style && Math.abs(side)>.5){
+      const u=original.map(station);let a=Math.min(...u),end=Math.max(...u);
+      while(end-a>1e-8){const slot=end-a>style.slots.wall_short.nominal_length_m+1e-8?'wall_long':'wall_short',b=Math.min(end,a+style.slots[slot].nominal_length_m);runs.push({a,b,slot});a=b;}
+    }else runs.push({slot:piece.role==='corner-trim'?'corner':piece.role==='frame'?(opening?.kind==='door'?'door_frame':'window_frame'):null});
+    runs.forEach((run,i)=>{
+      let points=original.map(p=>[...p]);
+      if(run.a!==undefined){const values=original.map(station),lo=Math.min(...values),hi=Math.max(...values);points=points.map((p,k)=>{const u=values[k],target=Math.abs(u-lo)<Math.abs(u-hi)?run.a:run.b;return[p[0]+dx*(target-u),p[1],p[2]+dz*(target-u)];});}
+      const tile=material?.tile_m || [1,1];
+      const uv=points.map(p=>{
+        if(Math.abs(normal[1])>.5)return[p[0]/tile[0],p[2]/tile[1]];
+        if(wall && piece.role==='wall')return[(Math.abs(side)>.5?station(p):(-dz*p[0]+dx*p[2]))/tile[0],(p[1]-base)/tile[1]];
+        return[(Math.abs(normal[0])>.5?p[2]:p[0])/tile[0],(p[1]-base)/tile[1]];
+      });
+      result.push({id:`${piece.id}_${surface}_${face}_${i}`,surface_id:wall && piece.role==='wall'?`${wall.id}:${surface}`:piece.id,slot:run.slot,points,normal,uv,material_id,colour,roughness:material?.roughness ?? (piece.role==='glass'?.15:.85),image:material?.image || null});
+    });
+  });
+  return result;
+}
+export function cornerBoxes(storey,base){
+  const style=getStyle(storey.rooms[0]?.style_id),r=storey.footprint?.rect;if(!style || !r)return[];
+  const {width_m:w,projection_m:p}=style.slots.corner,top=base+storey.height_m,result=[];
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    const x=r.x+sx*r.w/2,z=r.z+sz*r.l/2;
+    const order=(a,b)=>[Math.min(a,b),Math.max(a,b)];
+    result.push({id:`${storey.rooms[0].id}_corner_${sx}_${sz}_x`,role:'corner-trim',bounds:[...order(x-sx*w,x+sx*p),base,top,...order(z,z+sz*p)]});
+    result.push({id:`${storey.rooms[0].id}_corner_${sx}_${sz}_z`,role:'corner-trim',bounds:[...order(x,x+sx*p),base,top,...order(z-sz*w,z)]});
+  }
+  return result;
+}

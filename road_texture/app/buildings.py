@@ -41,6 +41,7 @@ def level_name(levels, i):
 # Public compatibility entry point; the versioned design validator owns normalization.
 from app.building_model import check
 from app.room_geometry import has_structure as structural, room_boxes
+from app.style_model import needs_finishes,surface_faces
 
 
 def boxes(b):
@@ -68,8 +69,33 @@ def parts(b):
     flat-shaded (four corners for each face, so every face keeps its own normal).
     """
     from app import objects as OB
+    from PIL import Image
+    from pathlib import Path
+    b = check(b)
+    styled = {}
+    base = 0.0
+    for storey in b['storeys']:
+        if structural(storey) and needs_finishes(storey):
+            for piece in room_boxes(storey,base,b['defaults']['slab_thickness_m']):
+                styled[piece[0]]=(storey,base)
+        base += storey['height_m']
+    images = {}
     out = []
     for name, kind, colour, x0, x1, y0, y1, z0, z1 in boxes(b):
+        if name in styled:
+            storey,base=styled[name]
+            piece={'id':name,'role':kind,'colour':colour,'bounds':[x0,x1,y0,y1,z0,z1]}
+            for face in surface_faces(piece,storey,base):
+                image=None
+                if face['image']:
+                    if face['image'] not in images:
+                        with Image.open(Path(__file__).resolve().parents[1]/'ui'/face['image']) as source:
+                            images[face['image']]=source.convert('RGB')
+                    image=images[face['image']]
+                part=OB._part(face['points'],[[0,1,2],[0,2,3]],uv=face['uv'] if image else None,image=image,colour=face['colour'],name=face['id'])
+                part.update(material_id=face['material_id'],roughness=face['roughness'],surface_id=face['surface_id'],style_slot=face['slot'])
+                out.append(part)
+            continue
         c = np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
                       [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], float)
         # each face's corners counter-clockwise seen from outside

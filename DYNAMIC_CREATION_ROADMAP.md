@@ -2,7 +2,7 @@
 
 Planning draft — 26 October 2026.
 
-Status, 27 October 2026: Steps 0–4 are implemented. Dynamic creation now supports rectangular rooms, hosted doors/windows with real wall cuts, frames, open door leaves, transparent glazing, placement checks, editing, undo/redo, save/reload and reusable object updates. See `docs/STEP4_DOORS_WINDOWS.md`. The next milestone is Phase 5: materials and a minimal modular pack.
+Status, 27 October 2026: Steps 0–5 are implemented. Dynamic creation now includes separate interior/exterior and floor finishes, per-wall overrides, and three original modular styles with fitted wall surfaces, corner trim and opening frames. See `docs/STEP5_MATERIALS_STYLES.md`. The next milestone is Phase 6: complete road-scene integration of the styled room and its reusable object.
 
 ## Goal
 
@@ -209,4 +209,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Immediate next step: Phase 5, separate interior/exterior material assignments and a minimal original modular pack. Preserve the room/opening geometry, stable identities and browser/output parity checks.
+Immediate next step: Phase 6, verify the styled source building through multiple road-scene placements, object updates and actual supported export, preserving placement transforms and material/opening geometry.
