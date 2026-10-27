@@ -1335,7 +1335,7 @@ def delete_building(bid: str):
 @app.post("/api/buildings/{bid}/object")
 def building_object(bid: str):
     """
-    The building as an object layer: a box for each drawn level, footprint centred,
+    The building as an object layer: blocks or room walls/slabs, footprint centred,
     base at 0, its front (-Z) the object's front. Sent again, the same layer is
     updated (its scale and quarter turn kept), so its placements follow.
     """

@@ -93,15 +93,15 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     find('#dcFloorDown').disabled = !level || model.sel <= 0;
     find('#dcFloorUp').disabled = !level || model.sel >= levels.length - 1;
     find('[data-dc-tool="footprint"]').disabled = find('#btnLvDraw').disabled;
-    find('[data-dc-tool="footprint"]').setAttribute('aria-pressed', String(drawing));
+    find('[data-dc-tool="footprint"]').setAttribute('aria-pressed', String(drawing && model.draw.mode !== 'room'));
     find('[data-dc-tool="select"]').setAttribute('aria-pressed', String(!drawing));
     find('#dcSelectionWidget').hidden = !level || drawing || find('#btnLvDraw').disabled;
     find('#dcLibraryEmpty').hidden = !!model.list.length;
     find('#dcViewTitle').textContent = building ? building.name : 'New building';
-    find('#dcToolStatus').textContent = drawing ? 'Footprint tool · drag to draw' : 'Select tool';
+    find('#dcToolStatus').textContent = drawing ? (model.draw.mode === 'room' ? 'Room tool · drag outside corners' : 'Footprint tool · drag to draw') : 'Select tool';
     find('#dcSummary').textContent = building ? `${levels.length} level${levels.length === 1 ? '' : 's'} · ${levels.filter(l => l.footprint).length} drawn` : 'No building selected';
     find('#dcCatalogLevel').textContent = level ? label(model.sel) : 'Select a level';
-    find('#dcCatalogHelp').textContent = !level ? 'Create a building and add a floor to start drawing.' : drawing ? 'Drag two corners in the viewport. Snapped edges light up green.' : 'Draw a footprint or match the level below. Adjust exact dimensions in Properties.';
+    find('#dcCatalogHelp').textContent = !level ? 'Choose Room to draw four walls and a floor slab.' : drawing ? 'Drag two outside corners in the viewport. Snapped edges light up green.' : 'Redraw the outline or match the level below. Adjust exact dimensions in Properties.';
     all('[data-dc-command]').forEach(button => { button.disabled = find('#' + button.dataset.dcCommand).disabled; });
     if (drawing && !lastDrawing) { showCatalog('levels'); root.dataset.catalogCollapsed = 'false'; panels(); }
     if (lastSelection !== building) { if (!drawing) showCatalog('presets'); lastSelection = building; }

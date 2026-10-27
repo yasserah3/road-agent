@@ -1,0 +1,59 @@
+// Rectangular room authoring and geometry contract, mirrored in app/room_geometry.py.
+import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
+
+export const structural = storey => !!storey && ['walls', 'rooms', 'openings'].some(key => storey[key].length);
+const close = (a, b) => Math.abs(a-b) <= 1e-6;
+export function rectangleRoom(storey) {
+  if (!structural(storey)) return null;
+  const unsupported = () => { throw new Error('Structural geometry supports one rectangular room with four equal-thickness walls and no openings per floor. This design is preserved but cannot be generated yet.'); };
+  const r = rectOf(storey);
+  if (storey.kind !== 'floor' || !r || storey.walls.length !== 4 || storey.rooms.length !== 1 || storey.openings.length) unsupported();
+  const room = storey.rooms[0];
+  if (room.boundary.length !== 4 || room.boundary.some(edge => edge.reversed)) unsupported();
+  const walls = room.boundary.map(edge => storey.walls.find(wall => wall.id === edge.wall_id));
+  if (walls.some(wall => !wall)) unsupported();
+  const t = walls[0].thickness_m;
+  if (Math.min(r.w, r.l) - 2*t < 0.5 - 1e-6) throw new Error('Room needs at least 0.5 m clear interior width and length.');
+  const x0 = r.x-r.w/2, x1 = r.x+r.w/2, z0 = r.z-r.l/2, z1 = r.z+r.l/2;
+  const points = [[x0+t/2,z0+t/2], [x1-t/2,z0+t/2], [x1-t/2,z1-t/2], [x0+t/2,z1-t/2]];
+  walls.forEach((wall,i) => {
+    if (!close(wall.thickness_m,t) || (wall.height_m !== null && !close(wall.height_m,storey.height_m))) unsupported();
+    if (![wall.start.x,wall.start.z,wall.end.x,wall.end.z].every((v,k) => close(v,[...points[i],...points[(i+1)%4]][k]))) unsupported();
+  });
+  return { room, walls, thickness:t, bounds:[x0,x1,z0,z1] };
+}
+
+export function setRectangleRoom(storey, rect, thickness = 0.2) {
+  // Validate before mutation; resizing never replaces semantic identities/materials.
+  if (storey.kind !== 'floor') throw new Error('Rooms belong to floor storeys.');
+  const old = rectangleRoom(storey);
+  if (![rect.x,rect.z,rect.w,rect.l,thickness].every(Number.isFinite) || thickness < 0.02 || thickness > 5 || Math.min(rect.w,rect.l) - 2*thickness < 0.5-1e-6) throw new Error('Room needs at least 0.5 m clear interior width and length.');
+  const points = [[rect.x-rect.w/2+thickness/2,rect.z-rect.l/2+thickness/2], [rect.x+rect.w/2-thickness/2,rect.z-rect.l/2+thickness/2], [rect.x+rect.w/2-thickness/2,rect.z+rect.l/2-thickness/2], [rect.x-rect.w/2+thickness/2,rect.z+rect.l/2-thickness/2]];
+  if (rect.w > 2000 || rect.l > 2000 || points.flat().some(v => Math.abs(v) > 5000)) throw new Error('Room exceeds the supported building coordinate range.');
+  const walls = points.map(([x,z],i) => ({ ...(old?.walls[i] || {id:entityId('wall'),height_m:null,materials:{left:null,right:null}}), start:{x,z}, end:{x:points[(i+1)%4][0],z:points[(i+1)%4][1]}, thickness_m:thickness }));
+  const room = old?.room || { id:entityId('room'), name:'Room', materials:{floor:null,ceiling:null} };
+  setFootprint(storey,rect);
+  storey.walls = walls;
+  storey.rooms = [{...room,boundary:walls.map(wall => ({wall_id:wall.id,reversed:false}))}];
+}
+
+export function roomBoxes(storey, base, slab) {
+  const layout = rectangleRoom(storey);
+  if (!layout) return [];
+  const [x0,x1,z0,z1] = layout.bounds, t = layout.thickness, top = base+storey.height_m;
+  const bounds = [[x0,x1,base,top,z0,z0+t], [x1-t,x1,base,top,z0+t,z1-t], [x0,x1,base,top,z1-t,z1], [x0,x0+t,base,top,z0+t,z1-t]];
+  return [...layout.walls.map((wall,i) => ({id:wall.id,role:'wall',bounds:bounds[i]})), {id:layout.room.id+'_floor',role:'slab',bounds:[x0,x1,base-slab,base,z0,z1]}];
+}
+
+export function geometryError(model) {
+  try { model?.storeys.forEach(rectangleRoom); return null; } catch (error) { return error.message; }
+}
+export function buildingBoxes(model) {
+  const result=[];
+  model.storeys.forEach((storey,i) => {
+    const base=elevation(model.storeys,i), r=rectOf(storey);
+    if (structural(storey)) result.push(...roomBoxes(storey,base,model.defaults.slab_thickness_m).map(box=>({...box,storey_id:storey.id})));
+    else if (r) result.push({id:storey.footprint.id,storey_id:storey.id,role:'block',bounds:[r.x-r.w/2,r.x+r.w/2,base,base+storey.height_m,r.z-r.l/2,r.z+r.l/2]});
+  });
+  return result;
+}

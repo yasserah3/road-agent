@@ -54,6 +54,7 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create .panel-b{padding:0 12px 12px}
 #pane-create .field{grid-template-columns:minmax(0,1fr) 93px;gap:5px;font-size:11px}
 #pane-create .field input{min-width:0;padding:5px 6px}
+#pane-create #roomName{width:100%;box-sizing:border-box;background:#20262d;border:1px solid #46515f;border-radius:4px;color:#e4e8ed;font:inherit}
 #pane-create .note{font-size:10px;line-height:1.5;color:#93a3b6}
 #pane-create .btn{font-size:11px;padding:7px;margin-top:6px}
 #pane-create .bd-list{max-height:180px;padding:0 8px 8px;gap:4px}
