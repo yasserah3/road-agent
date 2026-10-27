@@ -66,6 +66,12 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create #btnBuildingRoadPreview{width:100%}
 #pane-create #bdPlanProperties,#pane-create #bdStoreyProperties{margin:10px 0;padding:10px 0;border-bottom:1px solid #46515f}
 #pane-create #bdPlanProperties>b,#pane-create #bdStoreyProperties>b{display:block;margin-bottom:8px}
+#pane-create .dc-site{padding:12px;border-bottom:1px solid #46515f;background:#263345}
+#pane-create .dc-site summary{cursor:pointer;font-size:11px;font-weight:600;padding:7px 0;color:#dbe7f8}
+#pane-create .dc-site details{border-top:1px solid #46515f;margin-top:8px}
+#pane-create .dc-site textarea{box-sizing:border-box;width:100%;resize:vertical;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:11px monospace;padding:6px}
+#pane-create .dc-site-check{display:flex;gap:6px;align-items:center;font-size:11px;margin-top:8px}
+#pane-create .dc-site input:not([type=checkbox]),#pane-create .dc-site select{box-sizing:border-box;width:100%;min-width:0;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:inherit;padding:5px 3px}
 #pane-create #bdFinishProperties select{width:100%;min-width:0;background:#20262d;color:#e4e8ed;border:1px solid #46515f;border-radius:4px;font:inherit;padding:5px 3px}
 #pane-create #dcStyleCards{display:flex;gap:8px;align-items:stretch}
 #pane-create .dc-style-card{width:155px;flex-shrink:0;text-align:left;background:#2d3742;border:1px solid #47596c;border-radius:6px;padding:7px;color:#e4e8ed;cursor:pointer}

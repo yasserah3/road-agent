@@ -1,4 +1,5 @@
 import {geometryError} from './room-geometry.js';
+import {siteBoxes} from './site-model.js';
 import {roomPlan,roomRegion,joinRoom,deleteRoom,duplicateStorey,wallLabel} from './plan-model.js';
 import {createOpening,addOpening} from './opening-model.js';
 export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing,fit,showError}){
@@ -8,7 +9,7 @@ export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing
  function commit(action){
   const B=state();if(!B.cur||B.exporting||B.draw||B.openingTool)return;
   const copy=structuredClone(B.cur);
-  try{const result=action(copy,copy.storeys[B.sel]);pushUndo();B.cur.storeys=copy.storeys;if(result?.index!==undefined)B.sel=result.index;B.roomId=result?.roomId||selected(current())?.id||null;B.openingId=result?.openingId||null;feedback='';changed();}
+  try{const result=action(copy,copy.storeys[B.sel]);siteBoxes(copy);pushUndo();B.cur.storeys=copy.storeys;if(result?.index!==undefined)B.sel=result.index;B.roomId=result?.roomId||selected(current())?.id||null;B.openingId=result?.openingId||null;feedback='';changed();}
   catch(error){feedback=error.message;showError(error.message);render();}
  }
  $('#roomSelect').addEventListener('change',e=>{cancelDrawing();state().roomId=e.target.value;state().openingId=null;feedback='';renderAll();});

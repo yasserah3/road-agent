@@ -174,6 +174,8 @@ Checkpoint: create and edit a two-storey multi-room design without duplicated sh
 
 ## Phase 8 — Foundations, decks, and fences
 
+Implemented for rectangular deck unions and cardinal fence runs: foundation elevation/finish, merged and building-clipped deck surfaces, visual supports, modular perimeter and independent fences, shared corner posts, an entry gap and full save/history/object/GLB integration. See `docs/STEP8_FOUNDATIONS_DECKS_FENCES.md` for verified behavior and remaining limits.
+
 Work:
 
 - Add foundation height and deck outlines, including touching-region merge behavior.
@@ -213,4 +215,4 @@ Checkpoint: stair edits keep floors, holes, guards, and exported geometry aligne
 
 For each phase: implement one reviewable outcome, run checks appropriate to that change, inspect it visually in the application, then record the result and remaining limits before expanding scope. Timing estimates should follow baseline recovery and the first vertical slice, rather than treating every toolbar tool as equal effort.
 
-Current checkpoint: Step 7 rectangular joined rooms and independent storeys are implemented and verified. Define the next slice explicitly before expanding into general wall editing, diagonals or Phase 8 foundations/decks.
+Current checkpoint: Step 8 foundations, rectangular decks and cardinal fences are implemented and verified. The next planned milestone is Phase 9 roofs, beginning with a flat cap and simple shed/gable forms. General wall editing, diagonal plans and adaptive stairs remain explicit later work.

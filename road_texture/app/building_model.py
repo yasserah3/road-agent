@@ -116,6 +116,40 @@ class Storey(Record):
     openings: Annotated[list[Opening], Field(max_length=1000)] = Field(default_factory=list)
 
 
+class Deck(Record):
+    id: EntityId
+    name: Annotated[str, StringConstraints(min_length=1,max_length=80)] = 'Deck'
+    rect: Rect
+
+
+class Fence(Record):
+    id: EntityId
+    name: Annotated[str, StringConstraints(min_length=1,max_length=80)] = 'Fence'
+    points: Annotated[list[Point], Field(min_length=2,max_length=32)]
+    closed: bool = False
+    height_m: Annotated[float, Field(strict=True,ge=0.4,le=3,allow_inf_nan=False)] = 1.1
+    base_m: Annotated[float, Field(strict=True,ge=0,le=10,allow_inf_nan=False)] = 0.0
+    post_spacing_m: Annotated[float, Field(strict=True,ge=0.4,le=5,allow_inf_nan=False)] = 1.8
+    material_id: MaterialId | None = 'charcoal'
+
+
+class Site(Record):
+    foundation_height_m: Annotated[float, Field(strict=True,ge=0,le=10,allow_inf_nan=False)] = 0.0
+    foundation_material: MaterialId | None = 'sandstone'
+    deck_elevation_m: Annotated[float, Field(strict=True,ge=-10,le=10,allow_inf_nan=False)] = 0.0
+    deck_thickness_m: Annotated[float, Field(strict=True,ge=0.05,le=1,allow_inf_nan=False)] = 0.18
+    deck_material: MaterialId | None = 'oak'
+    deck_supports: bool = True
+    deck_fence: bool = False
+    deck_fence_height_m: Annotated[float, Field(strict=True,ge=0.4,le=3,allow_inf_nan=False)] = 1.1
+    deck_fence_spacing_m: Annotated[float, Field(strict=True,ge=0.4,le=5,allow_inf_nan=False)] = 1.8
+    deck_fence_material: MaterialId | None = 'charcoal'
+    entry_side: Literal['none','front','right','back','left'] = 'front'
+    entry_width_m: Annotated[float, Field(strict=True,ge=0,le=5,allow_inf_nan=False)] = 1.2
+    decks: Annotated[list[Deck], Field(max_length=32)] = Field(default_factory=list)
+    fences: Annotated[list[Fence], Field(max_length=32)] = Field(default_factory=list)
+
+
 class Building(Record):
     schema_version: Literal[2] = SCHEMA_VERSION
     id: BuildingId
@@ -127,6 +161,7 @@ class Building(Record):
     defaults: Defaults = Field(default_factory=Defaults)
     storeys: Annotated[list[Storey], Field(max_length=200)] = Field(default_factory=list)
     object: BuildingId | None = None
+    site: Site | None = None
 
     @model_validator(mode="after")
     def relationships(self):
@@ -135,6 +170,8 @@ class Building(Record):
             if entity.id in seen:
                 raise ValueError(f"duplicate entity id: {entity.id}")
             seen.add(entity.id)
+        if self.site:
+            for entity in [*self.site.decks,*self.site.fences]:claim(entity)
         for index, storey in enumerate(self.storeys):
             claim(storey)
             if storey.kind == "roof" and index != len(self.storeys) - 1:
@@ -164,6 +201,9 @@ class Building(Record):
             if len(storey.rooms)>1:
                 from app.room_plan import room_plan
                 room_plan(storey.model_dump(mode="json"))
+        if self.site:
+            from app.site_geometry import site_boxes
+            site_boxes(self.model_dump(mode='json'))
         return self
 
 
@@ -229,7 +269,9 @@ def check(raw, building_id=None):
             raise ValueError("building id cannot change")
         data["id"] = bid
     try:
-        return Building.model_validate(data).model_dump(mode="json", exclude_none=False)
+        result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
+        if result.get('site') is None:result.pop('site',None)
+        return result
     except ValidationError as exc:
         raise ValueError("; ".join(f"{'.'.join(map(str, e['loc'])) or 'building'}: {e['msg']}" for e in exc.errors())) from exc
 
@@ -239,4 +281,4 @@ def has_structure(building):
 
 
 def elevation(building, index):
-    return sum(storey["height_m"] for storey in building["storeys"][:index])
+    return (building.get('site') or {}).get('foundation_height_m',0)+sum(storey["height_m"] for storey in building["storeys"][:index])

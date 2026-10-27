@@ -7,7 +7,7 @@ export function createBuilding(name = 'Building', preset = 'block') {
   return {
     schema_version: SCHEMA_VERSION, id: crypto.randomUUID().replaceAll('-', '').slice(0, 12),
     revision: 0, name, preset, units: 'm', axes: { up: 'Y', front: '-Z' },
-    defaults: { wall_thickness_m: 0.2, slab_thickness_m: 0.2 }, storeys: [], object: null,
+    defaults: { wall_thickness_m: 0.2, slab_thickness_m: 0.2 }, storeys: [], object: null, site:null,
   };
 }
 
@@ -28,6 +28,7 @@ export function serializeBuilding(model) {
   const result = clone(model);
   delete result.migration_required;
   delete result.export_revision;
+  if(result.site==null)delete result.site;
   return result;
 }
 
@@ -41,6 +42,7 @@ export function readBuilding(raw) {
     if (!record || typeof record.id !== 'string' || !record.id || seen.has(record.id)) throw new Error('Invalid or duplicate building entity identity.');
     seen.add(record.id);
   };
+  if(model.site){for(const record of [...(model.site.decks||[]),...(model.site.fences||[])])claim(record);}
   model.storeys.forEach((storey, index) => {
     claim(storey);
     if (!['floor', 'roof'].includes(storey.kind) || !Number.isFinite(storey.height_m) || storey.height_m <= 0) throw new Error('Invalid storey.');
@@ -79,7 +81,7 @@ export function restore(model, saved) {
   if (design.id !== model.id) throw new Error('Cannot restore history from another building.');
   // Revision and linked-object identity belong to persistence, not undo history.
   const revision = model.revision, object = model.object;
-  Object.assign(model, design, { revision, object });
+  Object.assign(model, design, { revision, object,site:design.site??null });
   return model.storeys.findIndex(s => s.id === saved.selected_storey_id);
 }
 
