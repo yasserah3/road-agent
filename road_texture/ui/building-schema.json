@@ -194,6 +194,48 @@
           "default": "sandstone",
           "title": "Material Id"
         },
+        "balcony_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "interior",
+                "exterior"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Balcony Type"
+        },
+        "balcony_room_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Balcony Room Id"
+        },
+        "balcony_parent_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Balcony Parent Id"
+        },
         "base_m": {
           "anyOf": [
             {

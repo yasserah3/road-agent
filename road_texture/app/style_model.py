@@ -34,9 +34,10 @@ def surface_faces(piece,storey,base=0):
     for face,indices in enumerate(QUADS):
         normal=NORMALS[face];side=normal[0]*(-dz)+normal[2]*dx if wall and piece['role']=='wall' else 0
         surface=('left' if side>0 else 'right') if abs(side)>.5 else 'floor' if piece['role']=='slab' and normal[1]>.5 else 'edge'
-        side_room=next((r for r in storey['rooms'] if any(e['wall_id']==wall['id'] and e['reversed']==(surface=='right') for e in r['boundary'])),None) if wall else None
+        outdoor={f.get('balcony_room_id') for f in storey.get('features') or [] if f.get('balcony_type')=='interior'}
+        side_room=next((r for r in storey['rooms'] if r['id'] not in outdoor and any(e['wall_id']==wall['id'] and e['reversed']==(surface=='right') for e in r['boundary'])),None) if wall else None
         if side_room:style=get_style(side_room.get('style_id'))
-        elif wall:style=get_style(next((r for r in storey['rooms'] if any(e['wall_id']==wall['id'] for e in r['boundary'])),{}).get('style_id'))
+        elif wall:style=get_style(next((r for r in storey['rooms'] if r['id'] not in outdoor and any(e['wall_id']==wall['id'] for e in r['boundary'])),{}).get('style_id'))
         mid=None;style_m=style['materials'] if style else {}
         if 'material_id' in piece:mid=piece['material_id']
         elif piece['role']=='wall':mid=wall['materials']['left' if surface=='left' else 'right'] or style_m.get('interior' if side_room else 'exterior')

@@ -7,6 +7,14 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_recessed_balcony_roundtrip_glb_and_geometry_update(self):
+        import subprocess
+        raw=json.loads((Path(__file__).parent/'fixtures/recessed-balcony-v2.json').read_text());response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text);loaded=self.client.get('/api/buildings/'+raw['id']).json();self.assertEqual(loaded['storeys'],raw['storeys'])
+        scene=self.client.post('/api/buildings/'+raw['id']+'/road-preview',json={'count':2,'gap_m':5});self.assertEqual(scene.status_code,200,scene.text);scene=scene.json();glb=self.glb_document(self.client.get(scene['url']).content);self.assertTrue(any(m.get('extras',{}).get('building_material')=='slate' for m in glb['materials']))
+        loaded=self.client.get('/api/buildings/'+raw['id']).json();bad=deepcopy(loaded);bad['storeys'][0]['features'][0]['depth_m']=3;self.assertEqual(self.client.post('/api/buildings',json=bad).status_code,400);self.assertEqual(self.client.get('/api/buildings/'+raw['id']).json()['storeys'],loaded['storeys'])
+        script="import fs from 'node:fs';import {setBalcony} from './road_texture/ui/balcony-model.js';const b=JSON.parse(fs.readFileSync(0,'utf8'));const s=b.storeys[0];setBalcony(s,{...s.features[0],depth_m:2.5});console.log(JSON.stringify(b));"
+        updated=json.loads(subprocess.check_output(['node','--input-type=module','-e',script],cwd=Path(__file__).parent.parent,input=json.dumps(loaded),text=True));saved=self.client.post('/api/buildings',json=updated);self.assertEqual(saved.status_code,200,saved.text);refresh=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refresh.status_code,200,refresh.text);self.assertEqual(refresh.json()['placements'],scene['placements']);self.assertEqual(refresh.json()['object'],scene['object'])
+
     def test_drawn_architecture_partial_cladding_roundtrip_and_export(self):
         raw=json.loads((Path(__file__).parent/'fixtures/drawn-architecture-v2.json').read_text());response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text);saved=response.json()
         loaded=self.client.get('/api/buildings/'+saved['id']).json();self.assertEqual(loaded['storeys'],raw['storeys']);self.assertEqual(loaded['storeys'][0]['features'][-1]['base_m'],.5)

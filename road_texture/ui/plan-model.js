@@ -157,7 +157,7 @@ export function duplicateStorey(model,index){
  if(model.storeys.length>=200)throw new Error('The building has reached its storey limit.');
  const s=structuredClone(source),ids=new Map();
  for(const record of [s,...(s.footprint?[s.footprint]:[]),...s.walls,...s.rooms,...s.openings,...(s.features||[])]){const id=entityId(record===s?'sty':record===s.footprint?'fp':s.walls.includes(record)?'wall':s.rooms.includes(record)?'room':s.openings.includes(record)?'op':'feature');ids.set(record.id,id);record.id=id;}
- s.rooms.forEach(r=>r.boundary.forEach(e=>e.wall_id=ids.get(e.wall_id)));s.openings.forEach(o=>o.wall_id=ids.get(o.wall_id));(s.features||[]).forEach(f=>{if(f.wall_id)f.wall_id=ids.get(f.wall_id);});
+ s.rooms.forEach(r=>r.boundary.forEach(e=>e.wall_id=ids.get(e.wall_id)));s.openings.forEach(o=>o.wall_id=ids.get(o.wall_id));(s.features||[]).forEach(f=>{if(f.wall_id)f.wall_id=ids.get(f.wall_id);if(f.balcony_room_id)f.balcony_room_id=ids.get(f.balcony_room_id);if(f.balcony_parent_id)f.balcony_parent_id=ids.get(f.balcony_parent_id);});
  model.storeys.splice(index+1,0,s);return index+1;
 }
 export function joinedWallBounds(s,w,base){

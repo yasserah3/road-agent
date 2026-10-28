@@ -67,7 +67,7 @@ function roomBaseBoxes(storey, base, slab) {
   return [...layout.walls.flatMap((wall,i) => cutWallBoxes(wall,bounds[i],storey.openings,base,getStyle(layout.room.style_id))), ...cornerBoxes(storey,base), {id:layout.room.id+'_floor',role:'slab',bounds:[x0,x1,base-slab,base,z0,z1]}];
 }
 
-export function roomBoxes(storey,base,slab){return [...roomBaseBoxes(storey,base,slab),...featureBoxes(storey,base)];}
+export function roomBoxes(storey,base,slab){const recesses=(storey.features||[]).filter(f=>f.kind==='balcony'&&f.balcony_type==='interior');return [...roomBaseBoxes(storey,base,slab).filter(p=>!recesses.some(f=>p.wall_id===f.wall_id&&p.role==='wall'||p.role==='slab'&&p.id.startsWith(f.balcony_room_id+'_floor'))),...featureBoxes(storey,base)];}
 
 export function geometryError(model) {
   try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);});if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }

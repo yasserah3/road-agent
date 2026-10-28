@@ -119,6 +119,9 @@ class Feature(Record):
     height_m: Height | None = None
     thickness_m: Annotated[float, Field(strict=True,ge=.01,le=.5,allow_inf_nan=False)] = .06
     material_id: MaterialId | None = 'sandstone'
+    balcony_type: Literal['interior','exterior'] | None = None
+    balcony_room_id: EntityId | None = None
+    balcony_parent_id: EntityId | None = None
     base_m: Annotated[float, Field(strict=True,ge=0,le=100,allow_inf_nan=False)] | None = None
     railing: bool = True
     railing_height_m: Annotated[float, Field(strict=True,ge=.4,le=2,allow_inf_nan=False)] = 1.1
@@ -297,7 +300,8 @@ def check(raw, building_id=None):
         for s in result['storeys']:
             if s.get('features') is None:s.pop('features',None)
             for f in s.get('features') or []:
-                if f.get('base_m') is None:f.pop('base_m',None)
+                for key in ('base_m','balcony_type','balcony_room_id','balcony_parent_id'):
+                    if f.get(key) is None:f.pop(key,None)
                 if f['kind'] in ('column','wall-column'):f['height_m']=None
         return result
     except ValidationError as exc:

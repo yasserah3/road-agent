@@ -71,4 +71,6 @@ def room_base_boxes(storey, base, slab_thickness):
 
 def room_boxes(storey,base,slab):
     from app.feature_geometry import feature_boxes
-    return room_base_boxes(storey,base,slab)+[(p['id'],p['role'],(.57,.53,.46),*p['bounds']) for p in feature_boxes(storey,base)]
+    recesses=[f for f in storey.get('features') or [] if f['kind']=='balcony' and f.get('balcony_type')=='interior']
+    pieces=[p for p in room_base_boxes(storey,base,slab) if not any(p[1]=='wall' and (p[0]==f['wall_id'] or p[0].startswith(f['wall_id']+'_cut_')) or p[1]=='slab' and p[0].startswith(f['balcony_room_id']+'_floor') for f in recesses)]
+    return pieces+[(p['id'],p['role'],(.57,.53,.46),*p['bounds']) for p in feature_boxes(storey,base)]
