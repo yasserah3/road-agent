@@ -1,3 +1,4 @@
+import {validateRoof,roofGeometry} from './roof-model.js';
 import {trimUnderSlabs} from './storey-geometry.js';
 import {featureBoxes} from './feature-model.js';
 // Rectangular room authoring and geometry contract, mirrored in app/room_geometry.py.
@@ -78,13 +79,14 @@ export function storeyRoomBoxes(model,index,base=foundationHeight(model)+elevati
 }
 
 export function geometryError(model) {
-  try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);});if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
+  try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);validateRoof(s);});if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
 }
 export function buildingBoxes(model) {
   const result=siteBoxes(model);
   model.storeys.forEach((storey,i) => {
     const base=foundationHeight(model)+elevation(model.storeys,i), r=rectOf(storey);
-    if (structural(storey)) result.push(...storeyRoomBoxes(model,i,base).map(box=>({...box,storey_id:storey.id})));
+    if(storey.roof&&r){const roof=roofGeometry(storey,base);result.push({id:storey.id,storey_id:storey.id,role:'roof',bounds:roof.bounds});}
+    else if (structural(storey)) result.push(...storeyRoomBoxes(model,i,base).map(box=>({...box,storey_id:storey.id})));
     else if (r) result.push({id:storey.footprint.id,storey_id:storey.id,role:'block',bounds:[r.x-r.w/2,r.x+r.w/2,base,base+storey.height_m,r.z-r.l/2,r.z+r.l/2]});
   });
   return result;

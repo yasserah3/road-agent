@@ -1,3 +1,5 @@
+import {roofGeometry,roofSurfaces,setRoof} from './roof-model.js';
+import {createRoofEditor} from './roof-editor.js';
 import {createFeatureEditor} from './feature-editor.js';
 // The Dynamic creation tab: buildings made level by level (app/buildings.py keeps them).
 // A building is a stack of levels from the ground up: legacy boxes or hollow rooms. The ground
@@ -19,7 +21,7 @@ import {createPlanEditor} from './plan-editor.js';
 import {roomRegion,isJoinedPlan} from './plan-model.js';
 import { createOpeningEditor } from './opening-editor.js';
 import { wallBox } from './opening-model.js';
-import {configureCatalog,needsFinishes,surfaceFaces} from './style-model.js';
+import {configureCatalog,needsFinishes,surfaceFaces,getMaterial} from './style-model.js';
 import {createStyleEditor} from './style-editor.js';
 const catalogResponse=await fetch('/building-catalog.json');
 if(!catalogResponse.ok)throw new Error('Building style catalog could not be loaded.');
@@ -72,7 +74,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false,featureTool:null,featureDragging:false };
-let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, gridVisible = true;
+let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -196,6 +198,14 @@ function finishedMesh(piece,storey,base,selected,selectedOpening){
   return new THREE.Mesh(geometry,materials);
 }
 
+function realRoofMesh(storey,base,selected){
+ const mesh=roofGeometry(storey,base),material=getMaterial(mesh.material_id),positions=[],uv=[],indices=[];let texture=null;
+ if(material?.image){if(!finishTextures.has(material.image)){const t=new THREE.TextureLoader().load('/'+material.image);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.flipY=false;finishTextures.set(material.image,t);}texture=finishTextures.get(material.image);}
+ for(const f of roofSurfaces(mesh,material?.tile_m)){const offset=positions.length/3;positions.push(...f.points.flat());uv.push(...f.uv.flat());for(let j=1;j<f.points.length-1;j++)indices.push(offset,offset+j,offset+j+1);}
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.setIndex(indices);geometry.computeVertexNormals();
+ return new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({map:texture,color:texture?0xffffff:material?new THREE.Color(...material.colour.slice(0,3)):0x48505b,roughness:material?.roughness??.85,emissive:selected?0x1d4f9a:0,emissiveIntensity:selected?.06:0}));
+}
+
 // every drawn level as a box, on the levels below it; the selected one tinted blue
 function build(){
   levelsGroup.children.forEach(o => { o.geometry.dispose(); (Array.isArray(o.material)?o.material:[o.material]).forEach(mat=>mat.dispose()); });
@@ -205,7 +215,10 @@ function build(){
   let base = foundationHeight(B.cur);
   const all = new THREE.Box3();
   lv.forEach((l, i) => {
-    if(structural(l)){
+    if(l.roof&&rectOf(l)){
+      const mesh=realRoofMesh(l,base,i===B.sel);mesh.castShadow=mesh.receiveShadow=true;mesh.userData={level:i,entity_id:l.id,role:'roof'};levelsGroup.add(mesh);all.expandByObject(mesh);
+      const edges=new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:i===B.sel?0x8fb6f2:0x555b62}));edges.userData.level=i;levelsGroup.add(edges);
+    }else if(structural(l)){
       for(const piece of storeyRoomBoxes(B.cur,i,base)){
         const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
         const rgba=piece.colour;
@@ -238,7 +251,7 @@ function build(){
       ed.computeLineDistances(); ed.position.copy(ghost.position);ed.userData.level=i;
       levelsGroup.add(ed);
     }
-    if(rectOf(l) && !structural(l)){
+    if(rectOf(l) && !structural(l) && !l.roof){
       const r = rectOf(l), sel = i === B.sel;
       const mat = new THREE.MeshStandardMaterial({ color: colourOf(lv, i), roughness: 0.85,
         emissive: sel ? 0x1d4f9a : 0x000000, emissiveIntensity: sel ? 0.45 : 0 });
@@ -676,14 +689,10 @@ $('#btnLvAdd').addEventListener('click', () => {
   changed(); startDraw(at,B.cur.storeys.some(l=>structural(l))?'room':undefined);
 });
 $('#btnRoof').addEventListener('click', () => {
-  const lv = B.cur && B.cur.storeys;
-  if(!lv || hasRoof(lv) || !lv.length) return;
-  if(B.draw) endDraw();
-  pushUndo();
-  lv.push(createStorey('roof', HEIGHT.roof));
-  B.sel = lv.length - 1;
-  say('Roof created: always the top level. Draw its rectangle on the top floor.');
-  changed(); startDraw(B.sel);
+  const lv=B.cur?.storeys;if(!lv?.length||B.exporting)return;cancelDraw();featureEditor?.clearSelection();
+  if(hasRoof(lv)){B.sel=lv.length-1;renderAll();roofEditor?.show();return;}
+  const below=[...lv].reverse().find(s=>rectOf(s));if(!below){say('Draw a floor before adding a roof.','bad');return;}
+  const roof=createStorey('roof',HEIGHT.roof);setFootprint(roof,rectOf(below));try{setRoof(roof);}catch(error){say(error.message,'bad');return;}pushUndo();lv.push(roof);B.sel=lv.length-1;changed();roofEditor?.show();say('Roof added. Choose its type, height and pitch in Roof properties.');
 });
 $('#btnLvDelete').addEventListener('click', () => {
   const lv = B.cur && B.cur.storeys, i = B.sel;
@@ -755,7 +764,7 @@ FIELDS.forEach(([id, key]) => {
     const before=structuredClone(l);
     const v = parseFloat(el.value); if(!Number.isFinite(v)) return;
     try {
-      if(key === 'height_m') { const height=Math.min(100,Math.max(.1,v));if(structural(l)) setRoomHeight(l,height);else l.height_m=height; }
+      if(key === 'height_m') { const height=Math.min(100,Math.max(.1,v));if(structural(l)) setRoomHeight(l,height);else if(l.roof)setRoof(l,{},height);else l.height_m=height; }
       else if(rectOf(l)){
         const r={...rectOf(l)}, room=rectangleRoom(l);
         r[key]=key === 'w' || key === 'l' ? Math.min(2000,Math.max(room ? 2*room.thickness+0.5 : 0.5,v)) : Math.min(5000,Math.max(-5000,v));
@@ -857,8 +866,8 @@ function renderLevels(){
   $('#btnLvAdd').disabled = !has || locked || lv.length>=200;
   $('#btnLvDelete').disabled = !has || B.sel < 0 || locked;
   $('#btnLvDelete').textContent = B.sel >= 0 && lv[B.sel] && lv[B.sel].kind === 'roof' ? 'Delete roof' : 'Delete floor level';
-  $('#btnRoof').disabled = !has || !lv.length || hasRoof(lv) || locked || lv.length>=200;
-  $('#btnRoof').title = !lv.length ? 'Create a floor level first' : hasRoof(lv) ? 'This building has its roof (always the top level)' : 'The roof: always the top level';
+  $('#btnRoof').disabled = !has || !lv.length || locked || (!hasRoof(lv)&&lv.length>=200);
+  $('#btnRoof').title = !lv.length ? 'Create a floor level first' : hasRoof(lv) ? 'Select and edit the roof' : 'Add a real roof over the top floor';
   $('#btnBdUndo').disabled = !B.undo.length || !!geometryError(B.cur) || B.exporting;
   $('#btnBdRedo').disabled = !B.redo.length || B.exporting || !!B.draw || !!geometryError(B.cur);
 }
@@ -951,7 +960,7 @@ function renderAll(){
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
-  featureEditor?.render();siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); renderMsg();
+  featureEditor?.render();siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); roofEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
@@ -965,6 +974,7 @@ siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDr
 planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,beginSharedDoor:id=>openingEditor.beginSharedDoor(id),showError:message=>say(message,'bad')});
 wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
+roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page

@@ -7,6 +7,25 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_real_roofs_save_export_and_refresh_without_moving_road_placements(self):
+        from app.roof_geometry import roof_height
+        from app import objects as OB
+        import numpy as np
+        raw=json.loads((Path(__file__).parent/'fixtures/roof-v2.json').read_text());bid=raw['id']
+        saved=self.client.post('/api/buildings',json=raw);self.assertEqual(saved.status_code,200,saved.text)
+        loaded=self.client.get('/api/buildings/'+bid).json();self.assertEqual(loaded['storeys'][1]['roof'],raw['storeys'][1]['roof'])
+        response=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':5});self.assertEqual(response.status_code,200,response.text);scene=response.json()
+        glb=self.glb_document(self.client.get(scene['url']).content);self.assertTrue(any(m.get('extras',{}).get('building_material')=='slate' for m in glb['materials']))
+        wall=raw['storeys'][0]['walls'][0]['id']
+        def wall_points():return np.vstack([p['pos'] for p in OB.load_saved(self.server.OBJECTS/scene['object']) if p['name'].startswith(wall)])
+        original_wall=wall_points().copy()
+        for kind in ('hip','shed','flat'):
+            loaded=self.client.get('/api/buildings/'+bid).json();roof=loaded['storeys'][1];roof['roof'].update(type=kind,pitch_deg=0 if kind=='flat' else 35);roof['footprint']['rect']['x']+=.7;roof['height_m']=roof_height(roof['footprint']['rect'],roof['roof'])
+            saved=self.client.post('/api/buildings',json=loaded);self.assertEqual(saved.status_code,200,saved.text)
+            refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['placements'],scene['placements']);self.assertEqual(refreshed.json()['object'],scene['object']);np.testing.assert_allclose(wall_points(),original_wall,atol=1e-6)
+        before=self.client.get('/api/buildings/'+bid).json();invalid=deepcopy(before);invalid['storeys'][1]['roof']['pitch_deg']=90
+        self.assertEqual(self.client.post('/api/buildings',json=invalid).status_code,400);self.assertEqual(self.client.get('/api/buildings/'+bid).json(),before)
+
     def test_recessed_balcony_roundtrip_glb_and_geometry_update(self):
         import subprocess
         raw=json.loads((Path(__file__).parent/'fixtures/recessed-balcony-v2.json').read_text());response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text);loaded=self.client.get('/api/buildings/'+raw['id']).json();self.assertEqual(loaded['storeys'],raw['storeys'])

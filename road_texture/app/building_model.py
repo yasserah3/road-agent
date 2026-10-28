@@ -128,6 +128,16 @@ class Feature(Record):
     railing_material_id: MaterialId | None = 'charcoal'
 
 
+class Roof(Record):
+    type: Literal['flat','gable','hip','shed'] = 'gable'
+    pitch_deg: Annotated[float, Field(strict=True,ge=0,le=75,allow_inf_nan=False)] = 30
+    eave_height_m: Annotated[float, Field(strict=True,ge=.1,le=10,allow_inf_nan=False)] = .2
+    axis: Literal['x','z'] = 'x'
+    reverse: bool = False
+    overhang_m: Annotated[float, Field(strict=True,ge=0,le=3,allow_inf_nan=False)] = .25
+    material_id: MaterialId | None = 'slate'
+
+
 class Storey(Record):
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
@@ -136,6 +146,7 @@ class Storey(Record):
     walls: Annotated[list[Wall], Field(max_length=2000)] = Field(default_factory=list)
     rooms: Annotated[list[Room], Field(max_length=1000)] = Field(default_factory=list)
     openings: Annotated[list[Opening], Field(max_length=1000)] = Field(default_factory=list)
+    roof: Roof | None = None
     features: Annotated[list[Feature], Field(max_length=128)] | None = None
 
 
@@ -201,6 +212,9 @@ class Building(Record):
                 raise ValueError("only the final storey may be a roof")
             if storey.footprint:
                 claim(storey.footprint)
+            if storey.roof:
+                from app.roof_geometry import validate_roof
+                validate_roof(storey.model_dump(mode='json'))
             walls = {wall.id: wall for wall in storey.walls}
             for entity in [*storey.walls, *storey.rooms, *storey.openings, *(storey.features or [])]:
                 claim(entity)
@@ -298,6 +312,7 @@ def check(raw, building_id=None):
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
         for s in result['storeys']:
+            if s.get('roof') is None:s.pop('roof',None)
             if s.get('features') is None:s.pop('features',None)
             for f in s.get('features') or []:
                 for key in ('base_m','balcony_type','balcony_room_id','balcony_parent_id'):
