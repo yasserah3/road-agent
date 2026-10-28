@@ -83,7 +83,18 @@ export function surfaceFaces(piece,storey,base=0){
 export function cornerBoxes(storey,base){
   if(storey.rooms.length>1 || storey.walls.length>4 || storey.rooms[0]?.boundary.some(e=>e.reversed)){
     const result=[];
-    for(const room of storey.rooms){const region=roomRegion(storey,room),t=region.thickness/2,r={...region.rect,w:region.rect.w+2*t,l:region.rect.l+2*t};const mini={...storey,rooms:[room],walls:[],footprint:{rect:r}};
+    for(const room of storey.rooms){const region=roomRegion(storey,room);
+      if(!region.rectangular){
+       const style=getStyle(room.style_id);if(!style)continue;
+       const {width_m:w,projection_m:p}=style.slots.corner,t=region.thickness/2,top=base+storey.height_m,ps=region.points;
+       for(let i=0;i<ps.length;i++){
+        const a=ps[(i+ps.length-1)%ps.length],v=ps[i],b=ps[(i+1)%ps.length],dx=v[0]-a[0],dz=v[1]-a[1],ex=b[0]-v[0],ez=b[1]-v[1];if(dx*ez-dz*ex<=0)continue;
+        const incident=storey.walls.filter(w=>[w.start,w.end].some(q=>Math.hypot(q.x-v[0],q.z-v[1])<1e-6));if(incident.length!==2||incident.some(w=>storey.rooms.filter(r=>r.boundary.some(e=>e.wall_id===w.id)).length!==1))continue;
+        const sx=Math.sign(dz)+Math.sign(ez),sz=-Math.sign(dx)-Math.sign(ex),x=v[0]+sx*t,z=v[1]+sz*t,order=(a,b)=>[Math.min(a,b),Math.max(a,b)];
+        result.push({id:`${room.id}_corner_vertex${i}_x`,role:'corner-trim',bounds:[...order(x-sx*w,x+sx*p),base,top,...order(z,z+sz*p)]},{id:`${room.id}_corner_vertex${i}_z`,role:'corner-trim',bounds:[...order(x,x+sx*p),base,top,...order(z-sz*w,z)]});
+       }continue;
+      }
+      const t=region.thickness/2,r={...region.rect,w:region.rect.w+2*t,l:region.rect.l+2*t};const mini={...storey,rooms:[room],walls:[],footprint:{rect:r}};
       mini.rooms=[{...room,boundary:room.boundary.map(e=>({...e,reversed:false}))}];const corners=cornerBoxes(mini,base);
       for(const piece of corners){const [sx,sz]=piece.id.slice((room.id+'_corner_').length).split('_').map(Number),p={x:region.rect.x+sx*region.rect.w/2,z:region.rect.z+sz*region.rect.l/2};
         const incident=storey.walls.filter(w=>[w.start,w.end].some(q=>Math.hypot(q.x-p.x,q.z-p.z)<1e-6));if(incident.length===2 && incident.every(w=>storey.rooms.filter(r=>r.boundary.some(e=>e.wall_id===w.id)).length===1))result.push(piece);}

@@ -98,7 +98,7 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     find('#dcSelectionWidget').hidden = !level || drawing || !!model.openingTool || find('#btnLvDraw').disabled;
     find('#dcLibraryEmpty').hidden = !!model.list.length;
     find('#dcViewTitle').textContent = building ? building.name : 'New building';
-    find('#dcToolStatus').textContent = model.wallTool?'Wall tool · drag inside a floor':model.openingTool ? `${model.openingTool === 'door' ? 'Door' : 'Window'} tool · click a room wall` : drawing ? (model.draw.mode === 'room' ? 'Room tool · drag outside corners' : 'Footprint tool · drag to draw') : 'Select tool';
+    find('#dcToolStatus').textContent = model.wallTool?'Walls · drag from corner or wall':model.openingTool ? `${model.openingTool === 'door' ? 'Door' : 'Window'} tool · click a room wall` : drawing ? (model.draw.mode === 'room' ? 'Room tool · drag outside corners' : 'Footprint tool · drag to draw') : 'Select tool';
     find('#dcSummary').textContent = building ? `${levels.length} level${levels.length === 1 ? '' : 's'} · ${levels.filter(l => l.footprint).length} drawn` : 'No building selected';
     find('#dcCatalogLevel').textContent = level ? label(model.sel) : 'Select a level';
     find('#dcCatalogHelp').textContent = !level ? 'Choose Room to draw four walls and a floor slab.' : drawing ? 'Drag two outside corners in the viewport. Snapped edges light up green.' : 'Redraw the outline or match the level below. Adjust exact dimensions in Properties.';

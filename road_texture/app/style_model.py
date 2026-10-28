@@ -73,7 +73,25 @@ def corner_boxes(storey,base):
         from app.room_plan import room_region,equal
         result=[]
         for room in storey['rooms']:
-            region=room_region(storey,room);t=region['thickness']/2;r={**region['rect'],'w':region['rect']['w']+2*t,'l':region['rect']['l']+2*t}
+            region=room_region(storey,room)
+            if not region['rectangular']:
+                style=get_style(room.get('style_id'))
+                if not style:continue
+                slot=style['slots']['corner'];w=slot['width_m'];p=slot['projection_m'];t=region['thickness']/2;top=base+storey['height_m']
+                # Keep original clockwise order, removing collinear segmentation only.
+                raw=region['points'];ps=[v for i,v in enumerate(raw) if abs((v[0]-raw[i-1][0])*(raw[(i+1)%len(raw)][1]-v[1])-(v[1]-raw[i-1][1])*(raw[(i+1)%len(raw)][0]-v[0]))>1e-6]
+                def sign(v):return (v>0)-(v<0)
+                def ordered(a,b):return (min(a,b),max(a,b))
+                for i,v in enumerate(ps):
+                    a=ps[i-1];b=ps[(i+1)%len(ps)];dx,dz=v[0]-a[0],v[1]-a[1];ex,ez=b[0]-v[0],b[1]-v[1]
+                    if dx*ez-dz*ex<=0:continue
+                    incident=[wall for wall in storey['walls'] if any(equal(q,{'x':v[0],'z':v[1]}) for q in (wall['start'],wall['end']))]
+                    if len(incident)!=2 or any(sum(any(e['wall_id']==wall['id'] for e in r['boundary']) for r in storey['rooms'])!=1 for wall in incident):continue
+                    sx,sz=sign(dz)+sign(ez),-sign(dx)-sign(ex);x,z=v[0]+sx*t,v[1]+sz*t
+                    result.append((f"{room['id']}_corner_vertex{i}_x",'corner-trim',(.24,.28,.32),*ordered(x-sx*w,x+sx*p),base,top,*ordered(z,z+sz*p)))
+                    result.append((f"{room['id']}_corner_vertex{i}_z",'corner-trim',(.24,.28,.32),*ordered(x,x+sx*p),base,top,*ordered(z-sz*w,z)))
+                continue
+            t=region['thickness']/2;r={**region['rect'],'w':region['rect']['w']+2*t,'l':region['rect']['l']+2*t}
             mini={**storey,'walls':[],'rooms':[{**room,'boundary':[{**e,'reversed':False} for e in room['boundary']]}],'footprint':{'rect':r}}
             for piece in corner_boxes(mini,base):
                 sx,sz=map(int,piece[0][len(room['id']+'_corner_'):].split('_')[:2]);p={'x':region['rect']['x']+sx*region['rect']['w']/2,'z':region['rect']['z']+sz*region['rect']['l']/2}

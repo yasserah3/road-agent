@@ -1,3 +1,5 @@
+import {roomRegion} from './plan-model.js';
+import {coverage as polygonCoverage} from './orthogonal.js';
 // Persistent site features and deterministic metre/Y-up geometry; Python parity in site_geometry.py.
 import {entityId} from './building-model.js';
 const E=1e-6,near=(a,b)=>Math.abs(a-b)<E;
@@ -10,6 +12,7 @@ const key=p=>p.map(v=>Number(v.toFixed(6))).join(',');
 export function groundRects(b){
  const s=b.storeys[0];if(!s?.footprint)return [];
  if(!s.rooms.length)return [rectBounds(s.footprint.rect)];
+ const regions=s.rooms.map(r=>roomRegion(s,r));if(regions.some(r=>!r.rectangular))return polygonCoverage(regions.map(r=>r.points),{pad:regions[0].thickness/2}).tiles;
  return s.rooms.map(room=>{const ws=room.boundary.map(e=>s.walls.find(w=>w.id===e.wall_id));if(ws.some(w=>!w))throw new Error('Room boundary references a missing wall.');const t=ws[0].thickness_m/2,ps=ws.flatMap(w=>[w.start,w.end]);return [Math.min(...ps.map(p=>p.x))-t,Math.max(...ps.map(p=>p.x))+t,Math.min(...ps.map(p=>p.z))-t,Math.max(...ps.map(p=>p.z))+t];});
 }
 // Axis-aligned union minus the building. Merge cells into strips; retain exposed boundary edges.

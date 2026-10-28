@@ -1394,10 +1394,11 @@
         <div class="panel-b" id="bdLvBox">
           <section id="bdWallProperties" hidden aria-label="Interior wall drawing">
             <b>Draw interior walls</b>
+            <div class="field"><label for="wallDrawingMode">Drawing mode</label><select id="wallDrawingMode"><option value="room">Room from corner / wall</option><option value="straight">Straight partition</option></select></div>
             <div class="note" id="wallDrawingFeedback" role="status"></div>
             <button type="button" class="btn secondary" id="btnWallStart">Start wall drawing</button>
             <button type="button" class="btn secondary" id="btnWallDone" hidden>Finish drawing</button>
-            <div class="note">Drag inside a room in plan view. A straight partition reaches its opposite boundaries. Repeat for T-junctions. Snap uses the grid and existing wall junctions; hold Ctrl or Alt to draw freely. Finish drawing or Escape restores the previous view and storey visibility.</div>
+            <div class="note">Drag diagonally from a corner to add two walls, or from a wall to add three. Existing walls close the new room. Each room keeps its own floor finish. Straight partition remains available above. Hold Ctrl or Alt for finer placement. Finish drawing or Escape restores the previous view.</div>
           </section>
           <section id="bdPlanProperties" hidden aria-label="Rooms on this storey">
             <b>Rooms on this storey</b>
@@ -1410,7 +1411,7 @@
             <div class="field"><label for="sharedWallSelect">Shared wall</label><select id="sharedWallSelect"></select></div>
             <button type="button" class="btn secondary" id="btnSharedDoor">Add connecting door</button>
             <button type="button" class="btn secondary" id="btnPartitionRemove">Remove shared partition</button>
-            <div class="note">Removing a partition merges rectangular neighbors, removes its hosted openings and keeps the selected room's floor finish. Undo restores both rooms.</div>
+            <div class="note">Removing a partition merges its two rooms, removes their shared openings and keeps the selected room's floor finish. Undo restores both rooms.</div>
             <button type="button" class="btn secondary" id="btnRoomDelete">Delete selected room</button>
             <div class="note" id="planFeedback" role="status"></div>
           </section>
