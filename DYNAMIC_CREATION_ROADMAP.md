@@ -160,7 +160,7 @@ Deferred: general wall-network topology, multi-storey interiors, adaptive stairs
 
 ## Phase 7 — Expand plans and storeys
 
-The rectangular joined-room slice is implemented: shared full/partial edges, T-junctions, one hosted connecting door, room-specific finishes, independent floor duplication and editor-only storey isolation. See `docs/STEP7_JOINED_ROOMS_STOREYS.md`. Free wall editing, split/merge resizing, diagonals and view cutaways remain further work.
+The rectangular joined-room slice is implemented: shared full/partial edges, T-junctions, hosted connecting doors, room-specific finishes, independent floor duplication and editor-only storey isolation. Interior wall drawing now splits existing rectangular rooms and their floor geometry, with independent floor finishes and compatible partition removal. See `docs/STEP7_JOINED_ROOMS_STOREYS.md` and `docs/INTERIOR_WALL_DRAWING.md`. Free wall networks, split/merge resizing, diagonals and view cutaways remain further work.
 
 Work:
 

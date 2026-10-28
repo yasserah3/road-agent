@@ -3,7 +3,7 @@ import {getCatalog} from './style-model.js';
 export function createSiteEditor({state,pushUndo,changed,cancelDrawing,showError}){
  const $=s=>document.querySelector(s);let deckId=null,fenceId=null,feedback='';
  const current=()=>state().cur;
- function commit(action){const b=current();if(!b||state().exporting||state().draw||state().openingTool)return;try{const copy=structuredClone(b),selection=action(copy);siteBoxes(copy);pushUndo();b.site=copy.site;if(selection?.deck)deckId=selection.deck;if(selection?.fence)fenceId=selection.fence;feedback='';changed();}catch(error){feedback=error.message;showError(error.message);render();}}
+ function commit(action){const b=current();if(!b||state().exporting||state().draw||state().openingTool||state().wallTool)return;try{const copy=structuredClone(b),selection=action(copy);siteBoxes(copy);pushUndo();b.site=copy.site;if(selection?.deck)deckId=selection.deck;if(selection?.fence)fenceId=selection.fence;feedback='';changed();}catch(error){feedback=error.message;showError(error.message);render();}}
  function open(){cancelDrawing();const toggle=document.querySelector('[data-dc-panel="inspector"]');if(toggle?.getAttribute('aria-expanded')==='false')toggle.click();$('#bdSiteProperties').open=true;$('#bdSiteProperties').scrollIntoView({block:'start'});render();}
  $('#btnSite').addEventListener('click',open);
  const settings={siteFoundation:'foundation_height_m',siteDeckElevation:'deck_elevation_m',siteDeckThickness:'deck_thickness_m',siteFenceHeight:'deck_fence_height_m',siteFenceSpacing:'deck_fence_spacing_m',siteEntryWidth:'entry_width_m'};
@@ -34,7 +34,7 @@ export function createSiteEditor({state,pushUndo,changed,cancelDrawing,showError
  getCatalog().materials.forEach(m=>$('#siteRunMaterial').add(new Option(m.name,m.id)));
  function set(id,value){const el=$('#'+id);if(document.activeElement!==el)el.value=value??'';}
  function selectMaterial(id,value){const el=$('#'+id);[...el.options].filter(o=>o.dataset.missing).forEach(o=>o.remove());if(value&&![...el.options].some(o=>o.value===value)){const option=new Option('Unavailable: '+value,value);option.dataset.missing='true';el.add(option);}el.value=value||'';}
- function render(){const b=current(),locked=!b||state().exporting||!!state().draw||!!state().openingTool;
+ function render(){const b=current(),locked=!b||state().exporting||!!state().draw||!!state().openingTool||state().wallTool;
   $('#btnSite').disabled=!b||state().exporting;$('#bdSiteProperties').hidden=!b;if(!b)return;
   const s=siteOf(b);if(!s.decks.some(d=>d.id===deckId))deckId=s.decks[0]?.id||null;if(!s.fences.some(f=>f.id===fenceId))fenceId=s.fences[0]?.id||null;
   for(const el of $('#bdSiteProperties').querySelectorAll('input,select,textarea,button'))el.disabled=locked;

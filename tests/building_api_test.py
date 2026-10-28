@@ -7,6 +7,20 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_partitioned_room_floors_roundtrip_export_and_update(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/partitioned-rooms-v2.json').read_text());saved=self.client.post('/api/buildings',json=raw)
+        self.assertEqual(saved.status_code,200,saved.text);bid=saved.json()['id'];scene=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':5})
+        self.assertEqual(scene.status_code,200,scene.text);scene=scene.json();self.assertEqual(scene['scatter']['copies'],4)
+        glb=self.glb_document(self.client.get(scene['url']).content);materials={m.get('extras',{}).get('building_material') for m in glb['materials']};self.assertTrue({'oak','slate','sandstone'}<=materials)
+        loaded=self.client.get('/api/buildings/'+bid).json();self.assertEqual(loaded['storeys'],raw['storeys']);room=loaded['storeys'][0]['rooms'][1];old_floor=loaded['storeys'][0]['rooms'][0]['materials']['floor'];room['materials']['floor']='paint-sage'
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['placements'],scene['placements']);self.assertEqual(refreshed.json()['object'],scene['object'])
+        after=self.client.get('/api/buildings/'+bid).json();self.assertEqual(after['storeys'][0]['rooms'][0]['materials']['floor'],old_floor);self.assertEqual(after['storeys'][1]['rooms'][1]['materials']['floor'],raw['storeys'][1]['rooms'][1]['materials']['floor'])
+
+    def test_invalid_partition_boundary_does_not_replace_saved_room_floors(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/partitioned-rooms-v2.json').read_text());raw['id']='aa9900000002';saved=self.client.post('/api/buildings',json=raw).json();bad=deepcopy(saved);bad['storeys'][0]['rooms'][1]['boundary'][0]['reversed']=not bad['storeys'][0]['rooms'][1]['boundary'][0]['reversed']
+        response=self.client.post('/api/buildings',json=bad);self.assertEqual(response.status_code,400,response.text);self.assertEqual(self.client.get('/api/buildings/'+saved['id']).json()['storeys'],saved['storeys'])
+
     def test_site_roundtrip_publish_and_road_refresh_preserve_source_pivot(self):
         import numpy as np
         from app import objects as OB

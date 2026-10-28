@@ -51,7 +51,7 @@ export const outerRect=r=>({x:r.rect.x,z:r.rect.z,w:r.rect.w+r.thickness,l:r.rec
 export function wallLabel(s,w){const refs=s.rooms.flatMap(r=>r.boundary.filter(e=>e.wall_id===w.id).map(e=>r.name));return `${refs.join(' ↔ ')} · ${near(w.start.z,w.end.z)?'horizontal':'vertical'} ${s.walls.indexOf(w)+1}${refs.length===2?' (shared)':''}`;}
 
 // Rebuild on a detached copy; segment inheritance keeps world-space openings intact.
-function rebuild(s,regions,t){
+function rebuild(s,regions,t,inherit={}){
  const old=s.walls,oldUses=new Map(old.map(w=>[w.id,s.rooms.flatMap(r=>r.boundary.filter(e=>e.wall_id===w.id).map(e=>({room:r.id,reversed:e.reversed})))]));
  const segments=regions.flatMap(r=>{const b=r.rect,ps=[point(b.x-b.w/2,b.z-b.l/2),point(b.x+b.w/2,b.z-b.l/2),point(b.x+b.w/2,b.z+b.l/2),point(b.x-b.w/2,b.z+b.l/2)];return ps.map((start,i)=>({start,end:ps[(i+1)%4],room:r.room}));});
  const vertices=[...segments.flatMap(w=>[w.start,w.end]),...old.flatMap(w=>[w.start,w.end])],walls=[],byKey=new Map(),claimed=new Set(),rooms=regions.map(r=>({...structuredClone(r.room),boundary:[]}));
@@ -70,7 +70,7 @@ function rebuild(s,regions,t){
    }
    const reversed=!equal(wall.start,start),side=reversed?'right':'left';
    const previous=oldUses.get(old.find(w=>on(wall.start,w)&&on(wall.end,w))?.id)||[];
-   if(!previous.some(r=>r.room===edge.room.id))wall.materials[side]=null;
+   if(!previous.some(r=>r.room===edge.room.id||(inherit[edge.room.id]||[]).includes(r.room)))wall.materials[side]=null;
    rooms.find(r=>r.id===edge.room.id).boundary.push({wall_id:wall.id,reversed});
   }
  }
@@ -102,6 +102,31 @@ export function deleteRoom(s,id){
  if(!removed.size)throw new Error('Select a room first.');
  copy.openings=copy.openings.filter(o=>!removed.has(o.wall_id)||plan.uses.get(o.wall_id).length===2);
  rebuild(copy,plan.regions.filter(r=>r.room.id!==id),plan.thickness);Object.assign(s,copy);
+}
+export function splitRoom(s,id,axis,coordinate){
+ const copy=structuredClone(s),plan=roomPlan(copy),r=plan.regions.find(r=>r.room.id===id);
+ if(!r)throw new Error('Start inside a room on the active storey.');
+ if(!['x','z'].includes(axis)||!Number.isFinite(coordinate))throw new Error('Draw a horizontal or vertical partition.');
+ const [x0,x1,z0,z1]=r.bounds,lo=axis==='x'?x0:z0,hi=axis==='x'?x1:z1,t=plan.thickness;
+ if(coordinate-lo-t<.5-E||hi-coordinate-t<.5-E)throw new Error('Both rooms need at least 0.5 m clear floor space. Move the wall away from the room edge.');
+ let serial=2,name;do{name=r.room.name.slice(0,79-String(serial).length)+' '+serial++;}while(s.rooms.some(room=>room.name===name));
+ const first={...r,rect:{...r.rect}},second={room:{...structuredClone(r.room),id:entityId('room'),name},rect:{...r.rect}};
+ if(axis==='x'){first.rect.x=(x0+coordinate)/2;first.rect.w=coordinate-x0;second.rect.x=(coordinate+x1)/2;second.rect.w=x1-coordinate;}
+ else{first.rect.z=(z0+coordinate)/2;first.rect.l=coordinate-z0;second.rect.z=(coordinate+z1)/2;second.rect.l=z1-coordinate;}
+ rebuild(copy,plan.regions.flatMap(region=>region.room.id===id?[first,second]:[region]),t,{[second.room.id]:[r.room.id]});
+ Object.assign(s,copy);return {room_ids:[r.room.id,second.room.id],wall_ids:s.walls.filter(w=>s.rooms.filter(room=>[r.room.id,second.room.id].includes(room.id)&&room.boundary.some(e=>e.wall_id===w.id)).length===2).map(w=>w.id)};
+}
+export function mergeRoomsAtWall(s,wallId,keepId=null){
+ const copy=structuredClone(s),plan=roomPlan(copy),refs=plan.uses.get(wallId);
+ if(refs?.length!==2)throw new Error('Select a shared interior wall. Exterior walls cannot be removed with this tool.');
+ const ids=refs.map(v=>v.room.id),regions=plan.regions.filter(r=>ids.includes(r.room.id)),keep=regions.find(r=>r.room.id===keepId)||regions[0],other=regions.find(r=>r!==keep);
+ const a=keep.bounds,b=other.bounds,x0=Math.min(a[0],b[0]),x1=Math.max(a[1],b[1]),z0=Math.min(a[2],b[2]),z1=Math.max(a[3],b[3]);
+ if(!near((x1-x0)*(z1-z0),keep.rect.w*keep.rect.l+other.rect.w*other.rect.l))throw new Error('These rooms form a non-rectangular region. Keep this partition for now.');
+ const common=new Set([...plan.uses].filter(([id,uses])=>uses.length===2&&uses.every(v=>ids.includes(v.room.id))).map(([id])=>id));
+ copy.openings=copy.openings.filter(o=>!common.has(o.wall_id));
+ const merged={room:keep.room,rect:{x:(x0+x1)/2,z:(z0+z1)/2,w:x1-x0,l:z1-z0}};
+ rebuild(copy,plan.regions.filter(r=>!ids.includes(r.room.id)).concat(merged),plan.thickness,{[keep.room.id]:ids});
+ Object.assign(s,copy);return keep.room.id;
 }
 export function duplicateStorey(model,index){
  const source=model.storeys[index];if(!source||source.kind!=='floor')throw new Error('Select a floor to duplicate.');
