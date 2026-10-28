@@ -39,7 +39,7 @@ This version uses rectangular columns, exterior cladding and rectangular balcony
 
 ## Validation
 
-200 distinct automated checks pass: 105 Python and 95 JavaScript. Python discovery reports 109 because four inherited baseline checks are discovered twice. Checks cover drawn/moved footprints, every exterior face, column height inheritance, partial cladding holes and elevation, invalid gestures, materials, topology rehosting, duplication/undo, browser/Python geometry parity, persistence, GLB export and stable road refresh.
+204 distinct automated checks pass: 105 Python and 99 JavaScript. Python discovery reports 109 because four inherited baseline checks are discovered twice. Checks cover drawn/moved footprints, every exterior face, column height inheritance, partial cladding holes and elevation, invalid gestures, materials, topology rehosting, duplication/undo, browser/Python geometry parity, persistence, GLB export and stable road refresh.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p '*_test.py'

@@ -71,7 +71,7 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false,featureTool:null,featureDragging:false };
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false,featureTool:null,featureDragging:false };
 let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
@@ -165,7 +165,7 @@ resize();
 function tick(){ controls.update(); renderer.render(scene, camera); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
-  if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging))cancelDraw();
+  if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging))cancelDraw();
   renderer.setAnimationLoop(B.visible ? tick : null);
   if(B.visible){ resize(); if(!B.list.length) loadList(); }
 });
@@ -366,7 +366,7 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
-  const openingActive=B.openingTool,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
+  const openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
   if(!B.draw){if(openingActive||wallActive||featureActive)renderAll();return;}
   const d = B.draw;
   if(d.start){ B.cur.storeys[d.i] = JSON.parse(JSON.stringify(d.before)); if(!d.created) B.undo.pop(); }
@@ -397,6 +397,7 @@ host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
   if(featureEditor?.pointerDown(e))return;
   if(wallEditor?.pointerDown(e))return;
+  if(openingEditor?.pointerDown(e))return;
   if(B.draw){
     const lv = B.cur.storeys, y = baseOf(lv, B.draw.i), p = onPlane(e, y);
     if(!p) return;
@@ -414,6 +415,7 @@ host.addEventListener('pointerdown', e => {
 window.addEventListener('pointermove', e => {
   if(featureEditor?.pointerMove(e))return;
   if(wallEditor?.pointerMove(e))return;
+  if(openingEditor?.dragMove(e))return;
   const d = B.draw;
   if(!d || !d.start) return;
   const lv = B.cur.storeys, p = onPlane(e, baseOf(lv, d.i));
@@ -429,6 +431,7 @@ window.addEventListener('pointermove', e => {
 window.addEventListener('pointerup', e => {
   if(featureEditor?.pointerUp(e))return;
   if(wallEditor?.pointerUp(e))return;
+  if(openingEditor?.dragUp(e))return;
   const d = B.draw;
   if(d && d.start){
     const lv = B.cur.storeys, r = rectOf(lv[d.i]), name = levelName(lv, d.i);
@@ -463,7 +466,7 @@ window.addEventListener('keydown', e => {
   if((e.key==='Escape'||e.key==='Enter')&&B.wallTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Escape'&&(B.featureTool||B.featureDragging)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Delete'&&featureEditor?.hasSelection()&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {e.preventDefault();$('#btnFeatureDelete').click();return;}
-  if(e.key==='Escape' && B.openingTool){e.preventDefault();cancelDraw();return;}
+  if(e.key==='Escape' && (B.openingTool||B.openingDragging)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Delete' && B.openingId && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('#btnOpeningDelete').click();return;}
   if(e.key === 'Escape' && B.draw){
     e.preventDefault(); cancelDraw(); return;
@@ -484,7 +487,7 @@ function pushUndo(){
 }
 function undo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.featureDragging){ cancelDraw(); return; }
+  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging){ cancelDraw(); return; }
   if(!B.undo.length) return;
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
@@ -497,7 +500,7 @@ function undo(){
 $('#btnBdUndo').addEventListener('click', undo);
 function redo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.featureDragging){cancelDraw();return;}
+  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging){cancelDraw();return;}
   if(!B.redo.length) return;
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
@@ -956,11 +959,11 @@ editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
-openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>featureEditor?.clearSelection(),baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
 featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
-planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,showError:message=>say(message,'bad')});
-wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
+planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,beginSharedDoor:id=>openingEditor.beginSharedDoor(id),showError:message=>say(message,'bad')});
+wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 renderAll();
 loadList();

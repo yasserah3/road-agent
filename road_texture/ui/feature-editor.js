@@ -48,7 +48,7 @@ export function createFeatureEditor({state,pushUndo,changed,renderAll,cancelDraw
  $('#btnFeatureDelete').addEventListener('click',()=>{if(selected)commit(chosen(),true);});
  for(const id of ['featureMaterial','featureRailMaterial']){$('#'+id).add(new Option('Default',''));getCatalog().materials.forEach(m=>$('#'+id).add(new Option(m.name,m.id)));}
  function facePoint(e,face){const r=canvas.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const n=new THREE.Vector3(face.nx,0,face.nz),p=new THREE.Vector3(face.wall.start.x+face.nx*face.t,0,face.wall.start.z+face.nz*face.t);return ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n,p),new THREE.Vector3());}
- function pointerDown(e){const B=state();if(e.button!==0||e.target!==canvas||B.exporting||B.draw||B.wallTool||B.openingTool)return false;const hit=hitAt(e),id=hit?.object.userData.feature_id,move=expanded&&id&&hit.object.userData.level===B.sel;if(!active()&&!move)return false;if(preferredView==='free'&&!move&&(!hit||hit.object.userData.level!==B.sel))return false;
+ function pointerDown(e){const B=state();if(e.button!==0||e.target!==canvas||B.exporting||B.draw||B.wallTool||B.openingTool||B.openingDragging)return false;const hit=hitAt(e),id=hit?.object.userData.feature_id,move=expanded&&id&&hit.object.userData.level===B.sel;if(!active()&&!move)return false;if(preferredView==='free'&&!move&&(!hit||hit.object.userData.level!==B.sel))return false;
   e.preventDefault();e.stopPropagation();B.press=null;clear();try{
    let f=move?structuredClone(current().features.find(f=>f.id===id)):form(),face=null,p;
    if(move){selected=id;draft=structuredClone(f);}else f.id=createFeature(f.kind).id;
@@ -72,7 +72,7 @@ export function createFeatureEditor({state,pushUndo,changed,renderAll,cancelDraw
   bar.hidden=!expanded||!supported;root.dataset.architecture=String(expanded&&supported);launcher.setAttribute('aria-pressed',String(expanded&&supported));launcher.disabled=!supported||B.exporting;
   const show=supported&&expanded&&!B.draw&&!B.wallTool&&!B.openingTool&&(!!active()||!!selected);panel.hidden=!show;root.dataset.architectureProperties=String(show);
   for(const [id,kind] of [['btnArchitectureColumns','column'],['btnArchitectureBalcony','balcony'],['btnArchitectureCladding','cladding']]){const pressed=kind==='column'?['column','wall-column'].includes(active()):active()===kind;$('#'+id).setAttribute('aria-pressed',String(pressed));$('#'+id).disabled=!supported||B.exporting;}
-  $('#btnArchitectureSelect').setAttribute('aria-pressed',String(!active()));$('#btnArchitectureView').textContent=view&&preferredView==='top'?'Free view':'Top view';$('#btnArchitectureView').disabled=!!stroke||!supported||B.exporting;if(!show)return;
+  $('#btnArchitectureSelect').setAttribute('aria-pressed',String(!active()));$('#btnArchitectureView').textContent=view&&preferredView==='top'?'Free view':'Top view';$('#btnArchitectureView').hidden=!!B.wallTool||!!B.openingTool;$('#btnArchitectureView').disabled=!!stroke||!supported||B.exporting;if(!show)return;
   const f=chosen(),column=['column','wall-column'].includes(f.kind);if(refill&&!stroke)fill(f);const locked=!!stroke||B.exporting;
   for(const el of panel.querySelectorAll('input,select,button'))el.disabled=locked;
   $('#featureTitle').textContent=column?'Columns':f.kind==='balcony'?'Balcony':'Cladding';$('#featureColumnHeight').textContent=`Height: ${s.height_m} m · follows this floor's height.`;
@@ -81,5 +81,5 @@ export function createFeatureEditor({state,pushUndo,changed,renderAll,cancelDraw
   $('#featureFeedback').textContent=feedback||(f.kind==='column'?'Drag a rectangle freely inside a floor. Drag an existing column to move it.':f.kind==='wall-column'?'Start on an exterior wall face and drag outward to draw the column.':f.kind==='balcony'?(f.balcony_type==='interior'?'Drag into the floor from its outside wall, or drag from inside back to that wall. The façade recesses to the balcony boundary.':'Start on an exterior wall face and drag outward to draw the balcony.'):'Switch to Free view and drag a rectangle on the exterior wall to draw cladding.');
  }
  function selectHit(hit){const id=hit.object.userData.feature_id;if(!id){selected=null;render();return false;}cancelDrawing();state().sel=hit.object.userData.level;storeyId=current().id;selected=id;expanded=true;render();showProperties();return true;}
- return {render,selectHit,cancel,pointerDown,pointerMove,pointerUp,hasSelection:()=>!!selected};
+ return {render,selectHit,clearSelection:()=>{selected=null;render();},cancel,pointerDown,pointerMove,pointerUp,hasSelection:()=>!!selected};
 }

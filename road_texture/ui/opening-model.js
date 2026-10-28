@@ -25,6 +25,14 @@ export function validateOpenings(storey) {
 export function createOpening(kind,wall_id,offset_m) {
   return {id:entityId('op'),wall_id,kind,offset_m,width_m:kind==='door'?1:1.2,height_m:kind==='door'?2.1:1.2,sill_m:kind==='door'?0:0.9,facing:'left',asset_id:null};
 }
+export function openingOffsetAtPoint(wall,point,width,snap=v=>v){
+ const n=Math.hypot(wall.end.x-wall.start.x,wall.end.z-wall.start.z);
+ if(![point.x,point.z,width,n].every(Number.isFinite)||n<.001)throw new Error('Invalid opening placement coordinates.');
+ return snap(((point.x-wall.start.x)*(wall.end.x-wall.start.x)+(point.z-wall.start.z)*(wall.end.z-wall.start.z))/n-width/2);
+}
+export function draggedOpeningOffset(wall,opening,start,end,snap=v=>v){
+ return snap(opening.offset_m+(openingOffsetAtPoint(wall,end,0)-openingOffsetAtPoint(wall,start,0)));
+}
 export function addOpening(storey,opening) {
   if(storey.openings.length>=1000) throw new Error('This floor has reached its opening limit.');
   if(storey.openings.some(o=>o.id===opening.id)) throw new Error('Opening identity already exists.');

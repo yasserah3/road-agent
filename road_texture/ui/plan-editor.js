@@ -1,8 +1,7 @@
 import {geometryError} from './room-geometry.js';
 import {siteBoxes} from './site-model.js';
 import {roomPlan,roomRegion,joinRoom,deleteRoom,duplicateStorey,wallLabel} from './plan-model.js';
-import {createOpening,addOpening} from './opening-model.js';
-export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing,fit,showError}){
+export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing,fit,showError,beginSharedDoor}){
  const $=s=>document.querySelector(s),current=()=>state().cur?.storeys[state().sel];let signature='',feedback='';
  $('#bdLvBox').prepend($('#bdPlanProperties'));
  const selected=s=>s?.rooms.find(r=>r.id===state().roomId)||s?.rooms[0];
@@ -17,10 +16,7 @@ export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing
  $('#btnRoomDelete').addEventListener('click',()=>commit((b,s)=>{deleteRoom(s,selected(s).id);return {roomId:s.rooms[0].id};}));
  $('#btnStoreyCopy').addEventListener('click',()=>commit(b=>({index:duplicateStorey(b,state().sel)})));
  $('#storeyVisibility').addEventListener('change',e=>{cancelDrawing();state().storeyVisibility=e.target.value;renderAll();});
- $('#btnSharedDoor').addEventListener('click',()=>commit((b,s)=>{
-  const wall=s.walls.find(w=>w.id===$('#sharedWallSelect').value);if(!wall)throw new Error('Select a shared wall first.');
-  const length=Math.hypot(wall.end.x-wall.start.x,wall.end.z-wall.start.z),o=createOpening('door',wall.id,(length-1)/2);addOpening(s,o);return {openingId:o.id};
- }));
+ $('#btnSharedDoor').addEventListener('click',()=>beginSharedDoor($('#sharedWallSelect').value));
  function render(){
   const B=state(),s=current(),room=selected(s);if(room)B.roomId=room.id;
   const locked=!room||!!geometryError(B.cur)||B.exporting||!!B.draw||!!B.openingTool||B.wallTool;
