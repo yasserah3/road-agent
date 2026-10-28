@@ -11,7 +11,7 @@ import {createFeatureEditor} from './feature-editor.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
-import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, geometryError } from './room-geometry.js';
+import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, storeyRoomBoxes, geometryError } from './room-geometry.js';
 import {foundationHeight,siteBoxes} from './site-model.js';
 import {createSiteEditor} from './site-editor.js';
 import {createWallEditor} from './wall-editor.js';
@@ -206,7 +206,7 @@ function build(){
   const all = new THREE.Box3();
   lv.forEach((l, i) => {
     if(structural(l)){
-      for(const piece of roomBoxes(l, base, B.cur.defaults.slab_thickness_m)){
+      for(const piece of storeyRoomBoxes(B.cur,i,base)){
         const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
         const rgba=piece.colour;
         const finished=needsFinishes(l);

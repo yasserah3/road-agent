@@ -61,7 +61,7 @@ class RoomGeometryTests(unittest.TestCase):
         legacy=check({'levels':[{'h':2,'rect':{'x':0,'z':0,'w':4,'l':4}}]},'cc0000000002')
         b['storeys'].insert(0,legacy['storeys'][0])
         self.assertEqual(len(buildings.boxes(b)),11)
-        self.assertEqual(buildings.boxes(b)[1][5:7],(2,5))
+        self.assertEqual(buildings.boxes(b)[1][5:7],(2,4.8))
 
     def test_unsupported_topology_does_not_publish_incorrect_geometry(self):
         for change in ('opening','endpoint','thickness','room','interior'):

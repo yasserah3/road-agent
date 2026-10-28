@@ -71,7 +71,8 @@ class RoomPlanTests(unittest.TestCase):
     def test_javascript_python_box_and_face_parity(self):
         script="""import fs from 'node:fs';import {buildingBoxes} from './road_texture/ui/room-geometry.js';import {configureCatalog,surfaceFaces} from './road_texture/ui/style-model.js';const b=JSON.parse(fs.readFileSync('tests/fixtures/joined-storeys-v2.json'));configureCatalog(JSON.parse(fs.readFileSync('road_texture/ui/building-catalog.json')));const s=b.storeys[0];const boxes=buildingBoxes(b).filter(p=>p.storey_id===s.id);console.log(JSON.stringify(boxes.map(p=>({id:p.id,bounds:p.bounds,faces:surfaceFaces(p,s)}))));"""
         actual=json.loads(subprocess.check_output(['node','--input-type=module','-e',script],cwd=ROOT,text=True));s=sample()['storeys'][0]
-        expected=room_boxes(s,0,.2);self.assertEqual(len(actual),len(expected))
+        from app.room_geometry import storey_room_boxes
+        expected=storey_room_boxes(sample(),0,0);self.assertEqual(len(actual),len(expected))
         for js,piece in zip(actual,expected):
             self.assertEqual(js['id'],piece[0]);np.testing.assert_allclose(js['bounds'],piece[3:],atol=1e-8)
             faces=surface_faces({'id':piece[0],'role':piece[1],'bounds':piece[3:],'colour':piece[2]},s)

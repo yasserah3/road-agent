@@ -14,7 +14,7 @@ Invalid moves leave the saved design unchanged. Moving preserves opening identit
 
 ## Validation
 
-204 distinct checks pass: 105 Python and 99 JavaScript. Python discovery reports 109 tests because four inherited baseline checks run twice. New checks cover cursor projection in four directions, non-centred grabs, position history and collision rejection.
+210 distinct checks pass: 108 Python and 102 JavaScript. Python discovery reports 112 tests because four inherited baseline checks run twice. New checks cover cursor projection in four directions, non-centred grabs, position history and collision rejection.
 
 Browser verification in an isolated workspace: Walls Top/Free toggling, empty-space orbit, restored original camera on Finish, explicit shared-wall placement at 1.1 m, Move opening to 0.3 m, direct door-leaf drag from 1.1 m to 0.6 m, and undo/redo. No browser errors occurred.
 

@@ -1,3 +1,4 @@
+import {trimUnderSlabs} from './storey-geometry.js';
 import {featureBoxes} from './feature-model.js';
 // Rectangular room authoring and geometry contract, mirrored in app/room_geometry.py.
 import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
@@ -69,6 +70,13 @@ function roomBaseBoxes(storey, base, slab) {
 
 export function roomBoxes(storey,base,slab){const recesses=(storey.features||[]).filter(f=>f.kind==='balcony'&&f.balcony_type==='interior');return [...roomBaseBoxes(storey,base,slab).filter(p=>!recesses.some(f=>p.wall_id===f.wall_id&&p.role==='wall'||p.role==='slab'&&p.id.startsWith(f.balcony_room_id+'_floor'))),...featureBoxes(storey,base)];}
 
+export function storeyRoomBoxes(model,index,base=foundationHeight(model)+elevation(model.storeys,index)){
+ const s=model.storeys[index],slab=model.defaults.slab_thickness_m,above=model.storeys[index+1],pieces=roomBoxes(s,base,slab);
+ if(!above||!structural(above))return pieces;
+ const slabs=roomBoxes(above,base+s.height_m,slab).filter(p=>['slab','balcony'].includes(p.role));
+ return trimUnderSlabs(pieces,slabs);
+}
+
 export function geometryError(model) {
   try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);});if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
 }
@@ -76,7 +84,7 @@ export function buildingBoxes(model) {
   const result=siteBoxes(model);
   model.storeys.forEach((storey,i) => {
     const base=foundationHeight(model)+elevation(model.storeys,i), r=rectOf(storey);
-    if (structural(storey)) result.push(...roomBoxes(storey,base,model.defaults.slab_thickness_m).map(box=>({...box,storey_id:storey.id})));
+    if (structural(storey)) result.push(...storeyRoomBoxes(model,i,base).map(box=>({...box,storey_id:storey.id})));
     else if (r) result.push({id:storey.footprint.id,storey_id:storey.id,role:'block',bounds:[r.x-r.w/2,r.x+r.w/2,base,base+storey.height_m,r.z-r.l/2,r.z+r.l/2]});
   });
   return result;

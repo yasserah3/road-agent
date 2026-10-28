@@ -74,3 +74,13 @@ def room_boxes(storey,base,slab):
     recesses=[f for f in storey.get('features') or [] if f['kind']=='balcony' and f.get('balcony_type')=='interior']
     pieces=[p for p in room_base_boxes(storey,base,slab) if not any(p[1]=='wall' and (p[0]==f['wall_id'] or p[0].startswith(f['wall_id']+'_cut_')) or p[1]=='slab' and p[0].startswith(f['balcony_room_id']+'_floor') for f in recesses)]
     return pieces+[(p['id'],p['role'],(.57,.53,.46),*p['bounds']) for p in feature_boxes(storey,base)]
+
+
+def storey_room_boxes(model,index,base):
+    from app.storey_geometry import trim_under_slabs
+    storey=model['storeys'][index];slab=model['defaults']['slab_thickness_m']
+    pieces=room_boxes(storey,base,slab)
+    above=model['storeys'][index+1] if index+1<len(model['storeys']) else None
+    if not above or not has_structure(above):return pieces
+    slabs=[p for p in room_boxes(above,base+storey['height_m'],slab) if p[1] in ('slab','balcony')]
+    return trim_under_slabs(pieces,slabs)
