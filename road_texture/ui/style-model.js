@@ -24,18 +24,20 @@ export function applyStyle(storey,id,roomId=null){
   const style=getStyle(id);if(!style)throw new Error('Choose an available style.');
   if(!room)throw new Error('Select a room first.');
   room.style_id=id;
-  for(const e of room.boundary){const wall=storey.walls.find(w=>w.id===e.wall_id),inside=e.reversed?'right':'left',outside=e.reversed?'left':'right';wall.materials[inside]=style.materials.interior;if(storey.rooms.filter(r=>r.boundary.some(b=>b.wall_id===wall.id)).length===1)wall.materials[outside]=style.materials.exterior;}
-  room.materials.floor=style.materials.floor;
+  const outdoor=new Set((storey.features||[]).filter(f=>f.balcony_type==='interior').map(f=>f.balcony_room_id));
+  for(const e of room.boundary){const wall=storey.walls.find(w=>w.id===e.wall_id),inside=e.reversed?'right':'left',outside=e.reversed?'left':'right';wall.materials[inside]=style.materials.interior;if(!outdoor.has(room.id)&&storey.rooms.filter(r=>!outdoor.has(r.id)&&r.boundary.some(b=>b.wall_id===wall.id)).length<=1)wall.materials[outside]=style.materials.exterior;}
+  room.materials.floor=style.materials.floor;for(const f of storey.features||[])if(f.balcony_room_id===room.id)f.material_id=style.materials.floor;
 }
 export function applyFinish(storey,role,id,target='all',roomId=null){
   const room=storey.rooms.find(r=>r.id===roomId)||storey.rooms[0];
   if(id!==null && !getMaterial(id))throw new Error('Choose an available finish.');
-  if(role==='floor'){if(!room)throw new Error('Select a room first.');room.materials.floor=id;return;}
+  if(role==='floor'){if(!room)throw new Error('Select a room first.');room.materials.floor=id;for(const f of storey.features||[])if(f.balcony_room_id===room.id)f.material_id=id;return;}
   if(!['interior','exterior'].includes(role))throw new Error('Unknown finish role.');
   const walls=storey.walls.filter(w=>room.boundary.some(e=>e.wall_id===w.id)&&(target==='all'||w.id===target));if(!walls.length)throw new Error('Select a wall first.');
-  for(const wall of walls){const e=room.boundary.find(e=>e.wall_id===wall.id);if(role==='exterior' && storey.rooms.filter(r=>r.boundary.some(e=>e.wall_id===wall.id)).length>1)continue;wall.materials[(role==='interior')!==e.reversed?'left':'right']=id;}
+  const outdoor=new Set((storey.features||[]).filter(f=>f.balcony_type==='interior').map(f=>f.balcony_room_id));
+  for(const wall of walls){const indoor=storey.rooms.find(r=>!outdoor.has(r.id)&&r.boundary.some(e=>e.wall_id===wall.id)),e=(role==='exterior'?indoor:room)?.boundary.find(e=>e.wall_id===wall.id)||room.boundary.find(e=>e.wall_id===wall.id);if(role==='exterior' && storey.rooms.filter(r=>!outdoor.has(r.id)&&r.boundary.some(e=>e.wall_id===wall.id)).length>1)continue;wall.materials[(role==='interior')!==e.reversed?'left':'right']=id;}
 }
-export const needsFinishes=s=>s.rooms.some(r=>!!r.style_id || !!r.materials.floor) || s.walls.some(w=>w.materials.left || w.materials.right);
+export const needsFinishes=s=>!!s.features?.length || s.rooms.some(r=>!!r.style_id || !!r.materials.floor) || s.walls.some(w=>w.materials.left || w.materials.right);
 const DEFAULTS={wall:[.86,.85,.82,1],slab:[.57,.53,.46,1],frame:[.24,.28,.32,1],glass:[.45,.7,.9,.3],'door-leaf':[.40,.25,.13,1]};
 const NORMALS=[[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
 const QUADS=[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[3,7,6,2],[0,1,5,4]];
@@ -51,8 +53,8 @@ export function surfaceFaces(piece,storey,base=0){
   QUADS.forEach((indices,face)=>{
     const normal=NORMALS[face],side=wall && piece.role==='wall' ? normal[0]*(-dz)+normal[2]*dx : 0;
     const surface=Math.abs(side)>.5?(side>0?'left':'right'):piece.role==='slab' && normal[1]>.5?'floor':'edge';
-    const sideRoom=wall && storey.rooms.find(r=>r.boundary.some(e=>e.wall_id===wall.id && e.reversed===(surface==='right')));
-    if(sideRoom)style=getStyle(sideRoom.style_id);else if(wall){const r=storey.rooms.find(r=>r.boundary.some(e=>e.wall_id===wall.id));style=getStyle(r?.style_id);}
+    const outdoor=new Set((storey.features||[]).filter(f=>f.balcony_type==='interior').map(f=>f.balcony_room_id)),sideRoom=wall && storey.rooms.find(r=>!outdoor.has(r.id)&&r.boundary.some(e=>e.wall_id===wall.id && e.reversed===(surface==='right')));
+    if(sideRoom)style=getStyle(sideRoom.style_id);else if(wall){const r=storey.rooms.find(r=>!outdoor.has(r.id)&&r.boundary.some(e=>e.wall_id===wall.id));style=getStyle(r?.style_id);}
     let material_id=null;
     if('material_id' in piece)material_id=piece.material_id;
     else if(piece.role==='wall')material_id=wall.materials[surface==='left'?'left':'right'] ?? style?.materials[sideRoom?'interior':'exterior'] ?? null;

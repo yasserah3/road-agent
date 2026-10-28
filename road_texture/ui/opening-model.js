@@ -1,3 +1,4 @@
+import {featureBoxes} from './feature-model.js';
 // Hosted opening edits and cuboid cuts. Geometry parity: app/opening_geometry.py.
 import { entityId } from './building-model.js';
 export const OPENING_GAP = 0.1;
@@ -24,17 +25,26 @@ export function validateOpenings(storey) {
 export function createOpening(kind,wall_id,offset_m) {
   return {id:entityId('op'),wall_id,kind,offset_m,width_m:kind==='door'?1:1.2,height_m:kind==='door'?2.1:1.2,sill_m:kind==='door'?0:0.9,facing:'left',asset_id:null};
 }
+export function openingOffsetAtPoint(wall,point,width,snap=v=>v){
+ const n=Math.hypot(wall.end.x-wall.start.x,wall.end.z-wall.start.z);
+ if(![point.x,point.z,width,n].every(Number.isFinite)||n<.001)throw new Error('Invalid opening placement coordinates.');
+ return snap(((point.x-wall.start.x)*(wall.end.x-wall.start.x)+(point.z-wall.start.z)*(wall.end.z-wall.start.z))/n-width/2);
+}
+export function draggedOpeningOffset(wall,opening,start,end,snap=v=>v){
+ return snap(opening.offset_m+(openingOffsetAtPoint(wall,end,0)-openingOffsetAtPoint(wall,start,0)));
+}
 export function addOpening(storey,opening) {
   if(storey.openings.length>=1000) throw new Error('This floor has reached its opening limit.');
   if(storey.openings.some(o=>o.id===opening.id)) throw new Error('Opening identity already exists.');
   validateOpenings({...storey,openings:[...storey.openings,opening]});
+  featureBoxes({...storey,openings:[...storey.openings,opening]});
   storey.openings.push(structuredClone(opening)); return opening.id;
 }
 export function updateOpening(storey,id,patch) {
   const index=storey.openings.findIndex(o=>o.id===id); if(index<0) throw new Error('Select an opening first.');
   const next={...storey.openings[index],...patch,id};
   const openings=storey.openings.map((o,i)=>i===index?next:o);
-  validateOpenings({...storey,openings}); storey.openings=openings; return next;
+  validateOpenings({...storey,openings}); featureBoxes({...storey,openings});storey.openings=openings; return next;
 }
 export function duplicateOpening(storey,id) {
   const original=storey.openings.find(o=>o.id===id); if(!original) throw new Error('Select an opening first.');

@@ -106,6 +106,28 @@ class Opening(Record):
     asset_id: MaterialId | None = None
 
 
+class Feature(Record):
+    id: EntityId
+    name: Annotated[str, StringConstraints(min_length=1,max_length=80)] = 'Addition'
+    kind: Literal['column','wall-column','cladding','balcony']
+    wall_id: EntityId | None = None
+    x: Coordinate = 0.0
+    z: Coordinate = 0.0
+    offset_m: Annotated[float, Field(strict=True,ge=0,le=10000,allow_inf_nan=False)] = 0.5
+    width_m: Annotated[float, Field(strict=True,ge=.1,le=200,allow_inf_nan=False)] = .4
+    depth_m: Annotated[float, Field(strict=True,ge=.1,le=10,allow_inf_nan=False)] = .4
+    height_m: Height | None = None
+    thickness_m: Annotated[float, Field(strict=True,ge=.01,le=.5,allow_inf_nan=False)] = .06
+    material_id: MaterialId | None = 'sandstone'
+    balcony_type: Literal['interior','exterior'] | None = None
+    balcony_room_id: EntityId | None = None
+    balcony_parent_id: EntityId | None = None
+    base_m: Annotated[float, Field(strict=True,ge=0,le=100,allow_inf_nan=False)] | None = None
+    railing: bool = True
+    railing_height_m: Annotated[float, Field(strict=True,ge=.4,le=2,allow_inf_nan=False)] = 1.1
+    railing_material_id: MaterialId | None = 'charcoal'
+
+
 class Storey(Record):
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
@@ -114,6 +136,7 @@ class Storey(Record):
     walls: Annotated[list[Wall], Field(max_length=2000)] = Field(default_factory=list)
     rooms: Annotated[list[Room], Field(max_length=1000)] = Field(default_factory=list)
     openings: Annotated[list[Opening], Field(max_length=1000)] = Field(default_factory=list)
+    features: Annotated[list[Feature], Field(max_length=128)] | None = None
 
 
 class Deck(Record):
@@ -179,7 +202,7 @@ class Building(Record):
             if storey.footprint:
                 claim(storey.footprint)
             walls = {wall.id: wall for wall in storey.walls}
-            for entity in [*storey.walls, *storey.rooms, *storey.openings]:
+            for entity in [*storey.walls, *storey.rooms, *storey.openings, *(storey.features or [])]:
                 claim(entity)
             if storey.kind == "roof" and (storey.walls or storey.rooms or storey.openings):
                 raise ValueError("structural entities belong to floor storeys")
@@ -201,6 +224,9 @@ class Building(Record):
             if len(storey.rooms)>1 or storey.rooms and (len(storey.walls)>4 or any(e.reversed for e in storey.rooms[0].boundary)):
                 from app.room_plan import room_plan
                 room_plan(storey.model_dump(mode="json"))
+            if storey.features:
+                from app.feature_geometry import feature_boxes
+                feature_boxes(storey.model_dump(mode='json'))
         if self.site:
             from app.site_geometry import site_boxes
             site_boxes(self.model_dump(mode='json'))
@@ -271,6 +297,12 @@ def check(raw, building_id=None):
     try:
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
+        for s in result['storeys']:
+            if s.get('features') is None:s.pop('features',None)
+            for f in s.get('features') or []:
+                for key in ('base_m','balcony_type','balcony_room_id','balcony_parent_id'):
+                    if f.get(key) is None:f.pop(key,None)
+                if f['kind'] in ('column','wall-column'):f['height_m']=None
         return result
     except ValidationError as exc:
         raise ValueError("; ".join(f"{'.'.join(map(str, e['loc'])) or 'building'}: {e['msg']}" for e in exc.errors())) from exc

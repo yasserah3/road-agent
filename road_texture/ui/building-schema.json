@@ -86,6 +86,204 @@
       "title": "Defaults",
       "type": "object"
     },
+    "Feature": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "Addition",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "column",
+            "wall-column",
+            "cladding",
+            "balcony"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "wall_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wall Id"
+        },
+        "x": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "X",
+          "type": "number"
+        },
+        "z": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "Z",
+          "type": "number"
+        },
+        "offset_m": {
+          "default": 0.5,
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Offset M",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 0.4,
+          "maximum": 200,
+          "minimum": 0.1,
+          "title": "Width M",
+          "type": "number"
+        },
+        "depth_m": {
+          "default": 0.4,
+          "maximum": 10,
+          "minimum": 0.1,
+          "title": "Depth M",
+          "type": "number"
+        },
+        "height_m": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0.1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height M"
+        },
+        "thickness_m": {
+          "default": 0.06,
+          "maximum": 0.5,
+          "minimum": 0.01,
+          "title": "Thickness M",
+          "type": "number"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "sandstone",
+          "title": "Material Id"
+        },
+        "balcony_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "interior",
+                "exterior"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Balcony Type"
+        },
+        "balcony_room_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Balcony Room Id"
+        },
+        "balcony_parent_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Balcony Parent Id"
+        },
+        "base_m": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base M"
+        },
+        "railing": {
+          "default": true,
+          "title": "Railing",
+          "type": "boolean"
+        },
+        "railing_height_m": {
+          "default": 1.1,
+          "maximum": 2,
+          "minimum": 0.4,
+          "title": "Railing Height M",
+          "type": "number"
+        },
+        "railing_material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "charcoal",
+          "title": "Railing Material Id"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "Feature",
+      "type": "object"
+    },
     "Fence": {
       "additionalProperties": false,
       "properties": {
@@ -595,6 +793,22 @@
           "maxItems": 1000,
           "title": "Openings",
           "type": "array"
+        },
+        "features": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Feature"
+              },
+              "maxItems": 128,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Features"
         }
       },
       "required": [

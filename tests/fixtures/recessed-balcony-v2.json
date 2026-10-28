@@ -1,0 +1,576 @@
+{
+  "schema_version": 2,
+  "id": "aa9500000001",
+  "revision": 0,
+  "name": "Recessed balcony",
+  "preset": "room",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "sty_8fb1ed8ee82c4fb194db47a1a57f8a35",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_33ef3b626ff04e91826790cd5bd2725a",
+        "kind": "rectangle",
+        "rect": {
+          "x": 0,
+          "z": 0,
+          "w": 12,
+          "l": 10
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_dc7615bad94d4c62990e0958d8fad97f",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -4.9
+          },
+          "end": {
+            "x": -3.9000000000000004,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_f463781439d548a09e8535973906aa40",
+          "start": {
+            "x": -3.9000000000000004,
+            "z": -4.9
+          },
+          "end": {
+            "x": -3.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_0252b2d0682c4ac386792e87a8d97076",
+          "start": {
+            "x": -3.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "end": {
+            "x": -0.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_b1e321b0d11e4eeb9afae47212e8b8ef",
+          "start": {
+            "x": -0.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "end": {
+            "x": -0.9000000000000004,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_2bb246ae303547d38e5767c4b944243b",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.9000000000000004,
+            "z": -4.9
+          },
+          "end": {
+            "x": 5.8999999999999995,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_a61eded89b374f1d991c9fa75ce99998",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": 5.9,
+            "z": -4.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": 4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_8808a2aba37a45ccbc6430e0c230d733",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": 5.9,
+            "z": 4.9
+          },
+          "end": {
+            "x": -5.9,
+            "z": 4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_b9615294d46443adb37824fb3dd65a9a",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": 4.9
+          },
+          "end": {
+            "x": -5.9,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_8d6667a2c2024effaf671a7c507c09fb",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -3.9000000000000004,
+            "z": -4.9
+          },
+          "end": {
+            "x": -0.9000000000000004,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_47e1d15670b34d27b5888bf8abdcbf60",
+          "name": "Room",
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_dc7615bad94d4c62990e0958d8fad97f",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_f463781439d548a09e8535973906aa40",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_0252b2d0682c4ac386792e87a8d97076",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b1e321b0d11e4eeb9afae47212e8b8ef",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_2bb246ae303547d38e5767c4b944243b",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_a61eded89b374f1d991c9fa75ce99998",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_8808a2aba37a45ccbc6430e0c230d733",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b9615294d46443adb37824fb3dd65a9a",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_108e64393f5a42ed9a02051afe986e94",
+          "name": "Balcony",
+          "materials": {
+            "floor": "slate",
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_8d6667a2c2024effaf671a7c507c09fb",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b1e321b0d11e4eeb9afae47212e8b8ef",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_0252b2d0682c4ac386792e87a8d97076",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_f463781439d548a09e8535973906aa40",
+              "reversed": true
+            }
+          ]
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_b7c51a5bf69a4e8dafbbc289981540b9",
+          "wall_id": "wall_0252b2d0682c4ac386792e87a8d97076",
+          "kind": "door",
+          "offset_m": 1,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ],
+      "features": [
+        {
+          "id": "feature_e044c2259f7645d182c7ee04588c4ae5",
+          "name": "Balcony",
+          "kind": "balcony",
+          "balcony_type": "interior",
+          "wall_id": "wall_8d6667a2c2024effaf671a7c507c09fb",
+          "x": 0,
+          "z": 0,
+          "offset_m": 0,
+          "width_m": 3,
+          "depth_m": 2,
+          "height_m": null,
+          "base_m": 0,
+          "thickness_m": 0.18,
+          "material_id": "slate",
+          "railing": true,
+          "railing_height_m": 1.1,
+          "railing_material_id": "charcoal",
+          "balcony_room_id": "room_108e64393f5a42ed9a02051afe986e94",
+          "balcony_parent_id": "room_47e1d15670b34d27b5888bf8abdcbf60"
+        }
+      ]
+    },
+    {
+      "id": "sty_a130f8953c7f4587baca08ef263b2807",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_d24426973cf04877b509ca2689fa9501",
+        "kind": "rectangle",
+        "rect": {
+          "x": 0,
+          "z": 0,
+          "w": 12,
+          "l": 10
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_51075e2f09344917900531e044f9dfa1",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -4.9
+          },
+          "end": {
+            "x": -3.9000000000000004,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_e691b6ce212c43c6b4db9dd52b9e68e8",
+          "start": {
+            "x": -3.9000000000000004,
+            "z": -4.9
+          },
+          "end": {
+            "x": -3.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_ec9b0262e2a94e7fae32abbcf69eec00",
+          "start": {
+            "x": -3.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "end": {
+            "x": -0.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_b65c0a8f44d04903adf91841342c4a04",
+          "start": {
+            "x": -0.9000000000000004,
+            "z": -2.9000000000000004
+          },
+          "end": {
+            "x": -0.9000000000000004,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_47e026f06f1e4746b78f625cfbc008f0",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.9000000000000004,
+            "z": -4.9
+          },
+          "end": {
+            "x": 5.8999999999999995,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_ff2cab99d6b44173ab3660e18b3ac5e9",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": 5.9,
+            "z": -4.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": 4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_83af4858ce3e42178cfa68d7224c1b67",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": 5.9,
+            "z": 4.9
+          },
+          "end": {
+            "x": -5.9,
+            "z": 4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_08589d5ba29c48e49da4c1739d3287b6",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": 4.9
+          },
+          "end": {
+            "x": -5.9,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_eca64c02d8de4a9da3e2092d2869b86d",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -3.9000000000000004,
+            "z": -4.9
+          },
+          "end": {
+            "x": -0.9000000000000004,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_4110be0cd6554e8d88bb7e33f55595b1",
+          "name": "Room",
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_51075e2f09344917900531e044f9dfa1",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_e691b6ce212c43c6b4db9dd52b9e68e8",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_ec9b0262e2a94e7fae32abbcf69eec00",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b65c0a8f44d04903adf91841342c4a04",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_47e026f06f1e4746b78f625cfbc008f0",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_ff2cab99d6b44173ab3660e18b3ac5e9",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_83af4858ce3e42178cfa68d7224c1b67",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_08589d5ba29c48e49da4c1739d3287b6",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_4410c6acd9bc434fb4fea1e9b88f029b",
+          "name": "Balcony",
+          "materials": {
+            "floor": "slate",
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_eca64c02d8de4a9da3e2092d2869b86d",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b65c0a8f44d04903adf91841342c4a04",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_ec9b0262e2a94e7fae32abbcf69eec00",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_e691b6ce212c43c6b4db9dd52b9e68e8",
+              "reversed": true
+            }
+          ]
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_13ba8f10243644b09678eda797e01263",
+          "wall_id": "wall_ec9b0262e2a94e7fae32abbcf69eec00",
+          "kind": "door",
+          "offset_m": 1,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ],
+      "features": [
+        {
+          "id": "feature_763c0a1a67aa4846aad41cc67098bb5c",
+          "name": "Balcony",
+          "kind": "balcony",
+          "balcony_type": "interior",
+          "wall_id": "wall_eca64c02d8de4a9da3e2092d2869b86d",
+          "x": 0,
+          "z": 0,
+          "offset_m": 0,
+          "width_m": 3,
+          "depth_m": 2,
+          "height_m": null,
+          "base_m": 0,
+          "thickness_m": 0.18,
+          "material_id": "slate",
+          "railing": true,
+          "railing_height_m": 1.1,
+          "railing_material_id": "charcoal",
+          "balcony_room_id": "room_4410c6acd9bc434fb4fea1e9b88f029b",
+          "balcony_parent_id": "room_4110be0cd6554e8d88bb7e33f55595b1"
+        }
+      ]
+    }
+  ],
+  "object": null,
+  "site": null
+}

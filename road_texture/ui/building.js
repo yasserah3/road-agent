@@ -1,3 +1,4 @@
+import {createFeatureEditor} from './feature-editor.js';
 // The Dynamic creation tab: buildings made level by level (app/buildings.py keeps them).
 // A building is a stack of levels from the ground up: legacy boxes or hollow rooms. The ground
 // floor first, then the first floor, the second, and so on, and the roof always on top.
@@ -10,7 +11,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
-import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, geometryError } from './room-geometry.js';
+import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, storeyRoomBoxes, geometryError } from './room-geometry.js';
 import {foundationHeight,siteBoxes} from './site-model.js';
 import {createSiteEditor} from './site-editor.js';
 import {createWallEditor} from './wall-editor.js';
@@ -70,8 +71,8 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false };
-let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, wallEditor=null, gridVisible = true;
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false,featureTool:null,featureDragging:false };
+let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -164,7 +165,7 @@ resize();
 function tick(){ controls.update(); renderer.render(scene, camera); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
-  if(!B.visible&&B.wallTool)cancelDraw();
+  if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging))cancelDraw();
   renderer.setAnimationLoop(B.visible ? tick : null);
   if(B.visible){ resize(); if(!B.list.length) loadList(); }
 });
@@ -205,7 +206,7 @@ function build(){
   const all = new THREE.Box3();
   lv.forEach((l, i) => {
     if(structural(l)){
-      for(const piece of roomBoxes(l, base, B.cur.defaults.slab_thickness_m)){
+      for(const piece of storeyRoomBoxes(B.cur,i,base)){
         const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
         const rgba=piece.colour;
         const finished=needsFinishes(l);
@@ -215,7 +216,7 @@ function build(){
           emissive:sel ? 0x1d4f9a : 0, emissiveIntensity:selectedOpening ? .6 : sel ? .12 : 0 }));
         if(!finished)mesh.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
         mesh.castShadow = mesh.receiveShadow = piece.role!=='glass';
-        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
+        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,feature_id:piece.feature_id,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
         levelsGroup.add(mesh);
         // Slab tiles are implementation cells, not room boundaries or extra walls.
         if(!(piece.role==='slab'&&isJoinedPlan(l))&&(piece.role!=='wall' || piece.id===piece.wall_id)){
@@ -365,8 +366,8 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
-  const openingActive=B.openingTool,wallActive=B.wallTool;wallEditor?.cancel(false);openingEditor?.cancel();
-  if(!B.draw){if(openingActive||wallActive)renderAll();return;}
+  const openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
+  if(!B.draw){if(openingActive||wallActive||featureActive)renderAll();return;}
   const d = B.draw;
   if(d.start){ B.cur.storeys[d.i] = JSON.parse(JSON.stringify(d.before)); if(!d.created) B.undo.pop(); }
   if(d.created){ B.sel = restore(B.cur, d.creation); B.undo.pop(); }
@@ -394,7 +395,9 @@ function drawMessage(){
 }
 host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
+  if(featureEditor?.pointerDown(e))return;
   if(wallEditor?.pointerDown(e))return;
+  if(openingEditor?.pointerDown(e))return;
   if(B.draw){
     const lv = B.cur.storeys, y = baseOf(lv, B.draw.i), p = onPlane(e, y);
     if(!p) return;
@@ -410,7 +413,9 @@ host.addEventListener('pointerdown', e => {
   B.press = { x: e.clientX, y: e.clientY };                       // a click (not a drag) picks a level
 }, true);
 window.addEventListener('pointermove', e => {
+  if(featureEditor?.pointerMove(e))return;
   if(wallEditor?.pointerMove(e))return;
+  if(openingEditor?.dragMove(e))return;
   const d = B.draw;
   if(!d || !d.start) return;
   const lv = B.cur.storeys, p = onPlane(e, baseOf(lv, d.i));
@@ -424,7 +429,9 @@ window.addEventListener('pointermove', e => {
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
+  if(featureEditor?.pointerUp(e))return;
   if(wallEditor?.pointerUp(e))return;
+  if(openingEditor?.dragUp(e))return;
   const d = B.draw;
   if(d && d.start){
     const lv = B.cur.storeys, r = rectOf(lv[d.i]), name = levelName(lv, d.i);
@@ -447,7 +454,7 @@ window.addEventListener('pointerup', e => {
     if(moved > 4 || e.target !== renderer.domElement) return;
     if(B.openingTool){openingEditor.place(e);return;}
     const hit=hitAt(e);
-    if(hit){if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
+    if(hit){if(featureEditor?.selectHit(hit)){renderAll();return;}if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
   }
 });
 function hitAt(e){camera.updateMatrixWorld();ray.setFromCamera(ndc(e),camera);return ray.intersectObjects(levelsGroup.children.filter(o=>o.isMesh&&o.visible),false)[0] || null;}
@@ -457,7 +464,9 @@ window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
   if((e.key==='Escape'||e.key==='Enter')&&B.wallTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();return;}
-  if(e.key==='Escape' && B.openingTool){e.preventDefault();cancelDraw();return;}
+  if(e.key==='Escape'&&(B.featureTool||B.featureDragging)){e.preventDefault();cancelDraw();return;}
+  if(e.key==='Delete'&&featureEditor?.hasSelection()&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {e.preventDefault();$('#btnFeatureDelete').click();return;}
+  if(e.key==='Escape' && (B.openingTool||B.openingDragging)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Delete' && B.openingId && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('#btnOpeningDelete').click();return;}
   if(e.key === 'Escape' && B.draw){
     e.preventDefault(); cancelDraw(); return;
@@ -478,7 +487,7 @@ function pushUndo(){
 }
 function undo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool){ cancelDraw(); return; }
+  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging){ cancelDraw(); return; }
   if(!B.undo.length) return;
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
@@ -491,7 +500,7 @@ function undo(){
 $('#btnBdUndo').addEventListener('click', undo);
 function redo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool){cancelDraw();return;}
+  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging){cancelDraw();return;}
   if(!B.redo.length) return;
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
@@ -809,6 +818,7 @@ window.addEventListener('building-open',event=>open(event.detail));
 function renderMsg(){
   const t = !B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
     : geometryError(B.cur) ? geometryError(B.cur)
+    : B.featureTool ? 'Architecture: drag to draw; drag an addition to move it. Escape finishes.'
     : B.wallTool ? wallEditor?.message()
     : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
@@ -941,7 +951,7 @@ function renderAll(){
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
-  siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); renderMsg();
+  featureEditor?.render();siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
@@ -949,10 +959,11 @@ editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
-openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>featureEditor?.clearSelection(),baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
-planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,showError:message=>say(message,'bad')});
-wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
+planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,beginSharedDoor:id=>openingEditor.beginSharedDoor(id),showError:message=>say(message,'bad')});
+wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 renderAll();
 loadList();

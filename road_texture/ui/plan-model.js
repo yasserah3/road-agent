@@ -1,3 +1,4 @@
+import {featureBoxes} from './feature-model.js';
 import {area,rectPoints,validatePolygon,coverage,hasClearWidth,overlap,paddedContains} from './orthogonal.js';
 // Orthogonal room regions with shared, directed wall references. No meshes.
 import {entityId,setFootprint} from './building-model.js';
@@ -80,10 +81,18 @@ function rebuild(s,regions,t,inherit={}){
   const wn=length(host),hx=(host.end.x-host.start.x)/wn,hz=(host.end.z-host.start.z)/wn,same=dx*hx+dz*hz>0;
   const p=same?a:b;return {...o,wall_id:host.id,offset_m:(p.x-host.start.x)*hx+(p.z-host.start.z)*hz,facing:same?o.facing:o.facing==='left'?'right':'left'};
  });
+ // Keep additions anchored to the same world interval when a wall is segmented.
+ if(s.features)s.features=s.features.map(f=>{
+  if(!f.wall_id)return f;
+  const parent=old.find(w=>w.id===f.wall_id),n=length(parent),dx=(parent.end.x-parent.start.x)/n,dz=(parent.end.z-parent.start.z)/n,a=f.kind==='wall-column'?f.offset_m-f.width_m/2:f.offset_m,b=a+f.width_m,p=point(parent.start.x+dx*a,parent.start.z+dz*a),q=point(parent.start.x+dx*b,parent.start.z+dz*b),host=walls.find(w=>on(p,w)&&on(q,w));
+  if(!host)throw new Error('This edit divides an architectural addition. Move or remove it first.');
+  const hn=length(host),hx=(host.end.x-host.start.x)/hn,hz=(host.end.z-host.start.z)/hn,station=v=>(v.x-host.start.x)*hx+(v.z-host.start.z)*hz;
+  return {...f,wall_id:host.id,offset_m:Math.min(station(p),station(q))+(f.kind==='wall-column'?f.width_m/2:0)};
+ });
  s.walls=walls;s.rooms=rooms;s.openings=openings;
  const ps=segments.map(e=>e.start),x0=Math.min(...ps.map(p=>p.x))-t/2,x1=Math.max(...ps.map(p=>p.x))+t/2,z0=Math.min(...ps.map(p=>p.z))-t/2,z1=Math.max(...ps.map(p=>p.z))+t/2;
  if(x1-x0>2000||z1-z0>2000||[x0,x1,z0,z1].some(v=>Math.abs(v)>5000))throw new Error('Room exceeds the supported building coordinate range.');
- setFootprint(s,{x:(x0+x1)/2,z:(z0+z1)/2,w:x1-x0,l:z1-z0});roomPlan(s);return s;
+ setFootprint(s,{x:(x0+x1)/2,z:(z0+z1)/2,w:x1-x0,l:z1-z0});roomPlan(s);featureBoxes(s);return s;
 }
 export function joinRoom(s,id,side,depth=4,span=null,offset=0){
  const copy=structuredClone(s),plan=roomPlan(copy),r=plan.regions.find(r=>r.room.id===id)||plan.regions[0],t=plan.thickness;
@@ -147,8 +156,8 @@ export function duplicateStorey(model,index){
  const source=model.storeys[index];if(!source||source.kind!=='floor')throw new Error('Select a floor to duplicate.');
  if(model.storeys.length>=200)throw new Error('The building has reached its storey limit.');
  const s=structuredClone(source),ids=new Map();
- for(const record of [s,...(s.footprint?[s.footprint]:[]),...s.walls,...s.rooms,...s.openings]){const id=entityId(record===s?'sty':record===s.footprint?'fp':s.walls.includes(record)?'wall':s.rooms.includes(record)?'room':'op');ids.set(record.id,id);record.id=id;}
- s.rooms.forEach(r=>r.boundary.forEach(e=>e.wall_id=ids.get(e.wall_id)));s.openings.forEach(o=>o.wall_id=ids.get(o.wall_id));
+ for(const record of [s,...(s.footprint?[s.footprint]:[]),...s.walls,...s.rooms,...s.openings,...(s.features||[])]){const id=entityId(record===s?'sty':record===s.footprint?'fp':s.walls.includes(record)?'wall':s.rooms.includes(record)?'room':s.openings.includes(record)?'op':'feature');ids.set(record.id,id);record.id=id;}
+ s.rooms.forEach(r=>r.boundary.forEach(e=>e.wall_id=ids.get(e.wall_id)));s.openings.forEach(o=>o.wall_id=ids.get(o.wall_id));(s.features||[]).forEach(f=>{if(f.wall_id)f.wall_id=ids.get(f.wall_id);if(f.balcony_room_id)f.balcony_room_id=ids.get(f.balcony_room_id);if(f.balcony_parent_id)f.balcony_parent_id=ids.get(f.balcony_parent_id);});
  model.storeys.splice(index+1,0,s);return index+1;
 }
 export function joinedWallBounds(s,w,base){

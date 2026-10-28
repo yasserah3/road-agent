@@ -40,9 +40,10 @@ def level_name(levels, i):
 
 # Public compatibility entry point; the versioned design validator owns normalization.
 from app.building_model import check
-from app.room_geometry import has_structure as structural, room_boxes
+from app.room_geometry import has_structure as structural, room_boxes, storey_room_boxes
 from app.style_model import needs_finishes,surface_faces
 from app.site_geometry import site_boxes
+from app.feature_geometry import feature_boxes
 
 
 def boxes(b):
@@ -53,7 +54,7 @@ def boxes(b):
     levels = b["storeys"]
     for i, lv in enumerate(levels):
         if structural(lv):
-            out.extend(room_boxes(lv, base, b['defaults']['slab_thickness_m']))
+            out.extend(storey_room_boxes(b,i,base))
             base += lv['height_m']
             continue
         r = lv["footprint"]["rect"] if lv["footprint"] else None
@@ -76,11 +77,18 @@ def parts(b):
     b = check(b)
     styled = {}
     site={p['id']:p for p in site_boxes(b)}
+    feature_base=(b.get('site') or {}).get('foundation_height_m',0)
+    for s in b['storeys']:
+        site.update({p['id']:p for p in feature_boxes(s,feature_base)})
+        feature_base+=s['height_m']
     base = (b.get('site') or {}).get('foundation_height_m',0)
-    for storey in b['storeys']:
-        if structural(storey) and needs_finishes(storey):
-            for piece in room_boxes(storey,base,b['defaults']['slab_thickness_m']):
-                styled[piece[0]]=(storey,base)
+    for i,storey in enumerate(b['storeys']):
+        if structural(storey):
+            features={p['id']:p for p in feature_boxes(storey,base)}
+            for piece in storey_room_boxes(b,i,base):
+                if needs_finishes(storey):styled[piece[0]]=(storey,base)
+                original=next((p for name,p in features.items() if piece[0]==name or piece[0].startswith(name+'_cut_ceiling_')),None)
+                if original:site[piece[0]]={**original,'id':piece[0],'bounds':piece[3:]}
         base += storey['height_m']
     images = {}
     out = []

@@ -45,6 +45,7 @@ export function readBuilding(raw) {
   if(model.site){for(const record of [...(model.site.decks||[]),...(model.site.fences||[])])claim(record);}
   model.storeys.forEach((storey, index) => {
     claim(storey);
+    (storey.features||[]).forEach(claim);
     if (!['floor', 'roof'].includes(storey.kind) || !Number.isFinite(storey.height_m) || storey.height_m <= 0) throw new Error('Invalid storey.');
     if (storey.kind === 'roof' && index !== model.storeys.length - 1) throw new Error('Roof must be the final storey.');
     if (storey.footprint) {

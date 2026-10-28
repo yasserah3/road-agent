@@ -1,0 +1,191 @@
+{
+  "schema_version": 2,
+  "id": "aa9600000001",
+  "revision": 0,
+  "name": "Drawn architecture",
+  "preset": "room",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "sty_218c6bef5429403f879ed6ecd1138b3e",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_9dbc90c5e04b477db6239c7db939feee",
+        "kind": "rectangle",
+        "rect": {
+          "x": 0,
+          "z": 0,
+          "w": 12,
+          "l": 10
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_a92e9aba602e438ea5280bceb2600d9c",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -4.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_b36d81a692fc458884e27f9344669e06",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": 5.9,
+            "z": -4.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": 4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_c7b3e8e500f34b59866dcda5f99902c5",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": 5.9,
+            "z": 4.9
+          },
+          "end": {
+            "x": -5.9,
+            "z": 4.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_b97e656361784fbe90209ebfe3dcc141",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": 4.9
+          },
+          "end": {
+            "x": -5.9,
+            "z": -4.9
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_800ca879f38a4656865c3767c7ed2263",
+          "name": "Room",
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_a92e9aba602e438ea5280bceb2600d9c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b36d81a692fc458884e27f9344669e06",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_c7b3e8e500f34b59866dcda5f99902c5",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_b97e656361784fbe90209ebfe3dcc141",
+              "reversed": false
+            }
+          ]
+        }
+      ],
+      "openings": [],
+      "features": [
+        {
+          "id": "feature_273f62c2097940b08d114eb1e88a23bb",
+          "name": "Interior column",
+          "kind": "column",
+          "wall_id": null,
+          "x": 1.4,
+          "z": 1.3,
+          "offset_m": 0.5,
+          "width_m": 0.8,
+          "depth_m": 0.6000000000000001,
+          "height_m": null,
+          "base_m": 0,
+          "thickness_m": 0.06,
+          "material_id": "sandstone",
+          "railing": true,
+          "railing_height_m": 1.1,
+          "railing_material_id": "charcoal"
+        },
+        {
+          "id": "feature_a1ea358ac83c4403868e168b160fb27e",
+          "name": "Exterior column",
+          "kind": "wall-column",
+          "wall_id": "wall_a92e9aba602e438ea5280bceb2600d9c",
+          "x": 0,
+          "z": 0,
+          "offset_m": 2.3000000000000003,
+          "width_m": 0.8,
+          "depth_m": 0.6000000000000001,
+          "height_m": null,
+          "base_m": 0,
+          "thickness_m": 0.06,
+          "material_id": "sandstone",
+          "railing": true,
+          "railing_height_m": 1.1,
+          "railing_material_id": "charcoal"
+        },
+        {
+          "id": "feature_e1da83e5845f4725a8d52182c1fc6ffb",
+          "name": "Cladding",
+          "kind": "cladding",
+          "wall_id": "wall_a92e9aba602e438ea5280bceb2600d9c",
+          "x": 0,
+          "z": 0,
+          "offset_m": 3.9000000000000004,
+          "width_m": 4,
+          "depth_m": 0.4,
+          "height_m": 2,
+          "base_m": 0.5,
+          "thickness_m": 0.06,
+          "material_id": "sandstone",
+          "railing": true,
+          "railing_height_m": 1.1,
+          "railing_material_id": "charcoal"
+        }
+      ]
+    }
+  ],
+  "object": null,
+  "site": null
+}
