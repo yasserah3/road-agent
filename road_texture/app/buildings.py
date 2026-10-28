@@ -42,12 +42,14 @@ def level_name(levels, i):
 from app.building_model import check
 from app.room_geometry import has_structure as structural, room_boxes
 from app.style_model import needs_finishes,surface_faces
+from app.site_geometry import site_boxes
 
 
 def boxes(b):
     """The drawn levels as boxes: (name, kind, colour, x0, x1, y0, y1, z0, z1), from the ground up."""
-    out, base = [], 0.0
     b = check(b)
+    out=[(p['id'],p['role'],(.57,.53,.46),*p['bounds']) for p in site_boxes(b)]
+    base=(b.get('site') or {}).get('foundation_height_m',0)
     levels = b["storeys"]
     for i, lv in enumerate(levels):
         if structural(lv):
@@ -73,7 +75,8 @@ def parts(b):
     from pathlib import Path
     b = check(b)
     styled = {}
-    base = 0.0
+    site={p['id']:p for p in site_boxes(b)}
+    base = (b.get('site') or {}).get('foundation_height_m',0)
     for storey in b['storeys']:
         if structural(storey) and needs_finishes(storey):
             for piece in room_boxes(storey,base,b['defaults']['slab_thickness_m']):
@@ -82,9 +85,9 @@ def parts(b):
     images = {}
     out = []
     for name, kind, colour, x0, x1, y0, y1, z0, z1 in boxes(b):
-        if name in styled:
-            storey,base=styled[name]
-            piece={'id':name,'role':kind,'colour':colour,'bounds':[x0,x1,y0,y1,z0,z1]}
+        if name in styled or name in site:
+            storey,base=styled[name] if name in styled else ({'rooms':[],'walls':[],'openings':[]},0)
+            piece=site[name] if name in site else {'id':name,'role':kind,'colour':colour,'bounds':[x0,x1,y0,y1,z0,z1]}
             for face in surface_faces(piece,storey,base):
                 image=None
                 if face['image']:

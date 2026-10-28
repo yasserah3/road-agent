@@ -54,7 +54,8 @@ export function surfaceFaces(piece,storey,base=0){
     const sideRoom=wall && storey.rooms.find(r=>r.boundary.some(e=>e.wall_id===wall.id && e.reversed===(surface==='right')));
     if(sideRoom)style=getStyle(sideRoom.style_id);else if(wall){const r=storey.rooms.find(r=>r.boundary.some(e=>e.wall_id===wall.id));style=getStyle(r?.style_id);}
     let material_id=null;
-    if(piece.role==='wall')material_id=wall.materials[surface==='left'?'left':'right'] ?? style?.materials[sideRoom?'interior':'exterior'] ?? null;
+    if('material_id' in piece)material_id=piece.material_id;
+    else if(piece.role==='wall')material_id=wall.materials[surface==='left'?'left':'right'] ?? style?.materials[sideRoom?'interior':'exterior'] ?? null;
     else if(piece.role==='slab')material_id=surface==='floor'?(owner.materials.floor ?? style?.materials.floor ?? null):(style?.materials.exterior ?? null);
     else if(piece.role==='corner-trim')material_id=style?.slots.corner.material_id ?? null;
     else if(piece.role==='frame')material_id=style?.slots[opening?.kind==='door'?'door_frame':'window_frame'].material_id ?? null;

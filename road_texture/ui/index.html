@@ -1303,6 +1303,7 @@
       </div>
       <div class="dc-tool-group" role="group" aria-label="Finishes">
         <button type="button" class="dc-tool" id="btnStyles" disabled title="Choose modular styles and independent wall finishes"><svg><use href="#dc-icon-wall"/></svg><span>Finishes</span></button>
+        <button type="button" class="dc-tool" id="btnSite" disabled title="Edit foundations, deck outlines and fences"><svg><use href="#dc-icon-floor"/></svg><span>Site</span></button>
       </div>
       <div class="dc-tool-group" role="group" aria-label="Viewport options">
         <button type="button" class="dc-tool" id="btnSnap" aria-pressed="true" title="Snap to edges on the level below"><svg><use href="#dc-icon-rect"/></svg><span>Snap</span></button>
@@ -1342,6 +1343,52 @@
     </section>
     <aside class="dc-inspector" id="dcInspector" aria-label="Selection properties">
       <div class="dc-pane-heading">Properties<button type="button" class="dc-button dc-icon-button" data-dc-panel="inspector" aria-label="Collapse properties" title="Collapse properties">›</button></div>
+      <details id="bdSiteProperties" class="dc-site" hidden aria-label="Foundations, decks and fences">
+        <summary>Foundations, decks &amp; fences</summary>
+        <div class="note" id="siteFeedback" role="status"></div>
+        <details open><summary>Foundation</summary>
+          <div class="field"><label for="siteFoundation">Foundation height (m)</label><input type="number" id="siteFoundation" min="0" max="10" step="0.1"></div>
+          <div class="field"><label for="siteFoundationMaterial">Foundation finish</label><select id="siteFoundationMaterial"></select></div>
+          <div class="note">Raises every floor and supports the ground-floor footprint. Set 0 to remove.</div>
+        </details>
+        <details open><summary>Decks</summary>
+          <div class="field"><label for="siteDeckSide">Add deck on side</label><select id="siteDeckSide"><option value="front">Front</option><option value="right">Right</option><option value="back">Back</option><option value="left">Left</option></select></div>
+          <div class="field"><label for="siteDeckDepth">New deck depth (m)</label><input type="number" id="siteDeckDepth" value="3" min="0.5" max="200" step="0.5"></div>
+          <button type="button" class="btn secondary" id="btnDeckAdd">Add deck outline</button>
+          <div class="field"><label for="siteDeckSelect">Deck outline</label><select id="siteDeckSelect"></select></div>
+          <div class="field"><label for="siteDeckName">Deck name</label><input id="siteDeckName" maxlength="80"></div>
+          <div class="field"><label for="siteDeckW">Deck width (m)</label><input type="number" id="siteDeckW" min="0.5" max="200" step="0.5"></div>
+          <div class="field"><label for="siteDeckL">Deck length (m)</label><input type="number" id="siteDeckL" min="0.5" max="200" step="0.5"></div>
+          <div class="field"><label for="siteDeckX">Deck centre X (m)</label><input type="number" id="siteDeckX" step="0.5"></div>
+          <div class="field"><label for="siteDeckZ">Deck centre Z (m)</label><input type="number" id="siteDeckZ" step="0.5"></div>
+          <button type="button" class="btn secondary" id="btnDeckDelete">Delete deck outline</button>
+          <div class="field"><label for="siteDeckElevation">Deck above floor (m)</label><input type="number" id="siteDeckElevation" min="-10" max="10" step="0.1"></div>
+          <div class="field"><label for="siteDeckThickness">Deck thickness (m)</label><input type="number" id="siteDeckThickness" min="0.05" max="1" step="0.05"></div>
+          <div class="field"><label for="siteDeckMaterial">Deck finish</label><select id="siteDeckMaterial"></select></div>
+          <label class="dc-site-check"><input type="checkbox" id="siteDeckSupports"> Show deck supports</label>
+          <label class="dc-site-check"><input type="checkbox" id="siteDeckFence"> Fence deck perimeter</label>
+          <div class="field"><label for="siteFenceHeight">Deck fence height (m)</label><input type="number" id="siteFenceHeight" min="0.4" max="3" step="0.1"></div>
+          <div class="field"><label for="siteFenceSpacing">Deck post spacing (m)</label><input type="number" id="siteFenceSpacing" min="0.4" max="5" step="0.1"></div>
+          <div class="field"><label for="siteFenceMaterial">Deck fence finish</label><select id="siteFenceMaterial"></select></div>
+          <div class="field"><label for="siteEntrySide">Deck entry side</label><select id="siteEntrySide"><option value="front">Front</option><option value="right">Right</option><option value="back">Back</option><option value="left">Left</option><option value="none">None</option></select></div>
+          <div class="field"><label for="siteEntryWidth">Entry gap (m)</label><input type="number" id="siteEntryWidth" min="0" max="5" step="0.1"></div>
+          <div class="note">Touching outlines merge; walls clip away overlapping deck area. Height, finish and fencing apply to all deck outlines. One entry opens on the longest exposed edge of the chosen side. Supports are visual; stairs are a later step.</div>
+        </details>
+        <details><summary>Independent fence runs</summary>
+          <div class="field"><label for="siteFenceSelect">Fence run</label><select id="siteFenceSelect"></select></div>
+          <label for="siteFencePoints">Fence points: X, Z per line (m)</label><textarea id="siteFencePoints" rows="4" placeholder="-6, -6&#10;6, -6&#10;6, 6"></textarea>
+          <div class="note">Horizontal or vertical segments. Blank points create an L-shaped run around the building. To add another run, enter its new points, then Add.</div>
+          <button type="button" class="btn secondary" id="btnFenceAdd">Add fence run</button>
+          <div class="field"><label for="siteFenceName">Fence name</label><input id="siteFenceName" maxlength="80"></div>
+          <label class="dc-site-check"><input type="checkbox" id="siteFenceClosed"> Close loop</label>
+          <div class="field"><label for="siteRunHeight">Fence height (m)</label><input type="number" id="siteRunHeight" value="1.1" min="0.4" max="3" step="0.1"></div>
+          <div class="field"><label for="siteRunBase">Fence above ground (m)</label><input type="number" id="siteRunBase" value="0" min="0" max="10" step="0.1"></div>
+          <div class="field"><label for="siteRunSpacing">Fence post spacing (m)</label><input type="number" id="siteRunSpacing" value="1.8" min="0.4" max="5" step="0.1"></div>
+          <div class="field"><label for="siteRunMaterial">Fence finish</label><select id="siteRunMaterial"><option value="">Default</option></select></div>
+          <button type="button" class="btn secondary" id="btnFenceApply">Apply fence changes</button>
+          <button type="button" class="btn secondary" id="btnFenceDelete">Delete fence run</button>
+        </details>
+      </details>
       <section class="panel">
         <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">

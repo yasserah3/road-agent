@@ -3,6 +3,7 @@ import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
 import { validateOpenings, cutWallBoxes } from './opening-model.js';
 import { getStyle,cornerBoxes } from './style-model.js';
 import {roomPlan,outerRect,joinedWallBounds,planSlabs} from './plan-model.js';
+import {foundationHeight,siteBoxes} from './site-model.js';
 
 export const structural = storey => !!storey && ['walls', 'rooms', 'openings'].some(key => storey[key].length);
 const close = (a, b) => Math.abs(a-b) <= 1e-6;
@@ -64,12 +65,12 @@ export function roomBoxes(storey, base, slab) {
 }
 
 export function geometryError(model) {
-  try { model?.storeys.forEach(rectangleRoom); return null; } catch (error) { return error.message; }
+  try { model?.storeys.forEach(rectangleRoom);if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
 }
 export function buildingBoxes(model) {
-  const result=[];
+  const result=siteBoxes(model);
   model.storeys.forEach((storey,i) => {
-    const base=elevation(model.storeys,i), r=rectOf(storey);
+    const base=foundationHeight(model)+elevation(model.storeys,i), r=rectOf(storey);
     if (structural(storey)) result.push(...roomBoxes(storey,base,model.defaults.slab_thickness_m).map(box=>({...box,storey_id:storey.id})));
     else if (r) result.push({id:storey.footprint.id,storey_id:storey.id,role:'block',bounds:[r.x-r.w/2,r.x+r.w/2,base,base+storey.height_m,r.z-r.l/2,r.z+r.l/2]});
   });

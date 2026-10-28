@@ -11,6 +11,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, geometryError } from './room-geometry.js';
+import {foundationHeight,siteBoxes} from './site-model.js';
+import {createSiteEditor} from './site-editor.js';
 import {createPlanEditor} from './plan-editor.js';
 import {roomRegion,isJoinedPlan} from './plan-model.js';
 import { createOpeningEditor } from './opening-editor.js';
@@ -44,8 +46,8 @@ const saveSnap = () => { try{ localStorage.setItem('rta.building.snap', JSON.str
 const SIDES = { x0: 'left', x1: 'right', z0: 'front', z1: 'back' };
 const free = e => e.altKey || e.ctrlKey;                      // Alt or Ctrl held: no snapping
 const hasRoof = lv => lv.length > 0 && lv[lv.length - 1].kind === 'roof';
-const baseOf = elevation;
-const objectSource = b => JSON.stringify({name:b.name,defaults:b.defaults,storeys:b.storeys});
+const baseOf = (storeys,index)=>foundationHeight(B.cur)+elevation(storeys,index);
+const objectSource = b => JSON.stringify({name:b.name,defaults:b.defaults,storeys:b.storeys,site:b.site});
 const m = v => `${+(Math.round(v * 100) / 100).toFixed(2)}`;
 const rectBox = r => ({ x0: r.x - r.w / 2, x1: r.x + r.w / 2, z0: r.z - r.l / 2, z1: r.z + r.l / 2 });
 // the parts of a level's rectangle past the one below it: rectangles (x0, x1, z0, z1), and how far it sticks out
@@ -68,7 +70,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingId:null,roomId:null,storeyVisibility:'all' };
-let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, gridVisible = true;
+let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -197,7 +199,7 @@ function build(){
   levelsGroup.clear();
   const lv = B.cur ? B.cur.storeys : [];
   if(geometryError(B.cur)) return new THREE.Box3();
-  let base = 0;
+  let base = foundationHeight(B.cur);
   const all = new THREE.Box3();
   lv.forEach((l, i) => {
     if(structural(l)){
@@ -249,6 +251,11 @@ function build(){
     }
     base += l.height_m;
   });
+  if(B.cur)for(const piece of siteBoxes(B.cur)){
+    const mesh=finishedMesh(piece,{rooms:[],walls:[],openings:[]},0,false,false);
+    mesh.castShadow=mesh.receiveShadow=true;mesh.userData={site:true,site_id:piece.entity_id,role:piece.role};
+    mesh.visible=B.storeyVisibility!=='active'||B.sel<=0;levelsGroup.add(mesh);all.expandByObject(mesh);
+  }
   levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel;});
   // the front arrow just past the building; the sun's shadows cover it
   ground.position.y = Math.min(0, all.isEmpty() ? 0 : all.min.y) - 0.03;
@@ -408,7 +415,7 @@ window.addEventListener('pointermove', e => {
   const [x0, x1] = [Math.min(d.start[0], x), Math.max(d.start[0], x)], [z0, z1] = [Math.min(d.start[1], z), Math.max(d.start[1], z)];
   d.tooSmall = x1-x0 < Math.max(MIN_M,2*d.thickness+0.5) || z1-z0 < Math.max(MIN_M,2*d.thickness+0.5);
   const r = {x:(x0+x1)/2,z:(z0+z1)/2,w:Math.max(d.mode === 'room' ? 2*d.thickness+0.5 : 0.5,x1-x0),l:Math.max(d.mode === 'room' ? 2*d.thickness+0.5 : 0.5,z1-z0)};
-  try { if(d.mode === 'room') setRectangleRoom(lv[d.i],r,d.thickness); else setFootprint(lv[d.i],r); } catch(error) { d.tooSmall = true; }
+  try { if(d.mode === 'room') setRectangleRoom(lv[d.i],r,d.thickness); else setFootprint(lv[d.i],r);siteBoxes(B.cur); } catch(error) { d.tooSmall = true; }
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
@@ -434,7 +441,7 @@ window.addEventListener('pointerup', e => {
     if(moved > 4 || e.target !== renderer.domElement) return;
     if(B.openingTool){openingEditor.place(e);return;}
     const hit=hitAt(e);
-    if(hit){ openingEditor.selectHit(hit); renderAll(); }
+    if(hit){if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
   }
 });
 function hitAt(e){camera.updateMatrixWorld();ray.setFromCamera(ndc(e),camera);return ray.intersectObjects(levelsGroup.children.filter(o=>o.isMesh&&o.visible),false)[0] || null;}
@@ -662,6 +669,7 @@ $('#btnRoof').addEventListener('click', () => {
 $('#btnLvDelete').addEventListener('click', () => {
   const lv = B.cur && B.cur.storeys, i = B.sel;
   if(!lv || i < 0 || i >= lv.length) return;
+  try{siteBoxes({...B.cur,storeys:lv.filter((s,k)=>k!==i)});}catch(error){say(error.message,'bad');return;}
   if(B.draw) endDraw();
   pushUndo();
   const name = levelName(lv, i);
@@ -675,6 +683,7 @@ $('#btnLvDelete').addEventListener('click', () => {
 function moveLevel(i, d){
   const lv = B.cur.storeys, j = i + d;
   if(j < 0 || j >= lv.length || lv[i].kind === 'roof' || lv[j].kind === 'roof') return;
+  try{const ordered=[...lv];[ordered[i],ordered[j]]=[ordered[j],ordered[i]];siteBoxes({...B.cur,storeys:ordered});}catch(error){say(error.message,'bad');return;}
   if(B.draw) endDraw();
   pushUndo();
   const was = levelName(lv, i), other = levelName(lv, j);
@@ -710,7 +719,7 @@ for(const id of ['roomName','roomWallThickness','roomSlabThickness']){
         const v=parseFloat(el.value); if(!Number.isFinite(v)) return;
         const thickness=Math.min(5,Math.max(0.02,v));
         if(id==='roomWallThickness') setRectangleRoom(storey,rectOf(storey),thickness);
-        else B.cur.defaults.slab_thickness_m=thickness;
+        else {siteBoxes({...B.cur,defaults:{...B.cur.defaults,slab_thickness_m:thickness}});B.cur.defaults.slab_thickness_m=thickness;}
       }
       el.setCustomValidity(''); changed();
     }catch(error){ el.setCustomValidity(error.message); openingEditor?.showError(error.message); say(error.message,'bad'); }
@@ -724,6 +733,7 @@ FIELDS.forEach(([id, key]) => {
   el.addEventListener('blur',()=>renderAll());
   el.addEventListener('input', () => {
     const l = B.cur && B.cur.storeys[B.sel]; if(!l) return;
+    const before=structuredClone(l);
     const v = parseFloat(el.value); if(!Number.isFinite(v)) return;
     try {
       if(key === 'height_m') { const height=Math.min(100,Math.max(.1,v));if(structural(l)) setRoomHeight(l,height);else l.height_m=height; }
@@ -732,7 +742,8 @@ FIELDS.forEach(([id, key]) => {
         r[key]=key === 'w' || key === 'l' ? Math.min(2000,Math.max(room ? 2*room.thickness+0.5 : 0.5,v)) : Math.min(5000,Math.max(-5000,v));
         if(room) setRectangleRoom(l,r,room.thickness); else setFootprint(l,r);
       }
-    } catch(error){ openingEditor?.showError(error.message);say(error.message,'bad'); return; }
+      siteBoxes(B.cur);
+    } catch(error){Object.assign(l,before);openingEditor?.showError(error.message);say(error.message,'bad');return;}
     changed();
   });
 });
@@ -920,7 +931,7 @@ function renderAll(){
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
-  planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); renderMsg();
+  siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
@@ -929,6 +940,7 @@ editorShell = createBuildingShell({
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
 planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 renderAll();

@@ -39,6 +39,32 @@
       "title": "BoundaryEdge",
       "type": "object"
     },
+    "Deck": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "Deck",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/Rect"
+        }
+      },
+      "required": [
+        "id",
+        "rect"
+      ],
+      "title": "Deck",
+      "type": "object"
+    },
     "Defaults": {
       "additionalProperties": false,
       "properties": {
@@ -58,6 +84,78 @@
         }
       },
       "title": "Defaults",
+      "type": "object"
+    },
+    "Fence": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "Fence",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "maxItems": 32,
+          "minItems": 2,
+          "title": "Points",
+          "type": "array"
+        },
+        "closed": {
+          "default": false,
+          "title": "Closed",
+          "type": "boolean"
+        },
+        "height_m": {
+          "default": 1.1,
+          "maximum": 3,
+          "minimum": 0.4,
+          "title": "Height M",
+          "type": "number"
+        },
+        "base_m": {
+          "default": 0.0,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Base M",
+          "type": "number"
+        },
+        "post_spacing_m": {
+          "default": 1.8,
+          "maximum": 5,
+          "minimum": 0.4,
+          "title": "Post Spacing M",
+          "type": "number"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "charcoal",
+          "title": "Material Id"
+        }
+      },
+      "required": [
+        "id",
+        "points"
+      ],
+      "title": "Fence",
       "type": "object"
     },
     "Footprint": {
@@ -310,6 +408,135 @@
       "title": "RoomMaterials",
       "type": "object"
     },
+    "Site": {
+      "additionalProperties": false,
+      "properties": {
+        "foundation_height_m": {
+          "default": 0.0,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Foundation Height M",
+          "type": "number"
+        },
+        "foundation_material": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "sandstone",
+          "title": "Foundation Material"
+        },
+        "deck_elevation_m": {
+          "default": 0.0,
+          "maximum": 10,
+          "minimum": -10,
+          "title": "Deck Elevation M",
+          "type": "number"
+        },
+        "deck_thickness_m": {
+          "default": 0.18,
+          "maximum": 1,
+          "minimum": 0.05,
+          "title": "Deck Thickness M",
+          "type": "number"
+        },
+        "deck_material": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "oak",
+          "title": "Deck Material"
+        },
+        "deck_supports": {
+          "default": true,
+          "title": "Deck Supports",
+          "type": "boolean"
+        },
+        "deck_fence": {
+          "default": false,
+          "title": "Deck Fence",
+          "type": "boolean"
+        },
+        "deck_fence_height_m": {
+          "default": 1.1,
+          "maximum": 3,
+          "minimum": 0.4,
+          "title": "Deck Fence Height M",
+          "type": "number"
+        },
+        "deck_fence_spacing_m": {
+          "default": 1.8,
+          "maximum": 5,
+          "minimum": 0.4,
+          "title": "Deck Fence Spacing M",
+          "type": "number"
+        },
+        "deck_fence_material": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "charcoal",
+          "title": "Deck Fence Material"
+        },
+        "entry_side": {
+          "default": "front",
+          "enum": [
+            "none",
+            "front",
+            "right",
+            "back",
+            "left"
+          ],
+          "title": "Entry Side",
+          "type": "string"
+        },
+        "entry_width_m": {
+          "default": 1.2,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Entry Width M",
+          "type": "number"
+        },
+        "decks": {
+          "items": {
+            "$ref": "#/$defs/Deck"
+          },
+          "maxItems": 32,
+          "title": "Decks",
+          "type": "array"
+        },
+        "fences": {
+          "items": {
+            "$ref": "#/$defs/Fence"
+          },
+          "maxItems": 32,
+          "title": "Fences",
+          "type": "array"
+        }
+      },
+      "title": "Site",
+      "type": "object"
+    },
     "Storey": {
       "additionalProperties": false,
       "properties": {
@@ -524,6 +751,17 @@
       ],
       "default": null,
       "title": "Object"
+    },
+    "site": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Site"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

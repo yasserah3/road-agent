@@ -23,7 +23,7 @@ DEFAULTS={'wall':[.86,.85,.82,1],'slab':[.57,.53,.46,1],'frame':[.24,.28,.32,1],
 
 def surface_faces(piece,storey,base=0):
     x0,x1,y0,y1,z0,z1=piece['bounds']
-    owner=next((r for r in storey['rooms'] if piece['id'].startswith(r['id']+'_')),storey['rooms'][0]);style=get_style(owner.get('style_id'))
+    owner=next((r for r in storey['rooms'] if piece['id'].startswith(r['id']+'_')),storey['rooms'][0] if storey['rooms'] else {});style=get_style(owner.get('style_id'))
     corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]
     wall=next((w for w in storey['walls'] if w['id']==piece.get('wall_id') or w['id']==piece['id'] or piece['id'].startswith(w['id']+'_cut_')),None)
     opening=next((o for o in storey['openings'] if o['id']==piece.get('opening_id') or piece['id'].startswith(o['id']+'_')),None)
@@ -38,7 +38,8 @@ def surface_faces(piece,storey,base=0):
         if side_room:style=get_style(side_room.get('style_id'))
         elif wall:style=get_style(next((r for r in storey['rooms'] if any(e['wall_id']==wall['id'] for e in r['boundary'])),{}).get('style_id'))
         mid=None;style_m=style['materials'] if style else {}
-        if piece['role']=='wall':mid=wall['materials']['left' if surface=='left' else 'right'] or style_m.get('interior' if side_room else 'exterior')
+        if 'material_id' in piece:mid=piece['material_id']
+        elif piece['role']=='wall':mid=wall['materials']['left' if surface=='left' else 'right'] or style_m.get('interior' if side_room else 'exterior')
         elif piece['role']=='slab':mid=(owner['materials']['floor'] or style_m.get('floor')) if surface=='floor' else style_m.get('exterior')
         elif piece['role']=='corner-trim':mid=style['slots']['corner']['material_id'] if style else None
         elif piece['role']=='frame':mid=style['slots']['door_frame' if opening and opening['kind']=='door' else 'window_frame']['material_id'] if style else None

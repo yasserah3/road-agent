@@ -7,6 +7,30 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_site_roundtrip_publish_and_road_refresh_preserve_source_pivot(self):
+        import numpy as np
+        from app import objects as OB
+        raw=json.loads((Path(__file__).parent/'fixtures/site-v2.json').read_text());raw['id']='aa8800000002';site=raw.pop('site')
+        response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text);saved=response.json();bid=saved['id']
+        first=self.client.post('/api/buildings/'+bid+'/object').json();oid=first['id'];wall=raw['storeys'][0]['walls'][0]['id']
+        def wall_positions():return np.vstack([p['pos'] for p in OB.load_saved(self.server.OBJECTS/oid) if p['name'].startswith(wall)])
+        before=wall_positions();saved=self.client.get('/api/buildings/'+bid).json();saved['site']=site
+        response=self.client.post('/api/buildings',json=saved);self.assertEqual(response.status_code,200,response.text)
+        scene=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':6});self.assertEqual(scene.status_code,200,scene.text);scene=scene.json()
+        self.assertEqual(scene['object'],oid);self.assertEqual(scene['scatter']['copies'],4)
+        after=wall_positions();np.testing.assert_allclose(after[:,[0,2]],before[:,[0,2]],atol=1e-6);np.testing.assert_allclose(after[:,1],before[:,1]+.8,atol=1e-6)
+        glb=self.glb_document(self.client.get(scene['url']).content)
+        self.assertTrue(any(m.get('extras',{}).get('building_material')=='sandstone' for m in glb['materials']))
+        loaded=self.client.get('/api/buildings/'+bid).json();self.assertEqual(loaded['site'],site);loaded['site']['foundation_height_m']=1.2
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['placements'],scene['placements'])
+
+    def test_invalid_site_edit_does_not_overwrite_saved_design(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/site-v2.json').read_text());saved=self.client.post('/api/buildings',json=raw).json();broken=deepcopy(saved)
+        broken['site']['decks'][0]['rect']['w']=-2
+        response=self.client.post('/api/buildings',json=broken);self.assertEqual(response.status_code,400,response.text)
+        self.assertEqual(self.client.get('/api/buildings/'+saved['id']).json()['site'],saved['site'])
+
     def test_joined_storeys_save_reload_publish_and_road_export(self):
         raw=json.loads((Path(__file__).parent/'fixtures/joined-storeys-v2.json').read_text())
         saved=self.client.post('/api/buildings',json=raw)
