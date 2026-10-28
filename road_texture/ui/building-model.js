@@ -1,3 +1,4 @@
+import {validateRoof,roofHeight} from './roof-model.js';
 // Canonical design data. Three.js objects, selection, and network state are not saved.
 export const SCHEMA_VERSION = 2;
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -21,13 +22,17 @@ export const hasStructure = model => !!model?.storeys.some(s => s.walls.length |
 
 export function setFootprint(storey, rect) {
   if (rect === null) { storey.footprint = null; return; }
-  storey.footprint = { id: storey.footprint?.id || entityId('fp'), kind: 'rectangle', rect: { ...rect } };
+  const footprint={ id: storey.footprint?.id || entityId('fp'), kind: 'rectangle', rect: { ...rect } };
+  const next={...storey,footprint};
+  if(storey.roof){next.height_m=roofHeight(rect,storey.roof);validateRoof(next);}
+  Object.assign(storey,next);
 }
 
 export function serializeBuilding(model) {
   const result = clone(model);
   delete result.migration_required;
   delete result.export_revision;
+  for(const s of result.storeys||[])if(s.roof==null)delete s.roof;
   if(result.site==null)delete result.site;
   return result;
 }
@@ -52,6 +57,7 @@ export function readBuilding(raw) {
       claim(storey.footprint);
       if (storey.footprint.kind !== 'rectangle') throw new Error('Unsupported footprint type.');
     }
+    validateRoof(storey);
     for (const key of ['walls', 'rooms', 'openings']) {
       if (!Array.isArray(storey[key])) throw new Error(`Missing ${key} design records.`);
       storey[key].forEach(claim);

@@ -522,6 +522,73 @@
       "title": "Rect",
       "type": "object"
     },
+    "Roof": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "default": "gable",
+          "enum": [
+            "flat",
+            "gable",
+            "hip",
+            "shed"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "pitch_deg": {
+          "default": 30,
+          "maximum": 75,
+          "minimum": 0,
+          "title": "Pitch Deg",
+          "type": "number"
+        },
+        "eave_height_m": {
+          "default": 0.2,
+          "maximum": 10,
+          "minimum": 0.1,
+          "title": "Eave Height M",
+          "type": "number"
+        },
+        "axis": {
+          "default": "x",
+          "enum": [
+            "x",
+            "z"
+          ],
+          "title": "Axis",
+          "type": "string"
+        },
+        "reverse": {
+          "default": false,
+          "title": "Reverse",
+          "type": "boolean"
+        },
+        "overhang_m": {
+          "default": 0.25,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Overhang M",
+          "type": "number"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "slate",
+          "title": "Material Id"
+        }
+      },
+      "title": "Roof",
+      "type": "object"
+    },
     "Room": {
       "additionalProperties": false,
       "properties": {
@@ -793,6 +860,17 @@
           "maxItems": 1000,
           "title": "Openings",
           "type": "array"
+        },
+        "roof": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Roof"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "features": {
           "anyOf": [

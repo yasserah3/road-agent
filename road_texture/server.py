@@ -1358,8 +1358,9 @@ def building_object(bid: str):
             raise HTTPException(400, "draw at least one level first")
         allp = np.vstack([p["pos"] for p in parts])
         lo, hi = allp.min(axis=0), allp.max(axis=0)
-        # Keep the source footprint's pivot when an open door swings outside it.
-        envelope = [box[3:] for box in BLD.boxes(b) if box[1] not in ("frame", "glass", "door-leaf", "corner-trim","foundation","deck","deck-support","fence-post","fence-rail","column","cladding","balcony","balcony-rail","balcony-post")]
+        # Keep the floor footprint's pivot when doors, decoration or a roof project outside it.
+        roof_ids={s['id'] for s in b['storeys'] if s.get('roof')}
+        envelope = [box[3:] for box in BLD.boxes(b) if box[0] not in roof_ids and box[1] not in ("frame", "glass", "door-leaf", "corner-trim","foundation","deck","deck-support","fence-post","fence-rail","column","cladding","balcony","balcony-rail","balcony-post")]
         if not envelope:envelope=[box[3:] for box in BLD.boxes(b)]
         cx = (min(box[0] for box in envelope) + max(box[1] for box in envelope)) / 2
         cz = (min(box[4] for box in envelope) + max(box[5] for box in envelope)) / 2
