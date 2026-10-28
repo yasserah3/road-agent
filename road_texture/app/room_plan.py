@@ -1,10 +1,16 @@
 """Orthogonal joined-room validation and non-overlapping wall/slab coverage."""
 import math
-from shapely.geometry import Polygon, box
+from shapely.geometry import Polygon, box, Point
 from app.opening_geometry import validate_openings
 
 EPS=1e-6
 def near(a,b):return abs(a-b)<EPS
+
+def coordinates(values):
+    out=[]
+    for v in sorted(set(values)):
+        if not out or v-out[-1]>EPS:out.append(v)
+    return out
 def equal(a,b):return near(a['x'],b['x']) and near(a['z'],b['z'])
 def on(p,w):
     return abs((p['x']-w['start']['x'])*(w['end']['z']-w['start']['z'])-(p['z']-w['start']['z'])*(w['end']['x']-w['start']['x']))<EPS and all(min(w['start'][k],w['end'][k])-EPS<=p[k]<=max(w['start'][k],w['end'][k])+EPS for k in ('x','z'))
@@ -18,15 +24,34 @@ def room_region(s,room):
     if any(not equal(p,vertices[(i+1)%len(vertices)]) for i,p in enumerate(ends)):raise ValueError('Room boundary must be a closed ordered loop.')
     poly=Polygon([(p['x'],p['z']) for p in vertices]);x0,z0,x1,z1=poly.bounds
     area=sum(p['x']*vertices[(i+1)%len(vertices)]['z']-vertices[(i+1)%len(vertices)]['x']*p['z'] for i,p in enumerate(vertices))/2
-    if not poly.is_valid or not near(area,(x1-x0)*(z1-z0)) or any(not(near(w['start']['x'],w['end']['x']) or near(w['start']['z'],w['end']['z'])) for w in walls):raise ValueError('Rooms must be axis-aligned rectangles with clockwise boundaries.')
-    return {'room':room,'walls':walls,'thickness':walls[0]['thickness_m'],'bounds':[x0,x1,z0,z1],'rect':{'x':(x0+x1)/2,'z':(z0+z1)/2,'w':x1-x0,'l':z1-z0}}
+    if not poly.is_valid or area<=EPS or any(not(near(w['start']['x'],w['end']['x']) or near(w['start']['z'],w['end']['z'])) for w in walls):raise ValueError('Rooms must be simple clockwise orthogonal polygons.')
+    points=[(p['x'],p['z']) for p in vertices]
+    points=[p for i,p in enumerate(points) if abs((p[0]-points[i-1][0])*(points[(i+1)%len(points)][1]-p[1])-(p[1]-points[i-1][1])*(points[(i+1)%len(points)][0]-p[0]))>EPS]
+    return {'points':points,'rectangular':near(area,(x1-x0)*(z1-z0)),'room':room,'walls':walls,'thickness':walls[0]['thickness_m'],'bounds':[x0,x1,z0,z1],'rect':{'x':(x0+x1)/2,'z':(z0+z1)/2,'w':x1-x0,'l':z1-z0}}
+
+def polygon_tiles(points,pad=0):
+    poly=Polygon(points).buffer(pad,join_style=2) if pad else Polygon(points)
+    xs=sorted(set(p[0]+d for p in points for d in (-abs(pad),abs(pad))));zs=sorted(set(p[1]+d for p in points for d in (-abs(pad),abs(pad))))
+    return [[xs[i],xs[i+1],zs[j],zs[j+1]] for i in range(len(xs)-1) for j in range(len(zs)-1) if poly.covers(Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2))]
+
+def clear_width(points,minimum):
+    xs=sorted(set(p[0] for p in points));zs=sorted(set(p[1] for p in points));poly=Polygon(points)
+    cells={(i,j) for i in range(len(xs)-1) for j in range(len(zs)-1) if poly.covers(Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2))}
+    for i,j in cells:
+        a=b=i;c=d=j
+        while (a-1,j) in cells:a-=1
+        while (b+1,j) in cells:b+=1
+        while (i,c-1) in cells:c-=1
+        while (i,d+1) in cells:d+=1
+        if xs[b+1]-xs[a]<minimum-EPS or zs[d+1]-zs[c]<minimum-EPS:return False
+    return bool(cells)
 
 def room_plan(s):
     if s['kind']!='floor' or not s['rooms'] or not s['footprint']:raise ValueError('A room plan needs a floor and closed rooms.')
-    if len(s['rooms'])>100:raise ValueError('Use at most 100 rectangular rooms per storey.')
+    if len(s['rooms'])>100:raise ValueError('Use at most 100 rooms per storey.')
     regions=[room_region(s,r) for r in s['rooms']];t=s['walls'][0]['thickness_m'];uses={w['id']:[] for w in s['walls']}
     for r in regions:
-        if min(r['rect']['w'],r['rect']['l'])-t<.5-EPS:raise ValueError('Room needs at least 0.5 m clear interior width and length.')
+        if not clear_width(r['points'],.5+t):raise ValueError('Room needs at least 0.5 m clear interior width and length.')
         for e in r['room']['boundary']:uses[e['wall_id']].append({'room':r['room'],'reversed':e['reversed']})
     for w in s['walls']:
         refs=uses[w['id']]
@@ -35,7 +60,7 @@ def room_plan(s):
         if math.hypot(w['end']['x']-w['start']['x'],w['end']['z']-w['start']['z'])<=t+EPS:raise ValueError('Keep junctions more than one wall thickness apart.')
     for i,r in enumerate(regions):
         for other in regions[:i]:
-            if box(r['bounds'][0],r['bounds'][2],r['bounds'][1],r['bounds'][3]).intersection(box(other['bounds'][0],other['bounds'][2],other['bounds'][1],other['bounds'][3])).area>EPS:raise ValueError('Room interiors cannot overlap.')
+            if Polygon(r['points']).intersection(Polygon(other['points'])).area>EPS:raise ValueError('Room interiors cannot overlap.')
     for i,a in enumerate(s['walls']):
         for b in s['walls'][:i]:
             h=near(a['start']['z'],a['end']['z']);bh=near(b['start']['z'],b['end']['z'])
@@ -68,6 +93,15 @@ def wall_bounds(s,w,base):
 
 def plan_slabs(s,base,slab):
     plan=room_plan(s);t=plan['thickness']/2
+    if any(not r['rectangular'] for r in plan['regions']):
+        rs=[{**r,'poly':Polygon(r['points']).buffer(EPS,join_style=2),'outer':Polygon(r['points']).buffer(t+EPS,join_style=2)} for r in plan['regions']]
+        xs=coordinates(p[0]+d for r in rs for p in r['points'] for d in (-t,t));zs=coordinates(p[1]+d for r in rs for p in r['points'] for d in (-t,t));out=[]
+        for i in range(len(xs)-1):
+            for j in range(len(zs)-1):
+                p=Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2)
+                r=next((r for r in rs if r['poly'].covers(p)),None) or next((r for r in rs if r['outer'].covers(p)),None)
+                if r:out.append((f"{r['room']['id']}_floor_{i}_{j}",'slab',(.57,.53,.46),xs[i],xs[i+1],base-slab,base,zs[j],zs[j+1]))
+        return out
     rs=[{**r,'b':[r['bounds'][0]-t,r['bounds'][1]+t,r['bounds'][2]-t,r['bounds'][3]+t]} for r in plan['regions']]
     xs=sorted(set(v for r in rs for v in r['b'][:2]));zs=sorted(set(v for r in rs for v in r['b'][2:]));out=[]
     for i in range(len(xs)-1):

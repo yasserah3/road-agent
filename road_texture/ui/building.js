@@ -217,7 +217,8 @@ function build(){
         mesh.castShadow = mesh.receiveShadow = piece.role!=='glass';
         mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
         levelsGroup.add(mesh);
-        if(piece.role!=='wall' || piece.id===piece.wall_id){
+        // Slab tiles are implementation cells, not room boundaries or extra walls.
+        if(!(piece.role==='slab'&&isJoinedPlan(l))&&(piece.role!=='wall' || piece.id===piece.wall_id)){
           const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:selectedOpening ? 0x4fe08a : sel ? 0x8fb6f2 : 0x555b62}));
           edges.position.copy(mesh.position); edges.userData.level=i;levelsGroup.add(edges);
         }
@@ -714,7 +715,7 @@ function renderRoomProperties(storey){
   }
   const r=room.rect;
   $('#roomWallThickness').disabled=B.exporting||!!B.draw||B.wallTool||isJoinedPlan(storey);
-  $('#bdRoomInterior').textContent=`Clear interior: ${m(r.w-2*room.thickness)} × ${m(r.l-2*room.thickness)} m. Slab thickness applies to all rooms in this building.`;
+  $('#bdRoomInterior').textContent=room.rectangular===false?'Shaped room: independent floor finish. Slab thickness applies to every room.':`Clear interior: ${m(r.w-2*room.thickness)} × ${m(r.l-2*room.thickness)} m. Slab thickness applies to all rooms in this building.`;
 }
 for(const id of ['roomName','roomWallThickness','roomSlabThickness']){
   const el=$('#'+id);
@@ -812,7 +813,7 @@ function renderMsg(){
     : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
     : !B.cur.storeys.length ? 'Choose Room, or add a floor for the box workflow.'
-    : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} × ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls` : null;
+    : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} × ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls${rectangleRoom(B.cur.storeys[B.sel],B.roomId).rectangular===false?' · shaped room bounds':''}` : null;
   msgEl.hidden = !t; if(t) msgEl.textContent = t;
 }
 function renderLevels(){
@@ -897,8 +898,7 @@ function renderPlans(){
       if(!structural(l))svg += R(rectBox(rectOf(l)), `fill="${hex(colourOf(lv, i))}" fill-opacity=".85" stroke="${i === B.sel ? '#8FB6F2' : '#E4E7EA'}" stroke-width="${i === B.sel ? 2 : 1.2}"`);
       if(structural(l) && !geometryError(B.cur)){
         const t=rectangleRoom(l).thickness, b=rectBox(rectOf(l));
-        for(const room of l.rooms){const r=roomRegion(l,room),[a,c,d,e]=r.bounds;svg+=R({x0:a-t/2,x1:c+t/2,z0:d-t/2,z1:e+t/2},'fill="#dbd9d1" stroke="#E4E7EA" stroke-width="1"');}
-        for(const room of l.rooms){const r=roomRegion(l,room),[a,c,d,e]=r.bounds;svg+=R({x0:a+t/2,x1:c-t/2,z0:d+t/2,z1:e-t/2},'fill="#444b53" stroke="#E4E7EA" stroke-width="1"');}
+        for(const room of l.rooms){const r=roomRegion(l,room);svg+=`<polygon points="${r.points.map(p=>p.join(',')).join(' ')}" fill="${room.id===B.roomId?'#546478':'#444b53'}" stroke="#dbd9d1" stroke-width="${t}"/>`;}
         for(const o of l.openings){
           const wall=l.walls.find(w=>w.id===o.wall_id), bounds=wallBox(wall,o.offset_m,o.offset_m+o.width_m,0,1,t+.02);
           svg+=R({x0:bounds[0],x1:bounds[1],z0:bounds[4],z1:bounds[5]},'fill="#444b53" stroke="none"');

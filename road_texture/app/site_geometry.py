@@ -12,6 +12,9 @@ def ground_rects(b):
     if not b['storeys'] or not b['storeys'][0]['footprint']:return []
     s=b['storeys'][0]
     if not s['rooms']:return [rect_bounds(s['footprint']['rect'])]
+    from app.room_plan import room_region,polygon_tiles
+    regions=[room_region(s,r) for r in s['rooms']]
+    if any(not r['rectangular'] for r in regions):return [tile for r in regions for tile in polygon_tiles(r['points'],r['thickness']/2)]
     out=[]
     for r in s['rooms']:
         ws=[next((w for w in s['walls'] if w['id']==e['wall_id']),None) for e in r['boundary']]

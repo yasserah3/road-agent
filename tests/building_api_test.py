@@ -7,6 +7,15 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_corner_wall_drag_floors_roundtrip_glb_and_road_refresh(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/room-drag-v2.json').read_text());saved=self.client.post('/api/buildings',json=raw)
+        self.assertEqual(saved.status_code,200,saved.text);bid=saved.json()['id'];loaded=self.client.get('/api/buildings/'+bid).json();self.assertEqual(loaded['storeys'],raw['storeys'])
+        response=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':5});self.assertEqual(response.status_code,200,response.text);scene=response.json()
+        glb=self.glb_document(self.client.get(scene['url']).content);materials={m.get('extras',{}).get('building_material') for m in glb['materials']};self.assertTrue({'oak','slate','sandstone'}<=materials)
+        loaded=self.client.get('/api/buildings/'+bid).json();old=deepcopy(loaded);loaded['storeys'][0]['rooms'][1]['materials']['floor']='paint-sage';self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200)
+        refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['placements'],scene['placements']);self.assertEqual(refreshed.json()['object'],scene['object'])
+        after=self.client.get('/api/buildings/'+bid).json();self.assertEqual(after['storeys'][0]['rooms'][0]['materials'],old['storeys'][0]['rooms'][0]['materials']);self.assertEqual(after['storeys'][1],old['storeys'][1])
+
     def test_partitioned_room_floors_roundtrip_export_and_update(self):
         raw=json.loads((Path(__file__).parent/'fixtures/partitioned-rooms-v2.json').read_text());saved=self.client.post('/api/buildings',json=raw)
         self.assertEqual(saved.status_code,200,saved.text);bid=saved.json()['id'];scene=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':5})
