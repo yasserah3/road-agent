@@ -116,6 +116,9 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 .dc-catalog-tab[aria-selected=true]{color:#d6e7ff;border-bottom-color:#8bb5f0}
 .dc-catalog-caption{font-size:10px;color:#91a3bb;margin-left:auto;white-space:nowrap}
 .dc-catalog-body{padding:10px 12px;overflow:auto;scrollbar-width:thin;min-width:0}
+#pane-create #bdFeatures{margin:10px 0;border:1px solid #465b76;border-radius:5px;background:#26303b}
+#pane-create #bdFeatures>summary{padding:10px;font-weight:600;cursor:pointer}
+#pane-create #bdFeatures input[type=text]{min-width:0;width:100%;box-sizing:border-box;background:#1c232b;color:#e2eaf5;border:1px solid #4b596b;border-radius:4px;padding:7px}
 .dc-catalog-panel{display:flex;gap:10px;align-items:stretch;min-height:100%}
 #pane-create .bd-presets{display:flex;gap:8px;align-items:stretch}
 #pane-create .bd-preset,.dc-asset{flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:130px;min-height:104px;padding:8px;border-radius:6px;border:1px solid #465467;background:linear-gradient(145deg,#303d4c,#29333f);color:#d9e4f2;font-size:11px;cursor:pointer}

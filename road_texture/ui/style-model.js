@@ -35,7 +35,7 @@ export function applyFinish(storey,role,id,target='all',roomId=null){
   const walls=storey.walls.filter(w=>room.boundary.some(e=>e.wall_id===w.id)&&(target==='all'||w.id===target));if(!walls.length)throw new Error('Select a wall first.');
   for(const wall of walls){const e=room.boundary.find(e=>e.wall_id===wall.id);if(role==='exterior' && storey.rooms.filter(r=>r.boundary.some(e=>e.wall_id===wall.id)).length>1)continue;wall.materials[(role==='interior')!==e.reversed?'left':'right']=id;}
 }
-export const needsFinishes=s=>s.rooms.some(r=>!!r.style_id || !!r.materials.floor) || s.walls.some(w=>w.materials.left || w.materials.right);
+export const needsFinishes=s=>!!s.features?.length || s.rooms.some(r=>!!r.style_id || !!r.materials.floor) || s.walls.some(w=>w.materials.left || w.materials.right);
 const DEFAULTS={wall:[.86,.85,.82,1],slab:[.57,.53,.46,1],frame:[.24,.28,.32,1],glass:[.45,.7,.9,.3],'door-leaf':[.40,.25,.13,1]};
 const NORMALS=[[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
 const QUADS=[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[3,7,6,2],[0,1,5,4]];

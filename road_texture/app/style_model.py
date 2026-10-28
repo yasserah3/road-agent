@@ -13,7 +13,7 @@ def get_catalog():
 def get_style(sid):return next((s for s in get_catalog()['styles'] if s['id']==sid),None)
 def get_material(mid):return next((m for m in get_catalog()['materials'] if m['id']==mid),None)
 def needs_finishes(storey):
-    return any(r.get('style_id') or r['materials']['floor'] for r in storey['rooms']) or any(w['materials']['left'] or w['materials']['right'] for w in storey['walls'])
+    return bool(storey.get('features')) or any(r.get('style_id') or r['materials']['floor'] for r in storey['rooms']) or any(w['materials']['left'] or w['materials']['right'] for w in storey['walls'])
 
 
 NORMALS=[(0,0,1),(0,0,-1),(1,0,0),(-1,0,0),(0,1,0),(0,-1,0)]

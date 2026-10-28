@@ -7,6 +7,21 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_architecture_additions_save_publish_glb_refresh_and_stable_pivot(self):
+        import numpy as np
+        from app import objects as OB
+        raw=json.loads((Path(__file__).parent/'fixtures/architecture-v2.json').read_text());plain=deepcopy(raw)
+        for s in plain['storeys']:s.pop('features',None)
+        self.assertEqual(self.client.post('/api/buildings',json=plain).status_code,200);first=self.client.post('/api/buildings/'+raw['id']+'/object').json();oid=first['id'];wall=raw['storeys'][0]['walls'][1]['id']
+        def positions():return np.vstack([p['pos'] for p in OB.load_saved(self.server.OBJECTS/oid) if p['name'].startswith(wall)])
+        before=positions();loaded=self.client.get('/api/buildings/'+raw['id']).json()
+        for a,b in zip(loaded['storeys'],raw['storeys']):a['features']=b['features']
+        saved=self.client.post('/api/buildings',json=loaded);self.assertEqual(saved.status_code,200,saved.text)
+        scene=self.client.post('/api/buildings/'+raw['id']+'/road-preview',json={'count':2,'gap_m':5});self.assertEqual(scene.status_code,200,scene.text);scene=scene.json();np.testing.assert_allclose(positions(),before,atol=1e-6)
+        glb=self.glb_document(self.client.get(scene['url']).content);materials={m.get('extras',{}).get('building_material') for m in glb['materials']};self.assertTrue({'brick-warm','sandstone','slate','charcoal'}<=materials)
+        loaded=self.client.get('/api/buildings/'+raw['id']).json();self.assertEqual(loaded['storeys'][1]['features'],raw['storeys'][1]['features']);loaded['storeys'][1]['features'][-1]['depth_m']=2.5
+        self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200);refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['placements'],scene['placements']);self.assertEqual(refreshed.json()['object'],oid)
+
     def test_corner_wall_drag_floors_roundtrip_glb_and_road_refresh(self):
         raw=json.loads((Path(__file__).parent/'fixtures/room-drag-v2.json').read_text());saved=self.client.post('/api/buildings',json=raw)
         self.assertEqual(saved.status_code,200,saved.text);bid=saved.json()['id'];loaded=self.client.get('/api/buildings/'+bid).json();self.assertEqual(loaded['storeys'],raw['storeys'])

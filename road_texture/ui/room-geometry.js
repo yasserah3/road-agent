@@ -1,3 +1,4 @@
+import {featureBoxes} from './feature-model.js';
 // Rectangular room authoring and geometry contract, mirrored in app/room_geometry.py.
 import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
 import { validateOpenings, cutWallBoxes } from './opening-model.js';
@@ -40,6 +41,7 @@ export function setRectangleRoom(storey, rect, thickness = 0.2) {
   const walls = points.map(([x,z],i) => ({ ...(old?.walls[i] || {id:entityId('wall'),height_m:null,materials:{left:null,right:null}}), start:{x,z}, end:{x:points[(i+1)%4][0],z:points[(i+1)%4][1]}, thickness_m:thickness }));
   const room = old?.room || { id:entityId('room'), name:'Room', materials:{floor:null,ceiling:null},style_id:null };
   validateOpenings({...storey,walls});
+  featureBoxes({...storey,walls,rooms:[{...room,boundary:walls.map(w=>({wall_id:w.id,reversed:false}))}],footprint:{rect}});
   setFootprint(storey,rect);
   storey.walls = walls;
   storey.rooms = [{...room,boundary:walls.map(wall => ({wall_id:wall.id,reversed:false}))}];
@@ -49,10 +51,11 @@ export function setRoomHeight(storey,height) {
   if(!Number.isFinite(height) || height<0.1 || height>100) throw new Error('Wall height must be between 0.1 and 100 m.');
   const walls=storey.walls.map(w=>({...w,height_m:null}));
   validateOpenings({...storey,height_m:height,walls});
+  featureBoxes({...storey,height_m:height,walls});
   storey.height_m=height; storey.walls=walls;
 }
 
-export function roomBoxes(storey, base, slab) {
+function roomBaseBoxes(storey, base, slab) {
   if((storey.rooms.length>1 || storey.walls.length>4 || storey.rooms[0]?.boundary.some(e=>e.reversed))){
     const plan=roomPlan(storey);
     return [...storey.walls.flatMap(w=>{const owner=plan.uses.get(w.id)[0].room;return cutWallBoxes(w,joinedWallBounds(storey,w,base),storey.openings,base,getStyle(owner.style_id));}),...cornerBoxes(storey,base),...planSlabs(storey,base,slab)];
@@ -64,8 +67,10 @@ export function roomBoxes(storey, base, slab) {
   return [...layout.walls.flatMap((wall,i) => cutWallBoxes(wall,bounds[i],storey.openings,base,getStyle(layout.room.style_id))), ...cornerBoxes(storey,base), {id:layout.room.id+'_floor',role:'slab',bounds:[x0,x1,base-slab,base,z0,z1]}];
 }
 
+export function roomBoxes(storey,base,slab){return [...roomBaseBoxes(storey,base,slab),...featureBoxes(storey,base)];}
+
 export function geometryError(model) {
-  try { model?.storeys.forEach(rectangleRoom);if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
+  try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);});if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
 }
 export function buildingBoxes(model) {
   const result=siteBoxes(model);

@@ -43,6 +43,7 @@ from app.building_model import check
 from app.room_geometry import has_structure as structural, room_boxes
 from app.style_model import needs_finishes,surface_faces
 from app.site_geometry import site_boxes
+from app.feature_geometry import feature_boxes
 
 
 def boxes(b):
@@ -76,6 +77,10 @@ def parts(b):
     b = check(b)
     styled = {}
     site={p['id']:p for p in site_boxes(b)}
+    feature_base=(b.get('site') or {}).get('foundation_height_m',0)
+    for s in b['storeys']:
+        site.update({p['id']:p for p in feature_boxes(s,feature_base)})
+        feature_base+=s['height_m']
     base = (b.get('site') or {}).get('foundation_height_m',0)
     for storey in b['storeys']:
         if structural(storey) and needs_finishes(storey):

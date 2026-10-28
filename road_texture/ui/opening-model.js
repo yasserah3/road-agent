@@ -1,3 +1,4 @@
+import {featureBoxes} from './feature-model.js';
 // Hosted opening edits and cuboid cuts. Geometry parity: app/opening_geometry.py.
 import { entityId } from './building-model.js';
 export const OPENING_GAP = 0.1;
@@ -28,13 +29,14 @@ export function addOpening(storey,opening) {
   if(storey.openings.length>=1000) throw new Error('This floor has reached its opening limit.');
   if(storey.openings.some(o=>o.id===opening.id)) throw new Error('Opening identity already exists.');
   validateOpenings({...storey,openings:[...storey.openings,opening]});
+  featureBoxes({...storey,openings:[...storey.openings,opening]});
   storey.openings.push(structuredClone(opening)); return opening.id;
 }
 export function updateOpening(storey,id,patch) {
   const index=storey.openings.findIndex(o=>o.id===id); if(index<0) throw new Error('Select an opening first.');
   const next={...storey.openings[index],...patch,id};
   const openings=storey.openings.map((o,i)=>i===index?next:o);
-  validateOpenings({...storey,openings}); storey.openings=openings; return next;
+  validateOpenings({...storey,openings}); featureBoxes({...storey,openings});storey.openings=openings; return next;
 }
 export function duplicateOpening(storey,id) {
   const original=storey.openings.find(o=>o.id===id); if(!original) throw new Error('Select an opening first.');
