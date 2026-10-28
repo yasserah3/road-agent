@@ -3,7 +3,7 @@ import {entityId} from './building-model.js';
 import {roomPlan} from './plan-model.js';
 import {coverage,rectPoints} from './orthogonal.js';
 const E=1e-6;
-export function createFeature(kind,wall_id=null){return {id:entityId('feature'),name:{column:'Interior column','wall-column':'Exterior column',cladding:'Cladding',balcony:'Balcony'}[kind],kind,wall_id,x:0,z:0,offset_m:kind==='wall-column'?1:0.5,width_m:kind==='column'||kind==='wall-column'?.4:3,depth_m:kind==='balcony'?1.5:.4,height_m:null,thickness_m:kind==='balcony'?.18:.06,material_id:kind==='balcony'?'slate':'sandstone',railing:true,railing_height_m:1.1,railing_material_id:'charcoal'};}
+export function createFeature(kind,wall_id=null){return {id:entityId('feature'),name:{column:'Interior column','wall-column':'Exterior column',cladding:'Cladding',balcony:'Balcony'}[kind],kind,wall_id,x:0,z:0,offset_m:kind==='wall-column'?1:0.5,width_m:kind==='column'||kind==='wall-column'?.4:3,depth_m:kind==='balcony'?1.5:.4,height_m:null,base_m:0,thickness_m:kind==='balcony'?.18:.06,material_id:kind==='balcony'?'slate':'sandstone',railing:true,railing_height_m:1.1,railing_material_id:'charcoal'};}
 const finite=(v,lo,hi,label)=>{if(!Number.isFinite(v)||v<lo||v>hi)throw new Error(`${label} must be between ${lo} and ${hi} m.`);};
 export function featureBoxes(s,base=0){
  const fs=s.features||[];if(!fs.length)return [];
@@ -16,7 +16,7 @@ export function featureBoxes(s,base=0){
   if(!['column','wall-column','cladding','balcony'].includes(f.kind))throw new Error('Unknown architectural addition.');
   if(typeof f.railing!=='boolean')throw new Error('Railing must be on or off.');
   finite(f.x,-5000,5000,'Column X');finite(f.z,-5000,5000,'Column Z');finite(f.width_m,.1,200,'Width');finite(f.depth_m,.1,10,'Depth');finite(f.thickness_m,.01,.5,'Panel/slab thickness');finite(f.offset_m,0,10000,'Wall offset');finite(f.railing_height_m,.4,2,'Railing height');
-  const h=f.height_m??s.height_m;finite(h,.1,s.height_m,'Height');
+  const column=['column','wall-column'].includes(f.kind),bottom=f.kind==='cladding'?(f.base_m??0):0;finite(bottom,0,s.height_m,'Cladding base');const h=column?s.height_m:(f.height_m??s.height_m-bottom);finite(h,.1,s.height_m-bottom,'Height');
   if(f.kind==='column'){
    const r={x:f.x,z:f.z,w:f.width_m,l:f.depth_m},ps=rectPoints(r);
    if(!plan.regions.some(r=>coverage([ps],{subtract:coverage([r.points],{pad:-plan.thickness/2}).loops}).cells.size===0))throw new Error('Place the entire interior column inside one clear room floor.');
@@ -36,8 +36,8 @@ export function featureBoxes(s,base=0){
    const cuts=[a,b,...holes.flatMap(o=>[o.offset_m,o.offset_m+o.width_m]).filter(v=>v>a&&v<b)].sort((a,b)=>a-b);
    for(let i=0;i<cuts.length-1;i++){
     const lo=cuts[i],hi=cuts[i+1];if(hi-lo<E)continue;
-    const hole=holes.find(o=>(lo+hi)/2>o.offset_m&&(lo+hi)/2<o.offset_m+o.width_m),spans=hole?[[0,Math.min(h,hole.sill_m)],[hole.sill_m+hole.height_m,h]]:[[0,h]];
-    spans.forEach(([y0,y1],j)=>{if(y1-y0>E)emit(f,`panel_${i}_${j}`,'cladding',faceBox(lo,hi,t,t+f.thickness_m,base+y0,base+y1));});
+    const hole=holes.find(o=>(lo+hi)/2>o.offset_m&&(lo+hi)/2<o.offset_m+o.width_m),spans=hole?[[bottom,Math.min(bottom+h,hole.sill_m)],[hole.sill_m+hole.height_m,bottom+h]]:[[bottom,bottom+h]];
+    spans.forEach(([y0,y1],j)=>{y0=Math.max(bottom,y0);y1=Math.min(bottom+h,y1);if(y1-y0>E)emit(f,`panel_${i}_${j}`,'cladding',faceBox(lo,hi,t,t+f.thickness_m,base+y0,base+y1));});
    }
   }else{
    finite(f.depth_m,.5,10,'Balcony projection');

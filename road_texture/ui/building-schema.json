@@ -194,6 +194,20 @@
           "default": "sandstone",
           "title": "Material Id"
         },
+        "base_m": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base M"
+        },
         "railing": {
           "default": true,
           "title": "Railing",

@@ -9,6 +9,15 @@ from app.feature_geometry import feature_boxes
 from app import buildings
 def sample():return json.loads((ROOT/'tests/fixtures/architecture-v2.json').read_text())
 class FeatureGeometryTests(unittest.TestCase):
+    def test_drawn_partial_cladding_and_columns_match_browser_geometry(self):
+        path=ROOT/'tests/fixtures/drawn-architecture-v2.json';b=check(json.loads(path.read_text()));s=b['storeys'][0]
+        script="import fs from 'node:fs';import {featureBoxes} from './road_texture/ui/feature-model.js';const b=JSON.parse(fs.readFileSync('tests/fixtures/drawn-architecture-v2.json'));console.log(JSON.stringify(featureBoxes(b.storeys[0],3)));"
+        js=json.loads(subprocess.check_output(['node','--input-type=module','-e',script],cwd=ROOT,text=True));py=feature_boxes(s,3);self.assertEqual([p['id'] for p in js],[p['id'] for p in py]);np.testing.assert_allclose([p['bounds'] for p in js],[p['bounds'] for p in py],atol=1e-8)
+        clad=[p for p in py if p['role']=='cladding'];self.assertTrue(clad);self.assertTrue(all(3.5<=p['bounds'][2]<p['bounds'][3]<=5.5 for p in clad))
+    def test_columns_inherit_height_and_invalid_partial_cladding_rejects(self):
+        b=sample();s=b['storeys'][0];s['features'][0]['height_m']=1;s['height_m']=4;canonical=check(b);self.assertIsNone(canonical['storeys'][0]['features'][0]['height_m']);column=next(p for p in feature_boxes(canonical['storeys'][0]) if p['feature_id']==s['features'][0]['id']);self.assertEqual(column['bounds'][3],4)
+        s['features'][2]['base_m']=3.5;s['features'][2]['height_m']=1
+        with self.assertRaises(ValueError):check(b)
     def test_roundtrip_and_independent_storey_hosts(self):
         b=check(sample());self.assertEqual(check(b),b)
         for s in b['storeys']:

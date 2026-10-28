@@ -7,6 +7,11 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_drawn_architecture_partial_cladding_roundtrip_and_export(self):
+        raw=json.loads((Path(__file__).parent/'fixtures/drawn-architecture-v2.json').read_text());response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text);saved=response.json()
+        loaded=self.client.get('/api/buildings/'+saved['id']).json();self.assertEqual(loaded['storeys'],raw['storeys']);self.assertEqual(loaded['storeys'][0]['features'][-1]['base_m'],.5)
+        obj=self.client.post('/api/buildings/'+saved['id']+'/object');self.assertEqual(obj.status_code,200,obj.text)
+
     def test_architecture_additions_save_publish_glb_refresh_and_stable_pivot(self):
         import numpy as np
         from app import objects as OB
