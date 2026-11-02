@@ -31,7 +31,7 @@ export function unpackImages(json) {
   return json;
 }
 
-export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = []}) {
+export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true}) {
   if (!world || !world.visible) throw new Error('Generate a complete 3D scene before exporting.');
   const snapshot = new THREE.Scene();
   snapshot.name = 'Road Agent web scene';
@@ -63,6 +63,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   };
   snapshot.background = portableSky(scene.background && !scene.background.isRenderTargetTexture ? scene.background : (environment && !environment.isRenderTargetTexture ? environment : new THREE.Color(0xa9c5dc)));
   snapshot.environment = portableSky(environment && !environment.isRenderTargetTexture ? environment : null);
+  if (!includeSky) {snapshot.background = new THREE.Color(0xa9c5dc); snapshot.environment = null;}
   snapshot.backgroundIntensity = scene.backgroundIntensity;
   snapshot.environmentIntensity = scene.environmentIntensity;
   snapshot.backgroundRotation.copy(scene.backgroundRotation);
@@ -231,6 +232,7 @@ export function buildWebHTML(state, libraries) {
 <style>#lightingPanel{position:fixed;right:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 190px);overflow:auto;padding:16px}#lightingPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#lightingPanel label{display:block;margin:14px 0}#lightingPanel label span{float:right;color:#b3c6d8}#lightingPanel input[type=range]{display:block;width:100%;margin-top:8px}#lightingPanel input[type=checkbox]{width:auto}#lightingPanel .presets{display:flex;gap:4px}#lightingPanel .presets button{flex:1;background:#ffffff14;padding:9px}#lightingPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#restoreLight{width:100%;border-color:#ffffff38}@media(max-width:650px){#lightingPanel{top:72px;right:8px;width:280px;max-height:calc(100% - 160px)}}
 </style><aside id="lightingPanel" class="glass" aria-label="Sun and sky controls" hidden>
 <h2>Sun &amp; sky<button id="lightingClose" aria-label="Close lighting">×</button></h2>
+<label>Sky<select id="skyPreset" aria-label="Sky preset" style="display:block;width:100%;margin-top:8px;background:#243443;color:white;border:1px solid #ffffff38;border-radius:8px;padding:8px"><option value="physical">Physical sky</option></select></label><img id="skyPreview" alt="Selected sky preview" hidden style="width:100%;border-radius:8px;margin-bottom:8px">
 <div class="presets"><button data-light-time="dawn">Dawn</button><button data-light-time="day">Day</button><button data-light-time="night">Night</button></div>
 <label>Sun direction<span id="sunAzimuthValue"></span><input id="sunAzimuth" type="range" min="0" max="359" step="1" aria-label="Sun direction"></label>
 <label>Sun height<span id="sunElevationValue"></span><input id="sunElevation" type="range" min="1" max="89" step="1" aria-label="Sun height"></label>

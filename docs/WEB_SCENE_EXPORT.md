@@ -4,8 +4,9 @@
 
 1. Build your road scene in the **3D** tab (or open a building's road preview).
 2. Choose the lighting and starting camera view. Use **Update view** first if you want pending editor changes included. To include baked sunlight/sky illumination, run **Bake light** and keep **Baked light** enabled for the current lighting before exporting.
-3. Click **Export web scene** under the GLB download area.
-4. Save `road-scene.html`. Open it in a current desktop browser, or upload it to a static website host. The export does not publish anything automatically.
+3. Open **Export skies** under the GLB download area and check the HDRIs to include. Built-in and imported skies are listed. **Select all** includes every listed HDRI; **Physical only** clears all checks. Physical sky is always available. Initially the current HDRI is checked, or no HDRIs if Physical sky is active.
+4. Click **Export web scene**.
+5. Save `road-scene.html`. Open it in a current desktop browser, or upload it to a static website host. The export does not publish anything automatically.
 
 The HTML contains the scene, model textures, Three.js, its navigation controls and its license. It uses no CDN and makes no requests to Road Agent when opened. A static host must allow inline scripts, import maps and blob module URLs. No Python backend or build process is needed for the viewer.
 
@@ -15,6 +16,11 @@ The HTML contains the scene, model textures, Three.js, its navigation controls a
 * **Free camera**: drag to look, WASD or arrows to move horizontally, Q/E to move down/up, Shift for faster movement. **Walk speed** is metres per second for keyboard movement, with a numeric readout; it is enabled in Free camera only and does not control mouse-wheel zoom.
 * **Reset view** restores the exported starting camera. Escape leaves free-camera mode. **Fullscreen** uses the browser's fullscreen mode where supported.
 * **Lighting** opens Dawn/Day/Night, sun direction and height, sun strength, sky rotation and brightness, and street-lamp strength controls. The initial view retains the exported sky/HDRI. Dawn and Day regenerate a physical sky using the same bundled sky model as the editor; Night uses the night sky and moonlight. **Restore exported light** returns to the original lighting.
+* **Lighting → Sky** lists Physical sky and exactly the HDRIs selected for export, with a preview of the selected HDRI. Skies are embedded as HDR pixels, including their sun analysis and illumination; no HDRI/EXR loader or source-server request is needed in the exported viewer. HDRI sky strength also scales its sunlight, and sky rotation rotates its sunlight consistently with the image.
+
+If you uncheck the current HDRI, its background/environment pixels and its associated bake are left out. The exported viewer starts with daytime Physical sky and Restore exported light restores that physical setup. Including the current HDRI retains its source rotation, brightness and light settings in the initial appearance; subsequent adjustments start relative to that exported lighting. Switching to another included HDRI starts that preset without additional rotation or EV adjustment. This does not change the live editor's sky.
+
+Each selected HDRI includes a background up to 1024 × 512, an environment up to 512 × 256, a thumbnail and available attribution. Model texture resolution is unchanged. Extra HDRIs increase file size; check only the ones your viewer needs. A missing/broken selected sky fails the export visibly instead of silently omitting it.
 
 If an active bake was exported, **Use exported baked light** toggles it at the original lighting. Editing any lighting setting disables that bake and switches to live lighting. Restore exported light re-enables it. The viewer does not calculate new path-traced bakes: make a new bake in Road Agent and export again for a different fixed lighting setup. Export includes only the current active bake, not every cached time-of-day bake.
 
@@ -36,17 +42,18 @@ After loading, `window.roadViewer` exposes `THREE`, `scene`, `camera`, `renderer
 
 Later work can add project branding, object selection, property panels, hotspots, tours and application-specific actions around this viewer. The current export adds navigation UI only; it does not yet add property inventory or reproduce the example's sales interface.
 
-Implementation: `road_texture/ui/web-export.js` and `ui/web-lighting.js`; button in `ui/index.html`; live scene integration in `ui/view3d.js`. The HTML has embedded `road-scene` and `road-libraries` JSON blocks and an independent viewer bootstrap, with no editor imports. Three.js and Blender sky notices travel with the bundled code. JSON escapes HTML script delimiters. Scene schema: `road-agent-web`, version 1, metres, Y up.
+Implementation: `road_texture/ui/web-export.js`, `ui/web-lighting.js`, `ui/web-navigation.js` and export selection/packing in `ui/web-skies.js`; button in `ui/index.html`; live scene integration in `ui/view3d.js`. The HTML has embedded `road-scene` and `road-libraries` JSON blocks and an independent viewer bootstrap, with no editor imports. Three.js and Blender sky notices travel with the bundled code. JSON escapes HTML script delimiters. Scene schema: `road-agent-web`, version 1, metres, Y up.
 
 ## Validation
 
-* `node tests/web-export.test.mjs`: eight contracts covering instances/transforms, embedded texture pixels, camera and light targets, nonmutation of live editor objects, HDR packing/downsampling, baked GPU pixel/projection preservation, bake invalidation/restoration, invalid inputs and safe self-contained HTML. Produces ignored live/baked samples in `.dev-workspace/web-export/`.
+* `node tests/web-export.test.mjs`: eleven contracts covering instances/transforms, embedded texture pixels, camera and light targets, nonmutation of live editor objects, HDR packing/downsampling, selected-sky inclusion/exclusion, imported HDRI packing, HDRI lighting/rotation, baked GPU pixel/projection preservation, bake invalidation/restoration, invalid inputs and safe self-contained HTML. Produces ignored live/baked samples in `.dev-workspace/web-export/`.
 * `node tests/web-navigation.test.mjs`: repeated wheel zoom at ground level, zoom-out limits, keyboard/pan ground clearance, and Free-camera wheel input including line/page deltas.
 * `node --check road_texture/ui/web-export.js` and `node --check road_texture/ui/view3d.js`.
 * `.venv/Scripts/python.exe tests/phase0_smoke.py`: four existing application baseline checks in a temporary workspace.
 * Browser: exported an actual styled road preview with six building copies from a separate temporary app workspace, then opened its downloaded HTML through an isolated static host. Embedded textures, meshes and shadows rendered; free-camera movement and reset were also checked on a small fixture. Final six-building file was about 5 MB, reduced from about 45 MB before sky downsampling. No localhost references were present in the package.
 * Browser lighting checks: Night/Day transitions, shader compilation with an embedded synthetic bake, disabling the bake after a sun-strength edit and restoring it through Restore exported light.
 * Navigation fix browser check: repackaged the previously downloaded six-building scene with the updated viewer, repeatedly scrolled toward the ground, switched to Free camera and held Q, changed Walk speed to 5 m/s, and reset the view. Walk speed disables in Orbit and enables in Free camera. Numeric ground/zoom invariants are covered by the navigation tests.
+* Selected HDRIs browser check: used an isolated app workspace, imported a local HDR fixture, selected only Overcast and that imported sky, and exported with the imported sky active at 202° and +0.5 EV. The 15.8 MB downloaded file contained exactly those two HDRIs with the source light parameters, and its standalone picker switched between both skies and Physical sky without errors. Unchecked skies and localhost URLs were absent. A second export with **Physical only**, while the imported HDRI remained active in the editor, produced a 2.4 MB file with zero HDRIs and a verified Physical-sky startup. No user workspace was altered. Imported EXR decoding uses the existing editor path but was not exercised in this check.
 * Real bake check: the isolated six-building scene completed its existing app bake (32 samples, 650 × 561 ground map; first path-tracer compilation made this take 259 seconds). Its downloaded 8.8 MB HTML retained the baked map, opened independently with no shader errors, and matched the editor's baked appearance. Day/Night and sun direction/sky rotation returned it to live lighting. A real wall-atlas bake and large-map bakes have not been exercised in this verification.
 * The in-app browser forbids `file:` navigation, so double-click opening was not automated. Hosted HTML was tested in Chromium. Other browsers, mobile walking, very large road datasets and custom-shader parity remain unverified.
 

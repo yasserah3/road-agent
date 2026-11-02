@@ -29,6 +29,7 @@ import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
 import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML } from './web-export.js';
 import { captureBakedLight } from './web-lighting.js';
+import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
 
 const $ = s => document.querySelector(s);
@@ -579,6 +580,23 @@ const SKY = { id: 'physical', rotation: 0, strength: 0 };
 try{ Object.assign(SKY, JSON.parse(localStorage.getItem('rta.view3d.sky') || '{}')); }catch(e){}
 const saveSky = () => { try{ localStorage.setItem('rta.view3d.sky', JSON.stringify(SKY)); }catch(e){} };
 let skyList = [], hdri = null, hdriLoading = null, skyQuad = null;
+const webSkySelection = new Set();
+let webSkiesTouched = false;
+function showWebSkyChoices(){
+  const box = $('#webSkyChoices'); if(!box) return;
+  if(!webSkiesTouched){webSkySelection.clear();if(SKY.id !== 'physical')webSkySelection.add(SKY.id);}
+  const available = new Set(skyList.map(e=>e.id));
+  for(const id of webSkySelection)if(!available.has(id))webSkySelection.delete(id);
+  box.replaceChildren();
+  for(const entry of skyList){
+    const label=document.createElement('label');label.style.cssText='display:flex;align-items:center;gap:8px;cursor:pointer';
+    const input=document.createElement('input');input.type='checkbox';input.checked=webSkySelection.has(entry.id);input.dataset.webSky=entry.id;
+    input.onchange=()=>{webSkiesTouched=true;if(input.checked)webSkySelection.add(entry.id);else webSkySelection.delete(entry.id);};
+    label.append(input,document.createTextNode(entry.name+(entry.builtin?'':' (imported)')));box.append(label);
+  }
+}
+$('#webSkiesAll').onclick=()=>{webSkiesTouched=true;skyList.forEach(e=>webSkySelection.add(e.id));showWebSkyChoices();};
+$('#webSkiesNone').onclick=()=>{webSkiesTouched=true;webSkySelection.clear();showWebSkyChoices();};
 
 // a sky picture into a picture of the light (linear, half floats), w x h: the sharp picture
 // unsqueezed (mode 0, its k), an HDR as it is (1), or an ordinary photo from sRGB (2); each
@@ -684,7 +702,7 @@ const loadEXR = (url, type) => new EXRLoader().setDataType(type).loadAsync(url);
 
 // a sky of the list, ready to use: its picture, its light (with and without the sun) and what
 // the light is (see analyseSky)
-async function buildHdri(e){
+async function buildHdri(e, backgroundLimit = 4096, makeEnvironment = true){
   let bgSrc, mode = 1, k = 1, light;
   const toFree = [];
   if(e.builtin){
@@ -699,7 +717,7 @@ async function buildHdri(e){
     toFree.push(bgSrc);
   }
   bgSrc.wrapS = THREE.RepeatWrapping; bgSrc.needsUpdate = true;
-  const max = Math.min(4096, renderer.capabilities.maxTextureSize);
+  const max = Math.min(backgroundLimit, renderer.capabilities.maxTextureSize);
   const bw = Math.min(max, (bgSrc.image && bgSrc.image.width) || 4096);
   const bg = skyTarget(bgSrc, mode, k, bw, bw / 2);
   // the light at 1024 x 512, as floats here to look at (the bottom row first)
@@ -728,13 +746,13 @@ async function buildHdri(e){
   // brought to its kind's light: a level surface lit as the time of day's, or (night) the
   // sky's middle brightness that of a night sky
   const scale = e.kind === 'night' ? kind.skyY / Math.max(a.skyY, 1e-6) : kind.level / Math.max(a.level, 1e-6);
-  return { id: e.id, entry: e, kind: e.kind || 'day', bg, env, pmrem: pmrem.fromEquirectangular(env),
+  return { id: e.id, entry: e, kind: e.kind || 'day', bg, env, pmrem: makeEnvironment ? pmrem.fromEquirectangular(env) : null,
            sun: a.sun, level: a.level, skyY: a.skyY, horizon: a.horizon, scale };
 }
 
 function dropHdri(h){
   if(!h) return;
-  h.bg.dispose(); h.env.dispose(); h.pmrem.dispose();
+  h.bg.dispose(); h.env.dispose(); if(h.pmrem) h.pmrem.dispose();
 }
 
 // the sun of the sky in use, turned with it: its height and bearing (as the times of day give them)
@@ -755,6 +773,7 @@ function hdriTime(h){
 // use a sky: 'physical' (the time of day's), or one of the list, loaded the first time
 async function useSky(id, render = true){
   SKY.id = id; saveSky(); showSky();
+  if(!webSkiesTouched)showWebSkyChoices();
   if(!renderer) return;
   if(id === 'physical'){
     if(time === 'hdri') setTime('day', render);
@@ -3045,6 +3064,8 @@ $('#btnExportWeb').addEventListener('click', async () => {
   const temporary = [];
   try {
     status.textContent = 'Packaging the scene and offline viewer…';
+    await skiesReady;
+    const exportEntries = selectedExportSkies(skyList, webSkySelection);
     const libraries = await loadWebLibraries();
     let exportWorld = world, exportLamps = lamps && lamps.group, lampItems = lamps ? lamps.items.map(it => ({head:it.head.toArray(), foot:it.foot.toArray(), dir:it.dir.toArray()})) : [];
     if (PATCHES) {
@@ -3063,11 +3084,20 @@ $('#btnExportWeb').addEventListener('click', async () => {
       exportLamps = webExportLampGeometry(allLamps); if (exportLamps) temporary.push(exportLamps);
       lampItems = allLamps.map(([x,y,z,dx,dz]) => ({head:[x+dx*(LAMP.arm-0.15),y+LAMP.height-0.2,z+dz*(LAMP.arm-0.15)],foot:[x,y,z],dir:[dx,0,dz]}));
     }
-    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer,
+    const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
+    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};
-    state.bake = captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG);
+    state.bake = includeCurrentSky ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
+    if(includeCurrentSky && sourceSky !== 'physical')state.initialHDRI={id:sourceSky,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};
+    for(let i=0;i<exportEntries.length;i++){
+      const entry=exportEntries[i];status.textContent=`Embedding sky ${i+1} of ${exportEntries.length}: ${entry.name}…`;
+      let packed;
+      try{packed=await buildHdri(entry,1024,false);state.skies.push(captureWebSky(THREE,renderer,packed,entry));}
+      finally{dropHdri(packed);}
+    }
     const html = buildWebHTML(state, libraries);
     downloadWebHTML(html);
     status.textContent = `Web scene exported (${(new Blob([html]).size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
@@ -3229,6 +3259,7 @@ async function refreshSkies(){
     skyList = (await r.json()).skies || [];
   }catch(e){ skyList = []; }
   showSky();
+  showWebSkyChoices();
 }
 const skiesReady = refreshSkies();
 $('#skyRotation').addEventListener('input', () => {

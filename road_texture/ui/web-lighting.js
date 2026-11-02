@@ -41,22 +41,29 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       s.position.fromArray(d.head); s.target.position.fromArray(d.head).addScaledVector(new THREE.Vector3().fromArray(d.dir),2).setY(d.foot[1]-1); s.target.updateMatrixWorld();});
   };
   const direction = saved.position.clone().sub(saved.target).normalize();
-  const initialAzimuth = (THREE.MathUtils.radToDeg(Math.atan2(direction.x, -direction.z)) + 360) % 360;
-  const initialElevation = THREE.MathUtils.radToDeg(Math.asin(direction.y));
+  let initialAzimuth = (THREE.MathUtils.radToDeg(Math.atan2(direction.x, -direction.z)) + 360) % 360;
+  let initialElevation = THREE.MathUtils.radToDeg(Math.asin(direction.y));
   const settings = {mode: 'saved', azimuth: initialAzimuth, elevation: initialElevation, rotation: 0, sun: 100, sky: 0, lamps: 100};
   const ids = {azimuth: 'sunAzimuth', elevation: 'sunElevation', rotation: 'skyRotate', sun: 'sunPower', sky: 'skyPower', lamps: 'lampPower'};
   let uniforms = null, activeSky = null, generated = null, timer = null, revision = 0, lightDirty = false, skyBuilderPromise = null;
+  const decodeMap = map => {
+    const bytes = Uint8Array.from(atob(map.pixels), c => c.charCodeAt(0));
+    const t = new THREE.DataTexture(new globalThis[map.array](bytes.buffer), map.width, map.height, THREE.RGBAFormat, map.type);
+    t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t;
+  };
+  const skyEntries = new Map((data.skies || []).map(entry=>[entry.id,entry])), skyCache = new Map();
+  for(const entry of skyEntries.values()) {const option=document.createElement('option');option.value=entry.id;option.textContent=entry.name;$('skyPreset').appendChild(option);}
+  const skyLabel = id => {
+    $('skyPreset').value=id;const entry=skyEntries.get(id);$('skyPreview').hidden=!entry;
+    if(entry)$('skyPreview').src=entry.thumb;
+  };
   const setBake = on => {
     if (uniforms) uniforms.bakeOn.value = on ? 1 : 0;
     $('bakedLight').checked = !!on; $('bakedLight').disabled = !data.bake || lightDirty;
     $('lightingStatus').textContent = on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (data.bake ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live sun and sky. Bake light in Road Agent before exporting to include a saved bake.');
   };
   if (data.bake) {
-    const texture = map => {
-      const bytes = Uint8Array.from(atob(map.pixels), c => c.charCodeAt(0));
-      const t = new THREE.DataTexture(new globalThis[map.array](bytes.buffer), map.width, map.height, THREE.RGBAFormat, map.type);
-      t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t;
-    };
+    const texture = decodeMap;
     const bake = data.bake, walls = bake.walls;
     uniforms = {bakeOn: {value: 1}, bakeMap: {value: texture(bake.map)}, bakeMatrix: {value: new THREE.Matrix4().fromArray(bake.matrix)}, bakeTol: {value: new THREE.Vector4().fromArray(bake.tol)},
       vbOn: {value: walls ? 1 : 0}, vbMap: {value: walls ? texture(walls.map) : null}, vbN: {value: walls ? walls.mats.length : 0}, vbPos: {value: new THREE.Vector3().fromArray(walls ? walls.pos : [0,0,0])},
@@ -74,7 +81,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   }
   const sync = () => { for (const [key, id] of Object.entries(ids)) {$(id).value = settings[key]; $(id + 'Value').textContent = Math.round(settings[key] * 10) / 10 + (['azimuth','elevation','rotation'].includes(key) ? '°' : key === 'sky' ? ' EV' : '%');} };
   const moveSun = () => {
-    const az = THREE.MathUtils.degToRad(settings.azimuth + settings.rotation), el = THREE.MathUtils.degToRad(settings.elevation);
+    const az = THREE.MathUtils.degToRad(settings.azimuth - settings.rotation), el = THREE.MathUtils.degToRad(settings.elevation);
     const distance = Math.max(saved.position.distanceTo(saved.target), 100);
     sun.target.position.copy(saved.target);
     sun.position.copy(saved.target).add(new THREE.Vector3(Math.sin(az)*Math.cos(el), Math.sin(el), -Math.cos(az)*Math.cos(el)).multiplyScalar(distance));
@@ -82,12 +89,13 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   };
   const applyStrength = () => {
     const base = activeSky || {sun: saved.sun, env: saved.env, bg: saved.bg};
-    sun.intensity = base.sun * settings.sun / 100;
+    const skyAffectsSun = settings.mode === 'hdri' || (settings.mode === 'saved' && data.skyCurrent && data.skyCurrent !== 'physical');
+    sun.intensity = base.sun * settings.sun / 100 * (skyAffectsSun ? Math.pow(2,settings.sky) : 1);
     scene.environmentIntensity = base.env * Math.pow(2, settings.sky); scene.backgroundIntensity = base.bg * Math.pow(2, settings.sky);
     const rotate = THREE.MathUtils.degToRad(settings.rotation);
     scene.backgroundRotation.y = (settings.mode === 'saved' ? saved.br.y : 0) + rotate;
     scene.environmentRotation.y = (settings.mode === 'saved' ? saved.er.y : 0) + rotate;
-    const level = (settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
+    const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
     if (stars) stars.visible = settings.mode === 'saved' ? starsVisible : settings.mode === 'night';
     for (const item of lamps) {
       const o = item.o;
@@ -141,13 +149,40 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     fills.forEach((o,i) => o.intensity = savedFills[i]);
     if (stars) stars.visible = starsVisible;
     lamps.forEach(({o, visible, intensity, emissive, opacity}) => {o.visible = visible; if (intensity !== undefined) o.intensity = intensity; if (emissive !== undefined) o.material.emissiveIntensity = emissive; if (opacity !== undefined) o.material.opacity = opacity;});
-    setBake(!!data.bake); sync();
+    skyLabel(data.skyCurrent || 'physical');setBake(!!data.bake); sync();
   };
+  const selectSky = async id => {
+    if(id !== 'physical' && !skyEntries.has(id))throw new Error('That HDRI was not included in this export.');
+    clearTimeout(timer);const token=++revision;lightDirty=true;setBake(false);
+    settings.rotation=0;settings.sun=settings.lamps=100;settings.sky=0;
+    if(id==='physical'){
+      skyLabel('physical');settings.mode='day';settings.azimuth=215;settings.elevation=52;sync();await rebuildSky(token);return;
+    }
+    const entry=skyEntries.get(id);if(!entry)throw new Error('That HDRI was not included in this export.');
+    let maps=skyCache.get(id);
+    if(!maps){
+      const texture = map=>{const t=decodeMap(map);t.mapping=THREE.EquirectangularReflectionMapping;t.colorSpace=THREE.LinearSRGBColorSpace;t.wrapS=THREE.RepeatWrapping;t.minFilter=t.magFilter=THREE.LinearFilter;return t;};
+      maps={bg:texture(entry.background),env:texture(entry.environment)};skyCache.set(id,maps);
+    }
+    skyLabel(id);settings.mode='hdri';
+    settings.azimuth=(THREE.MathUtils.radToDeg(Math.atan2(entry.sun.dir[0],-entry.sun.dir[2]))+360)%360;
+    settings.elevation=THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(entry.sun.dir[1],-1,1)));
+    const kinds={day:{bias:0.9,lamps:0,fog:0.00035},overcast:{bias:0.5,lamps:0,fog:0.0005},sunset:{bias:0.4,lamps:0.6,fog:0.00035},night:{exposure:0.9,lamps:1,fog:0.0005}};
+    const kind=kinds[entry.kind] || kinds.day, scale=entry.scale, y=entry.sun.Y || 1;
+    scene.background=maps.bg;scene.environment=maps.env;scene.backgroundRotation.set(0,0,0);scene.environmentRotation.set(0,0,0);
+    sun.color.setRGB(entry.sun.rgb[0]/y,entry.sun.rgb[1]/y,entry.sun.rgb[2]/y,THREE.LinearSRGBColorSpace);
+    activeSky={sun:settings.elevation>-1 ? entry.sun.Y*scale : 0,env:scale,bg:scale,lamps:kind.lamps};
+    renderer.toneMappingExposure=kind.exposure || kind.bias*Math.PI/Math.max(entry.level*scale,1e-6);
+    scene.fog=new THREE.FogExp2(new THREE.Color().fromArray(entry.horizon).multiplyScalar(scale),kind.fog);
+    fills.forEach(o=>o.intensity=0);applyStrength();
+  };
+  $('skyPreset').onchange=()=>selectSky($('skyPreset').value).catch(error=>{$('lightingStatus').textContent=error.message;});
   $('lightingToggle').onclick = () => {$('lightingPanel').hidden = !$('lightingPanel').hidden; $('lightingToggle').setAttribute('aria-expanded', String(!$('lightingPanel').hidden));};
   $('lightingClose').onclick = () => {$('lightingPanel').hidden = true; $('lightingToggle').setAttribute('aria-expanded','false');};
   for (const button of document.querySelectorAll('[data-light-time]')) button.onclick = () => {
     const mode = button.dataset.lightTime;
     if (mode === 'saved') {restore(); return;}
+    skyLabel('physical');
     lightDirty = true;
     settings.mode = mode; settings.elevation = mode === 'dawn' ? 4 : mode === 'night' ? 38 : 52; settings.azimuth = mode === 'dawn' ? 100 : mode === 'night' ? 300 : 215;
     settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0;
@@ -159,9 +194,23 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if ((key === 'azimuth' || key === 'elevation') && settings.mode === 'saved') settings.mode = 'day';
     // Any lighting edit invalidates the saved bake, including rotation and strength.
     setBake(false); $('bakedLight').disabled = true; applyStrength();
-    if (key === 'azimuth' || key === 'elevation') {clearTimeout(timer); const token = ++revision; timer = setTimeout(() => rebuildSky(token), 120);}
+    if ((key === 'azimuth' || key === 'elevation') && settings.mode !== 'hdri') {clearTimeout(timer); const token = ++revision; timer = setTimeout(() => rebuildSky(token), 120);}
   };
   $('bakedLight').onchange = () => {setBake($('bakedLight').checked); applyStrength();};
   restore();
-  return {settings, restore, tick, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: !!data.bake};
+  if(data.initialPhysical || data.initialHDRI){
+    const initial=data.initialHDRI;
+    await selectSky(initial ? initial.id : 'physical');
+    if(initial){settings.rotation=initial.rotation;settings.sky=initial.strength;settings.sun=initial.sun;settings.lamps=initial.lamps;applyStrength();}
+    Object.assign(saved,{background:scene.background,environment:scene.environment,bg:scene.backgroundIntensity,env:scene.environmentIntensity,
+      br:scene.backgroundRotation.clone(),er:scene.environmentRotation.clone(),exposure:renderer.toneMappingExposure,fog:scene.fog&&scene.fog.clone(),
+      sun:sun.intensity,color:sun.color.clone(),position:sun.position.clone(),target:sun.target.position.clone()});
+    initialAzimuth=settings.azimuth;initialElevation=settings.elevation;
+    fills.forEach((o,i)=>savedFills[i]=o.intensity);
+    for(const item of lamps){item.visible=item.o.visible;item.intensity=item.o.intensity;if(item.o.material){item.emissive=item.o.material.emissiveIntensity;item.opacity=item.o.material.opacity;}}
+    if(data.lighting && !initial)data.lighting.lampLevel=0;
+    if(data.bake)for(const item of lamps)if(item.o.material&&item.o.material.transparent&&item.o.material.map)item.visible=false;
+    generated=null;restore();
+  }
+  return {settings, restore, tick, selectSky, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: !!data.bake};
 }
