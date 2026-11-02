@@ -1360,7 +1360,7 @@ def building_object(bid: str):
         lo, hi = allp.min(axis=0), allp.max(axis=0)
         # Keep the floor footprint's pivot when doors, decoration or a roof project outside it.
         roof_ids={s['id'] for s in b['storeys'] if s.get('roof')}
-        envelope = [box[3:] for box in BLD.boxes(b) if box[0] not in roof_ids and box[1] not in ("frame", "glass", "door-leaf", "corner-trim","foundation","deck","deck-support","fence-post","fence-rail","column","cladding","balcony","balcony-rail","balcony-post","stair-step","stair-landing")]
+        envelope = [box[3:] for box in BLD.boxes(b) if box[0] not in roof_ids and box[1] not in ("frame", "glass", "door-leaf", "corner-trim","foundation","deck","deck-support","fence-post","fence-rail","column","cladding","balcony","balcony-rail","balcony-post","stair-step","stair-landing","stair-handrail","stair-post","stair-infill")]
         if not envelope:envelope=[box[3:] for box in BLD.boxes(b)]
         cx = (min(box[0] for box in envelope) + max(box[1] for box in envelope)) / 2
         cz = (min(box[4] for box in envelope) + max(box[5] for box in envelope)) / 2

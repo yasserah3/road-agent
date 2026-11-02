@@ -805,6 +805,17 @@
     "Stair": {
       "additionalProperties": false,
       "properties": {
+        "railing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StairRailing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "id": {
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
           "title": "Id",
@@ -915,6 +926,69 @@
         "id"
       ],
       "title": "Stair",
+      "type": "object"
+    },
+    "StairRailing": {
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "default": "pickets",
+          "enum": [
+            "none",
+            "pickets",
+            "horizontal",
+            "panel"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "sides": {
+          "default": "both",
+          "enum": [
+            "both",
+            "left",
+            "right"
+          ],
+          "title": "Sides",
+          "type": "string"
+        },
+        "height_m": {
+          "default": 1.0,
+          "maximum": 2,
+          "minimum": 0.4,
+          "title": "Height M",
+          "type": "number"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "charcoal",
+          "title": "Material Id"
+        },
+        "infill_material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "charcoal",
+          "title": "Infill Material Id"
+        }
+      },
+      "title": "StairRailing",
       "type": "object"
     },
     "Storey": {

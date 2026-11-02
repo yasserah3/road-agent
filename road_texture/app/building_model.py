@@ -138,7 +138,16 @@ class Roof(Record):
     material_id: MaterialId | None = 'slate'
 
 
+class StairRailing(Record):
+    style: Literal['none','pickets','horizontal','panel'] = 'pickets'
+    sides: Literal['both','left','right'] = 'both'
+    height_m: Annotated[float, Field(strict=True,ge=.4,le=2,allow_inf_nan=False)] = 1.0
+    material_id: MaterialId | None = 'charcoal'
+    infill_material_id: MaterialId | None = 'charcoal'
+
+
 class Stair(Record):
+    railing: StairRailing | None = None
     id: EntityId
     name: Annotated[str, StringConstraints(min_length=1,max_length=80)] = 'Stairs'
     type: Literal['straight','l','u'] = 'straight'
@@ -332,6 +341,8 @@ def check(raw, building_id=None):
         if result.get('site') is None:result.pop('site',None)
         for s in result['storeys']:
             if s.get('stairs') is None:s.pop('stairs',None)
+            for stair in s.get('stairs') or []:
+                if stair.get('railing') is None:stair.pop('railing',None)
             if s.get('roof') is None:s.pop('roof',None)
             if s.get('features') is None:s.pop('features',None)
             for f in s.get('features') or []:

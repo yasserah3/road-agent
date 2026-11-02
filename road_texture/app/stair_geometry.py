@@ -1,5 +1,6 @@
 """Storey-to-storey stair solids and automatically derived upper slab openings."""
 import math
+from app.stair_railings import stair_railings
 from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
 from app.room_plan import room_plan
@@ -37,6 +38,7 @@ def stair_layout(s,height,base=0):
         exit=[u-w/2,u+w/2,-landing,0]
     entry=rect([-w/2,w/2,-landing,0]);holes=[rect(r) for r in holes];exit=rect(exit)
     if any(abs(v)>5000 for r in [*holes,entry,exit] for v in r):raise ValueError('stairs exceed the building coordinate range')
+    pieces.extend(stair_railings(s,height,base,point))
     return {'pieces':pieces,'holes':holes,'entry':entry,'exit':exit,'riser_m':height/s['steps'],'tread_m':flight/n1}
 
 def validate_stairs(model):

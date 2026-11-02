@@ -233,7 +233,7 @@ function build(){
         mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,feature_id:piece.feature_id,stair_id:piece.stair_id,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
         levelsGroup.add(mesh);
         // Slab tiles are implementation cells, not room boundaries or extra walls.
-        if(!(piece.role==='slab'&&isJoinedPlan(l))&&(piece.role!=='wall' || piece.id===piece.wall_id)){
+        if(!piece.rail_faces&&!(piece.role==='slab'&&isJoinedPlan(l))&&(piece.role!=='wall' || piece.id===piece.wall_id)){
           const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:selectedOpening ? 0x4fe08a : sel ? 0x8fb6f2 : 0x555b62}));
           edges.position.copy(mesh.position); edges.userData={level:i,role:piece.role};levelsGroup.add(edges);
         }
