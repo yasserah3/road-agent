@@ -20,10 +20,14 @@ Only Spiral stairs use the optional `spiral_radius_m` setting; old designs keep 
 
 ## Validation
 
-262 distinct automated checks pass: 131 Python and 131 JavaScript. Full Python discovery reports 135 including four inherited duplicate baseline checks. New tests cover closed outward solids, full column caps, radius/width/step validation, exact rise, rotated and mirrored geometry, source clearance beneath the landing, rail/slab intersections, JS/Python points/normals/UV parity, opening area and restoration, independent rail and guard materials, persistence, undo, GLB export, radius/step updates during road refresh, stable placements/pivots, invalid-save protection and deletion.
+265 distinct automated checks pass: 131 Python and 134 JavaScript. Full Python discovery reports 135 including four inherited duplicate baseline checks. New tests cover closed outward solids, full column caps, radius/width/step validation, exact rise, rotated and mirrored geometry, source clearance beneath the landing, rail/slab intersections, JS/Python points/normals/UV parity, opening area and restoration, independent rail and guard materials, persistence, undo, GLB export, radius/step updates during road refresh, stable placements/pivots, invalid-save protection and deletion.
 
 Browser tests used an isolated workspace: conversion from Straight, radius 1.4 m, width 0.9/1 m, 17/20 steps, material changes, turn and orientation, a drag from centre to radius that created a 1.4 m spiral, direct movement to X 2.3 / Z -1.2, undo/redo, reload, curved railings and the guarded upper landing. No browser errors occurred. User buildings were not edited during testing.
 
 ![Spiral controls and wedge geometry](screenshots/spiral-stairs.png)
 ![Spiral with curved rails](screenshots/spiral-stairs-railings.png)
 ![Upper landing and opening](screenshots/spiral-stairs-opening.png)
+
+Visibility correction: placement temporarily isolates the source floor while retaining the pre-edit storey mode and manually hidden IDs independently of camera state. Finish, Escape, tool changes and undo removing the selected stairs restore that snapshot. Three regression checks cover placement/camera restoration, chained Top/Free/opening views, manual hide state and repeated exits. Browser verified actual spiral placement followed by Finish returns to All storeys, and opening inspection restores a manually hidden upper floor.
+
+![Restored full-building view](screenshots/stair-finish-restores-floors.png)
