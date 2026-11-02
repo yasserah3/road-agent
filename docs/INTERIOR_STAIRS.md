@@ -1,6 +1,6 @@
 # Interior stairs
 
-Select the lower of two adjacent hollow room floors, then choose **Architecture → Stairs**. Create another floor with **Duplicate storey above** first if necessary. Stairs connect the selected floor to the next room floor; their rise follows the lower floor height automatically.
+Select the lower of two adjacent hollow room floors, then choose **Architecture → Stairs**. Create another floor with **Duplicate storey above** first if necessary. Selecting Stairs on the top room floor automatically selects the room floor immediately below. The inspector names both connected floors. Stairs connect the source floor to the next room floor; their rise follows the lower floor height automatically.
 
 Choose **Straight**, **L-shaped** or **U-shaped**. The inspector controls width, total flight run, step count, landing size, U-flight gap, direction, left/right turn, start X/Z, name and finish material. Total run combines both flights for L/U stairs and excludes the intermediate landing. Landing size also reserves clear space at the entry and exit; it must be at least the stair width. Riser and tread dimensions are displayed from the actual geometry.
 
@@ -18,11 +18,11 @@ This version supports up to 32 connections per source storey. Flights are orthog
 
 ## Validation
 
-238 distinct automated checks pass: 120 Python and 118 JavaScript. Python discovery reports 124 because four inherited baseline checks run twice.
+239 distinct automated checks pass: 120 Python and 119 JavaScript. Python discovery reports 124 because four inherited baseline checks run twice.
 
 New checks cover all three types, four directions, both turn directions, odd step counts, exact rise, non-overlapping pieces, floor opening area and restoration, room finishes, atomic invalid edits, clearance, columns, duplication IDs, undo/redo, strict persisted dimensions, JavaScript/Python geometry parity, API save/reload, exported materials and road refresh with stable placements and pivots.
 
-Browser checks verified all three types, live dimensions and materials, click placement, drag placement and movement, Top/Free camera switching, upper-floor openings, deletion restoring the slab, save/reload and undo/redo. Road export and source refresh are covered by the API tests.
+Browser checks verified that launching from the top floor selects the adjacent lower connection and opens the inspector in the existing project, plus all three types, live dimensions and materials, click placement, drag placement and movement, Top/Free camera switching, upper-floor openings, deletion restoring the slab, save/reload and undo/redo. Road export and source refresh are covered by the API tests.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p '*_test.py'
@@ -32,3 +32,5 @@ Get-ChildItem tests -Filter '*.test.mjs' | ForEach-Object { node $_.FullName; if
 ![L-shaped stairs](screenshots/stairs-l-shaped.png)
 ![U-shaped stairs](screenshots/stairs-u-shaped.png)
 ![Automatic upper-floor opening](screenshots/stairs-floor-opening.png)
+
+![Launching Stairs from the upper floor](screenshots/stairs-upper-floor-launch.png)

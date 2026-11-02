@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {stairLayout,editStair,validateStairs,stairOpenings} from '../road_texture/ui/stair-model.js';
+import {stairLayout,editStair,validateStairs,stairOpenings,stairSourceIndex} from '../road_texture/ui/stair-model.js';
 import {buildingBoxes,geometryError} from '../road_texture/ui/room-geometry.js';
 import {snapshot,restore,readBuilding} from '../road_texture/ui/building-model.js';
 import {duplicateStorey} from '../road_texture/ui/plan-model.js';
@@ -9,6 +9,13 @@ let count=0;function test(name,run){run();count++;console.log('PASS '+name);}
 const overlap=(a,b)=>[0,2,4].every(k=>Math.min(a[k+1],b[k+1])-Math.max(a[k],b[k])>1e-6);
 function placed(type='straight',rotation_deg=0,turn='right'){const b=sample(),s=b.storeys[0],stair={...s.stairs[0],type,rotation_deg,turn,x:0,z:0,run_m:3.2};delete s.stairs;const l=stairLayout(stair,s.height_m),rs=[...l.holes,l.entry,l.exit],r=s.footprint.rect;stair.x+=r.x-(Math.min(...rs.map(b=>b[0]))+Math.max(...rs.map(b=>b[1])))/2;stair.z+=r.z-(Math.min(...rs.map(b=>b[2]))+Math.max(...rs.map(b=>b[3])))/2;editStair(b,0,stair);return b;}
 const area=ps=>ps.reduce((v,p)=>v+(p.bounds[1]-p.bounds[0])*(p.bounds[5]-p.bounds[4]),0);
+test('stairs launcher resolves both lower and upper selected floors without skipping a roof or empty floor',()=>{
+ const b=sample(),before=JSON.stringify(b);assert.equal(stairSourceIndex(b,0),0);assert.equal(stairSourceIndex(b,1),0);assert.equal(JSON.stringify(b),before);
+ b.storeys.push(structuredClone(b.storeys[1]));assert.equal(stairSourceIndex(b,1),1);assert.equal(stairSourceIndex(b,2),1);
+ b.storeys[1].kind='roof';assert.equal(stairSourceIndex(b,0),null);assert.equal(stairSourceIndex(b,1),null);assert.equal(stairSourceIndex(b,2),null);
+ b.storeys[1].kind='floor';b.storeys[1].rooms=[];assert.equal(stairSourceIndex(b,0),null);assert.equal(stairSourceIndex(b,1),null);assert.equal(stairSourceIndex(b,2),null);
+ assert.equal(stairSourceIndex(null,0),null);assert.equal(stairSourceIndex(b,-1),null);assert.equal(stairSourceIndex(b,99),null);
+});
 test('straight, L and U stairs in every direction and turn reach the exact next floor',()=>{
  for(const type of ['straight','l','u'])for(const angle of [0,90,180,270])for(const turn of ['left','right']){const b=placed(type,angle,turn),s=b.storeys[0],stair=s.stairs[0],l=stairLayout(stair,s.height_m,.7);assert.equal(l.pieces.filter(p=>p.role==='stair-step').length,stair.steps);assert.equal(l.pieces.filter(p=>p.role==='stair-landing').length,type==='straight'?0:1);assert.equal(Math.max(...l.pieces.map(p=>p.bounds[3])),3.7);for(let i=0;i<l.pieces.length;i++){assert(l.pieces[i].bounds[3]>l.pieces[i].bounds[2]);for(let j=0;j<i;j++)assert(!overlap(l.pieces[i].bounds,l.pieces[j].bounds));}validateStairs(b);}
 });

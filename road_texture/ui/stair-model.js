@@ -1,3 +1,10 @@
+// Prefer a connection above the selected floor; on the top floor use the one below.
+export function stairSourceIndex(model,index){
+ const floors=model?.storeys||[],roomFloor=i=>floors[i]?.kind==='floor'&&!!floors[i].rooms?.length;
+ if(!Number.isInteger(index)||!roomFloor(index))return null;
+ if(roomFloor(index+1))return index;
+ return roomFloor(index-1)?index-1:null;
+}
 import {roomPlan} from './plan-model.js';
 import {coverage,rectPoints} from './orthogonal.js';
 import {featureBoxes} from './feature-model.js';
