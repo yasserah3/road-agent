@@ -1,6 +1,6 @@
 // Rail geometry is kept inside the stair footprint; opening and access geometry stay unchanged.
-export function stairRailings(s,height,base,point){
- const r=s.railing;if(!r)return [];
+export function stairRailings(s,height,base,point,openingSegments=null){
+ const r=openingSegments?s.opening_railing:s.railing;if(!r)return [];
  if(!['none','pickets','horizontal','panel'].includes(r.style)||!['both','left','right'].includes(r.sides)||!Number.isFinite(r.height_m)||r.height_m<.4||r.height_m>2)throw new Error('Choose a railing style, side and height between 0.4 and 2 m.');
  if(r.style==='none')return [];
  const pieces=[],w=s.width_m,F=s.run_m/(s.type==='straight'?1:2),L=s.landing_m,n=s.type==='straight'?s.steps:Math.ceil(s.steps/2),mid=height*n/s.steps,t=.04;
@@ -25,6 +25,7 @@ export function stairRailings(s,height,base,point){
   if(r.style==='horizontal')for(const frac of [.25,.5,.75])beam(at(0,H*frac),at(1,H*frac),.025,.025,r.infill_material_id,'stair-infill');
   if(r.style==='panel')beam(at(0,.1),at(1,.1),.025,H-.18,r.infill_material_id,'stair-infill');
  }
+ if(openingSegments){for(const [a,b] of openingSegments)segment(a,b);return pieces.map(p=>({...p,id:p.id.replace('_railing_','_opening_guard_'),role:p.role.replace('stair-','stair-opening-'),opening_guard:true}));}
  const sides=(r.sides==='both'?[-1,1]:[r.sides==='left'?-1:1]).map(sign=>s.type!=='straight'&&s.turn==='left'?-sign:sign);
  for(const sign of sides){const x=sign*(w/2-.035);segment([x,height/s.steps,0],[x,mid,F]);
   if(s.type==='l'){const u=L-w/2,v=F+L-w;segment([u,mid,v+w/2-sign*(w/2-.035)],[u+F,height,v+w/2-sign*(w/2-.035)]);}

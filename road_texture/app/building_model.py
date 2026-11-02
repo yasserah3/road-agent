@@ -148,6 +148,7 @@ class StairRailing(Record):
 
 class Stair(Record):
     railing: StairRailing | None = None
+    opening_railing: StairRailing | None = None
     id: EntityId
     name: Annotated[str, StringConstraints(min_length=1,max_length=80)] = 'Stairs'
     type: Literal['straight','l','u'] = 'straight'
@@ -343,6 +344,7 @@ def check(raw, building_id=None):
             if s.get('stairs') is None:s.pop('stairs',None)
             for stair in s.get('stairs') or []:
                 if stair.get('railing') is None:stair.pop('railing',None)
+                if stair.get('opening_railing') is None:stair.pop('opening_railing',None)
             if s.get('roof') is None:s.pop('roof',None)
             if s.get('features') is None:s.pop('features',None)
             for f in s.get('features') or []:

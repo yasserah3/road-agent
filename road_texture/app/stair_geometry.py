@@ -1,6 +1,7 @@
 """Storey-to-storey stair solids and automatically derived upper slab openings."""
 import math
 from app.stair_railings import stair_railings
+from app.stair_opening_rails import opening_rail_segments
 from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
 from app.room_plan import room_plan
@@ -36,9 +37,10 @@ def stair_layout(s,height,base=0):
         u=w+gap;emit('landing','stair-landing',[-w/2,u+w/2,flight,flight+landing],height*n1/s['steps']);holes=[[-w/2,u+w/2,0,flight+landing]]
         for i in range(n2):emit('step_'+str(n1+i),'stair-step',[u-w/2,u+w/2,flight-(i+1)*flight/n2,flight-i*flight/n2],height*(n1+i+1)/s['steps'])
         exit=[u-w/2,u+w/2,-landing,0]
+    opening_segments=opening_rail_segments(holes,exit,height)
     entry=rect([-w/2,w/2,-landing,0]);holes=[rect(r) for r in holes];exit=rect(exit)
     if any(abs(v)>5000 for r in [*holes,entry,exit] for v in r):raise ValueError('stairs exceed the building coordinate range')
-    pieces.extend(stair_railings(s,height,base,point))
+    pieces.extend(stair_railings(s,height,base,point));pieces.extend(stair_railings(s,height,base,point,opening_segments))
     return {'pieces':pieces,'holes':holes,'entry':entry,'exit':exit,'riser_m':height/s['steps'],'tread_m':flight/n1}
 
 def validate_stairs(model):
@@ -76,7 +78,14 @@ def validate_stairs(model):
 
 def stairs_for_storey(model,index,base=0):
     s=model['storeys'][index]
-    return [p for stair in s.get('stairs') or [] for p in stair_layout(stair,s['height_m'],base)['pieces']]
+    own=[p for stair in s.get('stairs') or [] for p in stair_layout(stair,s['height_m'],base)['pieces'] if not p.get('opening_guard')]
+    if index<1:return own
+    previous=model['storeys'][index-1];guards=[p for stair in previous.get('stairs') or [] for p in stair_layout(stair,previous['height_m'],base-previous['height_m'])['pieces'] if p.get('opening_guard')]
+    if not guards:return own
+    plan=room_plan(s);outdoor={f.get('balcony_room_id') for f in s.get('features') or [] if f.get('balcony_type')=='interior'};floor=unary_union([Polygon(r['points']).buffer(-plan['thickness']/2,join_style=2) for r in plan['regions'] if r['room']['id'] not in outdoor]);holes=unary_union([box(r[0],r[2],r[1],r[3]) for r in stair_openings(model,index)]);columns=[box(p['bounds'][0],p['bounds'][4],p['bounds'][1],p['bounds'][5]) for p in feature_boxes(s) if p['role']=='column']
+    def supported(p):
+        b=p['bounds'];shape=box(b[0],b[4],b[1],b[5]);return shape.difference(floor).area<1e-8 and shape.intersection(holes).area<1e-8 and not any(shape.intersection(c).area>1e-8 for c in columns)
+    return own+[p for p in guards if supported(p)]
 
 def stair_openings(model,index):
     if index<1:return []

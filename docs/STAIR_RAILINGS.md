@@ -11,7 +11,7 @@ Sloping handrails and panels are closed mesh solids. Their slope follows each fl
 
 Existing stair designs keep their original appearance: railings are optional and default to None. Choose a style to add them, or None to remove them. The optional nested `railing` record saves with each staircase. Changing stair dimensions, floor height, turn, direction or position regenerates the railings. Save/reload, undo/redo, duplication and source updates retain the configuration. Building GLB export and reusable road objects use the same sloping face geometry and material assignments as the editor.
 
-This release uses fixed rectangular handrail/post sections and fixed infill spacing. It does not add glass/cable presets, custom profiles, code-compliance calculations or editable upper-floor perimeter guards. Upper-level opening edges beyond the staircase need separate guarding. Solid panel is opaque; its selected material comes from the existing catalog.
+This release uses fixed rectangular handrail/post sections and fixed infill spacing. It does not add glass/cable presets, custom profiles, code-compliance calculations or editable upper-floor perimeter guards. Upper-floor opening guards are now available independently; see [Opening guards](STAIR_OPENING_GUARDS.md). Solid panel is opaque; its selected material comes from the existing catalog.
 
 ## Verification
 
