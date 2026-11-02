@@ -39,6 +39,6 @@ test('history restores stairs and floor openings together without reverting save
  const b=placed('l'),saved=snapshot(b,0),before=buildingBoxes(b);editStair(b,0,b.storeys[0].stairs[0],true);b.revision=7;restore(b,saved);assert.deepEqual(buildingBoxes(b),before);assert.equal(b.revision,7);assert.equal(geometryError(b),null);
 });
 test('bad dimensions, treads, risers and unsupported directions reject atomically',()=>{
- const b=placed(),s=b.storeys[0].stairs[0],before=JSON.stringify(b);for(const patch of [{steps:3},{steps:128},{steps:4},{width_m:2,landing_m:1},{run_m:0},{x:NaN},{rotation_deg:45},{gap_m:-1},{type:'spiral'}]){assert.throws(()=>editStair(b,0,{...s,...patch}));assert.equal(JSON.stringify(b),before);}
+ const b=placed(),s=b.storeys[0].stairs[0],before=JSON.stringify(b);for(const patch of [{steps:3},{steps:128},{steps:4},{width_m:2,landing_m:1},{run_m:0},{x:NaN},{rotation_deg:45},{gap_m:-1},{type:'helix'}]){assert.throws(()=>editStair(b,0,{...s,...patch}));assert.equal(JSON.stringify(b),before);}
 });
 console.log(`${count} stair model tests passed`);

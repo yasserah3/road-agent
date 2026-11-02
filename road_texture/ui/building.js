@@ -193,7 +193,7 @@ function finishedMesh(piece,storey,base,selected,selectedOpening){
       const material=new THREE.MeshStandardMaterial({map:texture,color:texture?0xffffff:new THREE.Color(...face.colour.slice(0,3)),roughness:face.roughness,opacity:alpha,transparent:alpha<1,depthWrite:alpha>=1,emissive:selected?0x1d4f9a:0,emissiveIntensity:selectedOpening?.3:selected?.025:0});
       bindings.set(key,materials.length);materials.push(material);
     }
-    geometry.addGroup(indices.length,6,bindings.get(key));indices.push(offset,offset+1,offset+2,offset,offset+2,offset+3);
+    geometry.addGroup(indices.length,(face.points.length-2)*3,bindings.get(key));for(let j=1;j<face.points.length-1;j++)indices.push(offset,offset+j,offset+j+1);
   }
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.setIndex(indices);
   return new THREE.Mesh(geometry,materials);

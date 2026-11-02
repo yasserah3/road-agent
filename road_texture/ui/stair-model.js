@@ -1,3 +1,4 @@
+import {spiralLayout} from './spiral-stairs.js';
 import {openingRailSegments} from './stair-opening-rails.js';
 import {stairRailings} from './stair-railings.js';
 // Prefer a connection above the selected floor; on the top floor use the one below.
@@ -14,10 +15,11 @@ const E=1e-6;
 export const createStair=()=>({id:'stair_'+crypto.randomUUID().replaceAll('-',''),name:'Stairs',type:'straight',x:0,z:0,width_m:1,run_m:3.6,landing_m:1,gap_m:.15,steps:18,rotation_deg:0,turn:'right',material_id:'oak'});
 const finite=(v,lo,hi,label)=>{if(!Number.isFinite(v)||v<lo||v>hi)throw new Error(`${label} must be between ${lo} and ${hi}.`);};
 export function stairLayout(s,height,base=0){
- if(!['straight','l','u'].includes(s.type)||!['left','right'].includes(s.turn)||![0,90,180,270].includes(s.rotation_deg))throw new Error('Choose a valid stair type, turn and direction.');
+ if(!['straight','l','u','spiral'].includes(s.type)||!['left','right'].includes(s.turn)||![0,90,180,270].includes(s.rotation_deg))throw new Error('Choose a valid stair type, turn and direction.');
  finite(s.x,-5000,5000,'Start X');finite(s.z,-5000,5000,'Start Z');finite(s.width_m,.5,5,'Stair width');finite(s.run_m,.5,30,'Flight run');finite(s.landing_m,s.width_m,5,'Landing length');finite(s.gap_m,0,3,'Flight gap');
  if(!Number.isInteger(s.steps)||s.steps<4||s.steps>128)throw new Error('Use 4–128 steps.');
  finite(height/s.steps,.05,.5,'Riser height');
+ if(s.type==='spiral')return spiralLayout(s,height,base);
  const n1=s.type==='straight'?s.steps:Math.ceil(s.steps/2),n2=s.steps-n1,w=s.width_m,F=s.run_m/(s.type==='straight'?1:2),L=s.landing_m,g=s.gap_m;
  if(F/n1<.1-E||n2&&F/n2<.1-E)throw new Error('Increase the run or reduce the step count: each tread needs at least 0.1 m.');
  const mirror=s.type!=='straight'&&s.turn==='left'?-1:1;
@@ -53,9 +55,10 @@ export function validateStairs(model){
   const target=model.storeys[i+1];if(source.kind!=='floor'||!source.rooms.length||target?.kind!=='floor'||!target.rooms.length)throw new Error('Stairs need a hollow room floor immediately above their starting floor.');
   const own=[];
   for(const stair of source.stairs){
-   if(ids.has(stair.id))throw new Error('Duplicate stair identity.');ids.add(stair.id);const layout=stairLayout(stair,source.height_m);fits(source,[...layout.holes,layout.entry]);fits(target,[...layout.holes,layout.exit]);
-   for(const floor of [source,target])for(const p of featureBoxes(floor).filter(p=>p.role==='column')){const b=p.bounds;if([...layout.holes,...(floor===source?[layout.entry]:[layout.exit])].some(r=>overlap(r,[b[0],b[1],b[4],b[5]])))throw new Error('Stairs or their landing would intersect a column.');}
-   for(const other of own)if(layout.holes.some(a=>other.holes.some(b=>overlap(a,b)))||layout.holes.some(a=>overlap(a,other.entry)||overlap(a,other.exit))||other.holes.some(a=>overlap(a,layout.entry)||overlap(a,layout.exit)))throw new Error('Stairs and their access landings cannot block another staircase.');
+   if(ids.has(stair.id))throw new Error('Duplicate stair identity.');ids.add(stair.id);const layout=stairLayout(stair,source.height_m);fits(source,[...(layout.footprint||layout.holes),layout.entry]);fits(target,[...layout.holes,layout.exit]);
+   if(layout.upper_landing&&layout.pieces.some(p=>!p.opening_guard&&['stair-handrail','stair-post','stair-infill'].includes(p.role)&&overlap([p.bounds[0],p.bounds[1],p.bounds[4],p.bounds[5]],layout.upper_landing)&&Math.min(p.bounds[3],source.height_m)-Math.max(p.bounds[2],source.height_m-model.defaults.slab_thickness_m)>E))throw new Error('The spiral railing intersects the upper landing. Reduce its height or the slab thickness.');
+   for(const floor of [source,target])for(const p of featureBoxes(floor).filter(p=>p.role==='column')){const b=p.bounds;if([...(floor===source?(layout.footprint||layout.holes):layout.holes),...(floor===source?[layout.entry]:[layout.exit])].some(r=>overlap(r,[b[0],b[1],b[4],b[5]])))throw new Error('Stairs or their landing would intersect a column.');}
+   for(const other of own)if((layout.footprint||layout.holes).some(a=>(other.footprint||other.holes).some(b=>overlap(a,b)))||(layout.footprint||layout.holes).some(a=>overlap(a,other.entry)||overlap(a,other.exit))||(other.footprint||other.holes).some(a=>overlap(a,layout.entry)||overlap(a,layout.exit)))throw new Error('Stairs and their access landings cannot block another staircase.');
    own.push(layout);
   }layouts.set(i,own);
  });

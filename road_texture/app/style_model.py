@@ -24,10 +24,11 @@ DEFAULTS={'wall':[.86,.85,.82,1],'slab':[.57,.53,.46,1],'frame':[.24,.28,.32,1],
 def surface_faces(piece,storey,base=0):
     if piece.get('rail_faces'):
         faces=surface_faces({**piece,'rail_faces':None},storey,base);material=get_material(piece.get('material_id'));tile=material['tile_m'] if material else [1,1]
-        for face,points in zip(faces,piece['rail_faces']):
-            a=points[0];u=[points[1][k]-a[k] for k in range(3)];v=[points[3][k]-a[k] for k in range(3)];n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];length=math.sqrt(sum(x*x for x in n));U=math.sqrt(sum(x*x for x in u));V=math.sqrt(sum(x*x for x in v))
-            face.update(points=points,normal=[x/length for x in n],uv=[[0,0],[U/tile[0],0],[U/tile[0],V/tile[1]],[0,V/tile[1]]])
-        return faces
+        result=[]
+        for i,points in enumerate(piece['rail_faces']):
+            face=dict(faces[i%len(faces)]);a=points[0];u=[points[1][k]-a[k] for k in range(3)];v=[points[-1][k]-a[k] for k in range(3)];n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];length=math.sqrt(sum(x*x for x in n));U=math.sqrt(sum(x*x for x in u));normal=[x/length for x in n];axis=[x/U for x in u];other=[normal[1]*axis[2]-normal[2]*axis[1],normal[2]*axis[0]-normal[0]*axis[2],normal[0]*axis[1]-normal[1]*axis[0]]
+            face.update(id=piece['id']+'_face_'+str(i),points=points,normal=normal,uv=[[sum((p[k]-a[k])*axis[k] for k in range(3))/tile[0],sum((p[k]-a[k])*other[k] for k in range(3))/tile[1]] for p in points]);result.append(face)
+        return result
     x0,x1,y0,y1,z0,z1=piece['bounds']
     owner=next((r for r in storey['rooms'] if piece['id'].startswith(r['id']+'_')),storey['rooms'][0] if storey['rooms'] else {});style=get_style(owner.get('style_id'))
     corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]

@@ -123,7 +123,7 @@ def parts(b):
                         with Image.open(Path(__file__).resolve().parents[1]/'ui'/face['image']) as source:
                             images[face['image']]=source.convert('RGB')
                     image=images[face['image']]
-                part=OB._part(face['points'],[[0,1,2],[0,2,3]],uv=face['uv'] if image else None,image=image,colour=face['colour'],name=face['id'])
+                part=OB._part(face['points'],[[0,j,j+1] for j in range(1,len(face['points'])-1)],uv=face['uv'] if image else None,image=image,colour=face['colour'],name=face['id'])
                 part.update(material_id=face['material_id'],roughness=face['roughness'],surface_id=face['surface_id'],style_slot=face['slot'])
                 out.append(part)
             continue

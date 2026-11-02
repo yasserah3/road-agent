@@ -1,5 +1,6 @@
 """Storey-to-storey stair solids and automatically derived upper slab openings."""
 import math
+from app.spiral_stairs import spiral_layout
 from app.stair_railings import stair_railings
 from app.stair_opening_rails import opening_rail_segments
 from shapely.geometry import box,Polygon
@@ -9,12 +10,13 @@ from app.feature_geometry import feature_boxes
 E=1e-6
 
 def stair_layout(s,height,base=0):
-    if s['type'] not in ('straight','l','u') or s['turn'] not in ('left','right') or type(s['rotation_deg']) is not int or s['rotation_deg'] not in (0,90,180,270):raise ValueError('choose a valid stair type, turn and direction')
+    if s['type'] not in ('straight','l','u','spiral') or s['turn'] not in ('left','right') or type(s['rotation_deg']) is not int or s['rotation_deg'] not in (0,90,180,270):raise ValueError('choose a valid stair type, turn and direction')
     def finite(v,lo,hi,label):
         if not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) or not lo<=v<=hi:raise ValueError(f'{label} must be between {lo} and {hi}')
     finite(s['x'],-5000,5000,'Start X');finite(s['z'],-5000,5000,'Start Z');finite(s['width_m'],.5,5,'Stair width');finite(s['run_m'],.5,30,'Flight run');finite(s['landing_m'],s['width_m'],5,'Landing length');finite(s['gap_m'],0,3,'Flight gap')
     if type(s['steps']) is not int or not 4<=s['steps']<=128:raise ValueError('use 4–128 steps')
     finite(height/s['steps'],.05,.5,'Riser height')
+    if s['type']=='spiral':return spiral_layout(s,height,base)
     n1=s['steps'] if s['type']=='straight' else math.ceil(s['steps']/2);n2=s['steps']-n1;w=s['width_m'];flight=s['run_m']/(1 if s['type']=='straight' else 2);landing=s['landing_m'];gap=s['gap_m']
     if flight/n1<.1-E or n2 and flight/n2<.1-E:raise ValueError('increase the run or reduce steps: each tread needs at least 0.1 m')
     mirror=-1 if s['type']!='straight' and s['turn']=='left' else 1
@@ -63,14 +65,15 @@ def validate_stairs(model):
         own=[]
         for stair in source['stairs']:
             if stair['id'] in ids:raise ValueError('duplicate stair identity')
-            ids.add(stair['id']);layout=stair_layout(stair,source['height_m']);fits(source,[*layout['holes'],layout['entry']]);fits(target,[*layout['holes'],layout['exit']])
+            ids.add(stair['id']);layout=stair_layout(stair,source['height_m']);fits(source,[*layout.get('footprint',layout['holes']),layout['entry']]);fits(target,[*layout['holes'],layout['exit']])
+            if layout.get('upper_landing') and any(not p.get('opening_guard') and p['role'] in ('stair-handrail','stair-post','stair-infill') and overlap([p['bounds'][0],p['bounds'][1],p['bounds'][4],p['bounds'][5]],layout['upper_landing']) and min(p['bounds'][3],source['height_m'])-max(p['bounds'][2],source['height_m']-model['defaults']['slab_thickness_m'])>E for p in layout['pieces']):raise ValueError('the spiral railing intersects the upper landing; reduce its height or the slab thickness')
             for floor in (source,target):
                 for p in feature_boxes(floor):
                     if p['role']!='column':continue
                     b=p['bounds'];access=layout['entry'] if floor is source else layout['exit']
-                    if any(overlap(r,[b[0],b[1],b[4],b[5]]) for r in [*layout['holes'],access]):raise ValueError('stairs or their landing would intersect a column')
+                    if any(overlap(r,[b[0],b[1],b[4],b[5]]) for r in [*(layout.get('footprint',layout['holes']) if floor is source else layout['holes']),access]):raise ValueError('stairs or their landing would intersect a column')
             for other in own:
-                if any(overlap(a,b) for a in layout['holes'] for b in other['holes']) or any(overlap(a,b) for a in layout['holes'] for b in (other['entry'],other['exit'])) or any(overlap(a,b) for a in other['holes'] for b in (layout['entry'],layout['exit'])):raise ValueError('stairs and their access landings cannot block another staircase')
+                if any(overlap(a,b) for a in layout.get('footprint',layout['holes']) for b in other.get('footprint',other['holes'])) or any(overlap(a,b) for a in layout.get('footprint',layout['holes']) for b in (other['entry'],other['exit'])) or any(overlap(a,b) for a in other.get('footprint',other['holes']) for b in (layout['entry'],layout['exit'])):raise ValueError('stairs and their access landings cannot block another staircase')
             own.append(layout)
         layouts[i]=own
     for i,own in layouts.items():
