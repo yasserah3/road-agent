@@ -72,8 +72,8 @@ await test('incomplete scenes, custom shaders and external texture URLs fail exp
 });
 const base = new URL('../road_texture/ui/vendor/three/', import.meta.url);
 const [core, three, controls, license] = await Promise.all(['three.core.min.js','three.module.min.js','addons/controls/OrbitControls.js','LICENSE'].map(p => readFile(new URL(p, base), 'utf8')));
-const [lighting, sky, skyLicense] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
-const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense};
+const [lighting, sky, skyLicense, navigation] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
+const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense, navigation};
 let bakedFixture;
 await test('baked HDR maps keep their exact GPU values, height data and projection', async () => {
   const bake = {time:'day', map:{width:8,height:8,texture:{type:THREE.HalfFloatType}}, matrix:new THREE.Matrix4().set(1/70,0,0,0.5, 0,0,1/24,0.5, 0,1,0,0, 0,0,0,1), tol:[0.04,0.08], base:0, walls:null};

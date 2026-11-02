@@ -86,7 +86,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
     scene: packImages(snapshot.toJSON()),
-    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far},
+    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far,
+      navigation: {groundY: 0, maxDistance: Number.isFinite(controls.maxDistance) ? controls.maxDistance : 2500}},
     exposure: renderer.toneMappingExposure,
     notes: 'Interactive scene snapshot. Photo rendering, editor effects and custom surface shader effects are not included.'
   };
@@ -98,13 +99,13 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7]};
 }
 
 // This function is embedded verbatim. Keep it independent of the editor and module scope.
@@ -131,8 +132,10 @@ async function viewerRuntime() {
     document.getElementById('viewport').appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true; controls.maxDistance = Math.max(data.camera.far * 0.8, 1000);
-    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); };
+    controls.enableDamping = true;
+    const {createWebNavigation} = await import(moduleURL(libs.navigation));
+    const navigation = createWebNavigation(THREE, camera, controls, data.camera.navigation);
+    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain(); };
     home();
     const {setupWebLighting} = await import(moduleURL(libs.lighting));
     const lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
@@ -141,10 +144,15 @@ async function viewerRuntime() {
     const clearKeys = () => keys.clear();
     const setFree = value => {
       free = value; clearKeys(); controls.enabled = !free;
+      document.getElementById('speed').disabled = !free;
       mode.setAttribute('aria-pressed', String(free)); mode.textContent = free ? 'Orbit view' : 'Free camera';
       status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Shift faster · Esc exit' : 'Drag to orbit · Right-drag to pan · Scroll to zoom';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
+    renderer.domElement.addEventListener('wheel', event => {
+      event.preventDefault();
+      navigation.zoom(event.deltaY, event.deltaMode, event.clientX, event.clientY, renderer.domElement.getBoundingClientRect(), free);
+    }, {passive: false});
     document.getElementById('home').onclick = () => { setFree(false); home(); };
     document.getElementById('fullscreen').onclick = async () => {
       try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
@@ -177,6 +185,7 @@ async function viewerRuntime() {
       controls.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 10);
     });
     const speed = document.getElementById('speed');
+    speed.oninput = () => { document.getElementById('speedValue').textContent = speed.value + ' m/s'; };
     const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
     window.addEventListener('resize', resize); resize();
     let before = performance.now();
@@ -192,14 +201,15 @@ async function viewerRuntime() {
         if (keys.has('d') || keys.has('arrowright')) move.add(right);
         if (keys.has('a') || keys.has('arrowleft')) move.sub(right);
         if (keys.has('e')) move.y += 1; if (keys.has('q')) move.y -= 1;
-        if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); camera.position.add(move); controls.target.add(move); }
+        if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
       } else controls.update();
+      navigation.constrain();
       if (lighting) lighting.tick();
       renderer.render(scene, camera);
     });
     setFree(false);
     // Public extension point for future UI, hotspots, selection and scene interactions.
-    window.roadViewer = {THREE, scene, camera, renderer, controls, lighting, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
@@ -232,7 +242,7 @@ export function buildWebHTML(state, libraries) {
 <button id="restoreLight" data-light-time="saved">Restore exported light</button><p id="lightingStatus" role="status"></p>
 </aside>
 <div id="loading" class="glass" role="status">Opening your scene…</div>
-<footer class="glass"><span id="status" role="status">Loading…</span><label>Speed <input id="speed" type="range" min="1" max="100" value="12" aria-label="Movement speed in metres per second"></label></footer>
+<footer class="glass"><span id="status" role="status">Loading…</span><label title="WASD and Q/E movement in Free camera. Mouse-wheel zoom is independent.">Walk speed <input id="speed" type="range" min="1" max="100" value="12" aria-label="Walk speed in metres per second" disabled><output id="speedValue" for="speed">12 m/s</output></label></footer>
 <script id="road-scene" type="application/json">${scriptJSON(state)}</script>
 <script id="road-libraries" type="application/json">${scriptJSON(libraries)}</script>
 <script>(${runtime})();</script>
