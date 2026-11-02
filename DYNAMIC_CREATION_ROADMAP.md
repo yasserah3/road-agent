@@ -2,7 +2,7 @@
 
 Planning draft — 26 October 2026.
 
-Status, 27 October 2026: Steps 0–5 are implemented. Dynamic creation now includes separate interior/exterior and floor finishes, per-wall overrides, and three original modular styles with fitted wall surfaces, corner trim and opening frames. See `docs/STEP5_MATERIALS_STYLES.md`. The next milestone is Phase 6: complete road-scene integration of the styled room and its reusable object.
+Status, 2 November 2026: the initial sequence and subsequent architecture, roof, stair, railing, opening-guard and spiral additions are implemented and merged through PR #16. See [CHECKPOINT.md](CHECKPOINT.md) for the complete ledger and current validation. The phase descriptions below preserve the original planning sequence; they are not outstanding work. The next area of work is the main Road Agent system, with specific updates still to be requested.
 
 ## Goal
 

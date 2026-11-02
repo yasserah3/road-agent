@@ -2,6 +2,8 @@
 
 Road Texture Agent source snapshot and research for extending its Dynamic creation building editor.
 
+Saved development checkpoint: [CHECKPOINT.md](CHECKPOINT.md). Main-system continuation map: [MAIN_SYSTEM_HANDOFF.md](docs/MAIN_SYSTEM_HANDOFF.md).
+
 ## Repository contents
 
 - [`road_texture/`](road_texture/) — application source and assets restored from `road_texture_github.zip` and `missing.zip`.
