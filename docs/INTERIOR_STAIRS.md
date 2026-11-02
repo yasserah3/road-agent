@@ -1,12 +1,12 @@
 # Interior stairs
 
-Select the lower of two adjacent hollow room floors, then choose **Architecture → Stairs**. Create another floor with **Duplicate storey above** first if necessary. Selecting Stairs on the top room floor automatically selects the room floor immediately below. The inspector names both connected floors. Stairs connect the source floor to the next room floor; their rise follows the lower floor height automatically.
+Select the lower of two adjacent hollow room floors, then choose **Architecture → Stairs**. Stairs always opens its inspector. With only one room floor, use **Create floor above** there to duplicate the current storey and enable placement; it does not add a floor until clicked. Selecting Stairs on the top room floor automatically selects the room floor immediately below. The inspector names both connected floors. Stairs connect the source floor to the next room floor; their rise follows the lower floor height automatically.
 
 Choose **Straight**, **L-shaped** or **U-shaped**. The inspector controls width, total flight run, step count, landing size, U-flight gap, direction, left/right turn, start X/Z, name and finish material. Total run combines both flights for L/U stairs and excludes the intermediate landing. Landing size also reserves clear space at the entry and exit; it must be at least the stair width. Riser and tread dimensions are displayed from the actual geometry.
 
 Click the floor to place the configured stairs, or drag from their starting point to set the first flight direction and length. For L/U stairs the drag sets half the combined flight run. Direction uses quarter turns. Click existing treads to select them, drag to move them, or edit their start coordinates. Use **Place another** for additional stairs and **Delete** to remove the selected connection.
 
-**Top / Free** switches the camera while editing. Free view supports orbiting in empty space. Finish editing to restore the previous view. Show all storeys to inspect the connection through the upper floor.
+**Top / Free** switches the camera while editing. Free view supports orbiting in empty space. Finish editing to restore the previous view. Show all storeys to inspect the connection through the upper floor. Each level in the left library has a **Hide / Show** button. The viewport toolbar also has **Hide floor slabs / Show floor slabs**, which hides slabs while retaining walls and stairs. These controls affect only the editor and leave saved geometry and exports intact. Stair placement continues on the source floor plane when its slab is hidden.
 
 The upper slab opens automatically over the flights and landing. Moving or changing the stairs reshapes this opening; deleting them restores the floor. Room floor finishes remain independent. Stair treads and landings are real solid geometry and retain their selected finish in building GLB exports and reusable road objects. Republish the object to update existing road placements.
 
@@ -34,3 +34,5 @@ Get-ChildItem tests -Filter '*.test.mjs' | ForEach-Object { node $_.FullName; if
 ![Automatic upper-floor opening](screenshots/stairs-floor-opening.png)
 
 ![Launching Stairs from the upper floor](screenshots/stairs-upper-floor-launch.png)
+
+Additional browser regression: opening Stairs on a one-storey building displays the missing-floor explanation; Create floor above creates the adjacent room floor and enables placement. A real staircase was placed with slabs hidden. Independent storey Hide/Show and slab Hide/Show were exercised without browser errors.

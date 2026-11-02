@@ -74,7 +74,7 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairDragging:false };
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairDragging:false };
 let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
@@ -235,7 +235,7 @@ function build(){
         // Slab tiles are implementation cells, not room boundaries or extra walls.
         if(!(piece.role==='slab'&&isJoinedPlan(l))&&(piece.role!=='wall' || piece.id===piece.wall_id)){
           const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:selectedOpening ? 0x4fe08a : sel ? 0x8fb6f2 : 0x555b62}));
-          edges.position.copy(mesh.position); edges.userData.level=i;levelsGroup.add(edges);
+          edges.position.copy(mesh.position); edges.userData={level:i,role:piece.role};levelsGroup.add(edges);
         }
         all.expandByObject(mesh);
       }
@@ -274,7 +274,7 @@ function build(){
     mesh.castShadow=mesh.receiveShadow=true;mesh.userData={site:true,site_id:piece.entity_id,role:piece.role};
     mesh.visible=B.storeyVisibility!=='active'||B.sel<=0;levelsGroup.add(mesh);all.expandByObject(mesh);
   }
-  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel;});
+  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=!B.hiddenStoreys.has(lv[i].id)&&!(B.hideFloorSlabs&&o.userData.role==='slab')&&(B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel);});
   // the front arrow just past the building; the sun's shadows cover it
   ground.position.y = Math.min(0, all.isEmpty() ? 0 : all.min.y) - 0.03;
   const c = all.isEmpty() ? new THREE.Vector3() : all.getCenter(new THREE.Vector3());
@@ -860,6 +860,7 @@ function renderLevels(){
       + `<button type="button" class="up" title="Move up the building" aria-label="Move ${levelName(lv, i)} up" ${up ? '' : 'disabled'}>↑</button>`
       + `<button type="button" class="down" title="Move down the building" aria-label="Move ${levelName(lv, i)} down" ${down ? '' : 'disabled'}>↓</button>`;
     row.querySelector('b').textContent = levelName(lv, i);
+    const visibility=document.createElement('button'),hidden=B.hiddenStoreys.has(l.id);visibility.type='button';visibility.className='level-visibility';visibility.textContent=hidden?'Show':'Hide';visibility.title=`${hidden?'Show':'Hide'} ${levelName(lv,i)}`;visibility.setAttribute('aria-label',visibility.title);visibility.setAttribute('aria-pressed',String(hidden));visibility.addEventListener('click',()=>{if(hidden)B.hiddenStoreys.delete(l.id);else B.hiddenStoreys.add(l.id);renderAll();});row.append(visibility);
     row.addEventListener('click', ev => {
       if(ev.target.closest('button')) return;
       selectLevel(i);
@@ -971,6 +972,7 @@ function renderAll(){
   build();
   editorShell?.render();
 }
+const slabToggle=document.createElement('button');slabToggle.type='button';slabToggle.id='btnFloorSlabs';slabToggle.className=$('#btnBdGrid').className;slabToggle.textContent='Hide floor slabs';slabToggle.title='Hide or show floor slabs in this editor; exports keep every floor';slabToggle.setAttribute('aria-pressed','false');$('#btnBdGrid').after(slabToggle);slabToggle.addEventListener('click',()=>{B.hideFloorSlabs=!B.hideFloorSlabs;slabToggle.textContent=B.hideFloorSlabs?'Show floor slabs':'Hide floor slabs';slabToggle.setAttribute('aria-pressed',String(B.hideFloorSlabs));renderAll();});
 editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }

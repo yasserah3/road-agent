@@ -169,3 +169,5 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 .dc-stair-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
 
 #pane-create[data-stair-properties=true] #btnArchitectureView{display:none}
+
+#pane-create .bd-lv .level-visibility{grid-column:2 / -1;justify-self:end;width:auto;min-width:48px;padding:0 6px}
