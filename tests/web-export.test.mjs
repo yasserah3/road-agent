@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import {readFile, writeFile, mkdir} from 'node:fs/promises';
+import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
+import {captureWebScene, packImages, unpackImages, buildWebHTML, scriptJSON} from '../road_texture/ui/web-export.js';
+import {captureBakedLight, setupWebLighting} from '../road_texture/ui/web-lighting.js';
+
+let count = 0;
+async function test(name, run) { await run(); count++; console.log('PASS ' + name); }
+const scene = new THREE.Scene(), world = new THREE.Group();
+world.name = 'Road and buildings'; scene.add(world);
+scene.background = new THREE.Color('#a8c6df');
+const pixels = new Uint8Array([210,180,130,255, 230,220,180,255, 160,140,110,255, 200,180,140,255]);
+const texture = new THREE.DataTexture(pixels, 2, 2); texture.needsUpdate = true; texture.colorSpace = THREE.SRGBColorSpace;
+const asphalt = new THREE.Mesh(new THREE.BoxGeometry(60, 0.2, 14), new THREE.MeshStandardMaterial({color: '#343b43'}));
+asphalt.name = 'Road'; world.add(asphalt);
+const buildings = new THREE.InstancedMesh(new THREE.BoxGeometry(7, 10, 7), new THREE.MeshStandardMaterial({map: texture}), 2);
+buildings.name = 'Buildings'; buildings.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-12, 5, -15)); buildings.setMatrixAt(1, new THREE.Matrix4().makeTranslation(12, 5, -15));
+buildings.userData.privateCache = 'editor data'; buildings.material.userData.cache = 'not portable'; world.add(buildings);
+const light = new THREE.DirectionalLight(0xffffff, 3); light.position.set(10, 30, 10); light.target.position.set(5, 0, 0); scene.add(light, light.target);
+scene.add(new THREE.HemisphereLight(0xc7deff, 0x554f3e, 2));
+const lampGroup = new THREE.Group(), spot = new THREE.SpotLight(0xffffff, 30);
+spot.position.set(0, 9, 0); spot.target.position.set(4, 0, 0); lampGroup.add(spot, spot.target); scene.add(lampGroup);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000); camera.position.set(48, 40, 65);
+const target = new THREE.Vector3(0, 0, -5);
+const args = {scene, world, camera, controls: {target}, renderer: {toneMappingExposure: 1}, extra: [lampGroup]};
+let state;
+await test('snapshot preserves geometry, instances, camera, textures and light targets', async () => {
+  state = captureWebScene(THREE, args);
+  const restored = await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
+  const mesh = restored.getObjectByName('Buildings'), matrix = new THREE.Matrix4(); mesh.getMatrixAt(1, matrix);
+  assert(mesh.isInstancedMesh); assert.equal(mesh.count, 2); assert.equal(matrix.elements[12], 12);
+  assert.deepEqual([...mesh.material.map.image.data], [...pixels]);
+  assert.deepEqual(state.camera.position, [48, 40, 65]); assert.deepEqual(state.camera.target, [0, 0, -5]);
+  const lights = []; restored.traverse(o => {if (o.isLight && o.target) lights.push(o);});
+  assert.equal(lights.length, 2);
+  for (const l of lights) assert(restored.getObjectByProperty('uuid', l.target.uuid), 'light target is part of scene');
+  assert.equal(lights.find(l => l.isDirectionalLight).target.position.x, 5);
+});
+await test('capture leaves live editor objects and material caches intact', () => {
+  assert.equal(buildings.userData.privateCache, 'editor data'); assert.equal(buildings.material.userData.cache, 'not portable');
+  assert.equal(world.parent, scene); assert.equal(spot.target.position.x, 4);
+  assert(!JSON.stringify(state).includes('privateCache')); assert(!JSON.stringify(state).includes('not portable'));
+});
+await test('HDR environment pixel values survive packing exactly', () => {
+  const values = [0, 15360, 32768, 65535];
+  const data = {images: [{url: {data: values, type: 'Uint16Array', width: 1, height: 1}}]};
+  assert.equal(typeof packImages(data).images[0].url.data, 'string');
+  assert.deepEqual([...unpackImages(data).images[0].url.data], values);
+});
+await test('portable skies reduce export size without changing source pixels or mapping', async () => {
+  const sky = new THREE.DataTexture(new Uint16Array(1024 * 512 * 4).fill(15360), 1024, 512, THREE.RGBAFormat, THREE.HalfFloatType);
+  sky.mapping = THREE.EquirectangularReflectionMapping;
+  const background = scene.background; scene.background = sky;
+  try {
+    const saved = captureWebScene(THREE, {...args, environment: sky});
+    const restored = await new THREE.ObjectLoader().parseAsync(unpackImages(saved.scene));
+    assert.equal(restored.background.image.width, 512); assert.equal(restored.background.image.height, 256);
+    assert.equal(restored.environment.mapping, THREE.EquirectangularReflectionMapping);
+    assert.equal(restored.environment.image.data[0], 15360);
+    assert.equal(sky.image.width, 1024); assert.equal(sky.image.data.length, 1024 * 512 * 4);
+  } finally {scene.background = background;}
+});
+await test('incomplete scenes, custom shaders and external texture URLs fail explicitly', () => {
+  assert.throws(() => captureWebScene(THREE, {...args, world: null}), /Generate/);
+  const hidden = world.visible; world.visible = false; assert.throws(() => captureWebScene(THREE, args), /complete/); world.visible = hidden;
+  const custom = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.ShaderMaterial()); world.add(custom);
+  assert.throws(() => captureWebScene(THREE, args), /custom shader/); world.remove(custom);
+  const previous = texture.source.data;
+  // Image-like input serializes as its URL outside the browser; it must not leak into exports.
+  texture.source.data = {src: 'http://127.0.0.1/private.png'};
+  try { assert.throws(() => captureWebScene(THREE, args), /embedded/); } finally { texture.source.data = previous; }
+});
+const base = new URL('../road_texture/ui/vendor/three/', import.meta.url);
+const [core, three, controls, license] = await Promise.all(['three.core.min.js','three.module.min.js','addons/controls/OrbitControls.js','LICENSE'].map(p => readFile(new URL(p, base), 'utf8')));
+const [lighting, sky, skyLicense] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
+const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense};
+let bakedFixture;
+await test('baked HDR maps keep their exact GPU values, height data and projection', async () => {
+  const bake = {time:'day', map:{width:8,height:8,texture:{type:THREE.HalfFloatType}}, matrix:new THREE.Matrix4().set(1/70,0,0,0.5, 0,0,1/24,0.5, 0,1,0,0, 0,0,0,1), tol:[0.04,0.08], base:0, walls:null};
+  const fakeRenderer = {readRenderTargetPixels(target,x,y,w,h,pixels) {for(let i=0;i<pixels.length;i+=4) pixels.set([THREE.DataUtils.toHalfFloat(1.2),THREE.DataUtils.toHalfFloat(0.9),THREE.DataUtils.toHalfFloat(0.6),THREE.DataUtils.toHalfFloat(0.1)],i);}};
+  const view = await readFile(new URL('../road_texture/ui/view3d.js', import.meta.url),'utf8');
+  const shader = name => view.match(new RegExp('const ' + name + ' = `([\\s\\S]*?)`;'))[1];
+  const baked = captureBakedLight(THREE,fakeRenderer,bake,shader('BAKE_WORLD_VERT'),shader('BAKE_FRAG'));
+  bakedFixture = baked;
+  assert.equal(baked.map.array,'Uint16Array'); assert.deepEqual(baked.tol,[0.04,0.08,0,0]);
+  const bytes = Uint8Array.from(atob(baked.map.pixels), c=>c.charCodeAt(0));
+  assert.equal(new Uint16Array(bytes.buffer)[3], THREE.DataUtils.toHalfFloat(0.1));
+  assert.equal(captureBakedLight(THREE,fakeRenderer,null),null);
+  const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory,{recursive:true});
+  await writeFile(new URL('baked-road-scene.html',directory),buildWebHTML({...state,bake:baked},libraries));
+});
+await test('lighting edits invalidate a bake and Restore recovers the original sun and bake', async () => {
+  const nodes = new Map(), node = id => {if(!nodes.has(id)) nodes.set(id,{value:'',textContent:'',disabled:false,checked:false,hidden:false,setAttribute(){}}); return nodes.get(id);};
+  const before = globalThis.document;
+  globalThis.document = {getElementById:node, querySelectorAll:()=>[]};
+  try {
+    const restored = await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
+    const lighting = await setupWebLighting({THREE,scene:restored,renderer:{toneMappingExposure:1},camera,controls:{target},data:{...state,bake:bakedFixture},libs:libraries,moduleURL:()=>''});
+    assert.equal(node('bakedLight').checked,true); assert.equal(node('bakedLight').disabled,false);
+    const light = restored.children.find(o=>o.isDirectionalLight), initial = light.intensity;
+    node('sunPower').value = '150'; node('sunPower').oninput();
+    assert.equal(node('bakedLight').checked,false); assert.equal(node('bakedLight').disabled,true); assert.equal(light.intensity,initial*1.5);
+    lighting.restore(); assert.equal(light.intensity,initial); assert.equal(node('bakedLight').checked,true); assert.equal(node('bakedLight').disabled,false);
+    node('skyRotate').value='90'; node('skyRotate').oninput(); assert.equal(node('bakedLight').checked,false);
+    lighting.restore(); assert.equal(restored.backgroundRotation.y,0); assert.equal(node('bakedLight').checked,true);
+  } finally {globalThis.document=before;}
+});
+await test('portable HTML safely embeds scene, dependencies, license and extension hook', async () => {
+  assert(!scriptJSON({name: '</script><script>alert(1)</script>'}).includes('</script>'));
+  const html = buildWebHTML(state, libraries);
+  assert(html.includes('road-viewer-ready')); assert(html.includes('window.roadViewer'));
+  assert(html.includes('Free camera')); assert(html.includes('The MIT License'));
+  assert(!html.includes('UNPACK_IMAGES')); assert(!html.includes('src="http')); assert(!html.includes('/api/'));
+  const inline = html.match(/<script>\(([\s\S]+)\)\(\);<\/script>/)[1]; new Function('return (' + inline + ')');
+  const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory, {recursive: true});
+  await writeFile(new URL('road-scene.html', directory), html);
+});
+console.log(`${count} web export tests passed`);

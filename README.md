@@ -4,6 +4,8 @@ Road Texture Agent source snapshot and research for extending its Dynamic creati
 
 Saved development checkpoint: [CHECKPOINT.md](CHECKPOINT.md). Main-system continuation map: [MAIN_SYSTEM_HANDOFF.md](docs/MAIN_SYSTEM_HANDOFF.md).
 
+The 3D tab also provides **Export web scene**, which saves a standalone HTML viewer with embedded models/textures, orbit/free-camera navigation, sun/sky and day/night controls, and the current active lighting bake. See [Web scene export](docs/WEB_SCENE_EXPORT.md) for controls, hosting, extension hooks and rendering limits.
+
 ## Repository contents
 
 - [`road_texture/`](road_texture/) — application source and assets restored from `road_texture_github.zip` and `missing.zip`.

@@ -1,0 +1,247 @@
+// One portable HTML file: scene, textures, renderer and navigation all travel together.
+// No workspace URLs, server, CDN or build tool is needed by the exported viewer.
+export function scriptJSON(value) {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
+export function packImages(json) {
+  for (const image of json.images || []) {
+    for (const url of [].concat(image.url || [])) {
+      if (!url || (!Array.isArray(url.data) && !ArrayBuffer.isView(url.data)) || !url.type) continue;
+      const Type = globalThis[url.type];
+      if (!Type || !Type.BYTES_PER_ELEMENT) throw new Error('Unsupported texture data: ' + url.type);
+      const bytes = new Uint8Array(new Type(url.data).buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      url.data = btoa(binary); url.encoding = 'base64';
+    }
+  }
+  return json;
+}
+
+export function unpackImages(json) {
+  for (const image of json.images || []) {
+    for (const url of [].concat(image.url || [])) {
+      if (!url || url.encoding !== 'base64') continue;
+      const binary = atob(url.data), bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+      url.data = new globalThis[url.type](bytes.buffer);
+      delete url.encoding;
+    }
+  }
+  return json;
+}
+
+export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = []}) {
+  if (!world || !world.visible) throw new Error('Generate a complete 3D scene before exporting.');
+  const snapshot = new THREE.Scene();
+  snapshot.name = 'Road Agent web scene';
+  const copies = new Map();
+  const add = original => {
+    const copy = original.clone(true), a = [], b = [];
+    original.traverse(o => a.push(o)); copy.traverse(o => b.push(o));
+    a.forEach((o, i) => copies.set(o, b[i])); snapshot.add(copy);
+  };
+  add(world);
+  for (const object of extra) if (object && object.visible) add(object);
+  for (const object of scene.children) if (object.isLight || scene.children.some(l => l.isLight && l.target === object)) add(object);
+  for (const [original, copy] of copies) if (original.isLight && original.target) {
+    if (!copies.has(original.target)) add(original.target);
+    copy.target = copies.get(original.target);
+  }
+  const skies = new Map();
+  const portableSky = texture => {
+    if (!texture || !texture.isDataTexture || texture.image.width <= 512) return texture;
+    if (skies.has(texture)) return skies.get(texture);
+    const {data, width, height} = texture.image, channels = data.length / width / height;
+    const w = 512, h = Math.max(1, Math.round(height * w / width)), pixels = new data.constructor(w * h * channels);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const from = (Math.min(height - 1, Math.floor((y + 0.5) * height / h)) * width + Math.min(width - 1, Math.floor((x + 0.5) * width / w))) * channels;
+      for (let c = 0; c < channels; c++) pixels[(y * w + x) * channels + c] = data[from + c];
+    }
+    const copy = texture.clone(); copy.source = new THREE.TextureSource({data: pixels, width: w, height: h});
+    skies.set(texture, copy); return copy;
+  };
+  snapshot.background = portableSky(scene.background && !scene.background.isRenderTargetTexture ? scene.background : (environment && !environment.isRenderTargetTexture ? environment : new THREE.Color(0xa9c5dc)));
+  snapshot.environment = portableSky(environment && !environment.isRenderTargetTexture ? environment : null);
+  snapshot.backgroundIntensity = scene.backgroundIntensity;
+  snapshot.environmentIntensity = scene.environmentIntensity;
+  snapshot.backgroundRotation.copy(scene.backgroundRotation);
+  snapshot.environmentRotation.copy(scene.environmentRotation);
+  snapshot.fog = scene.fog && scene.fog.clone();
+  // Never serialize editor-only helpers, GPU render targets or material userData caches.
+  const materials = new Map();
+  snapshot.traverse(o => {
+    o.userData = {};
+    if (!o.material) return;
+    const copy = m => {
+      if (materials.has(m)) return materials.get(m);
+      if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
+      const c = m.clone(); c.userData = {}; materials.set(m, c);
+      for (const key of Object.keys(c)) if (c[key] && c[key].isRenderTargetTexture) c[key] = null;
+      return c;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(copy) : copy(o.material);
+  });
+  snapshot.updateMatrixWorld(true);
+  const state = {
+    format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
+    scene: packImages(snapshot.toJSON()),
+    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far},
+    exposure: renderer.toneMappingExposure,
+    notes: 'Interactive scene snapshot. Photo rendering, editor effects and custom surface shader effects are not included.'
+  };
+  // Embedded image data only. Fail instead of silently creating a viewer tied to localhost.
+  for (const image of state.scene.images || []) for (const url of [].concat(image.url || [null])) {
+    if (!(typeof url === 'string' && url.startsWith('data:')) && !(url && url.encoding === 'base64' && url.width > 0 && url.height > 0)) throw new Error('A scene texture could not be embedded. Wait for textures to finish loading and try again.');
+  }
+  return state;
+}
+
+export async function loadWebLibraries() {
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt'];
+  const texts = await Promise.all(files.map(async file => {
+    const response = await fetch(new URL(file, import.meta.url));
+    if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
+    return response.text();
+  }));
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6]};
+}
+
+// This function is embedded verbatim. Keep it independent of the editor and module scope.
+async function viewerRuntime() {
+  const status = document.getElementById('status');
+  try {
+    const data = JSON.parse(document.getElementById('road-scene').textContent);
+    const libs = JSON.parse(document.getElementById('road-libraries').textContent);
+    const urls = [];
+    const moduleURL = text => { const u = URL.createObjectURL(new Blob([text], {type: 'text/javascript'})); urls.push(u); return u; };
+    const map = document.createElement('script'); map.type = 'importmap';
+    map.textContent = JSON.stringify({imports: {'three/core': moduleURL(libs.core), three: moduleURL(libs.three), 'road-controls': moduleURL(libs.controls)}});
+    document.head.appendChild(map);
+    const THREE = await import('three');
+    const {OrbitControls} = await import('road-controls');
+    UNPACK_IMAGES(data.scene);
+    const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    const renderer = new THREE.WebGLRenderer({antialias: true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = data.exposure;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+    document.getElementById('viewport').appendChild(renderer.domElement);
+    const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true; controls.maxDistance = Math.max(data.camera.far * 0.8, 1000);
+    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); };
+    home();
+    const {setupWebLighting} = await import(moduleURL(libs.lighting));
+    const lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    const keys = new Set(); let free = false;
+    const mode = document.getElementById('mode');
+    const clearKeys = () => keys.clear();
+    const setFree = value => {
+      free = value; clearKeys(); controls.enabled = !free;
+      mode.setAttribute('aria-pressed', String(free)); mode.textContent = free ? 'Orbit view' : 'Free camera';
+      status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Shift faster · Esc exit' : 'Drag to orbit · Right-drag to pan · Scroll to zoom';
+    };
+    mode.onclick = () => { setFree(!free); mode.blur(); };
+    document.getElementById('home').onclick = () => { setFree(false); home(); };
+    document.getElementById('fullscreen').onclick = async () => {
+      try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
+      catch (_) { status.textContent = 'Fullscreen is unavailable in this browser.'; }
+    };
+    const movementKeys = new Set(['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright','shift']);
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { setFree(false); return; }
+      if (e.target.closest('input,textarea,select,button') || !free || !movementKeys.has(e.key.toLowerCase())) return;
+      e.preventDefault(); keys.add(e.key.toLowerCase());
+    });
+    window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', clearKeys);
+    document.addEventListener('visibilitychange', clearKeys);
+    let dragging = false, lastX = 0, lastY = 0;
+    renderer.domElement.addEventListener('pointerdown', e => {
+      if (!free || e.button !== 0) return;
+      dragging = true; lastX = e.clientX; lastY = e.clientY; renderer.domElement.setPointerCapture(e.pointerId);
+    });
+    renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
+    renderer.domElement.addEventListener('pointercancel', () => { dragging = false; });
+    renderer.domElement.addEventListener('lostpointercapture', () => { dragging = false; });
+    const angles = new THREE.Euler(0, 0, 0, 'YXZ');
+    renderer.domElement.addEventListener('pointermove', e => {
+      if (!free || !dragging) return;
+      angles.setFromQuaternion(camera.quaternion, 'YXZ');
+      angles.y -= (e.clientX - lastX) * 0.003;
+      angles.x = THREE.MathUtils.clamp(angles.x - (e.clientY - lastY) * 0.003, -Math.PI * 0.49, Math.PI * 0.49);
+      camera.quaternion.setFromEuler(angles); lastX = e.clientX; lastY = e.clientY;
+      controls.target.copy(camera.position).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 10);
+    });
+    const speed = document.getElementById('speed');
+    const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+    window.addEventListener('resize', resize); resize();
+    let before = performance.now();
+    const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
+    renderer.setAnimationLoop(now => {
+      const dt = Math.min((now - before) / 1000, 0.05); before = now;
+      if (free) {
+        camera.getWorldDirection(forward); forward.y = 0;
+        if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
+        right.crossVectors(forward, camera.up).normalize(); move.set(0, 0, 0);
+        if (keys.has('w') || keys.has('arrowup')) move.add(forward);
+        if (keys.has('s') || keys.has('arrowdown')) move.sub(forward);
+        if (keys.has('d') || keys.has('arrowright')) move.add(right);
+        if (keys.has('a') || keys.has('arrowleft')) move.sub(right);
+        if (keys.has('e')) move.y += 1; if (keys.has('q')) move.y -= 1;
+        if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); camera.position.add(move); controls.target.add(move); }
+      } else controls.update();
+      if (lighting) lighting.tick();
+      renderer.render(scene, camera);
+    });
+    setFree(false);
+    // Public extension point for future UI, hotspots, selection and scene interactions.
+    window.roadViewer = {THREE, scene, camera, renderer, controls, lighting, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
+    document.getElementById('loading').hidden = true;
+  } catch (error) {
+    document.getElementById('loading').textContent = 'Could not open this scene: ' + error.message;
+    status.textContent = 'Use a current browser with WebGL enabled.';
+    console.error(error);
+  }
+}
+
+export function buildWebHTML(state, libraries) {
+  const runtime = viewerRuntime.toString().replace('UNPACK_IMAGES', '(' + unpackImages.toString() + ')');
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#18202a;color:#f7f9fc;font:14px system-ui,sans-serif;overflow:hidden}#viewport{position:fixed;inset:0}canvas{display:block;touch-action:none}header{position:fixed;top:18px;left:18px;right:18px;display:flex;align-items:center;gap:12px;pointer-events:none}header>*{pointer-events:auto}.glass{background:#15212cdb;border:1px solid #ffffff38;backdrop-filter:blur(16px);box-shadow:0 8px 28px #0003;border-radius:16px}.brand{padding:13px 20px;font-weight:650}.brand small{display:block;color:#b3c6d8;font-size:11px;font-weight:400;margin-top:3px}nav{margin-left:auto;display:flex;gap:6px;padding:6px}button{color:inherit;background:transparent;border:1px solid transparent;border-radius:10px;padding:10px 14px;cursor:pointer;font:inherit}button:hover,button[aria-pressed=true]{background:#ffffff20;border-color:#ffffff35}button:focus-visible,input:focus-visible{outline:2px solid #75c9ff;outline-offset:2px}footer{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);padding:12px 18px;display:flex;align-items:center;gap:18px;max-width:calc(100% - 36px);font-size:12px;color:#d1deea}label{display:flex;align-items:center;gap:8px;white-space:nowrap}input{width:85px}#loading{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:20px;max-width:90%;text-align:center}[hidden]{display:none!important}@media(max-width:650px){header{top:8px;left:8px;right:8px;gap:6px}.brand{padding:10px}.brand small{display:none}button{padding:10px 8px;font-size:12px}footer{bottom:8px;flex-wrap:wrap;justify-content:center;gap:8px;width:calc(100% - 16px)}}
+</style></head><body>
+<main id="viewport" aria-label="Interactive 3D scene"></main>
+<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
+<style>#lightingPanel{position:fixed;right:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 190px);overflow:auto;padding:16px}#lightingPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#lightingPanel label{display:block;margin:14px 0}#lightingPanel label span{float:right;color:#b3c6d8}#lightingPanel input[type=range]{display:block;width:100%;margin-top:8px}#lightingPanel input[type=checkbox]{width:auto}#lightingPanel .presets{display:flex;gap:4px}#lightingPanel .presets button{flex:1;background:#ffffff14;padding:9px}#lightingPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#restoreLight{width:100%;border-color:#ffffff38}@media(max-width:650px){#lightingPanel{top:72px;right:8px;width:280px;max-height:calc(100% - 160px)}}
+</style><aside id="lightingPanel" class="glass" aria-label="Sun and sky controls" hidden>
+<h2>Sun &amp; sky<button id="lightingClose" aria-label="Close lighting">×</button></h2>
+<div class="presets"><button data-light-time="dawn">Dawn</button><button data-light-time="day">Day</button><button data-light-time="night">Night</button></div>
+<label>Sun direction<span id="sunAzimuthValue"></span><input id="sunAzimuth" type="range" min="0" max="359" step="1" aria-label="Sun direction"></label>
+<label>Sun height<span id="sunElevationValue"></span><input id="sunElevation" type="range" min="1" max="89" step="1" aria-label="Sun height"></label>
+<label>Sun strength<span id="sunPowerValue"></span><input id="sunPower" type="range" min="0" max="300" step="1" aria-label="Sun strength"></label>
+<label>Sky rotation<span id="skyRotateValue"></span><input id="skyRotate" type="range" min="0" max="359" step="1" aria-label="Sky rotation"></label>
+<label>Sky strength<span id="skyPowerValue"></span><input id="skyPower" type="range" min="-3" max="3" step="0.1" aria-label="Sky strength"></label>
+<label>Street lamps<span id="lampPowerValue"></span><input id="lampPower" type="range" min="0" max="300" step="1" aria-label="Street lamp strength"></label>
+<label><input id="bakedLight" type="checkbox" disabled> Use exported baked light</label>
+<button id="restoreLight" data-light-time="saved">Restore exported light</button><p id="lightingStatus" role="status"></p>
+</aside>
+<div id="loading" class="glass" role="status">Opening your scene…</div>
+<footer class="glass"><span id="status" role="status">Loading…</span><label>Speed <input id="speed" type="range" min="1" max="100" value="12" aria-label="Movement speed in metres per second"></label></footer>
+<script id="road-scene" type="application/json">${scriptJSON(state)}</script>
+<script id="road-libraries" type="application/json">${scriptJSON(libraries)}</script>
+<script>(${runtime})();</script>
+</body></html>`;
+}
+
+export function downloadWebHTML(html) {
+  const url = URL.createObjectURL(new Blob([html], {type: 'text/html;charset=utf-8'}));
+  const link = document.createElement('a'); link.href = url; link.download = 'road-scene.html';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
