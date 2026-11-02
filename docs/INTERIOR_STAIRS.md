@@ -36,3 +36,5 @@ Get-ChildItem tests -Filter '*.test.mjs' | ForEach-Object { node $_.FullName; if
 ![Launching Stairs from the upper floor](screenshots/stairs-upper-floor-launch.png)
 
 Additional browser regression: opening Stairs on a one-storey building displays the missing-floor explanation; Create floor above creates the adjacent room floor and enables placement. A real staircase was placed with slabs hidden. Independent storey Hide/Show and slab Hide/Show were exercised without browser errors.
+
+Selection-state correction: the Stairs toolbar button now reflects the open inspector independently of placement availability. Select/move is cleared while that inspector is open, the missing-floor requirement appears at the top, and Escape/tool changes close the pending inspector. Browser testing used an isolated copy of the current four-room plan: one-floor launch selected Stairs, Create floor above enabled drawing, and blocked canvas positions reported clearance errors while retaining the tool.

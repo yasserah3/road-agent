@@ -74,7 +74,7 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairDragging:false };
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
 let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
@@ -402,7 +402,7 @@ function drawMessage(){
   const r = rectOf(lv[i]), fb = belowOf(lv, i);
   if(B.draw.start && r){
     const on = fb ? snappedText(B.draw, levelName(lv, fb.k)) : '';
-    return `${name}: ${m(r.w)} × ${m(r.l)} m${on ? ', ' + on + ' (green)' : ''}. Let go to keep it${SNAP.below || SNAP.grid ? '; hold Ctrl or Alt to draw freely' : ''}.`;
+    return `${name}: ${m(r.w)} Ã— ${m(r.l)} m${on ? ', ' + on + ' (green)' : ''}. Let go to keep it${SNAP.below || SNAP.grid ? '; hold Ctrl or Alt to draw freely' : ''}.`;
   }
   return i === 0 ? `Draw the ${name}: press and drag on the ground. Esc to stop.`
     : `Draw the ${name}: press and drag on the top of the ${below}${fb ? ` (its outline in orange${SNAP.below ? `; edges within ${m(SNAP.reach)} m snap to it` : ''})` : ''}. Esc to stop.`;
@@ -461,7 +461,7 @@ window.addEventListener('pointerup', e => {
     }
     const first = !rectOf(d.before), fb = belowOf(lv, d.i), on = fb ? snappedText(d, levelName(lv, fb.k)) : '';
     endDraw(); changed();
-    say(`${name}: ${m(r.w)} × ${m(r.l)} m, ${m(lv[d.i].height_m)} m high${on ? ', ' + on : ''}${first && d.i === 0 ? '. Add floor adds the First floor on top of it' : ''}.`, 'ok');
+    say(`${name}: ${m(r.w)} Ã— ${m(r.l)} m, ${m(lv[d.i].height_m)} m high${on ? ', ' + on : ''}${first && d.i === 0 ? '. Add floor adds the First floor on top of it' : ''}.`, 'ok');
     if(first && B.cur.storeys.filter(l => rectOf(l)).length === 1) fit();
     return;
   }
@@ -532,7 +532,7 @@ function changed(){
   openingEditor?.clearError();
   B.editVersion += 1;
   renderAll();
-  $('#bdSaved').textContent = 'saving…';
+  $('#bdSaved').textContent = 'savingâ€¦';
   clearTimeout(B.timer);
   B.timer = setTimeout(save, 400);
 }
@@ -597,7 +597,7 @@ function renderList(){
     const it = document.createElement('button');
     it.type = 'button'; it.className = 'bd-item'; it.disabled = B.exporting;
     it.setAttribute('aria-pressed', B.cur && B.cur.id === b.id ? 'true' : 'false');
-    it.innerHTML = `<span></span><small>${b.levels} level${b.levels === 1 ? '' : 's'}${b.object ? ' · object' : ''}</small>`;
+    it.innerHTML = `<span></span><small>${b.levels} level${b.levels === 1 ? '' : 's'}${b.object ? ' Â· object' : ''}</small>`;
     it.firstChild.textContent = b.name;
     it.addEventListener('click', () => { if(!B.cur || B.cur.id !== b.id) open(b.id); });
     box.appendChild(it);
@@ -739,7 +739,7 @@ function renderRoomProperties(storey){
   }
   const r=room.rect;
   $('#roomWallThickness').disabled=B.exporting||!!B.draw||B.wallTool||isJoinedPlan(storey);
-  $('#bdRoomInterior').textContent=room.rectangular===false?'Shaped room: independent floor finish. Slab thickness applies to every room.':`Clear interior: ${m(r.w-2*room.thickness)} × ${m(r.l-2*room.thickness)} m. Slab thickness applies to all rooms in this building.`;
+  $('#bdRoomInterior').textContent=room.rectangular===false?'Shaped room: independent floor finish. Slab thickness applies to every room.':`Clear interior: ${m(r.w-2*room.thickness)} Ã— ${m(r.l-2*room.thickness)} m. Slab thickness applies to all rooms in this building.`;
 }
 for(const id of ['roomName','roomWallThickness','roomSlabThickness']){
   const el=$('#'+id);
@@ -788,7 +788,7 @@ $('#btnLvSame').addEventListener('click', () => {
   pushUndo();
   try { const room=rectangleRoom(lv[B.sel]); if(room) setRectangleRoom(lv[B.sel],below.rect,room.thickness); else setFootprint(lv[B.sel],below.rect); } catch(error){ B.undo.pop(); say(error.message,'bad'); return; }
   if(B.draw) endDraw();
-  say(`${levelName(lv, B.sel)}: the same rectangle as the ${levelName(lv, below.k)}, ${m(below.rect.w)} × ${m(below.rect.l)} m.`, 'ok');
+  say(`${levelName(lv, B.sel)}: the same rectangle as the ${levelName(lv, below.k)}, ${m(below.rect.w)} Ã— ${m(below.rect.l)} m.`, 'ok');
   changed();
 });
 $('#btnBdObject').addEventListener('click', async () => {
@@ -802,8 +802,8 @@ $('#btnBdObject').addEventListener('click', async () => {
     if(!r.ok) throw new Error(res.detail || r.statusText);
     b.object = res.id; b.revision = res.building_revision; B.exportRevision = res.source_revision;
     B.sent = objectSource(b);
-    say(res.updated ? `${res.name}: its object updated, ${m(res.width_m)} × ${m(res.depth_m)} × ${m(res.height_m)} m; its placements follow.`
-      : `${res.name} is now an object in the Generate tab (Objects): ${m(res.width_m)} × ${m(res.depth_m)} × ${m(res.height_m)} m. `
+    say(res.updated ? `${res.name}: its object updated, ${m(res.width_m)} Ã— ${m(res.depth_m)} Ã— ${m(res.height_m)} m; its placements follow.`
+      : `${res.name} is now an object in the Generate tab (Objects): ${m(res.width_m)} Ã— ${m(res.depth_m)} Ã— ${m(res.height_m)} m. `
         + 'Place it, put it in a package, or press Place automatically on islands.', 'ok');
     window.dispatchEvent(new Event('objects-changed'));
     await loadList(true);
@@ -816,7 +816,7 @@ $('#btnBuildingRoadPreview').addEventListener('click',async()=>{
   cancelDraw();B.exporting=true;renderAll();
   try{
     if(!await save())throw new Error('Save the building before making the road preview.');
-    $('#roadPreviewNote').textContent='Building the styled road scene…';
+    $('#roadPreviewNote').textContent='Building the styled road sceneâ€¦';
     const r=await fetch(`/api/buildings/${b.id}/road-preview`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:Number($('#roadPreviewCount').value),gap_m:Number($('#roadPreviewGap').value)})});
     const result=await r.json();if(!r.ok)throw new Error(result.detail || r.statusText);
     b.object=result.object;b.revision=result.building_revision;B.exportRevision=result.source_revision;B.sent=objectSource(b);
@@ -839,7 +839,7 @@ function renderMsg(){
     : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
     : !B.cur.storeys.length ? 'Choose Room, or add a floor for the box workflow.'
-    : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} × ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls${rectangleRoom(B.cur.storeys[B.sel],B.roomId).rectangular===false?' · shaped room bounds':''}` : null;
+    : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} Ã— ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside Â· ${m(B.cur.storeys[B.sel].height_m)} m walls${rectangleRoom(B.cur.storeys[B.sel],B.roomId).rectangular===false?' Â· shaped room bounds':''}` : null;
   msgEl.hidden = !t; if(t) msgEl.textContent = t;
 }
 function renderLevels(){
@@ -852,13 +852,13 @@ function renderLevels(){
     row.className = 'bd-lv'; row.setAttribute('role', 'option'); row.setAttribute('aria-selected', i === B.sel ? 'true' : 'false');
     row.dataset.level = i;
     const sub = !rectOf(l) ? '<small class="warn">not drawn yet</small>'
-      : `<small${oh.most > 0 ? ' class="warn"' : ''}>${m(rectOf(l).w)} × ${m(rectOf(l).l)} m · ${m(l.height_m)} m high${oh.most > 0 ? ' · sticks out' : ''}</small>`;
+      : `<small${oh.most > 0 ? ' class="warn"' : ''}>${m(rectOf(l).w)} Ã— ${m(rectOf(l).l)} m Â· ${m(l.height_m)} m high${oh.most > 0 ? ' Â· sticks out' : ''}</small>`;
     const roof = l.kind === 'roof';
     const editable = !geometryError(B.cur) && !B.exporting && !B.draw;
     const up = editable && !roof && i + 1 < lv.length && lv[i + 1].kind !== 'roof', down = editable && !roof && i > 0;
     row.innerHTML = `<span class="sw" style="background:${hex(colourOf(lv, i))}"></span><span><b></b>${sub}</span>`
-      + `<button type="button" class="up" title="Move up the building" aria-label="Move ${levelName(lv, i)} up" ${up ? '' : 'disabled'}>↑</button>`
-      + `<button type="button" class="down" title="Move down the building" aria-label="Move ${levelName(lv, i)} down" ${down ? '' : 'disabled'}>↓</button>`;
+      + `<button type="button" class="up" title="Move up the building" aria-label="Move ${levelName(lv, i)} up" ${up ? '' : 'disabled'}>â†‘</button>`
+      + `<button type="button" class="down" title="Move down the building" aria-label="Move ${levelName(lv, i)} down" ${down ? '' : 'disabled'}>â†“</button>`;
     row.querySelector('b').textContent = levelName(lv, i);
     const visibility=document.createElement('button'),hidden=B.hiddenStoreys.has(l.id);visibility.type='button';visibility.className='level-visibility';visibility.textContent=hidden?'Show':'Hide';visibility.title=`${hidden?'Show':'Hide'} ${levelName(lv,i)}`;visibility.setAttribute('aria-label',visibility.title);visibility.setAttribute('aria-pressed',String(hidden));visibility.addEventListener('click',()=>{if(hidden)B.hiddenStoreys.delete(l.id);else B.hiddenStoreys.add(l.id);renderAll();});row.append(visibility);
     row.addEventListener('click', ev => {
@@ -893,7 +893,7 @@ function renderLevelBox(){
   if(!l){ $('#bdRoomProperties').hidden=true; $('#bdLvTitle').textContent = 'No level selected'; $('#bdLvRange').textContent = ''; $('#bdLvNote').textContent = ''; return; }
   renderRoomProperties(l);
   const y0 = baseOf(lv, B.sel);
-  $('#bdLvTitle').textContent = levelName(lv, B.sel) + (structural(l) ? ' · Room' : '');
+  $('#bdLvTitle').textContent = levelName(lv, B.sel) + (structural(l) ? ' Â· Room' : '');
   $('#bdLvRange').textContent = `${m(y0)} to ${m(y0 + l.height_m)} m`;
   const oh = overhang(rectOf(l), below && below.rect);
   $('#bdLvNote').textContent = !rectOf(l) ? 'Not drawn yet: press Draw footprint, then press and drag in the viewport.'
@@ -938,7 +938,7 @@ function renderPlans(){
       oh.parts.forEach(p => { svg += R(p, 'fill="#D9A441" fill-opacity=".75" stroke="none"'); });
     }
     svg += '</svg>';
-    const head = rectOf(l) ? `${m(rectOf(l).w)} × ${m(rectOf(l).l)} m · ${m(l.height_m)} m high` : 'not drawn yet';
+    const head = rectOf(l) ? `${m(rectOf(l).w)} Ã— ${m(rectOf(l).l)} m Â· ${m(l.height_m)} m high` : 'not drawn yet';
     card.innerHTML = `<div class="h"><b></b><small>${head}</small></div>${svg}`
       + (oh.most > 0 ? `<div class="w">Sticks out ${m(oh.most)} m past the ${levelName(lv, below.k)}${oh.all ? ', wholly off it' : ''}.</div>` : '');
     card.querySelector('b').textContent = levelName(lv, i);
