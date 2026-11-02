@@ -7,6 +7,19 @@ from phase0_smoke import RestoredBaseline
 
 
 class BuildingApiTests(RestoredBaseline):
+    def test_spiral_stairs_save_export_resize_refresh_and_delete(self):
+        from app import objects as OB
+        import numpy as np
+        raw=json.loads((Path(__file__).parent/'fixtures/stairs-v2.json').read_text(encoding='utf-8'));raw['id']='cc9900000016';bid=raw['id'];stair=raw['storeys'][0]['stairs'][0];stair.update(type='spiral',spiral_radius_m=1.5,x=2,z=-1,rotation_deg=0)
+        response=self.client.post('/api/buildings',json=raw);self.assertEqual(response.status_code,200,response.text);self.assertEqual(self.client.get('/api/buildings/'+bid).json()['storeys'][0]['stairs'][0]['type'],'spiral')
+        response=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':5});self.assertEqual(response.status_code,200,response.text);scene=response.json();glb=self.glb_document(self.client.get(scene['url']).content);self.assertTrue({'sandstone','oak','slate'}<={m.get('extras',{}).get('building_material') for m in glb['materials']});self.assertTrue(any('_sector_' in p['name'] for p in OB.load_saved(self.server.OBJECTS/scene['object'])))
+        wall=raw['storeys'][0]['walls'][0]['id']
+        def wall_points():return np.vstack([p['pos'] for p in OB.load_saved(self.server.OBJECTS/scene['object']) if p['name'].startswith(wall)])
+        before=wall_points().copy();loaded=self.client.get('/api/buildings/'+bid).json();loaded['storeys'][0]['stairs'][0].update(spiral_radius_m=1.7,steps=20)
+        response=self.client.post('/api/buildings',json=loaded);self.assertEqual(response.status_code,200,response.text);response=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(response.status_code,200,response.text);self.assertEqual(response.json()['placements'],scene['placements']);np.testing.assert_allclose(wall_points(),before,atol=1e-6)
+        loaded=self.client.get('/api/buildings/'+bid).json();bad=deepcopy(loaded);bad['storeys'][0]['stairs'][0]['spiral_radius_m']=.5;self.assertEqual(self.client.post('/api/buildings',json=bad).status_code,400);self.assertEqual(self.client.get('/api/buildings/'+bid).json(),loaded)
+        loaded['storeys'][0]['stairs']=[];self.assertEqual(self.client.post('/api/buildings',json=loaded).status_code,200);self.assertEqual(self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh').status_code,200);self.assertFalse(any(p['name'].startswith(stair['id']+'_') for p in OB.load_saved(self.server.OBJECTS/scene['object'])))
+
     def test_stairs_save_cut_upper_floor_export_move_delete_and_refresh(self):
         from app import objects as OB
         import numpy as np

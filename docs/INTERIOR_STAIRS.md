@@ -14,7 +14,7 @@ Placement requires clear indoor floor space on both levels, including the reserv
 
 Save/reload and whole-building undo/redo preserve connections. Storey duplication gives copied stairs new IDs; each connection targets its immediately following room floor. Version 2 gains an optional storey `stairs` list, so older designs remain valid. The stair ID and source storey own the connection; no detached manual floor-hole record is needed.
 
-This version supports up to 32 connections per source storey. Flights are orthogonal, with solid steps and intermediate landings. Spiral stairs, winders, freely angled flights and shaped undersides are future work. Connections span one adjacent floor at a time.
+This version supports up to 32 connections per source storey. Flights are orthogonal, with solid steps and intermediate landings. Winders and freely angled flights and shaped undersides are future work. Connections span one adjacent floor at a time.
 
 ## Validation
 
@@ -42,3 +42,5 @@ Selection-state correction: the Stairs toolbar button now reflects the open insp
 Placement feedback: **Draw on floor** starts canvas placement; **Place at X/Z** immediately commits the configured new staircase using Start X/Z and validates both floors. Errors and success appear at the top of the inspector. A real-plan browser check placed and persisted a Straight staircase at X -7.5, Z -2 with 20 steps and a 3.6 m rise. Successful coordinate placement isolates the source level and unhides it to expose the stairs.
 
 Railings are now available in the stair inspector; see [Stair railings](STAIR_RAILINGS.md) for styles, heights, materials and current limits.
+
+The Spiral type is now available; see [Spiral stairs](SPIRAL_STAIRS.md) for radius, width, step count, centre placement and opening behavior.

@@ -44,7 +44,7 @@ const QUADS=[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[3,7,6,2],[0,1,5,4]];
 export function surfaceFaces(piece,storey,base=0){
   if(piece.rail_faces){
     const faces=surfaceFaces({...piece,rail_faces:null},storey,base),tile=getMaterial(piece.material_id)?.tile_m||[1,1];
-    return faces.map((face,i)=>{const points=piece.rail_faces[i],a=points[0],u=points[1].map((v,k)=>v-a[k]),v=points[3].map((v,k)=>v-a[k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],length=Math.hypot(...n),U=Math.hypot(...u),V=Math.hypot(...v);return {...face,points,normal:n.map(x=>x/length),uv:[[0,0],[U/tile[0],0],[U/tile[0],V/tile[1]],[0,V/tile[1]]]};});
+    return piece.rail_faces.map((points,i)=>{const face=faces[i%faces.length],a=points[0],u=points[1].map((v,k)=>v-a[k]),v=points.at(-1).map((v,k)=>v-a[k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],length=Math.hypot(...n),U=Math.hypot(...u),normal=n.map(x=>x/length),axis=u.map(x=>x/U),other=[normal[1]*axis[2]-normal[2]*axis[1],normal[2]*axis[0]-normal[0]*axis[2],normal[0]*axis[1]-normal[1]*axis[0]];return {...face,id:piece.id+'_face_'+i,points,normal,uv:points.map(p=>[p.reduce((v,x,k)=>v+(x-a[k])*axis[k],0)/tile[0],p.reduce((v,x,k)=>v+(x-a[k])*other[k],0)/tile[1]])};});
   }
   const [x0,x1,y0,y1,z0,z1]=piece.bounds;
   const owner=storey.rooms.find(r=>piece.id.startsWith(r.id+'_'))||storey.rooms[0];let style=getStyle(owner?.style_id);

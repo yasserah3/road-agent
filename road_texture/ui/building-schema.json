@@ -844,10 +844,25 @@
           "enum": [
             "straight",
             "l",
-            "u"
+            "u",
+            "spiral"
           ],
           "title": "Type",
           "type": "string"
+        },
+        "spiral_radius_m": {
+          "anyOf": [
+            {
+              "maximum": 5,
+              "minimum": 0.75,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spiral Radius M"
         },
         "x": {
           "default": 0.0,
