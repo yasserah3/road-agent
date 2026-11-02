@@ -1,3 +1,4 @@
+import {validateStairs} from './stair-model.js';
 import {validateRoof,roofHeight} from './roof-model.js';
 // Canonical design data. Three.js objects, selection, and network state are not saved.
 export const SCHEMA_VERSION = 2;
@@ -32,7 +33,7 @@ export function serializeBuilding(model) {
   const result = clone(model);
   delete result.migration_required;
   delete result.export_revision;
-  for(const s of result.storeys||[])if(s.roof==null)delete s.roof;
+  for(const s of result.storeys||[]){if(s.roof==null)delete s.roof;if(s.stairs==null)delete s.stairs;}
   if(result.site==null)delete result.site;
   return result;
 }
@@ -51,6 +52,7 @@ export function readBuilding(raw) {
   model.storeys.forEach((storey, index) => {
     claim(storey);
     (storey.features||[]).forEach(claim);
+    (storey.stairs||[]).forEach(claim);
     if (!['floor', 'roof'].includes(storey.kind) || !Number.isFinite(storey.height_m) || storey.height_m <= 0) throw new Error('Invalid storey.');
     if (storey.kind === 'roof' && index !== model.storeys.length - 1) throw new Error('Roof must be the final storey.');
     if (storey.footprint) {
@@ -63,6 +65,7 @@ export function readBuilding(raw) {
       storey[key].forEach(claim);
     }
   });
+  validateStairs(model);
   return model;
 }
 

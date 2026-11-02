@@ -1,3 +1,4 @@
+import {validateStairs} from './stair-model.js';
 import {roomRegion} from './plan-model.js';
 import {coverage as polygonCoverage} from './orthogonal.js';
 // Persistent site features and deterministic metre/Y-up geometry; Python parity in site_geometry.py.
@@ -63,6 +64,7 @@ function pathSegments(f){
  }return segments;
 }
 export function siteBoxes(b){
+ validateStairs(b);
  if(!b?.site)return [];
  const s=siteOf(b),h=s.foundation_height_m,slab=b.defaults.slab_thickness_m,ground=groundRects(b),floorGround=b.storeys[0]?.rooms.length?-slab:0;
  finite(h,0,10,'Foundation height');finite(s.deck_elevation_m,-10,10,'Deck elevation');finite(s.deck_thickness_m,.05,1,'Deck thickness');finite(s.deck_fence_height_m,.4,3,'Fence height');finite(s.deck_fence_spacing_m,.4,5,'Post spacing');finite(s.entry_width_m,0,5,'Entry width');

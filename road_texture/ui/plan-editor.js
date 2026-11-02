@@ -6,7 +6,7 @@ export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing
  $('#bdLvBox').prepend($('#bdPlanProperties'));
  const selected=s=>s?.rooms.find(r=>r.id===state().roomId)||s?.rooms[0];
  function commit(action){
-  const B=state();if(!B.cur||B.exporting||B.draw||B.openingTool||B.wallTool)return;
+  const B=state();if(!B.cur||B.exporting||B.draw||B.openingTool||B.wallTool||B.stairTool||B.stairDragging)return;
   const copy=structuredClone(B.cur);
   try{const result=action(copy,copy.storeys[B.sel]);siteBoxes(copy);pushUndo();B.cur.storeys=copy.storeys;if(result?.index!==undefined)B.sel=result.index;B.roomId=result?.roomId||selected(current())?.id||null;B.openingId=result?.openingId||null;feedback='';changed();}
   catch(error){feedback=error.message;showError(error.message);render();}
@@ -19,9 +19,9 @@ export function createPlanEditor({state,pushUndo,changed,renderAll,cancelDrawing
  $('#btnSharedDoor').addEventListener('click',()=>beginSharedDoor($('#sharedWallSelect').value));
  function render(){
   const B=state(),s=current(),room=selected(s);if(room)B.roomId=room.id;
-  const locked=!room||!!geometryError(B.cur)||B.exporting||!!B.draw||!!B.openingTool||B.wallTool;
+  const locked=!room||!!geometryError(B.cur)||B.exporting||!!B.draw||!!B.openingTool||B.wallTool||B.stairTool||B.stairDragging;
   $('#bdPlanProperties').hidden=!room;
-  $('#btnStoreyCopy').disabled=!s||s.kind!=='floor'||!!geometryError(B.cur)||B.exporting||!!B.draw||!!B.openingTool||B.wallTool;
+  $('#btnStoreyCopy').disabled=!s||s.kind!=='floor'||!!geometryError(B.cur)||B.exporting||!!B.draw||!!B.openingTool||B.wallTool||B.stairTool||B.stairDragging;
   $('#storeyVisibility').value=B.storeyVisibility||'all';$('#storeyVisibility').disabled=B.exporting;
   if(!room)return;
   const key=s.id+':'+s.rooms.map(r=>r.id+':'+r.name).join('|');

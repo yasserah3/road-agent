@@ -1,3 +1,4 @@
+import {createStairEditor} from './stair-editor.js';
 import {roofGeometry,roofSurfaces,setRoof} from './roof-model.js';
 import {createRoofEditor} from './roof-editor.js';
 import {createFeatureEditor} from './feature-editor.js';
@@ -73,8 +74,8 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',wallTool:false,featureTool:null,featureDragging:false };
-let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, gridVisible = true;
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
+let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -167,7 +168,7 @@ resize();
 function tick(){ controls.update(); renderer.render(scene, camera); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
-  if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging))cancelDraw();
+  if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging||B.stairTool||B.stairDragging||stairEditor?.active()))cancelDraw();
   renderer.setAnimationLoop(B.visible ? tick : null);
   if(B.visible){ resize(); if(!B.list.length) loadList(); }
 });
@@ -222,19 +223,19 @@ function build(){
       for(const piece of storeyRoomBoxes(B.cur,i,base)){
         const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
         const rgba=piece.colour;
-        const finished=needsFinishes(l);
+        const finished=needsFinishes(l)||!!piece.stair_id;
         const mesh = finished ? finishedMesh(piece,l,base,sel,selectedOpening) : new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,z1-z0), new THREE.MeshStandardMaterial({
           color: rgba ? new THREE.Color(...rgba.slice(0,3)) : piece.role === 'slab' ? 0x928775 : 0xdbd9d1, roughness:piece.role==='glass' ? .15 : .85,
           transparent:piece.role==='glass',opacity:rgba?.[3] ?? 1,depthWrite:piece.role!=='glass',
           emissive:sel ? 0x1d4f9a : 0, emissiveIntensity:selectedOpening ? .6 : sel ? .12 : 0 }));
         if(!finished)mesh.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);
         mesh.castShadow = mesh.receiveShadow = piece.role!=='glass';
-        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,feature_id:piece.feature_id,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
+        mesh.userData = {level:i,entity_id:piece.id,wall_id:piece.wall_id,opening_id:piece.opening_id,role:piece.role,feature_id:piece.feature_id,stair_id:piece.stair_id,room_id:piece.room_id||l.rooms.find(r=>piece.id.startsWith(r.id+'_'))?.id};
         levelsGroup.add(mesh);
         // Slab tiles are implementation cells, not room boundaries or extra walls.
         if(!(piece.role==='slab'&&isJoinedPlan(l))&&(piece.role!=='wall' || piece.id===piece.wall_id)){
           const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:selectedOpening ? 0x4fe08a : sel ? 0x8fb6f2 : 0x555b62}));
-          edges.position.copy(mesh.position); edges.userData.level=i;levelsGroup.add(edges);
+          edges.position.copy(mesh.position); edges.userData={level:i,role:piece.role};levelsGroup.add(edges);
         }
         all.expandByObject(mesh);
       }
@@ -273,7 +274,7 @@ function build(){
     mesh.castShadow=mesh.receiveShadow=true;mesh.userData={site:true,site_id:piece.entity_id,role:piece.role};
     mesh.visible=B.storeyVisibility!=='active'||B.sel<=0;levelsGroup.add(mesh);all.expandByObject(mesh);
   }
-  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel;});
+  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=!B.hiddenStoreys.has(lv[i].id)&&!(B.hideFloorSlabs&&o.userData.role==='slab')&&(B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel);});
   // the front arrow just past the building; the sun's shadows cover it
   ground.position.y = Math.min(0, all.isEmpty() ? 0 : all.min.y) - 0.03;
   const c = all.isEmpty() ? new THREE.Vector3() : all.getCenter(new THREE.Vector3());
@@ -363,7 +364,7 @@ const snappedText = (d, belowName) => !d.snapped || !d.snapped.length ? ''
   : d.snapped.length === 4 ? `the same rectangle as the ${belowName}`
   : `on the ${belowName}'s ${d.snapped.map(k => SIDES[k]).join(d.snapped.length === 2 ? ' and ' : ', ')} edge${d.snapped.length > 1 ? 's' : ''}`;
 function startDraw(i, mode = null){
-  openingEditor?.cancel(); B.openingId=null;
+  stairEditor?.cancel(false);openingEditor?.cancel(); B.openingId=null;
   const lv = B.cur.storeys;
   B.draw = { i, start: null, before: null, mode: mode || (structural(lv[i]) ? 'room' : 'footprint'), thickness: structural(lv[i]) ? rectangleRoom(lv[i]).thickness : B.cur.defaults.wall_thickness_m };
   const y = baseOf(lv, i), below = belowOf(lv, i);
@@ -379,8 +380,8 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
-  const openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
-  if(!B.draw){if(openingActive||wallActive||featureActive)renderAll();return;}
+  const stairActive=B.stairTool||B.stairDragging||stairEditor?.active(),openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;stairEditor?.cancel(false);featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
+  if(!B.draw){if(stairActive||openingActive||wallActive||featureActive)renderAll();return;}
   const d = B.draw;
   if(d.start){ B.cur.storeys[d.i] = JSON.parse(JSON.stringify(d.before)); if(!d.created) B.undo.pop(); }
   if(d.created){ B.sel = restore(B.cur, d.creation); B.undo.pop(); }
@@ -408,6 +409,7 @@ function drawMessage(){
 }
 host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
+  if(stairEditor?.pointerDown(e))return;
   if(featureEditor?.pointerDown(e))return;
   if(wallEditor?.pointerDown(e))return;
   if(openingEditor?.pointerDown(e))return;
@@ -426,6 +428,7 @@ host.addEventListener('pointerdown', e => {
   B.press = { x: e.clientX, y: e.clientY };                       // a click (not a drag) picks a level
 }, true);
 window.addEventListener('pointermove', e => {
+  if(stairEditor?.pointerMove(e))return;
   if(featureEditor?.pointerMove(e))return;
   if(wallEditor?.pointerMove(e))return;
   if(openingEditor?.dragMove(e))return;
@@ -442,6 +445,7 @@ window.addEventListener('pointermove', e => {
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
+  if(stairEditor?.pointerUp(e))return;
   if(featureEditor?.pointerUp(e))return;
   if(wallEditor?.pointerUp(e))return;
   if(openingEditor?.dragUp(e))return;
@@ -467,17 +471,19 @@ window.addEventListener('pointerup', e => {
     if(moved > 4 || e.target !== renderer.domElement) return;
     if(B.openingTool){openingEditor.place(e);return;}
     const hit=hitAt(e);
-    if(hit){if(featureEditor?.selectHit(hit)){renderAll();return;}if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
+    if(hit){if(stairEditor?.selectHit(hit))return;if(featureEditor?.selectHit(hit)){renderAll();return;}if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
   }
 });
 function hitAt(e){camera.updateMatrixWorld();ray.setFromCamera(ndc(e),camera);return ray.intersectObjects(levelsGroup.children.filter(o=>o.isMesh&&o.visible),false)[0] || null;}
 host.addEventListener('pointermove',e=>openingEditor?.pointerMove(e));
-host.addEventListener('pointerleave',()=>openingEditor?.leave());
+host.addEventListener('pointerleave',()=>{openingEditor?.leave();stairEditor?.leave();});
 window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
   if((e.key==='Escape'||e.key==='Enter')&&B.wallTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Escape'&&(B.featureTool||B.featureDragging)){e.preventDefault();cancelDraw();return;}
+  if(e.key==='Escape'&&stairEditor?.active()){e.preventDefault();cancelDraw();return;}
+  if(e.key==='Delete'&&stairEditor?.hasSelection()&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('#btnStairDelete').click();return;}
   if(e.key==='Delete'&&featureEditor?.hasSelection()&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {e.preventDefault();$('#btnFeatureDelete').click();return;}
   if(e.key==='Escape' && (B.openingTool||B.openingDragging)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Delete' && B.openingId && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();$('#btnOpeningDelete').click();return;}
@@ -500,7 +506,7 @@ function pushUndo(){
 }
 function undo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging){ cancelDraw(); return; }
+  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){ cancelDraw(); return; }
   if(!B.undo.length) return;
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
@@ -513,7 +519,7 @@ function undo(){
 $('#btnBdUndo').addEventListener('click', undo);
 function redo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging){cancelDraw();return;}
+  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){cancelDraw();return;}
   if(!B.redo.length) return;
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
@@ -827,6 +833,7 @@ window.addEventListener('building-open',event=>open(event.detail));
 function renderMsg(){
   const t = !B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
     : geometryError(B.cur) ? geometryError(B.cur)
+    : B.stairTool ? 'Stairs: click to place; drag to size. Escape finishes.'
     : B.featureTool ? 'Architecture: drag to draw; drag an addition to move it. Escape finishes.'
     : B.wallTool ? wallEditor?.message()
     : B.openingTool ? openingEditor?.message()
@@ -853,6 +860,7 @@ function renderLevels(){
       + `<button type="button" class="up" title="Move up the building" aria-label="Move ${levelName(lv, i)} up" ${up ? '' : 'disabled'}>↑</button>`
       + `<button type="button" class="down" title="Move down the building" aria-label="Move ${levelName(lv, i)} down" ${down ? '' : 'disabled'}>↓</button>`;
     row.querySelector('b').textContent = levelName(lv, i);
+    const visibility=document.createElement('button'),hidden=B.hiddenStoreys.has(l.id);visibility.type='button';visibility.className='level-visibility';visibility.textContent=hidden?'Show':'Hide';visibility.title=`${hidden?'Show':'Hide'} ${levelName(lv,i)}`;visibility.setAttribute('aria-label',visibility.title);visibility.setAttribute('aria-pressed',String(hidden));visibility.addEventListener('click',()=>{if(hidden)B.hiddenStoreys.delete(l.id);else B.hiddenStoreys.add(l.id);renderAll();});row.append(visibility);
     row.addEventListener('click', ev => {
       if(ev.target.closest('button')) return;
       selectLevel(i);
@@ -875,7 +883,7 @@ function renderLevelBox(){
   const lv = B.cur ? B.cur.storeys : [], l = lv[B.sel];
   FIELDS.forEach(([id, key]) => {
     const el = $(id);
-    el.disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || (key !== 'height_m' && (!rectOf(l)||isJoinedPlan(l)));
+    el.disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || B.stairTool || B.stairDragging || (key !== 'height_m' && (!rectOf(l)||isJoinedPlan(l)));
     if(document.activeElement !== el) el.value = !l ? '' : key === 'height_m' ? m(l.height_m) : rectOf(l) ? m((structural(l)&&!geometryError(B.cur)?rectangleRoom(l,B.roomId).rect:rectOf(l))[key]) : '';
   });
   $('#btnLvDraw').disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || isJoinedPlan(l);
@@ -960,20 +968,22 @@ function renderAll(){
   $('#btnBdObject').textContent = has && B.cur.object ? 'Update object' : 'Use as object';
   renderObjectNote();
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
-  featureEditor?.render();siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); roofEditor?.render(); renderMsg();
+  stairEditor?.render();featureEditor?.render();siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); roofEditor?.render(); renderMsg();
   build();
   editorShell?.render();
 }
+const slabToggle=document.createElement('button');slabToggle.type='button';slabToggle.id='btnFloorSlabs';slabToggle.className=$('#btnBdGrid').className;slabToggle.textContent='Hide floor slabs';slabToggle.title='Hide or show floor slabs in this editor; exports keep every floor';slabToggle.setAttribute('aria-pressed','false');$('#btnBdGrid').after(slabToggle);slabToggle.addEventListener('click',()=>{B.hideFloorSlabs=!B.hideFloorSlabs;slabToggle.textContent=B.hideFloorSlabs?'Show floor slabs':'Hide floor slabs';slabToggle.setAttribute('aria-pressed',String(B.hideFloorSlabs));renderAll();});
 editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
-openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>featureEditor?.clearSelection(),baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
-featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),showError:message=>say(message,'bad')});
+openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>{featureEditor?.clearSelection();stairEditor?.clearSelection();},baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
+featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),onStairs:()=>stairEditor?.begin(),clearStairSelection:()=>stairEditor?.clearSelection(),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
 planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,fit,beginSharedDoor:id=>openingEditor.beginSharedDoor(id),showError:message=>say(message,'bad')});
 wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
+stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
 renderAll();
 loadList();

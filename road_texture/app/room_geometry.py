@@ -77,10 +77,13 @@ def room_boxes(storey,base,slab):
 
 
 def storey_room_boxes(model,index,base):
-    from app.storey_geometry import trim_under_slabs
+    from app.storey_geometry import trim_under_slabs,subtract_volumes
+    from app.stair_geometry import stairs_for_storey,stair_openings
     storey=model['storeys'][index];slab=model['defaults']['slab_thickness_m']
-    pieces=room_boxes(storey,base,slab)
+    def cut(pieces,holes,y):return subtract_volumes(pieces,[[r[0],r[1],y-slab,y,r[2],r[3]] for r in holes],roles=('slab',),suffix='cut_stair')
+    pieces=cut(room_boxes(storey,base,slab),stair_openings(model,index),base)
     above=model['storeys'][index+1] if index+1<len(model['storeys']) else None
-    if not above or not has_structure(above):return pieces
-    slabs=[p for p in room_boxes(above,base+storey['height_m'],slab) if p[1] in ('slab','balcony')]
-    return trim_under_slabs(pieces,slabs)
+    if above and has_structure(above):
+        y=base+storey['height_m'];slabs=[p for p in cut(room_boxes(above,y,slab),stair_openings(model,index+1),y) if p[1] in ('slab','balcony')]
+        pieces=trim_under_slabs(pieces,slabs)
+    return pieces+[(p['id'],p['role'],(.57,.53,.46),*p['bounds']) for p in stairs_for_storey(model,index,base)]
