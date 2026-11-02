@@ -27,6 +27,8 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
+import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML } from './web-export.js';
+import { captureBakedLight } from './web-lighting.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
 
 const $ = s => document.querySelector(s);
@@ -3030,6 +3032,71 @@ window.addEventListener('view3d', e => {
   if(!running){ running = true; requestAnimationFrame(loop); }
 });
 $('#btnScene3d').addEventListener('click', () => generate(false));
+// Export the rendered scene rather than the last GLB: includes placed objects,
+// the current camera, ground and lights. Large maps include every built patch.
+$('#btnExportWeb').addEventListener('click', async () => {
+  const button = $('#btnExportWeb'), status = $('#webExportNote');
+  if (!world || !renderer) { status.textContent = 'Generate a 3D scene before exporting.'; return; }
+  if (busy || BAKE.busy || (photo && photo.on)) { status.textContent = 'Finish the current build or photo render before exporting.'; return; }
+  if (PATCHES && (!PATCHES.finished || [...PATCHES.items.values()].some(it => it.state !== 'ready' || !it.url))) {
+    status.textContent = 'Wait until every map patch has finished building successfully before exporting.'; return;
+  }
+  busy = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
+  const temporary = [];
+  try {
+    status.textContent = 'Packaging the scene and offline viewer…';
+    const libraries = await loadWebLibraries();
+    let exportWorld = world, exportLamps = lamps && lamps.group, lampItems = lamps ? lamps.items.map(it => ({head:it.head.toArray(), foot:it.foot.toArray(), dir:it.dir.toArray()})) : [];
+    if (PATCHES) {
+      // Fetch unloaded distant patches too; never export the streaming placeholders.
+      exportWorld = new THREE.Group(); exportWorld.name = 'Complete road scene';
+      const allLamps = [], patches = [...PATCHES.items.values()].map(it => ({url: it.url}));
+      for (let i = 0; i < patches.length; i++) {
+        status.textContent = `Packaging map patch ${i + 1} of ${patches.length}…`;
+        const url = patches[i].url;
+        const gltf = await new GLTFLoader().loadAsync(url); temporary.push(gltf.scene);
+        prepare(gltf.scene); exportWorld.add(gltf.scene);
+        const response = await fetch(url.replace(/\.glb$/, '.json'));
+        if (!response.ok) throw new Error('Could not read the lights for a map patch.');
+        allLamps.push(...((await response.json()).lamps || []));
+      }
+      exportLamps = webExportLampGeometry(allLamps); if (exportLamps) temporary.push(exportLamps);
+      lampItems = allLamps.map(([x,y,z,dx,dz]) => ({head:[x+dx*(LAMP.arm-0.15),y+LAMP.height-0.2,z+dz*(LAMP.arm-0.15)],foot:[x,y,z],dir:[dx,0,dz]}));
+    }
+    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer,
+      environment: skyNow ? skyNow.plain : scene.background,
+      extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
+    state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};
+    state.bake = captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG);
+    const html = buildWebHTML(state, libraries);
+    downloadWebHTML(html);
+    status.textContent = `Web scene exported (${(new Blob([html]).size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
+  } catch (error) {
+    status.textContent = 'Could not export the web scene: ' + error.message;
+    console.error('Web export:', error);
+  } finally {
+    const geometries = new Set(), materials = new Set(), textures = new Set();
+    for (const root of temporary) root.traverse(o => {
+      if (o.geometry) geometries.add(o.geometry);
+      for (const m of [].concat(o.material || [])) { materials.add(m); for (const v of Object.values(m)) if (v && v.isTexture) textures.add(v); }
+    });
+    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
+    busy = false; button.disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+  }
+});
+
+function webExportLampGeometry(list) {
+  if (!list.length) return null;
+  const {metal, head} = lampGeometry(), group = new THREE.Group(); group.name = 'Street lamps';
+  const poles = new THREE.InstancedMesh(metal, new THREE.MeshStandardMaterial({color: 0x3b3f44, metalness: 0.7, roughness: 0.45}), list.length);
+  const heads = new THREE.InstancedMesh(head, new THREE.MeshStandardMaterial({color: 0x222222, emissive: LIGHT.colour, emissiveIntensity: (lamps ? lamps.level : 0)}), list.length);
+  const matrix = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  list.forEach(([x, y, z, dx, dz], i) => {
+    matrix.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, Math.atan2(-dz, dx)), new THREE.Vector3(1, 1, 1));
+    poles.setMatrixAt(i, matrix); heads.setMatrixAt(i, matrix);
+  });
+  poles.castShadow = true; poles.receiveShadow = true; group.add(poles, heads); return group;
+}
 // the map as dots while it is built, and where a big map is built first
 $('#dotsLook').value = DOTS_PREF.look; $('#dotsColour').value = DOTS_PREF.colours;
 const saveDots = () => { try{ localStorage.setItem('rta.dots', JSON.stringify(DOTS_PREF)); }catch(_){} };
