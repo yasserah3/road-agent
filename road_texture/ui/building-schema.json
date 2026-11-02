@@ -802,6 +802,121 @@
       "title": "Site",
       "type": "object"
     },
+    "Stair": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "Stairs",
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "straight",
+          "enum": [
+            "straight",
+            "l",
+            "u"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "x": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "X",
+          "type": "number"
+        },
+        "z": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "Z",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 1.0,
+          "maximum": 5,
+          "minimum": 0.5,
+          "title": "Width M",
+          "type": "number"
+        },
+        "run_m": {
+          "default": 3.6,
+          "maximum": 30,
+          "minimum": 0.5,
+          "title": "Run M",
+          "type": "number"
+        },
+        "landing_m": {
+          "default": 1.0,
+          "maximum": 5,
+          "minimum": 0.5,
+          "title": "Landing M",
+          "type": "number"
+        },
+        "gap_m": {
+          "default": 0.15,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Gap M",
+          "type": "number"
+        },
+        "steps": {
+          "default": 18,
+          "maximum": 128,
+          "minimum": 4,
+          "title": "Steps",
+          "type": "integer"
+        },
+        "rotation_deg": {
+          "default": 0,
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "title": "Rotation Deg",
+          "type": "integer"
+        },
+        "turn": {
+          "default": "right",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "title": "Turn",
+          "type": "string"
+        },
+        "material_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "oak",
+          "title": "Material Id"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Stair",
+      "type": "object"
+    },
     "Storey": {
       "additionalProperties": false,
       "properties": {
@@ -860,6 +975,22 @@
           "maxItems": 1000,
           "title": "Openings",
           "type": "array"
+        },
+        "stairs": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Stair"
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stairs"
         },
         "roof": {
           "anyOf": [

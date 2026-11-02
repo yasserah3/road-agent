@@ -1,5 +1,6 @@
 import {validateRoof,roofGeometry} from './roof-model.js';
-import {trimUnderSlabs} from './storey-geometry.js';
+import {stairsForStorey,stairOpenings} from './stair-model.js';
+import {trimUnderSlabs,subtractVolumes} from './storey-geometry.js';
 import {featureBoxes} from './feature-model.js';
 // Rectangular room authoring and geometry contract, mirrored in app/room_geometry.py.
 import { entityId, setFootprint, rectOf, elevation } from './building-model.js';
@@ -72,14 +73,18 @@ function roomBaseBoxes(storey, base, slab) {
 export function roomBoxes(storey,base,slab){const recesses=(storey.features||[]).filter(f=>f.kind==='balcony'&&f.balcony_type==='interior');return [...roomBaseBoxes(storey,base,slab).filter(p=>!recesses.some(f=>p.wall_id===f.wall_id&&p.role==='wall'||p.role==='slab'&&p.id.startsWith(f.balcony_room_id+'_floor'))),...featureBoxes(storey,base)];}
 
 export function storeyRoomBoxes(model,index,base=foundationHeight(model)+elevation(model.storeys,index)){
- const s=model.storeys[index],slab=model.defaults.slab_thickness_m,above=model.storeys[index+1],pieces=roomBoxes(s,base,slab);
- if(!above||!structural(above))return pieces;
- const slabs=roomBoxes(above,base+s.height_m,slab).filter(p=>['slab','balcony'].includes(p.role));
- return trimUnderSlabs(pieces,slabs);
+ const s=model.storeys[index],slab=model.defaults.slab_thickness_m,above=model.storeys[index+1];
+ const cut=(pieces,holes,y)=>subtractVolumes(pieces,holes.map(b=>[b[0],b[1],y-slab,y,b[2],b[3]]),['slab'],'cut_stair');
+ let pieces=cut(roomBoxes(s,base,slab),stairOpenings(model,index),base);
+ if(above&&structural(above)){
+  const y=base+s.height_m,slabs=cut(roomBoxes(above,y,slab),stairOpenings(model,index+1),y).filter(p=>['slab','balcony'].includes(p.role));
+  pieces=trimUnderSlabs(pieces,slabs);
+ }
+ return [...pieces,...stairsForStorey(model,index,base)];
 }
 
 export function geometryError(model) {
-  try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);validateRoof(s);});if(model?.site)siteBoxes(model); return null; } catch (error) { return error.message; }
+  try { model?.storeys.forEach(s=>{rectangleRoom(s);featureBoxes(s);validateRoof(s);});if(model)siteBoxes(model); return null; } catch (error) { return error.message; }
 }
 export function buildingBoxes(model) {
   const result=siteBoxes(model);

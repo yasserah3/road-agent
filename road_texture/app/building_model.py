@@ -138,6 +138,22 @@ class Roof(Record):
     material_id: MaterialId | None = 'slate'
 
 
+class Stair(Record):
+    id: EntityId
+    name: Annotated[str, StringConstraints(min_length=1,max_length=80)] = 'Stairs'
+    type: Literal['straight','l','u'] = 'straight'
+    x: Coordinate = 0.0
+    z: Coordinate = 0.0
+    width_m: Annotated[float, Field(strict=True,ge=.5,le=5,allow_inf_nan=False)] = 1.0
+    run_m: Annotated[float, Field(strict=True,ge=.5,le=30,allow_inf_nan=False)] = 3.6
+    landing_m: Annotated[float, Field(strict=True,ge=.5,le=5,allow_inf_nan=False)] = 1.0
+    gap_m: Annotated[float, Field(strict=True,ge=0,le=3,allow_inf_nan=False)] = .15
+    steps: Annotated[int, Field(strict=True,ge=4,le=128)] = 18
+    rotation_deg: Annotated[int, Field(strict=True,json_schema_extra={'enum':[0,90,180,270]})] = 0
+    turn: Literal['left','right'] = 'right'
+    material_id: MaterialId | None = 'oak'
+
+
 class Storey(Record):
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
@@ -146,6 +162,7 @@ class Storey(Record):
     walls: Annotated[list[Wall], Field(max_length=2000)] = Field(default_factory=list)
     rooms: Annotated[list[Room], Field(max_length=1000)] = Field(default_factory=list)
     openings: Annotated[list[Opening], Field(max_length=1000)] = Field(default_factory=list)
+    stairs: Annotated[list[Stair], Field(max_length=32)] | None = None
     roof: Roof | None = None
     features: Annotated[list[Feature], Field(max_length=128)] | None = None
 
@@ -216,7 +233,7 @@ class Building(Record):
                 from app.roof_geometry import validate_roof
                 validate_roof(storey.model_dump(mode='json'))
             walls = {wall.id: wall for wall in storey.walls}
-            for entity in [*storey.walls, *storey.rooms, *storey.openings, *(storey.features or [])]:
+            for entity in [*storey.walls, *storey.rooms, *storey.openings, *(storey.features or []), *(storey.stairs or [])]:
                 claim(entity)
             if storey.kind == "roof" and (storey.walls or storey.rooms or storey.openings):
                 raise ValueError("structural entities belong to floor storeys")
@@ -241,6 +258,8 @@ class Building(Record):
             if storey.features:
                 from app.feature_geometry import feature_boxes
                 feature_boxes(storey.model_dump(mode='json'))
+        from app.stair_geometry import validate_stairs
+        validate_stairs(self.model_dump(mode='json'))
         if self.site:
             from app.site_geometry import site_boxes
             site_boxes(self.model_dump(mode='json'))
@@ -312,6 +331,7 @@ def check(raw, building_id=None):
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
         for s in result['storeys']:
+            if s.get('stairs') is None:s.pop('stairs',None)
             if s.get('roof') is None:s.pop('roof',None)
             if s.get('features') is None:s.pop('features',None)
             for f in s.get('features') or []:

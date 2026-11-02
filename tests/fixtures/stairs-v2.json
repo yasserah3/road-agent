@@ -1,0 +1,266 @@
+{
+  "schema_version": 2,
+  "id": "cc9900000001",
+  "revision": 0,
+  "name": "Stair house",
+  "preset": "block",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "storey_ground",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "footprint_ground",
+        "kind": "rectangle",
+        "rect": {
+          "x": 2,
+          "z": -1,
+          "w": 8,
+          "l": 6
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_0",
+          "start": {
+            "x": -1.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_1",
+          "start": {
+            "x": 5.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": 1.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_2",
+          "start": {
+            "x": 5.9,
+            "z": 1.9
+          },
+          "end": {
+            "x": -1.9,
+            "z": 1.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_3",
+          "start": {
+            "x": -1.9,
+            "z": 1.9
+          },
+          "end": {
+            "x": -1.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_ground",
+          "name": "Studio",
+          "boundary": [
+            {
+              "wall_id": "wall_0",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_1",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_2",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_3",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": "oak",
+            "ceiling": null
+          },
+          "style_id": null
+        }
+      ],
+      "openings": [],
+      "stairs": [
+        {
+          "id": "stair_fixture",
+          "name": "Stairs",
+          "type": "straight",
+          "x": -0.7,
+          "z": -1,
+          "width_m": 1,
+          "run_m": 3.6,
+          "landing_m": 1,
+          "gap_m": 0.15,
+          "steps": 18,
+          "rotation_deg": 270,
+          "turn": "right",
+          "material_id": "sandstone"
+        }
+      ]
+    },
+    {
+      "id": "sty_d36e143e7a444f8fa8d451fd47f753ef",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_1f1015b86b54467dbc9490fe878b43c3",
+        "kind": "rectangle",
+        "rect": {
+          "x": 2,
+          "z": -1,
+          "w": 8,
+          "l": 6
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_e86a9373e6ea411ab75639deb6e72322",
+          "start": {
+            "x": -1.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_041e604a64a24990997db1f45eadb13f",
+          "start": {
+            "x": 5.9,
+            "z": -3.9
+          },
+          "end": {
+            "x": 5.9,
+            "z": 1.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_ddb22f50386345d2bd9e2607c9a7d06c",
+          "start": {
+            "x": 5.9,
+            "z": 1.9
+          },
+          "end": {
+            "x": -1.9,
+            "z": 1.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        },
+        {
+          "id": "wall_01b95709ba9948449aec3c35a026ded4",
+          "start": {
+            "x": -1.9,
+            "z": 1.9
+          },
+          "end": {
+            "x": -1.9,
+            "z": -3.9
+          },
+          "thickness_m": 0.2,
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          }
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_defcfaa101bc47d4b0aa077b535211ac",
+          "name": "Studio",
+          "boundary": [
+            {
+              "wall_id": "wall_e86a9373e6ea411ab75639deb6e72322",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_041e604a64a24990997db1f45eadb13f",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_ddb22f50386345d2bd9e2607c9a7d06c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_01b95709ba9948449aec3c35a026ded4",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": "slate",
+            "ceiling": null
+          },
+          "style_id": null
+        }
+      ],
+      "openings": []
+    }
+  ],
+  "object": null
+}

@@ -57,7 +57,7 @@ export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,
     catch(e){feedback=e.message;hoverHint=e.message;renderMsg();render();}return true;
   }
   function pointerDown(event){
-    const B=state();if(event.button!==0||B.draw||B.exporting||B.wallTool||B.featureTool||B.openingTool||!event.target.matches('canvas'))return false;
+    const B=state();if(event.button!==0||B.draw||B.exporting||B.wallTool||B.featureTool||B.stairTool||B.stairDragging||B.openingTool||!event.target.matches('canvas'))return false;
     const hit=hitAt(event),id=hit?.object.userData.opening_id;if(!id)return false;const index=hit.object.userData.level,s=B.cur.storeys[index],o=s?.openings.find(o=>o.id===id),wall=s?.walls.find(w=>w.id===o?.wall_id);if(!wall)return false;
     const p=onPlane(event,hit.point.y);if(!p)return false;event.preventDefault();event.stopPropagation();B.press=null;clearArchitectureSelection?.();B.sel=index;B.openingId=id;B.openingDragging=true;
     drag={storeyId:s.id,index,source:JSON.stringify(s),opening:structuredClone(o),wall,start:{x:p.x,z:p.z},plane:hit.point.y,client:[event.clientX,event.clientY],controlsEnabled:controls.enabled,draft:null};controls.enabled=false;feedback='Drag along the host wall to move this opening.';renderAll();return true;

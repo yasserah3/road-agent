@@ -1,0 +1,34 @@
+# Interior stairs
+
+Select the lower of two adjacent hollow room floors, then choose **Architecture → Stairs**. Create another floor with **Duplicate storey above** first if necessary. Stairs connect the selected floor to the next room floor; their rise follows the lower floor height automatically.
+
+Choose **Straight**, **L-shaped** or **U-shaped**. The inspector controls width, total flight run, step count, landing size, U-flight gap, direction, left/right turn, start X/Z, name and finish material. Total run combines both flights for L/U stairs and excludes the intermediate landing. Landing size also reserves clear space at the entry and exit; it must be at least the stair width. Riser and tread dimensions are displayed from the actual geometry.
+
+Click the floor to place the configured stairs, or drag from their starting point to set the first flight direction and length. For L/U stairs the drag sets half the combined flight run. Direction uses quarter turns. Click existing treads to select them, drag to move them, or edit their start coordinates. Use **Place another** for additional stairs and **Delete** to remove the selected connection.
+
+**Top / Free** switches the camera while editing. Free view supports orbiting in empty space. Finish editing to restore the previous view. Show all storeys to inspect the connection through the upper floor.
+
+The upper slab opens automatically over the flights and landing. Moving or changing the stairs reshapes this opening; deleting them restores the floor. Room floor finishes remain independent. Stair treads and landings are real solid geometry and retain their selected finish in building GLB exports and reusable road objects. Republish the object to update existing road placements.
+
+Placement requires clear indoor floor space on both levels, including the reserved entry and exit. Walls, columns, outdoor balcony regions and other stair connections can prevent placement. Invalid edits leave the saved model unchanged. Existing floor and architecture edits also validate stair clearance.
+
+Save/reload and whole-building undo/redo preserve connections. Storey duplication gives copied stairs new IDs; each connection targets its immediately following room floor. Version 2 gains an optional storey `stairs` list, so older designs remain valid. The stair ID and source storey own the connection; no detached manual floor-hole record is needed.
+
+This version supports up to 32 connections per source storey. Flights are orthogonal, with solid steps and intermediate landings. Spiral stairs, winders, railings, freely angled flights and shaped undersides are future work. Connections span one adjacent floor at a time.
+
+## Validation
+
+238 distinct automated checks pass: 120 Python and 118 JavaScript. Python discovery reports 124 because four inherited baseline checks run twice.
+
+New checks cover all three types, four directions, both turn directions, odd step counts, exact rise, non-overlapping pieces, floor opening area and restoration, room finishes, atomic invalid edits, clearance, columns, duplication IDs, undo/redo, strict persisted dimensions, JavaScript/Python geometry parity, API save/reload, exported materials and road refresh with stable placements and pivots.
+
+Browser checks verified all three types, live dimensions and materials, click placement, drag placement and movement, Top/Free camera switching, upper-floor openings, deletion restoring the slab, save/reload and undo/redo. Road export and source refresh are covered by the API tests.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p '*_test.py'
+Get-ChildItem tests -Filter '*.test.mjs' | ForEach-Object { node $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+```
+
+![L-shaped stairs](screenshots/stairs-l-shaped.png)
+![U-shaped stairs](screenshots/stairs-u-shaped.png)
+![Automatic upper-floor opening](screenshots/stairs-floor-opening.png)

@@ -44,6 +44,7 @@ from app.room_geometry import has_structure as structural, room_boxes, storey_ro
 from app.style_model import needs_finishes,surface_faces
 from app.site_geometry import site_boxes
 from app.feature_geometry import feature_boxes
+from app.stair_geometry import stairs_for_storey
 from app.roof_geometry import roof_geometry,roof_surfaces
 
 
@@ -87,7 +88,7 @@ def parts(b):
     base = (b.get('site') or {}).get('foundation_height_m',0)
     for i,storey in enumerate(b['storeys']):
         if structural(storey):
-            features={p['id']:p for p in feature_boxes(storey,base)}
+            features={p['id']:p for p in [*feature_boxes(storey,base),*stairs_for_storey(b,i,base)]}
             for piece in storey_room_boxes(b,i,base):
                 if needs_finishes(storey):styled[piece[0]]=(storey,base)
                 original=next((p for name,p in features.items() if piece[0]==name or piece[0].startswith(name+'_cut_ceiling_')),None)

@@ -7,9 +7,12 @@ def trim_under_slabs(pieces,slabs):
     for p in slabs:
         b=p[3:];groups.setdefault(tuple(b[2:4]),[]).append([b[0],b[1],b[4],b[5]])
     masks=[[r[0],r[1],*y,r[2],r[3]] for y,rects in groups.items() for r in coverage(rects)['tiles']]
+    return subtract_volumes(pieces,masks,skip=('slab','balcony'))
+
+def subtract_volumes(pieces,masks,roles=None,suffix='cut_ceiling',skip=()):
     result=[]
     for p in pieces:
-        if p[1] in ('slab','balcony'):
+        if p[1] in skip or roles is not None and p[1] not in roles:
             result.append(p);continue
         boxes=[list(p[3:])]
         for mask in masks:
@@ -26,5 +29,5 @@ def trim_under_slabs(pieces,slabs):
                     if core[k+1]-hi[axis]>EPS:
                         b=core[:];b[k]=hi[axis];cut.append(b);core[k+1]=hi[axis]
             boxes=cut
-        result.extend((p[0] if not i else f'{p[0]}_cut_ceiling_{i}',*p[1:3],*b) for i,b in enumerate(boxes))
+        result.extend((p[0] if not i else f'{p[0]}_{suffix}_{i}',*p[1:3],*b) for i,b in enumerate(boxes))
     return result
