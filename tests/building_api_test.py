@@ -12,6 +12,7 @@ class BuildingApiTests(RestoredBaseline):
         import numpy as np
         raw=json.loads((Path(__file__).parent/'fixtures/stairs-v2.json').read_text());bid=raw['id']
         raw['storeys'][0]['stairs'][0]['railing']={'style':'horizontal','sides':'both','height_m':1.1,'material_id':'charcoal','infill_material_id':'paint-sage'}
+        raw['storeys'][0]['stairs'][0]['opening_railing']={'style':'pickets','sides':'both','height_m':1.1,'material_id':'charcoal','infill_material_id':'paint-sage'}
         saved=self.client.post('/api/buildings',json=raw);self.assertEqual(saved.status_code,200,saved.text)
         loaded=self.client.get('/api/buildings/'+bid).json();self.assertEqual(loaded['storeys'][0]['stairs'],raw['storeys'][0]['stairs'])
         result=self.client.post('/api/buildings/'+bid+'/road-preview',json={'count':2,'gap_m':5});self.assertEqual(result.status_code,200,result.text);scene=result.json()
@@ -21,7 +22,7 @@ class BuildingApiTests(RestoredBaseline):
         original=wall_points().copy();before=self.client.get('/api/buildings/'+bid).json();bad=deepcopy(before);bad['storeys'][0]['stairs'][0]['x']=999
         self.assertEqual(self.client.post('/api/buildings',json=bad).status_code,400);self.assertEqual(self.client.get('/api/buildings/'+bid).json(),before)
         bad_rail=deepcopy(before);bad_rail['storeys'][0]['stairs'][0]['railing']['height_m']=0;self.assertEqual(self.client.post('/api/buildings',json=bad_rail).status_code,400);self.assertEqual(self.client.get('/api/buildings/'+bid).json(),before)
-        moved=deepcopy(before);moved['storeys'][0]['stairs'][0]['railing'].update(style='panel',height_m=1.4);moved['storeys'][0]['stairs'][0]['z']+=.2;self.assertEqual(self.client.post('/api/buildings',json=moved).status_code,200)
+        moved=deepcopy(before);moved['storeys'][0]['stairs'][0]['railing'].update(style='panel',height_m=1.4);moved['storeys'][0]['stairs'][0]['opening_railing'].update(style='panel',height_m=1.3);moved['storeys'][0]['stairs'][0]['z']+=.2;self.assertEqual(self.client.post('/api/buildings',json=moved).status_code,200)
         refreshed=self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh');self.assertEqual(refreshed.status_code,200,refreshed.text);self.assertEqual(refreshed.json()['placements'],scene['placements']);np.testing.assert_allclose(wall_points(),original,atol=1e-6)
         deleted=self.client.get('/api/buildings/'+bid).json();deleted['storeys'][0]['stairs']=[];self.assertEqual(self.client.post('/api/buildings',json=deleted).status_code,200)
         self.assertEqual(self.client.post('/api/building-scenes/'+scene['scene_id']+'/refresh').status_code,200)

@@ -1,8 +1,8 @@
 """Closed sloping railing solids shared by the preview and exported stair design."""
 import math
 
-def stair_railings(s,height,base,point):
-    r=s.get('railing')
+def stair_railings(s,height,base,point,opening_segments=None):
+    r=s.get('opening_railing') if opening_segments is not None else s.get('railing')
     if not r:return []
     if r['style'] not in ('none','pickets','horizontal','panel') or r['sides'] not in ('both','left','right') or isinstance(r['height_m'],bool) or not isinstance(r['height_m'],(int,float)) or not math.isfinite(r['height_m']) or not .4<=r['height_m']<=2:raise ValueError('choose a railing style, side and height between 0.4 and 2 m')
     if r['style']=='none':return []
@@ -34,6 +34,9 @@ def stair_railings(s,height,base,point):
         if r['style']=='horizontal':
             for fraction in (.25,.5,.75):beam(at(0,H*fraction),at(1,H*fraction),.025,.025,r['infill_material_id'],'stair-infill')
         if r['style']=='panel':beam(at(0,.1),at(1,.1),.025,H-.18,r['infill_material_id'],'stair-infill')
+    if opening_segments is not None:
+        for a,b in opening_segments:segment(a,b)
+        return [{**p,'id':p['id'].replace('_railing_','_opening_guard_'),'role':p['role'].replace('stair-','stair-opening-'),'opening_guard':True} for p in pieces]
     sides=[-1,1] if r['sides']=='both' else [-1 if r['sides']=='left' else 1]
     if s['type']!='straight' and s['turn']=='left':sides=[-v for v in sides]
     for sign in sides:

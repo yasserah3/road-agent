@@ -1,3 +1,4 @@
+import {openingRailSegments} from './stair-opening-rails.js';
 import {stairRailings} from './stair-railings.js';
 // Prefer a connection above the selected floor; on the top floor use the one below.
 export function stairSourceIndex(model,index){
@@ -34,9 +35,10 @@ export function stairLayout(s,height,base=0){
   for(let i=0;i<n2;i++)emit('step_'+(n1+i),'stair-step',[u-w/2,u+w/2,F-(i+1)*F/n2,F-i*F/n2],height*(n1+i+1)/s.steps);
   exit=[u-w/2,u+w/2,-L,0];
  }
+ const openingSegments=openingRailSegments(holes,exit,height);
  const entry=rect([-w/2,w/2,-L,0]);holes=holes.map(rect);exit=rect(exit);
  if([...holes,entry,exit].some(b=>b.some(v=>Math.abs(v)>5000)))throw new Error('Stairs exceed the building coordinate range.');
- pieces.push(...stairRailings(s,height,base,point));
+ pieces.push(...stairRailings(s,height,base,point),...stairRailings(s,height,base,point,openingSegments));
  return {pieces,holes,entry,exit,riser_m:height/s.steps,tread_m:F/n1};
 }
 const overlap=(a,b)=>Math.min(a[1],b[1])-Math.max(a[0],b[0])>E&&Math.min(a[3],b[3])-Math.max(a[2],b[2])>E;
@@ -60,6 +62,11 @@ export function validateStairs(model){
  // Keep outgoing lower access on intact floor when incoming stairs cut this level.
  for(const [i,own] of layouts)for(const a of own)for(const incoming of layouts.get(i-1)||[])if(incoming.holes.some(b=>overlap(a.entry,b)))throw new Error('The stair entry needs intact floor beside the incoming stair opening.');
 }
-export function stairsForStorey(model,index,base=0){const s=model.storeys[index];return (s.stairs||[]).flatMap(stair=>stairLayout(stair,s.height_m,base).pieces);}
+export function stairsForStorey(model,index,base=0){const s=model.storeys[index];const own=(s.stairs||[]).flatMap(stair=>stairLayout(stair,s.height_m,base).pieces.filter(p=>!p.opening_guard));
+ if(index<1)return own;
+ const previous=model.storeys[index-1],guards=(previous.stairs||[]).flatMap(stair=>stairLayout(stair,previous.height_m,base-previous.height_m).pieces.filter(p=>p.opening_guard));
+ if(!guards.length)return own;
+ const plan=roomPlan(s),outdoor=new Set((s.features||[]).filter(f=>f.balcony_type==='interior').map(f=>f.balcony_room_id)),floor=plan.regions.filter(r=>!outdoor.has(r.room.id)).flatMap(r=>coverage([r.points],{pad:-plan.thickness/2}).loops),holes=stairOpenings(model,index);
+ return own.concat(guards.filter(p=>{const b=p.bounds,shape=polygon([b[0],b[1],b[4],b[5]]);return !coverage([shape],{subtract:floor}).cells.size&&!holes.some(h=>overlap([b[0],b[1],b[4],b[5]],h))&&!featureBoxes(s).filter(c=>c.role==='column').some(c=>overlap([b[0],b[1],b[4],b[5]],[c.bounds[0],c.bounds[1],c.bounds[4],c.bounds[5]]));}));}
 export function stairOpenings(model,index){if(index<1)return [];const source=model.storeys[index-1];return (source.stairs||[]).flatMap(stair=>stairLayout(stair,source.height_m).holes);}
 export function editStair(model,index,stair,remove=false){const copy=structuredClone(model),s=copy.storeys[index];s.stairs=s.stairs||[];const at=s.stairs.findIndex(v=>v.id===stair.id);if(remove)s.stairs=s.stairs.filter(v=>v.id!==stair.id);else if(at<0)s.stairs.push(structuredClone(stair));else s.stairs[at]=structuredClone(stair);validateStairs(copy);model.storeys=copy.storeys;return stair.id;}

@@ -816,6 +816,17 @@
           ],
           "default": null
         },
+        "opening_railing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StairRailing"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "id": {
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
           "title": "Id",

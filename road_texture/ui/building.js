@@ -274,7 +274,7 @@ function build(){
     mesh.castShadow=mesh.receiveShadow=true;mesh.userData={site:true,site_id:piece.entity_id,role:piece.role};
     mesh.visible=B.storeyVisibility!=='active'||B.sel<=0;levelsGroup.add(mesh);all.expandByObject(mesh);
   }
-  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=!B.hiddenStoreys.has(lv[i].id)&&!(B.hideFloorSlabs&&o.userData.role==='slab')&&(B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='below'&&i<B.sel);});
+  levelsGroup.children.forEach(o=>{const i=o.userData.level; if(i!==undefined)o.visible=!B.hiddenStoreys.has(lv[i].id)&&!(B.hideFloorSlabs&&o.userData.role==='slab')&&(B.storeyVisibility==='all'||i===B.sel||B.storeyVisibility==='connection'&&i===B.sel+1||B.storeyVisibility==='below'&&i<B.sel);});
   // the front arrow just past the building; the sun's shadows cover it
   ground.position.y = Math.min(0, all.isEmpty() ? 0 : all.min.y) - 0.03;
   const c = all.isEmpty() ? new THREE.Vector3() : all.getCenter(new THREE.Vector3());
