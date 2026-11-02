@@ -1,3 +1,4 @@
+import {stairRailings} from './stair-railings.js';
 // Prefer a connection above the selected floor; on the top floor use the one below.
 export function stairSourceIndex(model,index){
  const floors=model?.storeys||[],roomFloor=i=>floors[i]?.kind==='floor'&&!!floors[i].rooms?.length;
@@ -35,6 +36,7 @@ export function stairLayout(s,height,base=0){
  }
  const entry=rect([-w/2,w/2,-L,0]);holes=holes.map(rect);exit=rect(exit);
  if([...holes,entry,exit].some(b=>b.some(v=>Math.abs(v)>5000)))throw new Error('Stairs exceed the building coordinate range.');
+ pieces.push(...stairRailings(s,height,base,point));
  return {pieces,holes,entry,exit,riser_m:height/s.steps,tread_m:F/n1};
 }
 const overlap=(a,b)=>Math.min(a[1],b[1])-Math.max(a[0],b[0])>E&&Math.min(a[3],b[3])-Math.max(a[2],b[2])>E;

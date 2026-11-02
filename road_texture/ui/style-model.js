@@ -42,6 +42,10 @@ const DEFAULTS={wall:[.86,.85,.82,1],slab:[.57,.53,.46,1],frame:[.24,.28,.32,1],
 const NORMALS=[[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
 const QUADS=[[4,5,6,7],[1,0,3,2],[5,1,2,6],[0,4,7,3],[3,7,6,2],[0,1,5,4]];
 export function surfaceFaces(piece,storey,base=0){
+  if(piece.rail_faces){
+    const faces=surfaceFaces({...piece,rail_faces:null},storey,base),tile=getMaterial(piece.material_id)?.tile_m||[1,1];
+    return faces.map((face,i)=>{const points=piece.rail_faces[i],a=points[0],u=points[1].map((v,k)=>v-a[k]),v=points[3].map((v,k)=>v-a[k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],length=Math.hypot(...n),U=Math.hypot(...u),V=Math.hypot(...v);return {...face,points,normal:n.map(x=>x/length),uv:[[0,0],[U/tile[0],0],[U/tile[0],V/tile[1]],[0,V/tile[1]]]};});
+  }
   const [x0,x1,y0,y1,z0,z1]=piece.bounds;
   const owner=storey.rooms.find(r=>piece.id.startsWith(r.id+'_'))||storey.rooms[0];let style=getStyle(owner?.style_id);
   const corners=[[x0,y0,z0],[x1,y0,z0],[x1,y1,z0],[x0,y1,z0],[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]];
