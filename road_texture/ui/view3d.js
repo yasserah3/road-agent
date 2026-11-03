@@ -27,7 +27,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
-import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML } from './web-export.js';
+import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages } from './web-export.js';
 import { captureBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3099,6 +3099,8 @@ $('#btnExportWeb').addEventListener('click', async () => {
       try{packed=await buildHdri(entry,1024,false);state.skies.push(captureWebSky(THREE,renderer,packed,entry));}
       finally{dropHdri(packed);}
     }
+    status.textContent='Embedding building images…';
+    await embedPropertyImages(state);
     const html = buildWebHTML(state, libraries);
     downloadWebHTML(html);
     status.textContent = `Web scene exported (${(new Blob([html]).size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;

@@ -111,6 +111,27 @@ export async function loadWebLibraries() {
   return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8]};
 }
 
+function propertyImageIds(state) {
+  const ids=new Set();
+  const visit=node=>{const id=node.userData?.road_object?.properties?.image;if(id && /^[0-9a-f]{64}$/.test(id))ids.add(id);for(const child of node.children||[])visit(child);};
+  visit(state.scene.object);
+  return ids;
+}
+
+export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
+  const ids=propertyImageIds(state);
+  state.propertyImages={};
+  for(const id of ids){
+    const response=await fetcher(new URL('/api/property-images/'+id,import.meta.url));
+    if(!response.ok)throw new Error('A building image is missing. Choose its image again before exporting.');
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    if(!bytes.length || bytes.length>2*1048576 || bytes[0]!==255 || bytes[1]!==216)throw new Error('Cannot embed the building image. Choose its image again.');
+    let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    state.propertyImages[id]='data:image/jpeg;base64,'+btoa(binary);
+  }
+  return state;
+}
+
 // This function is embedded verbatim. Keep it independent of the editor and module scope.
 async function viewerRuntime() {
   const status = document.getElementById('status');
@@ -221,7 +242,7 @@ async function viewerRuntime() {
     });
     setFree(false);
     const {setupWebSelection}=await import(moduleURL(libs.selection));
-    const selection=setupWebSelection({THREE,scene,camera,renderer});
+    const selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{}});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, selection, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
@@ -234,6 +255,7 @@ async function viewerRuntime() {
 }
 
 export function buildWebHTML(state, libraries) {
+  for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const runtime = viewerRuntime.toString().replace('UNPACK_IMAGES', '(' + unpackImages.toString() + ')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
@@ -244,7 +266,8 @@ export function buildWebHTML(state, libraries) {
 <header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
 <style>#buildingInfoPanel{position:fixed;right:18px;top:88px;width:320px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px}#buildingInfoPanel h2{font-size:17px;margin:0 30px 10px 0;overflow-wrap:anywhere}#buildingInfoClose{position:absolute;right:8px;top:8px}#buildingInfoHint{color:#b3c6d8;font-size:12px;line-height:1.5}#buildingInfoFields{display:grid;gap:5px;margin:18px 0 0}#buildingInfoFields dt{font-size:11px;color:#b3c6d8;margin-top:8px}#buildingInfoFields dd{font-size:13px;margin:0;overflow-wrap:anywhere}@media(max-width:650px){#buildingInfoPanel{top:72px;right:8px}}</style>
 <style>#buildingInfoPanel{scrollbar-width:thin;scrollbar-color:#657b8b #1d2c38}#buildingSourceDetails{margin-top:16px;color:#b3c6d8;font-size:12px}#buildingSourceDetails summary{cursor:pointer}#buildingSourceFields{overflow-wrap:anywhere}#buildingSourceFields dd{margin:4px 0 12px;color:#f7f9fc}</style>
-<aside id="buildingInfoPanel" class="glass" aria-label="Building information" hidden><button id="buildingInfoClose" aria-label="Close building information">×</button><h2 id="buildingInfoTitle">Building information</h2><p id="buildingInfoHint"></p><dl id="buildingInfoFields"></dl><details id="buildingSourceDetails" hidden><summary>Source details</summary><dl id="buildingSourceFields"></dl></details></aside>
+<style>#buildingInfoImage{display:block;width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin:12px 0}#buildingInfoImage[hidden]{display:none}#buildingInfoDescription{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6}</style>
+<aside id="buildingInfoPanel" class="glass" aria-label="Building information" hidden><button id="buildingInfoClose" aria-label="Close building information">×</button><h2 id="buildingInfoTitle">Building information</h2><p id="buildingInfoHint"></p><img id="buildingInfoImage" alt="" hidden><p id="buildingInfoDescription" hidden></p><dl id="buildingInfoFields"></dl><details id="buildingSourceDetails" hidden><summary>Source details</summary><dl id="buildingSourceFields"></dl></details></aside>
 <style>#lightingPanel{position:fixed;right:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 190px);overflow:auto;padding:16px}#lightingPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#lightingPanel label{display:block;margin:14px 0}#lightingPanel label span{float:right;color:#b3c6d8}#lightingPanel input[type=range]{display:block;width:100%;margin-top:8px}#lightingPanel input[type=checkbox]{width:auto}#lightingPanel .presets{display:flex;gap:4px}#lightingPanel .presets button{flex:1;background:#ffffff14;padding:9px}#lightingPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#restoreLight{width:100%;border-color:#ffffff38}@media(max-width:650px){#lightingPanel{top:72px;right:8px;width:280px;max-height:calc(100% - 160px)}}
 </style><aside id="lightingPanel" class="glass" aria-label="Sun and sky controls" hidden>
 <h2><span id="lightHeading">Sun &amp; sky</span><button id="lightingClose" aria-label="Close lighting">×</button></h2>

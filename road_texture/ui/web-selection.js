@@ -1,10 +1,20 @@
 // Explicit exported object identity; never guess buildings from mesh names or materials.
+export function sanitizeProperties(raw) {
+  raw=raw && typeof raw==='object'?raw:{};
+  const out={};
+  for(const [key,limit] of Object.entries({name:160,description:4000,category:100,status:100}))out[key]=String(raw[key]||'').trim().slice(0,limit);
+  out.image=typeof raw.image==='string' && /^[0-9a-f]{64}$/.test(raw.image)?raw.image:'';
+  out.custom=(Array.isArray(raw.custom)?raw.custom:[]).slice(0,30).filter(f=>f && typeof f==='object' && String(f.label||'').trim()).map(f=>({label:String(f.label).trim().slice(0,100),value:String(f.value||'').trim().slice(0,2000)}));
+  return out;
+}
+
 export function sanitizeObjectInfo(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
   const out = {id: raw.id.slice(0,300), name: String(raw.name || 'Scene object').slice(0,160), kind: raw.kind === 'building' ? 'building' : 'object'};
   for (const key of ['object_id','placement_id','copy_id','format','building']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
   for (const key of ['source_revision','storeys','rooms']) if (Number.isSafeInteger(raw[key]) && raw[key]>=0) out[key]=raw[key];
   if (Array.isArray(raw.size_m) && raw.size_m.length===3 && raw.size_m.every(n=>Number.isFinite(n)&&n>0)) out.size_m=raw.size_m.slice();
+  if(raw.properties && typeof raw.properties==='object')out.properties=sanitizeProperties(raw.properties);
   return out;
 }
 
@@ -58,10 +68,12 @@ export function createSelectionHighlight(THREE,scene) {
   return {show,clear,group};
 }
 
-export function setupWebSelection({THREE,scene,camera,renderer}) {
+export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}}) {
   const $=id=>document.getElementById(id), index=indexSceneObjects(scene);
   const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
   const highlight=createSelectionHighlight(THREE,scene);
+  const image=$('buildingInfoImage'),description=$('buildingInfoDescription');
+  const resetContent=()=>{image.hidden=true;image.removeAttribute('src');description.hidden=true;description.textContent='';};
   const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
@@ -77,6 +89,15 @@ export function setupWebSelection({THREE,scene,camera,renderer}) {
     const info=entity.info,position=new THREE.Vector3();entity.roots[0].getWorldPosition(position);
     selected=entity;highlight.show(entity);
     $('buildingInfoTitle').textContent=info.name;$('buildingInfoHint').textContent=info.kind==='building'?'Building':'Placed scene object';fields.replaceChildren();sourceFields.replaceChildren();sourceDetails.open=false;
+    resetContent();
+    const properties=info.properties||{};
+    if(properties.name)$('buildingInfoTitle').textContent=properties.name;
+    if(properties.description){description.textContent=properties.description;description.hidden=false;}
+    const photo=propertyImages[properties.image];
+    if(typeof photo==='string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)){image.src=photo;image.alt=properties.name||info.name;image.hidden=false;}
+    if(properties.category)field('Category',properties.category);
+    if(properties.status)field('Status',properties.status);
+    for(const custom of properties.custom||[])field(custom.label,custom.value);
     const number=value=>Number(value.toFixed(2)).toLocaleString();
     if(info.size_m)field('Model size · W × D × H',`${number(info.size_m[0])} × ${number(info.size_m[2])} × ${number(info.size_m[1])} m`);
     field('Position · X / Y / Z',position.toArray().map(number).join(' / ')+' m');
@@ -114,6 +135,7 @@ export function setupWebSelection({THREE,scene,camera,renderer}) {
   toggle.onclick=()=>{
     if(!panel.hidden){clear();return;}
     $('buildingInfoTitle').textContent='Building information';fields.replaceChildren();sourceDetails.hidden=true;
+    resetContent();
     $('buildingInfoHint').textContent=index.size ? 'Click a building or placed object in the scene to see its information.' : 'No selectable objects. Update view in Road Agent, then export a new HTML file to include object information.';
     setOpen(true);
   };
