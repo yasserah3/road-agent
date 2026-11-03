@@ -3,6 +3,7 @@ import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {captureWebScene, packImages, unpackImages, buildWebHTML, scriptJSON} from '../road_texture/ui/web-export.js';
 import {captureBakedLight, setupWebLighting} from '../road_texture/ui/web-lighting.js';
+import {selectedExportSkies, captureWebSky} from '../road_texture/ui/web-skies.js';
 
 let count = 0;
 async function test(name, run) { await run(); count++; console.log('PASS ' + name); }
@@ -58,6 +59,8 @@ await test('portable skies reduce export size without changing source pixels or 
     assert.equal(restored.environment.mapping, THREE.EquirectangularReflectionMapping);
     assert.equal(restored.environment.image.data[0], 15360);
     assert.equal(sky.image.width, 1024); assert.equal(sky.image.data.length, 1024 * 512 * 4);
+    const excluded = captureWebScene(THREE,{...args,environment:sky,includeSky:false});
+    assert(!excluded.scene.images.some(image=>image.uuid===sky.source.uuid));assert(!excluded.scene.object.environment);
   } finally {scene.background = background;}
 });
 await test('incomplete scenes, custom shaders and external texture URLs fail explicitly', () => {
@@ -72,8 +75,26 @@ await test('incomplete scenes, custom shaders and external texture URLs fail exp
 });
 const base = new URL('../road_texture/ui/vendor/three/', import.meta.url);
 const [core, three, controls, license] = await Promise.all(['three.core.min.js','three.module.min.js','addons/controls/OrbitControls.js','LICENSE'].map(p => readFile(new URL(p, base), 'utf8')));
-const [lighting, sky, skyLicense] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
-const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense};
+const [lighting, sky, skyLicense, navigation] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
+const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense, navigation};
+let packedSkyFixture;
+await test('export sky selection includes only checked built-in and imported entries', () => {
+  const entries=[{id:'day',builtin:true},{id:'custom',builtin:false},{id:'night',builtin:true}];
+  assert.deepEqual(selectedExportSkies(entries,new Set(['custom','night','missing'])),[entries[1],entries[2]]);
+  assert.deepEqual(selectedExportSkies(entries,[]),[]);
+});
+await test('HDRI packing embeds background, environment, preview and attribution without source URLs', () => {
+  const before=globalThis.document;
+  globalThis.document={createElement:()=>({getContext:()=>({createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}),toDataURL:()=> 'data:image/jpeg;base64,AA=='})};
+  try{
+    const half=new Uint16Array(2*1*4).fill(THREE.DataUtils.toHalfFloat(1));
+    const h={bg:{width:2,height:1},env:{image:{width:2,height:1,data:half}},sun:{dir:[Math.SQRT1_2,Math.SQRT1_2,0],Y:2,rgb:[2,2,2]},scale:10,level:40,horizon:[1,1,1],kind:'overcast'};
+    const renderer={readRenderTargetPixels(t,x,y,w,h,data){data.set(half);}};
+    packedSkyFixture=captureWebSky(THREE,renderer,h,{id:'custom',name:'Imported sky',file_url:'/api/skies/custom/file',authors:['Test author'],licence:'CC0'});
+    assert.equal(packedSkyFixture.environment.width,2);assert(packedSkyFixture.thumb.startsWith('data:'));
+    assert(!JSON.stringify(packedSkyFixture).includes('/api/'));assert.deepEqual(packedSkyFixture.attribution.authors,['Test author']);
+  }finally{globalThis.document=before;}
+});
 let bakedFixture;
 await test('baked HDR maps keep their exact GPU values, height data and projection', async () => {
   const bake = {time:'day', map:{width:8,height:8,texture:{type:THREE.HalfFloatType}}, matrix:new THREE.Matrix4().set(1/70,0,0,0.5, 0,0,1/24,0.5, 0,1,0,0, 0,0,0,1), tol:[0.04,0.08], base:0, walls:null};
@@ -104,6 +125,22 @@ await test('lighting edits invalidate a bake and Restore recovers the original s
     node('skyRotate').value='90'; node('skyRotate').oninput(); assert.equal(node('bakedLight').checked,false);
     lighting.restore(); assert.equal(restored.backgroundRotation.y,0); assert.equal(node('bakedLight').checked,true);
   } finally {globalThis.document=before;}
+});
+await test('embedded HDRI selection controls light, sky rotation and strength without fetching', async () => {
+  const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',setAttribute(){},appendChild(){}});return nodes.get(id);};
+  const before=globalThis.document;globalThis.document={getElementById:node,querySelectorAll:()=>[],createElement:()=>({})};
+  try{
+    const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
+    const lighting=await setupWebLighting({THREE,scene:restored,renderer:{toneMappingExposure:1},camera,controls:{target},data:{...state,skies:[packedSkyFixture]},libs:libraries,moduleURL:()=>{throw new Error('HDRI must not fetch or import source assets');}});
+    await lighting.selectSky('custom');assert.equal(node('skyPreset').value,'custom');assert.equal(restored.background.image.width,2);
+    const light=restored.children.find(o=>o.isDirectionalLight);assert.equal(light.intensity,20);
+    node('skyPower').value='1';node('skyPower').oninput();assert.equal(light.intensity,40);assert.equal(restored.environmentIntensity,20);
+    node('skyRotate').value='45';node('skyRotate').oninput();
+    const direction=light.position.clone().sub(light.target.position).normalize();
+    assert(direction.distanceTo(new THREE.Vector3(Math.SQRT1_2,Math.SQRT1_2,0).applyAxisAngle(new THREE.Vector3(0,1,0),Math.PI/4))<1e-8);
+    await assert.rejects(lighting.selectSky('not-exported'),/not included/);
+    lighting.restore();assert.equal(node('skyPreset').value,'physical');
+  }finally{globalThis.document=before;}
 });
 await test('portable HTML safely embeds scene, dependencies, license and extension hook', async () => {
   assert(!scriptJSON({name: '</script><script>alert(1)</script>'}).includes('</script>'));
