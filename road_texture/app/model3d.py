@@ -478,7 +478,7 @@ def _tangents(pos, nrm, uv, idx):
     return np.column_stack([T, w])
 
 
-OBJECT_INFO_VERSION = 1
+OBJECT_INFO_VERSION = 2
 
 
 def write_glb_scene(path, meshes, materials, images):
@@ -2329,6 +2329,10 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             for key in ("building", "source_revision", "storeys", "rooms"):
                 if key in meta:
                     info[key] = meta[key]
+            from app.property_info import resolved
+            info["properties"] = resolved(meta, p, cid)
+            if info["properties"]["name"]:
+                info["name"] = info["properties"]["name"]
             instance_info.setdefault(oid, []).append(info)
             feet.append(fp)
             placed += 1

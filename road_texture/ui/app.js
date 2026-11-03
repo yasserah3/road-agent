@@ -4,6 +4,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
   const ROAD_BUILDINGS=window.RoadBuildingIntegration;
   const API = '';                       // served by the Python server, same origin
+  const propertyEditor=window.createBuildingPropertyEditor();
 
   const S = {
     tab:'train',
@@ -4925,7 +4926,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     drawBridges();
     if(!S.gen.mask) return;
     const payload=JSON.stringify({mask:S.gen.mask.id,placements:S.gen.placements});
-    scatterSaveTail=scatterSaveTail.catch(()=>{}).then(()=>api('/api/scatter',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).catch(error=>log('Placements could not be saved: '+error.message,'bad'));
+    scatterSaveTail=scatterSaveTail.catch(()=>{}).then(()=>api('/api/scatter',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).catch(error=>{log('Placements could not be saved: '+error.message,'bad');return false;});
+    return scatterSaveTail;
   }
 
   function renderPlacementBox(){
@@ -4940,9 +4942,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     // an automatic placement: its own settings, none of a rectangle's
     box.classList.toggle('auto', laid(p));
     $('#autoBox').hidden = !p.auto;
-    $('#objEditNote').textContent = p.layout ? 'Click an object to pick it, Shift-click to pick more. Ids are b and the number of its building.'
-      : p.auto ? 'Click an object to pick it, Shift-click to pick more. Ids are island-number: the island, then its objects in order round it.'
-      : 'Click an object to pick it, Shift-click to pick more. Ids are row-column, counted from the top left.';
+    $('#objEditNote').textContent = 'Pick one building for its properties, or Shift-click several for rotation. '
+      + (p.layout ? 'Ids are b and the number of its building.'
+      : p.auto ? 'Ids are island-number: the island, then its objects in order round it.'
+      : 'Ids are row-column, counted from the top left.');
     // in the panel of its kind; foliage has no random spaces, curve lines, inner
     // streets, single turns or alignment, and objects have no random transform
     if(box.parentElement !== $(kindOf(p).host)) $(kindOf(p).host).appendChild(box);
@@ -4953,7 +4956,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const ed = S.gen.edit ? S.gen.edit.kind : null;
     $('#btnDrawStreets').textContent = ed === 'streets' ? 'Done drawing streets' : 'Draw inner streets';
     $('#streetBox').hidden = ed !== 'streets';
-    $('#btnEditObjs').textContent = ed === 'objects' ? 'Done turning objects' : 'Turn single objects';
+    $('#btnEditObjs').textContent = ed === 'objects' ? 'Done selecting objects' : 'Select / turn single objects';
     $('#objEditBox').hidden = ed !== 'objects';
     $('#btnSpaceObjs').textContent = ed === 'spaces' ? 'Done drawing spaces' : 'Draw spaced';
     $('#btnSpaceObjs').classList.toggle('attention', ed === 'spaces');
@@ -4990,6 +4993,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       : `Rows face ${Array.from({ length: p.ny }, (_, r) => turnedRound(al, r, p.ny) ? '↓' : '↑').join(' ')} (↑ as placed)`
         + (al.columns ? `; the ends face out in ${al.exclude ? between : 'every row'}.` : '.');
     const turned = Object.keys(p.turns || {}).length, picked = ed === 'objects' ? [...S.gen.edit.sel] : [];
+    $('#btnCopyProperties').disabled=picked.length!==1;
+    $('#btnCopyProperties').textContent=picked.length===1?'Edit properties · '+picked[0]:'Pick one building to edit its properties';
     if(picked.length && document.activeElement !== $('#objTurn')) $('#objTurn').value = (p.turns || {})[picked[0]] || 0;
     $('#objEditInfo').textContent = (picked.length ? `Picked: ${picked.join(', ')}. ` : (ed === 'objects' ? 'Nothing picked yet. ' : ''))
       + (turned ? `${turned} object${turned > 1 ? 's' : ''} turned on their own.` : '');
@@ -5649,6 +5654,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         const update=document.createElement('button');update.type='button';update.className='x';update.textContent='Update building';update.disabled=!!o.source_missing;
         update.addEventListener('click',async ev=>{ev.stopPropagation();update.disabled=true;try{if(window.buildingEditor?.saveIfCurrent && !await window.buildingEditor.saveIfCurrent(o.building))throw new Error('Save the building source first.');await api('/api/buildings/'+o.building+'/object',{method:'POST'});await loadObjects();log(o.name+': all placed copies use the updated building.');}catch(error){log(error.message,'bad');update.disabled=false;}});source.append(update);row.append(source);
       }
+      if(!K.foliage){
+        const properties=document.createElement('button');properties.type='button';properties.className='btn secondary';properties.textContent='Building properties';
+        properties.addEventListener('click',ev=>{ev.stopPropagation();openSourceProperties(o);});row.append(properties);
+      }
       list.appendChild(row);
     });
     $(K.add).disabled = !(S.gen[K.sel] && S.gen.mask);
@@ -5656,6 +5665,30 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   }
 
   $('#btnReflowBuilding').addEventListener('click',()=>{const p=S.gen.placements[S.gen.plSel];if(!p)return;delete p.spacing;ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages);saveScatter();log('Placement reflowed using current object dimensions.');});
+
+  function openSourceProperties(object){
+    propertyEditor.open({title:'Shared building properties',note:'For '+object.name+'. Used by every copy unless that copy has its own properties.',
+      properties:object.properties||{},onSave:async properties=>{
+        Object.assign(object,await jsonPost('/api/objects/'+object.id,{properties}));
+        renderObjList();log('Shared building properties saved. Update the 3D view before exporting HTML.','ok');
+      }});
+  }
+  $('#btnCopyProperties').addEventListener('click',()=>{
+    const edit=S.gen.edit,p=S.gen.placements[S.gen.plSel];if(!p || edit?.kind!=='objects' || edit.sel.size!==1)return;
+    const id=[...edit.sel][0],geometry=laid(p)?autoGeom(p):placementGeom(p),copy=geometry?.copies.find(c=>c.id===id);
+    const object=copy?.slot?.o||objById(p.items?.find(i=>i.id===id)?.object||p.object);
+    const save=async reset=>{
+      const previous=structuredClone(p.copy_properties||{});
+      if(reset)delete (p.copy_properties||{})[id];
+      try{if(await saveScatter()===false)throw new Error('Properties could not be saved. Try again.');}
+      catch(error){p.copy_properties=previous;throw error;}
+      log('Building '+id+': properties saved. Update the 3D view before exporting HTML.','ok');
+    };
+    propertyEditor.open({title:'Properties · '+id,note:'Only this placed copy. Other copies keep their own or shared properties.',
+      properties:p.copy_properties?.[id]||object?.properties||{},
+      onSave:async properties=>{const previous=structuredClone(p.copy_properties||{});p.copy_properties={...previous,[id]:properties};try{await save(false);}catch(error){p.copy_properties=previous;throw error;}},
+      onReset:async()=>save(true)});
+  });
 
   // a building made an object in the Dynamic creation tab (ui/building.js): the lists again
   let objectRefreshNumber=0,pendingSpacingSave=false;
@@ -5743,6 +5776,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           }catch(err){ log(err.message, 'bad'); }
         });
         holder.appendChild(row);
+        if(!K.foliage){const info=document.createElement('button');info.className='btn secondary';info.textContent='Building properties';info.onclick=()=>openSourceProperties(o);holder.append(info);}
       });
       $('.pkg-name', box).addEventListener('change', async ev => {
         try{ Object.assign(pk, await jsonPost('/api/packages/' + pk.id, { name: ev.target.value })); drawBridges(); }

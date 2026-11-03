@@ -756,9 +756,10 @@
             <div class="note" id="stInfo"></div>
             </div>
             <div style="font-size:12px;font-weight:600;margin-top:10px">Single objects</div>
-            <button class="btn secondary" id="btnEditObjs" title="Pick single objects by their id and turn them">Turn single objects</button>
+            <button class="btn secondary" id="btnEditObjs" title="Pick a placed building to edit its properties or rotation">Select / turn single objects</button>
             <div id="objEditBox" hidden>
-              <div class="note" id="objEditNote">Click an object to pick it, Shift-click to pick more. Ids are row-column, counted from the top left.</div>
+                <button class="btn secondary" id="btnCopyProperties" disabled>Edit picked building properties</button>
+                <div class="note" id="objEditNote">Click one building to edit its properties or rotation. Shift-click picks several for rotation. Ids are row-column, counted from the top left.</div>
               <div class="field"><label for="objTurn">Rotation (°, clockwise)</label><input type="number" id="objTurn" value="0" step="5"></div>
               <div class="btn-row">
                 <button class="btn secondary" id="btnTurnL" title="A quarter turn anticlockwise">↺ 90°</button>
@@ -1623,6 +1624,7 @@
   <div class="note mp-foot" id="matPopFoot">Scanned materials: CC0, from Poly Haven, shown at their real size on a ball 1 m across.</div>
 </div>
 <script src="scene-buildings.js"></script>
+<script src="building-properties.js"></script>
 <script src="app.js"></script>
 <script type="importmap">
 { "imports": {

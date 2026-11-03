@@ -85,6 +85,7 @@ from app import looks as LK
 from app import autoplace as AP
 from app import buildings as BLD
 from app import placements as PL
+from app import property_info as PI
 from app import tiles as TL
 from app import objects as OB
 from app import quadmesh as QMB
@@ -1214,8 +1215,50 @@ def update_object(oid: str, payload: dict):
         m["scale"] = max(1e-4, float(payload["scale"]))
     if "turn" in payload:
         m["turn"] = int(payload["turn"]) % 4      # quarter turns, for objects modelled facing elsewhere
+    if "properties" in payload:
+        m["properties"] = PI.clean(payload["properties"])
     (OBJECTS / oid / "meta.json").write_text(json.dumps(m))
     return {"id": oid, **m}
+
+
+@app.post("/api/property-images")
+async def upload_property_image(file: UploadFile = File(...)):
+    """Store a resized raster with no original metadata; HTML embeds it once by ID."""
+    import io
+    from PIL import ImageOps
+    data = await file.read(5 * 1048576 + 1)
+    if len(data) > 5 * 1048576:
+        raise HTTPException(400, "Choose an image smaller than 5 MB")
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if source.format not in ("JPEG", "PNG", "WEBP") or source.width * source.height > 25000000:
+                raise ValueError("Choose a PNG, JPEG or WebP image up to 25 megapixels")
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+            image.thumbnail((1024, 1024))
+            background = Image.new("RGB", image.size, "white")
+            background.paste(image, mask=image.getchannel("A"))
+            output = io.BytesIO()
+            background.save(output, format="JPEG", quality=85)
+            encoded = output.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        raise HTTPException(400, str(error) or "Cannot read this image")
+    image_id = hashlib.sha256(encoded).hexdigest()
+    folder = WORK / "property-images"
+    folder.mkdir(exist_ok=True)
+    path = folder / (image_id + ".jpg")
+    if not path.exists():
+        path.write_bytes(encoded)
+    return {"id": image_id, "url": "/api/property-images/" + image_id}
+
+
+@app.get("/api/property-images/{image_id}")
+def property_image(image_id: str):
+    if not re.fullmatch(r"[0-9a-f]{64}", image_id):
+        raise HTTPException(404, "unknown property image")
+    path = WORK / "property-images" / (image_id + ".jpg")
+    if not path.is_file():
+        raise HTTPException(404, "property image is missing; choose the image again")
+    return FileResponse(path, media_type="image/jpeg")
 
 
 @app.delete("/api/objects/{oid}")
@@ -1389,6 +1432,8 @@ def building_object(bid: str):
                 "triangles": int(sum(len(p["faces"]) for p in parts)), "parts": len(parts)}
         if old and old.get("package"):
             meta["package"] = old["package"]                  # a slot of a package stays one
+        if old and "properties" in old:
+            meta["properties"] = PI.clean(old["properties"])
         _write_json(folder / "meta.json", meta)
         if b.get("object") != oid:
             b["object"] = oid
@@ -1601,6 +1646,10 @@ def _placement_list(raw):
                      if re.fullmatch(COPY_ID, str(k))}
             if turns:
                 q["turns"] = {k: v for k, v in turns.items() if v}
+            overrides = p.get("copy_properties")
+            if isinstance(overrides, dict):
+                q["copy_properties"] = {str(k): PI.clean(v) for k, v in overrides.items()
+                                        if re.fullmatch(COPY_ID, str(k)) and isinstance(v, dict)}
             # Draw spaced: single objects made empty spots, by id ("row-column"); the
             # rest of the grid stays where it is
             empty = sorted({str(k) for k in (p.get("empty") or []) if re.fullmatch(COPY_ID, str(k))})

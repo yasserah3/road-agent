@@ -80,3 +80,11 @@ Selection is implemented in `ui/web-selection.js`; production metadata comes fro
 * The in-app browser forbids `file:` navigation, so double-click opening was not automated. Hosted HTML was tested in Chromium. Other browsers, mobile walking, very large road datasets and custom-shader parity remain unverified.
 
 Testing uses `.dev-workspace/` and does not alter the user's training, assets, scene or placements.
+# Editable building information
+
+Set shared properties through **Generate → Objects → Building properties**.
+Select a single placed copy through **Select / turn single objects** to override
+its information. Update the 3D view and export a new HTML to include name,
+description, image, category, status and custom fields in the clickable info
+panel. Images are embedded once for offline use. See
+[Editable building properties](EDITABLE_BUILDING_PROPERTIES.md) for details.
