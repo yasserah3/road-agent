@@ -1384,6 +1384,8 @@ def building_object(bid: str):
                 "frame": "the building's own axes, its front towards the top of the map",
                 "width_m": round(float(size[0]), 3), "depth_m": round(float(size[2]), 3), "height_m": round(float(size[1]), 3),
                 "source_revision": b["revision"], "schema_version": b["schema_version"],
+                "storeys": sum(s.get("kind") != "roof" and bool(s.get("footprint")) for s in b["storeys"]),
+                "rooms": sum(len(s.get("rooms") or []) for s in b["storeys"]),
                 "triangles": int(sum(len(p["faces"]) for p in parts)), "parts": len(parts)}
         if old and old.get("package"):
             meta["package"] = old["package"]                  # a slot of a package stays one
@@ -3488,7 +3490,7 @@ def _model_keys(gid, payload, streets_sig, picks, area=None, ends=None):
                          payload.get("variation"), revision_of("surfaces")], sort_keys=True),
              "paving": json.dumps([payload.get("island_slots"), {k:v for k,v in payload.get("materials", {}).items() if k != "street"},
                                    payload.get("match_tone"), revision_of("paving")], sort_keys=True, default=str),
-             "objects": json.dumps([payload.get("scatter"),_object_dependencies(payload.get('scatter'))], sort_keys=True, default=str),
+             "objects": json.dumps([M3.OBJECT_INFO_VERSION,payload.get("scatter"),_object_dependencies(payload.get('scatter'))], sort_keys=True, default=str),
              "decals": json.dumps([payload.get("decals"), hashlib.sha1(dc.read_bytes()).hexdigest() if dc.exists() else None]),
              "lanes": json.dumps([picks, area, ends, marks_now, revision_of("lanes"),
                                  revision_of("surfaces") if payload.get("markings") == "painted" else 0], sort_keys=True)}

@@ -75,8 +75,8 @@ await test('incomplete scenes, custom shaders and external texture URLs fail exp
 });
 const base = new URL('../road_texture/ui/vendor/three/', import.meta.url);
 const [core, three, controls, license] = await Promise.all(['three.core.min.js','three.module.min.js','addons/controls/OrbitControls.js','LICENSE'].map(p => readFile(new URL(p, base), 'utf8')));
-const [lighting, sky, skyLicense, navigation] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
-const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense, navigation};
+const [lighting, sky, skyLicense, navigation, selection] = await Promise.all(['web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js'].map(p => readFile(new URL('../road_texture/ui/' + p, import.meta.url), 'utf8')));
+const libraries = {core, three: three.replaceAll('./three.core.min.js', 'three/core'), controls, license, lighting, sky, skyLicense, navigation,selection};
 let packedSkyFixture;
 await test('export sky selection includes only checked built-in and imported entries', () => {
   const entries=[{id:'day',builtin:true},{id:'custom',builtin:false},{id:'night',builtin:true}];
