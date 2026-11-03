@@ -38,4 +38,37 @@ test('wheel works in free camera and accepts line/page deltas', () => {
     assert(camera.position.y >= 1.6-1e-8); assert(camera.quaternion.equals(quaternion));
   }
 });
+test('scroll speed changes wheel movement in both modes while retaining ground and distance limits', () => {
+  for(const free of [false,true]){
+    const slow=fixture(),normal=fixture(),fast=fixture();
+    slow.nav.setScrollSpeed(0.25);fast.nav.setScrollSpeed(4);
+    slow.wheel(-100,0,free);normal.wheel(-100,0,free);fast.wheel(-100,0,free);
+    assert(slow.camera.position.y>normal.camera.position.y);assert(normal.camera.position.y>fast.camera.position.y);
+    for(let i=0;i<100;i++)fast.wheel(-100,0,free);
+    assert(fast.camera.position.y>=1.6-1e-8);
+    for(let i=0;i<100;i++)fast.wheel(100,0,free);
+    assert(fast.camera.position.distanceTo(fast.controls.target)<=400+1e-8);
+    assert.equal(fast.nav.setScrollSpeed(NaN),1);assert.equal(fast.nav.setScrollSpeed(100),4);assert.equal(fast.nav.setScrollSpeed(-1),0.25);
+  }
+});
+test('off-centre surface becomes the orbit pivot without a view jump or screen drift', () => {
+  const {camera,controls,nav}=fixture();
+  const scene=new THREE.Scene(),box=new THREE.Mesh(new THREE.BoxGeometry(4,6,4),new THREE.MeshBasicMaterial());box.position.set(8,3,5);scene.add(box);nav.setPickScene(scene);
+  camera.updateMatrixWorld();const screen=box.position.clone().project(camera),bounds={left:0,top:0,width:800,height:800};
+  const beforePosition=camera.position.clone(),beforeQuaternion=camera.quaternion.clone();
+  const pivot=nav.beginOrbit((screen.x+1)*400,(1-screen.y)*400,bounds);
+  assert(pivot.y>0);assert(camera.position.equals(beforePosition));assert(camera.quaternion.equals(beforeQuaternion));
+  const anchor=pivot.clone().project(camera);nav.orbit(30,-10,800);controls.update();
+  const after=pivot.clone().project(camera);assert(Math.hypot(anchor.x-after.x,anchor.y-after.y)<1e-8);
+  assert(camera.position.distanceTo(beforePosition)>1);
+});
+test('wheel anchors the visible surface under the cursor and falls back to ground', () => {
+  const {camera,controls,nav}=fixture(),scene=new THREE.Scene();
+  const box=new THREE.Mesh(new THREE.BoxGeometry(10,10,10),new THREE.MeshBasicMaterial());box.position.set(8,5,5);scene.add(box);nav.setPickScene(scene);
+  camera.updateMatrixWorld();const p=box.position.clone().project(camera),bounds={left:0,top:0,width:800,height:800};
+  const x=(p.x+1)*400,y=(1-p.y)*400,pivot=nav.beginOrbit(x,y,bounds),before=pivot.clone().project(camera);
+  nav.zoom(-100,0,x,y,bounds);const after=pivot.clone().project(camera);
+  assert(Math.hypot(before.x-after.x,before.y-after.y)<1e-8);assert(camera.position.y>=1.6);
+  nav.setPickScene(new THREE.Scene());assert(Math.abs(nav.beginOrbit(400,400,bounds).y)<1e-8);
+});
 console.log(`${count} web navigation tests passed`);

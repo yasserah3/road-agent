@@ -60,7 +60,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   const setBake = on => {
     if (uniforms) uniforms.bakeOn.value = on ? 1 : 0;
     $('bakedLight').checked = !!on; $('bakedLight').disabled = !data.bake || lightDirty;
-    $('lightingStatus').textContent = on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (data.bake ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live sun and sky. Bake light in Road Agent before exporting to include a saved bake.');
+    $('lightingStatus').textContent = on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (data.bake ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live lighting. Bake light in Road Agent before exporting to include a saved bake.');
   };
   if (data.bake) {
     const texture = decodeMap;
@@ -79,7 +79,16 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       material.customProgramCacheKey = () => 'road-web-bake-v1'; material.needsUpdate = true;
     }
   }
-  const sync = () => { for (const [key, id] of Object.entries(ids)) {$(id).value = settings[key]; $(id + 'Value').textContent = Math.round(settings[key] * 10) / 10 + (['azimuth','elevation','rotation'].includes(key) ? '°' : key === 'sky' ? ' EV' : '%');} };
+  const sync = () => {
+    const night=settings.mode==='night' || (settings.mode==='hdri' && activeSky && activeSky.kind==='night')
+      || (settings.mode==='saved' && ((data.lighting && data.lighting.time==='night') || (skyEntries.get(data.skyCurrent) || {}).kind==='night'));
+    const name=night?'Moon':'Sun';
+    $('lightHeading').textContent=name+' & sky';$('lightingPanel').setAttribute('aria-label',name+' and sky controls');
+    for(const [id,suffix] of [['sunAzimuth','direction'],['sunElevation','height'],['sunPower','strength']]){
+      $(id+'Label').textContent=name+' '+suffix;$(id).setAttribute('aria-label',name+' '+suffix);
+    }
+    for (const [key, id] of Object.entries(ids)) {$(id).value = settings[key]; $(id + 'Value').textContent = Math.round(settings[key] * 10) / 10 + (['azimuth','elevation','rotation'].includes(key) ? '°' : key === 'sky' ? ' EV' : '%');}
+  };
   const moveSun = () => {
     const az = THREE.MathUtils.degToRad(settings.azimuth - settings.rotation), el = THREE.MathUtils.degToRad(settings.elevation);
     const distance = Math.max(saved.position.distanceTo(saved.target), 100);
@@ -171,7 +180,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     const kind=kinds[entry.kind] || kinds.day, scale=entry.scale, y=entry.sun.Y || 1;
     scene.background=maps.bg;scene.environment=maps.env;scene.backgroundRotation.set(0,0,0);scene.environmentRotation.set(0,0,0);
     sun.color.setRGB(entry.sun.rgb[0]/y,entry.sun.rgb[1]/y,entry.sun.rgb[2]/y,THREE.LinearSRGBColorSpace);
-    activeSky={sun:settings.elevation>-1 ? entry.sun.Y*scale : 0,env:scale,bg:scale,lamps:kind.lamps};
+    activeSky={sun:settings.elevation>-1 ? entry.sun.Y*scale : 0,env:scale,bg:scale,lamps:kind.lamps,kind:entry.kind};
     renderer.toneMappingExposure=kind.exposure || kind.bias*Math.PI/Math.max(entry.level*scale,1e-6);
     scene.fog=new THREE.FogExp2(new THREE.Color().fromArray(entry.horizon).multiplyScalar(scale),kind.fog);
     fills.forEach(o=>o.intensity=0);applyStrength();

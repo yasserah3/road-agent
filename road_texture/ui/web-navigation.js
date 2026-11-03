@@ -6,7 +6,44 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
   controls.maxDistance = limit;
   controls.maxPolarAngle = Math.PI * 0.495;
   controls.enableZoom = false;
+  let scrollSpeed = 1;
+  const setScrollSpeed = value => {
+    const number = Number(value);
+    scrollSpeed = Number.isFinite(number) ? THREE.MathUtils.clamp(number, 0.25, 4) : 1;
+    return scrollSpeed;
+  };
   const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  let pickScene = null, orbitPivot = null;
+  const rayAt = (x,y,bounds) => {
+    camera.updateMatrixWorld();
+    ndc.set((x-bounds.left)/bounds.width*2-1,-(y-bounds.top)/bounds.height*2+1);
+    raycaster.setFromCamera(ndc,camera);return raycaster.ray;
+  };
+  const pickPoint = (x,y,bounds) => {
+    const ray=rayAt(x,y,bounds);
+    if(pickScene){
+      pickScene.updateMatrixWorld(true);const meshes=[];
+      pickScene.traverseVisible(o=>{if(o.isMesh)meshes.push(o);});
+      const hit=raycaster.intersectObjects(meshes,false)[0];if(hit)return hit.point.clone();
+    }
+    const distance=Math.abs(ray.direction.y)>1e-6?(groundY-ray.origin.y)/ray.direction.y:-1;
+    return distance>0 ? ray.origin.clone().addScaledVector(ray.direction,distance)
+      : ray.origin.clone().addScaledVector(ray.direction,Math.max(1,camera.position.distanceTo(controls.target)));
+  };
+  const beginOrbit = (x,y,bounds) => {orbitPivot=pickPoint(x,y,bounds);return orbitPivot.clone();};
+  const orbit = (dx,dy,height) => {
+    if(!orbitPivot || !(height>0))return;
+    const yaw=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),-dx*2*Math.PI/height);
+    const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+    const pitch=new THREE.Quaternion().setFromAxisAngle(right,-dy*2*Math.PI/height);
+    let rotation=yaw.clone().multiply(pitch);
+    const direction=camera.getWorldDirection(new THREE.Vector3()).applyQuaternion(rotation);
+    const next=camera.position.clone().sub(orbitPivot).applyQuaternion(rotation).add(orbitPivot);
+    if(direction.y > -Math.cos(controls.maxPolarAngle) || direction.y < -0.9999 || next.y < groundY+minimumHeight)rotation=yaw;
+    camera.position.sub(orbitPivot).applyQuaternion(rotation).add(orbitPivot);
+    controls.target.sub(orbitPivot).applyQuaternion(rotation).add(orbitPivot);
+    camera.quaternion.premultiply(rotation);camera.updateMatrixWorld();
+  };
   const constrain = () => {
     if (camera.position.y < groundY + minimumHeight) {
       const lift = groundY + minimumHeight - camera.position.y;
@@ -20,20 +57,14 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
   };
   const zoom = (deltaY, deltaMode, x, y, bounds, free = false) => {
     const dy = deltaY * (deltaMode === 1 ? 33 : deltaMode === 2 ? 400 : 1);
-    const notches = THREE.MathUtils.clamp(-dy / 100, -4, 4);
+    const notches = THREE.MathUtils.clamp(-dy / 100, -4, 4) * scrollSpeed;
     if (!notches || !(bounds.width > 0 && bounds.height > 0)) return;
-    constrain(); camera.updateMatrixWorld();
-    ndc.set((x - bounds.left) / bounds.width * 2 - 1, -(y - bounds.top) / bounds.height * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
-    const ray = raycaster.ray;
-    const distance = Math.abs(ray.direction.y) > 1e-6 ? (groundY - ray.origin.y) / ray.direction.y : -1;
-    const point = distance > 0 ? ray.origin.clone().addScaledVector(ray.direction, distance)
-      : ray.origin.clone().addScaledVector(ray.direction, Math.max(1, camera.position.distanceTo(controls.target)));
+    constrain();
+    const point = pickPoint(x,y,bounds);
     let scale = Math.pow(0.82, notches);
-    const height = camera.position.y - groundY;
     if (scale > 1) scale = Math.min(scale, Math.max(1, limit / Math.max(camera.position.distanceTo(controls.target), 1e-6)));
-    else if (height * scale < eyeHeight) {
-      const lower = Math.min(1, eyeHeight / Math.max(height, 1e-6));
+    else if (point.y+(camera.position.y-point.y)*scale < groundY+eyeHeight) {
+      const lower = THREE.MathUtils.clamp((groundY+eyeHeight-point.y)/Math.max(camera.position.y-point.y,1e-6),0,1);
       if (lower < 1) {
         camera.position.sub(point).multiplyScalar(lower).add(point);
         controls.target.sub(point).multiplyScalar(lower).add(point);
@@ -50,5 +81,5 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
     if (!free) controls.update();
     constrain();
   };
-  return {zoom, constrain, translate, groundY, eyeHeight, minimumHeight, maxDistance: limit};
+  return {zoom, constrain, translate, beginOrbit, orbit, setPickScene:scene=>{pickScene=scene;}, setScrollSpeed, get scrollSpeed(){return scrollSpeed;}, groundY, eyeHeight, minimumHeight, maxDistance: limit};
 }
