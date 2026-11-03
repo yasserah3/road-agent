@@ -460,6 +460,7 @@ function horizon(){
 function setTime(name, render = true){
   if(photo && photo.on) stopPhoto();
   time = name;
+  showCelestialLabels();
   const t = TIMES[name], token = ++skyToken;
   document.querySelectorAll('[data-time3d]').forEach(b => b.setAttribute('aria-pressed', b.dataset.time3d === name ? 'true' : 'false'));
   ground.material.color.set(GROUND.colour || t.ground);
@@ -3164,7 +3165,15 @@ window.addEventListener('scene-objects-changed',staleCheck);
 // settings changed in the Generate tab show when coming back here
 document.addEventListener('change', e => { if(!e.target.closest('#pane-view3d')) staleCheck(); });
 // the Light panel
+function showCelestialLabels(){
+  const night=time==='night' || (time==='hdri' && hdri && hdri.kind==='night'), name=night?'Moon':'Sun';
+  $('#sunStrengthLabel').textContent=name+' strength';
+  $('#sunStrength').setAttribute('aria-label',name+' strength');
+  $('#sunStrength').title='How bright the '+name.toLowerCase()+' is';
+  $('#skyRotation').title='Turns the sky round, its '+name.toLowerCase()+' and its shadows with it. Double-click: back to 0';
+}
 const showLight = () => {
+  showCelestialLabels();
   $('#sunStrength').value = Math.round(LIGHT.sun * 100); $('#sunStrengthVal').textContent = Math.round(LIGHT.sun * 100) + '%';
   $('#lampStrength').value = Math.round(LIGHT.lamps * 100); $('#lampStrengthVal').textContent = Math.round(LIGHT.lamps * 100) + '%';
   $('#lampColour').value = LIGHT.colour;

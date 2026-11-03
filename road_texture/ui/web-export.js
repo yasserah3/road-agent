@@ -136,6 +136,11 @@ async function viewerRuntime() {
     controls.enableDamping = true;
     const {createWebNavigation} = await import(moduleURL(libs.navigation));
     const navigation = createWebNavigation(THREE, camera, controls, data.camera.navigation);
+    navigation.setPickScene(scene);
+    controls.mouseButtons.LEFT = null; // Left orbit uses the picked surface without recentering the view.
+    renderer.domElement.addEventListener('pointerdown', event => {
+      if(event.button===0)controls.mouseButtons.LEFT=event.shiftKey ? THREE.MOUSE.PAN : null;
+    }, {capture:true});
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain(); };
     home();
     const {setupWebLighting} = await import(moduleURL(libs.lighting));
@@ -147,7 +152,7 @@ async function viewerRuntime() {
       free = value; clearKeys(); controls.enabled = !free;
       document.getElementById('speed').disabled = !free;
       mode.setAttribute('aria-pressed', String(free)); mode.textContent = free ? 'Orbit view' : 'Free camera';
-      status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Shift faster · Esc exit' : 'Drag to orbit · Right-drag to pan · Scroll to zoom';
+      status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Shift faster · Esc exit' : 'Drag to orbit under cursor · Right-drag to pan · Scroll towards cursor';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
@@ -170,7 +175,8 @@ async function viewerRuntime() {
     document.addEventListener('visibilitychange', clearKeys);
     let dragging = false, lastX = 0, lastY = 0;
     renderer.domElement.addEventListener('pointerdown', e => {
-      if (!free || e.button !== 0) return;
+      if (e.button !== 0 || (!free && e.shiftKey)) return;
+      if(!free)navigation.beginOrbit(e.clientX,e.clientY,renderer.domElement.getBoundingClientRect());
       dragging = true; lastX = e.clientX; lastY = e.clientY; renderer.domElement.setPointerCapture(e.pointerId);
     });
     renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
@@ -178,7 +184,8 @@ async function viewerRuntime() {
     renderer.domElement.addEventListener('lostpointercapture', () => { dragging = false; });
     const angles = new THREE.Euler(0, 0, 0, 'YXZ');
     renderer.domElement.addEventListener('pointermove', e => {
-      if (!free || !dragging) return;
+      if (!dragging) return;
+      if(!free){navigation.orbit(e.clientX-lastX,e.clientY-lastY,renderer.domElement.clientHeight);lastX=e.clientX;lastY=e.clientY;return;}
       angles.setFromQuaternion(camera.quaternion, 'YXZ');
       angles.y -= (e.clientX - lastX) * 0.003;
       angles.x = THREE.MathUtils.clamp(angles.x - (e.clientY - lastY) * 0.003, -Math.PI * 0.49, Math.PI * 0.49);
@@ -187,6 +194,8 @@ async function viewerRuntime() {
     });
     const speed = document.getElementById('speed');
     speed.oninput = () => { document.getElementById('speedValue').textContent = speed.value + ' m/s'; };
+    const scrollSpeed = document.getElementById('scrollSpeed');
+    scrollSpeed.oninput = () => {document.getElementById('scrollSpeedValue').textContent = navigation.setScrollSpeed(scrollSpeed.value) + '×';};
     const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
     window.addEventListener('resize', resize); resize();
     let before = performance.now();
@@ -231,12 +240,12 @@ export function buildWebHTML(state, libraries) {
 <header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
 <style>#lightingPanel{position:fixed;right:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 190px);overflow:auto;padding:16px}#lightingPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#lightingPanel label{display:block;margin:14px 0}#lightingPanel label span{float:right;color:#b3c6d8}#lightingPanel input[type=range]{display:block;width:100%;margin-top:8px}#lightingPanel input[type=checkbox]{width:auto}#lightingPanel .presets{display:flex;gap:4px}#lightingPanel .presets button{flex:1;background:#ffffff14;padding:9px}#lightingPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#restoreLight{width:100%;border-color:#ffffff38}@media(max-width:650px){#lightingPanel{top:72px;right:8px;width:280px;max-height:calc(100% - 160px)}}
 </style><aside id="lightingPanel" class="glass" aria-label="Sun and sky controls" hidden>
-<h2>Sun &amp; sky<button id="lightingClose" aria-label="Close lighting">×</button></h2>
+<h2><span id="lightHeading">Sun &amp; sky</span><button id="lightingClose" aria-label="Close lighting">×</button></h2>
 <label>Sky<select id="skyPreset" aria-label="Sky preset" style="display:block;width:100%;margin-top:8px;background:#243443;color:white;border:1px solid #ffffff38;border-radius:8px;padding:8px"><option value="physical">Physical sky</option></select></label><img id="skyPreview" alt="Selected sky preview" hidden style="width:100%;border-radius:8px;margin-bottom:8px">
 <div class="presets"><button data-light-time="dawn">Dawn</button><button data-light-time="day">Day</button><button data-light-time="night">Night</button></div>
-<label>Sun direction<span id="sunAzimuthValue"></span><input id="sunAzimuth" type="range" min="0" max="359" step="1" aria-label="Sun direction"></label>
-<label>Sun height<span id="sunElevationValue"></span><input id="sunElevation" type="range" min="1" max="89" step="1" aria-label="Sun height"></label>
-<label>Sun strength<span id="sunPowerValue"></span><input id="sunPower" type="range" min="0" max="300" step="1" aria-label="Sun strength"></label>
+<label><span id="sunAzimuthLabel" style="float:none">Sun direction</span><span id="sunAzimuthValue"></span><input id="sunAzimuth" type="range" min="0" max="359" step="1" aria-label="Sun direction"></label>
+<label><span id="sunElevationLabel" style="float:none">Sun height</span><span id="sunElevationValue"></span><input id="sunElevation" type="range" min="1" max="89" step="1" aria-label="Sun height"></label>
+<label><span id="sunPowerLabel" style="float:none">Sun strength</span><span id="sunPowerValue"></span><input id="sunPower" type="range" min="0" max="300" step="1" aria-label="Sun strength"></label>
 <label>Sky rotation<span id="skyRotateValue"></span><input id="skyRotate" type="range" min="0" max="359" step="1" aria-label="Sky rotation"></label>
 <label>Sky strength<span id="skyPowerValue"></span><input id="skyPower" type="range" min="-3" max="3" step="0.1" aria-label="Sky strength"></label>
 <label>Street lamps<span id="lampPowerValue"></span><input id="lampPower" type="range" min="0" max="300" step="1" aria-label="Street lamp strength"></label>
@@ -244,7 +253,8 @@ export function buildWebHTML(state, libraries) {
 <button id="restoreLight" data-light-time="saved">Restore exported light</button><p id="lightingStatus" role="status"></p>
 </aside>
 <div id="loading" class="glass" role="status">Opening your scene…</div>
-<footer class="glass"><span id="status" role="status">Loading…</span><label title="WASD and Q/E movement in Free camera. Mouse-wheel zoom is independent.">Walk speed <input id="speed" type="range" min="1" max="100" value="12" aria-label="Walk speed in metres per second" disabled><output id="speedValue" for="speed">12 m/s</output></label></footer>
+<style>footer{width:max-content;flex-wrap:wrap;justify-content:center}footer #status{flex-basis:100%;text-align:center}</style>
+<footer class="glass"><span id="status" role="status">Loading…</span><label title="Mouse-wheel zoom sensitivity in both camera modes.">Scroll speed <input id="scrollSpeed" type="range" min="0.25" max="4" step="0.25" value="1" aria-label="Scroll speed multiplier"><output id="scrollSpeedValue" for="scrollSpeed">1×</output></label><label title="WASD and Q/E movement in Free camera. Mouse-wheel zoom is independent.">Walk speed <input id="speed" type="range" min="1" max="100" value="12" aria-label="Walk speed in metres per second" disabled><output id="speedValue" for="speed">12 m/s</output></label></footer>
 <script id="road-scene" type="application/json">${scriptJSON(state)}</script>
 <script id="road-libraries" type="application/json">${scriptJSON(libraries)}</script>
 <script>(${runtime})();</script>

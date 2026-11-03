@@ -124,6 +124,9 @@ await test('lighting edits invalidate a bake and Restore recovers the original s
     lighting.restore(); assert.equal(light.intensity,initial); assert.equal(node('bakedLight').checked,true); assert.equal(node('bakedLight').disabled,false);
     node('skyRotate').value='90'; node('skyRotate').oninput(); assert.equal(node('bakedLight').checked,false);
     lighting.restore(); assert.equal(restored.backgroundRotation.y,0); assert.equal(node('bakedLight').checked,true);
+    lighting.settings.mode='night';node('sunPower').value='100';node('sunPower').oninput();
+    assert.equal(node('sunAzimuthLabel').textContent,'Moon direction');assert.equal(node('sunElevationLabel').textContent,'Moon height');assert.equal(node('sunPowerLabel').textContent,'Moon strength');
+    lighting.restore();assert.equal(node('sunAzimuthLabel').textContent,'Sun direction');
   } finally {globalThis.document=before;}
 });
 await test('embedded HDRI selection controls light, sky rotation and strength without fetching', async () => {
@@ -131,7 +134,7 @@ await test('embedded HDRI selection controls light, sky rotation and strength wi
   const before=globalThis.document;globalThis.document={getElementById:node,querySelectorAll:()=>[],createElement:()=>({})};
   try{
     const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
-    const lighting=await setupWebLighting({THREE,scene:restored,renderer:{toneMappingExposure:1},camera,controls:{target},data:{...state,skies:[packedSkyFixture]},libs:libraries,moduleURL:()=>{throw new Error('HDRI must not fetch or import source assets');}});
+    const lighting=await setupWebLighting({THREE,scene:restored,renderer:{toneMappingExposure:1},camera,controls:{target},data:{...state,skies:[packedSkyFixture,{...packedSkyFixture,id:'night-hdri',kind:'night'}]},libs:libraries,moduleURL:()=>{throw new Error('HDRI must not fetch or import source assets');}});
     await lighting.selectSky('custom');assert.equal(node('skyPreset').value,'custom');assert.equal(restored.background.image.width,2);
     const light=restored.children.find(o=>o.isDirectionalLight);assert.equal(light.intensity,20);
     node('skyPower').value='1';node('skyPower').oninput();assert.equal(light.intensity,40);assert.equal(restored.environmentIntensity,20);
@@ -139,6 +142,8 @@ await test('embedded HDRI selection controls light, sky rotation and strength wi
     const direction=light.position.clone().sub(light.target.position).normalize();
     assert(direction.distanceTo(new THREE.Vector3(Math.SQRT1_2,Math.SQRT1_2,0).applyAxisAngle(new THREE.Vector3(0,1,0),Math.PI/4))<1e-8);
     await assert.rejects(lighting.selectSky('not-exported'),/not included/);
+    await lighting.selectSky('night-hdri');assert.equal(node('sunPowerLabel').textContent,'Moon strength');
+    await lighting.selectSky('custom');assert.equal(node('sunPowerLabel').textContent,'Sun strength');
     lighting.restore();assert.equal(node('skyPreset').value,'physical');
   }finally{globalThis.document=before;}
 });
