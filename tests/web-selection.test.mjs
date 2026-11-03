@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
-import {sanitizeObjectInfo,indexSceneObjects,entityFromHit,objectBounds} from '../road_texture/ui/web-selection.js';
+import {sanitizeObjectInfo,indexSceneObjects,entityFromHit,objectBounds,createSelectionHighlight} from '../road_texture/ui/web-selection.js';
 import {captureWebScene,unpackImages} from '../road_texture/ui/web-export.js';
 let count=0;async function test(name,run){await run();count++;console.log('PASS '+name);}
 function building(id,x){const group=new THREE.Group();group.position.set(x,0,0);group.userData={road_object:{id,name:'Villa <script>text</script>',kind:'building',building:'source1',size_m:[4,6,8],storeys:2,rooms:5,private_path:'do not export'},private_cache:'private'};const mesh=new THREE.Mesh(new THREE.BoxGeometry(4,6,8),new THREE.MeshStandardMaterial());mesh.position.y=3;group.add(mesh);return group;}
@@ -24,5 +24,18 @@ await test('incomplete or invalid metadata never becomes a guessed building',()=
  const info=sanitizeObjectInfo({id:'model',kind:'tree',size_m:[NaN,-2,5],rooms:Infinity,storeys:-1});
  assert.equal(info.kind,'object');assert(!info.size_m);assert(!('rooms' in info));assert(!('storeys' in info));
  const hidden=building('hidden',40);hidden.visible=false;scene.add(hidden);assert.equal(indexSceneObjects(scene).size,2);
+});
+await test('emissive selection follows every mesh and transform without changing source materials',()=>{
+ const root=building('shape',15),roof=new THREE.Mesh(new THREE.ConeGeometry(4,3,4),new THREE.MeshStandardMaterial());roof.position.y=7;root.add(roof);root.rotation.y=0.6;
+ const stage=new THREE.Scene();stage.position.x=5;stage.add(root);stage.updateMatrixWorld(true);
+ const original=root.children.map(mesh=>mesh.material),geometries=root.children.map(mesh=>mesh.geometry),highlight=createSelectionHighlight(THREE,stage);
+ highlight.show({roots:[root]});assert.equal(highlight.group.children.length,2);
+ highlight.group.children.forEach((overlay,i)=>{
+  assert.equal(overlay.geometry,geometries[i]);assert(overlay.matrixWorld.equals(root.children[i].matrixWorld));
+  assert.equal(overlay.material.emissive.getHex(),0x0066ff);assert.equal(overlay.material.emissiveIntensity,1.5);assert(overlay.material.transparent);
+  assert.equal(root.children[i].material,original[i]);assert.notEqual(overlay.material,original[i]);assert(overlay.userData.webSelectionOverlay);
+ });
+ let disposed=0;highlight.group.children[0].material.addEventListener('dispose',()=>disposed++);
+ highlight.clear();assert.equal(disposed,1);assert.equal(highlight.group.children.length,0);assert.equal(root.children[0].material,original[0]);
 });
 console.log(`${count} web selection tests passed`);

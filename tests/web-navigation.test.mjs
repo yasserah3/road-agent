@@ -67,6 +67,8 @@ test('wheel anchors the visible surface under the cursor and falls back to groun
   const box=new THREE.Mesh(new THREE.BoxGeometry(10,10,10),new THREE.MeshBasicMaterial());box.position.set(8,5,5);scene.add(box);nav.setPickScene(scene);
   camera.updateMatrixWorld();const p=box.position.clone().project(camera),bounds={left:0,top:0,width:800,height:800};
   const x=(p.x+1)*400,y=(1-p.y)*400,pivot=nav.beginOrbit(x,y,bounds),before=pivot.clone().project(camera);
+  const overlay=box.clone();overlay.scale.setScalar(2);overlay.userData.webSelectionOverlay=true;scene.add(overlay);
+  assert(nav.beginOrbit(x,y,bounds).distanceTo(pivot)<1e-8);
   nav.zoom(-100,0,x,y,bounds);const after=pivot.clone().project(camera);
   assert(Math.hypot(before.x-after.x,before.y-after.y)<1e-8);assert(camera.position.y>=1.6);
   nav.setPickScene(new THREE.Scene());assert(Math.abs(nav.beginOrbit(400,400,bounds).y)<1e-8);

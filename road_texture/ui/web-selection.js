@@ -29,16 +29,45 @@ export function objectBounds(THREE,entity) {
   const bounds=new THREE.Box3();for(const root of entity.roots)bounds.union(new THREE.Box3().setFromObject(root));return bounds;
 }
 
+export function createSelectionHighlight(THREE,scene) {
+  const group=new THREE.Group();group.name='Selected building highlight';group.userData.webSelectionOverlay=true;
+  const materials=new Map();scene.add(group);
+  const clear=()=>{group.clear();for(const material of materials.values())material.dispose();materials.clear();};
+  const show=entity=>{
+    clear();scene.updateMatrixWorld(true);
+    // Cancel the parent scene transform: each overlay is placed at its source's world matrix.
+    group.matrixAutoUpdate=false;group.matrix.copy(scene.matrixWorld).invert();
+    const materialFor=source=>{
+      if(materials.has(source))return materials.get(source);
+      const material=new THREE.MeshStandardMaterial({color:0x000000,metalness:1,roughness:1,emissive:0x0066ff,emissiveIntensity:1.5,
+        transparent:true,opacity:0.72,depthTest:true,depthWrite:false,toneMapped:false,
+        polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,side:source.side,
+        map:source.map || null,alphaMap:source.alphaMap || null,alphaTest:source.alphaTest || 0});
+      materials.set(source,material);return material;
+    };
+    const seen=new Set();
+    for(const root of entity.roots)root.traverseVisible(source=>{
+      if(!source.isMesh || seen.has(source))return;seen.add(source);
+      const overlay=source.clone(false);overlay.userData={webSelectionOverlay:true};
+      overlay.material=Array.isArray(source.material)?source.material.map(materialFor):materialFor(source.material);
+      overlay.matrixAutoUpdate=false;overlay.matrix.copy(source.matrixWorld);overlay.castShadow=false;overlay.receiveShadow=false;overlay.renderOrder=10;
+      group.add(overlay);
+    });
+    group.updateMatrixWorld(true);
+  };
+  return {show,clear,group};
+}
+
 export function setupWebSelection({THREE,scene,camera,renderer}) {
   const $=id=>document.getElementById(id), index=indexSceneObjects(scene);
   const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
-  const helper=new THREE.Box3Helper(new THREE.Box3(),0x62cfff);helper.visible=false;helper.material.depthTest=false;helper.renderOrder=1000;scene.add(helper);
+  const highlight=createSelectionHighlight(THREE,scene);
   const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
     if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
   };
-  const clear=()=>{selected=null;helper.visible=false;setOpen(false);};
+  const clear=()=>{selected=null;highlight.clear();setOpen(false);};
   const field=(label,value,target=fields)=>{
     const term=document.createElement('dt'),description=document.createElement('dd');term.textContent=label;description.textContent=String(value);target.append(term,description);
   };
@@ -46,7 +75,7 @@ export function setupWebSelection({THREE,scene,camera,renderer}) {
     const entity=index.get(id);if(!entity)return false;
     const bounds=objectBounds(THREE,entity);if(bounds.isEmpty())return false;
     const info=entity.info,position=new THREE.Vector3();entity.roots[0].getWorldPosition(position);
-    selected=entity;helper.box.copy(bounds);helper.visible=true;
+    selected=entity;highlight.show(entity);
     $('buildingInfoTitle').textContent=info.name;$('buildingInfoHint').textContent=info.kind==='building'?'Building':'Placed scene object';fields.replaceChildren();sourceFields.replaceChildren();sourceDetails.open=false;
     const number=value=>Number(value.toFixed(2)).toLocaleString();
     if(info.size_m)field('Model size · W × D × H',`${number(info.size_m[0])} × ${number(info.size_m[2])} × ${number(info.size_m[1])} m`);
@@ -66,7 +95,7 @@ export function setupWebSelection({THREE,scene,camera,renderer}) {
   const pick=(x,y)=>{
     const rect=renderer.domElement.getBoundingClientRect();mouse.set((x-rect.left)/rect.width*2-1,-(y-rect.top)/rect.height*2+1);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld();raycaster.setFromCamera(mouse,camera);
-    const meshes=[];scene.traverseVisible(node=>{if(node.isMesh)meshes.push(node);});
+    const meshes=[];scene.traverseVisible(node=>{if(node.isMesh && !node.userData.webSelectionOverlay)meshes.push(node);});
     const hit=raycaster.intersectObjects(meshes,false)[0];return entityFromHit(hit,index);
   };
   const canvas=renderer.domElement;
