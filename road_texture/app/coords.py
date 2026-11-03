@@ -847,7 +847,7 @@ def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None):
         if float(p.get("under_buildings", 1)):
             from app import footprints as FP
             fills, _, tol, _ = FP.palette(pal, "new")
-            road, un = under_buildings(road, FP.fill_mask(rgb, fills, tol) > 0, mpp)
+            road, un = under_buildings(road, FP.fill_mask(rgb, fills, tol, FP.backgrounds(pal, "new")) > 0, mpp)
             notes.update(un)
         road, sn = straighten_edges(road, mpp, float(p["straight_share"]), float(p["straight_min_m"]),
                                     float(p["straight_max_m"]))

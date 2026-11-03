@@ -43,12 +43,16 @@ from scipy import ndimage as ndi
 
 Image.MAX_IMAGE_PIXELS = None
 
-VERSION = 2                                   # buildings.json of an older version are read again
+VERSION = 3                                   # buildings.json of an older version are read again
 FILLS = {                                     # each style's building fills (RGB)
     "classic": [(232, 234, 237)],
     "new": [(233, 234, 239), (250, 245, 235)],   # as on a real street map (Riyadh, zoom 20)
 }
 NAMES = {"classic": ["grey"], "new": ["grey", "cream"]}
+# Competing land fills, not forbidden locations or building-size limits. Desert
+# falls within TOL of cream buildings; nearest-colour classification separates them.
+BACKGROUNDS = {"classic": [(255, 255, 255)],
+               "new": [(255, 255, 255), (255, 247, 247), (247, 243, 230)]}
 TOL = 6                                       # a fill pixel: every channel within this of a fill
 MIN_M2 = 8.0                                  # smaller pieces are not buildings (a shed, a label's dot)
 OUTLINE_M = 0.25                              # half the line round a building: it reaches the line's middle
@@ -70,15 +74,40 @@ def palette(pal, style):
     return fills, names, int(b.get("tol", TOL)), float(b.get("min_m2", MIN_M2))
 
 
-def fill_mask(rgb, fills, tol):
-    """Which fill each pixel is (1, 2, ...), 0 for none."""
+def backgrounds(pal, style):
+    """Competing land colours, overridable per style (an empty list disables them)."""
+    b = (pal or {}).get("buildings") or {}
+    return [tuple(int(v) for v in c) for c in
+            b.get(style + "_backgrounds", BACKGROUNDS.get(style, []))]
+
+
+def fill_mask(rgb, fills, tol, backgrounds=()):
+    """Nearest eligible building fill (1, 2, ...), or 0 for land/unknown.
+
+    A building must be within the per-channel tolerance and strictly closer in
+    RGB space than any competing background. Ties stay unclassified. This keeps
+    tolerance for rendered building colours without swallowing similar land.
+    Work one colour/channel at a time, rather than allocating H x W x colours.
+    """
     out = np.zeros(rgb.shape[:2], np.uint8)
+    best = np.full(out.shape, 3 * 255 ** 2 + 1, np.int32)
+    def distance(c):
+        d = np.zeros(out.shape, np.int32)
+        for ch in range(3):
+            delta = rgb[..., ch].astype(np.int32) - c[ch]
+            d += delta * delta
+        return d
+
+    for c in backgrounds:
+        np.minimum(best, distance(c), out=best)
     for i, c in enumerate(fills, start=1):
-        hit = out == 0
+        d = distance(c)
+        hit = d < best
         for ch in range(3):                           # |v - c| <= tol, a channel at a time
             v = rgb[..., ch]
             hit &= (v >= max(0, c[ch] - tol)) & (v <= min(255, c[ch] + tol))
         out[hit] = i
+        best[hit] = d[hit]
     return out
 
 
@@ -263,7 +292,8 @@ def find(rgb, road, mpp, style, pal=None):
     share it), "parts" (how many), "edge", "road_m" (its front's distance to the nearest road)}.
     """
     fills, names, tol, min_m2 = palette(pal, style)
-    kind = fill_mask(rgb, fills, tol)
+    land = backgrounds(pal, style)
+    kind = fill_mask(rgb, fills, tol, land)
     road = np.asarray(road, bool)
     kind[ndi.binary_dilation(road, iterations=1)] = 0
     H, W = kind.shape
@@ -335,7 +365,7 @@ def find(rgb, road, mpp, style, pal=None):
         by_fill[b["fill"]] = by_fill.get(b["fill"], 0) + 1
     return out, {"buildings": len(out), "at_edge": sum(1 for b in out if b["edge"]), "too_small": small,
                  "too_thin": thin, "parted": split, "by_fill": by_fill, "style": style,
-                 "fills": [list(c) for c in fills]}
+                 "fills": [list(c) for c in fills], "backgrounds": [list(c) for c in land]}
 
 
 def georef(buildings, extent, size):
@@ -392,7 +422,8 @@ def read_area(folder, area, street_rgb=None, road=None, pal=None, style=None):
     buildings, notes = find(street_rgb, road, mpp, style, pal)
     if area.get("extent"):
         georef(buildings, area["extent"], (street_rgb.shape[1], street_rgb.shape[0]))
-    doc = {"version": VERSION, "key": area.get("key"), "mpp": mpp, "size": [int(street_rgb.shape[1]), int(street_rgb.shape[0])],
+    doc = {"version": VERSION, "palette": (pal or {}).get("buildings") or {},
+           "key": area.get("key"), "mpp": mpp, "size": [int(street_rgb.shape[1]), int(street_rgb.shape[0])],
            "source": src.name, "notes": notes, "buildings": buildings}
     tmp = folder / ".buildings.tmp"
     tmp.write_text(json.dumps(doc, separators=(",", ":")))
@@ -405,9 +436,11 @@ def read_area(folder, area, street_rgb=None, road=None, pal=None, style=None):
 
 
 def load(folder):
-    """An area's saved buildings, or None (none yet, or read by an older version: read again)."""
+    """Saved buildings, or None when the detector version or configured palette changed."""
+    from app import coords as CO
     try:
         doc = json.loads((Path(folder) / "buildings.json").read_text())
     except (OSError, ValueError):
         return None
-    return doc if doc.get("version", 1) >= VERSION else None
+    configured = CO.palette(Path(folder).parent).get("buildings") or {}
+    return doc if doc.get("version", 1) >= VERSION and doc.get("palette") == configured else None
