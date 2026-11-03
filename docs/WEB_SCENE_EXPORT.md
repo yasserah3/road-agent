@@ -32,6 +32,16 @@ Navigation matches the editor's road-level safeguards: wheel zoom stops descendi
 
 Existing HTML exports keep their embedded code. Export a new file after updating Road Agent to receive navigation fixes.
 
+## Clickable buildings and information
+
+Click a building in the exported scene to cover its actual mesh shape with a translucent emissive-blue highlight and open **Building info**. Roofs, walls and other parts follow their real geometry, rather than a bounding box. Clicking another copy updates the panel and highlight. Click the road/empty space, press Escape, or use the close button to clear selection. Dragging or panning does not select an object. Selection works in Orbit and Free camera. Lighting and Building info share the right-side area and close each other's panel.
+
+The panel shows the model name, model dimensions (width × depth × height in the model's own axes), scene position in metres, copy number, source type and available storey/room counts. Source IDs and revision are available under **Source details**. Counts come from published Dynamic creation data; roofs are excluded from storeys. Imported placed models are selectable as scene objects, with unknown building-specific facts omitted. No prices, addresses or availability are invented. Custom information editing is future work.
+
+The placement exporter writes a whitelisted `road_object` record on each placed GLB node. Shared geometry and multi-part buildings keep separate copy identities; clicking a child part resolves to its owning object. The web exporter preserves only this safe metadata and removes editor caches. The highlight uses temporary emissive materials over the original geometry and respects depth/alpha cutouts; it does not alter source materials, geometry or the saved bake. Deselecting disposes only the temporary materials. Selection overlays are excluded from selection and navigation picking. Source names are displayed as text, not HTML.
+
+Restart the updated app, rebuild/update the 3D scene, and export a new HTML file to include selection metadata. Existing scenes and HTML do not acquire it automatically. **Building info** explains when no selectable metadata exists. Copy identities are scoped to the exported placement layout; reorganizing placements can change them. Very large scenes and split objects across large-map patch boundaries still need representative selection/performance validation.
+
 ## Included and limits
 
 Exports the currently built scene, rather than silently regenerating it from pending editor settings: road meshes, markings, sidewalks, kerbs, placed objects/buildings, geometry instances, standard material textures, ground visibility/transform, current lights, fog, sky and camera. Model textures retain their original resolution. HDR sky data is reduced to 512 pixels wide for portability. Editor-only cached material metadata and helper overlays are excluded.
@@ -44,11 +54,18 @@ This is a real-time viewer snapshot, not a pixel-identical copy of the editor's 
 
 After loading, `window.roadViewer` exposes `THREE`, `scene`, `camera`, `renderer`, `controls`, `lighting`, `metadata`, `home()` and `setFree(boolean)`. `lighting.restore()` restores exported lighting; `lighting.setPreset('day'|'dawn'|'night'|'saved')` selects a preset. A `road-viewer-ready` event carries the same API in its `detail`.
 
-Later work can add project branding, object selection, property panels, hotspots, tours and application-specific actions around this viewer. The current export adds navigation UI only; it does not yet add property inventory or reproduce the example's sales interface.
+`window.roadViewer.selection.list()` returns selectable records, `selection.select(id)` selects one, `selection.clear()` clears it, and `selection.selected` exposes the current record. The `road-building-selected` event carries safe object information plus `position_m` for custom UI and hotspot integrations. Selection needs no backend requests. Later work can add branding, editable property data, hotspots, tours and application-specific actions.
 
 Implementation: `road_texture/ui/web-export.js`, `ui/web-lighting.js`, `ui/web-navigation.js` and export selection/packing in `ui/web-skies.js`; button in `ui/index.html`; live scene integration in `ui/view3d.js`. The HTML has embedded `road-scene` and `road-libraries` JSON blocks and an independent viewer bootstrap, with no editor imports. Three.js and Blender sky notices travel with the bundled code. JSON escapes HTML script delimiters. Scene schema: `road-agent-web`, version 1, metres, Y up.
 
+Selection is implemented in `ui/web-selection.js`; production metadata comes from `app/model3d.py` and building publishing in `server.py`. The objects-part cache signature includes its metadata version.
+
 ## Validation
+
+* `node tests/web-selection.test.mjs`: four contracts for independent copies/multi-part ownership, world bounds, safe metadata round-trip/source nonmutation, invalid/hidden objects, and geometry-shaped emissive overlays with world transforms and cleanup.
+* `.venv/Scripts/python.exe tests/web_selection_api_test.py`: one production road-preview/GLB metadata check plus four inherited baseline checks. Verifies four unique copies, floors/rooms excluding the roof, and no selectable identity on road geometry.
+* `.venv/Scripts/python.exe tests/building_api_test.py`: 34 existing building publishing, geometry, placement, GLB and cache-regression checks passed with the new metadata.
+* Clickable-buildings browser check: exported a six-copy roofed villa preview in an isolated workspace (3.7 MB HTML, six distinct metadata records, no localhost references). Clicking roofs selected the whole building; choosing another copy changed its position/copy fields. Road clicks cleared selection, orbit dragging kept the panel closed, and Free-camera selection worked. The cleaned-up panel was rechecked with the same scene data and current embedded viewer modules. User data was untouched.
 
 * `node tests/web-export.test.mjs`: eleven contracts covering instances/transforms, embedded texture pixels, camera and light targets, nonmutation of live editor objects, HDR packing/downsampling, selected-sky inclusion/exclusion, imported HDRI packing, HDRI lighting/rotation, baked GPU pixel/projection preservation, bake invalidation/restoration, invalid inputs and safe self-contained HTML. Produces ignored live/baked samples in `.dev-workspace/web-export/`.
 * `node tests/web-navigation.test.mjs`: seven contracts covering repeated wheel zoom at ground level, zoom-out limits, keyboard/pan ground clearance, Free-camera wheel input including line/page deltas, independent scroll sensitivity, off-centre orbit without view jumps/screen drift, and surface picking/fallback for cursor zoom.

@@ -6,6 +6,8 @@ Saved development checkpoint: [CHECKPOINT.md](CHECKPOINT.md). Main-system contin
 
 The 3D tab also provides **Export web scene**, which saves a standalone HTML viewer with embedded models/textures, ground-aware orbit/free-camera navigation, sun/sky and day/night controls, selected built-in/imported HDRIs, and the current active lighting bake. Choose HDRIs under **Export skies** before saving. See [Web scene export](docs/WEB_SCENE_EXPORT.md) for controls, hosting, extension hooks and rendering limits.
 
+New web exports support clicking placed buildings/objects to highlight them and view dimensions, position and available building information in a side panel. Rebuild the scene after updating to include selection metadata.
+
 ## Repository contents
 
 - [`road_texture/`](road_texture/) — application source and assets restored from `road_texture_github.zip` and `missing.zip`.

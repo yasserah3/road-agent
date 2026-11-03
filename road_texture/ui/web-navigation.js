@@ -23,7 +23,7 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
     const ray=rayAt(x,y,bounds);
     if(pickScene){
       pickScene.updateMatrixWorld(true);const meshes=[];
-      pickScene.traverseVisible(o=>{if(o.isMesh)meshes.push(o);});
+      pickScene.traverseVisible(o=>{if(o.isMesh && !o.userData.webSelectionOverlay)meshes.push(o);});
       const hit=raycaster.intersectObjects(meshes,false)[0];if(hit)return hit.point.clone();
     }
     const distance=Math.abs(ray.direction.y)>1e-6?(groundY-ray.origin.y)/ray.direction.y:-1;

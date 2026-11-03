@@ -1,0 +1,122 @@
+// Explicit exported object identity; never guess buildings from mesh names or materials.
+export function sanitizeObjectInfo(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
+  const out = {id: raw.id.slice(0,300), name: String(raw.name || 'Scene object').slice(0,160), kind: raw.kind === 'building' ? 'building' : 'object'};
+  for (const key of ['object_id','placement_id','copy_id','format','building']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
+  for (const key of ['source_revision','storeys','rooms']) if (Number.isSafeInteger(raw[key]) && raw[key]>=0) out[key]=raw[key];
+  if (Array.isArray(raw.size_m) && raw.size_m.length===3 && raw.size_m.every(n=>Number.isFinite(n)&&n>0)) out.size_m=raw.size_m.slice();
+  return out;
+}
+
+export function indexSceneObjects(scene) {
+  const index=new Map();
+  scene.traverseVisible(node=>{
+    const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info)return;
+    if(!index.has(info.id))index.set(info.id,{info,roots:[]});index.get(info.id).roots.push(node);
+  });
+  return index;
+}
+
+export function entityFromHit(hit,index) {
+  for(let node=hit && hit.object;node;node=node.parent){
+    const info=node.userData && node.userData.road_object;
+    if(info && index.has(info.id))return index.get(info.id);
+  }
+  return null;
+}
+
+export function objectBounds(THREE,entity) {
+  const bounds=new THREE.Box3();for(const root of entity.roots)bounds.union(new THREE.Box3().setFromObject(root));return bounds;
+}
+
+export function createSelectionHighlight(THREE,scene) {
+  const group=new THREE.Group();group.name='Selected building highlight';group.userData.webSelectionOverlay=true;
+  const materials=new Map();scene.add(group);
+  const clear=()=>{group.clear();for(const material of materials.values())material.dispose();materials.clear();};
+  const show=entity=>{
+    clear();scene.updateMatrixWorld(true);
+    // Cancel the parent scene transform: each overlay is placed at its source's world matrix.
+    group.matrixAutoUpdate=false;group.matrix.copy(scene.matrixWorld).invert();
+    const materialFor=source=>{
+      if(materials.has(source))return materials.get(source);
+      const material=new THREE.MeshStandardMaterial({color:0x000000,metalness:1,roughness:1,emissive:0x0066ff,emissiveIntensity:1.5,
+        transparent:true,opacity:0.72,depthTest:true,depthWrite:false,toneMapped:false,
+        polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,side:source.side,
+        map:source.map || null,alphaMap:source.alphaMap || null,alphaTest:source.alphaTest || 0});
+      materials.set(source,material);return material;
+    };
+    const seen=new Set();
+    for(const root of entity.roots)root.traverseVisible(source=>{
+      if(!source.isMesh || seen.has(source))return;seen.add(source);
+      const overlay=source.clone(false);overlay.userData={webSelectionOverlay:true};
+      overlay.material=Array.isArray(source.material)?source.material.map(materialFor):materialFor(source.material);
+      overlay.matrixAutoUpdate=false;overlay.matrix.copy(source.matrixWorld);overlay.castShadow=false;overlay.receiveShadow=false;overlay.renderOrder=10;
+      group.add(overlay);
+    });
+    group.updateMatrixWorld(true);
+  };
+  return {show,clear,group};
+}
+
+export function setupWebSelection({THREE,scene,camera,renderer}) {
+  const $=id=>document.getElementById(id), index=indexSceneObjects(scene);
+  const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
+  const highlight=createSelectionHighlight(THREE,scene);
+  const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null;
+  const setOpen=on=>{
+    panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
+    if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
+  };
+  const clear=()=>{selected=null;highlight.clear();setOpen(false);};
+  const field=(label,value,target=fields)=>{
+    const term=document.createElement('dt'),description=document.createElement('dd');term.textContent=label;description.textContent=String(value);target.append(term,description);
+  };
+  const select=id=>{
+    const entity=index.get(id);if(!entity)return false;
+    const bounds=objectBounds(THREE,entity);if(bounds.isEmpty())return false;
+    const info=entity.info,position=new THREE.Vector3();entity.roots[0].getWorldPosition(position);
+    selected=entity;highlight.show(entity);
+    $('buildingInfoTitle').textContent=info.name;$('buildingInfoHint').textContent=info.kind==='building'?'Building':'Placed scene object';fields.replaceChildren();sourceFields.replaceChildren();sourceDetails.open=false;
+    const number=value=>Number(value.toFixed(2)).toLocaleString();
+    if(info.size_m)field('Model size · W × D × H',`${number(info.size_m[0])} × ${number(info.size_m[2])} × ${number(info.size_m[1])} m`);
+    field('Position · X / Y / Z',position.toArray().map(number).join(' / ')+' m');
+    if(info.storeys!==undefined)field('Storeys',info.storeys);if(info.rooms!==undefined)field('Rooms',info.rooms);
+    if(info.format)field('Source',info.format==='building'?'Dynamic creation':'Imported '+info.format.toUpperCase());
+    if(info.copy_id)field('Copy',info.copy_id);
+    if(info.building)field('Building source',info.building,sourceFields);
+    if(info.source_revision!==undefined)field('Source revision',info.source_revision,sourceFields);
+    if(info.object_id)field('Object ID',info.object_id,sourceFields);
+    if(info.placement_id)field('Placement',info.placement_id,sourceFields);
+    sourceDetails.hidden=!sourceFields.children.length;
+    setOpen(true);
+    window.dispatchEvent(new CustomEvent('road-building-selected',{detail:{...info,position_m:position.toArray()}}));
+    return true;
+  };
+  const pick=(x,y)=>{
+    const rect=renderer.domElement.getBoundingClientRect();mouse.set((x-rect.left)/rect.width*2-1,-(y-rect.top)/rect.height*2+1);
+    scene.updateMatrixWorld(true);camera.updateMatrixWorld();raycaster.setFromCamera(mouse,camera);
+    const meshes=[];scene.traverseVisible(node=>{if(node.isMesh && !node.userData.webSelectionOverlay)meshes.push(node);});
+    const hit=raycaster.intersectObjects(meshes,false)[0];return entityFromHit(hit,index);
+  };
+  const canvas=renderer.domElement;
+  canvas.addEventListener('pointerdown',event=>{
+    press=event.button===0 && event.isPrimary!==false && !event.shiftKey && !event.ctrlKey && !event.metaKey ? {id:event.pointerId,x:event.clientX,y:event.clientY,drag:false} : null;
+  });
+  canvas.addEventListener('pointermove',event=>{if(press && Math.hypot(event.clientX-press.x,event.clientY-press.y)>5)press.drag=true;});
+  canvas.addEventListener('pointercancel',()=>{press=null;});
+  canvas.addEventListener('pointerup',event=>{
+    const start=press;press=null;if(!start || start.id!==event.pointerId || start.drag || Math.hypot(event.clientX-start.x,event.clientY-start.y)>5)return;
+    const entity=pick(event.clientX,event.clientY);if(entity)select(entity.info.id);else clear();
+  });
+  window.addEventListener('blur',()=>{press=null;});
+  window.addEventListener('keydown',event=>{if(event.key==='Escape')clear();});
+  $('buildingInfoClose').onclick=clear;
+  toggle.onclick=()=>{
+    if(!panel.hidden){clear();return;}
+    $('buildingInfoTitle').textContent='Building information';fields.replaceChildren();sourceDetails.hidden=true;
+    $('buildingInfoHint').textContent=index.size ? 'Click a building or placed object in the scene to see its information.' : 'No selectable objects. Update view in Road Agent, then export a new HTML file to include object information.';
+    setOpen(true);
+  };
+  $('lightingToggle').addEventListener('click',clear);
+  return {select,clear,list:()=>[...index.values()].map(entity=>({...entity.info})),get selected(){return selected ? {...selected.info} : null;}};
+}

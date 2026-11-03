@@ -478,6 +478,9 @@ def _tangents(pos, nrm, uv, idx):
     return np.column_stack([T, w])
 
 
+OBJECT_INFO_VERSION = 1
+
+
 def write_glb_scene(path, meshes, materials, images):
     """
     A GLB with several meshes, each with several primitives.
@@ -534,6 +537,9 @@ def write_glb_scene(path, meshes, materials, images):
                               "translation": [float(v) for v in tr], "rotation": [float(v) for v in q],
                               "scale": [float(v) for v in sc] if isinstance(sc, (tuple, list, np.ndarray))
                               else [float(sc)] * 3})
+                info = m.get("instance_info") or []
+                if k < len(info):
+                    nodes[-1]["extras"] = {"road_object": info[k]}
         else:
             nodes.append({"mesh": len(gl_meshes) - 1, "name": m["name"]})
 
@@ -2277,9 +2283,10 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
     import shapely
     shapely.prepare(road)                      # most footprints do not touch it: a quick test first
     placed, skipped, by_obj = 0, 0, {}
+    instance_info = {}
     problems, feet = [], []
     sized = lambda oid: PL.sized(scatter["objects"][oid]["meta"])
-    for p in scatter["placements"]:
+    for placement_index, p in enumerate(scatter["placements"]):
       label = (scatter["objects"].get(p.get("object"), {}).get("meta", {}).get("name") or
                "package %s" % scatter.get("packages", {}).get(p.get("package"), {}).get("name", ""))
       try:
@@ -2310,6 +2317,19 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             phi = -(a + turn * math.pi / 2)
             q = (0.0, math.sin(phi / 2), 0.0, math.cos(phi / 2))
             by_obj.setdefault(oid, []).append((tr, q, k))
+            meta = scatter["objects"][oid]["meta"]
+            placement_id = str(p.get("id") or "placement_%d" % (placement_index + 1))
+            dimensions = [meta.get("width_m"), meta.get("height_m"), meta.get("depth_m")]
+            scales = k if isinstance(k, (tuple, list)) else [k] * 3
+            info = {"id": "%s:%s:%s" % (oid, placement_id, cid), "name": str(meta.get("name") or "Scene object"),
+                    "kind": "building" if meta.get("building") or meta.get("format") == "building" else "object",
+                    "object_id": str(oid), "placement_id": placement_id, "copy_id": str(cid),
+                    "format": str(meta.get("format") or ""),
+                    "size_m": [round(float(v or 0) * abs(float(s)), 4) for v, s in zip(dimensions, scales)]}
+            for key in ("building", "source_revision", "storeys", "rooms"):
+                if key in meta:
+                    info[key] = meta[key]
+            instance_info.setdefault(oid, []).append(info)
             feet.append(fp)
             placed += 1
       except Exception as e:
@@ -2344,7 +2364,7 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             prims.append({"positions": part["pos"], "normals": normals,
                           "uv0": part["uv"] if (part["image"] is not None and part["uv"] is not None) else None,
                           "indices": part["faces"], "material": len(materials) - 1})
-        meshes.append({"name": o["meta"]["name"], "primitives": prims, "instances": inst})
+        meshes.append({"name": o["meta"]["name"], "primitives": prims, "instances": inst, "instance_info": instance_info[oid]})
       except Exception as e:
         placed -= len(inst)
         problems.append("%s: %s" % (scatter["objects"][oid]["meta"].get("name", "object"), e))

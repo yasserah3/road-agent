@@ -1,5 +1,6 @@
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
+import {sanitizeObjectInfo} from './web-selection.js';
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
@@ -72,7 +73,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   // Never serialize editor-only helpers, GPU render targets or material userData caches.
   const materials = new Map();
   snapshot.traverse(o => {
-    o.userData = {};
+    const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
+    o.userData = info ? {road_object:info} : {};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
@@ -100,13 +102,13 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8]};
 }
 
 // This function is embedded verbatim. Keep it independent of the editor and module scope.
@@ -152,7 +154,7 @@ async function viewerRuntime() {
       free = value; clearKeys(); controls.enabled = !free;
       document.getElementById('speed').disabled = !free;
       mode.setAttribute('aria-pressed', String(free)); mode.textContent = free ? 'Orbit view' : 'Free camera';
-      status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Shift faster · Esc exit' : 'Drag to orbit under cursor · Right-drag to pan · Scroll towards cursor';
+      status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Click a building for info' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
@@ -218,8 +220,10 @@ async function viewerRuntime() {
       renderer.render(scene, camera);
     });
     setFree(false);
+    const {setupWebSelection}=await import(moduleURL(libs.selection));
+    const selection=setupWebSelection({THREE,scene,camera,renderer});
     // Public extension point for future UI, hotspots, selection and scene interactions.
-    window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, selection, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
@@ -237,7 +241,10 @@ export function buildWebHTML(state, libraries) {
 *{box-sizing:border-box}body{margin:0;background:#18202a;color:#f7f9fc;font:14px system-ui,sans-serif;overflow:hidden}#viewport{position:fixed;inset:0}canvas{display:block;touch-action:none}header{position:fixed;top:18px;left:18px;right:18px;display:flex;align-items:center;gap:12px;pointer-events:none}header>*{pointer-events:auto}.glass{background:#15212cdb;border:1px solid #ffffff38;backdrop-filter:blur(16px);box-shadow:0 8px 28px #0003;border-radius:16px}.brand{padding:13px 20px;font-weight:650}.brand small{display:block;color:#b3c6d8;font-size:11px;font-weight:400;margin-top:3px}nav{margin-left:auto;display:flex;gap:6px;padding:6px}button{color:inherit;background:transparent;border:1px solid transparent;border-radius:10px;padding:10px 14px;cursor:pointer;font:inherit}button:hover,button[aria-pressed=true]{background:#ffffff20;border-color:#ffffff35}button:focus-visible,input:focus-visible{outline:2px solid #75c9ff;outline-offset:2px}footer{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);padding:12px 18px;display:flex;align-items:center;gap:18px;max-width:calc(100% - 36px);font-size:12px;color:#d1deea}label{display:flex;align-items:center;gap:8px;white-space:nowrap}input{width:85px}#loading{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:20px;max-width:90%;text-align:center}[hidden]{display:none!important}@media(max-width:650px){header{top:8px;left:8px;right:8px;gap:6px}.brand{padding:10px}.brand small{display:none}button{padding:10px 8px;font-size:12px}footer{bottom:8px;flex-wrap:wrap;justify-content:center;gap:8px;width:calc(100% - 16px)}}
 </style></head><body>
 <main id="viewport" aria-label="Interactive 3D scene"></main>
-<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
+<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
+<style>#buildingInfoPanel{position:fixed;right:18px;top:88px;width:320px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px}#buildingInfoPanel h2{font-size:17px;margin:0 30px 10px 0;overflow-wrap:anywhere}#buildingInfoClose{position:absolute;right:8px;top:8px}#buildingInfoHint{color:#b3c6d8;font-size:12px;line-height:1.5}#buildingInfoFields{display:grid;gap:5px;margin:18px 0 0}#buildingInfoFields dt{font-size:11px;color:#b3c6d8;margin-top:8px}#buildingInfoFields dd{font-size:13px;margin:0;overflow-wrap:anywhere}@media(max-width:650px){#buildingInfoPanel{top:72px;right:8px}}</style>
+<style>#buildingInfoPanel{scrollbar-width:thin;scrollbar-color:#657b8b #1d2c38}#buildingSourceDetails{margin-top:16px;color:#b3c6d8;font-size:12px}#buildingSourceDetails summary{cursor:pointer}#buildingSourceFields{overflow-wrap:anywhere}#buildingSourceFields dd{margin:4px 0 12px;color:#f7f9fc}</style>
+<aside id="buildingInfoPanel" class="glass" aria-label="Building information" hidden><button id="buildingInfoClose" aria-label="Close building information">×</button><h2 id="buildingInfoTitle">Building information</h2><p id="buildingInfoHint"></p><dl id="buildingInfoFields"></dl><details id="buildingSourceDetails" hidden><summary>Source details</summary><dl id="buildingSourceFields"></dl></details></aside>
 <style>#lightingPanel{position:fixed;right:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 190px);overflow:auto;padding:16px}#lightingPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#lightingPanel label{display:block;margin:14px 0}#lightingPanel label span{float:right;color:#b3c6d8}#lightingPanel input[type=range]{display:block;width:100%;margin-top:8px}#lightingPanel input[type=checkbox]{width:auto}#lightingPanel .presets{display:flex;gap:4px}#lightingPanel .presets button{flex:1;background:#ffffff14;padding:9px}#lightingPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#restoreLight{width:100%;border-color:#ffffff38}@media(max-width:650px){#lightingPanel{top:72px;right:8px;width:280px;max-height:calc(100% - 160px)}}
 </style><aside id="lightingPanel" class="glass" aria-label="Sun and sky controls" hidden>
 <h2><span id="lightHeading">Sun &amp; sky</span><button id="lightingClose" aria-label="Close lighting">×</button></h2>
