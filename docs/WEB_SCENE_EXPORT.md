@@ -88,3 +88,11 @@ its information. Update the 3D view and export a new HTML to include name,
 description, image, category, status and custom fields in the clickable info
 panel. Images are embedded once for offline use. See
 [Editable building properties](EDITABLE_BUILDING_PROPERTIES.md) for details.
+
+## Building search and filters
+
+New exports include **Buildings** in the toolbar: search display names/copy IDs,
+filter by category and status, and choose a result to highlight it, open its
+information and frame it in the camera. Filters hide non-matching selectable
+objects while roads/ground stay visible. **Clear filters** restores all objects.
+Results are paged for large scenes. See [Building search](WEB_BUILDING_SEARCH.md).

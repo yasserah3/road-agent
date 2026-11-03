@@ -75,6 +75,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   const image=$('buildingInfoImage'),description=$('buildingInfoDescription');
   const resetContent=()=>{image.hidden=true;image.removeAttribute('src');description.hidden=true;description.textContent='';};
   const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null;
+  let allowed=null;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
     if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
@@ -85,6 +86,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   };
   const select=id=>{
     const entity=index.get(id);if(!entity)return false;
+    if(allowed && !allowed.has(id))return false;
     const bounds=objectBounds(THREE,entity);if(bounds.isEmpty())return false;
     const info=entity.info,position=new THREE.Vector3();entity.roots[0].getWorldPosition(position);
     selected=entity;highlight.show(entity);
@@ -140,5 +142,9 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     setOpen(true);
   };
   $('lightingToggle').addEventListener('click',clear);
-  return {select,clear,list:()=>[...index.values()].map(entity=>({...entity.info})),get selected(){return selected ? {...selected.info} : null;}};
+  return {select,clear,list:()=>[...index.values()].map(entity=>({...entity.info})),
+    bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
+    filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
+      for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);},
+    get selected(){return selected ? {...selected.info} : null;}};
 }
