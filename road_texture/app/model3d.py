@@ -478,7 +478,7 @@ def _tangents(pos, nrm, uv, idx):
     return np.column_stack([T, w])
 
 
-OBJECT_INFO_VERSION = 2
+OBJECT_INFO_VERSION = 3
 
 
 def write_glb_scene(path, meshes, materials, images):
@@ -2333,6 +2333,9 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             info["properties"] = resolved(meta, p, cid)
             if info["properties"]["name"]:
                 info["name"] = info["properties"]["name"]
+            if meta.get('building'):
+                info['floor_revision']=str(meta.get('content_revision') or '')
+                info['floor_scale']=[abs(float(s)) for s in scales]
             instance_info.setdefault(oid, []).append(info)
             feet.append(fp)
             placed += 1

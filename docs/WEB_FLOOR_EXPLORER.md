@@ -1,0 +1,67 @@
+# Building floors in exported web scenes
+
+New HTML exports can include the structured floors of Dynamic creation buildings.
+Select a building in the exported scene, choose **Explore floors**, and select
+Ground floor, First floor, or another modeled storey.
+
+Each floor has five views:
+
+- **Floor plan:** room names, usable areas, wall and opening positions, columns
+  and stair openings. Download as SVG.
+- **3D view:** an isolated, interactive floor with its actual walls, openings,
+  room finishes and architecture. Drag to orbit and scroll to zoom.
+- **Top 3D view:** an orthographic view with pan and zoom.
+- **3D image:** a fixed perspective render, downloadable as PNG.
+- **Top 3D image:** a fixed overhead render, downloadable as PNG.
+
+The fixed images are rendered at 1024 × 768 when requested and cached during
+the viewer session. Models, textures and plans are embedded in the HTML, so
+these views and downloads work without the editor or a backend. Images use
+studio lighting; they do not reproduce the road scene's HDRI or baked lighting.
+The interactive views can also download their current camera view as PNG.
+
+## Preparing a scene
+
+1. Create rooms and storeys in Dynamic creation, then publish/update the building
+   object in the road scene.
+2. Generate or update the 3D view.
+3. Leave **Include building floors and plans** checked and export a new HTML.
+4. Open the HTML, select a supported building and choose **Explore floors**.
+
+Restart the app after installing this backend update and refresh the editor.
+Existing exported HTML files do not update automatically. Uncheck the floor
+option for a smaller export. Copies of one building share embedded floor assets
+and textures; each copy's scale is applied to its views, areas and dimensions.
+
+## Data and limits
+
+Floor data comes from the published building snapshot. Unpublished edits do not
+silently alter an already published object's floors. An outdated 3D scene is
+rejected with an update instruction if the object was republished. Older objects
+can use their matching source revision; republish when that source is missing
+or has changed. Floor assets are cached under the object directory by revision.
+
+Roofs, other storeys and global site features are excluded from each isolated
+floor. Per-storey stairs, columns, balconies and cladding retain their generated
+geometry. The 2D plan is a schematic navigation view, not a construction drawing.
+Legacy storeys without rooms show their footprint rather than inferred rooms.
+
+Imported GLB/OBJ/FBX models do not yet have structured floor assignments. The
+viewer explains that floor data is unavailable; it does not guess floors from
+the mesh. Adding imported-model floor mapping is a separate future update.
+
+## Validation
+
+- Floor API suite: 11 checks covering published snapshots, revision changes,
+  isolated GLB geometry, room plans, roof exclusion and stair openings.
+- Floor JavaScript suite: 7 checks covering plans, scaling, offline texture
+  restoration, asset sharing, availability and viewer bootstrap.
+- Existing building API suite: 34 checks passed; existing export, selection,
+  information, search and navigation JavaScript suites: 35 checks passed.
+- Browser: exported two copies of a two-storey building from a disposable app
+  workspace. Opened the 7.1 MB self-contained HTML, switched floors and modes,
+  checked materials and downloaded the SVG plan plus both 1024 × 768 PNG renders.
+  Test assets and screenshots are under ignored `.dev-workspace/web-export/`.
+
+The user's training and live scene were not modified. Tests used a separate
+app on port 8775; the standalone demo is served on port 8771.

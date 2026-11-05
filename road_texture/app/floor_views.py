@@ -1,0 +1,74 @@
+"""Revision-bound floor assets from published Dynamic creation source data."""
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+from shapely.geometry import Polygon, box
+from shapely.ops import unary_union
+from app import buildings as BLD, model3d as M3
+
+VERSION = 2
+
+
+def plan(model, index, base):
+    from app.room_plan import room_plan
+    from app.room_geometry import has_structure, storey_room_boxes
+    from app.stair_geometry import stair_openings
+    storey=model['storeys'][index];r=storey['footprint']['rect']
+    out={'bounds':[r['x']-r['w']/2,r['z']-r['l']/2,r['x']+r['w']/2,r['z']+r['l']/2],
+         'rooms':[],'walls':[],'openings':[],'columns':[],'holes':stair_openings(model,index),'interior':bool(storey['rooms'])}
+    if not has_structure(storey):return out
+    pieces=storey_room_boxes(model,index,base)
+    out['columns']=[[p[3],p[7],p[4],p[8]] for p in pieces if p[1]=='column']
+    for region in room_plan(storey)['regions']:
+        room=region['room'];slabs=[box(p[3],p[7],p[4],p[8]) for p in pieces if p[1]=='slab' and p[0].startswith(room['id']+'_floor')]
+        polygon=Polygon(region['points']).buffer(-region['thickness']/2,join_style=2)
+        if slabs:polygon=polygon.intersection(unary_union(slabs))
+        polygons=[polygon] if polygon.geom_type=='Polygon' else list(getattr(polygon,'geoms',[]))
+        for poly in polygons:
+            if poly.is_empty or poly.geom_type!='Polygon':continue
+            point=poly.representative_point()
+            out['rooms'].append({'id':room['id'],'name':room['name'],'points':list(poly.exterior.coords)[:-1],
+                                 'holes':[list(ring.coords)[:-1] for ring in poly.interiors],
+                                 'label':[point.x,point.y],'area_m2':round(poly.area,2)})
+    for wall in storey['walls']:
+        if any(f['kind']=='balcony' and f.get('balcony_type')=='interior' and f.get('wall_id')==wall['id'] for f in storey.get('features') or []):continue
+        a=[wall['start']['x'],wall['start']['z']];b=[wall['end']['x'],wall['end']['z']]
+        out['walls'].append({'id':wall['id'],'start':a,'end':b,'thickness':wall['thickness_m']})
+        direction=(np.asarray(b)-a)/np.linalg.norm(np.asarray(b)-a)
+        for opening in storey['openings']:
+            if opening['wall_id']==wall['id']:
+                out['openings'].append({'kind':opening['kind'],'start':(np.asarray(a)+direction*opening['offset_m']).tolist(),
+                                        'end':(np.asarray(a)+direction*(opening['offset_m']+opening['width_m'])).tolist(),
+                                        'thickness':wall['thickness_m']})
+    return out
+
+
+def build(folder,meta,source):
+    """Cache each storey's actual surfaces, excluding roofs/other storeys/site geometry."""
+    model=BLD.check(source,building_id=meta['building'])
+    signature=hashlib.sha256(json.dumps([VERSION,meta.get('content_revision'),model],sort_keys=True).encode()).hexdigest()[:20]
+    target=Path(folder)/'floor-views'/signature;manifest=target/'manifest.json'
+    if manifest.exists():return target,json.loads(manifest.read_text())
+    target.mkdir(parents=True,exist_ok=True)
+    parts=BLD.parts(model);floors=[];base=(model.get('site') or {}).get('foundation_height_m',0)
+    for i,storey in enumerate(model['storeys']):
+        own=[p for p in parts if p.get('storey_id')==storey['id']]
+        if storey['kind']=='floor' and storey.get('footprint') and own:
+            images,materials,meshes=[],[],[]
+            scatter={'objects':{'floor':{'meta':{'name':BLD.level_name(model['storeys'],i),'format':'floor','width_m':meta['width_m'],
+                       'height_m':storey['height_m'],'depth_m':meta['depth_m']},'parts':own}},
+                     'placements':[{'auto':{},'items':[{'id':'floor','object':'floor','x':0,'y':0,'a':0}]}]}
+            result=M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
+            if result['problems']:raise ValueError('; '.join(result['problems']))
+            path=target/(storey['id']+'.glb');temporary=path.with_suffix('.tmp')
+            M3.write_glb_scene(temporary,meshes,materials,images);temporary.replace(path)
+            floors.append({'id':storey['id'],'name':BLD.level_name(model['storeys'],i),'elevation_m':base,
+                           'height_m':storey['height_m'],'plan':plan(model,i,base),'bytes':path.stat().st_size})
+        base+=storey['height_m']
+    doc={'available':bool(floors),'source_revision':meta['source_revision'],'revision':meta.get('content_revision',''),
+         'floors':floors,'version':VERSION}
+    temporary=manifest.with_suffix('.tmp');temporary.write_text(json.dumps(doc));temporary.replace(manifest)
+    return target,doc

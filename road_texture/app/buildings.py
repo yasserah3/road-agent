@@ -100,7 +100,18 @@ def parts(b):
         roof_base+=s['height_m']
     images = {}
     out = []
+    owners={};level_base=(b.get('site') or {}).get('foundation_height_m',0)
+    for i,level in enumerate(b['storeys']):
+        if structural(level):names=[p[0] for p in storey_room_boxes(b,i,level_base)]
+        elif level.get('roof'):names=[level['id']]
+        else:names=[level_name(b['storeys'],i)]
+        owners.update({name:level['id'] for name in names});level_base+=level['height_m']
+    owner=None
+    def add(part):
+        if owner:part['storey_id']=owner
+        out.append(part)
     for name, kind, colour, x0, x1, y0, y1, z0, z1 in boxes(b):
+        owner=owners.get(name)
         if name in roofs:
             from app.style_model import get_material
             mesh=roofs[name];material=get_material(mesh['material_id']);image=None
@@ -111,7 +122,7 @@ def parts(b):
             for face in roof_surfaces(mesh,material['tile_m'] if material else (1,1)):
                 part=OB._part(face['points'],[[0,j,j+1] for j in range(1,len(face['points'])-1)],uv=face['uv'],image=image,colour=material['colour'] if material else (.23,.26,.3,1),name=face['id'])
                 part.update(material_id=mesh['material_id'],roughness=material['roughness'] if material else .85,surface_id=face['id'],style_slot='roof')
-                out.append(part)
+                add(part)
             continue
         if name in styled or name in site:
             storey,base=styled[name] if name in styled else ({'rooms':[],'walls':[],'openings':[]},0)
@@ -125,7 +136,7 @@ def parts(b):
                     image=images[face['image']]
                 part=OB._part(face['points'],[[0,j,j+1] for j in range(1,len(face['points'])-1)],uv=face['uv'] if image else None,image=image,colour=face['colour'],name=face['id'])
                 part.update(material_id=face['material_id'],roughness=face['roughness'],surface_id=face['surface_id'],style_slot=face['slot'])
-                out.append(part)
+                add(part)
             continue
         c = np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
                       [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], float)
@@ -134,5 +145,5 @@ def parts(b):
         pos = np.array([c[k] for f in faces for k in f])
         tri = np.array([[4 * n, 4 * n + 1, 4 * n + 2, 4 * n, 4 * n + 2, 4 * n + 3] for n in range(6)]).reshape(-1, 3)
         rgba = tuple(colour) if len(colour) == 4 else tuple(colour) + (1.0,)
-        out.append(OB._part(pos, tri, colour=rgba, name=name.replace(" ", "_")))
+        add(OB._part(pos, tri, colour=rgba, name=name.replace(" ", "_")))
     return out
