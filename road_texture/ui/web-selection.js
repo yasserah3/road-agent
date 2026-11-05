@@ -16,6 +16,8 @@ export function sanitizeObjectInfo(raw) {
   if (Array.isArray(raw.size_m) && raw.size_m.length===3 && raw.size_m.every(n=>Number.isFinite(n)&&n>0)) out.size_m=raw.size_m.slice();
   if(raw.properties && typeof raw.properties==='object')out.properties=sanitizeProperties(raw.properties);
   if(Array.isArray(raw.floor_scale) && raw.floor_scale.length===3 && raw.floor_scale.every(n=>Number.isFinite(n)&&n>0))out.floor_scale=raw.floor_scale.slice();
+  if(raw.floor_pose?.position?.length===3 && raw.floor_pose.position.every(Number.isFinite) && raw.floor_pose?.quaternion?.length===4 && raw.floor_pose.quaternion.every(Number.isFinite))out.floor_pose={position:raw.floor_pose.position.slice(),quaternion:raw.floor_pose.quaternion.slice()};
+  if(raw.floor_origin?.length===3 && raw.floor_origin.every(Number.isFinite))out.floor_origin=raw.floor_origin.slice();
   return out;
 }
 
@@ -76,7 +78,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   const image=$('buildingInfoImage'),description=$('buildingInfoDescription');
   const resetContent=()=>{image.hidden=true;image.removeAttribute('src');description.hidden=true;description.textContent='';};
   const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null;
-  let allowed=null;
+  let allowed=null,lastHitPoint=null;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
     if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
@@ -85,12 +87,12 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   const field=(label,value,target=fields)=>{
     const term=document.createElement('dt'),description=document.createElement('dd');term.textContent=label;description.textContent=String(value);target.append(term,description);
   };
-  const select=id=>{
+  const select=(id,hitPoint=null)=>{
     const entity=index.get(id);if(!entity)return false;
     if(allowed && !allowed.has(id))return false;
     const bounds=objectBounds(THREE,entity);if(bounds.isEmpty())return false;
     const info=entity.info,position=new THREE.Vector3();entity.roots[0].getWorldPosition(position);
-    selected=entity;highlight.show(entity);
+    const same=selected===entity;selected=entity;highlight.clear();
     $('buildingInfoTitle').textContent=info.name;$('buildingInfoHint').textContent=info.kind==='building'?'Building':'Placed scene object';fields.replaceChildren();sourceFields.replaceChildren();sourceDetails.open=false;
     resetContent();
     const properties=info.properties||{};
@@ -113,15 +115,15 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     if(info.placement_id)field('Placement',info.placement_id,sourceFields);
     sourceDetails.hidden=!sourceFields.children.length;
     setOpen(true);
-    window.dispatchEvent(new CustomEvent('road-building-selected',{detail:{...info,position_m:position.toArray()}}));
-    onSelect(bounds,info);
+    window.dispatchEvent(new CustomEvent('road-building-selected',{detail:{...info,position_m:position.toArray(),hit_y:hitPoint?.y}}));
+    if(!same)onSelect(bounds,info);
     return true;
   };
   const pick=(x,y)=>{
     const rect=renderer.domElement.getBoundingClientRect();mouse.set((x-rect.left)/rect.width*2-1,-(y-rect.top)/rect.height*2+1);
     scene.updateMatrixWorld(true);camera.updateMatrixWorld();raycaster.setFromCamera(mouse,camera);
     const meshes=[];scene.traverseVisible(node=>{if(node.isMesh && !node.userData.webSelectionOverlay)meshes.push(node);});
-    const hit=raycaster.intersectObjects(meshes,false)[0];return entityFromHit(hit,index);
+    const hit=raycaster.intersectObjects(meshes,false)[0];lastHitPoint=hit?.point||null;return entityFromHit(hit,index);
   };
   const canvas=renderer.domElement;
   canvas.addEventListener('pointerdown',event=>{
@@ -131,7 +133,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   canvas.addEventListener('pointercancel',()=>{press=null;});
   canvas.addEventListener('pointerup',event=>{
     const start=press;press=null;if(!start || start.id!==event.pointerId || start.drag || Math.hypot(event.clientX-start.x,event.clientY-start.y)>5)return;
-    const entity=pick(event.clientX,event.clientY);if(entity)select(entity.info.id);else clear();
+    const entity=pick(event.clientX,event.clientY);if(entity)select(entity.info.id,lastHitPoint);else clear();
   });
   window.addEventListener('blur',()=>{press=null;});
   window.addEventListener('keydown',event=>{if(event.key==='Escape')clear();});
@@ -144,7 +146,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     setOpen(true);
   };
   $('lightingToggle').addEventListener('click',clear);
-  return {select,clear,list:()=>[...index.values()].map(entity=>({...entity.info})),
+  return {select,clear,roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
       for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);},

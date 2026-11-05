@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {floorPlanSVG,floorScale,restoreFloorScene,setupWebFloors,animateFloorCamera} from '../road_texture/ui/web-floors.js';
+import {floorPlanSVG,floorScale,restoreFloorScene,setupWebFloors,animateFloorCamera,floorAtHeight} from '../road_texture/ui/web-floors.js';
 import {embedFloorViews,loadWebLibraries,buildWebHTML} from '../road_texture/ui/web-export.js';
 import {sanitizeObjectInfo} from '../road_texture/ui/web-selection.js';
 import {readFile} from 'node:fs/promises';
@@ -22,6 +22,11 @@ await test('camera flight interpolates smoothly, reaches exact destination and s
  queue.shift()(1000);assert.equal(await promise,true);assert.equal(camera.position.x,30);
  const abort=new AbortController(),cancel=animateFloorCamera({...args,signal:abort.signal});abort.abort();queue.shift()(100);assert.equal(await cancel,false);assert.equal(camera.position.x,30);
  const reduced=animateFloorCamera({...args,position:new V(50),duration:0});queue.shift()(0);assert.equal(await reduced,true);assert.equal(camera.position.x,50);
+});
+await test('facade picking resolves scaled floor bands and roofs to the top floor',()=>{
+ const floors=[{id:'ground',elevation_m:0,height_m:3},{id:'first',elevation_m:3,height_m:3}];
+ const info={floor_scale:[1,2,1],floor_pose:{position:[10,5,10]}};
+ assert.equal(floorAtHeight(floors,info,8).id,'ground');assert.equal(floorAtHeight(floors,info,12).id,'first');assert.equal(floorAtHeight(floors,info,17).id,'first');assert.equal(floorAtHeight(floors,info,undefined).id,'ground');
 });
 await test('placed floor scale is validated and survives the export information whitelist',()=>{
  const info=sanitizeObjectInfo({id:'copy',floor_revision:'published',floor_scale:[2,1,3],private_path:'private'});
@@ -52,7 +57,7 @@ await test('floor explorer availability distinguishes supported, imported and om
  class Element{constructor(){this.listeners={};this.hidden=false;}addEventListener(type,fn){this.listeners[type]=fn;}replaceChildren(){}append(){} }
  const elements=new Map(),listeners={};globalThis.document={createElement:()=>new Element(),getElementById:id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},querySelectorAll:()=>[]};globalThis.window={addEventListener:(type,fn)=>{listeners[type]=fn;}};
  const selection={selected:{object_id:oid}};setupWebFloors({selection,data:{floorsIncluded:true,floorCatalog:{[oid]:{floors:[{id:'one'},{id:'two'}]}}}});
- assert(!elements.get('buildingFloorsOpen').hidden);assert.equal(elements.get('buildingFloorsOpen').textContent,'Explore building floors');
+ assert(!elements.get('buildingFloorsOpen').hidden);assert.equal(elements.get('buildingFloorsOpen').textContent,'Select building floor');
  selection.selected={object_id:'imported'};listeners['road-building-selected']();assert(elements.get('buildingFloorsOpen').hidden);assert.match(elements.get('buildingFloorsNote').textContent,/No structured/);
  selection.selected=null;listeners['road-building-cleared']();assert.equal(elements.get('buildingFloorsNote').textContent,'');
  setupWebFloors({selection:{selected:{object_id:oid}},data:{floorsIncluded:false}});assert.match(elements.get('buildingFloorsNote').textContent,/not included/);

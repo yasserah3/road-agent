@@ -47,122 +47,80 @@ export function animateFloorCamera({camera,controls,position,target,duration=120
   });
 }
 
-export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{},onClose=()=>{}}) {
-  const $=id=>document.getElementById(id),dialog=$('floorExplorer'),host=$('floorExplorerContent'),tabs=[...document.querySelectorAll('[data-floor-mode]')];
-  const catalog=data.floorCatalog||{},imageCache=new Map();
-  let info=null,floor=null,mode='plan',renderer=null,stage=null,root=null,camera=null,topCamera=null,controls=null,topControls=null,bounds=null,serial=0,ready=false;
-  let entering=null,flight=null,entered=false,opened=false,viewMode='top';
+export function floorAtHeight(floors,info,y,base=0) {
+  if(!Number.isFinite(y))return floors[0];
+  const sy=floorScale(info)[1],origin=info.floor_pose?.position?.[1]??base;
+  return floors.find(f=>y>=origin+f.elevation_m*sy-.05&&y<origin+(f.elevation_m+f.height_m)*sy-.05)||floors.at(-1);
+}
+
+export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=()=>{},onClose=()=>{}}) {
+  const $=id=>document.getElementById(id),panel=$('floorExplorer'),catalog=data.floorCatalog||{};
+  let info=null,items=[],group=null,chosen=null,outline=null,serial=0,explored=false,flight=null,saved=null,hidden=[],mini=null,miniCamera=null,miniControls=null,keys=new Set(),last=0;
   const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const dispose=root=>{if(!root)return;const geometry=new Set(),materials=new Set(),textures=new Set();root.traverse(node=>{if(node.geometry)geometry.add(node.geometry);for(const material of [].concat(node.material||[])){materials.add(material);for(const value of Object.values(material))if(value?.isTexture)textures.add(value);}});geometry.forEach(v=>v.dispose());materials.forEach(v=>v.dispose());textures.forEach(v=>v.dispose());};
-  const fit=(cam,isTop,aspect)=>{
-    const size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3()),radius=Math.max(size.length()/2,1);
-    if(isTop){let w=Math.max(size.x/2,.5)*1.15,h=Math.max(size.z/2,.5)*1.15;if(w/h<aspect)w=h*aspect;else h=w/aspect;cam.left=-w;cam.right=w;cam.top=h;cam.bottom=-h;cam.zoom=1;cam.position.copy(center).add(new THREE.Vector3(0,radius*3,0));cam.up.set(0,0,-1);}
-    else{cam.aspect=aspect;const angle=Math.min(THREE.MathUtils.degToRad(cam.fov)/2,Math.atan(Math.tan(THREE.MathUtils.degToRad(cam.fov)/2)*aspect));cam.position.copy(center).addScaledVector(new THREE.Vector3(1,.95,1).normalize(),radius/Math.sin(angle)*1.2);}
-    cam.near=.05;cam.far=Math.max(1000,radius*20);cam.lookAt(center);cam.updateProjectionMatrix();return center;
-  };
-  const resize=()=>{
-    if(!renderer||!bounds)return;
-    const w=Math.max(1,host.clientWidth),h=Math.max(1,host.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
-    topControls.target.copy(fit(topCamera,true,w/h));topControls.update();
-  };
-  const captureImages=()=>{
-    const key=info.object_id+':'+(info.floor_revision||'')+':'+floor.id+':'+floorScale(info).join(',');if(imageCache.has(key))return imageCache.get(key);
-    const perspective=camera.clone(),top=topCamera.clone();fit(perspective,false,4/3);fit(top,true,4/3);
-    const pixelRatio=renderer.getPixelRatio();renderer.setPixelRatio(1);renderer.setSize(1024,768,false);renderer.render(stage,perspective);const perspectiveImage=renderer.domElement.toDataURL('image/png');
-    renderer.render(stage,top);const topImage=renderer.domElement.toDataURL('image/png');renderer.setPixelRatio(pixelRatio);resize();
-    const images={perspective:perspectiveImage,top:topImage};imageCache.set(key,images);if(imageCache.size>12)imageCache.delete(imageCache.keys().next().value);return images;
-  };
-  const showMode=value=>{
-    flight?.abort();flight=null;
-    mode=value;if(value==='top'||value==='perspective')viewMode=value;for(const tab of tabs)tab.setAttribute('aria-selected',String(tab.dataset.floorMode===mode));
-    $('floorPlanView').hidden=false;$('floorRenderImage').hidden=!ready;
-    if(renderer)renderer.domElement.hidden=!ready;
-    if(controls)controls.enabled=viewMode==='perspective';if(topControls)topControls.enabled=viewMode==='top';
-    $('floorExplorerDownload').disabled=!floor||mode!=='plan'&&!ready;
-    if(floor)$('floorPlanView').innerHTML=floorPlanSVG(floor.plan,floorScale(info),floor.name);
-    if(ready){const images=captureImages();$('floorRenderImage').src=images.top;$('floorPerspectiveImage').src=images.perspective;}
+  const dispose=root=>{const gs=new Set(),ms=new Set(),ts=new Set();root?.traverse(n=>{if(n.geometry)gs.add(n.geometry);for(const m of [].concat(n.material||[])){ms.add(m);Object.values(m).forEach(v=>{if(v?.isTexture)ts.add(v);});}});gs.forEach(g=>g.dispose());ms.forEach(m=>m.dispose());ts.forEach(t=>t.dispose());};
+  const duration=ms=>reduced()?0:ms;
+  const clearOutline=()=>{if(outline){city.scene.remove(outline);outline.geometry.dispose();outline.material.dispose();outline=null;}};
+  const restore=()=>{
+    flight?.abort();flight=null;explored=false;if(city)city.controls.enabled=true;hidden.forEach(([root,visible])=>root.visible=visible);hidden=[];
+    if(group){group.visible=false;for(const item of items){item.root.visible=true;if(item.basePosition)item.root.position.copy(item.basePosition);}}
+    group?.updateMatrixWorld(true);$('floorExploreAction').disabled=!chosen;$('floorExploreAction').textContent='Explore floor';
   };
   const close=()=>{
-    entering?.abort();entering=null;flight?.abort();flight=null;
-    serial++;ready=false;
-    opened=false;dialog.hidden=true;
-    if(renderer){renderer.setAnimationLoop(null);controls.dispose();topControls.dispose();dispose(root);renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();}
-    renderer=stage=root=camera=topCamera=controls=topControls=bounds=null;
-    if(entered){entered=false;onClose();}updateAvailability();
+    serial++;restore();clearOutline();panel.hidden=true;keys.clear();
+    if(group){city.scene.remove(group);dispose(group);group=null;}items=[];chosen=null;
+    if(mini){mini.setAnimationLoop(null);miniControls.dispose();mini.dispose();mini.forceContextLoss();mini.domElement.remove();mini=null;}
+    if(saved){const before=saved;saved=null;city.controls.enabled=false;flight=new AbortController();animateFloorCamera({camera:city.camera,controls:city.controls,position:before.position,target:before.target,duration:duration(900),signal:flight.signal}).then(done=>{if(done){city.controls.enabled=true;onClose(before.free);}});}
   };
-  const loadFloor=async(animate=false)=>{
-    if(flight)mode='top';
-    flight?.abort();flight=null;
-    const current=++serial;ready=false;$('floorRenderImage').removeAttribute('src');floor=(catalog[info.object_id]?.floors||[]).find(value=>value.id===$('floorExplorerSelect').value);
-    if(!floor)return;
-    $('floorExplorerStatus').textContent='Opening '+floor.name+'…';showMode(mode);
-    if(root){stage.remove(root);dispose(root);root=null;}
-    try{
-      const loaded=await new THREE.ObjectLoader().parseAsync(restoreFloorScene(floor.scene,data.floorImages||{}));
-      if(current!==serial){dispose(loaded);return;}
-      loaded.scale.fromArray(floorScale(info));loaded.updateMatrixWorld(true);
-      const box=new THREE.Box3().setFromObject(loaded),center=box.getCenter(new THREE.Vector3());loaded.position.sub(new THREE.Vector3(center.x,box.min.y,center.z));
-      loaded.traverse(node=>{if(node.isMesh){node.castShadow=true;node.receiveShadow=true;}});root=loaded;
-      if(!renderer){
-        renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.AgXToneMapping;renderer.toneMappingExposure=1.15;
-        renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.autoUpdate=false;host.append(renderer.domElement);
-        stage=new THREE.Scene();stage.background=new THREE.Color('#e7edf2');stage.add(new THREE.HemisphereLight(0xffffff,0x8d9aa4,2.5));
-        camera=new THREE.PerspectiveCamera(45,1,.05,1000);topCamera=new THREE.OrthographicCamera(-10,10,10,-10,.05,1000);
-        controls=new OrbitControls(camera,renderer.domElement);topControls=new OrbitControls(topCamera,renderer.domElement);topControls.enableRotate=false;
-        controls.maxPolarAngle=Math.PI*.49;controls.enableDamping=true;topControls.enableDamping=true;
-        renderer.setAnimationLoop(()=>{if(!ready||!opened)return;if(!flight)(viewMode==='top'?topControls:controls).update();renderer.render(stage,viewMode==='top'?topCamera:camera);});
-      }
-      stage.add(root);bounds=new THREE.Box3().setFromObject(root);
-      for(const light of stage.children.filter(node=>node.isDirectionalLight)){stage.remove(light,light.target);light.shadow.map?.dispose();}
-      const radius=Math.max(bounds.getSize(new THREE.Vector3()).length()/2,2),light=new THREE.DirectionalLight(0xffffff,3);light.position.set(radius,radius*2,radius);light.castShadow=true;light.shadow.mapSize.set(1024,1024);light.shadow.camera.left=light.shadow.camera.bottom=-radius*2;light.shadow.camera.right=light.shadow.camera.top=radius*2;light.shadow.camera.far=radius*8;light.shadow.normalBias=.025;stage.add(light,light.target);renderer.shadowMap.needsUpdate=true;
-      controls.target.copy(fit(camera,false,host.clientWidth/Math.max(host.clientHeight,1)));controls.minDistance=.1;controls.maxDistance=radius*30;controls.update();resize();ready=true;showMode(mode);
-      if(animate&&mode==='top'){
-        // Move from an angled view to an exactly matching overhead projection.
-        const destination=topCamera.position.clone(),center=bounds.getCenter(new THREE.Vector3());
-        const halfHeight=topCamera.top,altitude=halfHeight/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
-        destination.copy(center).add(new THREE.Vector3(0,altitude,.0001));
-        showMode('perspective');controls.enabled=false;flight=new AbortController();const active=flight;
-        animateFloorCamera({camera,controls,position:destination,target:center,duration:reduced()?0:900,signal:active.signal}).then(done=>{if(done&&current===serial)showMode('top');});
-      }
-      const count=new Set((floor.plan.rooms||[]).map(room=>room.id)).size;
-      $('floorExplorerStatus').textContent=`${floor.name} · elevation ${(floor.elevation_m*floorScale(info)[1]).toFixed(2)} m · height ${(floor.height_m*floorScale(info)[1]).toFixed(2)} m\n${count?count+' room(s).':'Footprint only: interior rooms are not modeled.'} Drag to orbit / pan; scroll to zoom. Images use studio lighting.`;
-    }catch(error){if(current===serial)$('floorExplorerStatus').textContent='Could not open this floor: '+error.message;}
+  const makeMini=()=>{
+    if(mini||!city)return;
+    const host=$('floorMiniView');mini=new THREE.WebGLRenderer({antialias:true});mini.setPixelRatio(Math.min(devicePixelRatio||1,1.5));mini.outputColorSpace=city.renderer.outputColorSpace;mini.toneMapping=city.renderer.toneMapping;mini.toneMappingExposure=city.renderer.toneMappingExposure;host.append(mini.domElement);
+    miniCamera=city.camera.clone();miniControls=new OrbitControls(miniCamera,mini.domElement);miniControls.target.copy(city.controls.target);miniControls.enableDamping=true;mini.domElement.tabIndex=0;mini.domElement.setAttribute('aria-label','Scene preview: drag to orbit, scroll to zoom, WASD and Q/E to move');
+    mini.domElement.addEventListener('pointerdown',()=>mini.domElement.focus());
+    mini.domElement.addEventListener('keydown',e=>{if(['w','a','s','d','q','e'].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();keys.add(e.key.toLowerCase());}});mini.domElement.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));mini.domElement.addEventListener('blur',()=>keys.clear());
+    mini.setAnimationLoop(now=>{if(panel.hidden)return;const dt=Math.min((now-last)/1000,.05);last=now;const w=host.clientWidth,h=host.clientHeight;if(mini.domElement.clientWidth!==w||mini.domElement.clientHeight!==h)mini.setSize(w,h,false);miniCamera.aspect=w/Math.max(h,1);miniCamera.updateProjectionMatrix();
+      const forward=miniCamera.getWorldDirection(new THREE.Vector3());forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,miniCamera.up).normalize(),move=new THREE.Vector3();if(keys.has('w'))move.add(forward);if(keys.has('s'))move.sub(forward);if(keys.has('d'))move.add(right);if(keys.has('a'))move.sub(right);if(keys.has('e'))move.y++;if(keys.has('q'))move.y--;if(move.lengthSq()){move.normalize().multiplyScalar(dt*8);miniCamera.position.add(move);miniControls.target.add(move);}miniControls.update();mini.render(city.scene,miniCamera);
+    });
   };
-  const updateAvailability=()=>{
-    const selected=selection.selected,entry=selected&&catalog[selected.object_id],available=!!entry?.floors?.length;
-    $('buildingFloorsOpen').hidden=!available;$('buildingFloorsOpen').textContent=entering?'Cancel floor transition':'Explore building floors';
-    const picker=$('buildingFloorChoice'),previous=picker.value;picker.hidden=!available;picker.disabled=!!entering;
-    picker.replaceChildren();for(const item of entry?.floors||[]){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;picker.append(option);}if(entry?.floors?.some(item=>item.id===previous))picker.value=previous;
-    $('buildingFloorsNote').textContent=!selected?'':available?'Floor plan, interactive 3D and rendered images.':entry?.reason||(!data.floorsIncluded?'Floor views were not included in this export.':'No structured floor data is available for this model.');
+  const images=item=>{
+    const scene=new THREE.Scene();scene.background=new THREE.Color('#e7edf2');const model=item.root.clone(true);model.position.set(0,0,0);model.visible=true;scene.add(model,new THREE.HemisphereLight(0xffffff,0x8d9aa4,2.5));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(20,40,20);scene.add(light);
+    const b=new THREE.Box3().setFromObject(model),center=b.getCenter(new THREE.Vector3()),size=b.getSize(new THREE.Vector3()),radius=Math.max(size.length()/2,1),r=new THREE.WebGLRenderer({antialias:true});r.setSize(640,480);r.outputColorSpace=THREE.SRGBColorSpace;r.toneMapping=THREE.AgXToneMapping;r.toneMappingExposure=1.15;
+    const cam=new THREE.PerspectiveCamera(45,4/3,.05,radius*30);cam.position.copy(center).addScaledVector(new THREE.Vector3(1,1,1).normalize(),radius*3.5);cam.lookAt(center);r.render(scene,cam);$('floorPerspectiveImage').src=r.domElement.toDataURL('image/png');let h=Math.max(size.z,size.x/(4/3))/2*1.15;const top=new THREE.OrthographicCamera(-h*4/3,h*4/3,h,-h,.05,radius*30);top.position.copy(center).add(new THREE.Vector3(0,radius*4,0));top.up.set(0,0,-1);top.lookAt(center);r.render(scene,top);$('floorRenderImage').src=r.domElement.toDataURL('image/png');r.dispose();r.forceContextLoss();
   };
-  $('buildingFloorsOpen').onclick=async()=>{
-    if(entering){close();return;}
-    info=selection.selected;const entry=info&&catalog[info.object_id];if(!entry?.floors?.length)return;
-    $('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' · Floors';$('floorExplorerSelect').replaceChildren();
-    for(const item of entry.floors){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;$('floorExplorerSelect').append(option);}
-    const chosen=$('buildingFloorChoice').value; $('floorExplorerSelect').value=chosen;
-    mode='top';viewMode='top';const attempt=new AbortController();entering=attempt;entered=true;updateAvailability();
-    try{
-      const completed=await onOpen(info,entry.floors.find(item=>item.id===chosen)||entry.floors[0],attempt.signal);
-      if(attempt.signal.aborted||completed===false)return;
-      entering=null;opened=true;dialog.hidden=false;loadFloor();updateAvailability();
-    }catch(error){close();$('buildingFloorsNote').textContent='Could not explore floors: '+error.message;}
+  const choose=id=>{
+    const item=items.find(v=>v.id===id);if(!item)return;restore();chosen=item;clearOutline();
+    const b=new THREE.Box3().setFromObject(item.root);outline=new THREE.Box3Helper(b,0xffffff);outline.material.depthTest=false;outline.material.transparent=true;outline.material.opacity=.9;outline.renderOrder=20;city.scene.add(outline);
+    $('floorExplorerSelect').value=id;$('buildingFloorChoice').value=id;$('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' - '+item.name;
+    $('floorPlanView').innerHTML=floorPlanSVG(item.plan,floorScale(info),item.name);
+    const count=new Set((item.plan.rooms||[]).map(r=>r.id)).size;$('floorExplorerStatus').textContent=`${item.name} | ${count} rooms | elevation ${(item.elevation_m*floorScale(info)[1]).toFixed(2)} m | height ${(item.height_m*floorScale(info)[1]).toFixed(2)} m`;
+    $('floorExploreAction').disabled=false;images(item);makeMini();
   };
-  for(const tab of tabs)tab.onclick=()=>showMode(tab.dataset.floorMode);
-  $('floorExplorerBack').onclick=close;
-  $('buildingFloorChoice').onchange=()=>$('buildingFloorsOpen').onclick();
-  $('floorExplorerSelect').onchange=()=>{mode='top';viewMode='top';loadFloor(true);};$('floorExplorerClose').onclick=close;dialog.addEventListener('close',()=>{if(renderer)close();});
-  window.addEventListener('keydown',event=>{if((opened||entering)&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}},true);
-  window.addEventListener('resize',resize);
-  window.addEventListener('road-building-selected',()=>{if(entering)close();updateAvailability();});window.addEventListener('road-building-cleared',()=>{if(opened||entering)close();updateAvailability();});updateAvailability();
-  $('floorExplorerDownload').onclick=()=>{
-    if(!floor)return;const name=((info.properties?.name||info.name)+'-'+floor.name).replace(/[^\p{L}\p{N}._-]/gu,'_'),link=document.createElement('a');let url;
-    if(mode==='plan'){url=URL.createObjectURL(new Blob([floorPlanSVG(floor.plan,floorScale(info),floor.name)],{type:'image/svg+xml'}));link.href=url;link.download=name+'-plan.svg';}
-    else{
-      let png;if(mode.endsWith('-image'))png=captureImages()[mode.startsWith('top')?'top':'perspective'];else{renderer.render(stage,mode==='top'?topCamera:camera);png=renderer.domElement.toDataURL('image/png');}
-      const binary=atob(png.slice(png.indexOf(',')+1));url=URL.createObjectURL(new Blob([Uint8Array.from(binary,char=>char.charCodeAt(0))],{type:'image/png'}));link.href=url;link.download=name+'-'+mode+'.png';
-    }
-    document.body.append(link);link.click();link.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);
+  const prepare=async detail=>{
+    if(!city)return;
+    if(info?.id===detail.id && items.length){choose(floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);return;}
+    close();const token=++serial;info=selection.selected;const entry=catalog[info?.object_id];if(!entry?.floors?.length)return;
+    panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading building floors...';$('floorExploreAction').disabled=true;
+    const loaded=[];try{
+      for(const item of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(restoreFloorScene(item.scene,data.floorImages||{}));loaded.push({...item,root});if(token!==serial){loaded.forEach(v=>dispose(v.root));return;}}
+      items=loaded;group=new THREE.Group();items.forEach(v=>group.add(v.root));const b=new THREE.Box3().setFromObject(group),center=b.getCenter(new THREE.Vector3());const origin=info.floor_origin||[center.x,b.min.y,center.z];items.forEach(v=>{v.root.position.sub(new THREE.Vector3(...origin));v.basePosition=v.root.position.clone();v.root.userData.road_object=info;});
+      group.scale.fromArray(floorScale(info));const actual=selection.bounds(info.id);if(info.floor_pose){group.position.fromArray(info.floor_pose.position);group.quaternion.fromArray(info.floor_pose.quaternion);}else if(selection.transform?.(info.id)){selection.transform(info.id).decompose(group.position,group.quaternion,group.scale);}else{const size=actual.getSize(new THREE.Vector3()),local=b.getSize(new THREE.Vector3());if(Math.abs(size.x-local.z)<Math.abs(size.x-local.x))group.rotation.y=Math.PI/2;const center=actual.getCenter(new THREE.Vector3());group.position.set(center.x,actual.min.y,center.z);}
+      city.scene.add(group);group.visible=false;group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();items.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name;$('floorExplorerSelect').append(option);});choose(floorAtHeight(items,info,detail.hit_y,actual.min.y).id);
+    }catch(error){loaded.forEach(v=>dispose(v.root));$('floorExplorerStatus').textContent='Could not load floors: '+error.message;}
   };
-  return {close,get isOpen(){return opened;}};
+  const explore=async()=>{
+    if(!chosen||explored)return;restore();explored=true;clearOutline();saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),free:city.isFree()};onOpen();city.controls.enabled=false;hidden=selection.roots(info.id).map(r=>[r,r.visible]);hidden.forEach(([r])=>r.visible=false);
+    const index=items.indexOf(chosen);items.forEach((item,i)=>item.root.visible=i<=index);group.visible=true;
+    const lift=chosen.height_m*1.25,controller=new AbortController();flight=controller;$('floorExploreAction').disabled=true;$('floorExploreAction').textContent='Exploring floor...';
+    await new Promise(resolve=>{const start=performance.now();const tick=now=>{if(controller.signal.aborted){resolve();return;}const t=duration(850)?Math.min((now-start)/850,1):1;chosen.root.position.y= (chosen.basePosition?.y||0)+t*t*(3-2*t)*lift;group.updateMatrixWorld(true);if(t<1)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
+    if(controller.signal.aborted)return;const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),half=Math.max(size.z,size.x/city.camera.aspect)/2,altitude=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.3+size.y;
+    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(0,altitude,.001)),target:center,duration:duration(1200),signal:controller.signal});if(done){city.controls.enabled=true;$('floorExploreAction').textContent='Floor explored';}
+  };
+  const available=()=>{const selected=selection.selected,entry=selected&&catalog[selected.object_id],ok=!!entry?.floors?.length;$('buildingFloorsOpen').hidden=!ok;$('buildingFloorsOpen').textContent='Select building floor';const picker=$('buildingFloorChoice');picker.hidden=!ok;picker.replaceChildren();for(const item of entry?.floors||[]){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;picker.append(option);}$('buildingFloorsNote').textContent=!selected?'':ok?'Click a floor on the building or choose it here. Explore floor starts the animation.':entry?.reason||(!data.floorsIncluded?'Floor views were not included in this export.':'No structured floor data is available for this model.');};
+  $('buildingFloorsOpen').onclick=()=>prepare(selection.selected);
+  $('buildingFloorChoice').onchange=()=>{if(info?.id===selection.selected?.id)choose($('buildingFloorChoice').value);else prepare(selection.selected);};
+  $('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);$('floorExploreAction').onclick=explore;$('floorExplorerBack').onclick=close;$('floorExplorerClose').onclick=close;
+  const downloadImage=id=>{const src=$(id).src;if(!src?.startsWith('data:image/png;base64,'))return;const bytes=Uint8Array.from(atob(src.split(',')[1]),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'image/png'})),a=document.createElement('a');a.href=url;a.download=(chosen?.name||'Floor')+'-'+id+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  $('floorDownloadPerspective').onclick=()=>downloadImage('floorPerspectiveImage');$('floorDownloadTop').onclick=()=>downloadImage('floorRenderImage');
+  $('floorExplorerDownload').onclick=()=>{if(!chosen)return;const url=URL.createObjectURL(new Blob([floorPlanSVG(chosen.plan,floorScale(info),chosen.name)],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=chosen.name+'-plan.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  window.addEventListener('road-building-selected',e=>{available();prepare(e?.detail||selection.selected);});window.addEventListener('road-building-cleared',()=>{close();info=null;available();});window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.stopImmediatePropagation();close();}},true);available();
+  return {close,get isOpen(){return false;}};
 }

@@ -88,3 +88,11 @@ app on port 8775; the standalone demo is served on port 8771.
 ## Floor side panel
 
 Selecting a floor in the building information panel now immediately starts floor exploration. The isolated floor occupies the main viewport and a right side panel shows its name, elevation, height, room count, labeled 2D floor plan, top rendered image and perspective rendered image together. Switching image or plan tabs does not hide the interactive 3D floor. Back to building restores the road view. On narrow screens, the panel sits below the viewport. This replaces the modal explorer. Chrome verification confirmed the isolated floor, SVG plan and both images render together.
+
+## Floor selection, slicing and lifting
+
+The latest flow replaces immediate isolation. Building selection has no blue emissive fill. Click a storey's facade to select its height band, or use Selected floor in the left panel. A white bounds outline indicates the floor. The building stays intact while its labeled floor plan, rendered images and interactive scene preview load. Press Explore floor to replace this copy with its structured floor geometry, hide storeys above the chosen one, lift it by 1.25 times its storey height, then move the main camera overhead. Lower floors remain in place. The separate left scene preview follows the same scene with independent orbit/zoom; focus it for WASD and Q/E movement. Back to building restores the original copy, camera and mode. SVG and PNG downloads remain available.
+
+Freshly published building objects and new road exports carry the source pivot and copy pose for precise placement. Earlier exports fall back to their copy transform and modeled floor bounds; republish/re-export for the exact pivot. Imported buildings without structured floors remain unsupported. This replaces the former floor modal/isolated studio viewport; the studio lighting is used only for thumbnail images.
+
+Validation for this revision: syntax and floor/API/export/navigation/selection/search suites. Browser automation stopped because it could not establish the active Chrome URL confidently; the new slice/lift and interactive preview have not yet received visual verification.
