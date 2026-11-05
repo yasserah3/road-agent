@@ -51,7 +51,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
   const $=id=>document.getElementById(id),dialog=$('floorExplorer'),host=$('floorExplorerContent'),tabs=[...document.querySelectorAll('[data-floor-mode]')];
   const catalog=data.floorCatalog||{},imageCache=new Map();
   let info=null,floor=null,mode='plan',renderer=null,stage=null,root=null,camera=null,topCamera=null,controls=null,topControls=null,bounds=null,serial=0,ready=false;
-  let entering=null,flight=null,entered=false;
+  let entering=null,flight=null,entered=false,opened=false,viewMode='top';
   const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dispose=root=>{if(!root)return;const geometry=new Set(),materials=new Set(),textures=new Set();root.traverse(node=>{if(node.geometry)geometry.add(node.geometry);for(const material of [].concat(node.material||[])){materials.add(material);for(const value of Object.values(material))if(value?.isTexture)textures.add(value);}});geometry.forEach(v=>v.dispose());materials.forEach(v=>v.dispose());textures.forEach(v=>v.dispose());};
   const fit=(cam,isTop,aspect)=>{
@@ -74,18 +74,18 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
   };
   const showMode=value=>{
     flight?.abort();flight=null;
-    mode=value;for(const tab of tabs)tab.setAttribute('aria-selected',String(tab.dataset.floorMode===mode));
-    $('floorPlanView').hidden=mode!=='plan';$('floorRenderImage').hidden=!mode.endsWith('-image')||!ready;
-    if(renderer)renderer.domElement.hidden=mode==='plan'||mode.endsWith('-image')||!ready;
-    if(controls)controls.enabled=mode==='perspective';if(topControls)topControls.enabled=mode==='top';
+    mode=value;if(value==='top'||value==='perspective')viewMode=value;for(const tab of tabs)tab.setAttribute('aria-selected',String(tab.dataset.floorMode===mode));
+    $('floorPlanView').hidden=false;$('floorRenderImage').hidden=!ready;
+    if(renderer)renderer.domElement.hidden=!ready;
+    if(controls)controls.enabled=viewMode==='perspective';if(topControls)topControls.enabled=viewMode==='top';
     $('floorExplorerDownload').disabled=!floor||mode!=='plan'&&!ready;
-    if(floor && mode==='plan')$('floorPlanView').innerHTML=floorPlanSVG(floor.plan,floorScale(info),floor.name);
-    if(ready && mode.endsWith('-image'))$('floorRenderImage').src=captureImages()[mode.startsWith('top')?'top':'perspective'];
+    if(floor)$('floorPlanView').innerHTML=floorPlanSVG(floor.plan,floorScale(info),floor.name);
+    if(ready){const images=captureImages();$('floorRenderImage').src=images.top;$('floorPerspectiveImage').src=images.perspective;}
   };
   const close=()=>{
     entering?.abort();entering=null;flight?.abort();flight=null;
     serial++;ready=false;
-    if(dialog.open)dialog.close();
+    opened=false;dialog.hidden=true;
     if(renderer){renderer.setAnimationLoop(null);controls.dispose();topControls.dispose();dispose(root);renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();}
     renderer=stage=root=camera=topCamera=controls=topControls=bounds=null;
     if(entered){entered=false;onClose();}updateAvailability();
@@ -110,7 +110,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
         camera=new THREE.PerspectiveCamera(45,1,.05,1000);topCamera=new THREE.OrthographicCamera(-10,10,10,-10,.05,1000);
         controls=new OrbitControls(camera,renderer.domElement);topControls=new OrbitControls(topCamera,renderer.domElement);topControls.enableRotate=false;
         controls.maxPolarAngle=Math.PI*.49;controls.enableDamping=true;topControls.enableDamping=true;
-        renderer.setAnimationLoop(()=>{if(!ready||!dialog.open||mode==='plan'||mode.endsWith('-image'))return;if(!flight)(mode==='top'?topControls:controls).update();renderer.render(stage,mode==='top'?topCamera:camera);});
+        renderer.setAnimationLoop(()=>{if(!ready||!opened)return;if(!flight)(viewMode==='top'?topControls:controls).update();renderer.render(stage,viewMode==='top'?topCamera:camera);});
       }
       stage.add(root);bounds=new THREE.Box3().setFromObject(root);
       for(const light of stage.children.filter(node=>node.isDirectionalLight)){stage.remove(light,light.target);light.shadow.map?.dispose();}
@@ -141,19 +141,20 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
     $('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' · Floors';$('floorExplorerSelect').replaceChildren();
     for(const item of entry.floors){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;$('floorExplorerSelect').append(option);}
     const chosen=$('buildingFloorChoice').value; $('floorExplorerSelect').value=chosen;
-    mode='top';const attempt=new AbortController();entering=attempt;entered=true;updateAvailability();
+    mode='top';viewMode='top';const attempt=new AbortController();entering=attempt;entered=true;updateAvailability();
     try{
       const completed=await onOpen(info,entry.floors.find(item=>item.id===chosen)||entry.floors[0],attempt.signal);
       if(attempt.signal.aborted||completed===false)return;
-      entering=null;dialog.showModal();loadFloor();updateAvailability();
+      entering=null;opened=true;dialog.hidden=false;loadFloor();updateAvailability();
     }catch(error){close();$('buildingFloorsNote').textContent='Could not explore floors: '+error.message;}
   };
   for(const tab of tabs)tab.onclick=()=>showMode(tab.dataset.floorMode);
   $('floorExplorerBack').onclick=close;
-  $('floorExplorerSelect').onchange=()=>loadFloor(true);$('floorExplorerClose').onclick=close;dialog.addEventListener('close',()=>{if(renderer)close();});
-  window.addEventListener('keydown',event=>{if((dialog.open||entering)&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}},true);
+  $('buildingFloorChoice').onchange=()=>$('buildingFloorsOpen').onclick();
+  $('floorExplorerSelect').onchange=()=>{mode='top';viewMode='top';loadFloor(true);};$('floorExplorerClose').onclick=close;dialog.addEventListener('close',()=>{if(renderer)close();});
+  window.addEventListener('keydown',event=>{if((opened||entering)&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}},true);
   window.addEventListener('resize',resize);
-  window.addEventListener('road-building-selected',()=>{if(entering)close();updateAvailability();});window.addEventListener('road-building-cleared',()=>{if(dialog.open||entering)close();updateAvailability();});updateAvailability();
+  window.addEventListener('road-building-selected',()=>{if(entering)close();updateAvailability();});window.addEventListener('road-building-cleared',()=>{if(opened||entering)close();updateAvailability();});updateAvailability();
   $('floorExplorerDownload').onclick=()=>{
     if(!floor)return;const name=((info.properties?.name||info.name)+'-'+floor.name).replace(/[^\p{L}\p{N}._-]/gu,'_'),link=document.createElement('a');let url;
     if(mode==='plan'){url=URL.createObjectURL(new Blob([floorPlanSVG(floor.plan,floorScale(info),floor.name)],{type:'image/svg+xml'}));link.href=url;link.download=name+'-plan.svg';}
@@ -163,5 +164,5 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
     }
     document.body.append(link);link.click();link.remove();if(url)setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
-  return {close,get isOpen(){return dialog.open;}};
+  return {close,get isOpen(){return opened;}};
 }

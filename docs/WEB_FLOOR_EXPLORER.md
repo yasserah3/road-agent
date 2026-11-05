@@ -84,3 +84,7 @@ the mesh. Adding imported-model floor mapping is a separate future update.
 
 The user's training and live scene were not modified. Tests used a separate
 app on port 8775; the standalone demo is served on port 8771.
+
+## Floor side panel
+
+Selecting a floor in the building information panel now immediately starts floor exploration. The isolated floor occupies the main viewport and a right side panel shows its name, elevation, height, room count, labeled 2D floor plan, top rendered image and perspective rendered image together. Switching image or plan tabs does not hide the interactive 3D floor. Back to building restores the road view. On narrow screens, the panel sits below the viewport. This replaces the modal explorer. Chrome verification confirmed the isolated floor, SVG plan and both images render together.
