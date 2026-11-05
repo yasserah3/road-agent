@@ -11,10 +11,11 @@ export function sanitizeProperties(raw) {
 export function sanitizeObjectInfo(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
   const out = {id: raw.id.slice(0,300), name: String(raw.name || 'Scene object').slice(0,160), kind: raw.kind === 'building' ? 'building' : 'object'};
-  for (const key of ['object_id','placement_id','copy_id','format','building']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
+  for (const key of ['object_id','placement_id','copy_id','format','building','floor_revision']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
   for (const key of ['source_revision','storeys','rooms']) if (Number.isSafeInteger(raw[key]) && raw[key]>=0) out[key]=raw[key];
   if (Array.isArray(raw.size_m) && raw.size_m.length===3 && raw.size_m.every(n=>Number.isFinite(n)&&n>0)) out.size_m=raw.size_m.slice();
   if(raw.properties && typeof raw.properties==='object')out.properties=sanitizeProperties(raw.properties);
+  if(Array.isArray(raw.floor_scale) && raw.floor_scale.length===3 && raw.floor_scale.every(n=>Number.isFinite(n)&&n>0))out.floor_scale=raw.floor_scale.slice();
   return out;
 }
 
@@ -80,7 +81,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
     if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
   };
-  const clear=()=>{selected=null;highlight.clear();setOpen(false);};
+  const clear=()=>{selected=null;highlight.clear();setOpen(false);window.dispatchEvent(new CustomEvent('road-building-cleared',{detail:null}));};
   const field=(label,value,target=fields)=>{
     const term=document.createElement('dt'),description=document.createElement('dd');term.textContent=label;description.textContent=String(value);target.append(term,description);
   };

@@ -1217,7 +1217,7 @@ def update_object(oid: str, payload: dict):
         m["turn"] = int(payload["turn"]) % 4      # quarter turns, for objects modelled facing elsewhere
     if "properties" in payload:
         m["properties"] = PI.clean(payload["properties"])
-    (OBJECTS / oid / "meta.json").write_text(json.dumps(m))
+    _write_json(OBJECTS / oid / "meta.json", m)
     return {"id": oid, **m}
 
 
@@ -1434,6 +1434,7 @@ def building_object(bid: str):
             meta["package"] = old["package"]                  # a slot of a package stays one
         if old and "properties" in old:
             meta["properties"] = PI.clean(old["properties"])
+        _write_json(folder / "building_source.json", b)
         _write_json(folder / "meta.json", meta)
         if b.get("object") != oid:
             b["object"] = oid
@@ -1441,6 +1442,39 @@ def building_object(bid: str):
         mem.record("building_object", "%s %s as an object: %.1f x %.1f x %.1f m, %d levels" % (
             b["name"], "updated" if old else "made", meta["width_m"], meta["depth_m"], meta["height_m"], len(parts)), {"id": oid, "building": bid})
         return {"id": oid, "updated": bool(old), "building_revision": b["revision"], **meta}
+
+
+def _object_floor_views(oid,revision="",source_revision=-1):
+    from app import floor_views as FV
+    oid=_safe_id(oid);meta=_object_meta(oid)
+    if not meta:raise HTTPException(404,"unknown object")
+    if not meta.get('building'):return None,{'available':False,'reason':'This imported model has no structured floor data.','floors':[]}
+    if (revision and revision!=meta.get('content_revision')) or (source_revision>=0 and source_revision!=meta.get('source_revision')):
+        raise HTTPException(409,'The building changed. Update the 3D view before exporting floors.')
+    folder=OBJECTS/oid;source=folder/'building_source.json'
+    if not source.exists():source=BUILDINGS/(meta['building']+'.json')
+    if not source.exists():return None,{'available':False,'reason':'Publish this building again to include floor data.','floors':[]}
+    model=BLD.check(json.loads(source.read_text()),building_id=meta['building'])
+    if model['revision']!=meta.get('source_revision'):
+        return None,{'available':False,'reason':'Update the building object and 3D view to include its published floors.','floors':[]}
+    try:return FV.build(folder,meta,model)
+    except ValueError as error:raise HTTPException(409,str(error))
+
+
+@app.get('/api/objects/{oid}/floors')
+def object_floor_views(oid:str,revision:str="",source_revision:int=-1):
+    with _building_lock:
+        _,doc=_object_floor_views(oid,revision,source_revision)
+        return {**doc,'floors':[{**floor,'url':f"/api/objects/{oid}/floors/{floor['id']}?revision={doc['revision']}"} for floor in doc['floors']]}
+
+
+@app.get('/api/objects/{oid}/floors/{floor_id}')
+def object_floor_model(oid:str,floor_id:str,revision:str=""):
+    if not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]{2,63}',floor_id):raise HTTPException(404,'unknown floor')
+    with _building_lock:
+        folder,doc=_object_floor_views(oid,revision)
+        if not folder or not any(f['id']==floor_id for f in doc['floors']):raise HTTPException(404,'unknown floor')
+        return FileResponse(folder/(floor_id+'.glb'),media_type='model/gltf-binary')
 
 
 # Standalone authoring preview; does not alter trained masks, generation settings or scatters.

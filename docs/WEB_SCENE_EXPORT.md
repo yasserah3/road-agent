@@ -96,3 +96,11 @@ filter by category and status, and choose a result to highlight it, open its
 information and frame it in the camera. Filters hide non-matching selectable
 objects while roads/ground stay visible. **Clear filters** restores all objects.
 Results are paged for large scenes. See [Building search](WEB_BUILDING_SEARCH.md).
+
+## Building floors
+
+Keep **Include building floors and plans** checked when exporting to package
+Dynamic creation storeys. Select a building and choose **Explore floors** for
+its floor plan, interactive perspective/top views and downloadable rendered
+images. Imported meshes require structured floor mapping before this can work.
+See [Building floor explorer](WEB_FLOOR_EXPLORER.md) for setup and limitations.

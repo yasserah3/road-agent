@@ -27,7 +27,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
-import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages } from './web-export.js';
+import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages, embedFloorViews } from './web-export.js';
 import { captureBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3101,6 +3101,8 @@ $('#btnExportWeb').addEventListener('click', async () => {
     }
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
+    state.floorsIncluded=$('#webExportFloors').checked;
+    if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
     const html = buildWebHTML(state, libraries);
     downloadWebHTML(html);
     status.textContent = `Web scene exported (${(new Blob([html]).size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
