@@ -65,7 +65,7 @@ await test('floor explorer availability distinguishes supported, imported and om
 });
 await test('portable HTML embeds the floor module and pauses city rendering behind the explorer',async()=>{
  const original=globalThis.fetch;try{globalThis.fetch=async url=>({ok:true,text:()=>readFile(url,'utf8')});const libraries=await loadWebLibraries();assert(libraries.floors.includes('setupWebFloors'));
- const html=buildWebHTML(state(),libraries);assert(!html.includes('id="floorPerspectiveImage"'));assert(html.includes('id="floorMiniSection" hidden'));assert(html.includes('floors?.isLocked'));assert(html.includes('Floor plan'));assert(html.includes('if(floors?.isOpen)'));assert(!html.includes('src="http'));
+ const html=buildWebHTML(state(),libraries);assert(!html.includes('id="floorPerspectiveImage"'));assert(html.includes('id="floorMiniSection" hidden'));assert(html.includes('floors?.isLocked'));assert(html.includes('floorPlanRender'));assert(html.includes('floorHoverText'));assert(html.includes('if(floors?.isOpen)'));assert(!html.includes('src="http'));
  const runtime=html.match(/<script>\(([\s\S]+)\)\(\);<\/script>/)[1];new Function('return ('+runtime+')');
  }finally{globalThis.fetch=original;}
 });

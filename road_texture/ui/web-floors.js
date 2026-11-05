@@ -66,7 +66,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     group?.updateMatrixWorld(true);$('floorExploreAction').disabled=!chosen;$('floorExploreAction').textContent='Explore floor';
   };
   const close=()=>{
-    serial++;restore();clearOutline();panel.hidden=true;keys.clear();
+    serial++;restore();clearOutline();$('floorHover').hidden=true;hoverKey='';if(city)city.renderer.domElement.style.cursor='';panel.hidden=true;keys.clear();
     if(group){city.scene.remove(group);dispose(group);group=null;}items=[];chosen=null;
     if(mini){mini.setAnimationLoop(null);miniControls.dispose();mini.dispose();mini.forceContextLoss();mini.domElement.remove();mini=null;}
     if(saved){returning=true;city.renderer.domElement.style.pointerEvents='none';const before=saved;saved=null;city.controls.enabled=false;flight=new AbortController();animateFloorCamera({camera:city.camera,controls:city.controls,position:before.position,target:before.target,duration:duration(900),signal:flight.signal}).then(done=>{if(done){returning=false;city.renderer.domElement.style.pointerEvents='';city.controls.enabled=true;onClose(before.free);}});}
@@ -82,14 +82,30 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     });
   };
   const fitMini=()=>{const box=new THREE.Box3().setFromObject(miniRoot),center=box.getCenter(new THREE.Vector3()),radius=Math.max(box.getSize(new THREE.Vector3()).length()/2,1);miniCamera.position.copy(center).addScaledVector(new THREE.Vector3(1,1,1).normalize(),radius*3.4);miniCamera.near=.02;miniCamera.far=radius*100;miniCamera.clearViewOffset();miniControls.target.copy(center);miniControls.update();};
+  const showHighlight=item=>{
+    clearOutline();outline=new THREE.Group();outline.matrixAutoUpdate=false;item.root.updateWorldMatrix(true,true);outline.matrix.copy(item.root.matrixWorld);outline.userData.webSelectionOverlay=true;
+    const shape=item.root.clone(true);shape.position.set(0,0,0);shape.quaternion.identity();shape.scale.set(1,1,1);
+    const meshes=[];shape.traverse(n=>{n.userData={webSelectionOverlay:true};if(n.isMesh)meshes.push(n);});
+    for(const mesh of meshes){const source=[].concat(mesh.material)[0];mesh.geometry=mesh.geometry.clone();mesh.material=new THREE.MeshStandardMaterial({color:0xffe5ac,emissive:0xffd07a,emissiveIntensity:1.3,transparent:true,opacity:.3,depthWrite:false,depthTest:true,toneMapped:false,side:source.side,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});mesh.renderOrder=15;const edges=new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry,35),new THREE.LineBasicMaterial({color:0xfff4d7,transparent:true,opacity:.85,depthTest:true,toneMapped:false}));edges.userData.webSelectionOverlay=true;edges.renderOrder=16;mesh.add(edges);}
+    outline.add(shape);city.scene.add(outline);
+  };
+  const highlightFacade=(record,floor)=>{
+    clearOutline();outline=new THREE.Group();outline.userData.webSelectionOverlay=true;city.renderer.localClippingEnabled=true;
+    const sy=floorScale(record)[1],lo=(record.floor_pose?.position?.[1]??selection.bounds(record.id).min.y)+(floor.elevation_m-(record.floor_origin?.[1]||0))*sy,hi=lo+floor.height_m*sy;
+    const planes=[new THREE.Plane(new THREE.Vector3(0,1,0),-lo),new THREE.Plane(new THREE.Vector3(0,-1,0),hi)];
+    for(const root of selection.roots(record.id))root.traverseVisible(source=>{if(!source.isMesh||source.userData.webSelectionOverlay)return;const mesh=source.clone(false);mesh.geometry=source.geometry.clone();mesh.material=new THREE.MeshStandardMaterial({color:0xffe8ba,emissive:0xffc969,emissiveIntensity:1.5,transparent:true,opacity:.4,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3,clippingPlanes:planes});mesh.matrixAutoUpdate=false;mesh.matrix.copy(source.matrixWorld);mesh.userData={webSelectionOverlay:true};mesh.renderOrder=15;outline.add(mesh);});city.scene.add(outline);
+  };
+  const renderPlan=item=>{
+    if(item.planImage){$('floorPlanRender').src=item.planImage;return;}
+    const stage=new THREE.Scene();const model=item.root.clone(true);model.position.set(0,0,0);model.visible=true;stage.add(model,new THREE.HemisphereLight(0xffffff,0xb2b0a0,3));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(12,30,15);stage.add(light);
+    const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3()),span=Math.max(size.x,size.z)*1.12,radius=Math.max(size.length(),1);const camera=new THREE.OrthographicCamera(-span/2,span/2,span/2,-span/2,.05,radius*6);camera.position.copy(center).add(new THREE.Vector3(0,radius*3,0));camera.up.set(0,0,-1);camera.lookAt(center);
+    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setSize(800,800);renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.AgXToneMapping;renderer.toneMappingExposure=1.2;renderer.render(stage,camera);item.planImage=renderer.domElement.toDataURL('image/png');$('floorPlanRender').src=item.planImage;renderer.dispose();renderer.forceContextLoss();
+  };
   const choose=id=>{
     const item=items.find(v=>v.id===id);if(!item)return;restore();chosen=item;clearOutline();
-    outline=new THREE.Group();outline.matrixAutoUpdate=false;item.root.updateWorldMatrix(true,true);outline.matrix.copy(item.root.matrixWorld);
-    // A luminous fascia follows actual wall runs, including stepped room outlines.
-    for(const wall of item.plan.walls||[]){const a=wall.start,b=wall.end,dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);if(!length)continue;const geometry=new THREE.BoxGeometry(length+.08,.14,wall.thickness+.16),material=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.92,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});const band=new THREE.Mesh(geometry,material);band.position.set((a[0]+b[0])/2,item.elevation_m+item.height_m*.12,(a[1]+b[1])/2);band.rotation.y=-Math.atan2(dz,dx);band.renderOrder=12;outline.add(band);}
-    city.scene.add(outline);
+    showHighlight(item);
     $('floorExplorerSelect').value=id;$('buildingFloorChoice').value=id;$('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' - '+item.name;
-    $('floorPlanView').innerHTML=floorPlanSVG(item.plan,floorScale(info),item.name);
+    renderPlan(item);
     const count=new Set((item.plan.rooms||[]).map(r=>r.id)).size;$('floorExplorerStatus').textContent=`${item.name} | ${count} rooms | elevation ${(item.elevation_m*floorScale(info)[1]).toFixed(2)} m | height ${(item.height_m*floorScale(info)[1]).toFixed(2)} m`;
     $('floorExploreAction').disabled=false;
   };
@@ -106,7 +122,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     }catch(error){loaded.forEach(v=>dispose(v.root));$('floorExplorerStatus').textContent='Could not load floors: '+error.message;}
   };
   const explore=async()=>{
-    if(!chosen||explored)return;restore();clearOutline();saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),free:city.isFree()};onOpen();explored=true;city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);city.controls.enabled=false;city.renderer.domElement.style.pointerEvents='none';hidden=selection.roots(info.id).map(r=>[r,r.visible]);hidden.forEach(([r])=>r.visible=false);
+    if(!chosen||explored)return;restore();hoverKey='';hideHover();clearOutline();saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),free:city.isFree()};onOpen();explored=true;city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);city.controls.enabled=false;city.renderer.domElement.style.pointerEvents='none';hidden=selection.roots(info.id).map(r=>[r,r.visible]);hidden.forEach(([r])=>r.visible=false);
     const index=items.indexOf(chosen);items.forEach((item,i)=>item.root.visible=i<=index);group.visible=true;$('floorMiniSection').hidden=false;makeMini();
     const lift=chosen.height_m*1.25,controller=new AbortController();flight=controller;$('floorExploreAction').disabled=true;$('floorExploreAction').textContent='Exploring floor...';
     await new Promise(resolve=>{const start=performance.now();const tick=now=>{if(controller.signal.aborted){resolve();return;}const t=duration(850)?Math.min((now-start)/850,1):1;chosen.root.position.y= (chosen.basePosition?.y||0)+t*t*(3-2*t)*lift;group.updateMatrixWorld(true);if(t<1)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
@@ -117,7 +133,17 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
   $('buildingFloorsOpen').onclick=()=>prepare(selection.selected);
   $('buildingFloorChoice').onchange=()=>{if(info?.id===selection.selected?.id)choose($('buildingFloorChoice').value);else prepare(selection.selected);};
   $('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);$('floorExploreAction').onclick=explore;$('floorExplorerBack').onclick=close;$('floorExplorerClose').onclick=close;
-  $('floorExplorerDownload').onclick=()=>{if(!chosen)return;const url=URL.createObjectURL(new Blob([floorPlanSVG(chosen.plan,floorScale(info),chosen.name)],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=chosen.name+'-plan.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  $('floorExplorerDownload').onclick=()=>{if(!chosen?.planImage)return;const bytes=Uint8Array.from(atob(chosen.planImage.split(',')[1]),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'image/png'})),a=document.createElement('a');a.href=url;a.download=chosen.name+'-apartment-plan.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  let hoverKey='',hoverFrame=0,pointer=null,hoverLast=0;
+  const hideHover=()=>{const hint=$('floorHover');hint.hidden=true;if(city)city.renderer.domElement.style.cursor='';if(hoverKey){if(chosen&&!explored)showHighlight(chosen);else clearOutline();}hoverKey='';};
+  if(city){
+    const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2(),canvas=city.renderer.domElement;
+    const hover=()=>{hoverFrame=0;if(performance.now()-hoverLast<45)return;hoverLast=performance.now();if(!pointer||explored||returning){hideHover();return;}const rect=canvas.getBoundingClientRect();mouse.set((pointer.x-rect.left)/rect.width*2-1,-(pointer.y-rect.top)/rect.height*2+1);city.scene.updateMatrixWorld(true);city.camera.updateMatrixWorld();raycaster.setFromCamera(mouse,city.camera);const meshes=[];city.scene.traverseVisible(n=>{if(n.isMesh&&!n.userData.webSelectionOverlay)meshes.push(n);});const hit=raycaster.intersectObjects(meshes,false)[0];let node=hit?.object,record=null;while(node&&!record){record=node.userData?.road_object;node=node.parent;}const floors=record&&catalog[record.object_id]?.floors;if(!floors?.length){hideHover();return;}const floor=floorAtHeight(floors,record,hit.point.y,selection.bounds(record.id)?.min.y||0),index=floors.indexOf(floor),key=record.id+':'+floor.id;
+      if(key!==hoverKey){hoverKey=key;const item=record.id===info?.id&&items.find(v=>v.id===floor.id);if(item)showHighlight(item);else highlightFacade(record,floor);}
+      const hint=$('floorHover'),rooms=new Set((floor.plan.rooms||[]).map(r=>r.id)).size;hint.hidden=false;hint.style.left=pointer.x+'px';hint.style.top=pointer.y+'px';hint.classList.toggle('floor-hover-left',pointer.x>innerWidth-240);hint.classList.toggle('floor-hover-below',pointer.y<70);$('floorHoverText').textContent=`Floor ${index+1} · ${rooms} room${rooms===1?'':'s'}`;canvas.style.cursor='none';
+    };
+    canvas.addEventListener('pointermove',event=>{if(event.buttons){hideHover();return;}pointer={x:event.clientX,y:event.clientY};if(!hoverFrame)hoverFrame=requestAnimationFrame(hover);});canvas.addEventListener('pointerleave',()=>{pointer=null;hideHover();});canvas.addEventListener('pointerdown',hideHover);
+  }
   window.addEventListener('resize',()=>{if(explored)city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);});
   window.addEventListener('road-building-selected',e=>{available();prepare(e?.detail||selection.selected);});window.addEventListener('road-building-cleared',()=>{close();info=null;available();});window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.stopImmediatePropagation();close();}},true);available();
   return {close,get isOpen(){return false;},get isLocked(){return explored||returning;}};
