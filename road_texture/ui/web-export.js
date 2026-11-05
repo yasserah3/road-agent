@@ -197,22 +197,22 @@ async function viewerRuntime() {
     home();
     const {setupWebLighting} = await import(moduleURL(libs.lighting));
     const lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
-    const keys = new Set(); let free = false,floors=null;
+    const keys = new Set(); let free = false,floors=null,heroMoving=false,heroAbort=null;
     const mode = document.getElementById('mode');
     const clearKeys = () => keys.clear();
     const setFree = value => {
-      if(floors?.isLocked)return;free = value; clearKeys(); controls.enabled = !free;
+      if(floors?.isLocked||heroMoving)return;free = value; clearKeys(); controls.enabled = !free;
       document.getElementById('speed').disabled = !free;
       mode.setAttribute('aria-pressed', String(free)); mode.textContent = free ? 'Orbit view' : 'Free camera';
       status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Click a building for info' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
-      if(floors?.isLocked){event.preventDefault();return;}
+      if(floors?.isLocked||heroMoving){event.preventDefault();return;}
       event.preventDefault();
       navigation.zoom(event.deltaY, event.deltaMode, event.clientX, event.clientY, renderer.domElement.getBoundingClientRect(), free);
     }, {passive: false});
-    document.getElementById('home').onclick = () => { if(floors?.isLocked)return;setFree(false); home(); };
+    document.getElementById('home').onclick = () => { if(floors?.isLocked||heroMoving)return;setFree(false); home(); };
     document.getElementById('fullscreen').onclick = async () => {
       try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
       catch (_) { status.textContent = 'Fullscreen is unavailable in this browser.'; }
@@ -255,7 +255,7 @@ async function viewerRuntime() {
     const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
     renderer.setAnimationLoop(now => {
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked){before=now;lighting?.tick();renderer.render(scene,camera);return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();renderer.render(scene,camera);return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       if (free) {
         camera.getWorldDirection(forward); forward.y = 0;
@@ -275,12 +275,17 @@ async function viewerRuntime() {
     setFree(false);
     const {setupWebSelection}=await import(moduleURL(libs.selection));
     const {setupBuildingSearch,frameBuilding}=await import(moduleURL(libs.search));
-    const focusBuilding=bounds=>{
-      setFree(false);
-      const left=document.getElementById('buildingSearchPanel'),right=document.getElementById('buildingInfoPanel');
-      const panels=innerWidth>900?(!left.hidden?left.offsetWidth+36:0)+(!right.hidden?right.offsetWidth+36:0):0;
-      frameBuilding(THREE,camera,controls,bounds,{aspect:Math.max(.3,(innerWidth-panels)/innerHeight),groundY:navigation.groundY});navigation.constrain();
+    const {animateFloorCamera}=await import(moduleURL(libs.floors));
+    const focusBuilding=async bounds=>{
+      heroAbort?.abort();heroMoving=false;setFree(false);heroMoving=true;controls.enabled=false;renderer.domElement.style.pointerEvents='none';
+      const controller=new AbortController();heroAbort=controller;
+      const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3()),radius=Math.max(size.length()/2,2),aspect=Math.max(.4,(innerWidth-350)/innerHeight),angle=Math.min(THREE.MathUtils.degToRad(camera.fov)/2,Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*aspect));
+      const position=center.clone().addScaledVector(new THREE.Vector3(1,.65,1).normalize(),radius/Math.sin(angle)*1.12);
+      const done=await animateFloorCamera({camera,controls,position,target:center,duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:1400,signal:controller.signal});
+      if(heroAbort===controller){heroMoving=false;controls.enabled=true;renderer.domElement.style.pointerEvents='';if(done)navigation.constrain();}
+      return done;
     };
+    window.addEventListener('road-building-cleared',()=>{heroAbort?.abort();heroMoving=false;renderer.domElement.style.pointerEvents='';});
     const selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
     const search=setupBuildingSearch({selection,onFocus:()=>{}});
     const {setupWebFloors}=await import(moduleURL(libs.floors));

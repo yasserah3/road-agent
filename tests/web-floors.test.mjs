@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {floorPlanSVG,floorScale,restoreFloorScene,setupWebFloors,animateFloorCamera,floorAtHeight} from '../road_texture/ui/web-floors.js';
+import {floorPlanSVG,floorScale,restoreFloorScene,setupWebFloors,animateFloorCamera,floorAtHeight,canSelectBuildingFloor} from '../road_texture/ui/web-floors.js';
 import {embedFloorViews,loadWebLibraries,buildWebHTML} from '../road_texture/ui/web-export.js';
 import {sanitizeObjectInfo} from '../road_texture/ui/web-selection.js';
 import {readFile} from 'node:fs/promises';
@@ -27,6 +27,13 @@ await test('facade picking resolves scaled floor bands and roofs to the top floo
  const floors=[{id:'ground',elevation_m:0,height_m:3},{id:'first',elevation_m:3,height_m:3}];
  const info={floor_scale:[1,2,1],floor_pose:{position:[10,5,10]}};
  assert.equal(floorAtHeight(floors,info,8).id,'ground');assert.equal(floorAtHeight(floors,info,12).id,'first');assert.equal(floorAtHeight(floors,info,17).id,'first');assert.equal(floorAtHeight(floors,info,undefined).id,'ground');
+});
+await test('floor interaction requires the selected building to finish its hero focus',()=>{
+ assert.equal(canSelectBuildingFloor(null,null),false);
+ assert.equal(canSelectBuildingFloor('A',null),false);
+ assert.equal(canSelectBuildingFloor('A','A',true),false);
+ assert.equal(canSelectBuildingFloor('B','A'),false);
+ assert.equal(canSelectBuildingFloor('A','A',false),true);
 });
 await test('placed floor scale is validated and survives the export information whitelist',()=>{
  const info=sanitizeObjectInfo({id:'copy',floor_revision:'published',floor_scale:[2,1,3],private_path:'private'});

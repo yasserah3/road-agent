@@ -78,12 +78,12 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   const image=$('buildingInfoImage'),description=$('buildingInfoDescription');
   const resetContent=()=>{image.hidden=true;image.removeAttribute('src');description.hidden=true;description.textContent='';};
   const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null;
-  let allowed=null,lastHitPoint=null;
+  let allowed=null,lastHitPoint=null,focusing=false,selectToken=0;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
     if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
   };
-  const clear=()=>{selected=null;highlight.clear();setOpen(false);window.dispatchEvent(new CustomEvent('road-building-cleared',{detail:null}));};
+  const clear=()=>{selectToken++;focusing=false;selected=null;highlight.clear();setOpen(false);window.dispatchEvent(new CustomEvent('road-building-cleared',{detail:null}));};
   const field=(label,value,target=fields)=>{
     const term=document.createElement('dt'),description=document.createElement('dd');term.textContent=label;description.textContent=String(value);target.append(term,description);
   };
@@ -92,7 +92,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     if(allowed && !allowed.has(id))return false;
     const bounds=objectBounds(THREE,entity);if(bounds.isEmpty())return false;
     const info=entity.info,position=new THREE.Vector3();entity.roots[0].getWorldPosition(position);
-    const same=selected===entity;selected=entity;highlight.clear();
+    const same=selected===entity;if(same&&focusing)return false;selected=entity;highlight.clear();
     $('buildingInfoTitle').textContent=info.name;$('buildingInfoHint').textContent=info.kind==='building'?'Building':'Placed scene object';fields.replaceChildren();sourceFields.replaceChildren();sourceDetails.open=false;
     resetContent();
     const properties=info.properties||{};
@@ -115,8 +115,10 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     if(info.placement_id)field('Placement',info.placement_id,sourceFields);
     sourceDetails.hidden=!sourceFields.children.length;
     setOpen(true);
-    window.dispatchEvent(new CustomEvent('road-building-selected',{detail:{...info,position_m:position.toArray(),hit_y:hitPoint?.y}}));
-    if(!same)onSelect(bounds,info);
+    const detail={...info,position_m:position.toArray(),hit_y:hitPoint?.y,floors_ready:same};
+    const token=++selectToken;if(!same)focusing=true;
+    window.dispatchEvent(new CustomEvent('road-building-selected',{detail}));
+    if(!same)Promise.resolve(onSelect(bounds,info)).then(done=>{if(token!==selectToken||selected!==entity)return;focusing=false;if(done!==false)window.dispatchEvent(new CustomEvent('road-building-focused',{detail:{...detail,floors_ready:true}}));}).catch(error=>{if(token===selectToken){focusing=false;$('buildingInfoHint').textContent='Camera transition failed. Select the building again.';}console.error(error);});
     return true;
   };
   const pick=(x,y)=>{
@@ -150,5 +152,5 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
       for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);},
-    get selected(){return selected ? {...selected.info} : null;}};
+    get isFocusing(){return focusing;},get selected(){return selected ? {...selected.info} : null;}};
 }
