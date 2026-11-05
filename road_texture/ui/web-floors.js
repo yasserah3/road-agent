@@ -55,13 +55,13 @@ export function floorAtHeight(floors,info,y,base=0) {
 
 export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=()=>{},onClose=()=>{}}) {
   const $=id=>document.getElementById(id),panel=$('floorExplorer'),catalog=data.floorCatalog||{};
-  let info=null,items=[],group=null,chosen=null,outline=null,serial=0,explored=false,flight=null,saved=null,hidden=[],mini=null,miniCamera=null,miniControls=null,keys=new Set(),last=0;
+  let info=null,items=[],group=null,chosen=null,outline=null,serial=0,explored=false,flight=null,saved=null,hidden=[],mini=null,miniCamera=null,miniControls=null,miniScene=null,miniRoot=null,returning=false,keys=new Set(),last=0;
   const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dispose=root=>{const gs=new Set(),ms=new Set(),ts=new Set();root?.traverse(n=>{if(n.geometry)gs.add(n.geometry);for(const m of [].concat(n.material||[])){ms.add(m);Object.values(m).forEach(v=>{if(v?.isTexture)ts.add(v);});}});gs.forEach(g=>g.dispose());ms.forEach(m=>m.dispose());ts.forEach(t=>t.dispose());};
   const duration=ms=>reduced()?0:ms;
-  const clearOutline=()=>{if(outline){city.scene.remove(outline);outline.geometry.dispose();outline.material.dispose();outline=null;}};
+  const clearOutline=()=>{if(outline){city.scene.remove(outline);dispose(outline);outline=null;}};
   const restore=()=>{
-    flight?.abort();flight=null;explored=false;if(city)city.controls.enabled=true;hidden.forEach(([root,visible])=>root.visible=visible);hidden=[];
+    flight?.abort();flight=null;explored=false;returning=false;if(city){city.controls.enabled=true;city.camera.clearViewOffset();city.renderer.domElement.style.pointerEvents='';}$('floorMiniSection').hidden=true;hidden.forEach(([root,visible])=>root.visible=visible);hidden=[];
     if(group){group.visible=false;for(const item of items){item.root.visible=true;if(item.basePosition)item.root.position.copy(item.basePosition);}}
     group?.updateMatrixWorld(true);$('floorExploreAction').disabled=!chosen;$('floorExploreAction').textContent='Explore floor';
   };
@@ -69,30 +69,29 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     serial++;restore();clearOutline();panel.hidden=true;keys.clear();
     if(group){city.scene.remove(group);dispose(group);group=null;}items=[];chosen=null;
     if(mini){mini.setAnimationLoop(null);miniControls.dispose();mini.dispose();mini.forceContextLoss();mini.domElement.remove();mini=null;}
-    if(saved){const before=saved;saved=null;city.controls.enabled=false;flight=new AbortController();animateFloorCamera({camera:city.camera,controls:city.controls,position:before.position,target:before.target,duration:duration(900),signal:flight.signal}).then(done=>{if(done){city.controls.enabled=true;onClose(before.free);}});}
+    if(saved){returning=true;city.renderer.domElement.style.pointerEvents='none';const before=saved;saved=null;city.controls.enabled=false;flight=new AbortController();animateFloorCamera({camera:city.camera,controls:city.controls,position:before.position,target:before.target,duration:duration(900),signal:flight.signal}).then(done=>{if(done){returning=false;city.renderer.domElement.style.pointerEvents='';city.controls.enabled=true;onClose(before.free);}});}
   };
   const makeMini=()=>{
-    if(mini||!city)return;
-    const host=$('floorMiniView');mini=new THREE.WebGLRenderer({antialias:true});mini.setPixelRatio(Math.min(devicePixelRatio||1,1.5));mini.outputColorSpace=city.renderer.outputColorSpace;mini.toneMapping=city.renderer.toneMapping;mini.toneMappingExposure=city.renderer.toneMappingExposure;host.append(mini.domElement);
-    miniCamera=city.camera.clone();miniControls=new OrbitControls(miniCamera,mini.domElement);miniControls.target.copy(city.controls.target);miniControls.enableDamping=true;mini.domElement.tabIndex=0;mini.domElement.setAttribute('aria-label','Scene preview: drag to orbit, scroll to zoom, WASD and Q/E to move');
-    mini.domElement.addEventListener('pointerdown',()=>mini.domElement.focus());
+    if(!city)return;if(mini){if(miniRoot)miniScene.remove(miniRoot);miniRoot=chosen.root.clone(true);miniRoot.position.set(0,0,0);miniScene.add(miniRoot);fitMini();return;}
+    const host=$('floorMiniView');mini=new THREE.WebGLRenderer({antialias:true});mini.setPixelRatio(Math.min(devicePixelRatio||1,1.5));mini.outputColorSpace=city.renderer.outputColorSpace;mini.toneMapping=THREE.AgXToneMapping;mini.toneMappingExposure=1.15;host.append(mini.domElement);
+    miniScene=new THREE.Scene();miniScene.background=new THREE.Color('#182c37');miniScene.add(new THREE.HemisphereLight(0xffffff,0x728795,2.6));const sun=new THREE.DirectionalLight(0xffffff,3);sun.position.set(15,30,20);miniScene.add(sun);miniRoot=chosen.root.clone(true);miniRoot.position.set(0,0,0);miniScene.add(miniRoot);miniCamera=city.camera.clone();miniControls=new OrbitControls(miniCamera,mini.domElement);miniControls.target.copy(city.controls.target);miniControls.enableDamping=true;mini.domElement.tabIndex=0;mini.domElement.setAttribute('aria-label','Scene preview: drag to orbit, scroll to zoom, WASD and Q/E to move');
+    fitMini();mini.domElement.addEventListener('pointerdown',()=>mini.domElement.focus());
     mini.domElement.addEventListener('keydown',e=>{if(['w','a','s','d','q','e'].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();keys.add(e.key.toLowerCase());}});mini.domElement.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));mini.domElement.addEventListener('blur',()=>keys.clear());
     mini.setAnimationLoop(now=>{if(panel.hidden)return;const dt=Math.min((now-last)/1000,.05);last=now;const w=host.clientWidth,h=host.clientHeight;if(mini.domElement.clientWidth!==w||mini.domElement.clientHeight!==h)mini.setSize(w,h,false);miniCamera.aspect=w/Math.max(h,1);miniCamera.updateProjectionMatrix();
-      const forward=miniCamera.getWorldDirection(new THREE.Vector3());forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,miniCamera.up).normalize(),move=new THREE.Vector3();if(keys.has('w'))move.add(forward);if(keys.has('s'))move.sub(forward);if(keys.has('d'))move.add(right);if(keys.has('a'))move.sub(right);if(keys.has('e'))move.y++;if(keys.has('q'))move.y--;if(move.lengthSq()){move.normalize().multiplyScalar(dt*8);miniCamera.position.add(move);miniControls.target.add(move);}miniControls.update();mini.render(city.scene,miniCamera);
+      const forward=miniCamera.getWorldDirection(new THREE.Vector3());forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,miniCamera.up).normalize(),move=new THREE.Vector3();if(keys.has('w'))move.add(forward);if(keys.has('s'))move.sub(forward);if(keys.has('d'))move.add(right);if(keys.has('a'))move.sub(right);if(keys.has('e'))move.y++;if(keys.has('q'))move.y--;if(move.lengthSq()){move.normalize().multiplyScalar(dt*8);miniCamera.position.add(move);miniControls.target.add(move);}miniControls.update();mini.render(miniScene,miniCamera);
     });
   };
-  const images=item=>{
-    const scene=new THREE.Scene();scene.background=new THREE.Color('#e7edf2');const model=item.root.clone(true);model.position.set(0,0,0);model.visible=true;scene.add(model,new THREE.HemisphereLight(0xffffff,0x8d9aa4,2.5));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(20,40,20);scene.add(light);
-    const b=new THREE.Box3().setFromObject(model),center=b.getCenter(new THREE.Vector3()),size=b.getSize(new THREE.Vector3()),radius=Math.max(size.length()/2,1),r=new THREE.WebGLRenderer({antialias:true});r.setSize(640,480);r.outputColorSpace=THREE.SRGBColorSpace;r.toneMapping=THREE.AgXToneMapping;r.toneMappingExposure=1.15;
-    const cam=new THREE.PerspectiveCamera(45,4/3,.05,radius*30);cam.position.copy(center).addScaledVector(new THREE.Vector3(1,1,1).normalize(),radius*3.5);cam.lookAt(center);r.render(scene,cam);$('floorPerspectiveImage').src=r.domElement.toDataURL('image/png');let h=Math.max(size.z,size.x/(4/3))/2*1.15;const top=new THREE.OrthographicCamera(-h*4/3,h*4/3,h,-h,.05,radius*30);top.position.copy(center).add(new THREE.Vector3(0,radius*4,0));top.up.set(0,0,-1);top.lookAt(center);r.render(scene,top);$('floorRenderImage').src=r.domElement.toDataURL('image/png');r.dispose();r.forceContextLoss();
-  };
+  const fitMini=()=>{const box=new THREE.Box3().setFromObject(miniRoot),center=box.getCenter(new THREE.Vector3()),radius=Math.max(box.getSize(new THREE.Vector3()).length()/2,1);miniCamera.position.copy(center).addScaledVector(new THREE.Vector3(1,1,1).normalize(),radius*3.4);miniCamera.near=.02;miniCamera.far=radius*100;miniCamera.clearViewOffset();miniControls.target.copy(center);miniControls.update();};
   const choose=id=>{
     const item=items.find(v=>v.id===id);if(!item)return;restore();chosen=item;clearOutline();
-    const b=new THREE.Box3().setFromObject(item.root);outline=new THREE.Box3Helper(b,0xffffff);outline.material.depthTest=false;outline.material.transparent=true;outline.material.opacity=.9;outline.renderOrder=20;city.scene.add(outline);
+    outline=new THREE.Group();outline.matrixAutoUpdate=false;item.root.updateWorldMatrix(true,true);outline.matrix.copy(item.root.matrixWorld);
+    // A luminous fascia follows actual wall runs, including stepped room outlines.
+    for(const wall of item.plan.walls||[]){const a=wall.start,b=wall.end,dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);if(!length)continue;const geometry=new THREE.BoxGeometry(length+.08,.14,wall.thickness+.16),material=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.92,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});const band=new THREE.Mesh(geometry,material);band.position.set((a[0]+b[0])/2,item.elevation_m+item.height_m*.12,(a[1]+b[1])/2);band.rotation.y=-Math.atan2(dz,dx);band.renderOrder=12;outline.add(band);}
+    city.scene.add(outline);
     $('floorExplorerSelect').value=id;$('buildingFloorChoice').value=id;$('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' - '+item.name;
     $('floorPlanView').innerHTML=floorPlanSVG(item.plan,floorScale(info),item.name);
     const count=new Set((item.plan.rooms||[]).map(r=>r.id)).size;$('floorExplorerStatus').textContent=`${item.name} | ${count} rooms | elevation ${(item.elevation_m*floorScale(info)[1]).toFixed(2)} m | height ${(item.height_m*floorScale(info)[1]).toFixed(2)} m`;
-    $('floorExploreAction').disabled=false;images(item);makeMini();
+    $('floorExploreAction').disabled=false;
   };
   const prepare=async detail=>{
     if(!city)return;
@@ -107,20 +106,19 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     }catch(error){loaded.forEach(v=>dispose(v.root));$('floorExplorerStatus').textContent='Could not load floors: '+error.message;}
   };
   const explore=async()=>{
-    if(!chosen||explored)return;restore();explored=true;clearOutline();saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),free:city.isFree()};onOpen();city.controls.enabled=false;hidden=selection.roots(info.id).map(r=>[r,r.visible]);hidden.forEach(([r])=>r.visible=false);
-    const index=items.indexOf(chosen);items.forEach((item,i)=>item.root.visible=i<=index);group.visible=true;
+    if(!chosen||explored)return;restore();clearOutline();saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),free:city.isFree()};onOpen();explored=true;city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);city.controls.enabled=false;city.renderer.domElement.style.pointerEvents='none';hidden=selection.roots(info.id).map(r=>[r,r.visible]);hidden.forEach(([r])=>r.visible=false);
+    const index=items.indexOf(chosen);items.forEach((item,i)=>item.root.visible=i<=index);group.visible=true;$('floorMiniSection').hidden=false;makeMini();
     const lift=chosen.height_m*1.25,controller=new AbortController();flight=controller;$('floorExploreAction').disabled=true;$('floorExploreAction').textContent='Exploring floor...';
     await new Promise(resolve=>{const start=performance.now();const tick=now=>{if(controller.signal.aborted){resolve();return;}const t=duration(850)?Math.min((now-start)/850,1):1;chosen.root.position.y= (chosen.basePosition?.y||0)+t*t*(3-2*t)*lift;group.updateMatrixWorld(true);if(t<1)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
-    if(controller.signal.aborted)return;const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),half=Math.max(size.z,size.x/city.camera.aspect)/2,altitude=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.3+size.y;
-    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(0,altitude,.001)),target:center,duration:duration(1200),signal:controller.signal});if(done){city.controls.enabled=true;$('floorExploreAction').textContent='Floor explored';}
+    if(controller.signal.aborted)return;const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),half=Math.max(size.z,size.x/Math.max(.3,(innerWidth-390)/innerHeight))/2,altitude=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.3+size.y;
+    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(0,altitude,.001)),target:center,duration:duration(1200),signal:controller.signal});if(done){city.controls.enabled=false;$('floorExploreAction').textContent='Floor explored';}
   };
   const available=()=>{const selected=selection.selected,entry=selected&&catalog[selected.object_id],ok=!!entry?.floors?.length;$('buildingFloorsOpen').hidden=!ok;$('buildingFloorsOpen').textContent='Select building floor';const picker=$('buildingFloorChoice');picker.hidden=!ok;picker.replaceChildren();for(const item of entry?.floors||[]){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;picker.append(option);}$('buildingFloorsNote').textContent=!selected?'':ok?'Click a floor on the building or choose it here. Explore floor starts the animation.':entry?.reason||(!data.floorsIncluded?'Floor views were not included in this export.':'No structured floor data is available for this model.');};
   $('buildingFloorsOpen').onclick=()=>prepare(selection.selected);
   $('buildingFloorChoice').onchange=()=>{if(info?.id===selection.selected?.id)choose($('buildingFloorChoice').value);else prepare(selection.selected);};
   $('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);$('floorExploreAction').onclick=explore;$('floorExplorerBack').onclick=close;$('floorExplorerClose').onclick=close;
-  const downloadImage=id=>{const src=$(id).src;if(!src?.startsWith('data:image/png;base64,'))return;const bytes=Uint8Array.from(atob(src.split(',')[1]),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'image/png'})),a=document.createElement('a');a.href=url;a.download=(chosen?.name||'Floor')+'-'+id+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-  $('floorDownloadPerspective').onclick=()=>downloadImage('floorPerspectiveImage');$('floorDownloadTop').onclick=()=>downloadImage('floorRenderImage');
   $('floorExplorerDownload').onclick=()=>{if(!chosen)return;const url=URL.createObjectURL(new Blob([floorPlanSVG(chosen.plan,floorScale(info),chosen.name)],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=chosen.name+'-plan.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  window.addEventListener('resize',()=>{if(explored)city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);});
   window.addEventListener('road-building-selected',e=>{available();prepare(e?.detail||selection.selected);});window.addEventListener('road-building-cleared',()=>{close();info=null;available();});window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.stopImmediatePropagation();close();}},true);available();
-  return {close,get isOpen(){return false;}};
+  return {close,get isOpen(){return false;},get isLocked(){return explored||returning;}};
 }

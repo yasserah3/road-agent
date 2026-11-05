@@ -96,3 +96,9 @@ The latest flow replaces immediate isolation. Building selection has no blue emi
 Freshly published building objects and new road exports carry the source pivot and copy pose for precise placement. Earlier exports fall back to their copy transform and modeled floor bounds; republish/re-export for the exact pivot. Imported buildings without structured floors remain unsupported. This replaces the former floor modal/isolated studio viewport; the studio lighting is used only for thumbnail images.
 
 Validation for this revision: syntax and floor/API/export/navigation/selection/search suites. Browser automation stopped because it could not establish the active Chrome URL confidently; the new slice/lift and interactive preview have not yet received visual verification.
+
+## Minimal plan panel and locked exploration
+
+The selected floor is marked by a luminous white fascia along its actual wall runs, including stepped footprints, rather than a bounding box. Before exploration the left panel contains the floor selector, plan and exploration/return controls only. Static perspective/top image sections have been removed from this flow. After Explore floor, the main camera stays locked overhead: main-canvas orbit, wheel zoom, walking, Free camera and Reset view are blocked until returning or choosing another floor. The interactive preview appears only after exploration and renders a separate scene containing only the selected floor, with independent orbit, zoom and focused keyboard movement. It never renders the road scene or lower storeys. SVG plan download remains available.
+
+Chrome verification for the minimal-panel revision confirmed overhead exploration and a preview containing only the chosen floor. Main interaction is suppressed while explored, with a horizontal camera offset reserving room for the left panel. The floor preview uses independent studio lighting.
