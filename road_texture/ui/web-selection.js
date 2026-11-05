@@ -69,7 +69,7 @@ export function createSelectionHighlight(THREE,scene) {
   return {show,clear,group};
 }
 
-export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}}) {
+export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={},onSelect=()=>{}}) {
   const $=id=>document.getElementById(id), index=indexSceneObjects(scene);
   const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
   const highlight=createSelectionHighlight(THREE,scene);
@@ -114,6 +114,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     sourceDetails.hidden=!sourceFields.children.length;
     setOpen(true);
     window.dispatchEvent(new CustomEvent('road-building-selected',{detail:{...info,position_m:position.toArray()}}));
+    onSelect(bounds,info);
     return true;
   };
   const pick=(x,y)=>{

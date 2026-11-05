@@ -34,10 +34,25 @@ export function restoreFloorScene(asset,images) {
   return copy;
 }
 
-export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}}) {
+// A cancellable camera move shared by entry and return to the road scene.
+export function animateFloorCamera({camera,controls,position,target,duration=1200,signal,now=()=>performance.now(),frame=requestAnimationFrame}) {
+  const start=now(),from=camera.position.clone(),look=controls.target.clone();
+  return new Promise(resolve=>{
+    const tick=time=>{
+      if(signal?.aborted){resolve(false);return;}
+      const t=duration<=0?1:Math.min(1,Math.max(0,(time-start)/duration)),ease=t*t*(3-2*t);
+      camera.position.lerpVectors(from,position,ease);controls.target.lerpVectors(look,target,ease);camera.lookAt(controls.target);
+      if(t<1)frame(tick);else resolve(true);
+    };frame(tick);
+  });
+}
+
+export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{},onClose=()=>{}}) {
   const $=id=>document.getElementById(id),dialog=$('floorExplorer'),host=$('floorExplorerContent'),tabs=[...document.querySelectorAll('[data-floor-mode]')];
   const catalog=data.floorCatalog||{},imageCache=new Map();
   let info=null,floor=null,mode='plan',renderer=null,stage=null,root=null,camera=null,topCamera=null,controls=null,topControls=null,bounds=null,serial=0,ready=false;
+  let entering=null,flight=null,entered=false;
+  const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dispose=root=>{if(!root)return;const geometry=new Set(),materials=new Set(),textures=new Set();root.traverse(node=>{if(node.geometry)geometry.add(node.geometry);for(const material of [].concat(node.material||[])){materials.add(material);for(const value of Object.values(material))if(value?.isTexture)textures.add(value);}});geometry.forEach(v=>v.dispose());materials.forEach(v=>v.dispose());textures.forEach(v=>v.dispose());};
   const fit=(cam,isTop,aspect)=>{
     const size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3()),radius=Math.max(size.length()/2,1);
@@ -58,6 +73,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
     const images={perspective:perspectiveImage,top:topImage};imageCache.set(key,images);if(imageCache.size>12)imageCache.delete(imageCache.keys().next().value);return images;
   };
   const showMode=value=>{
+    flight?.abort();flight=null;
     mode=value;for(const tab of tabs)tab.setAttribute('aria-selected',String(tab.dataset.floorMode===mode));
     $('floorPlanView').hidden=mode!=='plan';$('floorRenderImage').hidden=!mode.endsWith('-image')||!ready;
     if(renderer)renderer.domElement.hidden=mode==='plan'||mode.endsWith('-image')||!ready;
@@ -67,12 +83,16 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
     if(ready && mode.endsWith('-image'))$('floorRenderImage').src=captureImages()[mode.startsWith('top')?'top':'perspective'];
   };
   const close=()=>{
+    entering?.abort();entering=null;flight?.abort();flight=null;
     serial++;ready=false;
     if(dialog.open)dialog.close();
     if(renderer){renderer.setAnimationLoop(null);controls.dispose();topControls.dispose();dispose(root);renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();}
     renderer=stage=root=camera=topCamera=controls=topControls=bounds=null;
+    if(entered){entered=false;onClose();}updateAvailability();
   };
-  const loadFloor=async()=>{
+  const loadFloor=async(animate=false)=>{
+    if(flight)mode='top';
+    flight?.abort();flight=null;
     const current=++serial;ready=false;$('floorRenderImage').removeAttribute('src');floor=(catalog[info.object_id]?.floors||[]).find(value=>value.id===$('floorExplorerSelect').value);
     if(!floor)return;
     $('floorExplorerStatus').textContent='Opening '+floor.name+'…';showMode(mode);
@@ -90,32 +110,50 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,onOpen=()=>{}
         camera=new THREE.PerspectiveCamera(45,1,.05,1000);topCamera=new THREE.OrthographicCamera(-10,10,10,-10,.05,1000);
         controls=new OrbitControls(camera,renderer.domElement);topControls=new OrbitControls(topCamera,renderer.domElement);topControls.enableRotate=false;
         controls.maxPolarAngle=Math.PI*.49;controls.enableDamping=true;topControls.enableDamping=true;
-        renderer.setAnimationLoop(()=>{if(!ready||!dialog.open||mode==='plan'||mode.endsWith('-image'))return;(mode==='top'?topControls:controls).update();renderer.render(stage,mode==='top'?topCamera:camera);});
+        renderer.setAnimationLoop(()=>{if(!ready||!dialog.open||mode==='plan'||mode.endsWith('-image'))return;if(!flight)(mode==='top'?topControls:controls).update();renderer.render(stage,mode==='top'?topCamera:camera);});
       }
       stage.add(root);bounds=new THREE.Box3().setFromObject(root);
       for(const light of stage.children.filter(node=>node.isDirectionalLight)){stage.remove(light,light.target);light.shadow.map?.dispose();}
       const radius=Math.max(bounds.getSize(new THREE.Vector3()).length()/2,2),light=new THREE.DirectionalLight(0xffffff,3);light.position.set(radius,radius*2,radius);light.castShadow=true;light.shadow.mapSize.set(1024,1024);light.shadow.camera.left=light.shadow.camera.bottom=-radius*2;light.shadow.camera.right=light.shadow.camera.top=radius*2;light.shadow.camera.far=radius*8;light.shadow.normalBias=.025;stage.add(light,light.target);renderer.shadowMap.needsUpdate=true;
       controls.target.copy(fit(camera,false,host.clientWidth/Math.max(host.clientHeight,1)));controls.minDistance=.1;controls.maxDistance=radius*30;controls.update();resize();ready=true;showMode(mode);
+      if(animate&&mode==='top'){
+        // Move from an angled view to an exactly matching overhead projection.
+        const destination=topCamera.position.clone(),center=bounds.getCenter(new THREE.Vector3());
+        const halfHeight=topCamera.top,altitude=halfHeight/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+        destination.copy(center).add(new THREE.Vector3(0,altitude,.0001));
+        showMode('perspective');controls.enabled=false;flight=new AbortController();const active=flight;
+        animateFloorCamera({camera,controls,position:destination,target:center,duration:reduced()?0:900,signal:active.signal}).then(done=>{if(done&&current===serial)showMode('top');});
+      }
       const count=new Set((floor.plan.rooms||[]).map(room=>room.id)).size;
       $('floorExplorerStatus').textContent=`${floor.name} · elevation ${(floor.elevation_m*floorScale(info)[1]).toFixed(2)} m · height ${(floor.height_m*floorScale(info)[1]).toFixed(2)} m\n${count?count+' room(s).':'Footprint only: interior rooms are not modeled.'} Drag to orbit / pan; scroll to zoom. Images use studio lighting.`;
     }catch(error){if(current===serial)$('floorExplorerStatus').textContent='Could not open this floor: '+error.message;}
   };
   const updateAvailability=()=>{
     const selected=selection.selected,entry=selected&&catalog[selected.object_id],available=!!entry?.floors?.length;
-    $('buildingFloorsOpen').hidden=!available;$('buildingFloorsOpen').textContent=available?'Explore '+entry.floors.length+' floor(s)':'Explore floors';
+    $('buildingFloorsOpen').hidden=!available;$('buildingFloorsOpen').textContent=entering?'Cancel floor transition':'Explore building floors';
+    const picker=$('buildingFloorChoice'),previous=picker.value;picker.hidden=!available;picker.disabled=!!entering;
+    picker.replaceChildren();for(const item of entry?.floors||[]){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;picker.append(option);}if(entry?.floors?.some(item=>item.id===previous))picker.value=previous;
     $('buildingFloorsNote').textContent=!selected?'':available?'Floor plan, interactive 3D and rendered images.':entry?.reason||(!data.floorsIncluded?'Floor views were not included in this export.':'No structured floor data is available for this model.');
   };
-  $('buildingFloorsOpen').onclick=()=>{
+  $('buildingFloorsOpen').onclick=async()=>{
+    if(entering){close();return;}
     info=selection.selected;const entry=info&&catalog[info.object_id];if(!entry?.floors?.length)return;
     $('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' · Floors';$('floorExplorerSelect').replaceChildren();
     for(const item of entry.floors){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;$('floorExplorerSelect').append(option);}
-    mode='plan';onOpen();dialog.showModal();loadFloor();
+    const chosen=$('buildingFloorChoice').value; $('floorExplorerSelect').value=chosen;
+    mode='top';const attempt=new AbortController();entering=attempt;entered=true;updateAvailability();
+    try{
+      const completed=await onOpen(info,entry.floors.find(item=>item.id===chosen)||entry.floors[0],attempt.signal);
+      if(attempt.signal.aborted||completed===false)return;
+      entering=null;dialog.showModal();loadFloor();updateAvailability();
+    }catch(error){close();$('buildingFloorsNote').textContent='Could not explore floors: '+error.message;}
   };
   for(const tab of tabs)tab.onclick=()=>showMode(tab.dataset.floorMode);
-  $('floorExplorerSelect').onchange=loadFloor;$('floorExplorerClose').onclick=close;dialog.addEventListener('close',()=>{if(renderer)close();});
-  window.addEventListener('keydown',event=>{if(dialog.open&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}},true);
+  $('floorExplorerBack').onclick=close;
+  $('floorExplorerSelect').onchange=()=>loadFloor(true);$('floorExplorerClose').onclick=close;dialog.addEventListener('close',()=>{if(renderer)close();});
+  window.addEventListener('keydown',event=>{if((dialog.open||entering)&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}},true);
   window.addEventListener('resize',resize);
-  window.addEventListener('road-building-selected',updateAvailability);window.addEventListener('road-building-cleared',()=>{updateAvailability();if(dialog.open)close();});updateAvailability();
+  window.addEventListener('road-building-selected',()=>{if(entering)close();updateAvailability();});window.addEventListener('road-building-cleared',()=>{if(dialog.open||entering)close();updateAvailability();});updateAvailability();
   $('floorExplorerDownload').onclick=()=>{
     if(!floor)return;const name=((info.properties?.name||info.name)+'-'+floor.name).replace(/[^\p{L}\p{N}._-]/gu,'_'),link=document.createElement('a');let url;
     if(mode==='plan'){url=URL.createObjectURL(new Blob([floorPlanSVG(floor.plan,floorScale(info),floor.name)],{type:'image/svg+xml'}));link.href=url;link.download=name+'-plan.svg';}

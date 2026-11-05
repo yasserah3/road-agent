@@ -4,6 +4,20 @@ New HTML exports can include the structured floors of Dynamic creation buildings
 Select a building in the exported scene, choose **Explore floors**, and select
 Ground floor, First floor, or another modeled storey.
 
+Choose **Floor to explore** in the building information panel, then press
+**Explore building floors**. The road camera moves smoothly from its current
+position to an overhead view of the selected building floor. The isolated floor
+then fades into the explorer in Top 3D view. **Back to scene**, the close button,
+or Escape restores the previous road camera with a return animation. During
+entry, the same Explore button becomes **Cancel floor transition**; Escape also
+cancels. Reduced-motion preferences skip camera movement and the reveal fade.
+Switching floors within Top 3D view also animates the floor camera. The existing
+plan, perspective and rendered image tabs remain available.
+
+Clicking a building in the road scene also frames that building and sets it as
+the orbit center. Orbit remains available immediately; **Free camera** enables
+walking with WASD and Q/E. Selecting a search result follows the same focus path.
+
 Each floor has five views:
 
 - **Floor plan:** room names, usable areas, wall and opening positions, columns
@@ -54,14 +68,19 @@ the mesh. Adding imported-model floor mapping is a separate future update.
 
 - Floor API suite: 11 checks covering published snapshots, revision changes,
   isolated GLB geometry, room plans, roof exclusion and stair openings.
-- Floor JavaScript suite: 7 checks covering plans, scaling, offline texture
-  restoration, asset sharing, availability and viewer bootstrap.
+- Floor JavaScript suite: 8 checks covering plans, scaling, offline texture
+  restoration, asset sharing, availability, camera interpolation/cancellation,
+  reduced-motion timing and viewer bootstrap.
 - Existing building API suite: 34 checks passed; existing export, selection,
   information, search and navigation JavaScript suites: 35 checks passed.
 - Browser: exported two copies of a two-storey building from a disposable app
   workspace. Opened the 7.1 MB self-contained HTML, switched floors and modes,
   checked materials and downloaded the SVG plan plus both 1024 × 768 PNG renders.
   Test assets and screenshots are under ignored `.dev-workspace/web-export/`.
+- Animation browser check: selected First floor before exploring, verified the
+  isolated overhead view, switched to Ground floor, returned with Back to scene,
+  and cancelled entry before the explorer opened. Navigation is locked during
+  entry/return and restored afterward. Demo: `animated-floors.html`.
 
 The user's training and live scene were not modified. Tests used a separate
 app on port 8775; the standalone demo is served on port 8771.

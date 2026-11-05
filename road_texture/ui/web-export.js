@@ -265,23 +265,49 @@ async function viewerRuntime() {
         if (keys.has('a') || keys.has('arrowleft')) move.sub(right);
         if (keys.has('e')) move.y += 1; if (keys.has('q')) move.y -= 1;
         if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
-      } else controls.update();
-      navigation.constrain();
+      } else if(controls.enabled)controls.update();
+      if(free||controls.enabled)navigation.constrain();
       if (lighting) lighting.tick();
       renderer.render(scene, camera);
     });
     setFree(false);
     const {setupWebSelection}=await import(moduleURL(libs.selection));
-    const selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{}});
     const {setupBuildingSearch,frameBuilding}=await import(moduleURL(libs.search));
-    const search=setupBuildingSearch({selection,onFocus:bounds=>{
+    const focusBuilding=bounds=>{
       setFree(false);
       const left=document.getElementById('buildingSearchPanel'),right=document.getElementById('buildingInfoPanel');
       const panels=innerWidth>900?(!left.hidden?left.offsetWidth+36:0)+(!right.hidden?right.offsetWidth+36:0):0;
       frameBuilding(THREE,camera,controls,bounds,{aspect:Math.max(.3,(innerWidth-panels)/innerHeight),groundY:navigation.groundY});navigation.constrain();
+    };
+    const selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+    const search=setupBuildingSearch({selection,onFocus:()=>{}});
+    const {setupWebFloors,animateFloorCamera}=await import(moduleURL(libs.floors));
+    let floorReturn=null,floorFlight=null;
+    const lockFloorNavigation=locked=>{
+      renderer.domElement.style.pointerEvents=locked?'none':'';
+      for(const id of ['mode','home','buildingSearchToggle','lightingToggle'])document.getElementById(id).disabled=locked;
+      document.getElementById('buildingSearchPanel').inert=locked;
+    };
+    const flightDuration=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?0:1200;
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,onOpen:async(info,floor,signal)=>{
+      floorFlight?.abort();
+      floorReturn ||= {position:camera.position.clone(),target:controls.target.clone(),free};
+      setFree(false);lockFloorNavigation(true);
+      controls.enabled=false;
+      const box=selection.bounds(info.id),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+      const sy=info.floor_scale?.[1]||1;
+      center.y=box.min.y+(floor.elevation_m+floor.height_m*.5)*sy;
+      const angle=THREE.MathUtils.degToRad(camera.fov)/2;
+      const altitude=Math.max(size.z/2,size.x/(2*camera.aspect))/Math.tan(angle)*1.25+floor.height_m*sy;
+      const position=center.clone().add(new THREE.Vector3(0,Math.max(altitude,2),.001));
+      floorFlight=new AbortController();const active=floorFlight;
+      signal.addEventListener('abort',()=>active.abort(),{once:true});
+      return animateFloorCamera({camera,controls,position,target:center,duration:flightDuration(),signal:active.signal});
+    },onClose:()=>{
+      floorFlight?.abort();const saved=floorReturn;if(!saved){lockFloorNavigation(false);controls.enabled=true;return;}
+      floorFlight=new AbortController();const active=floorFlight;
+      animateFloorCamera({camera,controls,position:saved.position,target:saved.target,duration:flightDuration(),signal:active.signal}).then(done=>{if(done){floorReturn=null;lockFloorNavigation(false);setFree(saved.free);}});
     }});
-    const {setupWebFloors}=await import(moduleURL(libs.floors));
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,onOpen:()=>setFree(false)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
@@ -308,10 +334,10 @@ export function buildWebHTML(state, libraries) {
 <style>#buildingInfoPanel{position:fixed;right:18px;top:88px;width:320px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px}#buildingInfoPanel h2{font-size:17px;margin:0 30px 10px 0;overflow-wrap:anywhere}#buildingInfoClose{position:absolute;right:8px;top:8px}#buildingInfoHint{color:#b3c6d8;font-size:12px;line-height:1.5}#buildingInfoFields{display:grid;gap:5px;margin:18px 0 0}#buildingInfoFields dt{font-size:11px;color:#b3c6d8;margin-top:8px}#buildingInfoFields dd{font-size:13px;margin:0;overflow-wrap:anywhere}@media(max-width:650px){#buildingInfoPanel{top:72px;right:8px}}</style>
 <style>#buildingInfoPanel{scrollbar-width:thin;scrollbar-color:#657b8b #1d2c38}#buildingSourceDetails{margin-top:16px;color:#b3c6d8;font-size:12px}#buildingSourceDetails summary{cursor:pointer}#buildingSourceFields{overflow-wrap:anywhere}#buildingSourceFields dd{margin:4px 0 12px;color:#f7f9fc}</style>
 <style>#buildingInfoImage{display:block;width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin:12px 0}#buildingInfoImage[hidden]{display:none}#buildingInfoDescription{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6}</style>
-<aside id="buildingInfoPanel" class="glass" aria-label="Building information" hidden><button id="buildingInfoClose" aria-label="Close building information">×</button><h2 id="buildingInfoTitle">Building information</h2><p id="buildingInfoHint"></p><img id="buildingInfoImage" alt="" hidden><p id="buildingInfoDescription" hidden></p><button id="buildingFloorsOpen" hidden>Explore floors</button><p id="buildingFloorsNote"></p><dl id="buildingInfoFields"></dl><details id="buildingSourceDetails" hidden><summary>Source details</summary><dl id="buildingSourceFields"></dl></details></aside>
+<aside id="buildingInfoPanel" class="glass" aria-label="Building information" hidden><button id="buildingInfoClose" aria-label="Close building information">×</button><h2 id="buildingInfoTitle">Building information</h2><p id="buildingInfoHint"></p><img id="buildingInfoImage" alt="" hidden><p id="buildingInfoDescription" hidden></p><select id="buildingFloorChoice" aria-label="Floor to explore" hidden></select><button id="buildingFloorsOpen" hidden>Explore building floors</button><p id="buildingFloorsNote"></p><dl id="buildingInfoFields"></dl><details id="buildingSourceDetails" hidden><summary>Source details</summary><dl id="buildingSourceFields"></dl></details></aside>
 <style>#floorExplorer{color:#f7f9fc;background:#15212c;border:1px solid #ffffff38;border-radius:16px;width:min(1100px,94vw);max-width:94vw;height:min(780px,90vh);max-height:90vh;padding:0;overflow:hidden}#floorExplorer::backdrop{background:#081018d9}#floorExplorerHeader{padding:16px 20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}#floorExplorerHeader h2{font-size:17px;margin:0;flex:1}#floorExplorerHeader select{background:#243443;color:white;border:1px solid #ffffff38;border-radius:8px;padding:8px;max-width:220px}#floorExplorerTabs{display:flex;gap:4px;flex-wrap:wrap;padding:0 16px 12px;border-bottom:1px solid #ffffff20}#floorExplorerContent{height:calc(100% - 165px);min-height:100px;position:relative;background:#e7edf2;overflow:hidden}#floorExplorerContent canvas,#floorPlanView,#floorRenderImage{display:block;width:100%;height:100%}#floorPlanView svg{width:100%;height:100%}#floorRenderImage{object-fit:contain}#floorExplorerFooter{padding:10px 16px;display:flex;align-items:center;gap:12px;justify-content:space-between}#floorExplorerStatus{font-size:12px;color:#b3c6d8;white-space:pre-line}#buildingFloorsNote{font-size:12px;color:#b3c6d8;line-height:1.4}#buildingFloorsOpen{border-color:#75c9ff66;width:100%;margin-top:12px}@media(max-width:650px){#floorExplorerHeader{padding:10px}#floorExplorerTabs{padding:0 6px 6px}#floorExplorerContent{height:calc(100% - 220px)}#floorExplorerFooter{padding:8px;align-items:flex-start}#floorExplorerHeader h2{font-size:14px}}</style>
-<style>#floorExplorer[open]{display:flex;flex-direction:column}#floorExplorerHeader,#floorExplorerTabs,#floorExplorerFooter{flex-shrink:0}#floorExplorerContent{height:auto;flex:1;min-height:0}#floorExplorerFooter{min-height:48px}#floorExplorerTabs button[aria-selected="true"]{background:#1688ba44;border-color:#75c9ff}#floorExplorerTabs button:focus-visible{outline:2px solid #75c9ff}</style>
-<dialog id="floorExplorer" aria-labelledby="floorExplorerTitle"><div id="floorExplorerHeader"><h2 id="floorExplorerTitle">Building floors</h2><label>Floor <select id="floorExplorerSelect"></select></label><button id="floorExplorerClose" aria-label="Close floor explorer">×</button></div><div id="floorExplorerTabs" role="tablist" aria-label="Floor views"><button role="tab" data-floor-mode="plan" aria-selected="true">Floor plan</button><button role="tab" data-floor-mode="perspective" aria-selected="false">3D view</button><button role="tab" data-floor-mode="top" aria-selected="false">Top 3D view</button><button role="tab" data-floor-mode="perspective-image" aria-selected="false">3D image</button><button role="tab" data-floor-mode="top-image" aria-selected="false">Top 3D image</button></div><div id="floorExplorerContent"><div id="floorPlanView"></div><img id="floorRenderImage" alt="Rendered floor" hidden></div><div id="floorExplorerFooter"><span id="floorExplorerStatus" role="status"></span><button id="floorExplorerDownload" disabled>Download view</button></div></dialog>
+<style>#buildingFloorChoice{width:100%;padding:10px;border:1px solid #75c9ff66;border-radius:8px;background:#243443;color:white}#floorExplorer{animation:floorReveal .45s ease-out}@keyframes floorReveal{from{opacity:0}to{opacity:1}}@media(prefers-reduced-motion:reduce){#floorExplorer{animation:none}}#floorExplorer[open]{display:flex;flex-direction:column}#floorExplorerHeader,#floorExplorerTabs,#floorExplorerFooter{flex-shrink:0}#floorExplorerContent{height:auto;flex:1;min-height:0}#floorExplorerFooter{min-height:48px}#floorExplorerTabs button[aria-selected="true"]{background:#1688ba44;border-color:#75c9ff}#floorExplorerTabs button:focus-visible{outline:2px solid #75c9ff}</style>
+<dialog id="floorExplorer" aria-labelledby="floorExplorerTitle"><div id="floorExplorerHeader"><h2 id="floorExplorerTitle">Building floors</h2><label>Floor <select id="floorExplorerSelect"></select></label><button id="floorExplorerClose" aria-label="Close floor explorer">×</button></div><div id="floorExplorerTabs" role="tablist" aria-label="Floor views"><button role="tab" data-floor-mode="plan" aria-selected="true">Floor plan</button><button role="tab" data-floor-mode="perspective" aria-selected="false">3D view</button><button role="tab" data-floor-mode="top" aria-selected="false">Top 3D view</button><button role="tab" data-floor-mode="perspective-image" aria-selected="false">3D image</button><button role="tab" data-floor-mode="top-image" aria-selected="false">Top 3D image</button></div><div id="floorExplorerContent"><div id="floorPlanView"></div><img id="floorRenderImage" alt="Rendered floor" hidden></div><div id="floorExplorerFooter"><span id="floorExplorerStatus" role="status"></span><button id="floorExplorerBack">Back to scene</button><button id="floorExplorerDownload" disabled>Download view</button></div></dialog>
 <style>#lightingPanel{position:fixed;right:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 190px);overflow:auto;padding:16px}#lightingPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#lightingPanel label{display:block;margin:14px 0}#lightingPanel label span{float:right;color:#b3c6d8}#lightingPanel input[type=range]{display:block;width:100%;margin-top:8px}#lightingPanel input[type=checkbox]{width:auto}#lightingPanel .presets{display:flex;gap:4px}#lightingPanel .presets button{flex:1;background:#ffffff14;padding:9px}#lightingPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#restoreLight{width:100%;border-color:#ffffff38}@media(max-width:650px){#lightingPanel{top:72px;right:8px;width:280px;max-height:calc(100% - 160px)}}
 </style><aside id="lightingPanel" class="glass" aria-label="Sun and sky controls" hidden>
 <h2><span id="lightHeading">Sun &amp; sky</span><button id="lightingClose" aria-label="Close lighting">×</button></h2>
