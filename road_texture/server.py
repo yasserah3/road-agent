@@ -1422,7 +1422,7 @@ def building_object(bid: str):
         folder = OBJECTS / oid
         OB.save(parts, folder)
         meta = {"name": b["name"], "file": "building", "format": "building", "building": bid,
-                "content_revision": uuid.uuid4().hex[:12],
+                "content_revision": uuid.uuid4().hex[:12], "floor_origin":shift.tolist(),
                 "scale": (old or {}).get("scale", 1.0), "turn": (old or {}).get("turn", 0),
                 "frame": "the building's own axes, its front towards the top of the map",
                 "width_m": round(float(size[0]), 3), "depth_m": round(float(size[2]), 3), "height_m": round(float(size[1]), 3),

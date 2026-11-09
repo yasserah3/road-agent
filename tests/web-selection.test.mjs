@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
-import {sanitizeObjectInfo,indexSceneObjects,entityFromHit,objectBounds,createSelectionHighlight} from '../road_texture/ui/web-selection.js';
+import {sanitizeObjectInfo,indexSceneObjects,entityFromHit,objectBounds,createSelectionHighlight,setupWebSelection} from '../road_texture/ui/web-selection.js';
 import {captureWebScene,unpackImages} from '../road_texture/ui/web-export.js';
 let count=0;async function test(name,run){await run();count++;console.log('PASS '+name);}
 function building(id,x){const group=new THREE.Group();group.position.set(x,0,0);group.userData={road_object:{id,name:'Villa <script>text</script>',kind:'building',building:'source1',size_m:[4,6,8],storeys:2,rooms:5,private_path:'do not export'},private_cache:'private'};const mesh=new THREE.Mesh(new THREE.BoxGeometry(4,6,8),new THREE.MeshStandardMaterial());mesh.position.y=3;group.add(mesh);return group;}
@@ -37,5 +37,19 @@ await test('emissive selection follows every mesh and transform without changing
  });
  let disposed=0;highlight.group.children[0].material.addEventListener('dispose',()=>disposed++);
  highlight.clear();assert.equal(disposed,1);assert.equal(highlight.group.children.length,0);assert.equal(root.children[0].material,original[0]);
+});
+await test('first building click waits for hero completion before a second click can select floors',async()=>{
+ const oldDocument=globalThis.document,oldWindow=globalThis.window,elements=new Map(),events=[],pending=[];
+ class Element{constructor(){this.children=[];}append(...nodes){this.children.push(...nodes);}replaceChildren(){this.children=[];}setAttribute(){}removeAttribute(){}addEventListener(){}}
+ globalThis.document={getElementById:id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},createElement:()=>new Element()};
+ globalThis.window={addEventListener(){},dispatchEvent:event=>events.push(event)};
+ try{
+  const scene=new THREE.Scene();scene.add(building('A',0),building('B',20));scene.updateMatrixWorld(true);
+  const api=setupWebSelection({THREE,scene,camera:new THREE.PerspectiveCamera(),renderer:{domElement:new Element()},onSelect:()=>new Promise(resolve=>pending.push(resolve))});
+  assert(api.select('A'));assert(api.isFocusing);assert.equal(events.at(-1).detail.floors_ready,false);assert.equal(api.select('A'),false);
+  pending.shift()(true);await Promise.resolve();assert.equal(api.isFocusing,false);assert.equal(events.at(-1).type,'road-building-focused');
+  assert(api.select('A'));assert.equal(events.at(-1).detail.floors_ready,true);assert.equal(pending.length,0);
+  api.select('B');api.clear();const before=events.length;pending.shift()(true);await Promise.resolve();assert.equal(events.length,before);assert.equal(api.selected,null);
+ }finally{globalThis.document=oldDocument;globalThis.window=oldWindow;}
 });
 console.log(`${count} web selection tests passed`);

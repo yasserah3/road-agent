@@ -72,6 +72,8 @@ class FloorViewsTests(baseline.RestoredBaseline):
         gltf=json.loads(data[20:20+struct.unpack_from('<I',data,12)[0]])
         tagged=[node['extras']['road_object'] for node in gltf['nodes'] if 'road_object' in node.get('extras',{})]
         self.assertEqual(len(tagged),2)
+        self.assertEqual(len(meta['floor_origin']),3)
+        self.assertTrue(all(len(info['floor_pose']['position'])==3 and len(info['floor_pose']['quaternion'])==4 and info['floor_origin']==meta['floor_origin'] for info in tagged))
         self.assertTrue(all(info['floor_revision'] and info['floor_scale']==[1,1,1] for info in tagged))
 
     def test_roof_is_not_offered_as_a_floor(self):
