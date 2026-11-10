@@ -832,7 +832,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       S.gen.mask = rec; S.gen.junctions = null;
       $('#satTexBox').hidden = !(rec.coords && rec.coords.key);
       // another mask: the speed-up files of other masks' textures go (app/caches.py)
-      if(otherMask) api('/api/caches/release', { method:'POST', headers:{'Content-Type':'application/json'},
+      if(otherMask && !window.LargeRoadAreas?.project()?.running) api('/api/caches/release', { method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ mask: rec.id }) })
         .then(r => { if(r && r.freed > 0) log(`Freed ${r.freed_text}: the speed-up files of earlier textures (Update 2D texture makes them again if it needs them).`); })
         .catch(() => {});
@@ -858,6 +858,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         drawBridges();
       }catch(_){}
       status('Ready.'); updateGen(); renderInfo(); renderMemory();
+      if(window.LargeRoadAreas)await window.LargeRoadAreas.maskChanged(rec,+$('#scale').value);
   }
   $('.load', genRow).addEventListener('click', e => { e.stopPropagation(); loadGen(); });
 
@@ -888,8 +889,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value }) });
         el.className = e.ok ? 'note' : 'note bad';
         el.textContent = `${fmtLen(e.width_m)} × ${fmtLen(e.height_m)} · ${fmt(e.width_px)} × ${fmt(e.height_px)} px · ${e.mpp.toFixed(3)} m a pixel · ${fmt(e.tiles)} tiles a map`
-          + (e.ok ? '' : `. Too big: ${e.problems.join('; ')}.`);
-        $('#btnCoords').disabled = !e.ok || CO.running;
+          + (e.ok ? '' : `. This area will be split into download-safe patches: ${e.problems.join('; ')}.`);
+        $('#btnCoords').disabled = e.width_px<64 || e.height_px<64 || CO.running;
       }catch(err){ el.className = 'note bad'; el.textContent = err.message; $('#btnCoords').disabled = true; }
     }, 250);
   }
@@ -949,6 +950,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   async function coStart(){
     if(CO.running) return;
     const s = await coSettings(true);
+    const estimate=await api('/api/coords/estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bounds:coBounds(),zoom:+$('#coZoom').value})});
+    if(window.LargeRoadAreas && (!estimate.ok||window.LargeRoadAreas.activeRequested()))return window.LargeRoadAreas.coordinates(coBounds(),+$('#coZoom').value);
     if(!s || !s.downloader){ log('Coordinates: set the path of Universal Maps Downloader\'s downloader.exe first (Downloader and PBF).', 'bad'); $('#coFiles').open = true; return; }
     const job = trackJob('Coordinates: downloading the maps and making the alpha');
     CO.running = true; $('#btnCoords').disabled = true; $('#btnCoordsStop').hidden = false;
@@ -1728,7 +1731,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   $('#exCancel').addEventListener('click', closeExport);
   $('#exportPop').addEventListener('pointerdown', e => { if(e.target === $('#exportPop')) closeExport(); });
   addEventListener('keydown', e => { if(e.key === 'Escape' && !$('#exportPop').hidden) closeExport(); });
-  $('#btn3d').addEventListener('click', openExport);
+  $('#btn3d').addEventListener('click',()=>{if(!window.LargeRoadAreas?.intercept('export'))openExport();});
   $('#exGo').addEventListener('click', () => { closeExport(); download3d({ ...EXPORT }); });
 
   async function download3d(choice){
@@ -6103,5 +6106,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   }
   $('#scale').addEventListener('input', renderInfo);
 
+  window.roadAreaBridge={mask:()=>S.gen.mask,source:()=>{
+    if($('#coordsBox').hidden===false && coFilled())return {kind:'coords',bounds:coBounds(),zoom:+$('#coZoom').value};
+    return S.gen.mask?{kind:'alpha',mask:S.gen.mask.id,mpp:+$('#scale').value}:null;
+  },snapshot:()=>S.gen.mask?textureSnapshot():{texture:{seed:+$('#seed').value,quality:+$('#quality').value,output_scale:+$('#outScale').value,marks:marksPayload(),materials:{street:$('#matStreet').value}},model:exportSettings(),layers:DEC.layers},
+  scope:project=>{const mask=S.gen.mask;if(!mask)return null;const p=project.patches.find(p=>p.id===mask.large_area?.patch);if(mask.large_area?.project===project.id&&p)return {patch:p.id,origin_m:p.m.slice(0,2),mpp:+$('#scale').value};if(mask.id===project.source_mask)return {origin_m:[0,0],mpp:+$('#scale').value};return null;},
+  useMask:async(mask,mpp)=>{$('#scale').value=mpp;mask.img=await loadImage(mask.url);await useGenMask(mask);document.querySelector('[data-tab="generate"]').click();},
+  enableExport:()=>{$('#btn3d').disabled=false;},log};
   renderPairs(); renderInfo(); updateGen(); updatePrime(); boot();
 })();

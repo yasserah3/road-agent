@@ -4749,8 +4749,6 @@ def coords_file(key: str, name: str):
     return FileResponse(path)
 
 
-app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
-
 
 def _port_in_use(port):
     import socket
@@ -4765,6 +4763,36 @@ def _running_version(port):
             return _json.loads(r.read().decode()).get("version") or "an older version (no version number)"
     except Exception:
         return None
+
+
+# Large road projects persist bounded coordinate/alpha patches and Active Area layers.
+from app import large_areas as LA
+
+def _large_mask_record(path,mpp,project,patch):
+    image_id=uuid.uuid4().hex[:12];path=Path(path);w,h=I.size_of(path)
+    meta={'pair':'','road_px':I.road_pixels(path),'large_area':{'project':project,'patch':patch,'mpp':mpp}}
+    mem.add_image(image_id,'gen_mask',path.name,path,w,h,I.sha256_file(path),meta)
+    return {'id':image_id,'role':'gen_mask','name':path.name,'width':w,'height':h,'url':f'/api/image/{image_id}',**meta}
+
+def _large_artifact(url):
+    from urllib.parse import urlsplit
+    aid=urlsplit(url).path.removeprefix('/api/download/')
+    if '/' in aid:raise ValueError('Invalid model artifact')
+    result=mem.artifact(aid)
+    if not result:raise ValueError('Model artifact is unavailable')
+    return result['path']
+
+def _large_generate(payload):
+    payload=dict(payload);layers=payload.pop('_area_layers',None);mode=payload.pop('_area_decal_mode','separate')
+    result=generate(payload)
+    if layers:apply_decals({'generation':result['id'],'layers':layers,'mode':mode,'seed':payload.get('seed',7),'mark_area':payload.get('mark_area'),'marks':payload.get('marks')})
+    return result
+
+
+_large_service=LA.Service(WORK/'large_areas',mem.image,_large_mask_record,COORDS,_coords_register,_large_generate,export3d,_large_artifact)
+LA.mount(app,_large_service)
+
+app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 
 
 if __name__ == "__main__":
