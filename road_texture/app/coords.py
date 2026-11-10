@@ -163,7 +163,9 @@ def load_settings(root):
         except (OSError, ValueError, AttributeError):
             pass
     if not s.get("pbf"):
-        for f in sorted((osm_tool_dir() / "cache").glob("*.sqlite")) if (osm_tool_dir() / "cache").is_dir() else []:
+        try: indexes=sorted((osm_tool_dir() / "cache").glob("*.sqlite"))
+        except OSError: indexes=[]  # Optional discovery must not prevent manual configuration.
+        for f in indexes:
             src = _index_source(f)
             if src and Path(src).exists():
                 s["pbf"], s["pbf_from"] = src, "the OSM tool's road index"
@@ -1344,6 +1346,8 @@ def _run(job, est, settings, root, register):
         try:
             job["result"] = build_area(est, settings, root, register, job)
             job["state"] = "done"
+            # City projects serialize heavy work; avoid an extra satellite-analysis pool per patch.
+            if settings.get("defer_analysis"):return
             # then the satellite analysis, in the background (app/sat_analysis.py)
             try:
                 from app import sat_analysis as SA
@@ -1522,7 +1526,7 @@ def build_area(est, settings, root, register, job=None):
     if osm_lines is not None and osm_lines.any():
         on = osm_lines & road
         area["osm_on_road"] = round(float(on.sum()) / max(1, int(osm_lines.sum())), 3)
-    if not road.any():
+    if not road.any() and not settings.get("allow_empty",False):
         raise ValueError("no road found on the street map: is it the street map without labels (id 66)? "
                          "Its colours may differ from the ones expected (workspace/coords/palette.json)")
 

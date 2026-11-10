@@ -923,6 +923,7 @@ const normalBuildKey = () => JSON.stringify([window.lastGeneration && window.las
 const buildKey=()=>roadPreview?JSON.stringify(['building-road-preview',roadPreview.scene_id,window.buildingSceneRevision?.(roadPreview.object)||roadPreview.content_revision]):normalBuildKey();
 
 async function loadRoadPreview(result,keep=false){
+  endLargeRoadScene();
   if(!renderer && !init())throw new Error('The 3D renderer is unavailable.');
   if(PATCHES)endPatches();stopPhoto();
   note('Loading the styled building road scene…');
@@ -960,6 +961,8 @@ async function refreshRoadPreview(){
 
 // keep: Update view, the same camera (and time of day and look); else the whole place framed
 async function generate(keep = false){
+  if(window.LargeRoadAreas?.intercept('model'))return;
+  endLargeRoadScene();
   if(busy) return;
   if(keep && roadPreview)return refreshRoadPreview();
   if(keep && window.updateTexture2D && !await window.updateTexture2D(true)) return;
@@ -1057,6 +1060,40 @@ async function generate(keep = false){
   }
   busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
 }
+
+// Download-sized road projects: load only completed selected patches, one model at a time.
+let LARGE_ROAD_SCENE=null;
+function disposeAreaModel(root){const mats=new Set(),textures=new Set();root.traverse(n=>{n.geometry?.dispose();for(const m of [].concat(n.material||[])){mats.add(m);for(const v of Object.values(m))if(v?.isTexture)textures.add(v);}});mats.forEach(m=>m.dispose());textures.forEach(t=>{t.dispose();t.source?.data?.close?.();});}
+
+function endLargeRoadScene(){if(LARGE_ROAD_SCENE){clearTimeout(LARGE_ROAD_SCENE.timer);LARGE_ROAD_SCENE.cancelled=true;LARGE_ROAD_SCENE=null;}}
+window.openLargeRoadScene=async(doc,ids)=>{
+  if(busy)throw new Error('Wait for the current 3D operation to finish.');
+  document.querySelector('[data-tab="view3d"]').click();if(!renderer&&!init())throw new Error('3D rendering is unavailable');
+  endLargeRoadScene();endPatches();endDots();dropBakes();if(world){scene.remove(world);disposeAreaModel(world);}
+  world=new THREE.Group();world.name='large-road-project';scene.add(world);roadPreview=null;worldBase=null;worldParts=null;
+  const state={id:doc.id,wanted:new Set(ids),loaded:new Map(),timer:null,cancelled:false};LARGE_ROAD_SCENE=state;
+  const patches=doc.patches.filter(p=>state.wanted.has(p.id)),bounds=new THREE.Box3();for(const p of patches){bounds.expandByPoint(new THREE.Vector3(p.m[0]-doc.width_m/2,0,p.m[1]-doc.height_m/2));bounds.expandByPoint(new THREE.Vector3(p.m[2]-doc.width_m/2,0,p.m[3]-doc.height_m/2));}
+  if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(60,bounds.getSize(new THREE.Vector3()).length()/2));
+  const tick=async()=>{
+    if(state.cancelled||LARGE_ROAD_SCENE!==state)return;
+    try{
+      const response=await fetch('/api/large-areas/'+state.id);if(!response.ok)throw new Error('Could not read road project progress');const latest=await response.json();
+      for(const patch of latest.patches){
+        if(state.cancelled||LARGE_ROAD_SCENE!==state)return;
+        if(!state.wanted.has(patch.id)||patch.model_state!=='ready'||patch.model_revision!==latest.revision||state.loaded.get(patch.id)?.url===patch.model)continue;
+        const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled){disposeAreaModel(gltf.scene);return;}
+        const old=state.loaded.get(patch.id);if(old){world.remove(old.root);disposeAreaModel(old.root);}
+        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[];try{const r=await fetch(patch.model.replace('.glb','.json'));lamps=(await r.json()).lamps||[];}catch(_){}
+        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));
+      }
+      note(`Road area: ${state.loaded.size} of ${state.wanted.size} selected patches visible. ${latest.stage}. Unfinished patches are hidden.`);
+      $('#btnPhoto').disabled=!state.loaded.size;$('#btnSaveImg').disabled=!state.loaded.size;$('#btnBake').disabled=!state.loaded.size;$('#btnExportWeb').disabled=!state.loaded.size;$('#btnScene3dUpdate').disabled=false;
+      builtFrom='large-area:'+doc.id;
+      if(latest.running)state.timer=setTimeout(tick,1200);
+    }catch(error){note('Road project: '+error.message,true);if(!state.cancelled)state.timer=setTimeout(tick,2500);}
+  };
+  tick();
+};
 
 // ----------------------------------------------------------------- big maps in patches
 // A big map's model comes in patches of 1 km (server.py /api/patches, app/patches.py):
@@ -1537,7 +1574,7 @@ async function swapParts(res, job){
 function staleCheck(){
   const b = $('#btnScene3dUpdate');
   if(!b) return;
-  const stale = !!(world && builtFrom && buildKey() !== builtFrom);
+  const stale = !!(world && builtFrom && !LARGE_ROAD_SCENE && buildKey() !== builtFrom);
   b.classList.toggle('attention', stale);
   b.title = stale ? 'The materials or settings changed since this scene was built: update it, keeping the camera'
                   : 'Build the scene again with the current materials and settings, keeping the camera';
