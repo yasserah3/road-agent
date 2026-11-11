@@ -1217,9 +1217,9 @@ def update_object(oid: str, payload: dict):
         m["turn"] = int(payload["turn"]) % 4      # quarter turns, for objects modelled facing elsewhere
     if "properties" in payload:
         props=PI.clean(payload["properties"])
-        if not m.get('building') and props.get('units'):
+        if not m.get('building') and (props.get('units') or props.get('floors')):
             from app.imported_building import validate_units
-            try:validate_units(props['units'])
+            try:validate_units(props.get('units',[]),props.get('floors'))
             except ValueError as error:raise HTTPException(400,str(error))
         m["properties"] = props
         m['content_revision']=uuid.uuid4().hex[:12]

@@ -5,6 +5,7 @@ export function sanitizeProperties(raw) {
   for(const [key,limit] of Object.entries({name:160,description:4000,category:100,status:100}))out[key]=String(raw[key]||'').trim().slice(0,limit);
   out.image=typeof raw.image==='string' && /^[0-9a-f]{64}$/.test(raw.image)?raw.image:'';
   out.custom=(Array.isArray(raw.custom)?raw.custom:[]).slice(0,30).filter(f=>f && typeof f==='object' && String(f.label||'').trim()).map(f=>({label:String(f.label).trim().slice(0,100),value:String(f.value||'').trim().slice(0,2000)}));
+  if(Array.isArray(raw.floors))out.floors=raw.floors.slice(0,200).filter(f=>f&&Number.isInteger(f.number)&&f.number>0&&f.number<=200&&Number.isFinite(f.elevation_m)&&f.elevation_m>=0&&Number.isFinite(f.height_m)&&f.height_m>=.5&&f.height_m<=100).map(f=>({number:f.number,elevation_m:f.elevation_m,height_m:f.height_m}));
   if(Array.isArray(raw.units))out.units=raw.units.slice(0,1000).filter(u=>u&&typeof u==='object').map((u,i)=>({
     id:String(u.id||'unit_'+(i+1)).slice(0,80),number:String(u.number||i+1).slice(0,40),floor:Math.max(1,Math.min(200,Math.trunc(Number(u.floor)||1))),floor_id:String(u.floor_id||'').slice(0,80),
     status:u.status==='unavailable'?'unavailable':'available',room_ids:Array.isArray(u.room_ids)?u.room_ids.slice(0,500).map(String):[],room_count:Math.max(0,Math.min(500,Number(u.room_count)||0)),

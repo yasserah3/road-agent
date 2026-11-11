@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 4
+VERSION = 5
 
 
 def plan(model, index, base):
@@ -78,16 +78,19 @@ def build_imported(folder,meta):
     """Slice the actual imported mesh at explicitly authored floor elevations; never infer rooms."""
     from app import objects as OB, patches as PT
     units=(meta.get('properties') or {}).get('units') or []
-    if not units:return None,{'available':False,'reason':'Define units, floor elevations and bounds in Building properties for this imported model.','floors':[]}
-    signature=hashlib.sha256(json.dumps([VERSION,meta.get('content_revision'),units],sort_keys=True).encode()).hexdigest()[:20]
+    definitions=(meta.get('properties') or {}).get('floors') or []
+    if not definitions:
+        definitions=[{'number':n,'elevation_m':next(u['elevation_m'] for u in units if u['floor']==n),'height_m':next(u['height_m'] for u in units if u['floor']==n)} for n in sorted({u['floor'] for u in units})]
+    if not definitions:return None,{'available':False,'reason':'No saved floors for this imported model. Open Imported Building Setup, apply the detected floors, save properties, then update the 3D scene and export again.','floors':[]}
+    signature=hashlib.sha256(json.dumps([VERSION,meta.get('content_revision'),definitions,units],sort_keys=True).encode()).hexdigest()[:20]
     target=Path(folder)/'floor-views'/signature;manifest=target/'manifest.json'
     if manifest.exists():return target,json.loads(manifest.read_text())
     target.mkdir(parents=True,exist_ok=True);parts=OB.load_saved(Path(folder));images=[];materials=[];meshes=[]
     scatter={'objects':{'imported':{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'imported','object':'imported','x':0,'y':0,'a':0}]}]}
     M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
     floors=[]
-    for number in sorted({u['floor'] for u in units}):
-        own=[u for u in units if u['floor']==number];base=own[0]['elevation_m'];height=own[0]['height_m'];output=[]
+    for definition in sorted(definitions,key=lambda f:f['elevation_m']):
+        number=definition['number'];own=[u for u in units if u['floor']==number];base=definition['elevation_m'];height=definition['height_m'];output=[];slabs=[]
         for mesh in meshes:
             prims=[]
             for primitive in mesh['primitives']:
@@ -98,6 +101,12 @@ def build_imported(folder,meta):
                     q['positions']=q['positions'][:,[0,2,1]]
                     if q.get('normals') is not None:q['normals']=q['normals'][:,[0,2,1]]
                     prims.append(q)
+                    if not own:
+                        triangles=q['positions'][q['indices'].reshape(-1,3)]
+                        for tri in triangles:
+                            if max(tri[:,1])-min(tri[:,1])<.01 and base-.04<=float(tri[:,1].mean())<=base+.25:
+                                polygon=Polygon(tri[:,[0,2]])
+                                if polygon.is_valid and polygon.area>.0001:slabs.append(polygon)
             if prims:output.append({'name':mesh['name'],'primitives':prims})
         identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images)
         bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2];rooms=[]
@@ -105,5 +114,10 @@ def build_imported(folder,meta):
             r=u.get('bounds',bounds);x,z,X,Z=r
             polygon=Polygon(u.get('polygon') or [[x,z],[X,z],[X,Z],[x,Z]]);label=polygon.representative_point()
             rooms.append({'id':u['id'],'name':'Unit '+u['number'],'points':list(polygon.exterior.coords)[:-1],'holes':[],'label':[label.x,label.y],'area_m2':polygon.area})
-        floors.append({'id':identity,'number':number,'name':'Floor '+str(number),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
+        outlines=[]
+        if slabs:
+            footprint=unary_union(slabs).simplify(.005,preserve_topology=True)
+            for polygon in ([footprint] if footprint.geom_type=='Polygon' else getattr(footprint,'geoms',[])):
+                if polygon.geom_type=='Polygon':outlines.append({'points':list(polygon.exterior.coords)[:-1],'holes':[list(r.coords)[:-1] for r in polygon.interiors]})
+        floors.append({'id':identity,'number':number,'name':'Floor '+str(number),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':outlines,'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
     doc={'available':True,'revision':meta.get('content_revision',''),'source_revision':-1,'floors':floors,'version':VERSION};manifest.write_text(json.dumps(doc));return target,doc
