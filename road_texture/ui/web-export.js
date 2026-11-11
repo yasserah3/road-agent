@@ -199,6 +199,7 @@ async function viewerRuntime() {
     home();
     const {setupWebLighting} = await import(moduleURL(libs.lighting));
     const lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
     const mode = document.getElementById('mode');
     const clearKeys = () => keys.clear();

@@ -14,7 +14,54 @@ export function captureBakedLight(THREE, renderer, bake, vertex, fragment) {
     walls: walls ? {map: read(walls.map), pos: walls.pos.toArray(), mats: walls.mats.map(m => m.toArray()), rects: walls.rects.map(r => r.toArray())} : null};
 }
 
-export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL}) {
+// One running calculation and one replaceable pending request. The embedded viewer
+// must never fall back to doing atmospheric scattering on its rendering thread.
+export function createSkyScheduler({source,moduleURL,WorkerClass=globalThis.Worker,timeoutMs=30000}) {
+  let worker=null,workerURL=null,active=null,pending=null,serial=0,timeout=null,closed=false;
+  const cache=new Map();
+  const settle=(job,value,error)=>job?.waiters.forEach(w=>error?w.reject(error):w.resolve(value));
+  const fail=error=>{clearTimeout(timeout);worker?.terminate();worker=null;settle(active,null,error);settle(pending,null,error);active=pending=null;};
+  const start=job=>{
+    try{
+      if(!worker){
+        if(!WorkerClass)throw new Error('This browser cannot generate a sky in the background. The current sky has been kept.');
+        if(!workerURL){
+          const skyURL=moduleURL(source);
+          const code=`import {buildSkyMaps} from ${JSON.stringify(skyURL)};self.onmessage=e=>{const {id,...args}=e.data;try{const maps=buildSkyMaps(args);self.postMessage({id,maps},[maps.plain.buffer,maps.disc.buffer]);}catch(error){self.postMessage({id,error:error.message});}};`;
+          workerURL=moduleURL(code);
+        }
+        worker=new WorkerClass(workerURL,{type:'module'});const current=worker;
+        worker.onerror=event=>{event.preventDefault?.();if(worker===current)fail(new Error('Sky generation could not start in this browser. The current sky has been kept.'));};
+        worker.onmessage=({data})=>{
+          if(!active||data.id!==active.id)return;
+          clearTimeout(timeout);const job=active;active=null;
+          if(data.error)settle(job,null,new Error(data.error));
+          else{cache.set(job.key,data.maps);while(cache.size>8)cache.delete(cache.keys().next().value);settle(job,data.maps);}
+          const next=pending;pending=null;if(next)start(next);
+        };
+      }
+      active=job;timeout=setTimeout(()=>fail(new Error('Sky generation timed out. The current sky has been kept.')),timeoutMs);
+      worker.postMessage({id:job.id,...job.args});
+    }catch(error){fail(error);settle(job,null,error);}
+  };
+  return {
+    request(args){
+      if(closed)return Promise.reject(new Error('Sky generation is closed.'));
+      const key=JSON.stringify(args);
+      if(cache.has(key)){settle(pending,null);pending=null;const value=cache.get(key);cache.delete(key);cache.set(key,value);return Promise.resolve(value);}
+      return new Promise((resolve,reject)=>{
+        const waiter={resolve,reject};
+        if(active?.key===key){settle(pending,null);pending=null;active.waiters.push(waiter);return;}
+        if(pending?.key===key){pending.waiters.push(waiter);return;}
+        const job={id:++serial,key,args,waiters:[waiter]};
+        if(active){settle(pending,null);pending=job;}else start(job);
+      });
+    },
+    dispose(){closed=true;settle(active,null);settle(pending,null);active=pending=null;clearTimeout(timeout);worker?.terminate();worker=null;cache.clear();}
+  };
+}
+
+export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL,skyScheduler}) {
   const $ = id => document.getElementById(id);
   const sun = scene.children.find(o => o.isDirectionalLight);
   if (!sun) { $('lightingToggle').hidden = true; return null; }
@@ -45,7 +92,9 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   let initialElevation = THREE.MathUtils.radToDeg(Math.asin(direction.y));
   const settings = {mode: 'saved', azimuth: initialAzimuth, elevation: initialElevation, rotation: 0, sun: 100, sky: 0, lamps: 100};
   const ids = {azimuth: 'sunAzimuth', elevation: 'sunElevation', rotation: 'skyRotate', sun: 'sunPower', sky: 'skyPower', lamps: 'lampPower'};
-  let uniforms = null, activeSky = null, generated = null, timer = null, revision = 0, lightDirty = false, skyBuilderPromise = null;
+  let uniforms = null, activeSky = null, generated = null, timer = null, revision = 0, lightDirty = false, scheduler=skyScheduler;
+  const physicalCache=new Map();
+  const trimPhysicalCache=()=>{for(const [key,value] of physicalCache){if(physicalCache.size<=8)break;if(value.bg===scene.background||value.bg===saved.background)continue;value.bg.dispose();if(value.env!==value.bg)value.env.dispose();physicalCache.delete(key);}};
   const decodeMap = map => {
     const bytes = Uint8Array.from(atob(map.pixels), c => c.charCodeAt(0));
     const t = new THREE.DataTexture(new globalThis[map.array](bytes.buffer), map.width, map.height, THREE.RGBAFormat, map.type);
@@ -101,7 +150,8 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     const skyAffectsSun = settings.mode === 'hdri' || (settings.mode === 'saved' && data.skyCurrent && data.skyCurrent !== 'physical');
     sun.intensity = base.sun * settings.sun / 100 * (skyAffectsSun ? Math.pow(2,settings.sky) : 1);
     scene.environmentIntensity = base.env * Math.pow(2, settings.sky); scene.backgroundIntensity = base.bg * Math.pow(2, settings.sky);
-    const rotate = THREE.MathUtils.degToRad(settings.rotation);
+    // Physical skies are generated once at north, then rotated to the current bearing.
+    const rotate = THREE.MathUtils.degToRad(settings.rotation-(activeSky?.physical?settings.azimuth:0));
     scene.backgroundRotation.y = (settings.mode === 'saved' ? saved.br.y : 0) + rotate;
     scene.environmentRotation.y = (settings.mode === 'saved' ? saved.er.y : 0) + rotate;
     const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
@@ -115,38 +165,47 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     moveSun(); sync();
   };
   const makeNight = () => {
-    const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
-    const ctx = canvas.getContext('2d'), gradient = ctx.createLinearGradient(0,0,0,256);
+    // Match physical-map dimensions so night does not force a different PMREM
+    // cube size and another scene-wide material shader variant on first use.
+    const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 128;
+    const ctx = canvas.getContext('2d'), gradient = ctx.createLinearGradient(0,0,0,128);
     gradient.addColorStop(0,'#020309'); gradient.addColorStop(0.5,'#16213a'); gradient.addColorStop(1,'#06080e');
-    ctx.fillStyle = gradient; ctx.fillRect(0,0,512,256);
+    ctx.fillStyle = gradient; ctx.fillRect(0,0,256,128);
     const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.mapping = THREE.EquirectangularReflectionMapping; return t;
   };
   const rebuildSky = async token => {
     try {
       if (settings.mode === 'saved') return;
-      const mode = settings.mode;
+      const mode = settings.mode,elevation=Math.round(settings.elevation*10)/10;
+      const key=mode==='night'?'night':'physical:'+elevation;
       let bg, env, color, base, exposure, fog;
-      if (mode === 'night') {
-        bg = env = makeNight(); color = new THREE.Color(0x9fb6ff); base = {sun: 0.12, env: 0.15, bg: 1}; exposure = 0.9; fog = new THREE.Color(0x070b16);
-      } else {
-        skyBuilderPromise = skyBuilderPromise || import(moduleURL(libs.sky));
-        const {buildSkyMaps} = await skyBuilderPromise;
+      let cached=physicalCache.get(key);
+      if(!cached&&mode==='night'){
+        const texture=makeNight();cached={bg:texture,env:texture,color:new THREE.Color(0x9fb6ff),base:{sun:.12,env:.15,bg:1,physical:true},fog:new THREE.Color(0x070b16)};
+        physicalCache.set(key,cached);
+      }
+      if(!cached){
+        $('lightingStatus').textContent='Updating sky… You can keep moving around the scene.';
+        scheduler ||= createSkyScheduler({source:libs.sky,moduleURL});
+        const sky=await scheduler.request({elevation:THREE.MathUtils.degToRad(elevation),azimuth:0,width:256,height:128,discScale:1e-3});
         if (token !== revision) return;
-        const sky = buildSkyMaps({elevation: THREE.MathUtils.degToRad(settings.elevation), azimuth: THREE.MathUtils.degToRad(settings.azimuth), width:256, height:128, discScale:1e-3});
+        if(!sky)return;
         const tex = pixels => {const t = new THREE.DataTexture(pixels, sky.width, sky.height, THREE.RGBAFormat, THREE.HalfFloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.LinearSRGBColorSpace; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;};
         bg = tex(sky.disc); env = tex(sky.plain); color = new THREE.Color().fromArray(sky.sun.color);
-        base = {sun: sky.sun.irradiance, env:1, bg:1};
+        base = {sun: sky.sun.irradiance, env:1, bg:1,physical:true};
         const Y = sky.skyIrradiance[0]*0.2126 + sky.skyIrradiance[1]*0.7152 + sky.skyIrradiance[2]*0.0722;
-        exposure = (mode === 'dawn' ? 0.7 : 1) * Math.PI / Math.max(sky.sun.irradiance * Math.sin(THREE.MathUtils.degToRad(settings.elevation)) + Y, 1e-6);
         fog = new THREE.Color().fromArray(sky.horizon);
+        cached={bg,env,color,base,fog,irradiance:Y};physicalCache.set(key,cached);
       }
-      if (token !== revision) {bg.dispose(); if (env !== bg) env.dispose(); return;}
+      if(token!==revision)return;
+      ({bg,env,color,base,fog}=cached);
+      exposure=mode==='night'?.9:(mode==='dawn'?.7:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
       scene.background = bg; scene.environment = env; sun.color.copy(color); activeSky = base;
       renderer.toneMappingExposure = exposure; scene.fog = new THREE.FogExp2(fog, mode === 'night' ? 0.0005 : 0.00035);
       fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
-      if (generated) {generated.bg.dispose(); if (generated.env !== generated.bg) generated.env.dispose();} generated = {bg, env};
-      applyStrength();
-    } catch (error) {$('lightingStatus').textContent = 'Could not update sky: ' + error.message; console.error(error);}
+      generated = {bg, env};
+      applyStrength();trimPhysicalCache();$('lightingStatus').textContent='Live lighting.';
+    } catch (error) {if(token===revision)$('lightingStatus').textContent = 'Could not update sky: ' + error.message; console.error(error);}
   };
   const restore = () => {
     lightDirty = false;
@@ -203,7 +262,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if ((key === 'azimuth' || key === 'elevation') && settings.mode === 'saved') settings.mode = 'day';
     // Any lighting edit invalidates the saved bake, including rotation and strength.
     setBake(false); $('bakedLight').disabled = true; applyStrength();
-    if ((key === 'azimuth' || key === 'elevation') && settings.mode !== 'hdri') {clearTimeout(timer); const token = ++revision; timer = setTimeout(() => rebuildSky(token), 120);}
+    if ((key === 'elevation'||key === 'azimuth'&&!activeSky?.physical) && !['hdri','night'].includes(settings.mode)) {clearTimeout(timer); const token = ++revision; timer = setTimeout(() => rebuildSky(token), 120);}
   };
   $('bakedLight').onchange = () => {setBake($('bakedLight').checked); applyStrength();};
   restore();
@@ -221,5 +280,6 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if(data.bake)for(const item of lamps)if(item.o.material&&item.o.material.transparent&&item.o.material.map)item.visible=false;
     generated=null;restore();
   }
-  return {settings, restore, tick, selectSky, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: !!data.bake};
+  const dispose=()=>{revision++;clearTimeout(timer);scheduler?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
+  return {settings, restore, tick, selectSky,dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: !!data.bake};
 }
