@@ -54,6 +54,24 @@ class ImportedSetupAPI(RestoredBaseline):
         result=analyze([part],{'width_m':5,'depth_m':1,'height_m':10})
         self.assertEqual(len(result['floors']),1);self.assertEqual(result['floors'][0]['source'],'manual fallback');self.assertEqual(result['named_units'],[])
 
+    def test_floors_export_without_any_units_and_keep_building_identity(self):
+        obj=self.import_building();root='/api/objects/'+obj['id']
+        suggestions=self.client.get(root+'/imported-setup').json()['floors']
+        result=self.client.post(root,json={'properties':{'floors':suggestions,'units':[]}})
+        self.assertEqual(result.status_code,200,result.text);meta=result.json()
+        self.assertEqual(len(meta['properties']['floors']),3);self.assertEqual(meta['properties']['units'],[])
+        catalog=self.client.get(root+'/floors').json();self.assertTrue(catalog['available']);self.assertEqual(len(catalog['floors']),3)
+        for floor in catalog['floors']:
+            self.assertFalse(floor['plan']['units_defined']);self.assertEqual(floor['plan']['rooms'],[])
+            self.assertTrue(floor['plan']['outlines']);self.assertEqual(self.client.get(floor['url']).content[:4],b'glTF')
+        from app import objects as OB,model3d as M3
+        from types import SimpleNamespace
+        from shapely.geometry import box
+        meshes=[]
+        M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),{'objects':{'o':{'meta':meta,'parts':OB.load_saved(self.server.OBJECTS/obj['id'])}},'placements':[{'auto':{},'items':[{'id':'o','object':'o','x':0,'y':0,'a':0}]}]},1,1,1,0,0,0,[],[],meshes)
+        info=meshes[0]['instance_info'][0];self.assertEqual(info['kind'],'building');self.assertEqual(len(info['properties']['floors']),3);self.assertIn('floor_pose',info)
+        self.assertEqual(self.client.get(root+'/floors',params={'revision':'stale'}).status_code,409)
+
     def test_invalid_polygons_are_not_persisted_as_walkable_boundaries(self):
         from app.property_info import clean
         invalid=[{'id':'crossed','polygon':[[0,0],[2,2],[0,2],[2,0]]},{'id':'nan','polygon':[[0,0],[2,0],[float('nan'),2]]}]

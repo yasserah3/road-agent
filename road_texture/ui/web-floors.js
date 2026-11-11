@@ -10,6 +10,7 @@ export function floorPlanSVG(plan,scale=[1,1,1],title='Floor plan') {
   const [x0,z0,x1,z1]=[b[0]*sx,b[1]*sz,b[2]*sx,b[3]*sz],span=Math.max(x1-x0,z1-z0,1),pad=span*.12,font=span*.026;
   const n=value=>Number(value).toFixed(4),dimension=value=>Number(Number(value).toFixed(2)).toString(),point=p=>`${n(p[0]*sx)},${n(p[1]*sz)}`;
   const path=points=>'M '+points.map(point).join(' L ')+' Z';
+  const outlines=(plan.outlines||[]).map(shape=>`<path d="${[shape.points,...shape.holes||[]].map(path).join(' ')}" fill="#deebf6" fill-rule="evenodd" stroke="#344754" stroke-width="${n(span*.003)}"/>`).join('');
   const polygons=(plan.rooms||[]).map((room,i)=>{
     const shape=[room.points,...room.holes||[]].map(path).join(' ');
     return `<path d="${shape}" fill="${i%2?'#dcead6':'#deebf6'}" fill-rule="evenodd" stroke="#9dafb8" stroke-width="${n(span*.0015)}"/><text x="${n(room.label[0]*sx)}" y="${n(room.label[1]*sz)}" text-anchor="middle" font-size="${n(font)}">${escapeXML(room.name)}<tspan x="${n(room.label[0]*sx)}" dy="${n(font*1.3)}">${n(room.area_m2*sx*sz).replace(/0+$/,'').replace(/\.$/,'')} m²</tspan></text>`;
@@ -20,7 +21,7 @@ export function floorPlanSVG(plan,scale=[1,1,1],title='Floor plan') {
   const openings=(plan.openings||[]).map(opening=>line(opening,'#ffffff',width(opening)*1.1)+line(opening,opening.kind==='door'?'#aa7330':'#1688ba',width(opening)*.3)).join('');
   const holes=(plan.holes||[]).map(r=>`<rect x="${n(r[0]*sx)}" y="${n(r[2]*sz)}" width="${n((r[1]-r[0])*sx)}" height="${n((r[3]-r[2])*sz)}" fill="#fff" stroke="#738491" stroke-width="${n(span*.003)}" stroke-dasharray="${n(span*.015)}"/>`).join('');
   const columns=(plan.columns||[]).map(r=>`<rect x="${n(r[0]*sx)}" y="${n(r[1]*sz)}" width="${n((r[2]-r[0])*sx)}" height="${n((r[3]-r[1])*sz)}" fill="#344754"/>`).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${n(x0-pad)} ${n(z0-pad)} ${n(x1-x0+pad*2)} ${n(z1-z0+pad*2)}" role="img" aria-label="${escapeXML(title)}"><title>${escapeXML(title)}</title><rect x="${n(x0-pad)}" y="${n(z0-pad)}" width="${n(x1-x0+pad*2)}" height="${n(z1-z0+pad*2)}" fill="#fafcfd"/><g font-family="Arial,sans-serif" fill="#263f50"><rect x="${n(x0)}" y="${n(z0)}" width="${n(x1-x0)}" height="${n(z1-z0)}" fill="#edf1f4"/>${polygons}${walls}${openings}${holes}${columns}<text x="${n((x0+x1)/2)}" y="${n(z1+pad*.65)}" text-anchor="middle" font-size="${n(font)}">${dimension(x1-x0)} × ${dimension(z1-z0)} m</text><text x="${n(x0)}" y="${n(z0-pad*.4)}" font-size="${n(font)}">${escapeXML(title)} · top = −Z</text></g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${n(x0-pad)} ${n(z0-pad)} ${n(x1-x0+pad*2)} ${n(z1-z0+pad*2)}" role="img" aria-label="${escapeXML(title)}"><title>${escapeXML(title)}</title><rect x="${n(x0-pad)}" y="${n(z0-pad)}" width="${n(x1-x0+pad*2)}" height="${n(z1-z0+pad*2)}" fill="#fafcfd"/><g font-family="Arial,sans-serif" fill="#263f50"><rect x="${n(x0)}" y="${n(z0)}" width="${n(x1-x0)}" height="${n(z1-z0)}" fill="#edf1f4"/>${outlines}${polygons}${walls}${openings}${holes}${columns}<text x="${n((x0+x1)/2)}" y="${n(z1+pad*.65)}" text-anchor="middle" font-size="${n(font)}">${dimension(x1-x0)} × ${dimension(z1-z0)} m</text><text x="${n(x0)}" y="${n(z0-pad*.4)}" font-size="${n(font)}">${escapeXML(title)} · top = −Z</text></g></svg>`;
 }
 
 export function restoreFloorScene(asset,images) {
@@ -59,7 +60,7 @@ export function canSelectBuildingFloor(selectedId,focusedId,focusing=false) {
 }
 
 export function unitsForFloor(floor,info,index=0) {
-  const number=floor.number||index+1,rooms=floor.plan?.rooms||[];
+  const number=floor.number||index+1,rooms=floor.plan?.rooms||[];if(floor.plan?.units_defined===false)return [];
   const authored=(info?.properties?.units||[]).filter(u=>u.floor_id?u.floor_id===floor.id:u.floor===number);
   const records=authored.length?authored:[{id:floor.id+'_unit',number:String(number)+'01',status:'available',room_ids:[...new Set(rooms.map(r=>r.id))],gallery:[]}];
   return records.map(u=>{
@@ -125,7 +126,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
   const renderPanel=()=>{
     if(!chosen)return;const list=unitsForFloor(chosen,info,items.indexOf(chosen)),counts=unitCounts(list);panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorMiniSection').hidden=true;$('floorExploreAction').hidden=true;
     $('floorExplorerTitle').textContent=unit?'Unit '+unit.number:chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
-    $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:'Choose an apartment on the plan or in the 3D view.';
+    $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:list.length?'Choose an apartment on the plan or in the 3D view.':'No apartments have been assigned to this floor. You can orbit and zoom to inspect it.';
     const fields=$('floorUnitFields');fields.replaceChildren();
     if(unit){field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}
     else {field(fields,'Floor number',chosen.number||items.indexOf(chosen)+1);field(fields,'Units',counts.total);field(fields,'Units available',counts.available);field(fields,'Units not available',counts.unavailable);}

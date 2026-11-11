@@ -15,8 +15,6 @@ export function validateUnitBoundary(p,units,id,number,footprint,G){
 }
 export function validateImportedSetup(floors,units,footprint,G){
  validateFloorBands(floors);
- if(!units.length)throw new Error('Draw at least one unit.');
- if(floors.some(f=>!units.some(u=>u.floor===f.number)))throw new Error('Define at least one unit on every floor, or delete unused floor suggestions.');
  for(const u of units){
   if(!String(u.number).trim())throw new Error('Every unit needs a number.');
   const f=floors.find(f=>f.number===u.floor);

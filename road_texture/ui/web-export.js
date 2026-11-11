@@ -113,12 +113,13 @@ export async function loadWebLibraries() {
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
   const objects=new Map(),images=new Map();state.floorCatalog={};state.floorImages={};state.floorsIncluded=true;
-  const walk=node=>{const info=node.userData?.road_object;if(info?.kind==='building' && /^[0-9a-f]{12}$/.test(info.object_id||''))objects.set(info.object_id,info);for(const child of node.children||[])walk(child);};walk(state.scene.object);
+  const walk=node=>{const info=node.userData?.road_object;if((info?.kind==='building'||['fbx','glb','obj'].includes(info?.format)) && /^[0-9a-f]{12}$/.test(info.object_id||''))objects.set(info.object_id,info);for(const child of node.children||[])walk(child);};walk(state.scene.object);
   for(const [id,info] of objects){
     const query=new URLSearchParams({revision:info.floor_revision||'',source_revision:info.source_revision??-1});
     const response=await fetcher(new URL('/api/objects/'+id+'/floors?'+query,import.meta.url));
     if(!response.ok){let detail='Cannot export the building floors.';try{detail=(await response.json()).detail||detail;}catch(_){}throw new Error(detail);}
     const catalog=await response.json();state.floorCatalog[id]={available:!!catalog.available,reason:String(catalog.reason||''),floors:[]};
+    if(catalog.available&&catalog.floors?.length&&info.kind!=='building')throw new Error('Imported floor data changed. Update the 3D scene before exporting HTML again.');
     for(const floor of catalog.floors||[]){
       if(!/^[a-zA-Z][a-zA-Z0-9_-]{2,63}$/.test(floor.id)||!floor.url?.startsWith('/api/objects/'+id+'/floors/'+floor.id+'?'))throw new Error('Invalid floor asset. Update the building and retry.');
       const loaded=await loadModel(floor.url),root=loaded.scene;

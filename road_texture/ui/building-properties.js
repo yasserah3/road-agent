@@ -14,7 +14,7 @@
       <img id="bpImagePreview" alt="Building image preview" hidden>
       <button id="bpRemoveImage" class="btn secondary" type="button">Remove image</button>
       <p class="note">PNG, JPEG or WebP, up to 5 MB. Images are resized and included in the HTML export.</p>
-      <h3>Units / apartments</h3><p class="note">Group rooms into units, set availability and upload rendered gallery shots. An unassigned floor is exported as a single unit.</p><div id="bpUnits"></div><h3>Custom fields</h3><div id="bpCustom"></div>
+      <h3>Units / apartments</h3><p class="note">Save imported floors independently, then optionally define apartments, availability and gallery images.</p><div id="bpUnits"></div><h3>Custom fields</h3><div id="bpCustom"></div>
       <button id="bpAddField" class="btn secondary" type="button">Add custom field</button>
       <p id="bpError" role="alert"></p><p class="note">After saving, update the 3D view and export a new HTML file.</p>
       <div class="bp-actions"><button id="bpReset" type="button" class="btn secondary">Use shared properties</button>
@@ -35,7 +35,7 @@
       wrapper.append(label,value,remove);$('bpCustom').append(wrapper);
     };
     const read=()=>({name:$('bpName').value,description:$('bpDescription').value,category:$('bpCategory').value,status:$('bpStatus').value,image,
-      units:unitEditor.read(),custom:[...$('bpCustom').children].map(r=>({label:r.children[0].value,value:r.children[1].value})).filter(f=>f.label.trim())});
+      units:unitEditor.read(),floors:unitEditor.readFloors(),custom:[...$('bpCustom').children].map(r=>({label:r.children[0].value,value:r.children[1].value})).filter(f=>f.label.trim())});
     const save=async reset=>{
       if(busy)return;if(unitEditor.busy){$('bpError').textContent='Wait for gallery uploads to finish.';return;}lock(true);$('bpError').textContent='';
       try{await (reset?target.onReset():target.onSave(read()));dialog.close();}
@@ -55,7 +55,7 @@
       finally{lock(false);}
     };
     return sharedEditor={open(options){
-      if(dialog.open)return;target=options;const properties=options.properties||{};unitEditor.open(properties.units||[]);
+      if(dialog.open)return;target=options;const properties=options.properties||{};unitEditor.open(properties.units||[],properties.floors||[]);
       $('bpTitle').textContent=options.title||'Building properties';$('bpScope').textContent=options.note||'';
       for(const key of ['Name','Description','Category','Status'])$('bp'+key).value=properties[key.toLowerCase()]||'';
       $('bpCustom').replaceChildren();for(const field of properties.custom||[])row(field);

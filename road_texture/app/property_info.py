@@ -19,7 +19,19 @@ def clean(raw):
         if label:
             out["custom"].append({"label": label, "value": str(field.get("value") or "").strip()[:2000]})
     if isinstance(raw.get('units'),list):out['units']=clean_units(raw['units'])
+    if isinstance(raw.get('floors'),list):out['floors']=clean_floors(raw['floors'])
     return out
+
+
+def clean_floors(raw):
+    out=[];seen=set()
+    for f in raw[:200]:
+        if not isinstance(f,dict):continue
+        try:number=int(f['number']);base=float(f['elevation_m']);height=float(f['height_m'])
+        except (KeyError,TypeError,ValueError,OverflowError):continue
+        if number in seen or not 1<=number<=200 or not all(math.isfinite(v) for v in (base,height)) or not 0<=base<=20000 or not .5<=height<=100:continue
+        seen.add(number);out.append({'number':number,'elevation_m':base,'height_m':height})
+    return sorted(out,key=lambda f:f['elevation_m'])
 
 
 def clean_units(raw):

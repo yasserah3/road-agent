@@ -84,7 +84,14 @@ def unit_polygon(unit):
     return box(*unit['bounds']) if unit.get('bounds') else None
 
 
-def validate_units(units):
+def validate_units(units,floors=None):
+    if floors:
+        ordered=sorted(floors,key=lambda f:f['elevation_m'])
+        for a,b in zip(ordered,ordered[1:]):
+            if a['elevation_m']+a['height_m']>b['elevation_m']+.001:raise ValueError('Floor height bands must not overlap.')
+        for u in units:
+            f=next((f for f in floors if f['number']==u['floor']),None)
+            if f is None or abs(f['elevation_m']-u['elevation_m'])>.001 or abs(f['height_m']-u['height_m'])>.001:raise ValueError('Unit floor levels must match the saved floors.')
     for i,a in enumerate(units):
         pa=unit_polygon(a)
         if pa is None or not pa.is_valid or pa.area<.01:raise ValueError('Every imported unit needs a valid boundary.')

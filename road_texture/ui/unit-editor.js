@@ -1,14 +1,14 @@
 // Shared apartment/gallery authoring for Dynamic creation and imported source objects.
 (()=>{
  window.createUnitEditor=(host,getContext,showError)=>{
-  let units=[],busy=false;
+  let units=[],floorRecords=[],busy=false;
   const add=document.createElement('button');add.type='button';add.className='btn secondary';add.textContent='Add unit / apartment';
   const visual=document.createElement('button');visual.type='button';visual.className='btn primary';visual.textContent='Imported Building Setup · floors & units';
-  const list=document.createElement('div');host.append(visual,list,add);
+  const savedNote=document.createElement('p');savedNote.className='note';const list=document.createElement('div');host.append(visual,savedNote,list,add);
   const floors=()=>getContext()?.storeys?.filter(s=>s.kind==='floor')||[];
   const upload=async file=>{if(file.size>5*1048576)throw new Error('Images must be smaller than 5 MB.');const body=new FormData();body.append('file',file);const r=await fetch('/api/property-images',{method:'POST',body});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Image upload failed');return d.id;};
   function render(){
-   visual.hidden=!!floors().length||!getContext()?.id||!getContext()?.format||!!getContext()?.building;visual.disabled=busy;
+   visual.hidden=!!floors().length||!getContext()?.id||!getContext()?.format||!!getContext()?.building;visual.disabled=busy;savedNote.hidden=visual.hidden;savedNote.textContent=floorRecords.length?floorRecords.length+' saved floors. Units are optional; update the 3D scene before exporting.':'No saved floors. Open setup and apply the detected floors to include them in HTML exports.';
    list.replaceChildren();
    units.forEach((unit,index)=>{
     const card=document.createElement('details');card.open=true;card.style.cssText='border:1px solid #617789;border-radius:8px;padding:10px;margin:10px 0';
@@ -39,15 +39,15 @@
     const remove=document.createElement('button');remove.type='button';remove.textContent='Delete unit';remove.disabled=busy;remove.onclick=()=>{units.splice(index,1);render();};card.append(remove);list.append(card);
    });add.disabled=busy;
   }
-  add.onclick=()=>{const context=getContext()||{},storeys=floors(),floor=1,assigned=new Set(units.filter(u=>u.floor===floor).flatMap(u=>u.room_ids)),w=context.width_m||10,d=context.depth_m||10;units.push({id:'unit_'+crypto.randomUUID().replaceAll('-',''),number:String(units.length+1),floor,floor_id:storeys[0]?.id||'',status:'available',room_ids:(storeys[0]?.rooms||[]).map(r=>r.id).filter(id=>!assigned.has(id)),room_count:0,elevation_m:0,height_m:storeys[0]?.height_m||3,bounds:[-w/2,-d/2,w/2,d/2],gallery:[],plan_image:''});render();};
-  visual.onclick=async()=>{if(busy)return;busy=true;render();showError('Analyzing imported geometry…');try{const {openImportedBuildingSetup}=await import('./imported-building-setup.js');const result=await openImportedBuildingSetup(getContext(),units);if(result)units=result;showError('');}catch(e){showError(e.message);}finally{busy=false;render();}};
-  return {open(raw){units=structuredClone(raw||[]);for(const u of units){const index=floors().findIndex(s=>s.id===u.floor_id);if(index>=0)u.floor=index+1;}busy=false;render();},read(){
+  add.onclick=()=>{const context=getContext()||{},storeys=floors(),floor=floorRecords[0]?.number||1,assigned=new Set(units.filter(u=>u.floor===floor).flatMap(u=>u.room_ids)),w=context.width_m||10,d=context.depth_m||10;units.push({id:'unit_'+crypto.randomUUID().replaceAll('-',''),number:String(units.length+1),floor,floor_id:storeys[0]?.id||'',status:'available',room_ids:(storeys[0]?.rooms||[]).map(r=>r.id).filter(id=>!assigned.has(id)),room_count:0,elevation_m:floorRecords[0]?.elevation_m||0,height_m:floorRecords[0]?.height_m||storeys[0]?.height_m||3,bounds:[-w/2,-d/2,w/2,d/2],gallery:[],plan_image:''});render();};
+  visual.onclick=async()=>{if(busy)return;busy=true;render();showError('Analyzing imported geometry…');try{const {openImportedBuildingSetup}=await import('./imported-building-setup.js');const result=await openImportedBuildingSetup(getContext(),units,floorRecords);if(result){units=result.units;floorRecords=result.floors;}showError('');}catch(e){showError(e.message);}finally{busy=false;render();}};
+  return {open(raw,rawFloors=[]){units=structuredClone(raw||[]);floorRecords=structuredClone(rawFloors);for(const u of units){const index=floors().findIndex(s=>s.id===u.floor_id);if(index>=0)u.floor=index+1;}busy=false;render();},read(){
    if(busy)throw new Error('Wait for the unit images to finish uploading.');const used=new Set();
    for(const u of units){if(!u.number.trim()||!Number.isInteger(u.floor)||u.floor<1||u.floor>200)throw new Error('Every unit needs a number and a valid floor.');
     const floor=floors()[u.floor-1];if(floors().length){if(!floor)throw new Error('Select an existing floor for each unit.');u.floor_id=floor.id;if(floor.rooms.length&&!u.room_ids.length)throw new Error('Assign rooms to unit '+u.number+'.');for(const id of u.room_ids){if(!floor.rooms.some(r=>r.id===id)||used.has(u.floor+':'+id))throw new Error('A room must belong to exactly one unit on its floor.');used.add(u.floor+':'+id);}}
     else if(!u.bounds?.every(Number.isFinite)||u.bounds[2]<=u.bounds[0]||u.bounds[3]<=u.bounds[1]||!Number.isFinite(u.height_m)||u.height_m<.5||!Number.isFinite(u.elevation_m)||u.elevation_m<0||u.polygon&&!window.UnitBoundaries.valid(u.polygon))throw new Error('Imported units need valid boundaries, elevation and floor height.');
    }
    if(!floors().length)for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++)if(units[i].floor===units[j].floor){const a=units[i],b=units[j];if(Math.abs(a.elevation_m-b.elevation_m)>.001||Math.abs(a.height_m-b.height_m)>.001)throw new Error('Units on the same floor need the same elevation and height.');const G=window.UnitBoundaries;if(G?G.overlap(a.polygon||G.rectangle(a.bounds),b.polygon||G.rectangle(b.bounds)):Math.min(a.bounds[2],b.bounds[2])-Math.max(a.bounds[0],b.bounds[0])>.001&&Math.min(a.bounds[3],b.bounds[3])-Math.max(a.bounds[1],b.bounds[1])>.001)throw new Error('Unit boundaries on the same floor must not overlap.');}
-   return structuredClone(units);},get busy(){return busy;}};
+   return structuredClone(units);},readFloors(){return structuredClone(floorRecords);},get busy(){return busy;}};
  };
 })();
