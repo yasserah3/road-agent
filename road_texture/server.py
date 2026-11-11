@@ -1217,8 +1217,23 @@ def update_object(oid: str, payload: dict):
         m["turn"] = int(payload["turn"]) % 4      # quarter turns, for objects modelled facing elsewhere
     if "properties" in payload:
         m["properties"] = PI.clean(payload["properties"])
+        m['content_revision']=uuid.uuid4().hex[:12]
     _write_json(OBJECTS / oid / "meta.json", m)
     return {"id": oid, **m}
+
+
+@app.get('/api/objects/{oid}/unit-context')
+def object_unit_context(oid:str):
+    oid=_safe_id(oid);meta=_object_meta(oid)
+    if not meta:raise HTTPException(404,'unknown object')
+    out={k:meta.get(k) for k in ('width_m','depth_m','height_m')}
+    out['storeys']=[]
+    if meta.get('building'):
+        source=OBJECTS/oid/'building_source.json'
+        if not source.exists():raise HTTPException(409,'Update this building object to edit its published unit assignments.')
+        model=BLD.check(json.loads(source.read_text(encoding='utf-8')),building_id=meta['building'])
+        out['storeys']=[{'id':s['id'],'kind':s['kind'],'height_m':s['height_m'],'rooms':[{'id':r['id'],'name':r['name']} for r in s['rooms']]} for s in model['storeys'] if s['kind']=='floor']
+    return out
 
 
 @app.post("/api/property-images")
@@ -1434,6 +1449,7 @@ def building_object(bid: str):
             meta["package"] = old["package"]                  # a slot of a package stays one
         if old and "properties" in old:
             meta["properties"] = PI.clean(old["properties"])
+        if 'properties' in b:meta['properties']=PI.clean(b['properties'])
         _write_json(folder / "building_source.json", b)
         _write_json(folder / "meta.json", meta)
         if b.get("object") != oid:
@@ -1448,7 +1464,9 @@ def _object_floor_views(oid,revision="",source_revision=-1):
     from app import floor_views as FV
     oid=_safe_id(oid);meta=_object_meta(oid)
     if not meta:raise HTTPException(404,"unknown object")
-    if not meta.get('building'):return None,{'available':False,'reason':'This imported model has no structured floor data.','floors':[]}
+    if not meta.get('building'):
+        if revision and revision!=meta.get('content_revision'):raise HTTPException(409,'The building changed. Update the 3D view before exporting floors.')
+        return FV.build_imported(OBJECTS/oid,meta)
     if (revision and revision!=meta.get('content_revision')) or (source_revision>=0 and source_revision!=meta.get('source_revision')):
         raise HTTPException(409,'The building changed. Update the 3D view before exporting floors.')
     folder=OBJECTS/oid;source=folder/'building_source.json'

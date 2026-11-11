@@ -224,6 +224,7 @@ class Building(Record):
     storeys: Annotated[list[Storey], Field(max_length=200)] = Field(default_factory=list)
     object: BuildingId | None = None
     site: Site | None = None
+    properties: dict | None = None
 
     @model_validator(mode="after")
     def relationships(self):
@@ -341,6 +342,10 @@ def check(raw, building_id=None):
     try:
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
+        if result.get('properties') is None:result.pop('properties',None)
+        else:
+            from app.property_info import clean
+            result['properties']=clean(result['properties'])
         for s in result['storeys']:
             if s.get('stairs') is None:s.pop('stairs',None)
             for stair in s.get('stairs') or []:
