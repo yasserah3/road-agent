@@ -10,6 +10,7 @@ export function sanitizeProperties(raw) {
     status:u.status==='unavailable'?'unavailable':'available',room_ids:Array.isArray(u.room_ids)?u.room_ids.slice(0,500).map(String):[],room_count:Math.max(0,Math.min(500,Number(u.room_count)||0)),
     elevation_m:Number.isFinite(u.elevation_m)?u.elevation_m:0,height_m:Number.isFinite(u.height_m)?u.height_m:3,
     ...(Array.isArray(u.bounds)&&u.bounds.length===4&&u.bounds.every(Number.isFinite)?{bounds:u.bounds.slice()}:{}),
+    ...(Array.isArray(u.polygon)&&u.polygon.length>=3&&u.polygon.length<=128&&u.polygon.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))?{polygon:u.polygon.map(p=>p.slice())}:{}),
     gallery:(Array.isArray(u.gallery)?u.gallery:[]).slice(0,20).filter(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),plan_image:typeof u.plan_image==='string'&&/^[0-9a-f]{64}$/.test(u.plan_image)?u.plan_image:''}));
   return out;
 }

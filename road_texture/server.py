@@ -1216,7 +1216,12 @@ def update_object(oid: str, payload: dict):
     if "turn" in payload:
         m["turn"] = int(payload["turn"]) % 4      # quarter turns, for objects modelled facing elsewhere
     if "properties" in payload:
-        m["properties"] = PI.clean(payload["properties"])
+        props=PI.clean(payload["properties"])
+        if not m.get('building') and props.get('units'):
+            from app.imported_building import validate_units
+            try:validate_units(props['units'])
+            except ValueError as error:raise HTTPException(400,str(error))
+        m["properties"] = props
         m['content_revision']=uuid.uuid4().hex[:12]
     _write_json(OBJECTS / oid / "meta.json", m)
     return {"id": oid, **m}
@@ -1234,6 +1239,35 @@ def object_unit_context(oid:str):
         model=BLD.check(json.loads(source.read_text(encoding='utf-8')),building_id=meta['building'])
         out['storeys']=[{'id':s['id'],'kind':s['kind'],'height_m':s['height_m'],'rooms':[{'id':r['id'],'name':r['name']} for r in s['rooms']]} for s in model['storeys'] if s['kind']=='floor']
     return out
+
+
+@app.get('/api/objects/{oid}/imported-setup')
+def imported_building_setup(oid:str):
+    from app import imported_building as IB
+    oid=_safe_id(oid);meta=_object_meta(oid)
+    if not meta:raise HTTPException(404,'unknown object')
+    if meta.get('building'):raise HTTPException(400,'Use the structured building room assignments for this object.')
+    folder=OBJECTS/oid
+    with _building_lock:
+        cache=folder/'imported-setup-v2.json'
+        if cache.exists():doc=json.loads(cache.read_text(encoding='utf-8'))
+        else:
+            parts=OB.load_saved(folder);doc=IB.analyze(parts,meta)
+            temporary=cache.with_suffix('.tmp');temporary.write_text(json.dumps(doc),encoding='utf-8');temporary.replace(cache)
+        return {**doc,'model_url':f'/api/objects/{oid}/imported-setup/model','width_m':meta['width_m'],'depth_m':meta['depth_m'],'height_m':meta['height_m']}
+
+
+@app.get('/api/objects/{oid}/imported-setup/model')
+def imported_building_setup_model(oid:str):
+    from app import imported_building as IB
+    oid=_safe_id(oid);meta=_object_meta(oid)
+    if not meta:raise HTTPException(404,'unknown object')
+    if meta.get('building'):raise HTTPException(400,'This is a structured building.')
+    folder=OBJECTS/oid;path=folder/'imported-setup-v1.glb'
+    with _building_lock:
+        if not path.exists():
+            temporary=path.with_suffix('.tmp');IB.write_preview(temporary,OB.load_saved(folder));temporary.replace(path)
+    return FileResponse(path,media_type='model/gltf-binary')
 
 
 @app.post("/api/property-images")

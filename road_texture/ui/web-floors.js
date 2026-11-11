@@ -50,7 +50,8 @@ export function animateFloorCamera({camera,controls,position,target,duration=120
 export function floorAtHeight(floors,info,y,base=0) {
   if(!Number.isFinite(y))return floors[0];
   const sy=floorScale(info)[1],origin=(info.floor_pose?.position?.[1]??base)-(info.floor_origin?.[1]||0)*sy;
-  return floors.find(f=>y>=origin+f.elevation_m*sy-.05&&y<origin+(f.elevation_m+f.height_m)*sy-.05)||floors.at(-1);
+  // Slab gaps between imported clear-height bands belong to the floor below them.
+  return floors.filter(f=>y>=origin+f.elevation_m*sy-.05).sort((a,b)=>b.elevation_m-a.elevation_m)[0]||floors[0];
 }
 
 export function canSelectBuildingFloor(selectedId,focusedId,focusing=false) {
@@ -62,7 +63,7 @@ export function unitsForFloor(floor,info,index=0) {
   const authored=(info?.properties?.units||[]).filter(u=>u.floor_id?u.floor_id===floor.id:u.floor===number);
   const records=authored.length?authored:[{id:floor.id+'_unit',number:String(number)+'01',status:'available',room_ids:[...new Set(rooms.map(r=>r.id))],gallery:[]}];
   return records.map(u=>{
-    const own=u.room_ids?.length?rooms.filter(r=>u.room_ids.includes(r.id)):u.bounds?[{id:u.id,points:[[u.bounds[0],u.bounds[1]],[u.bounds[2],u.bounds[1]],[u.bounds[2],u.bounds[3]],[u.bounds[0],u.bounds[3]]],holes:[],area_m2:(u.bounds[2]-u.bounds[0])*(u.bounds[3]-u.bounds[1]),label:[(u.bounds[0]+u.bounds[2])/2,(u.bounds[1]+u.bounds[3])/2]}]:rooms;
+    const own=u.room_ids?.length?rooms.filter(r=>u.room_ids.includes(r.id)):u.polygon?[rooms.find(r=>r.id===u.id)||{id:u.id,points:u.polygon,holes:[],area_m2:0,label:u.polygon[0]}]:u.bounds?[{id:u.id,points:[[u.bounds[0],u.bounds[1]],[u.bounds[2],u.bounds[1]],[u.bounds[2],u.bounds[3]],[u.bounds[0],u.bounds[3]]],holes:[],area_m2:(u.bounds[2]-u.bounds[0])*(u.bounds[3]-u.bounds[1]),label:[(u.bounds[0]+u.bounds[2])/2,(u.bounds[1]+u.bounds[3])/2]}]:rooms;
     const points=own.flatMap(r=>r.points),bounds=points.length?[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))]:u.bounds||floor.plan.bounds;
     return {...u,status:u.status==='unavailable'?'unavailable':'available',room_count:u.room_ids?.length?new Set(own.map(r=>r.id)).size:u.room_count||new Set(own.map(r=>r.id)).size,rooms:own,bounds,gallery:u.gallery||[]};
   });

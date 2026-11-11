@@ -3,15 +3,17 @@
  window.createUnitEditor=(host,getContext,showError)=>{
   let units=[],busy=false;
   const add=document.createElement('button');add.type='button';add.className='btn secondary';add.textContent='Add unit / apartment';
-  const list=document.createElement('div');host.append(list,add);
+  const visual=document.createElement('button');visual.type='button';visual.className='btn primary';visual.textContent='Imported Building Setup · floors & units';
+  const list=document.createElement('div');host.append(visual,list,add);
   const floors=()=>getContext()?.storeys?.filter(s=>s.kind==='floor')||[];
   const upload=async file=>{if(file.size>5*1048576)throw new Error('Images must be smaller than 5 MB.');const body=new FormData();body.append('file',file);const r=await fetch('/api/property-images',{method:'POST',body});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Image upload failed');return d.id;};
   function render(){
+   visual.hidden=!!floors().length||!getContext()?.id||!getContext()?.format||!!getContext()?.building;visual.disabled=busy;
    list.replaceChildren();
    units.forEach((unit,index)=>{
     const card=document.createElement('details');card.open=true;card.style.cssText='border:1px solid #617789;border-radius:8px;padding:10px;margin:10px 0';
     const summary=document.createElement('summary');summary.textContent='Unit '+unit.number;card.append(summary);
-    const field=(label,value,type,onchange)=>{const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type=type;input.value=value??'';input.disabled=busy;input.onchange=()=>onchange(type==='number'?Number(input.value):input.value);wrap.append(input);card.append(wrap);return input;};
+    const field=(label,value,type,onchange)=>{const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type=type;if(type==='number')input.step='any';input.value=value??'';input.disabled=busy;input.oninput=()=>onchange(type==='number'?Number(input.value):input.value);wrap.append(input);card.append(wrap);return input;};
     field('Unit number',unit.number,'text',value=>{unit.number=value;summary.textContent='Unit '+value;});
     const floorLabel=document.createElement('label');floorLabel.textContent='Floor';
     const storeys=floors();
@@ -23,9 +25,9 @@
      field('Floor elevation (m)',unit.elevation_m,'number',value=>unit.elevation_m=value);
      field('Floor height (m)',unit.height_m,'number',value=>unit.height_m=value);
      field('Room count',unit.room_count||0,'number',value=>unit.room_count=value);
-     const note=document.createElement('p');note.className='note';note.textContent='Imported model: define each unit rectangle in source-local metres (X/Z, centred on the object). Upload a floor plan if the model has no room data.';card.append(note);
+     const note=document.createElement('p');note.className='note';note.textContent=unit.polygon?'Polygon boundary · '+unit.polygon.length+' corners. Use Imported Building Setup to edit its shape. Changing bounds below replaces it with a rectangle.':'Imported model: draw boundaries in Imported Building Setup or enter source-local X/Z bounds here.';card.append(note);
      const bounds=unit.bounds||[-5,-5,5,5];unit.bounds=bounds;
-     ['Left X','Front Z','Right X','Back Z'].forEach((label,i)=>field(label+' (m)',bounds[i],'number',value=>bounds[i]=value));
+     ['Left X','Front Z','Right X','Back Z'].forEach((label,i)=>field(label+' (m)',bounds[i],'number',value=>{bounds[i]=value;delete unit.polygon;unit.part_ids=[];}));
     }
     const label=document.createElement('label');label.textContent='Availability';const status=document.createElement('select');status.setAttribute('aria-label','Unit availability');for(const value of ['available','unavailable']){const o=document.createElement('option');o.value=value;o.textContent=value==='available'?'Available':'Not available';status.append(o);}status.value=unit.status;status.disabled=busy;status.onchange=()=>unit.status=status.value;label.append(status);card.append(label);
     const preview=document.createElement('div');preview.style.cssText='display:flex;gap:6px;flex-wrap:wrap';
@@ -38,13 +40,14 @@
    });add.disabled=busy;
   }
   add.onclick=()=>{const context=getContext()||{},storeys=floors(),floor=1,assigned=new Set(units.filter(u=>u.floor===floor).flatMap(u=>u.room_ids)),w=context.width_m||10,d=context.depth_m||10;units.push({id:'unit_'+crypto.randomUUID().replaceAll('-',''),number:String(units.length+1),floor,floor_id:storeys[0]?.id||'',status:'available',room_ids:(storeys[0]?.rooms||[]).map(r=>r.id).filter(id=>!assigned.has(id)),room_count:0,elevation_m:0,height_m:storeys[0]?.height_m||3,bounds:[-w/2,-d/2,w/2,d/2],gallery:[],plan_image:''});render();};
+  visual.onclick=async()=>{if(busy)return;busy=true;render();showError('Analyzing imported geometry…');try{const {openImportedBuildingSetup}=await import('./imported-building-setup.js');const result=await openImportedBuildingSetup(getContext(),units);if(result)units=result;showError('');}catch(e){showError(e.message);}finally{busy=false;render();}};
   return {open(raw){units=structuredClone(raw||[]);for(const u of units){const index=floors().findIndex(s=>s.id===u.floor_id);if(index>=0)u.floor=index+1;}busy=false;render();},read(){
    if(busy)throw new Error('Wait for the unit images to finish uploading.');const used=new Set();
    for(const u of units){if(!u.number.trim()||!Number.isInteger(u.floor)||u.floor<1||u.floor>200)throw new Error('Every unit needs a number and a valid floor.');
     const floor=floors()[u.floor-1];if(floors().length){if(!floor)throw new Error('Select an existing floor for each unit.');u.floor_id=floor.id;if(floor.rooms.length&&!u.room_ids.length)throw new Error('Assign rooms to unit '+u.number+'.');for(const id of u.room_ids){if(!floor.rooms.some(r=>r.id===id)||used.has(u.floor+':'+id))throw new Error('A room must belong to exactly one unit on its floor.');used.add(u.floor+':'+id);}}
-    else if(!u.bounds?.every(Number.isFinite)||u.bounds[2]<=u.bounds[0]||u.bounds[3]<=u.bounds[1]||!Number.isFinite(u.height_m)||u.height_m<.5||!Number.isFinite(u.elevation_m)||u.elevation_m<0)throw new Error('Imported units need valid bounds, elevation and floor height.');
+    else if(!u.bounds?.every(Number.isFinite)||u.bounds[2]<=u.bounds[0]||u.bounds[3]<=u.bounds[1]||!Number.isFinite(u.height_m)||u.height_m<.5||!Number.isFinite(u.elevation_m)||u.elevation_m<0||u.polygon&&!window.UnitBoundaries.valid(u.polygon))throw new Error('Imported units need valid boundaries, elevation and floor height.');
    }
-   if(!floors().length)for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++)if(units[i].floor===units[j].floor){const a=units[i],b=units[j];if(Math.abs(a.elevation_m-b.elevation_m)>.001||Math.abs(a.height_m-b.height_m)>.001)throw new Error('Units on the same floor need the same elevation and height.');if(Math.min(a.bounds[2],b.bounds[2])-Math.max(a.bounds[0],b.bounds[0])>.001&&Math.min(a.bounds[3],b.bounds[3])-Math.max(a.bounds[1],b.bounds[1])>.001)throw new Error('Unit rectangles on the same floor must not overlap.');}
+   if(!floors().length)for(let i=0;i<units.length;i++)for(let j=i+1;j<units.length;j++)if(units[i].floor===units[j].floor){const a=units[i],b=units[j];if(Math.abs(a.elevation_m-b.elevation_m)>.001||Math.abs(a.height_m-b.height_m)>.001)throw new Error('Units on the same floor need the same elevation and height.');const G=window.UnitBoundaries;if(G?G.overlap(a.polygon||G.rectangle(a.bounds),b.polygon||G.rectangle(b.bounds)):Math.min(a.bounds[2],b.bounds[2])-Math.max(a.bounds[0],b.bounds[0])>.001&&Math.min(a.bounds[3],b.bounds[3])-Math.max(a.bounds[1],b.bounds[1])>.001)throw new Error('Unit boundaries on the same floor must not overlap.');}
    return structuredClone(units);},get busy(){return busy;}};
  };
 })();

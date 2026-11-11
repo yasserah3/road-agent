@@ -97,7 +97,12 @@ def _from_trimesh(path):
         elif getattr(vis, "kind", None) == "face":
             c = np.asarray(vis.face_colors, float)[:, :4].mean(axis=0) / 255.0
             colour = tuple(c)
-        parts.append(_part(m.vertices, m.faces, uv, image, colour, name=str(getattr(m, "metadata", {}).get("name", "part"))))
+        # Preserve authoring hierarchy labels (Floor / Unit groups) for reviewable import setup.
+        metadata=getattr(m,'metadata',{});node=metadata.get('node');labels=[];seen=set()
+        while node is not None and node!=scene.graph.base_frame and node not in seen:
+            seen.add(node);labels.append(str(node));node=scene.graph.transforms.parents.get(node)
+        name='/'.join(reversed(labels)) or str(metadata.get('name','part'))
+        parts.append(_part(m.vertices, m.faces, uv, image, colour, name=name))
     for q in parts:
         q["frame"] = frame
     return parts
