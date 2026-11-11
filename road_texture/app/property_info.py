@@ -43,6 +43,14 @@ def clean_units(raw):
            'plan_image':u.get('plan_image') if isinstance(u.get('plan_image'),str) and re.fullmatch(r'[0-9a-f]{64}',u['plan_image']) else ''}
         bounds=u.get('bounds')
         if isinstance(bounds,list) and len(bounds)==4 and all(isinstance(v,(int,float)) and math.isfinite(v) and abs(v)<=50000 for v in bounds) and bounds[2]>bounds[0] and bounds[3]>bounds[1]:q['bounds']=bounds
+        polygon=u.get('polygon')
+        if polygon is not None:
+            from shapely.geometry import Polygon
+            if not isinstance(polygon,list) or not 3<=len(polygon)<=128 or not all(isinstance(p,list) and len(p)==2 and all(isinstance(v,(int,float)) and math.isfinite(v) and abs(v)<=50000 for v in p) for p in polygon):continue
+            shape=Polygon(polygon)
+            if not shape.is_valid or shape.area<.01:continue
+            q['polygon']=polygon;q['bounds']=list(shape.bounds)
+        if isinstance(u.get('part_ids'),list):q['part_ids']=list(dict.fromkeys(p for p in u['part_ids'][:2000] if isinstance(p,str) and re.fullmatch(r'part_\d{1,8}',p)))
         out.append(q)
     return out
 

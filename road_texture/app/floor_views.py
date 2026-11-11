@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 3
+VERSION = 4
 
 
 def plan(model, index, base):
@@ -103,6 +103,7 @@ def build_imported(folder,meta):
         bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2];rooms=[]
         for u in own:
             r=u.get('bounds',bounds);x,z,X,Z=r
-            rooms.append({'id':u['id'],'name':'Unit '+u['number'],'points':[[x,z],[X,z],[X,Z],[x,Z]],'holes':[],'label':[(x+X)/2,(z+Z)/2],'area_m2':(X-x)*(Z-z)})
+            polygon=Polygon(u.get('polygon') or [[x,z],[X,z],[X,Z],[x,Z]]);label=polygon.representative_point()
+            rooms.append({'id':u['id'],'name':'Unit '+u['number'],'points':list(polygon.exterior.coords)[:-1],'holes':[],'label':[label.x,label.y],'area_m2':polygon.area})
         floors.append({'id':identity,'number':number,'name':'Floor '+str(number),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
     doc={'available':True,'revision':meta.get('content_revision',''),'source_revision':-1,'floors':floors,'version':VERSION};manifest.write_text(json.dumps(doc));return target,doc
