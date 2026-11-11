@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 2
+VERSION = 3
 
 
 def plan(model, index, base):
@@ -30,7 +30,7 @@ def plan(model, index, base):
         for poly in polygons:
             if poly.is_empty or poly.geom_type!='Polygon':continue
             point=poly.representative_point()
-            out['rooms'].append({'id':room['id'],'name':room['name'],'points':list(poly.exterior.coords)[:-1],
+            out['rooms'].append({'id':room['id'],'name':room['name'],'wall_ids':[e['wall_id'] for e in room['boundary']],'points':list(poly.exterior.coords)[:-1],
                                  'holes':[list(ring.coords)[:-1] for ring in poly.interiors],
                                  'label':[point.x,point.y],'area_m2':round(poly.area,2)})
     for wall in storey['walls']:
@@ -65,10 +65,44 @@ def build(folder,meta,source):
             if result['problems']:raise ValueError('; '.join(result['problems']))
             path=target/(storey['id']+'.glb');temporary=path.with_suffix('.tmp')
             M3.write_glb_scene(temporary,meshes,materials,images);temporary.replace(path)
-            floors.append({'id':storey['id'],'name':BLD.level_name(model['storeys'],i),'elevation_m':base,
+            floors.append({'id':storey['id'],'number':i+1,'name':BLD.level_name(model['storeys'],i),'elevation_m':base,
                            'height_m':storey['height_m'],'plan':plan(model,i,base),'bytes':path.stat().st_size})
         base+=storey['height_m']
     doc={'available':bool(floors),'source_revision':meta['source_revision'],'revision':meta.get('content_revision',''),
          'floors':floors,'version':VERSION}
     temporary=manifest.with_suffix('.tmp');temporary.write_text(json.dumps(doc));temporary.replace(manifest)
     return target,doc
+
+
+def build_imported(folder,meta):
+    """Slice the actual imported mesh at explicitly authored floor elevations; never infer rooms."""
+    from app import objects as OB, patches as PT
+    units=(meta.get('properties') or {}).get('units') or []
+    if not units:return None,{'available':False,'reason':'Define units, floor elevations and bounds in Building properties for this imported model.','floors':[]}
+    signature=hashlib.sha256(json.dumps([VERSION,meta.get('content_revision'),units],sort_keys=True).encode()).hexdigest()[:20]
+    target=Path(folder)/'floor-views'/signature;manifest=target/'manifest.json'
+    if manifest.exists():return target,json.loads(manifest.read_text())
+    target.mkdir(parents=True,exist_ok=True);parts=OB.load_saved(Path(folder));images=[];materials=[];meshes=[]
+    scatter={'objects':{'imported':{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'imported','object':'imported','x':0,'y':0,'a':0}]}]}
+    M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
+    floors=[]
+    for number in sorted({u['floor'] for u in units}):
+        own=[u for u in units if u['floor']==number];base=own[0]['elevation_m'];height=own[0]['height_m'];output=[]
+        for mesh in meshes:
+            prims=[]
+            for primitive in mesh['primitives']:
+                p=dict(primitive);p['positions']=p['positions'][:,[0,2,1]]
+                if p.get('normals') is not None:p['normals']=p['normals'][:,[0,2,1]]
+                q=PT.clip_prim(p,[-100000,base-.03,100000,base+height-.06])
+                if q is not None:
+                    q['positions']=q['positions'][:,[0,2,1]]
+                    if q.get('normals') is not None:q['normals']=q['normals'][:,[0,2,1]]
+                    prims.append(q)
+            if prims:output.append({'name':mesh['name'],'primitives':prims})
+        identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images)
+        bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2];rooms=[]
+        for u in own:
+            r=u.get('bounds',bounds);x,z,X,Z=r
+            rooms.append({'id':u['id'],'name':'Unit '+u['number'],'points':[[x,z],[X,z],[X,Z],[x,Z]],'holes':[],'label':[(x+X)/2,(z+Z)/2],'area_m2':(X-x)*(Z-z)})
+        floors.append({'id':identity,'number':number,'name':'Floor '+str(number),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
+    doc={'available':True,'revision':meta.get('content_revision',''),'source_revision':-1,'floors':floors,'version':VERSION};manifest.write_text(json.dumps(doc));return target,doc

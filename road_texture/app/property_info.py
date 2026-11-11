@@ -1,5 +1,6 @@
 """Portable, user-authored information for source objects and placed copies."""
 import re
+import math
 
 LIMITS = {"name": 160, "description": 4000, "category": 100, "status": 100}
 
@@ -17,6 +18,32 @@ def clean(raw):
         label = str(field.get("label") or "").strip()[:100]
         if label:
             out["custom"].append({"label": label, "value": str(field.get("value") or "").strip()[:2000]})
+    if isinstance(raw.get('units'),list):out['units']=clean_units(raw['units'])
+    return out
+
+
+def clean_units(raw):
+    out=[];seen=set()
+    for i,u in enumerate(raw[:1000]):
+        if not isinstance(u,dict):continue
+        identity=str(u.get('id') or f'unit_{i+1}')[:80]
+        if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',identity) or identity in seen:continue
+        try:floor=int(u.get('floor',1));height=float(u.get('height_m',3));elevation=float(u.get('elevation_m',(floor-1)*height))
+        except (ValueError,TypeError,OverflowError):continue
+        if not 1<=floor<=200 or not all(math.isfinite(v) for v in (height,elevation)) or not .5<=height<=100 or not 0<=elevation<=20000:continue
+        seen.add(identity)
+        try:room_count=max(0,min(500,int(float(u.get('room_count',0)))))
+        except (ValueError,TypeError,OverflowError):room_count=0
+        room_ids=u.get('room_ids') if isinstance(u.get('room_ids'),list) else []
+        gallery=u.get('gallery') if isinstance(u.get('gallery'),list) else []
+        q={'id':identity,'number':str(u.get('number') or i+1)[:40],'floor':floor,'floor_id':str(u.get('floor_id') or '')[:80],
+           'status':'unavailable' if u.get('status')=='unavailable' else 'available','room_ids':list(dict.fromkeys(str(r)[:80] for r in room_ids[:500])),
+           'room_count':room_count,
+           'height_m':height,'elevation_m':elevation,'gallery':list(dict.fromkeys(v for v in gallery[:20] if isinstance(v,str) and re.fullmatch(r'[0-9a-f]{64}',v))),
+           'plan_image':u.get('plan_image') if isinstance(u.get('plan_image'),str) and re.fullmatch(r'[0-9a-f]{64}',u['plan_image']) else ''}
+        bounds=u.get('bounds')
+        if isinstance(bounds,list) and len(bounds)==4 and all(isinstance(v,(int,float)) and math.isfinite(v) and abs(v)<=50000 for v in bounds) and bounds[2]>bounds[0] and bounds[3]>bounds[1]:q['bounds']=bounds
+        out.append(q)
     return out
 
 

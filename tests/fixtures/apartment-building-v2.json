@@ -1,0 +1,1251 @@
+{
+  "schema_version": 2,
+  "id": "b471fff86f3a",
+  "revision": 0,
+  "name": "Apartment Court",
+  "preset": "apartments",
+  "units": "m",
+  "axes": {
+    "up": "Y",
+    "front": "-Z"
+  },
+  "defaults": {
+    "wall_thickness_m": 0.2,
+    "slab_thickness_m": 0.2
+  },
+  "storeys": [
+    {
+      "id": "sty_979bc8f6560f4709965f44055e48c68c",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_0ba070c4548c4a62a5f33d444f077e0e",
+        "kind": "rectangle",
+        "rect": {
+          "x": -0.09999999999999964,
+          "z": -0.09999999999999964,
+          "w": 11.8,
+          "l": 11.8
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_82cdb57969ee4c4ba4cfaa422f76dbc6",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -5.9
+          },
+          "end": {
+            "x": -0.10000000000000053,
+            "z": -5.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_d44f5e17e7e947198ae69e9d39f5cd0b",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.1,
+            "z": -5.9
+          },
+          "end": {
+            "x": -0.1,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_a4e0a7372e6748fe87ffa32212f8f59c",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.1,
+            "z": -0.1
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": -0.1
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_43895c78628944ac8c20ecd68870223e",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -0.1
+          },
+          "end": {
+            "x": -5.9,
+            "z": -5.8999999999999995
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_ae44bf60f84e4add9b7b752f5f19fe32",
+          "start": {
+            "x": -0.0999999999999992,
+            "z": -5.9
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": -5.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_6e9a22a314334081bf886f5651ecd798",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -5.9
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_beb0cf3033c84b33923a0d21b4c73a8f",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -0.09999999999999964
+          },
+          "end": {
+            "x": -0.09999999999999876,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_6121e5ef3d444afb863d6b763f3c4c9b",
+          "start": {
+            "x": -0.09999999999999964,
+            "z": -0.0999999999999992
+          },
+          "end": {
+            "x": -0.09999999999999964,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_0b2fe25fc3b74985979ac4c41e6dd885",
+          "start": {
+            "x": -0.09999999999999964,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_97d64b55324140858952b2e9c6e28998",
+          "start": {
+            "x": -5.9,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": -0.09999999999999876
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_5cf845387d2e47959689b7b315a09af8",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -0.0999999999999992
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_9877f9b2843c44dfb5f3dee737d7a596",
+          "start": {
+            "x": 5.700000000000001,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -0.09999999999999876,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_326fdae7c7b546428d4771b7e7b7e904",
+          "name": "Living room A",
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_82cdb57969ee4c4ba4cfaa422f76dbc6",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_d44f5e17e7e947198ae69e9d39f5cd0b",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_a4e0a7372e6748fe87ffa32212f8f59c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_43895c78628944ac8c20ecd68870223e",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_104e559f785545d7bda45c071cf6d055",
+          "name": "Living room B",
+          "boundary": [
+            {
+              "wall_id": "wall_ae44bf60f84e4add9b7b752f5f19fe32",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_6e9a22a314334081bf886f5651ecd798",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_beb0cf3033c84b33923a0d21b4c73a8f",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_d44f5e17e7e947198ae69e9d39f5cd0b",
+              "reversed": true
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        },
+        {
+          "id": "room_971e85e21ee74895bec75e1016a7126b",
+          "name": "Bedroom A",
+          "boundary": [
+            {
+              "wall_id": "wall_a4e0a7372e6748fe87ffa32212f8f59c",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_6121e5ef3d444afb863d6b763f3c4c9b",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_0b2fe25fc3b74985979ac4c41e6dd885",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_97d64b55324140858952b2e9c6e28998",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        },
+        {
+          "id": "room_8a2617a9b363421d8a52497c6ef4c2a4",
+          "name": "Bedroom B",
+          "boundary": [
+            {
+              "wall_id": "wall_beb0cf3033c84b33923a0d21b4c73a8f",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_5cf845387d2e47959689b7b315a09af8",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_9877f9b2843c44dfb5f3dee737d7a596",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_6121e5ef3d444afb863d6b763f3c4c9b",
+              "reversed": true
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_cb96390c6f0a439e903d5edd2a24c7d5",
+          "wall_id": "wall_a4e0a7372e6748fe87ffa32212f8f59c",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_557266ef24c7427dac18b0c8be94864b",
+          "wall_id": "wall_beb0cf3033c84b33923a0d21b4c73a8f",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_c3c5bb0111bc49f6934ae3afcaefa383",
+          "wall_id": "wall_82cdb57969ee4c4ba4cfaa422f76dbc6",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_6cadfe10a37344d591bccb59f50dbbbf",
+          "wall_id": "wall_ae44bf60f84e4add9b7b752f5f19fe32",
+          "kind": "door",
+          "offset_m": 2.4000000000000004,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ]
+    },
+    {
+      "id": "sty_7a9ad38b5d4148249195750f904c86be",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_024eb9cd3b6b4b868d3419e154c6a23a",
+        "kind": "rectangle",
+        "rect": {
+          "x": -0.09999999999999964,
+          "z": -0.09999999999999964,
+          "w": 11.8,
+          "l": 11.8
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_be25be662f9d4ba99439c0eeb394467c",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -5.9
+          },
+          "end": {
+            "x": -0.10000000000000053,
+            "z": -5.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_3369077591c945b38454f36413ed9146",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.1,
+            "z": -5.9
+          },
+          "end": {
+            "x": -0.1,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_77c84380093645ea9ccebd30a29a7ef3",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.1,
+            "z": -0.1
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": -0.1
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_5340ea0b5b9044118b75023ced568db1",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -0.1
+          },
+          "end": {
+            "x": -5.9,
+            "z": -5.8999999999999995
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_9dcc80bd02a645e78f3f12c3bee3775d",
+          "start": {
+            "x": -0.0999999999999992,
+            "z": -5.9
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": -5.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_7f3058022fb9417a88d555a544e89370",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -5.9
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_083b5d1666604aecb0d3c223a0dc2630",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -0.09999999999999964
+          },
+          "end": {
+            "x": -0.09999999999999876,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_42f4736969c348769db9c086df2d10b6",
+          "start": {
+            "x": -0.09999999999999964,
+            "z": -0.0999999999999992
+          },
+          "end": {
+            "x": -0.09999999999999964,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_90422405fb204f1ca92b1a5118de0086",
+          "start": {
+            "x": -0.09999999999999964,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_4036220f1ecd496aa9f405ce6d0b5476",
+          "start": {
+            "x": -5.9,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": -0.09999999999999876
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_dbbb5139b08e4bab910272593be1571c",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -0.0999999999999992
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_dd322e63d9a84e748e77c77a7ff3ac2b",
+          "start": {
+            "x": 5.700000000000001,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -0.09999999999999876,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_411c3144ee184c61a960edc72fee90c2",
+          "name": "Living room A",
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_be25be662f9d4ba99439c0eeb394467c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_3369077591c945b38454f36413ed9146",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_77c84380093645ea9ccebd30a29a7ef3",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_5340ea0b5b9044118b75023ced568db1",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_e91922db934f4bb3aa9af3c801345654",
+          "name": "Living room B",
+          "boundary": [
+            {
+              "wall_id": "wall_9dcc80bd02a645e78f3f12c3bee3775d",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_7f3058022fb9417a88d555a544e89370",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_083b5d1666604aecb0d3c223a0dc2630",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_3369077591c945b38454f36413ed9146",
+              "reversed": true
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        },
+        {
+          "id": "room_143da28ed77448e5bc546b79eb75d32c",
+          "name": "Bedroom A",
+          "boundary": [
+            {
+              "wall_id": "wall_77c84380093645ea9ccebd30a29a7ef3",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_42f4736969c348769db9c086df2d10b6",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_90422405fb204f1ca92b1a5118de0086",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_4036220f1ecd496aa9f405ce6d0b5476",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        },
+        {
+          "id": "room_3818c2f7a9284f9fa0c3645c6113b1b1",
+          "name": "Bedroom B",
+          "boundary": [
+            {
+              "wall_id": "wall_083b5d1666604aecb0d3c223a0dc2630",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_dbbb5139b08e4bab910272593be1571c",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_dd322e63d9a84e748e77c77a7ff3ac2b",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_42f4736969c348769db9c086df2d10b6",
+              "reversed": true
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_caf7b255183b431da8f4a4187c8a4642",
+          "wall_id": "wall_77c84380093645ea9ccebd30a29a7ef3",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_99a639f8277d4916b03473e6dc75ccc7",
+          "wall_id": "wall_083b5d1666604aecb0d3c223a0dc2630",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_c0f54d09e89f4921b227a7cc5b7f3cf0",
+          "wall_id": "wall_be25be662f9d4ba99439c0eeb394467c",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_055a8b7532fc42b7a8b78c104c99fcdb",
+          "wall_id": "wall_9dcc80bd02a645e78f3f12c3bee3775d",
+          "kind": "door",
+          "offset_m": 2.4000000000000004,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ]
+    },
+    {
+      "id": "sty_199e5cc003c74012a12baf9a958c76e3",
+      "kind": "floor",
+      "height_m": 3,
+      "footprint": {
+        "id": "fp_0ab27d49f32f4dfcaf5fc509317414f0",
+        "kind": "rectangle",
+        "rect": {
+          "x": -0.09999999999999964,
+          "z": -0.09999999999999964,
+          "w": 11.8,
+          "l": 11.8
+        }
+      },
+      "walls": [
+        {
+          "id": "wall_f33916d19fbd421087d394ebd29455af",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -5.9
+          },
+          "end": {
+            "x": -0.10000000000000053,
+            "z": -5.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_9911ea13cde24e86b5ad27596c8d71f4",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.1,
+            "z": -5.9
+          },
+          "end": {
+            "x": -0.1,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_6e68f44534174039a73333e542834bd4",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -0.1,
+            "z": -0.1
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": -0.1
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "id": "wall_78a055754f1b416bac1c6f03a8e4abd7",
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "start": {
+            "x": -5.9,
+            "z": -0.1
+          },
+          "end": {
+            "x": -5.9,
+            "z": -5.8999999999999995
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_6ceb79cd1d1143ab896ebe111514ec99",
+          "start": {
+            "x": -0.0999999999999992,
+            "z": -5.9
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": -5.9
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_879b727635df4d988ce8d779d775aac7",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -5.9
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_7bfa99fb63d64858805a4f290aa11df0",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -0.09999999999999964
+          },
+          "end": {
+            "x": -0.09999999999999876,
+            "z": -0.10000000000000053
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_76469d34fc9144febe9eeb4b3265f2ad",
+          "start": {
+            "x": -0.09999999999999964,
+            "z": -0.0999999999999992
+          },
+          "end": {
+            "x": -0.09999999999999964,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_23e05a380b1a461e81fec7913222b2c4",
+          "start": {
+            "x": -0.09999999999999964,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_738ff9e3d757408286dac676083d1c94",
+          "start": {
+            "x": -5.9,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -5.8999999999999995,
+            "z": -0.09999999999999876
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_8b00ec9b68654f4ebae8c6f5befb9be1",
+          "start": {
+            "x": 5.700000000000001,
+            "z": -0.0999999999999992
+          },
+          "end": {
+            "x": 5.700000000000001,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        },
+        {
+          "height_m": null,
+          "materials": {
+            "left": null,
+            "right": null
+          },
+          "id": "wall_7e5f5bdbbfbd4273ad4cafee39004e9b",
+          "start": {
+            "x": 5.700000000000001,
+            "z": 5.700000000000001
+          },
+          "end": {
+            "x": -0.09999999999999876,
+            "z": 5.700000000000001
+          },
+          "thickness_m": 0.2
+        }
+      ],
+      "rooms": [
+        {
+          "id": "room_4fc768d2e77b4e6d928ba7f424328d97",
+          "name": "Living room A",
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null,
+          "boundary": [
+            {
+              "wall_id": "wall_f33916d19fbd421087d394ebd29455af",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_9911ea13cde24e86b5ad27596c8d71f4",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_6e68f44534174039a73333e542834bd4",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_78a055754f1b416bac1c6f03a8e4abd7",
+              "reversed": false
+            }
+          ]
+        },
+        {
+          "id": "room_e89166e4f1d44bc7b8f48bc83e98f784",
+          "name": "Living room B",
+          "boundary": [
+            {
+              "wall_id": "wall_6ceb79cd1d1143ab896ebe111514ec99",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_879b727635df4d988ce8d779d775aac7",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_7bfa99fb63d64858805a4f290aa11df0",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_9911ea13cde24e86b5ad27596c8d71f4",
+              "reversed": true
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        },
+        {
+          "id": "room_1d8e3f90534646309de54993500d619c",
+          "name": "Bedroom A",
+          "boundary": [
+            {
+              "wall_id": "wall_6e68f44534174039a73333e542834bd4",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_76469d34fc9144febe9eeb4b3265f2ad",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_23e05a380b1a461e81fec7913222b2c4",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_738ff9e3d757408286dac676083d1c94",
+              "reversed": false
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        },
+        {
+          "id": "room_633f4163acf04535887838a424adcf4d",
+          "name": "Bedroom B",
+          "boundary": [
+            {
+              "wall_id": "wall_7bfa99fb63d64858805a4f290aa11df0",
+              "reversed": true
+            },
+            {
+              "wall_id": "wall_8b00ec9b68654f4ebae8c6f5befb9be1",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_7e5f5bdbbfbd4273ad4cafee39004e9b",
+              "reversed": false
+            },
+            {
+              "wall_id": "wall_76469d34fc9144febe9eeb4b3265f2ad",
+              "reversed": true
+            }
+          ],
+          "materials": {
+            "floor": null,
+            "ceiling": null
+          },
+          "style_id": null
+        }
+      ],
+      "openings": [
+        {
+          "id": "op_fef9d2e78dd74e0abbcad4ad0739052d",
+          "wall_id": "wall_6e68f44534174039a73333e542834bd4",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_e05775353aef4d818dcdabdae110541e",
+          "wall_id": "wall_7bfa99fb63d64858805a4f290aa11df0",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_9e85d49e567f49d5b803daed3c4128e9",
+          "wall_id": "wall_f33916d19fbd421087d394ebd29455af",
+          "kind": "door",
+          "offset_m": 2.4,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        },
+        {
+          "id": "op_43b90e197da6434d8693a18ff814c891",
+          "wall_id": "wall_6ceb79cd1d1143ab896ebe111514ec99",
+          "kind": "door",
+          "offset_m": 2.4000000000000004,
+          "width_m": 1,
+          "height_m": 2.1,
+          "sill_m": 0,
+          "facing": "left",
+          "asset_id": null
+        }
+      ]
+    },
+    {
+      "id": "sty_55a0f6f159d84b2d904ea9fff210ae4a",
+      "kind": "roof",
+      "height_m": 0.2,
+      "footprint": {
+        "id": "fp_1a90293325fa4b6690d4aa0716d479f2",
+        "kind": "rectangle",
+        "rect": {
+          "x": -0.09999999999999964,
+          "z": -0.09999999999999964,
+          "w": 11.8,
+          "l": 11.8
+        }
+      },
+      "walls": [],
+      "rooms": [],
+      "openings": []
+    }
+  ],
+  "object": null,
+  "site": null,
+  "properties": {
+    "units": [
+      {
+        "id": "unit_1_1",
+        "number": "101",
+        "floor": 1,
+        "floor_id": "sty_979bc8f6560f4709965f44055e48c68c",
+        "room_ids": [
+          "room_326fdae7c7b546428d4771b7e7b7e904",
+          "room_971e85e21ee74895bec75e1016a7126b"
+        ],
+        "status": "available",
+        "gallery": [],
+        "plan_image": ""
+      },
+      {
+        "id": "unit_1_2",
+        "number": "102",
+        "floor": 1,
+        "floor_id": "sty_979bc8f6560f4709965f44055e48c68c",
+        "room_ids": [
+          "room_104e559f785545d7bda45c071cf6d055",
+          "room_8a2617a9b363421d8a52497c6ef4c2a4"
+        ],
+        "status": "available",
+        "gallery": [],
+        "plan_image": ""
+      },
+      {
+        "id": "unit_2_1",
+        "number": "201",
+        "floor": 2,
+        "floor_id": "sty_7a9ad38b5d4148249195750f904c86be",
+        "room_ids": [
+          "room_411c3144ee184c61a960edc72fee90c2",
+          "room_143da28ed77448e5bc546b79eb75d32c"
+        ],
+        "status": "available",
+        "gallery": [],
+        "plan_image": ""
+      },
+      {
+        "id": "unit_2_2",
+        "number": "202",
+        "floor": 2,
+        "floor_id": "sty_7a9ad38b5d4148249195750f904c86be",
+        "room_ids": [
+          "room_e91922db934f4bb3aa9af3c801345654",
+          "room_3818c2f7a9284f9fa0c3645c6113b1b1"
+        ],
+        "status": "unavailable",
+        "gallery": [],
+        "plan_image": ""
+      },
+      {
+        "id": "unit_3_1",
+        "number": "301",
+        "floor": 3,
+        "floor_id": "sty_199e5cc003c74012a12baf9a958c76e3",
+        "room_ids": [
+          "room_4fc768d2e77b4e6d928ba7f424328d97",
+          "room_1d8e3f90534646309de54993500d619c"
+        ],
+        "status": "available",
+        "gallery": [],
+        "plan_image": ""
+      },
+      {
+        "id": "unit_3_2",
+        "number": "302",
+        "floor": 3,
+        "floor_id": "sty_199e5cc003c74012a12baf9a958c76e3",
+        "room_ids": [
+          "room_e89166e4f1d44bc7b8f48bc83e98f784",
+          "room_633f4163acf04535887838a424adcf4d"
+        ],
+        "status": "available",
+        "gallery": [],
+        "plan_image": ""
+      }
+    ]
+  }
+}

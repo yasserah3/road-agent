@@ -1,3 +1,4 @@
+import {createUnitBuilding} from './unit-preset.js';
 import {createStairEditor} from './stair-editor.js';
 import {roofGeometry,roofSurfaces,setRoof} from './roof-model.js';
 import {createRoofEditor} from './roof-editor.js';
@@ -52,7 +53,7 @@ const SIDES = { x0: 'left', x1: 'right', z0: 'front', z1: 'back' };
 const free = e => e.altKey || e.ctrlKey;                      // Alt or Ctrl held: no snapping
 const hasRoof = lv => lv.length > 0 && lv[lv.length - 1].kind === 'roof';
 const baseOf = (storeys,index)=>foundationHeight(B.cur)+elevation(storeys,index);
-const objectSource = b => JSON.stringify({name:b.name,defaults:b.defaults,storeys:b.storeys,site:b.site});
+const objectSource = b => JSON.stringify({name:b.name,defaults:b.defaults,storeys:b.storeys,site:b.site,properties:b.properties});
 const m = v => `${+(Math.round(v * 100) / 100).toFixed(2)}`;
 const rectBox = r => ({ x0: r.x - r.w / 2, x1: r.x + r.w / 2, z0: r.z - r.l / 2, z1: r.z + r.l / 2 });
 // the parts of a level's rectangle past the one below it: rectangles (x0, x1, z0, z1), and how far it sticks out
@@ -635,13 +636,18 @@ $('#btnBdDelete').addEventListener('click', async () => {
 });
 $('#bdName').addEventListener('input', () => {
   if(!B.cur) return;
-  B.cur.name = $('#bdName').value.trim() || 'Building';
+  B.cur.name = $('#bdName').value.trim() || 'Building';if(B.cur.properties)B.cur.properties.name=B.cur.name;
   changed();
 });
 $('#bdName').addEventListener('focus', pushUndo);
 
+const unitPropertiesButton=document.createElement('button');unitPropertiesButton.type='button';unitPropertiesButton.className='btn secondary';unitPropertiesButton.id='btnBuildingUnits';unitPropertiesButton.textContent='Building & units · galleries';
+$('#btnBdObject').before(unitPropertiesButton);
+const buildingPropertiesEditor=window.createBuildingPropertyEditor();
+unitPropertiesButton.onclick=()=>{if(!B.cur||B.exporting)return;buildingPropertiesEditor.open({title:'Building & units',model:B.cur,properties:{...(B.cur.properties||{}),name:B.cur.properties?.name||B.cur.name},note:'Assign rooms to each apartment. Publish with Use as object / Update object and export a new HTML scene.',onSave:async properties=>{pushUndo();B.cur.properties=properties;if(properties.name)B.cur.name=properties.name.slice(0,80);changed();}});};
+
 // ----------------------------------------------------------------- presets
-const PRESETS = [{id:'room',name:'Rectangular room',title:'Draw four real walls and a floor slab'}, { id: 'block', name: 'Simple block', title: 'Every level a box: draw its rectangle, set its height' }];
+const PRESETS = [{id:'apartments',name:'Apartment building',title:'Three floors, two apartments per floor, editable room assignments and galleries'},{id:'room',name:'Rectangular room',title:'Draw four real walls and a floor slab'}, { id: 'block', name: 'Simple block', title: 'Every level a box: draw its rectangle, set its height' }];
 const presetIcon = '<svg viewBox="0 0 54 44" aria-hidden="true"><path d="M8 38 L8 26 L46 26 L46 38 Z" fill="#ccb08c"/><path d="M12 26 L12 15 L42 15 L42 26 Z" fill="#dbd9d1"/>'
   + '<path d="M12 15 L12 7 L42 7 L42 15 Z" fill="#c2c9d4"/><path d="M10 7 L10 4 L44 4 L44 7 Z" fill="#737880"/></svg>';
 function renderPresets(){
@@ -656,6 +662,7 @@ function renderPresets(){
   });
 }
 function usePreset(p){
+  if(p.id==='apartments'){if(B.exporting||B.draw)return;if(B.cur){say('Choose New building before creating the apartment preset.');return;}B.cur=createUnitBuilding('Apartment building '+(B.list.length+1));B.sel=0;B.undo=[];B.redo=[];B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();say('Apartment building: 3 floors, 2 units per floor. Use Building & units to edit assignments, availability and galleries.','ok');return;}
   if(p.id === 'room'){ beginRoom(); return; }
   if(!B.cur){
     const n = B.list.length + 1;
@@ -870,6 +877,7 @@ function renderLevels(){
     box.appendChild(row);
   }
   const has = !!B.cur;
+  unitPropertiesButton.disabled=!has||B.exporting||!!B.draw;
   const locked = !!geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool;
   $('#btnLvAdd').disabled = !has || locked || lv.length>=200;
   $('#btnLvDelete').disabled = !has || B.sel < 0 || locked;
@@ -954,6 +962,7 @@ function renderObjectNote(){
 }
 function renderAll(){
   const has = !!B.cur;
+  unitPropertiesButton.disabled=!has||B.exporting||!!B.draw;
   $('#btnRoom').disabled = B.exporting || !!geometryError(B.cur);
   $('#btnRoom').setAttribute('aria-pressed',String(B.draw?.mode === 'room'));
   $('#bdName').disabled = !has || B.exporting;

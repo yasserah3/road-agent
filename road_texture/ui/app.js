@@ -5669,17 +5669,19 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 
   $('#btnReflowBuilding').addEventListener('click',()=>{const p=S.gen.placements[S.gen.plSel];if(!p)return;delete p.spacing;ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages);saveScatter();log('Placement reflowed using current object dimensions.');});
 
-  function openSourceProperties(object){
+  async function openSourceProperties(object){
+    let model;try{model=await api('/api/objects/'+object.id+'/unit-context');}catch(error){log('Building properties: '+error.message,'bad');return;}
     propertyEditor.open({title:'Shared building properties',note:'For '+object.name+'. Used by every copy unless that copy has its own properties.',
-      properties:object.properties||{},onSave:async properties=>{
+      object,model,properties:object.properties||{},onSave:async properties=>{
         Object.assign(object,await jsonPost('/api/objects/'+object.id,{properties}));
         renderObjList();log('Shared building properties saved. Update the 3D view before exporting HTML.','ok');
       }});
   }
-  $('#btnCopyProperties').addEventListener('click',()=>{
+  $('#btnCopyProperties').addEventListener('click',async()=>{
     const edit=S.gen.edit,p=S.gen.placements[S.gen.plSel];if(!p || edit?.kind!=='objects' || edit.sel.size!==1)return;
     const id=[...edit.sel][0],geometry=laid(p)?autoGeom(p):placementGeom(p),copy=geometry?.copies.find(c=>c.id===id);
     const object=copy?.slot?.o||objById(p.items?.find(i=>i.id===id)?.object||p.object);
+    let model;try{model=object&&await api('/api/objects/'+object.id+'/unit-context');}catch(error){log('Building properties: '+error.message,'bad');return;}
     const save=async reset=>{
       const previous=structuredClone(p.copy_properties||{});
       if(reset)delete (p.copy_properties||{})[id];
@@ -5688,7 +5690,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       log('Building '+id+': properties saved. Update the 3D view before exporting HTML.','ok');
     };
     propertyEditor.open({title:'Properties · '+id,note:'Only this placed copy. Other copies keep their own or shared properties.',
-      properties:p.copy_properties?.[id]||object?.properties||{},
+      object,model,properties:p.copy_properties?.[id]||object?.properties||{},
       onSave:async properties=>{const previous=structuredClone(p.copy_properties||{});p.copy_properties={...previous,[id]:properties};try{await save(false);}catch(error){p.copy_properties=previous;throw error;}},
       onReset:async()=>save(true)});
   });

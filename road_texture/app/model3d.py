@@ -2333,11 +2333,12 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             info["properties"] = resolved(meta, p, cid)
             if info["properties"]["name"]:
                 info["name"] = info["properties"]["name"]
-            if meta.get('building'):
+            if meta.get('building') or info['properties'].get('units'):
+                info['kind']='building'
                 info['floor_revision']=str(meta.get('content_revision') or '')
                 info['floor_scale']=[abs(float(s)) for s in scales]
                 info['floor_pose']={'position':list(tr),'quaternion':list(q)}
-                if meta.get('floor_origin'):info['floor_origin']=meta['floor_origin']
+                info['floor_origin']=meta.get('floor_origin') or [0,0,0]
             instance_info.setdefault(oid, []).append(info)
             feet.append(fp)
             placed += 1

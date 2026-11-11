@@ -49,7 +49,7 @@ export function animateFloorCamera({camera,controls,position,target,duration=120
 
 export function floorAtHeight(floors,info,y,base=0) {
   if(!Number.isFinite(y))return floors[0];
-  const sy=floorScale(info)[1],origin=info.floor_pose?.position?.[1]??base;
+  const sy=floorScale(info)[1],origin=(info.floor_pose?.position?.[1]??base)-(info.floor_origin?.[1]||0)*sy;
   return floors.find(f=>y>=origin+f.elevation_m*sy-.05&&y<origin+(f.elevation_m+f.height_m)*sy-.05)||floors.at(-1);
 }
 
@@ -57,98 +57,162 @@ export function canSelectBuildingFloor(selectedId,focusedId,focusing=false) {
   return !!selectedId && selectedId===focusedId && !focusing;
 }
 
+export function unitsForFloor(floor,info,index=0) {
+  const number=floor.number||index+1,rooms=floor.plan?.rooms||[];
+  const authored=(info?.properties?.units||[]).filter(u=>u.floor_id?u.floor_id===floor.id:u.floor===number);
+  const records=authored.length?authored:[{id:floor.id+'_unit',number:String(number)+'01',status:'available',room_ids:[...new Set(rooms.map(r=>r.id))],gallery:[]}];
+  return records.map(u=>{
+    const own=u.room_ids?.length?rooms.filter(r=>u.room_ids.includes(r.id)):u.bounds?[{id:u.id,points:[[u.bounds[0],u.bounds[1]],[u.bounds[2],u.bounds[1]],[u.bounds[2],u.bounds[3]],[u.bounds[0],u.bounds[3]]],holes:[],area_m2:(u.bounds[2]-u.bounds[0])*(u.bounds[3]-u.bounds[1]),label:[(u.bounds[0]+u.bounds[2])/2,(u.bounds[1]+u.bounds[3])/2]}]:rooms;
+    const points=own.flatMap(r=>r.points),bounds=points.length?[Math.min(...points.map(p=>p[0])),Math.min(...points.map(p=>p[1])),Math.max(...points.map(p=>p[0])),Math.max(...points.map(p=>p[1]))]:u.bounds||floor.plan.bounds;
+    return {...u,status:u.status==='unavailable'?'unavailable':'available',room_count:u.room_ids?.length?new Set(own.map(r=>r.id)).size:u.room_count||new Set(own.map(r=>r.id)).size,rooms:own,bounds,gallery:u.gallery||[]};
+  });
+}
+export function unitCounts(units){const available=units.filter(u=>u.status!=='unavailable').length;return {total:units.length,available,unavailable:units.length-available};}
+export function insidePolygon(point,polygon){let inside=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];if((a[1]>point[1])!==(b[1]>point[1])&&point[0]<(b[0]-a[0])*(point[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;}
+const distanceToSegment=(p,a,b)=>{const dx=b[0]-a[0],dz=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dz)/(dx*dx+dz*dz||1)));return Math.hypot(p[0]-a[0]-dx*t,p[1]-a[1]-dz*t);};
+export function unitContains(unit,point,tolerance=0){return unit.rooms.some(r=>(insidePolygon(point,r.points)||tolerance>0&&r.points.some((p,i)=>distanceToSegment(point,p,r.points[(i+1)%r.points.length])<=tolerance))&&!(r.holes||[]).some(h=>insidePolygon(point,h)));}
+export function canWalkUnit(plan,unit,point){
+  if((plan.holes||[]).some(r=>point[0]>=r[0]&&point[0]<=r[1]&&point[1]>=r[2]&&point[1]<=r[3]))return false;
+  const door=(plan.openings||[]).some(o=>o.kind==='door'&&distanceToSegment(point,o.start,o.end)<o.thickness/2+.16&&Math.hypot(point[0]-o.start[0],point[1]-o.start[1])>.14&&Math.hypot(point[0]-o.end[0],point[1]-o.end[1])>.14);
+  if(!unitContains(unit,point)&&!(door&&unitContains(unit,point,.35)))return false;
+  return door||!(plan.walls||[]).some(w=>distanceToSegment(point,w.start,w.end)<w.thickness/2+.12);
+}
+export function unitFloorPlan(floor,unit){const walls=new Set(unit.rooms.flatMap(r=>r.wall_ids||[]));return {...floor.plan,bounds:unit.bounds,walls:(floor.plan.walls||[]).filter(w=>!walls.size||walls.has(w.id)),rooms:unit.rooms.map(r=>({...r,name:r.name||'Unit '+unit.number,label:r.label||[(unit.bounds[0]+unit.bounds[2])/2,(unit.bounds[1]+unit.bounds[3])/2],area_m2:r.area_m2||0}))};}
+
 export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=()=>{},onClose=()=>{}}) {
-  const $=id=>document.getElementById(id),panel=$('floorExplorer'),catalog=data.floorCatalog||{};
-  let info=null,items=[],group=null,chosen=null,outline=null,serial=0,explored=false,flight=null,saved=null,hidden=[],mini=null,miniCamera=null,miniControls=null,miniScene=null,miniRoot=null,returning=false,keys=new Set(),last=0,focusedBuildingId=null;
+  const $=id=>document.getElementById(id),catalog=data.floorCatalog||{},images=data.propertyImages||{};
+  let info=null,items=[],group=null,chosen=null,unit=null,walking=false,moving=false,focused=null,serial=0,flight=null,saved=null,roots=[],ghost=null,outline=null,keys=new Set(),last=0,press=null,look=null,origin=[0,0,0],hoverKey='',hoverTime=0;
   const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const dispose=root=>{const gs=new Set(),ms=new Set(),ts=new Set();root?.traverse(n=>{if(n.geometry)gs.add(n.geometry);for(const m of [].concat(n.material||[])){ms.add(m);Object.values(m).forEach(v=>{if(v?.isTexture)ts.add(v);});}});gs.forEach(g=>g.dispose());ms.forEach(m=>m.dispose());ts.forEach(t=>t.dispose());};
-  const duration=ms=>reduced()?0:ms;
-  const clearOutline=()=>{if(outline){city.scene.remove(outline);dispose(outline);outline=null;}};
-  const restore=()=>{
-    flight?.abort();flight=null;explored=false;returning=false;if(city){city.controls.enabled=true;city.camera.clearViewOffset();city.renderer.domElement.style.pointerEvents='';}$('floorMiniSection').hidden=true;hidden.forEach(([root,visible])=>root.visible=visible);hidden=[];
-    if(group){group.visible=false;for(const item of items){item.root.visible=true;if(item.basePosition)item.root.position.copy(item.basePosition);}}
-    group?.updateMatrixWorld(true);$('floorExploreAction').disabled=!chosen;$('floorExploreAction').textContent='Explore floor';
+  const dispose=(root,textures=false)=>{const gs=new Set(),ms=new Set(),ts=new Set();root?.traverse(n=>{if(n.geometry)gs.add(n.geometry);for(const m of [].concat(n.material||[])){ms.add(m);if(textures)Object.values(m).forEach(v=>{if(v?.isTexture)ts.add(v);});}});gs.forEach(v=>v.dispose());ms.forEach(v=>v.dispose());ts.forEach(v=>v.dispose());};
+  const removeOverlay=()=>{hoverKey='';if(outline){city.scene.remove(outline);dispose(outline);outline=null;}};
+  const clearGhost=()=>{if(ghost){city.scene.remove(ghost);dispose(ghost);ghost=null;}};
+  const world=(x,y,z)=>group.localToWorld(new THREE.Vector3(x-origin[0],y-origin[1],z-origin[2]));
+  const local=point=>group.worldToLocal(point.clone()).add(new THREE.Vector3(...origin));
+  const clearKeys=()=>{keys.clear();look=null;};
+  const lockMode=()=>{if($('mode'))$('mode').disabled=!!chosen;};
+  const field=(host,label,value)=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=label;b.textContent=String(value);host.append(a,b);};
+  const renderBuilding=()=>{
+    const selected=selection.selected,entry=selected&&catalog[selected.object_id];if(!selected)return;
+    if($('buildingSearchPanel'))$('buildingSearchPanel').hidden=true;if($('buildingSearchToggle'))$('buildingSearchToggle').setAttribute('aria-expanded','false');
+    const floors=entry?.floors||[],units=floors.length?floors.flatMap((f,i)=>unitsForFloor(f,selected,i)):(selected.properties?.units||[]),counts=unitCounts(units),host=$('buildingInfoFields');host.replaceChildren();
+    field(host,'Floors',floors.length||selected.storeys||(units.length?Math.max(...units.map(u=>u.floor)): 'Not defined'));field(host,'Units available',counts.available);field(host,'Units not available',counts.unavailable);
+    $('buildingInfoImage').hidden=true;$('buildingInfoDescription').hidden=true;$('buildingSourceDetails').hidden=true;
   };
-  const close=()=>{
-    serial++;restore();clearOutline();$('floorHover').hidden=true;hoverKey='';if(city)city.renderer.domElement.style.cursor='';panel.hidden=true;keys.clear();
-    if(group){city.scene.remove(group);dispose(group);group=null;}items=[];chosen=null;
-    if(mini){mini.setAnimationLoop(null);miniControls.dispose();mini.dispose();mini.forceContextLoss();mini.domElement.remove();mini=null;}
-    if(saved){returning=true;city.renderer.domElement.style.pointerEvents='none';const before=saved;saved=null;city.controls.enabled=false;flight=new AbortController();animateFloorCamera({camera:city.camera,controls:city.controls,position:before.position,target:before.target,duration:duration(900),signal:flight.signal}).then(done=>{if(done){returning=false;city.renderer.domElement.style.pointerEvents='';city.controls.enabled=true;onClose(before.free);}});}
+  const available=()=>{
+    const selected=selection.selected,entry=selected&&catalog[selected.object_id],ok=!!entry?.floors?.length;
+    $('buildingFloorsOpen').hidden=!ok;$('buildingFloorsOpen').textContent='Select building floor';const picker=$('buildingFloorChoice');picker.hidden=!ok;picker.disabled=!!selection.isFocusing||!canSelectBuildingFloor(selected?.id,focused);picker.replaceChildren();
+    for(const item of entry?.floors||[]){const o=document.createElement('option');o.value=item.id;o.textContent=item.name;picker.append(o);}
+    $('buildingFloorsOpen').disabled=picker.disabled;$('buildingFloorsNote').textContent=!selected?'':ok?'Choose a floor to reveal its units.':entry?.reason||(!data.floorsIncluded?'Floor views were not included in this export.':'No structured floor data is available for this model.');
   };
-  const makeMini=()=>{
-    if(!city)return;if(mini){if(miniRoot)miniScene.remove(miniRoot);miniRoot=chosen.root.clone(true);miniRoot.position.set(0,0,0);miniScene.add(miniRoot);fitMini();return;}
-    const host=$('floorMiniView');mini=new THREE.WebGLRenderer({antialias:true});mini.setPixelRatio(Math.min(devicePixelRatio||1,1.5));mini.outputColorSpace=city.renderer.outputColorSpace;mini.toneMapping=THREE.AgXToneMapping;mini.toneMappingExposure=1.15;host.append(mini.domElement);
-    miniScene=new THREE.Scene();miniScene.background=new THREE.Color('#182c37');miniScene.add(new THREE.HemisphereLight(0xffffff,0x728795,2.6));const sun=new THREE.DirectionalLight(0xffffff,3);sun.position.set(15,30,20);miniScene.add(sun);miniRoot=chosen.root.clone(true);miniRoot.position.set(0,0,0);miniScene.add(miniRoot);miniCamera=city.camera.clone();miniControls=new OrbitControls(miniCamera,mini.domElement);miniControls.target.copy(city.controls.target);miniControls.enableDamping=true;mini.domElement.tabIndex=0;mini.domElement.setAttribute('aria-label','Scene preview: drag to orbit, scroll to zoom, WASD and Q/E to move');
-    fitMini();mini.domElement.addEventListener('pointerdown',()=>mini.domElement.focus());
-    mini.domElement.addEventListener('keydown',e=>{if(['w','a','s','d','q','e'].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();keys.add(e.key.toLowerCase());}});mini.domElement.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));mini.domElement.addEventListener('blur',()=>keys.clear());
-    mini.setAnimationLoop(now=>{if(panel.hidden)return;const dt=Math.min((now-last)/1000,.05);last=now;const w=host.clientWidth,h=host.clientHeight;if(mini.domElement.clientWidth!==w||mini.domElement.clientHeight!==h)mini.setSize(w,h,false);miniCamera.aspect=w/Math.max(h,1);miniCamera.updateProjectionMatrix();
-      const forward=miniCamera.getWorldDirection(new THREE.Vector3());forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,miniCamera.up).normalize(),move=new THREE.Vector3();if(keys.has('w'))move.add(forward);if(keys.has('s'))move.sub(forward);if(keys.has('d'))move.add(right);if(keys.has('a'))move.sub(right);if(keys.has('e'))move.y++;if(keys.has('q'))move.y--;if(move.lengthSq()){move.normalize().multiplyScalar(dt*8);miniCamera.position.add(move);miniControls.target.add(move);}miniControls.update();mini.render(miniScene,miniCamera);
-    });
+  if(!city){window.addEventListener('road-building-selected',available);window.addEventListener('road-building-cleared',available);available();return {close(){},get isOpen(){return false;},get isLocked(){return false;}};}
+  const canvas=city.renderer.domElement,panel=$('floorExplorer');
+  const glow=(root,color=0x69bdff,planes=[])=>{
+    removeOverlay();outline=new THREE.Group();outline.userData.webSelectionOverlay=true;root.updateWorldMatrix(true,true);
+    root.traverse(source=>{if(!source.isMesh||source.userData.webSelectionOverlay)return;const m=source.clone(false);m.geometry=source.geometry.clone();m.material=new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.1,transparent:true,opacity:.25,depthWrite:false,toneMapped:false,clippingPlanes:planes,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});m.matrixAutoUpdate=false;m.matrix.copy(source.matrixWorld);m.userData={webSelectionOverlay:true};outline.add(m);});city.scene.add(outline);
   };
-  const fitMini=()=>{const box=new THREE.Box3().setFromObject(miniRoot),center=box.getCenter(new THREE.Vector3()),radius=Math.max(box.getSize(new THREE.Vector3()).length()/2,1);miniCamera.position.copy(center).addScaledVector(new THREE.Vector3(1,1,1).normalize(),radius*3.4);miniCamera.near=.02;miniCamera.far=radius*100;miniCamera.clearViewOffset();miniControls.target.copy(center);miniControls.update();};
-  const showHighlight=item=>{
-    clearOutline();outline=new THREE.Group();outline.matrixAutoUpdate=false;item.root.updateWorldMatrix(true,true);outline.matrix.copy(item.root.matrixWorld);outline.userData.webSelectionOverlay=true;
-    const shape=item.root.clone(true);shape.position.set(0,0,0);shape.quaternion.identity();shape.scale.set(1,1,1);
-    const meshes=[];shape.traverse(n=>{n.userData={webSelectionOverlay:true};if(n.isMesh)meshes.push(n);});
-    for(const mesh of meshes){const source=[].concat(mesh.material)[0];mesh.geometry=mesh.geometry.clone();mesh.material=new THREE.MeshStandardMaterial({color:0xffe5ac,emissive:0xffd07a,emissiveIntensity:1.3,transparent:true,opacity:.3,depthWrite:false,depthTest:true,toneMapped:false,side:source.side,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});mesh.renderOrder=15;const edges=new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry,35),new THREE.LineBasicMaterial({color:0xfff4d7,transparent:true,opacity:.85,depthTest:true,toneMapped:false}));edges.userData.webSelectionOverlay=true;edges.renderOrder=16;mesh.add(edges);}
-    outline.add(shape);city.scene.add(outline);
+  const highlightUnit=u=>{
+    removeOverlay();outline=new THREE.Group();outline.userData.webSelectionOverlay=true;
+    for(const room of u.rooms){const shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1])));for(const h of room.holes||[])shape.holes.push(new THREE.Path(h.map(p=>new THREE.Vector2(p[0],p[1]))));const geometry=new THREE.ShapeGeometry(shape);geometry.rotateX(Math.PI/2);geometry.translate(-origin[0],chosen.elevation_m-origin[1]+.035,-origin[2]);const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:u.status==='available'?0x75e3c1:0xffc58b,transparent:true,opacity:.4,side:THREE.DoubleSide,depthWrite:false}));mesh.applyMatrix4(group.matrixWorld);mesh.userData.webSelectionOverlay=true;outline.add(mesh);}
+    city.scene.add(outline);
   };
-  const highlightFacade=(record,floor,building=false)=>{
-    clearOutline();outline=new THREE.Group();outline.userData.webSelectionOverlay=true;city.renderer.localClippingEnabled=true;
-    const sy=floorScale(record)[1],lo=(record.floor_pose?.position?.[1]??selection.bounds(record.id).min.y)+((floor?.elevation_m||0)-(record.floor_origin?.[1]||0))*sy,hi=lo+(floor?.height_m||1)*sy;
-    const planes=building?[]:[new THREE.Plane(new THREE.Vector3(0,1,0),-lo),new THREE.Plane(new THREE.Vector3(0,-1,0),hi)];
-    for(const root of selection.roots(record.id))root.traverseVisible(source=>{if(!source.isMesh||source.userData.webSelectionOverlay)return;const mesh=source.clone(false);mesh.geometry=source.geometry.clone();mesh.material=new THREE.MeshStandardMaterial({color:building?0x65b6ff:0xffe8ba,emissive:building?0x0066ff:0xffc969,emissiveIntensity:1.5,transparent:true,opacity:.4,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3,clippingPlanes:planes});mesh.matrixAutoUpdate=false;mesh.matrix.copy(source.matrixWorld);mesh.userData={webSelectionOverlay:true};mesh.renderOrder=15;outline.add(mesh);});city.scene.add(outline);
+  const renderGallery=u=>{
+    const host=$('unitGallery');host.replaceChildren();$('unitGallerySection').hidden=!u;
+    if(!u)return;const ids=u.gallery.filter(id=>images[id]);
+    if(!ids.length){const note=document.createElement('p');note.textContent='No gallery images uploaded for this unit.';host.append(note);return;}
+    ids.forEach((id,i)=>{const button=document.createElement('button'),image=document.createElement('img');button.type='button';image.src=images[id];image.alt=`Unit ${u.number} · rendered view ${i+1}`;button.append(image);button.onclick=()=>{clearKeys();const dialog=$('unitGalleryDialog');$('unitGalleryFull').src=image.src;$('unitGalleryFull').alt=image.alt;dialog.showModal();};host.append(button);});
   };
-  const renderPlan=item=>{
-    if(item.planImage){$('floorPlanRender').src=item.planImage;return;}
-    const stage=new THREE.Scene();const model=item.root.clone(true);model.position.set(0,0,0);model.visible=true;stage.add(model,new THREE.HemisphereLight(0xffffff,0xb2b0a0,3));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(12,30,15);stage.add(light);
-    const box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3()),span=Math.max(size.x,size.z)*1.12,radius=Math.max(size.length(),1);const camera=new THREE.OrthographicCamera(-span/2,span/2,span/2,-span/2,.05,radius*6);camera.position.copy(center).add(new THREE.Vector3(0,radius*3,0));camera.up.set(0,0,-1);camera.lookAt(center);
-    const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setSize(800,800);renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.AgXToneMapping;renderer.toneMappingExposure=1.2;renderer.render(stage,camera);item.planImage=renderer.domElement.toDataURL('image/png');$('floorPlanRender').src=item.planImage;renderer.dispose();renderer.forceContextLoss();
+  const renderPanel=()=>{
+    if(!chosen)return;const list=unitsForFloor(chosen,info,items.indexOf(chosen)),counts=unitCounts(list);panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorMiniSection').hidden=true;$('floorExploreAction').hidden=true;
+    $('floorExplorerTitle').textContent=unit?'Unit '+unit.number:chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
+    $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:'Choose an apartment on the plan or in the 3D view.';
+    const fields=$('floorUnitFields');fields.replaceChildren();
+    if(unit){field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}
+    else {field(fields,'Floor number',chosen.number||items.indexOf(chosen)+1);field(fields,'Units',counts.total);field(fields,'Units available',counts.available);field(fields,'Units not available',counts.unavailable);}
+    const plan=unit?unitFloorPlan(chosen,unit):chosen.plan;const uploaded=unit?.plan_image&&images[unit.plan_image];$('floorPlanRender').src=uploaded||'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(floorPlanSVG(plan,floorScale(info),unit?'Unit '+unit.number:chosen.name));$('floorPlanRender').alt=unit?'Floor plan of unit '+unit.number:'Floor plan of '+chosen.name;
+    const buttons=$('floorUnitList');buttons.replaceChildren();if(!unit)for(const u of list){const button=document.createElement('button');button.textContent=`Unit ${u.number} · ${u.status==='available'?'Available':'Not available'}`;button.disabled=moving||walking;button.onclick=()=>selectUnit(u);buttons.append(button);}
+    $('scrollSpeed').disabled=walking;$('floorExplorerSelect').disabled=moving||walking;$('unitExploreAction').disabled=moving;$('unitExploreAction').hidden=!unit||walking;$('unitExitAction').hidden=!walking;$('unitBackAction').hidden=!unit||walking;renderGallery(unit);lockMode();
   };
-  const choose=id=>{
-    const item=items.find(v=>v.id===id);if(!item)return;restore();chosen=item;clearOutline();
-    showHighlight(item);
-    $('floorExplorerSelect').value=id;$('buildingFloorChoice').value=id;$('floorExplorerTitle').textContent=(info.properties?.name||info.name)+' - '+item.name;
-    renderPlan(item);
-    const count=new Set((item.plan.rooms||[]).map(r=>r.id)).size;$('floorExplorerStatus').textContent=`${item.name} | ${count} rooms | elevation ${(item.elevation_m*floorScale(info)[1]).toFixed(2)} m | height ${(item.height_m*floorScale(info)[1]).toFixed(2)} m`;
-    $('floorExploreAction').disabled=false;
+  const orbitSettings=()=>{city.controls.enabled=true;city.controls.enableZoom=true;city.controls.mouseButtons.LEFT=THREE.MOUSE.ROTATE;city.controls.minDistance=.8;city.controls.maxDistance=Math.max(30,new THREE.Box3().setFromObject(chosen.root).getSize(new THREE.Vector3()).length()*4);city.controls.maxPolarAngle=Math.PI*.49;};
+  const hero=async()=>{
+    if(innerWidth>650)city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(370,innerWidth*.33)/2,0,innerWidth,innerHeight);
+    const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+    const aspect=Math.max(.35,(innerWidth-(innerWidth>650?Math.min(360,innerWidth*.35):0))/innerHeight),half=Math.max(size.z,size.x/aspect)/2,r=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.45+size.y;
+    flight?.abort();const controller=new AbortController();flight=controller;moving=true;city.controls.enabled=false;renderPanel();
+    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.18,r,r*.45)),target:center,duration:reduced()?0:1200,signal:controller.signal});
+    if(done){moving=false;orbitSettings();renderPanel();}
+  };
+  const reset=()=>{
+    flight?.abort();moving=false;walking=false;clearKeys();removeOverlay();clearGhost();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
+    for(const [root,visible] of roots)root.visible=visible;roots=[];if(group)group.visible=false;selection.setInteractive?.(true);
+    city.controls.enabled=true;city.controls.enableZoom=false;city.controls.mouseButtons.LEFT=null;city.controls.maxPolarAngle=Math.PI;city.controls.minDistance=0;city.camera.clearViewOffset();
+    if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();city.controls.maxDistance=saved.maxDistance;city.camera.position.copy(saved.position);city.controls.target.copy(saved.target);city.controls.update();}chosen=null;unit=null;lockMode();
+  };
+  const close=(showBuilding=true)=>{serial++;reset();if(group){city.scene.remove(group);items.forEach(i=>dispose(i.root,true));group=null;}items=[];panel.hidden=true;$('unitGallerySection').hidden=true;if(showBuilding&&selection.selected)$('buildingInfoPanel').hidden=false;saved=null;onClose(false);};
+  const choose=async id=>{
+    const item=items.find(i=>i.id===id);if(!item||moving)return;flight?.abort();walking=false;clearKeys();removeOverlay();clearGhost();unit=null;chosen=item;panel.scrollTop=0;onOpen();
+    saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),maxDistance:city.controls.maxDistance,near:city.camera.near,speed:{value:$('speed').value,min:$('speed').min,max:$('speed').max,step:$('speed').step}};
+    if(!roots.length)roots=selection.roots(info.id).map(r=>[r,r.visible]);roots.forEach(([r])=>r.visible=false);group.visible=true;items.forEach((v,i)=>v.root.visible=i<=items.indexOf(item));group.updateMatrixWorld(true);selection.setInteractive?.(false);
+    // Fade/lift a clipped copy of the original upper building, including its roof.
+    const top=world(0,item.elevation_m+item.height_m-.02,0).y,plane=new THREE.Plane(new THREE.Vector3(0,1,0),-top);ghost=new THREE.Group();ghost.userData.webSelectionOverlay=true;city.renderer.localClippingEnabled=true;
+    for(const [root] of roots)root.traverse(source=>{if(!source.isMesh)return;const mesh=source.clone(false);mesh.geometry=source.geometry.clone();const materials=[].concat(source.material).map(m=>{const clone=m.clone();clone.transparent=true;clone.depthWrite=false;clone.clippingPlanes=[plane];return clone;});mesh.material=Array.isArray(source.material)?materials:materials[0];mesh.matrixAutoUpdate=false;mesh.matrix.copy(source.matrixWorld);mesh.userData={webSelectionOverlay:true};ghost.add(mesh);});city.scene.add(ghost);
+    moving=true;renderPanel();const controller=new AbortController();flight=controller;
+    await new Promise(resolve=>{const start=performance.now();const tick=now=>{if(controller.signal.aborted){resolve();return;}const t=reduced()?1:Math.min(1,(now-start)/750),ease=t*t*(3-2*t);if(ghost){ghost.position.y=ease*item.height_m*.35;ghost.traverse(n=>{for(const m of [].concat(n.material||[]))m.opacity=1-ease;});}if(t<1)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
+    if(controller.signal.aborted)return;clearGhost();await hero();
   };
   const prepare=async detail=>{
-    if(!city||!canSelectBuildingFloor(detail?.id,focusedBuildingId,selection.isFocusing))return;
-    if(info?.id===detail.id && items.length){choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);return;}
-    close();const token=++serial;info=selection.selected;const entry=catalog[info?.object_id];if(!entry?.floors?.length)return;
-    panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading building floors...';$('floorExploreAction').disabled=true;
-    const loaded=[];try{
-      for(const item of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(restoreFloorScene(item.scene,data.floorImages||{}));loaded.push({...item,root});if(token!==serial){loaded.forEach(v=>dispose(v.root));return;}}
-      items=loaded;group=new THREE.Group();items.forEach(v=>group.add(v.root));const b=new THREE.Box3().setFromObject(group),center=b.getCenter(new THREE.Vector3());const origin=info.floor_origin||[center.x,b.min.y,center.z];items.forEach(v=>{v.root.position.sub(new THREE.Vector3(...origin));v.basePosition=v.root.position.clone();v.root.userData.road_object=info;});
-      group.scale.fromArray(floorScale(info));const actual=selection.bounds(info.id);if(info.floor_pose){group.position.fromArray(info.floor_pose.position);group.quaternion.fromArray(info.floor_pose.quaternion);}else if(selection.transform?.(info.id)){selection.transform(info.id).decompose(group.position,group.quaternion,group.scale);}else{const size=actual.getSize(new THREE.Vector3()),local=b.getSize(new THREE.Vector3());if(Math.abs(size.x-local.z)<Math.abs(size.x-local.x))group.rotation.y=Math.PI/2;const center=actual.getCenter(new THREE.Vector3());group.position.set(center.x,actual.min.y,center.z);}
-      city.scene.add(group);group.visible=false;group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();items.forEach(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name;$('floorExplorerSelect').append(option);});choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,actual.min.y).id);
-    }catch(error){loaded.forEach(v=>dispose(v.root));$('floorExplorerStatus').textContent='Could not load floors: '+error.message;}
+    if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;
+    if(info?.id===detail.id&&items.length){await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);return;}
+    close(false);const token=++serial;info=selection.selected;const entry=catalog[info?.object_id];if(!entry?.floors?.length)return;
+    panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading floors…';const loaded=[];
+    try{
+      for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(restoreFloorScene(floor.scene,data.floorImages||{}));loaded.push({...floor,root});if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}}
+      items=loaded;group=new THREE.Group();items.forEach(i=>group.add(i.root));const box=new THREE.Box3().setFromObject(group),center=box.getCenter(new THREE.Vector3());origin=info.floor_origin||[center.x,box.min.y,center.z];
+      items.forEach(i=>i.root.position.sub(new THREE.Vector3(...origin)));group.scale.fromArray(floorScale(info));if(info.floor_pose){group.position.fromArray(info.floor_pose.position);group.quaternion.fromArray(info.floor_pose.quaternion);}else {const bounds=selection.bounds(info.id),c=bounds.getCenter(new THREE.Vector3());group.position.set(c.x,bounds.min.y,c.z);}
+      city.scene.add(group);group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();for(const i of items){const o=document.createElement('option');o.value=i.id;o.textContent=i.name;$('floorExplorerSelect').append(o);}
+      await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);
+    }catch(error){$('floorExplorerStatus').textContent='Could not open floors: '+error.message;moving=false;selection.setInteractive?.(true);}
   };
-  const explore=async()=>{
-    if(!chosen||explored)return;restore();hoverKey='';hideHover();clearOutline();saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),free:city.isFree()};onOpen();explored=true;city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);city.controls.enabled=false;city.renderer.domElement.style.pointerEvents='none';hidden=selection.roots(info.id).map(r=>[r,r.visible]);hidden.forEach(([r])=>r.visible=false);
-    const index=items.indexOf(chosen);items.forEach((item,i)=>item.root.visible=i<=index);group.visible=true;$('floorMiniSection').hidden=false;makeMini();
-    const lift=chosen.height_m*1.25,controller=new AbortController();flight=controller;$('floorExploreAction').disabled=true;$('floorExploreAction').textContent='Exploring floor...';
-    await new Promise(resolve=>{const start=performance.now();const tick=now=>{if(controller.signal.aborted){resolve();return;}const t=duration(850)?Math.min((now-start)/850,1):1;chosen.root.position.y= (chosen.basePosition?.y||0)+t*t*(3-2*t)*lift;group.updateMatrixWorld(true);if(t<1)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
-    if(controller.signal.aborted)return;const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),half=Math.max(size.z,size.x/Math.max(.3,(innerWidth-390)/innerHeight))/2,altitude=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.3+size.y;
-    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(0,altitude,.001)),target:center,duration:duration(1200),signal:controller.signal});if(done){city.controls.enabled=false;$('floorExploreAction').textContent='Floor explored';}
+  const selectUnit=u=>{if(moving||walking)return;unit=u;panel.scrollTop=0;highlightUnit(u);renderPanel();if(unitsForFloor(chosen,info,items.indexOf(chosen)).length===1)enterUnit();};
+  const hasImportedGround=p=>{if(info.format==='building')return true;const start=world(p[0],chosen.elevation_m+Math.min(1.65,chosen.height_m-.25),p[1]),ray=new THREE.Raycaster(start,new THREE.Vector3(0,-1,0),0,Math.max(.4,1.9*floorScale(info)[1]));return ray.intersectObject(chosen.root,true).some(h=>Math.abs(h.face?.normal?.y||0)>.5);};
+  const enterUnit=async()=>{
+    if(!unit||moving||walking)return;const candidates=unit.rooms.flatMap(r=>[r.label,...r.points.map(p=>[(p[0]+r.label[0])/2,(p[1]+r.label[1])/2])]).filter(p=>canWalkUnit(chosen.plan,unit,p)&&hasImportedGround(p));
+    if(!candidates.length){$('floorExplorerStatus').textContent='No clear entry point in this unit. Check its room assignments and floor plan.';return;}
+    removeOverlay();city.camera.clearViewOffset();city.camera.near=.035;city.camera.updateProjectionMatrix();const point=candidates[0],eye=Math.min(1.65,chosen.height_m-.25),position=world(point[0],chosen.elevation_m+eye,point[1]),target=world(point[0],chosen.elevation_m+eye,point[1]-1);
+    flight?.abort();flight=new AbortController();moving=true;city.controls.enabled=false;renderPanel();const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position,target,duration:reduced()?0:1100,signal:flight.signal});
+    if(done){moving=false;walking=true;$('speed').disabled=false;$('speed').min=.5;$('speed').max=6;$('speed').step=.1;$('speed').value=2;$('speedValue').textContent='2 m/s';$('status').textContent='WASD walk · Drag to look · Stay inside the selected unit · Escape exits';canvas.tabIndex=0;canvas.focus();city.controls.enabled=false;last=performance.now();renderPanel();}
   };
-  const available=()=>{const selected=selection.selected,entry=selected&&catalog[selected.object_id],ok=!!entry?.floors?.length;$('buildingFloorsOpen').hidden=!ok;$('buildingFloorsOpen').textContent='Select building floor';const picker=$('buildingFloorChoice');picker.hidden=!ok;picker.disabled=selection.isFocusing||!canSelectBuildingFloor(selected?.id,focusedBuildingId);$('buildingFloorsOpen').disabled=picker.disabled;picker.replaceChildren();for(const item of entry?.floors||[]){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;picker.append(option);}$('buildingFloorsNote').textContent=!selected?'':ok?'Click a floor on the building or choose it here. Explore floor starts the animation.':entry?.reason||(!data.floorsIncluded?'Floor views were not included in this export.':'No structured floor data is available for this model.');};
-  $('buildingFloorsOpen').onclick=()=>prepare(selection.selected);
-  $('buildingFloorChoice').onchange=()=>{if(info?.id===selection.selected?.id)choose($('buildingFloorChoice').value);else prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});};
-  $('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);$('floorExploreAction').onclick=explore;$('floorExplorerBack').onclick=close;$('floorExplorerClose').onclick=close;
-  $('floorExplorerDownload').onclick=()=>{if(!chosen?.planImage)return;const bytes=Uint8Array.from(atob(chosen.planImage.split(',')[1]),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'image/png'})),a=document.createElement('a');a.href=url;a.download=chosen.name+'-apartment-plan.png';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-  let hoverKey='',hoverFrame=0,pointer=null,hoverLast=0;
-  const hideHover=()=>{const hint=$('floorHover');hint.hidden=true;if(city)city.renderer.domElement.style.cursor='';if(hoverKey){if(chosen&&!explored)showHighlight(chosen);else clearOutline();}hoverKey='';};
-  if(city){
-    const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2(),canvas=city.renderer.domElement;
-    const hover=()=>{hoverFrame=0;if(performance.now()-hoverLast<45)return;hoverLast=performance.now();if(!pointer||explored||returning){hideHover();return;}const rect=canvas.getBoundingClientRect();mouse.set((pointer.x-rect.left)/rect.width*2-1,-(pointer.y-rect.top)/rect.height*2+1);city.scene.updateMatrixWorld(true);city.camera.updateMatrixWorld();raycaster.setFromCamera(mouse,city.camera);const meshes=[];city.scene.traverseVisible(n=>{if(n.isMesh&&!n.userData.webSelectionOverlay)meshes.push(n);});const hit=raycaster.intersectObjects(meshes,false)[0];let node=hit?.object,record=null;while(node&&!record){record=node.userData?.road_object;node=node.parent;}const floors=record&&catalog[record.object_id]?.floors;if(!record){hideHover();return;}if(!canSelectBuildingFloor(record.id,focusedBuildingId,selection.isFocusing)||record.id!==selection.selected?.id||!floors?.length){const key='building:'+record.id;if(hoverKey!==key){hoverKey=key;highlightFacade(record,null,true);}$('floorHover').hidden=true;canvas.style.cursor='pointer';return;}const floor=floorAtHeight(floors,record,hit.point.y,selection.bounds(record.id)?.min.y||0),index=floors.indexOf(floor),key=record.id+':'+floor.id;
-      if(key!==hoverKey){hoverKey=key;const item=record.id===info?.id&&items.find(v=>v.id===floor.id);if(item)showHighlight(item);else highlightFacade(record,floor);}
-      const hint=$('floorHover'),rooms=new Set((floor.plan.rooms||[]).map(r=>r.id)).size;hint.hidden=false;hint.style.left=pointer.x+'px';hint.style.top=pointer.y+'px';hint.classList.toggle('floor-hover-left',pointer.x>innerWidth-240);hint.classList.toggle('floor-hover-below',pointer.y<70);$('floorHoverText').textContent=`Floor ${index+1} · ${rooms} room${rooms===1?'':'s'}`;canvas.style.cursor='none';
-    };
-    canvas.addEventListener('pointermove',event=>{if(event.buttons){hideHover();return;}pointer={x:event.clientX,y:event.clientY};if(!hoverFrame)hoverFrame=requestAnimationFrame(hover);});canvas.addEventListener('pointerleave',()=>{pointer=null;hideHover();});canvas.addEventListener('pointerdown',hideHover);
-  }
-  window.addEventListener('resize',()=>{if(explored)city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(380,innerWidth*.33)/2,0,innerWidth,innerHeight);});
-  window.addEventListener('road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focusedBuildingId=null;saved=null;close();info=null;available();return;}available();prepare(detail);});window.addEventListener('road-building-focused',e=>{focusedBuildingId=e.detail.id;available();});window.addEventListener('road-building-cleared',()=>{close();info=null;focusedBuildingId=null;available();});window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){e.stopImmediatePropagation();close();}},true);available();
-  return {close,get isOpen(){return false;},get isLocked(){return explored||returning;}};
+  const exitUnit=()=>{flight?.abort();moving=false;walking=false;$('speed').disabled=true;$('status').textContent='Drag to orbit the floor · Scroll to zoom · Select a unit to explore';if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();}clearKeys();renderPanel();hero();};
+  const tick=now=>{
+    const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if(chosen&&!walking)city.controls.zoomSpeed=Number($('scrollSpeed').value)||1;if(!walking||!unit||$('unitGalleryDialog').open)return;
+    const forward=city.camera.getWorldDirection(new THREE.Vector3());forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,city.camera.up).normalize(),delta=new THREE.Vector3();
+    if(keys.has('w')||keys.has('arrowup'))delta.add(forward);if(keys.has('s')||keys.has('arrowdown'))delta.sub(forward);if(keys.has('a')||keys.has('arrowleft'))delta.sub(right);if(keys.has('d')||keys.has('arrowright'))delta.add(right);
+    if(!delta.lengthSq())return;delta.normalize().multiplyScalar(dt*Math.max(.5,Math.min(6,Number($('speed').value)||2))*(keys.has('shift')?1.5:1));const steps=Math.max(1,Math.ceil(delta.length()/.08));delta.divideScalar(steps);
+    for(let i=0;i<steps;i++)for(const axis of ['x','z']){const step=new THREE.Vector3();step[axis]=delta[axis];const next=city.camera.position.clone().add(step),p=local(next);if(!canWalkUnit(chosen.plan,unit,[p.x,p.z])||!hasImportedGround([p.x,p.z]))continue;
+      if(info.format!=='building'&&step.lengthSq()){const ray=new THREE.Raycaster(city.camera.position,step.clone().normalize(),0,step.length()+.15);const hits=ray.intersectObject(chosen.root,true);if(hits.some(h=>Math.abs(h.face?.normal?.y||0)<.7))continue;}
+      city.camera.position.copy(next);city.controls.target.add(step);
+    }
+  };
+  const pick=event=>{const r=canvas.getBoundingClientRect(),mouse=new THREE.Vector2((event.clientX-r.left)/r.width*2-1,-(event.clientY-r.top)/r.height*2+1),ray=new THREE.Raycaster();city.scene.updateMatrixWorld(true);city.camera.updateMatrixWorld();ray.setFromCamera(mouse,city.camera);return ray;};
+  canvas.addEventListener('pointerdown',e=>{
+    if(walking){if(e.button===0){look={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);}e.stopImmediatePropagation();return;}
+    press=e.button===0?{x:e.clientX,y:e.clientY}:null;
+  },true);
+  canvas.addEventListener('pointermove',e=>{
+    if(walking){if(look){const angles=new THREE.Euler().setFromQuaternion(city.camera.quaternion,'YXZ');angles.y-=(e.clientX-look.x)*.003;angles.x=THREE.MathUtils.clamp(angles.x-(e.clientY-look.y)*.003,-1.4,1.4);city.camera.quaternion.setFromEuler(angles);city.controls.target.copy(city.camera.position).add(city.camera.getWorldDirection(new THREE.Vector3()));look={x:e.clientX,y:e.clientY};}e.stopImmediatePropagation();return;}
+    if(e.buttons||moving)return;if(performance.now()-hoverTime<45)return;hoverTime=performance.now();
+    if(chosen){const hit=pick(e).intersectObject(chosen.root,true)[0],p=hit&&local(hit.point),u=p&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>unitContains(u,[p.x,p.z],.25));canvas.style.cursor=u?'pointer':'';if(u&&hoverKey!=='unit:'+u.id){highlightUnit(u);hoverKey='unit:'+u.id;}else if(!u&&!unit)removeOverlay();return;}
+    const meshes=[];city.scene.traverseVisible(n=>{if(n.isMesh&&!n.userData.webSelectionOverlay)meshes.push(n);});const hit=pick(e).intersectObjects(meshes,false)[0];let n=hit?.object,record;while(n&&!record){record=n.userData?.road_object;n=n.parent;}if(!record){removeOverlay();$('floorHover').hidden=true;return;}
+    const floors=catalog[record.object_id]?.floors;if(record.id===focused&&record.id===selection.selected?.id&&floors?.length){const f=floorAtHeight(floors,record,hit.point.y,selection.bounds(record.id).min.y),y=(record.floor_pose?.position?.[1]??selection.bounds(record.id).min.y)+(f.elevation_m-(record.floor_origin?.[1]||0))*floorScale(record)[1];city.renderer.localClippingEnabled=true;if(hoverKey!==record.id+':'+f.id){glow(selection.roots(record.id)[0],0xffd994,[new THREE.Plane(new THREE.Vector3(0,1,0),-y),new THREE.Plane(new THREE.Vector3(0,-1,0),y+f.height_m*floorScale(record)[1])]);hoverKey=record.id+':'+f.id;}const hint=$('floorHover');hint.hidden=false;hint.style.left=e.clientX+'px';hint.style.top=e.clientY+'px';$('floorHoverText').textContent=f.name+' · '+unitsForFloor(f,record,floors.indexOf(f)).length+' units';canvas.style.cursor='none';}
+    else {if(hoverKey!==record.id){glow(selection.roots(record.id)[0]);hoverKey=record.id;}$('floorHover').hidden=true;canvas.style.cursor='pointer';}
+  },true);
+  canvas.addEventListener('pointerup',e=>{if(walking){look=null;e.stopImmediatePropagation();return;}if(!chosen||moving||!press||Math.hypot(e.clientX-press.x,e.clientY-press.y)>5){press=null;return;}press=null;const hit=pick(e).intersectObject(chosen.root,true)[0],p=hit&&local(hit.point),u=p&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>unitContains(u,[p.x,p.z],.25));if(u)selectUnit(u);},true);
+  canvas.addEventListener('pointerleave',()=>{if(unit&&!walking)highlightUnit(unit);else removeOverlay();$('floorHover').hidden=true;canvas.style.cursor='';});canvas.addEventListener('pointercancel',()=>{look=null;press=null;});
+  window.addEventListener('keydown',e=>{if(e.target.closest?.('dialog'))return;if(e.key==='Escape'&&chosen){e.stopImmediatePropagation();e.preventDefault();if(walking)exitUnit();else if(unit){unit=null;removeOverlay();renderPanel();}else close();return;}if(walking&&!e.target.closest?.('input,textarea,select,button')&&['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift'].includes(e.key.toLowerCase())){e.preventDefault();e.stopImmediatePropagation();keys.add(e.key.toLowerCase());}},true);
+  window.addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));window.addEventListener('blur',clearKeys);document.addEventListener('visibilitychange',clearKeys);
+  city.controls.addEventListener('change',()=>{if(chosen&&!walking&&!moving){const y=world(0,chosen.elevation_m,0).y;city.camera.position.y=Math.max(y+.25,city.camera.position.y);}});
+  $('buildingFloorsOpen').onclick=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('buildingFloorChoice').onchange=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);
+  $('floorExplorerBack').onclick=()=>close();$('floorExplorerClose').onclick=()=>close();$('floorExploreAction').onclick=()=>hero();$('unitExploreAction').onclick=enterUnit;$('unitExitAction').onclick=exitUnit;$('unitBackAction').onclick=()=>{unit=null;removeOverlay();renderPanel();hero();};$('unitGalleryClose').onclick=()=>$('unitGalleryDialog').close();$('unitGalleryDialog').addEventListener('close',()=>{clearKeys();if(walking)canvas.focus();});$('unitGalleryDialog').addEventListener('keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
+  $('floorExplorerDownload').onclick=()=>{const a=document.createElement('a');a.href=$('floorPlanRender').src;const type=a.href.match(/^data:image\/(png|jpeg|webp)/)?.[1],extension=type==='jpeg'?'jpg':type||'svg';a.download=(unit?'unit-'+unit.number:chosen.name)+'-plan.'+extension;a.click();};
+  window.addEventListener('road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focused=null;close(false);info=null;available();renderBuilding();return;}available();prepare(detail);});window.addEventListener('road-building-focused',e=>{focused=e.detail.id;available();renderBuilding();});window.addEventListener('road-building-cleared',()=>{close(false);info=null;focused=null;available();});available();
+  return {close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id);if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
 }
