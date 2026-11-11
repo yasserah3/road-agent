@@ -16,6 +16,15 @@ export function captureBakedLight(THREE, renderer, bake, vertex, fragment) {
 
 // One running calculation and one replaceable pending request. The embedded viewer
 // must never fall back to doing atmospheric scattering on its rendering thread.
+export function skyWorkerSource(source){
+  // A downloaded file has an opaque origin. Importing a second Blob module from
+  // a module worker can fail there, even though it succeeds on localhost.
+  // Keep the sky implementation and message handler in one classic worker Blob.
+  const script=String(source).replace(/^\s*export\s+(?=(?:async\s+)?(?:function|class|const|let|var)\b)/gm,'');
+  if(/^\s*(?:import\s|export\s)/m.test(script))throw new Error('The embedded sky library is not self-contained. The current sky has been kept.');
+  return `'use strict';\n${script}\n\nself.onmessage=e=>{const {id,...args}=e.data;try{const maps=buildSkyMaps(args);self.postMessage({id,maps},[maps.plain.buffer,maps.disc.buffer]);}catch(error){self.postMessage({id,error:error.message});}};`;
+}
+
 export function createSkyScheduler({source,moduleURL,WorkerClass=globalThis.Worker,timeoutMs=30000}) {
   let worker=null,workerURL=null,active=null,pending=null,serial=0,timeout=null,closed=false;
   const cache=new Map();
@@ -26,11 +35,9 @@ export function createSkyScheduler({source,moduleURL,WorkerClass=globalThis.Work
       if(!worker){
         if(!WorkerClass)throw new Error('This browser cannot generate a sky in the background. The current sky has been kept.');
         if(!workerURL){
-          const skyURL=moduleURL(source);
-          const code=`import {buildSkyMaps} from ${JSON.stringify(skyURL)};self.onmessage=e=>{const {id,...args}=e.data;try{const maps=buildSkyMaps(args);self.postMessage({id,maps},[maps.plain.buffer,maps.disc.buffer]);}catch(error){self.postMessage({id,error:error.message});}};`;
-          workerURL=moduleURL(code);
+          workerURL=moduleURL(skyWorkerSource(source));
         }
-        worker=new WorkerClass(workerURL,{type:'module'});const current=worker;
+        worker=new WorkerClass(workerURL,{type:'classic'});const current=worker;
         worker.onerror=event=>{event.preventDefault?.();if(worker===current)fail(new Error('Sky generation could not start in this browser. The current sky has been kept.'));};
         worker.onmessage=({data})=>{
           if(!active||data.id!==active.id)return;

@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
-import {createSkyScheduler,setupWebLighting} from '../road_texture/ui/web-lighting.js';
+import {createSkyScheduler,setupWebLighting,skyWorkerSource} from '../road_texture/ui/web-lighting.js';
 
 test('sky worker keeps only the latest pending calculation and reuses computed elevations',async()=>{
  const instances=[];class Worker{constructor(url,options){this.url=url;this.options=options;this.sent=[];instances.push(this);}postMessage(data){this.sent.push(data);}terminate(){this.closed=true;}finish(value){this.onmessage({data:{id:this.sent.at(-1).id,maps:value}});}}
  const sources=[],jobs=createSkyScheduler({source:'sky module',moduleURL:s=>{sources.push(s);return 'blob:local'+sources.length;},WorkerClass:Worker});
  const args=elevation=>({elevation,azimuth:0,width:256,height:128,discScale:.001});
  const a=jobs.request(args(1)),b=jobs.request(args(2)),c=jobs.request(args(3));assert.equal(await b,null);assert.equal(instances.length,1);const worker=instances[0];assert.equal(worker.sent.length,1);
- assert(sources[1].includes('maps.plain.buffer,maps.disc.buffer'));assert.equal(worker.options.type,'module');
+ assert.equal(sources.length,1);assert(sources[0].includes('maps.plain.buffer,maps.disc.buffer'));assert.equal(worker.options.type,'classic');assert(!sources[0].includes('import {'));
  worker.finish({name:'day'});assert.equal((await a).name,'day');assert.equal(worker.sent.length,2);assert.equal(worker.sent[1].elevation,3);
  worker.finish({name:'dawn'});assert.equal((await c).name,'dawn');assert.equal((await jobs.request(args(1))).name,'day');assert.equal(worker.sent.length,2);
  jobs.dispose();assert(worker.closed);
@@ -44,4 +44,18 @@ test('physical bearing rotates cached sky and preset changes reuse textures whil
   buttons.find(b=>b.dataset.lightTime==='night').onclick();buttons.find(b=>b.dataset.lightTime==='dawn').onclick();assert.equal(scene.environment,dawn);assert.equal(calls.length,3);
   lighting.dispose();
  }finally{globalThis.document=before;}
+});
+
+test('standalone worker contains the real sky implementation and runs with no module loader',async()=>{
+ const {readFile}=await import('node:fs/promises'),{Worker}=await import('node:worker_threads');
+ const source=await readFile(new URL('../road_texture/ui/sky_blender.js',import.meta.url),'utf8'),script=skyWorkerSource(source);
+ assert(!/^\s*(import\s|export\s)/m.test(script));assert(!script.includes('importScripts('));new Function(script);
+ const shim="const {parentPort}=require('node:worker_threads');globalThis.self={postMessage:(data,buffers)=>parentPort.postMessage(data,buffers)};parentPort.on('message',data=>self.onmessage({data}));\n";
+ const worker=new Worker(shim+script,{eval:true});
+ let heartbeat=false;const alive=new Promise(resolve=>setTimeout(()=>{heartbeat=true;resolve();},0));
+ try{
+  const result=new Promise((resolve,reject)=>{worker.once('message',resolve);worker.once('error',reject);});
+  worker.postMessage({id:7,elevation:.9,azimuth:0,width:8,height:4,discScale:.001});await alive;
+  const reply=await result;assert(heartbeat);assert.equal(reply.id,7);assert.equal(reply.maps.width,8);assert.equal(reply.maps.plain.length,128);assert(reply.maps.sun.irradiance>0);
+ }finally{await worker.terminate();}
 });
