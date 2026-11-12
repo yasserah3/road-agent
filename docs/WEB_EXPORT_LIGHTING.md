@@ -1,6 +1,6 @@
 # Lighting responsiveness in exported HTML
 
-Physical sky generation runs in an embedded module worker. The HTML contains the sky implementation and worker bootstrap as Blob URLs and makes no sky-generation request to the authoring server or an external service. A new sun height may take a moment to prepare; the previous sky remains visible and camera movement stays available.
+Physical sky generation runs in an embedded classic worker. The HTML contains the sky implementation and worker bootstrap together in one Blob URL and makes no sky-generation request to the authoring server or an external service. A new sun height may take a moment to prepare; the previous sky remains visible and camera movement stays available.
 
 Physical maps are generated facing north and reused by elevation. Sun direction and sky rotation change texture rotation and the directional light without recomputing atmospheric scattering. Day, dawn and night reuse cached textures and their environment-map conversions; the night map uses the same dimensions as the physical maps to avoid another scene-wide shader variant caused by a different cube size. The cache holds at most eight physical map entries and does not evict the currently displayed or restored saved maps.
 
@@ -10,4 +10,8 @@ HDRI presets, saved baked light, Sun/Moon labels, sky strength, street lamps and
 
 Performance was checked with the imported 26-floor FBX preview. The previous first Day change produced a 3,336 ms frame gap and a 1,933 ms main-thread task. The worker preview's first Day change peaked around 117 ms (72 ms main-thread task); repeated preset/rotation changes around 100 ms with no observed long task. These are local diagnostic measurements, not a frame-rate guarantee for every GPU or scene. Initial shader/environment upload work can still vary by hardware.
 
-Existing HTML files are snapshots. Export a new HTML after installing this update, or use the separately regenerated preview. Worker-based physical lighting requires browser module-worker support; if unavailable, the exported saved sky and included HDRIs remain usable.
+Existing HTML files are snapshots. Export a new HTML after installing this update, or use the separately regenerated preview. Worker-based physical lighting requires browser Worker support; if unavailable, the exported saved sky and included HDRIs remain usable.
+
+## Directly opened downloaded files
+
+The sky worker is one self-contained classic JavaScript Blob, including the atmospheric code and transfer-based message handler. It does not import another Blob module or load a server script. This avoids the module-loading step that can fail for a directly opened HTML file. Sky calculation still runs off the rendering thread, with the same cache and latest-request handling. Existing HTML snapshots need regeneration to receive this correction.
