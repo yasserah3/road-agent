@@ -1,0 +1,350 @@
+[
+  {
+    "id": "G01_Bermuda_Dense",
+    "name": "G01 Bermuda Dense",
+    "preset": "G01",
+    "category": "foliage",
+    "kind": "grass",
+    "size": [
+      1.06026,
+      0.16263,
+      1.03559
+    ]
+  },
+  {
+    "id": "G02_Bermuda_Sparse",
+    "name": "G02 Bermuda Sparse",
+    "preset": "G02",
+    "category": "foliage",
+    "kind": "grass",
+    "size": [
+      0.95678,
+      0.27877,
+      0.9936
+    ]
+  },
+  {
+    "id": "G03_Thumam_Green",
+    "name": "G03 Thumam Green",
+    "preset": "G03",
+    "category": "foliage",
+    "kind": "grass",
+    "size": [
+      2.04083,
+      1.06271,
+      1.93623
+    ]
+  },
+  {
+    "id": "G04_Thumam_Dry",
+    "name": "G04 Thumam Dry",
+    "preset": "G04",
+    "category": "foliage",
+    "kind": "grass",
+    "size": [
+      1.94232,
+      0.91267,
+      1.89087
+    ]
+  },
+  {
+    "id": "G05_Fountain_Arch",
+    "name": "G05 Fountain Arch",
+    "preset": "G05",
+    "category": "foliage",
+    "kind": "grass",
+    "size": [
+      2.46424,
+      1.28863,
+      2.20766
+    ]
+  },
+  {
+    "id": "G06_Fountain_Dry",
+    "name": "G06 Fountain Dry",
+    "preset": "G06",
+    "category": "foliage",
+    "kind": "grass",
+    "size": [
+      2.2102,
+      1.14435,
+      2.10286
+    ]
+  },
+  {
+    "id": "P01_DatePalm_DATE_BUNCH",
+    "name": "P01 DatePalm DATE BUNCH",
+    "preset": "P01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      0.31804,
+      0.92226,
+      0.43297
+    ]
+  },
+  {
+    "id": "P01_DatePalm_FROND_Dry_Old",
+    "name": "P01 DatePalm FROND Dry Old",
+    "preset": "P01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.45154,
+      1.22829,
+      3.36845
+    ]
+  },
+  {
+    "id": "P01_DatePalm_FROND_Mature_Arch",
+    "name": "P01 DatePalm FROND Mature Arch",
+    "preset": "P01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.34171,
+      1.12639,
+      3.78588
+    ]
+  },
+  {
+    "id": "P01_DatePalm_FROND_Outer_Droop",
+    "name": "P01 DatePalm FROND Outer Droop",
+    "preset": "P01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.35196,
+      1.55539,
+      3.97396
+    ]
+  },
+  {
+    "id": "P01_DatePalm_FROND_Upright_Young",
+    "name": "P01 DatePalm FROND Upright Young",
+    "preset": "P01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.37368,
+      0.75242,
+      3.4646
+    ]
+  },
+  {
+    "id": "P01_DatePalm_TRUNK",
+    "name": "P01 DatePalm TRUNK",
+    "preset": "P01",
+    "category": "foliage",
+    "kind": "trunk",
+    "size": [
+      1.48309,
+      5.66619,
+      1.48134
+    ]
+  },
+  {
+    "id": "P02_Washingtonia_FROND_Dead_Skirt",
+    "name": "P02 Washingtonia FROND Dead Skirt",
+    "preset": "P02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      0.80574,
+      2.08962,
+      0.66934
+    ]
+  },
+  {
+    "id": "P02_Washingtonia_FROND_Open_Fan",
+    "name": "P02 Washingtonia FROND Open Fan",
+    "preset": "P02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      2.21488,
+      0.67177,
+      2.24415
+    ]
+  },
+  {
+    "id": "P02_Washingtonia_FROND_Outer_Fan",
+    "name": "P02 Washingtonia FROND Outer Fan",
+    "preset": "P02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      2.23981,
+      1.62004,
+      1.78768
+    ]
+  },
+  {
+    "id": "P02_Washingtonia_FROND_Young_Fan",
+    "name": "P02 Washingtonia FROND Young Fan",
+    "preset": "P02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      2.06017,
+      1.06145,
+      1.72882
+    ]
+  },
+  {
+    "id": "P02_Washingtonia_TRUNK",
+    "name": "P02 Washingtonia TRUNK",
+    "preset": "P02",
+    "category": "foliage",
+    "kind": "trunk",
+    "size": [
+      0.65793,
+      10.01075,
+      0.6918
+    ]
+  },
+  {
+    "id": "T01_Sidr_BRANCH_Rounded",
+    "name": "T01 Sidr BRANCH Rounded",
+    "preset": "T01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.41106,
+      1.23877,
+      1.71457
+    ]
+  },
+  {
+    "id": "T01_Sidr_BRANCH_Spreading",
+    "name": "T01 Sidr BRANCH Spreading",
+    "preset": "T01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.4599,
+      1.03435,
+      1.81233
+    ]
+  },
+  {
+    "id": "T01_Sidr_BRANCH_Upright",
+    "name": "T01 Sidr BRANCH Upright",
+    "preset": "T01",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.3989,
+      1.27867,
+      1.83494
+    ]
+  },
+  {
+    "id": "T01_Sidr_TRUNK",
+    "name": "T01 Sidr TRUNK",
+    "preset": "T01",
+    "category": "foliage",
+    "kind": "trunk",
+    "size": [
+      0.70272,
+      2.06963,
+      0.75265
+    ]
+  },
+  {
+    "id": "T02_Samur_BRANCH_Ascending",
+    "name": "T02 Samur BRANCH Ascending",
+    "preset": "T02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      2.00794,
+      0.83998,
+      2.10031
+    ]
+  },
+  {
+    "id": "T02_Samur_BRANCH_Flat_Umbrella",
+    "name": "T02 Samur BRANCH Flat Umbrella",
+    "preset": "T02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.90876,
+      0.80884,
+      2.0173
+    ]
+  },
+  {
+    "id": "T02_Samur_BRANCH_Wide_Spread",
+    "name": "T02 Samur BRANCH Wide Spread",
+    "preset": "T02",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.7777,
+      0.85205,
+      2.16558
+    ]
+  },
+  {
+    "id": "T02_Samur_TRUNK",
+    "name": "T02 Samur TRUNK",
+    "preset": "T02",
+    "category": "foliage",
+    "kind": "trunk",
+    "size": [
+      0.70465,
+      2.41597,
+      0.75265
+    ]
+  },
+  {
+    "id": "T03_Neem_BRANCH_Ascending",
+    "name": "T03 Neem BRANCH Ascending",
+    "preset": "T03",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.57599,
+      1.27396,
+      1.91957
+    ]
+  },
+  {
+    "id": "T03_Neem_BRANCH_Rounded",
+    "name": "T03 Neem BRANCH Rounded",
+    "preset": "T03",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.59445,
+      1.32929,
+      1.85316
+    ]
+  },
+  {
+    "id": "T03_Neem_BRANCH_Spreading",
+    "name": "T03 Neem BRANCH Spreading",
+    "preset": "T03",
+    "category": "foliage",
+    "kind": "branch",
+    "size": [
+      1.71847,
+      1.3706,
+      2.00103
+    ]
+  },
+  {
+    "id": "T03_Neem_TRUNK",
+    "name": "T03 Neem TRUNK",
+    "preset": "T03",
+    "category": "foliage",
+    "kind": "trunk",
+    "size": [
+      0.70465,
+      2.31716,
+      0.75265
+    ]
+  }
+]

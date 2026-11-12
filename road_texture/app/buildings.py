@@ -62,7 +62,7 @@ def boxes(b):
             base += lv['height_m']
             continue
         r = lv["footprint"]["rect"] if lv["footprint"] else None
-        if r:
+        if r and not lv.get('free_build') and (lv.get('workshop') is None or b['preset'] not in ('modular','foliage','assets')):
             colour = (ROOF_RGB if lv["kind"] == "roof" else GROUND_RGB if i == 0 else FLOOR_RGB[(i - 1) % 2])
             out.append((level_name(levels, i), lv["kind"], colour, r["x"] - r["w"] / 2, r["x"] + r["w"] / 2,
                         base, base + lv["height_m"], r["z"] - r["l"] / 2, r["z"] + r["l"] / 2))
@@ -112,6 +112,13 @@ def parts(b):
         out.append(part)
     for name, kind, colour, x0, x1, y0, y1, z0, z1 in boxes(b):
         owner=owners.get(name)
+        if kind=='wall' and any(name.startswith(w['id']) for s in b['storeys'] for w in s['walls'] if w.get('kit_asset_id') or b['defaults'].get('wall_asset_id')):continue
+        from app.workshop import cutters_for,box_parts
+        cutters=cutters_for(b,owner,name) if owner else []
+        if cutters and kind=='wall':
+            for part in box_parts([x0,x1,y0,y1,z0,z1],cutters,tuple(colour) if len(colour)==4 else tuple(colour)+(1,)):
+                part['name']=name;add(part)
+            continue
         if name in roofs:
             from app.style_model import get_material
             mesh=roofs[name];material=get_material(mesh['material_id']);image=None
@@ -146,4 +153,6 @@ def parts(b):
         tri = np.array([[4 * n, 4 * n + 1, 4 * n + 2, 4 * n, 4 * n + 2, 4 * n + 3] for n in range(6)]).reshape(-1, 3)
         rgba = tuple(colour) if len(colour) == 4 else tuple(colour) + (1.0,)
         add(OB._part(pos, tri, colour=rgba, name=name.replace(" ", "_")))
+    from app.workshop import pieces,attach_images
+    out.extend(attach_images(pieces(b)))
     return out

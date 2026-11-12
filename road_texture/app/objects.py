@@ -426,6 +426,7 @@ def face_front(parts, front):
         R = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])      # about +Y (up)
         for p in parts:
             p["pos"] = p["pos"] @ R.T
+            if p.get("normals") is not None:p["normals"]=p["normals"] @ R.T
     allp = np.vstack([p["pos"] for p in parts])
     lo, hi = allp.min(axis=0), allp.max(axis=0)
     shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
@@ -443,6 +444,7 @@ def save(parts, folder):
         arrays["pos_%d" % i] = p["pos"]; arrays["faces_%d" % i] = p["faces"]
         if p["uv"] is not None:
             arrays["uv_%d" % i] = p["uv"]
+        if p.get("normals") is not None:arrays["normals_%d" % i]=p["normals"]
         img = None
         if p["image"] is not None:
             key=id(p['image'])
@@ -452,6 +454,9 @@ def save(parts, folder):
             img=saved_images[key]
         entry={"colour": list(p["colour"]), "image": img, "name": p["name"]}
         entry.update({key:p[key] for key in ('material_id','roughness','surface_id','style_slot') if key in p})
+        if p.get("normal_image") is not None:
+            entry["normal_image"]="normal_%d.png" % i;p["normal_image"].save(folder/entry["normal_image"])
+        if p.get("water_surface"):entry["water_surface"]=True
         meta.append(entry)
     np.savez_compressed(folder / "geometry.npz", **arrays)
     (folder / "parts.json").write_text(json.dumps(meta))
@@ -470,5 +475,9 @@ def load_saved(folder):
         parts.append(_part(z["pos_%d" % i], z["faces_%d" % i],
                            z["uv_%d" % i] if ("uv_%d" % i) in z.files else None, img,
                            tuple(m["colour"]), m.get("name", "part")))
+        if "normals_%d" % i in z.files:parts[-1]["normals"]=z["normals_%d" % i]
+        if m.get("normal_image"):
+            with Image.open(folder/m["normal_image"]) as im:parts[-1]["normal_image"]=im.copy()
+        if m.get("water_surface"):parts[-1]["water_surface"]=True
         parts[-1].update({key:m[key] for key in ('material_id','roughness','surface_id','style_slot') if key in m})
     return parts

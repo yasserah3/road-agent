@@ -5597,7 +5597,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if(hit) spaceAt(e, ed.i, hit[1].id, ed.paint, false);
   });
 
+  const assetPanel=document.createElement('section');assetPanel.className='panel';assetPanel.innerHTML='<div class="panel-h">Assets <small>Dynamic creation library</small></div><div class="panel-b"><div class="field"><label for="roadAssetChoice">Created asset</label><select id="roadAssetChoice" aria-label="Created asset"></select></div><button id="btnDropCreatedAsset" class="btn secondary">Drop asset on map</button><div class="note">Create a court, pool or modular object in Dynamic creation, then choose Use as object. Drop it here and drag its placement on the map.</div></div>';
+  $('#objList').closest('.panel').before(assetPanel);
+  $('#btnDropCreatedAsset').onclick=()=>{const id=$('#roadAssetChoice').value;if(!id)return;const object=objById(id),K=kindOf(object);S.gen[K.sel]=id;$(K.add).disabled=!S.gen.mask;$(K.add).click();};
+  function renderAssetChoices(){const select=$('#roadAssetChoice'),old=select.value;select.replaceChildren(new Option('Choose a created asset',''),...S.gen.objects.filter(o=>o.asset_kind).map(o=>new Option(o.name,o.id)));if(S.gen.objects.some(o=>o.id===old))select.value=old;$('#btnDropCreatedAsset').disabled=!S.gen.mask;}
   function renderObjList(){
+    renderAssetChoices();
     renderLayers(KIND.objects); renderLayers(KIND.foliage); renderPkgList();
   }
   function renderLayers(K){

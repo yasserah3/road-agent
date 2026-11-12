@@ -36,16 +36,32 @@ export function restoreFloorScene(asset,images) {
 }
 
 // A cancellable camera move shared by entry and return to the road scene.
-export function animateFloorCamera({camera,controls,position,target,duration=1200,signal,now=()=>performance.now(),frame=requestAnimationFrame}) {
+export function animateFloorCamera({camera,controls,position,target,duration=1600,signal,onUpdate=()=>{},now=()=>performance.now(),frame=requestAnimationFrame}) {
   const start=now(),from=camera.position.clone(),look=controls.target.clone();
   return new Promise(resolve=>{
     const tick=time=>{
       if(signal?.aborted){resolve(false);return;}
-      const t=duration<=0?1:Math.min(1,Math.max(0,(time-start)/duration)),ease=t*t*(3-2*t);
+      const t=duration<=0?1:Math.min(1,Math.max(0,(time-start)/duration)),ease=t*t*t*(t*(t*6-15)+10);
+      onUpdate(ease,t);
       camera.position.lerpVectors(from,position,ease);controls.target.lerpVectors(look,target,ease);camera.lookAt(controls.target);
       if(t<1)frame(tick);else resolve(true);
     };frame(tick);
   });
+}
+
+// Temporary meshes share geometry/textures; only their cloned materials are owned here.
+export function floorLift(THREE,sources,top,height){
+  const root=new THREE.Group(),plane=new THREE.Plane(new THREE.Vector3(0,1,0),-top),materials=[];
+  root.userData.webSelectionOverlay=true;
+  for(const sourceRoot of sources){sourceRoot.updateWorldMatrix(true,true);sourceRoot.traverse(source=>{
+    if(!source.isMesh||source.userData.webSelectionOverlay)return;
+    for(let node=source;node!==sourceRoot;node=node.parent)if(!node.visible)return;
+    const mesh=source.clone(false),copies=[].concat(source.material||[]).map(original=>{
+      const material=original.clone();material.transparent=true;material.depthWrite=false;material.clippingPlanes=[...(original.clippingPlanes||[]),plane];materials.push([material,original.opacity]);return material;
+    });
+    mesh.material=Array.isArray(source.material)?copies:copies[0];mesh.visible=true;mesh.castShadow=false;mesh.matrixAutoUpdate=false;mesh.matrix.copy(source.matrixWorld);mesh.userData={webSelectionOverlay:true};root.add(mesh);
+  });}
+  return {root,update(t){const lift=height*.9*t;root.position.y=lift;plane.constant=-top-lift;const fade=Math.max(0,(t-.22)/.78);materials.forEach(([m,opacity])=>m.opacity=opacity*(1-fade));},reveal(t,height){root.position.y=(1-t)*height;plane.constant=-top-root.position.y;materials.forEach(([m,opacity])=>m.opacity=opacity*t);},dispose(){materials.forEach(([m])=>m.dispose());}};
 }
 
 export function floorAtHeight(floors,info,y,base=0) {
@@ -87,7 +103,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
   const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dispose=(root,textures=false)=>{const gs=new Set(),ms=new Set(),ts=new Set();root?.traverse(n=>{if(n.geometry)gs.add(n.geometry);for(const m of [].concat(n.material||[])){ms.add(m);if(textures)Object.values(m).forEach(v=>{if(v?.isTexture)ts.add(v);});}});gs.forEach(v=>v.dispose());ms.forEach(v=>v.dispose());ts.forEach(v=>v.dispose());};
   const removeOverlay=()=>{hoverKey='';if(outline){city.scene.remove(outline);dispose(outline);outline=null;}};
-  const clearGhost=()=>{if(ghost){city.scene.remove(ghost);dispose(ghost);ghost=null;}};
+  const clearGhost=()=>{if(ghost){city.scene.remove(ghost.root);ghost.dispose();ghost=null;}};
   const world=(x,y,z)=>group.localToWorld(new THREE.Vector3(x-origin[0],y-origin[1],z-origin[2]));
   const local=point=>group.worldToLocal(point.clone()).add(new THREE.Vector3(...origin));
   const clearKeys=()=>{keys.clear();look=null;};
@@ -135,13 +151,16 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     $('scrollSpeed').disabled=walking;$('floorExplorerSelect').disabled=moving||walking;$('unitExploreAction').disabled=moving;$('unitExploreAction').hidden=!unit||walking;$('unitExitAction').hidden=!walking;$('unitBackAction').hidden=!unit||walking;renderGallery(unit);lockMode();
   };
   const orbitSettings=()=>{city.controls.enabled=true;city.controls.enableZoom=true;city.controls.mouseButtons.LEFT=THREE.MOUSE.ROTATE;city.controls.minDistance=.8;city.controls.maxDistance=Math.max(30,new THREE.Box3().setFromObject(chosen.root).getSize(new THREE.Vector3()).length()*4);city.controls.maxPolarAngle=Math.PI*.49;};
-  const hero=async()=>{
-    if(innerWidth>650)city.camera.setViewOffset(innerWidth,innerHeight,-Math.min(370,innerWidth*.33)/2,0,innerWidth,innerHeight);
+  // Clear residual orbit momentum without changing the visible starting pose.
+  const settleOrbit=()=>{const position=city.camera.position.clone(),target=city.controls.target.clone(),damping=city.controls.enableDamping;city.controls.enableDamping=false;city.controls.update();city.camera.position.copy(position);city.controls.target.copy(target);city.camera.lookAt(target);city.controls.enableDamping=damping;};
+  const hero=async({onUpdate=()=>{},duration=1650}={})=>{
+    settleOrbit();
+    const fromOffset=city.camera.view?.enabled?city.camera.view.offsetX:0,toOffset=innerWidth>650?-Math.min(370,innerWidth*.33)/2:0;
     const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
     const aspect=Math.max(.35,(innerWidth-(innerWidth>650?Math.min(360,innerWidth*.35):0))/innerHeight),half=Math.max(size.z,size.x/aspect)/2,r=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.45+size.y;
     flight?.abort();const controller=new AbortController();flight=controller;moving=true;city.controls.enabled=false;renderPanel();
-    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.18,r,r*.45)),target:center,duration:reduced()?0:1200,signal:controller.signal});
-    if(done){moving=false;orbitSettings();renderPanel();}
+    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.18,r,r*.45)),target:center,duration:reduced()?0:duration,signal:controller.signal,onUpdate:(ease,t)=>{city.camera.setViewOffset(innerWidth,innerHeight,fromOffset+(toOffset-fromOffset)*ease,0,innerWidth,innerHeight);onUpdate(ease,t);}});
+    if(done&&flight===controller){clearGhost();moving=false;orbitSettings();settleOrbit();renderPanel();}
   };
   const reset=()=>{
     flight?.abort();moving=false;walking=false;clearKeys();removeOverlay();clearGhost();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
@@ -151,15 +170,20 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
   };
   const close=(showBuilding=true)=>{serial++;reset();if(group){city.scene.remove(group);items.forEach(i=>dispose(i.root,true));group=null;}items=[];panel.hidden=true;$('unitGallerySection').hidden=true;if(showBuilding&&selection.selected)$('buildingInfoPanel').hidden=false;saved=null;onClose(false);};
   const choose=async id=>{
-    const item=items.find(i=>i.id===id);if(!item||moving)return;flight?.abort();walking=false;clearKeys();removeOverlay();clearGhost();unit=null;chosen=item;panel.scrollTop=0;onOpen();
+    const item=items.find(i=>i.id===id);if(!item||moving)return;
+    const previous=chosen,visibleSources=previous?items.filter(i=>i.root.visible).map(i=>i.root):selection.roots(info.id);
+    flight?.abort();walking=false;clearKeys();removeOverlay();clearGhost();unit=null;chosen=item;panel.scrollTop=0;onOpen();
     saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),maxDistance:city.controls.maxDistance,near:city.camera.near,speed:{value:$('speed').value,min:$('speed').min,max:$('speed').max,step:$('speed').step}};
-    if(!roots.length)roots=selection.roots(info.id).map(r=>[r,r.visible]);roots.forEach(([r])=>r.visible=false);group.visible=true;items.forEach((v,i)=>v.root.visible=i<=items.indexOf(item));group.updateMatrixWorld(true);selection.setInteractive?.(false);
-    // Fade/lift a clipped copy of the original upper building, including its roof.
-    const top=world(0,item.elevation_m+item.height_m-.02,0).y,plane=new THREE.Plane(new THREE.Vector3(0,1,0),-top);ghost=new THREE.Group();ghost.userData.webSelectionOverlay=true;city.renderer.localClippingEnabled=true;
-    for(const [root] of roots)root.traverse(source=>{if(!source.isMesh)return;const mesh=source.clone(false);mesh.geometry=source.geometry.clone();const materials=[].concat(source.material).map(m=>{const clone=m.clone();clone.transparent=true;clone.depthWrite=false;clone.clippingPlanes=[plane];return clone;});mesh.material=Array.isArray(source.material)?materials:materials[0];mesh.matrixAutoUpdate=false;mesh.matrix.copy(source.matrixWorld);mesh.userData={webSelectionOverlay:true};ghost.add(mesh);});city.scene.add(ghost);
-    moving=true;renderPanel();const controller=new AbortController();flight=controller;
-    await new Promise(resolve=>{const start=performance.now();const tick=now=>{if(controller.signal.aborted){resolve();return;}const t=reduced()?1:Math.min(1,(now-start)/750),ease=t*t*(3-2*t);if(ghost){ghost.position.y=ease*item.height_m*.35;ghost.traverse(n=>{for(const m of [].concat(n.material||[]))m.opacity=1-ease;});}if(t<1)requestAnimationFrame(tick);else resolve();};requestAnimationFrame(tick);});
-    if(controller.signal.aborted)return;clearGhost();await hero();
+    const top=world(0,item.elevation_m+item.height_m-.02,0).y;
+    // Capture outgoing geometry before hiding it. On floor changes only lift what is
+    // currently visible, so previously removed storeys never flash back into view.
+    ghost=floorLift(THREE,visibleSources,top,item.height_m*floorScale(info)[1]);city.scene.add(ghost.root);city.renderer.localClippingEnabled=true;
+    if(!roots.length)roots=selection.roots(info.id).map(r=>[r,r.visible]);roots.forEach(([r])=>r.visible=false);group.visible=true;
+    const incoming=previous?items.filter(i=>i.elevation_m>previous.elevation_m&&i.elevation_m<=item.elevation_m):[];
+    const reveal=incoming.map(i=>{const lift=floorLift(THREE,[i.root],world(0,items[0].elevation_m-1,0).y,0);city.scene.add(lift.root);return {item:i,lift};});
+    items.forEach(v=>v.root.visible=v.elevation_m<=item.elevation_m&&!incoming.includes(v));group.updateMatrixWorld(true);selection.setInteractive?.(false);
+    try{await hero({onUpdate:ease=>{ghost?.update(ease);for(const {lift} of reveal)lift.reveal(ease,item.height_m*floorScale(info)[1]*.35);}});}
+    finally{for(const {item:added,lift} of reveal){city.scene.remove(lift.root);lift.dispose();if(chosen===item)added.root.visible=true;}}
   };
   const prepare=async detail=>{
     if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;

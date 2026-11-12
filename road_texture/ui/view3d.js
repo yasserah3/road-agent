@@ -1,3 +1,4 @@
+const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
 // generated texture (the same model as the GLB export, with the 3D model
@@ -1593,6 +1594,7 @@ function prepare(root){
     const part = (o.parent && o.parent.name) || o.name || '';
     o.castShadow = !/^Road|Markings/.test(part) && !/^Road|Block_paving|RoadMarkings/.test(name) && ![].concat(o.material).every(m=>m.transparent && m.opacity<1);
     for(const m of [].concat(o.material)){
+      if(m.userData.water_surface&&m.normalMap&&!waterTextures.has(m.normalMap)){const t=m.normalMap;waterTextures.add(t);t.addEventListener('dispose',()=>waterTextures.delete(t));}
       const rel = RELIEF.get(m);
       for(const t of [m.map, m.normalMap, m.roughnessMap, ...(rel && rel.mix ? [rel.mix.map, rel.mix.normal, rel.mix.orh] : [])])
         if(t) t.anisotropy = aniso;
@@ -3067,6 +3069,7 @@ async function bakeLight(){
 
 function loop(){
   if(!visible){ running = false; return; }
+  for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
   if(!(photo && photo.on)) controls.update();                        // the photo's camera stays exactly put
   dotsTick();
