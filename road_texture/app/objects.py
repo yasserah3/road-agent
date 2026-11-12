@@ -63,19 +63,17 @@ def _main_note(name, count):
             "the axes of its main part '%s' (%d separate objects in the file)" % (name, count))
 
 
-def _from_trimesh(path, preserve_scene=False):
+def _from_trimesh(path):
     import trimesh
     scene = trimesh.load(path, force="scene", process=False)
-    turn, frame = (np.eye(3), "source scene axes") if preserve_scene else _gltf_own_axes(scene)
+    turn, frame = _gltf_own_axes(scene)
     if str(path).lower().endswith(".obj"):
         frame = "the file's axes (OBJ files keep no object axes)"
     T = np.eye(4); T[:3, :3] = turn
     parts = []
-    images = {}
-    for node in scene.graph.nodes_geometry:
-        transform, geometry = scene.graph[node]
-        m = scene.geometry[geometry]
-        vertices = trimesh.transform_points(m.vertices, T @ transform)
+    meshes = scene.dump(concatenate=False)                 # every mesh where the scene puts it
+    for m in meshes:
+        m.apply_transform(T)                               # in the object's own axes
         if not hasattr(m, "faces") or len(m.faces) == 0:
             continue
         uv, image, colour = None, None, None
@@ -87,10 +85,7 @@ def _from_trimesh(path, preserve_scene=False):
                 uv = np.array(vis.uv, float)
                 img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
                 if img is not None:
-                    key = id(img)
-                    if key not in images:
-                        images[key] = img if img.mode == "RGB" else img.convert("RGB")
-                    image = images[key]
+                    image = img.convert("RGB")
             fac = getattr(mat, "baseColorFactor", None)
             if fac is not None:
                 colour = tuple(np.asarray(fac, float).ravel()[:4] / (255.0 if np.max(fac) > 1 else 1.0))
@@ -103,12 +98,11 @@ def _from_trimesh(path, preserve_scene=False):
             c = np.asarray(vis.face_colors, float)[:, :4].mean(axis=0) / 255.0
             colour = tuple(c)
         # Preserve authoring hierarchy labels (Floor / Unit groups) for reviewable import setup.
-        metadata=getattr(m,'metadata',{});labels=[];seen=set()
+        metadata=getattr(m,'metadata',{});node=metadata.get('node');labels=[];seen=set()
         while node is not None and node!=scene.graph.base_frame and node not in seen:
             seen.add(node);labels.append(str(node));node=scene.graph.transforms.parents.get(node)
         name='/'.join(reversed(labels)) or str(metadata.get('name','part'))
-        faces = m.faces[:, ::-1] if np.linalg.det((T @ transform)[:3,:3]) < 0 else m.faces
-        parts.append(_part(vertices, faces, uv, image, colour, name=name))
+        parts.append(_part(m.vertices, m.faces, uv, image, colour, name=name))
     for q in parts:
         q["frame"] = frame
     return parts
@@ -231,7 +225,7 @@ def _euler_xyz(deg):
     return Rz @ Ry @ Rx
 
 
-def _from_fbx(path, preserve_scene=False):
+def _from_fbx(path):
     f = _FBX(open(path, "rb").read())
     top = {n[0]: n for n in f.nodes}
     gs = _props70(top.get("GlobalSettings"))
@@ -301,7 +295,7 @@ def _from_fbx(path, preserve_scene=False):
                 pv = _kid(g, "PolygonVertexIndex")
                 weight[root_of(ms[0])] = weight.get(root_of(ms[0]), 0) + (len(pv[1][0]) if pv else 0)
     turn, frame_note = np.eye(3), "the file's axes"
-    if weight and not preserve_scene:
+    if weight:
         r = max(weight, key=weight.get)
         rname = by_id[r][1][1].split("\x00")[0] if isinstance(by_id[r][1][1], str) else "object"
         Mr = world(r)[:3, :3]

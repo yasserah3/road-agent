@@ -2333,9 +2333,7 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             info["properties"] = resolved(meta, p, cid)
             if info["properties"]["name"]:
                 info["name"] = info["properties"]["name"]
-            if meta.get('scene_role'):info['scene_role']=meta['scene_role']
-            if meta.get('scene_role') not in (None,'building'):info['kind']='object'
-            elif meta.get('scene_role')=='building' or meta.get('building') or info['properties'].get('units') or info['properties'].get('floors'):
+            if meta.get('building') or info['properties'].get('units') or info['properties'].get('floors'):
                 info['kind']='building'
                 info['floor_revision']=str(meta.get('content_revision') or '')
                 info['floor_scale']=[abs(float(s)) for s in scales]

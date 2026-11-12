@@ -61,9 +61,7 @@ def analyze(parts, meta):
         floor=next((f for f in reversed(floors) if p['base']>=f['elevation_m']-.4),floors[0])
         key=(floor['number'],match.group(1));group=groups.setdefault(key,{'floor':floor['number'],'number':match.group(1),'part_ids':[],'bounds':p['bounds'][:]})
         group['part_ids'].append(p['id']);a=group['bounds'];b=p['bounds'];group['bounds']=[min(a[0],b[0]),min(a[1],b[1]),max(a[2],b[2]),max(a[3],b[3])]
-    from app.imported_scene import footprint
-    outline=footprint(parts)
-    return {'footprint':outline,'floors':floors,'parts':records,'named_units':list(groups.values()),
+    return {'floors':floors,'parts':records,'named_units':list(groups.values()),
             'notice':'Suggestions need review. Horizontal surfaces may include terraces or furniture; apartment names are hints. No interior rooms are inferred.'}
 
 
@@ -89,17 +87,11 @@ def unit_polygon(unit):
 def validate_units(units,floors=None):
     if floors:
         ordered=sorted(floors,key=lambda f:f['elevation_m'])
-        roofs=[f for f in ordered if f.get('kind')=='roof']
-        if len(roofs)>1 or roofs and roofs[0] is not ordered[-1]:raise ValueError('The roof must be the last level, above all occupied floors.')
-        for f in ordered:
-            if f.get('outline') is not None:
-                poly=Polygon(f['outline'])
-                if not poly.is_valid or poly.area<.01:raise ValueError('Use a valid, non-crossing floor outline.')
         for a,b in zip(ordered,ordered[1:]):
             if a['elevation_m']+a['height_m']>b['elevation_m']+.001:raise ValueError('Floor height bands must not overlap.')
         for u in units:
             f=next((f for f in floors if f['number']==u['floor']),None)
-            if f is None or f.get('kind')=='roof' or abs(f['elevation_m']-u['elevation_m'])>.001 or abs(f['height_m']-u['height_m'])>.001:raise ValueError('Unit floor levels must match the saved floors.')
+            if f is None or abs(f['elevation_m']-u['elevation_m'])>.001 or abs(f['height_m']-u['height_m'])>.001:raise ValueError('Unit floor levels must match the saved floors.')
     for i,a in enumerate(units):
         pa=unit_polygon(a)
         if pa is None or not pa.is_valid or pa.area<.01:raise ValueError('Every imported unit needs a valid boundary.')
@@ -109,10 +101,3 @@ def validate_units(units,floors=None):
                 raise ValueError('Units on the same floor need matching elevations and heights.')
             pb=unit_polygon(b)
             if pb is not None and pa.intersection(pb).area>.001:raise ValueError('Units on the same floor must not overlap.')
-
-
-def validate_floor_volumes(floors,meta):
-    for f in floors or []:
-        if f.get('outline') is None:continue
-        if f['elevation_m']+f['height_m']>meta['height_m']+.05:raise ValueError('The floor stack exceeds the imported building height. Adjust the level heights before saving.')
-        if any(abs(p[0])>meta['width_m']/2+.05 or abs(p[1])>meta['depth_m']/2+.05 for p in f['outline']):raise ValueError('Keep floor outlines inside the imported building bounds.')

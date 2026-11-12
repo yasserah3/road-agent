@@ -29,18 +29,8 @@ def clean_floors(raw):
         if not isinstance(f,dict):continue
         try:number=int(f['number']);base=float(f['elevation_m']);height=float(f['height_m'])
         except (KeyError,TypeError,ValueError,OverflowError):continue
-        if number in seen or not 1<=number<=200 or not all(math.isfinite(v) for v in (base,height)) or not 0<=base<=20000 or not (.05 if f.get('kind')=='roof' else .5)<=height<=100:continue
-        record={'number':number,'elevation_m':base,'height_m':height}
-        if f.get('kind') in ('floor','roof'):record['kind']=f['kind']
-        if f.get('name'):record['name']=str(f['name'])[:100]
-        if f.get('outline') is not None:
-            polygon=f['outline']
-            from shapely.geometry import Polygon
-            if not isinstance(polygon,list) or not 3<=len(polygon)<=128 or not all(isinstance(p,list) and len(p)==2 and all(isinstance(v,(int,float)) and math.isfinite(v) and abs(v)<=50000 for v in p) for p in polygon):raise ValueError('Use a valid floor outline.')
-            shape=Polygon(polygon)
-            if not shape.is_valid or shape.area<.01:raise ValueError('Floor outlines must not cross or collapse.')
-            record['outline']=polygon
-        seen.add(number);out.append(record)
+        if number in seen or not 1<=number<=200 or not all(math.isfinite(v) for v in (base,height)) or not 0<=base<=20000 or not .5<=height<=100:continue
+        seen.add(number);out.append({'number':number,'elevation_m':base,'height_m':height})
     return sorted(out,key=lambda f:f['elevation_m'])
 
 
