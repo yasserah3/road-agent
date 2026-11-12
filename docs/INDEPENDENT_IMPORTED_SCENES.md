@@ -4,6 +4,8 @@ The 3D tab can now open an imported layout without a generated texture, mask, co
 
 ## Import and review
 
+If the interface opens but importing reports a missing method, the browser may be connected to an older running server. Restart the server for the same browser address and reload the page; keep its existing workspace path. The imported scene panel checks that its API is available before enabling actions and offers Retry connection after a failed check. Import controls use the app's dark field colours for readable labels, values and dropdowns.
+
 After choosing a file, select Buildings, Streets, Layout or Assets and the optional scale correction. Source scene transforms are retained rather than undoing the largest object’s heading. The first applied file establishes a common scene origin; later files keep positions relative to that origin. Related files should share an authoring origin. Independent objects can be moved, rotated and scaled in the layer panel.
 
 The review window suggests groups from authoring labels and overlapping footprints of disconnected mesh pieces. Building recognition is a suggestion, not a guarantee. Correct names/types, assign selected mesh pieces to a group, combine a file, or create another group before applying. Colours identify groups in the preview. Extract building by box cuts selected pieces (or the whole file) in top view and creates an independent building group while retaining geometry outside the box. It also works on one connected source mesh. These cuts preserve geometry attributes; they do not fabricate interiors or seal arbitrary open source meshes.
