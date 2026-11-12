@@ -31,6 +31,19 @@ class ImportedSceneAPI(RestoredBaseline):
   from app.imported_scene import split_components,suggestions
   from app.objects import _part
   a=trimesh.creation.box([8,8,8]);a.apply_translation([-15,4,0]);b=trimesh.creation.box([8,8,8]);b.apply_translation([15,4,0]);mesh=trimesh.util.concatenate([a,b]);parts=split_components([_part(mesh.vertices,mesh.faces,name='Buildings')]);records,groups=suggestions(parts,'building');self.assertEqual(len(groups),2);self.assertEqual(sum(len(g['part_ids']) for g in groups),len(parts))
+ def test_dense_villa_details_do_not_exhaust_the_review_piece_budget(self):
+  import trimesh
+  from app.imported_scene import split_components
+  from app.objects import _part
+  meshes=[]
+  for n in range(80):
+   m=trimesh.creation.box([.1,.1,.1]);m.apply_translation([n*.2,0,0]);meshes.append(m)
+  mesh=trimesh.util.concatenate(meshes)
+  original=_part(mesh.vertices,mesh.faces,name='Villa_01/details')
+  parts=split_components([original]*60)
+  self.assertEqual(len(parts),60)
+  self.assertEqual(sum(len(p['faces']) for p in parts),60*len(mesh.faces))
+
  def test_connected_meshes_can_be_manually_split_without_losing_context(self):
   import trimesh
   from app.imported_scene import split_review

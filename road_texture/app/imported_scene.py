@@ -38,17 +38,21 @@ def footprint(parts):
 def split_components(parts):
     import trimesh
     result=[]
-    for p in parts:
+    budget=max(4096,len(parts))
+    for index,p in enumerate(parts):
+        # Leave room for every authored object; detail islands are not buildings.
+        allowance=budget-len(result)-(len(parts)-index-1)
         mesh=trimesh.Trimesh(p['pos'],p['faces'],process=False);mesh.merge_vertices()
         groups=trimesh.graph.connected_components(mesh.face_adjacency,nodes=np.arange(len(mesh.faces)),min_len=1)
-        if len(groups)>1024:groups=[np.arange(len(p['faces']))]
+        if len(groups)>min(64,allowance):
+            result.append(p)
+            continue
         for indices in groups:
             faces=np.asarray(p['faces'])[indices];used,inverse=np.unique(faces.reshape(-1),return_inverse=True)
             q={**p,'pos':p['pos'][used],'faces':inverse.reshape(-1,3)}
             for key in ('uv','normals'):
                 if p.get(key) is not None:q[key]=p[key][used]
             result.append(q)
-    if len(result)>4096:raise ValueError('This file has more than 4096 disconnected mesh pieces. Import smaller groups.')
     return result
 
 
