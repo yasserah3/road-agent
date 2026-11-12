@@ -1,3 +1,4 @@
+import {createModularEditor} from './modular-editor.js';
 import {createUnitBuilding} from './unit-preset.js';
 import {createStairEditor} from './stair-editor.js';
 import {roofGeometry,roofSurfaces,setRoof} from './roof-model.js';
@@ -76,7 +77,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
-let editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
+let modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -220,6 +221,8 @@ function build(){
     if(l.roof&&rectOf(l)){
       const mesh=realRoofMesh(l,base,i===B.sel);mesh.castShadow=mesh.receiveShadow=true;mesh.userData={level:i,entity_id:l.id,role:'roof'};levelsGroup.add(mesh);all.expandByObject(mesh);
       const edges=new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:i===B.sel?0x8fb6f2:0x555b62}));edges.userData.level=i;levelsGroup.add(edges);
+    }else if(l.workshop!=null&&['modular','foliage','assets'].includes(B.cur.preset)&&!structural(l)){
+      // Individual workshop walls and slabs are rendered by the modular editor.
     }else if(structural(l)){
       for(const piece of storeyRoomBoxes(B.cur,i,base)){
         const [x0,x1,y0,y1,z0,z1] = piece.bounds, sel = i === B.sel, selectedOpening=piece.opening_id && piece.opening_id===B.openingId;
@@ -253,7 +256,7 @@ function build(){
       ed.computeLineDistances(); ed.position.copy(ghost.position);ed.userData.level=i;
       levelsGroup.add(ed);
     }
-    if(rectOf(l) && !structural(l) && !l.roof){
+    if(rectOf(l) && !structural(l) && !l.roof && (l.workshop==null||!['modular','foliage','assets'].includes(B.cur.preset))){
       const r = rectOf(l), sel = i === B.sel;
       const mat = new THREE.MeshStandardMaterial({ color: colourOf(lv, i), roughness: 0.85,
         emissive: sel ? 0x1d4f9a : 0x000000, emissiveIntensity: sel ? 0.45 : 0 });
@@ -289,6 +292,7 @@ function build(){
 }
 function fit(){
   const all = build();
+  if(modularEditor?.hasParts())all.union(modularEditor.bounds());
   const c = all.isEmpty() ? new THREE.Vector3(0, 2, 0) : all.getCenter(new THREE.Vector3());
   const r = all.isEmpty() ? 12 : Math.max(8, all.getSize(new THREE.Vector3()).length() * 0.75);
   controls.target.copy(c);
@@ -381,6 +385,7 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
+  modularEditor?.cancel();
   const stairActive=B.stairTool||B.stairDragging||stairEditor?.active(),openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;stairEditor?.cancel(false);featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
   if(!B.draw){if(stairActive||openingActive||wallActive||featureActive)renderAll();return;}
   const d = B.draw;
@@ -410,6 +415,7 @@ function drawMessage(){
 }
 host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
+  if(modularEditor?.pointerDown(e))return;
   if(stairEditor?.pointerDown(e))return;
   if(featureEditor?.pointerDown(e))return;
   if(wallEditor?.pointerDown(e))return;
@@ -429,6 +435,7 @@ host.addEventListener('pointerdown', e => {
   B.press = { x: e.clientX, y: e.clientY };                       // a click (not a drag) picks a level
 }, true);
 window.addEventListener('pointermove', e => {
+  if(modularEditor?.pointerMove(e))return;
   if(stairEditor?.pointerMove(e))return;
   if(featureEditor?.pointerMove(e))return;
   if(wallEditor?.pointerMove(e))return;
@@ -446,6 +453,7 @@ window.addEventListener('pointermove', e => {
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
+  if(modularEditor?.pointerUp(e))return;
   if(stairEditor?.pointerUp(e))return;
   if(featureEditor?.pointerUp(e))return;
   if(wallEditor?.pointerUp(e))return;
@@ -594,7 +602,7 @@ async function open(id){
 }
 function renderList(){
   const box = $('#bdList'); box.innerHTML = '';
-  B.list.forEach(b => {
+  B.list.filter(b=>(b.categories||[b.preset==='assets'?'assets':b.preset==='foliage'?'foliage':'building']).includes(B.studioCategory||'building')).forEach(b => {
     const it = document.createElement('button');
     it.type = 'button'; it.className = 'bd-item'; it.disabled = B.exporting;
     it.setAttribute('aria-pressed', B.cur && B.cur.id === b.id ? 'true' : 'false');
@@ -699,6 +707,7 @@ $('#btnLvAdd').addEventListener('click', () => {
   lv.splice(at, 0, createStorey('floor', at === 0 ? HEIGHT.ground : HEIGHT.floor));
   B.sel = at;
   say(`${levelName(lv, at)} created${hasRoof(lv) ? ', under the roof' : ''}: draw its rectangle in the viewport.`);
+  if(B.cur.storeys.some(l=>l.workshop!=null)){lv[at].workshop=[];setFootprint(lv[at],rectOf(lv[Math.max(0,at-1)])||{x:0,z:0,w:20,l:20});changed();return;}
   changed(); startDraw(at,B.cur.storeys.some(l=>structural(l))?'room':undefined);
 });
 $('#btnRoof').addEventListener('click', () => {
@@ -979,6 +988,7 @@ function renderAll(){
   if(!B.cur?.storeys[B.sel]?.openings.some(o=>o.id===B.openingId)) B.openingId=null;
   stairEditor?.render();featureEditor?.render();siteEditor?.render();planEditor?.render();renderPresets(); renderList(); renderLevels(); renderLevelBox(); renderPlans(); openingEditor?.render(); styleEditor?.render(); wallEditor?.render(); roofEditor?.render(); renderMsg();
   build();
+  modularEditor?.render();
   editorShell?.render();
 }
 const slabToggle=document.createElement('button');slabToggle.type='button';slabToggle.id='btnFloorSlabs';slabToggle.className=$('#btnBdGrid').className;slabToggle.textContent='Hide floor slabs';slabToggle.title='Hide or show floor slabs in this editor; exports keep every floor';slabToggle.setAttribute('aria-pressed','false');$('#btnBdGrid').after(slabToggle);slabToggle.addEventListener('click',()=>{B.hideFloorSlabs=!B.hideFloorSlabs;slabToggle.textContent=B.hideFloorSlabs?'Show floor slabs':'Hide floor slabs';slabToggle.setAttribute('aria-pressed',String(B.hideFloorSlabs));renderAll();});
@@ -993,11 +1003,12 @@ planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawin
 wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
+modularEditor=createModularEditor({state:()=>B,changed,pushUndo,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page
-window.buildingEditor = { state: B, fit, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
+window.buildingEditor = { state: B, fit, modular:modularEditor, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
   camera.updateMatrixWorld();
   const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect();
   return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];

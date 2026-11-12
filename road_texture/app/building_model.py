@@ -165,6 +165,27 @@ class Stair(Record):
     material_id: MaterialId | None = 'oak'
 
 
+class WorkshopItem(Record):
+    id: EntityId
+    name: Annotated[str, StringConstraints(min_length=1,max_length=100)] = 'Part'
+    kind: Literal['wall','slab','column','part','sports']
+    asset_id: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,100}$')] | None = None
+    host_id: EntityId | None = None
+    parent_id: EntityId | None = None
+    operation: Literal['add','subtract'] = 'add'
+    points: Annotated[list[Point], Field(max_length=8)] = Field(default_factory=list)
+    x: Coordinate = 0.0
+    y: Coordinate = 0.0
+    z: Coordinate = 0.0
+    scale: Annotated[list[Annotated[float,Field(strict=True,gt=0,le=100,allow_inf_nan=False)]],Field(min_length=3,max_length=3)] = Field(default_factory=lambda:[1.0,1.0,1.0])
+    rotation_deg: Annotated[float,Field(strict=True,ge=-3600,le=3600,allow_inf_nan=False)] = 0.0
+    height_m: Height | None = None
+    thickness_m: Annotated[float,Field(strict=True,ge=.02,le=5,allow_inf_nan=False)] = .25
+    width_m: Annotated[float,Field(strict=True,ge=.1,le=200,allow_inf_nan=False)] = 10.0
+    depth_m: Annotated[float,Field(strict=True,ge=.1,le=200,allow_inf_nan=False)] = 20.0
+    sport: Literal['basketball','football','pool'] = 'basketball'
+
+
 class Storey(Record):
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
@@ -176,6 +197,7 @@ class Storey(Record):
     stairs: Annotated[list[Stair], Field(max_length=32)] | None = None
     roof: Roof | None = None
     features: Annotated[list[Feature], Field(max_length=128)] | None = None
+    workshop: Annotated[list[WorkshopItem],Field(max_length=1024)] | None = None
 
 
 class Deck(Record):
@@ -237,6 +259,18 @@ class Building(Record):
             for entity in [*self.site.decks,*self.site.fences]:claim(entity)
         for index, storey in enumerate(self.storeys):
             claim(storey)
+            if storey.workshop:
+                from app.workshop import validate
+                validate([it.model_dump(mode='json') for it in storey.workshop])
+                for item in storey.workshop:
+                    claim(item)
+                    if item.host_id:
+                        native=next((w for w in storey.walls if w.id==item.host_id),None)
+                        custom=next((w for w in storey.workshop if w.id==item.host_id and w.kind=='wall'),None)
+                        if native is None and custom is None:raise ValueError('A column host must be an existing wall on this floor.')
+                        if native is not None:
+                            from app.room_plan import room_plan
+                            if len(room_plan(storey.model_dump(mode='json'))['uses'].get(item.host_id,[]))!=1:raise ValueError('Exterior columns need an exterior wall.')
             if storey.kind == "roof" and index != len(self.storeys) - 1:
                 raise ValueError("only the final storey may be a roof")
             if storey.footprint:
@@ -347,6 +381,7 @@ def check(raw, building_id=None):
             from app.property_info import clean
             result['properties']=clean(result['properties'])
         for s in result['storeys']:
+            if s.get('workshop') is None:s.pop('workshop',None)
             if s.get('stairs') is None:s.pop('stairs',None)
             for stair in s.get('stairs') or []:
                 if stair.get('spiral_radius_m') is None:stair.pop('spiral_radius_m',None)

@@ -1,0 +1,1442 @@
+[
+  {
+    "id": "MB_CITA_Band",
+    "name": "CITA Band",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.22,
+      0.14
+    ]
+  },
+  {
+    "id": "MB_CITA_F_Pilaster",
+    "name": "CITA F Pilaster",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.36,
+      3.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_CITA_F_Plain",
+    "name": "CITA F Plain",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_CITA_F_Window_Double",
+    "name": "CITA F Window Double",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_CITA_F_Window_Framed",
+    "name": "CITA F Window Framed",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.47
+    ]
+  },
+  {
+    "id": "MB_CITA_F_Window_Single",
+    "name": "CITA F Window Single",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Back_HighWindow",
+    "name": "CITA G Back HighWindow",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Entrance",
+    "name": "CITA G Entrance",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      1.25
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Pilaster",
+    "name": "CITA G Pilaster",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.36,
+      4.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Plain",
+    "name": "CITA G Plain",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Shop_ACP_Mens",
+    "name": "CITA G Shop ACP Mens",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.43,
+      0.87
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Shop_Green",
+    "name": "CITA G Shop Green",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.43
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Shop_HalfShutter_Restaurant",
+    "name": "CITA G Shop HalfShutter Restaurant",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.04,
+      4.2,
+      3.42
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Shop_Open_Honey",
+    "name": "CITA G Shop Open Honey",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.2,
+      4.75,
+      3.85
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Shop_Red",
+    "name": "CITA G Shop Red",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.43
+    ]
+  },
+  {
+    "id": "MB_CITA_G_Shop_Shutter_Grocery",
+    "name": "CITA G Shop Shutter Grocery",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.04,
+      4.43,
+      0.97
+    ]
+  },
+  {
+    "id": "MB_CITA_R_Parapet",
+    "name": "CITA R Parapet",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      1.18,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_CITA_R_Parapet_Corner",
+    "name": "CITA R Parapet Corner",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      0.22,
+      1.18,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_CITA_Slab",
+    "name": "CITA Slab",
+    "preset": "CITA",
+    "category": "building",
+    "kind": "slab",
+    "size": [
+      3.0,
+      0.22,
+      3.0
+    ]
+  },
+  {
+    "id": "MB_CITB_Band",
+    "name": "CITB Band",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.18,
+      0.14
+    ]
+  },
+  {
+    "id": "MB_CITB_F_Pilaster",
+    "name": "CITB F Pilaster",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.36,
+      3.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_CITB_F_Plain",
+    "name": "CITB F Plain",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_CITB_F_Window_Deco",
+    "name": "CITB F Window Deco",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_CITB_F_Window_Double",
+    "name": "CITB F Window Double",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_CITB_F_Window_Single",
+    "name": "CITB F Window Single",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Back_HighWindow",
+    "name": "CITB G Back HighWindow",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Entrance",
+    "name": "CITB G Entrance",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      1.25
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Pilaster",
+    "name": "CITB G Pilaster",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.36,
+      4.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Plain",
+    "name": "CITB G Plain",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Shop_Blue",
+    "name": "CITB G Shop Blue",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.43
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Shop_HalfShutter_Tailor",
+    "name": "CITB G Shop HalfShutter Tailor",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.04,
+      4.2,
+      3.42
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Shop_Kiosk_Housewares",
+    "name": "CITB G Shop Kiosk Housewares",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.1,
+      4.2,
+      3.8
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Shop_Open_Bakery",
+    "name": "CITB G Shop Open Bakery",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.2,
+      4.75,
+      3.85
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Shop_Red",
+    "name": "CITB G Shop Red",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      4.2,
+      0.43
+    ]
+  },
+  {
+    "id": "MB_CITB_G_Shop_Shutter_Pharmacy",
+    "name": "CITB G Shop Shutter Pharmacy",
+    "preset": "SHOPS",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.04,
+      4.43,
+      0.97
+    ]
+  },
+  {
+    "id": "MB_CITB_R_Parapet",
+    "name": "CITB R Parapet",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      1.45,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_CITB_R_Parapet_Corner",
+    "name": "CITB R Parapet Corner",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      0.22,
+      1.18,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_CITB_Slab",
+    "name": "CITB Slab",
+    "preset": "CITB",
+    "category": "building",
+    "kind": "slab",
+    "size": [
+      3.0,
+      0.22,
+      3.0
+    ]
+  },
+  {
+    "id": "MB_CL01_Metal_StandingSeam",
+    "name": "CL01 Metal StandingSeam",
+    "preset": "CLADDING",
+    "category": "building",
+    "kind": "cladding",
+    "size": [
+      3.0,
+      3.2,
+      0.075
+    ]
+  },
+  {
+    "id": "MB_CL02_Wood_VerticalSlat",
+    "name": "CL02 Wood VerticalSlat",
+    "preset": "CLADDING",
+    "category": "building",
+    "kind": "cladding",
+    "size": [
+      3.0,
+      3.2,
+      0.07
+    ]
+  },
+  {
+    "id": "MB_CL03_Porcelain_LargeFormat",
+    "name": "CL03 Porcelain LargeFormat",
+    "preset": "CLADDING",
+    "category": "building",
+    "kind": "cladding",
+    "size": [
+      3.0,
+      3.2,
+      0.032
+    ]
+  },
+  {
+    "id": "MB_CL04_Black_FrameBox",
+    "name": "CL04 Black FrameBox",
+    "preset": "CLADDING",
+    "category": "building",
+    "kind": "cladding",
+    "size": [
+      3.0,
+      3.2,
+      0.7
+    ]
+  },
+  {
+    "id": "MB_COL01_Square_Tapered_3m2",
+    "name": "COL01 Square Tapered 3m2",
+    "preset": "COLUMN",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.42,
+      3.2,
+      0.42
+    ]
+  },
+  {
+    "id": "MB_COL02_Square_Tapered_4m2",
+    "name": "COL02 Square Tapered 4m2",
+    "preset": "COLUMN",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.46,
+      4.2,
+      0.46
+    ]
+  },
+  {
+    "id": "MB_COL03_Square_Capital_4m2",
+    "name": "COL03 Square Capital 4m2",
+    "preset": "COLUMN",
+    "category": "building",
+    "kind": "column",
+    "size": [
+      0.6,
+      4.2,
+      0.6
+    ]
+  },
+  {
+    "id": "MB_D01_Pivot_DiagonalInlay",
+    "name": "D01 Pivot DiagonalInlay",
+    "preset": "DOOR",
+    "category": "building",
+    "kind": "door",
+    "size": [
+      1.3,
+      2.8,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_D02_Tall_DarkWood_Band",
+    "name": "D02 Tall DarkWood Band",
+    "preset": "DOOR",
+    "category": "building",
+    "kind": "door",
+    "size": [
+      1.46,
+      3.08,
+      0.29
+    ]
+  },
+  {
+    "id": "MB_D03_Wide_Plank_Pivot",
+    "name": "D03 Wide Plank Pivot",
+    "preset": "DOOR",
+    "category": "building",
+    "kind": "door",
+    "size": [
+      1.7,
+      3.0,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_D04_DiagonalSlat_Screen",
+    "name": "D04 DiagonalSlat Screen",
+    "preset": "DOOR",
+    "category": "building",
+    "kind": "door",
+    "size": [
+      1.85,
+      2.91237,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_D05_Grey_WoodStrip_Sidelights",
+    "name": "D05 Grey WoodStrip Sidelights",
+    "preset": "DOOR",
+    "category": "building",
+    "kind": "door",
+    "size": [
+      2.12,
+      2.54,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_D06_Wood_SteelLines_Sidelights",
+    "name": "D06 Wood SteelLines Sidelights",
+    "preset": "DOOR",
+    "category": "building",
+    "kind": "door",
+    "size": [
+      2.4,
+      2.8,
+      1.15
+    ]
+  },
+  {
+    "id": "MB_RA_AC_Split_Unit",
+    "name": "RA AC Split Unit",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      1.44,
+      0.72,
+      0.33
+    ]
+  },
+  {
+    "id": "MB_RA_Drain_Pipes",
+    "name": "RA Drain Pipes",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      0.355,
+      3.255,
+      0.175
+    ]
+  },
+  {
+    "id": "MB_RA_Roof_Tent",
+    "name": "RA Roof Tent",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      4.08,
+      3.0,
+      3.06928
+    ]
+  },
+  {
+    "id": "MB_RA_Satellite_Dish",
+    "name": "RA Satellite Dish",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      0.8,
+      1.28997,
+      0.75
+    ]
+  },
+  {
+    "id": "MB_RA_Stair_Room",
+    "name": "RA Stair Room",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.2,
+      2.95,
+      3.7
+    ]
+  },
+  {
+    "id": "MB_RA_Water_Tank_Horizontal",
+    "name": "RA Water Tank Horizontal",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      2.2,
+      1.43,
+      1.16
+    ]
+  },
+  {
+    "id": "MB_RA_Water_Tank_Vertical",
+    "name": "RA Water Tank Vertical",
+    "preset": "ROOF_ASSET",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      1.4,
+      1.73,
+      1.4
+    ]
+  },
+  {
+    "id": "MB_SA_Boundary_Wall_3m",
+    "name": "SA Boundary Wall 3m",
+    "preset": "SITE",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      2.9,
+      0.38
+    ]
+  },
+  {
+    "id": "MB_SA_Carport_Pergola",
+    "name": "SA Carport Pergola",
+    "preset": "SITE",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      6.2,
+      3.05,
+      5.7
+    ]
+  },
+  {
+    "id": "MB_SA_Gate_Car",
+    "name": "SA Gate Car",
+    "preset": "SITE",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      4.5,
+      2.6,
+      0.1
+    ]
+  },
+  {
+    "id": "MB_SA_Gate_Pedestrian",
+    "name": "SA Gate Pedestrian",
+    "preset": "SITE",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      1.2,
+      2.6,
+      0.13
+    ]
+  },
+  {
+    "id": "MB_SA_Shop_Awning",
+    "name": "SA Shop Awning",
+    "preset": "SITE",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      2.73,
+      0.85,
+      1.11342
+    ]
+  },
+  {
+    "id": "MB_SALA_Band",
+    "name": "SALA Band",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.1,
+      0.05
+    ]
+  },
+  {
+    "id": "MB_SALA_F_Plain",
+    "name": "SALA F Plain",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_SALA_F_Screen",
+    "name": "SALA F Screen",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_SALA_F_Slit",
+    "name": "SALA F Slit",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_SALA_F_Window_Deep",
+    "name": "SALA F Window Deep",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.8
+    ]
+  },
+  {
+    "id": "MB_SALA_G_Plain_Joints",
+    "name": "SALA G Plain Joints",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_SALA_G_Portal_Slot",
+    "name": "SALA G Portal Slot",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.55
+    ]
+  },
+  {
+    "id": "MB_SALA_G_Slit",
+    "name": "SALA G Slit",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_SALA_R_Parapet",
+    "name": "SALA R Parapet",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      0.88,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_SALA_R_Parapet_Corner",
+    "name": "SALA R Parapet Corner",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      0.22,
+      0.88,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_SALA_Slab",
+    "name": "SALA Slab",
+    "preset": "SALA",
+    "category": "building",
+    "kind": "slab",
+    "size": [
+      3.0,
+      0.22,
+      3.0
+    ]
+  },
+  {
+    "id": "MB_SALB_Band",
+    "name": "SALB Band",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.2,
+      0.1
+    ]
+  },
+  {
+    "id": "MB_SALB_F_Fins",
+    "name": "SALB F Fins",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.7
+    ]
+  },
+  {
+    "id": "MB_SALB_F_Plain",
+    "name": "SALB F Plain",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_SALB_F_Screen",
+    "name": "SALB F Screen",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.37
+    ]
+  },
+  {
+    "id": "MB_SALB_F_Slit_Shutter",
+    "name": "SALB F Slit Shutter",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_SALB_G_Plain",
+    "name": "SALB G Plain",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_SALB_G_Portal",
+    "name": "SALB G Portal",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.55
+    ]
+  },
+  {
+    "id": "MB_SALB_G_Slit_Shutter",
+    "name": "SALB G Slit Shutter",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_SALB_R_Parapet",
+    "name": "SALB R Parapet",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      1.29,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_SALB_R_Parapet_Corner",
+    "name": "SALB R Parapet Corner",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      0.22,
+      0.98,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_SALB_Slab",
+    "name": "SALB Slab",
+    "preset": "SALB",
+    "category": "building",
+    "kind": "slab",
+    "size": [
+      3.0,
+      0.22,
+      3.0
+    ]
+  },
+  {
+    "id": "MB_SL_Arm_Double_T",
+    "name": "SL Arm Double T",
+    "preset": "STREET_LAMP",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.11139,
+      0.87161,
+      0.15217
+    ]
+  },
+  {
+    "id": "MB_SL_Arm_Single_Curved",
+    "name": "SL Arm Single Curved",
+    "preset": "STREET_LAMP",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      1.36163,
+      1.36497,
+      0.11413
+    ]
+  },
+  {
+    "id": "MB_SL_Footing",
+    "name": "SL Footing",
+    "preset": "STREET_LAMP",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      0.8,
+      0.54,
+      0.8
+    ]
+  },
+  {
+    "id": "MB_SL_LED_Head",
+    "name": "SL LED Head",
+    "preset": "STREET_LAMP",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      0.81,
+      0.1245,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_SL_Pole_10m",
+    "name": "SL Pole 10m",
+    "preset": "STREET_LAMP",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      0.352,
+      10.0,
+      0.33477
+    ]
+  },
+  {
+    "id": "MB_SW_Road_Tile",
+    "name": "SW Road Tile",
+    "preset": "SIDEWALK",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.053,
+      3.0
+    ]
+  },
+  {
+    "id": "MB_SW_Sidewalk_Corner",
+    "name": "SW Sidewalk Corner",
+    "preset": "SIDEWALK",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.2,
+      0.22,
+      3.2
+    ]
+  },
+  {
+    "id": "MB_SW_Sidewalk_Driveway",
+    "name": "SW Sidewalk Driveway",
+    "preset": "SIDEWALK",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.155,
+      2.2
+    ]
+  },
+  {
+    "id": "MB_SW_Sidewalk_Planter",
+    "name": "SW Sidewalk Planter",
+    "preset": "SIDEWALK",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.35,
+      2.2
+    ]
+  },
+  {
+    "id": "MB_SW_Sidewalk_Straight",
+    "name": "SW Sidewalk Straight",
+    "preset": "SIDEWALK",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.22,
+      2.2
+    ]
+  },
+  {
+    "id": "MB_SW_Sidewalk_YellowCurb",
+    "name": "SW Sidewalk YellowCurb",
+    "preset": "SIDEWALK",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.22,
+      2.2
+    ]
+  },
+  {
+    "id": "MB_VILA_Band",
+    "name": "VILA Band",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.12,
+      0.06
+    ]
+  },
+  {
+    "id": "MB_VILA_F_Black_Box",
+    "name": "VILA F Black Box",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.8
+    ]
+  },
+  {
+    "id": "MB_VILA_F_Plain_Groove",
+    "name": "VILA F Plain Groove",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.262
+    ]
+  },
+  {
+    "id": "MB_VILA_F_Window_Single",
+    "name": "VILA F Window Single",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_VILA_F_Window_Slats",
+    "name": "VILA F Window Slats",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.55
+    ]
+  },
+  {
+    "id": "MB_VILA_G_Plain_Groove",
+    "name": "VILA G Plain Groove",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.262
+    ]
+  },
+  {
+    "id": "MB_VILA_G_Portal",
+    "name": "VILA G Portal",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.55
+    ]
+  },
+  {
+    "id": "MB_VILA_G_Window_Large",
+    "name": "VILA G Window Large",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_VILA_G_Window_Single",
+    "name": "VILA G Window Single",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_VILA_G_Wood_Clad",
+    "name": "VILA G Wood Clad",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_VILA_R_Parapet",
+    "name": "VILA R Parapet",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      0.98,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_VILA_R_Parapet_Corner",
+    "name": "VILA R Parapet Corner",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      0.22,
+      0.98,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_VILA_Slab",
+    "name": "VILA Slab",
+    "preset": "VILA",
+    "category": "building",
+    "kind": "slab",
+    "size": [
+      3.0,
+      0.22,
+      3.0
+    ]
+  },
+  {
+    "id": "MB_VILB_Band",
+    "name": "VILB Band",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "part",
+    "size": [
+      3.0,
+      0.3,
+      0.2
+    ]
+  },
+  {
+    "id": "MB_VILB_F_Plain_Stone",
+    "name": "VILB F Plain Stone",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_VILB_F_Window_Single",
+    "name": "VILB F Window Single",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.3
+    ]
+  },
+  {
+    "id": "MB_VILB_F_Window_Tall",
+    "name": "VILB F Window Tall",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_VILB_F_Wood_Clad",
+    "name": "VILB F Wood Clad",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.2,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_VILB_G_Plain_Stone",
+    "name": "VILB G Plain Stone",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.25
+    ]
+  },
+  {
+    "id": "MB_VILB_G_Portal",
+    "name": "VILB G Portal",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.55
+    ]
+  },
+  {
+    "id": "MB_VILB_G_Window_Large",
+    "name": "VILB G Window Large",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      3.6,
+      0.31
+    ]
+  },
+  {
+    "id": "MB_VILB_R_Parapet",
+    "name": "VILB R Parapet",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      3.0,
+      1.08,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_VILB_R_Parapet_Corner",
+    "name": "VILB R Parapet Corner",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "wall",
+    "size": [
+      0.22,
+      1.08,
+      0.32
+    ]
+  },
+  {
+    "id": "MB_VILB_Slab",
+    "name": "VILB Slab",
+    "preset": "VILB",
+    "category": "building",
+    "kind": "slab",
+    "size": [
+      3.0,
+      0.22,
+      3.0
+    ]
+  }
+]
