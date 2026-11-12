@@ -12,7 +12,8 @@ for archive,folder in [(a.buildings,'buildings'),(a.foliage,'foliage')]:
   z.extractall(target)
  blend=next(target.rglob('*.blend'))
  export_target=output/folder if folder=='buildings' else scratch/'foliage-ready'
- subprocess.run([str(a.blender),'--background','--disable-autoexec',str(blend),'--python',str(root/'scripts'/'export_modular_blender.py'),'--',str(export_target)],check=True)
+ subprocess.run([str(a.blender),'--background','--factory-startup','--disable-autoexec',str(blend),'--python',str(root/'scripts'/'export_modular_blender.py'),'--',str(export_target)],check=True)
+ if folder=='foliage':subprocess.run([str(a.blender),'--background','--factory-startup','--disable-autoexec',str(blend),'--python',str(root/'scripts'/'export_foliage_assemblies.py'),'--',str(output/'assemblies.json')],check=True)
  (output/folder).mkdir(exist_ok=True)
  for item in export_target.glob('*.json'):shutil.copy2(item,output/folder/item.name) if item.resolve()!=(output/folder/item.name).resolve() else None
  texture_source=next(target.rglob('textures')) if folder=='buildings' else export_target/'packed'

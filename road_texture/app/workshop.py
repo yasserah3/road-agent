@@ -14,12 +14,19 @@ def asset(asset_id):
     if not entry:raise ValueError('Unknown modular part: '+str(asset_id))
     return json.loads((ROOT/entry['category'].replace('building','buildings')/(asset_id+'.json')).read_text())
 
+@lru_cache(maxsize=32)
+def assembly(assembly_id):
+    entry=next((a for a in json.loads((ROOT/'assemblies.json').read_text())['assemblies'] if a['id']==assembly_id),None)
+    if entry is None:raise ValueError('Unknown foliage assembly: '+str(assembly_id))
+    return entry
+
 def validate(items):
     ids=set()
     for item in items or []:
         if item['id'] in ids:raise ValueError('Duplicate free build part')
         ids.add(item['id'])
         if item.get('asset_id'):asset(item['asset_id'])
+        if item['kind']=='assembly':assembly(item.get('assembly_id'))
         points=item.get('points') or []
         if item['kind']=='wall' and (len(points)!=2 or math.hypot(points[1]['x']-points[0]['x'],points[1]['z']-points[0]['z'])<.1):raise ValueError('A free wall needs two different endpoints, at least 0.1 m apart.')
         if item['kind'] in ('slab','column'):
@@ -93,7 +100,7 @@ def sports(item,base):
     return out
 
 def pieces(building):
-    estimate=sum(sum(len(p['faces']) for p in asset(it['asset_id'])['parts']) if it.get('asset_id') else 200 for s in building['storeys'] for it in s.get('workshop') or [])
+    estimate=sum(sum(sum(len(p['faces']) for p in asset(c['asset_id'])['parts']) for c in assembly(it['assembly_id'])['components']) if it['kind']=='assembly' else sum(len(p['faces']) for p in asset(it['asset_id'])['parts']) if it.get('asset_id') else 200 for s in building['storeys'] for it in s.get('workshop') or [])
     if estimate>2000000:raise ValueError('This design exceeds the two-million-triangle modular geometry limit.')
     out=[];base=(building.get('site') or {}).get('foundation_height_m',0)
     for storey in building['storeys']:
@@ -123,6 +130,19 @@ def pieces(building):
                 def points(v):
                     v=v*scale;return np.column_stack((item['x']+px+c*v[:,0]-s*v[:,2],base+item['y']+py+v[:,1],item['z']+pz+s*v[:,0]+c*v[:,2]))
                 parts=material_parts(record,points,base)
+            elif kind=='assembly':
+                definition=assembly(item['assembly_id']);parent=next((p for p in items if p['id']==item.get('parent_id')),None)
+                angle=math.radians(item['rotation_deg']);c,s=math.cos(angle),math.sin(angle);scale=np.array(item['scale'],float);offset=np.array([item['x'],base+item['y'],item['z']],float)
+                if parent:
+                    if definition['kind']!='crown':raise ValueError('Only a crown assembly attaches to a trunk.')
+                    height=asset(parent['asset_id'])['size'][1]*parent['scale'][1];scale=scale*np.array([parent['scale'][0],height/definition['reference_height'],parent['scale'][2]])
+                    offset+=np.array([parent['x'],parent['y'],parent['z']]);angle+=math.radians(parent['rotation_deg']);c,s=math.cos(angle),math.sin(angle)
+                for component in definition['components']:
+                    matrix=np.asarray(component['matrix'],float).reshape(4,4,order='F')
+                    def points(v):
+                        v=(np.column_stack((v,np.ones(len(v))))@matrix.T)[:,:3]*scale
+                        return np.column_stack((offset[0]+c*v[:,0]-s*v[:,2],offset[1]+v[:,1],offset[2]+s*v[:,0]+c*v[:,2]))
+                    parts.extend(material_parts(asset(component['asset_id']),points,base))
             elif kind=='sports':
                 parts=sports(item,base)
                 angle=math.radians(item['rotation_deg']);c,s=math.cos(angle),math.sin(angle)

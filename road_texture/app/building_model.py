@@ -168,8 +168,9 @@ class Stair(Record):
 class WorkshopItem(Record):
     id: EntityId
     name: Annotated[str, StringConstraints(min_length=1,max_length=100)] = 'Part'
-    kind: Literal['wall','slab','column','part','sports']
+    kind: Literal['wall','slab','column','part','sports','assembly']
     asset_id: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,100}$')] | None = None
+    assembly_id: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,100}$')] | None = None
     host_id: EntityId | None = None
     parent_id: EntityId | None = None
     operation: Literal['add','subtract'] = 'add'

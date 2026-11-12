@@ -1,3 +1,4 @@
+import {createStudioNavigation} from './studio-navigation.js';
 import {createModularEditor} from './modular-editor.js';
 import {createUnitBuilding} from './unit-preset.js';
 import {createStairEditor} from './stair-editor.js';
@@ -581,9 +582,11 @@ async function loadList(quiet){
     B.list = (await r.json()).buildings || [];
   }catch(_){ B.list = []; }
   renderList();
-  if(!quiet && !B.cur && B.list.length) open(B.list[0].id);
+  if(!quiet&&modularEditor?.documents){await modularEditor.initializeDocuments();if(!B.cur&&B.list.length&&!modularEditor.documents.hasSession){const found=B.list.find(b=>(b.categories||['building']).includes(modularEditor.documents.category));if(found)await open(found.id);}}
+  else if(!quiet && !B.cur && B.list.length) open(B.list[0].id);
 }
 async function open(id){
+  if(modularEditor?.documents)return modularEditor.documents.openSaved(id);
   wallEditor?.cancel(false);
   if(!await flushSaves()) return;
   try{
@@ -614,6 +617,7 @@ function renderList(){
   editorShell?.render();
 }
 $('#btnBdNew').addEventListener('click', async () => {
+  if(modularEditor?.documents){await modularEditor.documents.newTab();return;}
   wallEditor?.cancel(false);
   if(!await flushSaves()) return;
   if(B.draw) endDraw();
@@ -640,7 +644,7 @@ $('#btnBdDelete').addEventListener('click', async () => {
   B.cur = null; B.sel = -1; B.undo = []; B.redo = [];
   say(`Deleted the building ${b.name}.`);
   $('#bdSaved').textContent = '';
-  await loadList(true); renderAll(); fit();
+  await loadList(true);if(modularEditor?.documents)await modularEditor.documents.closeTab(modularEditor.documents.active.key);renderAll();fit();
 });
 $('#bdName').addEventListener('input', () => {
   if(!B.cur) return;
@@ -847,7 +851,7 @@ window.addEventListener('building-open',event=>open(event.detail));
 
 // ----------------------------------------------------------------- drawing the panels
 function renderMsg(){
-  const t = !B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
+  const t = !B.cur&&B.studioCategory==='foliage'?'Choose a trunk, complete crown, grass patch or whole plant. Click to place it in this document.':!B.cur&&B.studioCategory==='assets'?'Choose a court or pool, then click to place it in this document.':!B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
     : geometryError(B.cur) ? geometryError(B.cur)
     : B.stairTool ? 'Stairs: click to place; drag to size. Escape finishes.'
     : B.featureTool ? 'Architecture: drag to draw; drag an addition to move it. Escape finishes.'
@@ -1003,8 +1007,10 @@ planEditor=createPlanEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawin
 wallEditor=createWallEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)? .5:.01,reach:(!free(event)&&SNAP.below)? .18:0}),showError:message=>say(message,'bad')});
 styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,showStyles:()=>editorShell.showStyles()});
 stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
-modularEditor=createModularEditor({state:()=>B,changed,pushUndo,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
+modularEditor=createModularEditor({state:()=>B,changed,pushUndo,flushSaves,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
+const studioNavigation=createStudioNavigation(THREE,camera,controls,{pickRoots:()=>[levelsGroup,modularEditor.pickGroup],groundY:()=>0});
+renderer.domElement.addEventListener('wheel',event=>{if(!B.visible||!controls.enabled)return;event.preventDefault();event.stopImmediatePropagation();studioNavigation.zoom(event.deltaY,event.deltaMode,event.clientX,event.clientY,renderer.domElement.getBoundingClientRect());},{capture:true,passive:false});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page

@@ -14,7 +14,7 @@ Select a free wall, column or slab, then Edges. Drag a blue handle or select an 
 
 ## Foliage
 
-The source library contains two palms, three trees, individual fronds/leaf-bearing branches and six grass variants. Place a trunk first. Select Branches & leaves, choose a part, then click the trunk to attach it at its crown. Additional branches can be rotated and offset independently. Changing trunk height moves attached branch anchors with it. Grass is placed in one click.
+The source library contains two palms, three trees, individual fronds/leaf-bearing branches and six grass variants. Place a trunk first. Select Branch crowns, choose a named complete crown, then click the trunk to attach every authored frond/leaf-bearing branch together. Complete trees places the whole plant at once. Grass patches places a 3 × 3 patch of a chosen variant or the supplied mixed arrangement. Single parts remains available for individual adjustments. Changing trunk height moves attached branch anchors with it. Grass is placed in one click.
 
 Choose another preset and part, then Replace selected part to swap a compatible component. Trunks replace trunks, branches replace branches and grass replaces grass. Building walls and slabs similarly support replacements from another building kit.
 
