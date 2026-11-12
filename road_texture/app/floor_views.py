@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 6
+VERSION = 7
 
 
 def plan(model, index, base):
@@ -84,7 +84,8 @@ def build(folder,meta,source):
 
 def build_imported(folder,meta):
     """Slice the actual imported mesh at explicitly authored floor elevations; never infer rooms."""
-    from app import objects as OB, patches as PT
+    from app import objects as OB
+    from app.mesh_sections import section
     units=(meta.get('properties') or {}).get('units') or []
     definitions=(meta.get('properties') or {}).get('floors') or []
     if not definitions:
@@ -98,16 +99,13 @@ def build_imported(folder,meta):
     M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
     floors=[]
     for definition in sorted(definitions,key=lambda f:f['elevation_m']):
+        if definition.get('kind')=='roof':continue
         number=definition['number'];own=[u for u in units if u['floor']==number];base=definition['elevation_m'];height=definition['height_m'];output=[];slabs=[]
         for mesh in meshes:
             prims=[]
             for primitive in mesh['primitives']:
-                p=dict(primitive);p['positions']=p['positions'][:,[0,2,1]]
-                if p.get('normals') is not None:p['normals']=p['normals'][:,[0,2,1]]
-                q=PT.clip_prim(p,[-100000,base-.03,100000,base+height-.06])
+                q=section(primitive,base-.03,base+height-.06,definition.get('outline'))
                 if q is not None:
-                    q['positions']=q['positions'][:,[0,2,1]]
-                    if q.get('normals') is not None:q['normals']=q['normals'][:,[0,2,1]]
                     prims.append(q)
                     if not own:
                         triangles=q['positions'][q['indices'].reshape(-1,3)]
@@ -116,16 +114,18 @@ def build_imported(folder,meta):
                                 polygon=Polygon(tri[:,[0,2]])
                                 if polygon.is_valid and polygon.area>.0001:slabs.append(polygon)
             if prims:output.append({'name':mesh['name'],'primitives':prims})
+        if not output:raise ValueError('Floor '+str(number)+' contains no imported geometry. Adjust its elevation, height or outline.')
         identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images)
         bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2];rooms=[]
         for u in own:
             r=u.get('bounds',bounds);x,z,X,Z=r
             polygon=Polygon(u.get('polygon') or [[x,z],[X,z],[X,Z],[x,Z]]);label=polygon.representative_point()
             rooms.append({'id':u['id'],'name':'Unit '+u['number'],'points':list(polygon.exterior.coords)[:-1],'holes':[],'label':[label.x,label.y],'area_m2':polygon.area})
-        outlines=[]
-        if slabs:
+        outlines=[{'points':definition['outline'],'holes':[]}] if definition.get('outline') else []
+        if not outlines and slabs:
             footprint=unary_union(slabs).simplify(.005,preserve_topology=True)
             for polygon in ([footprint] if footprint.geom_type=='Polygon' else getattr(footprint,'geoms',[])):
                 if polygon.geom_type=='Polygon':outlines.append({'points':list(polygon.exterior.coords)[:-1],'holes':[list(r.coords)[:-1] for r in polygon.interiors]})
-        floors.append({'id':identity,'number':number,'name':'Floor '+str(number),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':outlines,'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
+        if definition.get('outline'):bounds=list(Polygon(definition['outline']).bounds)
+        floors.append({'id':identity,'number':number,'name':definition.get('name') or ('Ground floor' if number==1 else 'Floor '+str(number)),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':outlines,'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
     doc={'available':True,'revision':meta.get('content_revision',''),'source_revision':-1,'floors':floors,'version':VERSION};manifest.write_text(json.dumps(doc));return target,doc

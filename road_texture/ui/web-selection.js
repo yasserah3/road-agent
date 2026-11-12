@@ -5,7 +5,7 @@ export function sanitizeProperties(raw) {
   for(const [key,limit] of Object.entries({name:160,description:4000,category:100,status:100}))out[key]=String(raw[key]||'').trim().slice(0,limit);
   out.image=typeof raw.image==='string' && /^[0-9a-f]{64}$/.test(raw.image)?raw.image:'';
   out.custom=(Array.isArray(raw.custom)?raw.custom:[]).slice(0,30).filter(f=>f && typeof f==='object' && String(f.label||'').trim()).map(f=>({label:String(f.label).trim().slice(0,100),value:String(f.value||'').trim().slice(0,2000)}));
-  if(Array.isArray(raw.floors))out.floors=raw.floors.slice(0,200).filter(f=>f&&Number.isInteger(f.number)&&f.number>0&&f.number<=200&&Number.isFinite(f.elevation_m)&&f.elevation_m>=0&&Number.isFinite(f.height_m)&&f.height_m>=.5&&f.height_m<=100).map(f=>({number:f.number,elevation_m:f.elevation_m,height_m:f.height_m}));
+  if(Array.isArray(raw.floors))out.floors=raw.floors.slice(0,200).filter(f=>f&&Number.isInteger(f.number)&&f.number>0&&f.number<=200&&Number.isFinite(f.elevation_m)&&f.elevation_m>=0&&Number.isFinite(f.height_m)&&f.height_m>=(f.kind==='roof'?.05:.5)&&f.height_m<=100).map(f=>({number:f.number,elevation_m:f.elevation_m,height_m:f.height_m,...(f.kind?{kind:f.kind}:{}),...(f.name?{name:String(f.name).slice(0,100)}:{}),...(Array.isArray(f.outline)?{outline:f.outline}:{} )}));
   if(Array.isArray(raw.units))out.units=raw.units.slice(0,1000).filter(u=>u&&typeof u==='object').map((u,i)=>({
     id:String(u.id||'unit_'+(i+1)).slice(0,80),number:String(u.number||i+1).slice(0,40),floor:Math.max(1,Math.min(200,Math.trunc(Number(u.floor)||1))),floor_id:String(u.floor_id||'').slice(0,80),
     status:u.status==='unavailable'?'unavailable':'available',room_ids:Array.isArray(u.room_ids)?u.room_ids.slice(0,500).map(String):[],room_count:Math.max(0,Math.min(500,Number(u.room_count)||0)),
@@ -19,7 +19,7 @@ export function sanitizeProperties(raw) {
 export function sanitizeObjectInfo(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
   const out = {id: raw.id.slice(0,300), name: String(raw.name || 'Scene object').slice(0,160), kind: raw.kind === 'building' ? 'building' : 'object'};
-  for (const key of ['object_id','placement_id','copy_id','format','building','floor_revision']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
+  for (const key of ['object_id','placement_id','copy_id','format','building','floor_revision','scene_role']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
   for (const key of ['source_revision','storeys','rooms']) if (Number.isSafeInteger(raw[key]) && raw[key]>=0) out[key]=raw[key];
   if (Array.isArray(raw.size_m) && raw.size_m.length===3 && raw.size_m.every(n=>Number.isFinite(n)&&n>0)) out.size_m=raw.size_m.slice();
   if(raw.properties && typeof raw.properties==='object')out.properties=sanitizeProperties(raw.properties);
@@ -32,7 +32,7 @@ export function sanitizeObjectInfo(raw) {
 export function indexSceneObjects(scene) {
   const index=new Map();
   scene.traverseVisible(node=>{
-    const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info)return;
+    const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info||info.scene_role&&info.scene_role!=='building')return;
     if(!index.has(info.id))index.set(info.id,{info,roots:[]});index.get(info.id).roots.push(node);
   });
   return index;
