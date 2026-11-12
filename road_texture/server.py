@@ -1388,7 +1388,7 @@ def list_buildings():
         categories={'assets' if b.get('preset')=='assets' else 'foliage' if b.get('preset')=='foliage' else 'building'}
         for storey in storeys if isinstance(storeys,list) else []:
             for item in storey.get('workshop') or []:
-                categories.add('assets' if item.get('kind')=='sports' else 'foliage' if (item.get('asset_id') or '').startswith(('P0','T0','G0')) else 'building')
+                categories.add('assets' if item.get('kind')=='sports' else 'foliage' if item.get('kind')=='assembly' else 'foliage' if (item.get('asset_id') or '').startswith(('P0','T0','G0')) else 'building')
         out.append({"id": f.stem, "name": b.get("name", "Building"), 'categories':sorted(categories), 'preset':b.get('preset','block'), "levels": len(storeys) if isinstance(storeys, list) else 0,
                     "schema_version": b.get("schema_version", 1),
                     "object": b.get("object") if b.get("object") and _object_meta(b["object"]) else None,

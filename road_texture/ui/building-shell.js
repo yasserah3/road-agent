@@ -97,7 +97,7 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     find('[data-dc-tool="select"]').setAttribute('aria-pressed', String(!drawing && !model.openingTool && !model.wallTool && !model.featureTool && !model.stairPanelOpen));
     find('#dcSelectionWidget').hidden = !level || drawing || !!model.featureTool || !!model.openingTool || find('#btnLvDraw').disabled;
     find('#dcLibraryEmpty').hidden = !!model.list.length;
-    find('#dcViewTitle').textContent = building ? building.name : 'New building';
+    find('#dcViewTitle').textContent = building ? building.name : model.studioCategory==='foliage'?'New foliage document':model.studioCategory==='assets'?'New asset document':'New building';
     find('#dcToolStatus').textContent = model.modularTool?'Free build · '+model.modularTool:model.stairPanelOpen&&!model.stairTool?'Stairs · properties':model.stairTool?'Stairs · click to place or drag to size':model.featureTool?'Architecture · drag to draw or move':model.wallTool?'Walls · drag from corner or wall':model.openingTool ? `${model.openingTool === 'door' ? 'Door' : 'Window'} tool · click a room wall` : drawing ? (model.draw.mode === 'room' ? 'Room tool · drag outside corners' : 'Footprint tool · drag to draw') : 'Select tool';
     find('#dcSummary').textContent = building ? `${levels.length} level${levels.length === 1 ? '' : 's'} · ${levels.filter(l => l.footprint).length} drawn` : 'No building selected';
     find('#dcCatalogLevel').textContent = level ? label(model.sel) : 'Select a level';
