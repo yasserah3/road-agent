@@ -34,6 +34,7 @@ class Axes(Record):
 
 
 class Defaults(Record):
+    wall_asset_id: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,100}$')] | None = None
     wall_thickness_m: Annotated[float, Field(strict=True, ge=0.02, le=5, allow_inf_nan=False)] = 0.2
     slab_thickness_m: Annotated[float, Field(strict=True, ge=0.02, le=5, allow_inf_nan=False)] = 0.2
 
@@ -62,6 +63,7 @@ class WallMaterials(Record):
 
 
 class Wall(Record):
+    kit_asset_id: Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,100}$')] | None = None
     id: EntityId
     start: Point
     end: Point
@@ -184,10 +186,12 @@ class WorkshopItem(Record):
     thickness_m: Annotated[float,Field(strict=True,ge=.02,le=5,allow_inf_nan=False)] = .25
     width_m: Annotated[float,Field(strict=True,ge=.1,le=200,allow_inf_nan=False)] = 10.0
     depth_m: Annotated[float,Field(strict=True,ge=.1,le=200,allow_inf_nan=False)] = 20.0
+    deform: Annotated[list[Point],Field(min_length=4,max_length=4)] | None = None
     sport: Literal['basketball','football','pool'] = 'basketball'
 
 
 class Storey(Record):
+    free_build: bool = False
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
     height_m: Height = 3.0

@@ -8,6 +8,7 @@ export function columnProfile(a,b,point,{inner=.4,outer=.4,innerShift=0,outerShi
 export function moveOutlineEdge(points,index,delta){const out=structuredClone(points),next=(index+1)%out.length;for(const i of [index,next]){out[i].x+=delta.x;out[i].z+=delta.z;}return out;}
 export function moveWallEndpoint(item,index,point){const out=structuredClone(item);out.points[index]={x:point.x,z:point.z};if(Math.hypot(out.points[1].x-out.points[0].x,out.points[1].z-out.points[0].z)<.1)throw new Error('Keep wall endpoints at least 0.1 m apart.');return out;}
 export function validateModularItem(item){
+ if(item.deform)validateModularItem({kind:'column',points:item.deform});
  const points=item.points||[];if(points.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.z)))throw new Error('Use finite edge coordinates.');
  if(item.kind==='wall'&&(points.length!==2||Math.hypot(points[1].x-points[0].x,points[1].z-points[0].z)<.1))throw new Error('Keep wall endpoints at least 0.1 m apart.');
  if(['slab','column'].includes(item.kind)){

@@ -1190,7 +1190,7 @@ def list_objects():
     out = []
     for d in sorted(OBJECTS.glob("*"), key=lambda p: p.stat().st_mtime):
         m = _object_meta(d.name)
-        if m:
+        if m and not m.get('scene_only'):
             if m.get('building'):
                 source=BUILDINGS/(m['building']+'.json')
                 try:
@@ -1216,10 +1216,13 @@ def update_object(oid: str, payload: dict):
     if "turn" in payload:
         m["turn"] = int(payload["turn"]) % 4      # quarter turns, for objects modelled facing elsewhere
     if "properties" in payload:
-        props=PI.clean(payload["properties"])
+        try:props=PI.clean(payload["properties"])
+        except ValueError as error:raise HTTPException(400,str(error))
         if not m.get('building') and (props.get('units') or props.get('floors')):
-            from app.imported_building import validate_units
-            try:validate_units(props.get('units',[]),props.get('floors'))
+            from app.imported_building import validate_units,validate_floor_volumes
+            try:
+                validate_floor_volumes(props.get('floors'),m)
+                validate_units(props.get('units',[]),props.get('floors'))
             except ValueError as error:raise HTTPException(400,str(error))
         m["properties"] = props
         m['content_revision']=uuid.uuid4().hex[:12]
@@ -1249,7 +1252,7 @@ def imported_building_setup(oid:str):
     if meta.get('building'):raise HTTPException(400,'Use the structured building room assignments for this object.')
     folder=OBJECTS/oid
     with _building_lock:
-        cache=folder/'imported-setup-v2.json'
+        cache=folder/'imported-setup-v3.json'
         if cache.exists():doc=json.loads(cache.read_text(encoding='utf-8'))
         else:
             parts=OB.load_saved(folder);doc=IB.analyze(parts,meta)
@@ -1361,7 +1364,7 @@ def _building(bid):
 def workshop_preview(payload: dict):
     from app import workshop as WK
     try:
-        b=BLD.check(payload);parts=WK.pieces(b);hidden=[]
+        b=BLD.check(payload);parts=WK.pieces(b);hidden=[it['id'] for s in b['storeys'] for it in WK.native_kit_items(b,s)]
         for name,kind,colour,*bounds in BLD.boxes(b):
             if kind!='wall':continue
             for storey in b['storeys']:
@@ -1372,7 +1375,7 @@ def workshop_preview(payload: dict):
                 for part in WK.box_parts(bounds,cutters,tuple(colour)+(1,) if len(colour)==3 else tuple(colour)):
                     part.update(storey_id=storey['id'],name=name,workshop_id=next(it['id'] for it in storey['workshop'] if it['operation']=='subtract' and name.startswith(it['host_id'])));parts.append(part)
         if sum(len(p['faces']) for p in parts)>2000000:raise ValueError('This design exceeds the two-million-triangle preview limit.')
-        return {'parts':[{'pos':p['pos'].tolist(),'faces':p['faces'].tolist(),'uv':None if p['uv'] is None else p['uv'].tolist(),'colour':p['colour'],'texture':p.get('texture'),'roughness':p.get('roughness',.8),'id':p.get('workshop_id'),'storey_id':p.get('storey_id')} for p in parts],'hidden_wall_ids':list(set(hidden))}
+        return {'parts':[{'pos':p['pos'].tolist(),'faces':p['faces'].tolist(),'uv':None if p['uv'] is None else p['uv'].tolist(),'colour':p['colour'],'texture':p.get('texture'),'roughness':p.get('roughness',.8),'normals':p.get('normals').tolist() if p.get('normals') is not None else None,'water_surface':p.get('water_surface',False),'id':p.get('workshop_id'),'storey_id':p.get('storey_id')} for p in parts],'hidden_wall_ids':list(set(hidden))}
     except (ValueError,KeyError) as exc:raise HTTPException(400,str(exc)) from exc
 
 
@@ -4870,6 +4873,9 @@ def _large_generate(payload):
 
 _large_service=LA.Service(WORK/'large_areas',mem.image,_large_mask_record,COORDS,_coords_register,_large_generate,export3d,_large_artifact)
 LA.mount(app,_large_service)
+
+from app import imported_scene as ISC
+ISC.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

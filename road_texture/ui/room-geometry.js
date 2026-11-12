@@ -92,7 +92,7 @@ export function buildingBoxes(model) {
     const base=foundationHeight(model)+elevation(model.storeys,i), r=rectOf(storey);
     if(storey.roof&&r){const roof=roofGeometry(storey,base);result.push({id:storey.id,storey_id:storey.id,role:'roof',bounds:roof.bounds});}
     else if (structural(storey)) result.push(...storeyRoomBoxes(model,i,base).map(box=>({...box,storey_id:storey.id})));
-    else if (r) result.push({id:storey.footprint.id,storey_id:storey.id,role:'block',bounds:[r.x-r.w/2,r.x+r.w/2,base,base+storey.height_m,r.z-r.l/2,r.z+r.l/2]});
+    else if (r&&!storey.free_build) result.push({id:storey.footprint.id,storey_id:storey.id,role:'block',bounds:[r.x-r.w/2,r.x+r.w/2,base,base+storey.height_m,r.z-r.l/2,r.z+r.l/2]});
   });
   return result;
 }

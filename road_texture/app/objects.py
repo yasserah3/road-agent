@@ -63,17 +63,19 @@ def _main_note(name, count):
             "the axes of its main part '%s' (%d separate objects in the file)" % (name, count))
 
 
-def _from_trimesh(path):
+def _from_trimesh(path, preserve_scene=False):
     import trimesh
     scene = trimesh.load(path, force="scene", process=False)
-    turn, frame = _gltf_own_axes(scene)
+    turn, frame = (np.eye(3), "source scene axes") if preserve_scene else _gltf_own_axes(scene)
     if str(path).lower().endswith(".obj"):
         frame = "the file's axes (OBJ files keep no object axes)"
     T = np.eye(4); T[:3, :3] = turn
     parts = []
-    meshes = scene.dump(concatenate=False)                 # every mesh where the scene puts it
-    for m in meshes:
-        m.apply_transform(T)                               # in the object's own axes
+    images = {}
+    for node in scene.graph.nodes_geometry:
+        transform, geometry = scene.graph[node]
+        m = scene.geometry[geometry]
+        vertices = trimesh.transform_points(m.vertices, T @ transform)
         if not hasattr(m, "faces") or len(m.faces) == 0:
             continue
         uv, image, colour = None, None, None
@@ -85,7 +87,10 @@ def _from_trimesh(path):
                 uv = np.array(vis.uv, float)
                 img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
                 if img is not None:
-                    image = img.convert("RGB")
+                    key = id(img)
+                    if key not in images:
+                        images[key] = img if img.mode == "RGB" else img.convert("RGB")
+                    image = images[key]
             fac = getattr(mat, "baseColorFactor", None)
             if fac is not None:
                 colour = tuple(np.asarray(fac, float).ravel()[:4] / (255.0 if np.max(fac) > 1 else 1.0))
@@ -98,11 +103,12 @@ def _from_trimesh(path):
             c = np.asarray(vis.face_colors, float)[:, :4].mean(axis=0) / 255.0
             colour = tuple(c)
         # Preserve authoring hierarchy labels (Floor / Unit groups) for reviewable import setup.
-        metadata=getattr(m,'metadata',{});node=metadata.get('node');labels=[];seen=set()
+        metadata=getattr(m,'metadata',{});labels=[];seen=set()
         while node is not None and node!=scene.graph.base_frame and node not in seen:
             seen.add(node);labels.append(str(node));node=scene.graph.transforms.parents.get(node)
         name='/'.join(reversed(labels)) or str(metadata.get('name','part'))
-        parts.append(_part(m.vertices, m.faces, uv, image, colour, name=name))
+        faces = m.faces[:, ::-1] if np.linalg.det((T @ transform)[:3,:3]) < 0 else m.faces
+        parts.append(_part(vertices, faces, uv, image, colour, name=name))
     for q in parts:
         q["frame"] = frame
     return parts
@@ -225,7 +231,7 @@ def _euler_xyz(deg):
     return Rz @ Ry @ Rx
 
 
-def _from_fbx(path):
+def _from_fbx(path, preserve_scene=False):
     f = _FBX(open(path, "rb").read())
     top = {n[0]: n for n in f.nodes}
     gs = _props70(top.get("GlobalSettings"))
@@ -295,7 +301,7 @@ def _from_fbx(path):
                 pv = _kid(g, "PolygonVertexIndex")
                 weight[root_of(ms[0])] = weight.get(root_of(ms[0]), 0) + (len(pv[1][0]) if pv else 0)
     turn, frame_note = np.eye(3), "the file's axes"
-    if weight:
+    if weight and not preserve_scene:
         r = max(weight, key=weight.get)
         rname = by_id[r][1][1].split("\x00")[0] if isinstance(by_id[r][1][1], str) else "object"
         Mr = world(r)[:3, :3]
@@ -426,6 +432,7 @@ def face_front(parts, front):
         R = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])      # about +Y (up)
         for p in parts:
             p["pos"] = p["pos"] @ R.T
+            if p.get("normals") is not None:p["normals"]=p["normals"] @ R.T
     allp = np.vstack([p["pos"] for p in parts])
     lo, hi = allp.min(axis=0), allp.max(axis=0)
     shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
@@ -443,6 +450,7 @@ def save(parts, folder):
         arrays["pos_%d" % i] = p["pos"]; arrays["faces_%d" % i] = p["faces"]
         if p["uv"] is not None:
             arrays["uv_%d" % i] = p["uv"]
+        if p.get("normals") is not None:arrays["normals_%d" % i]=p["normals"]
         img = None
         if p["image"] is not None:
             key=id(p['image'])
@@ -452,6 +460,9 @@ def save(parts, folder):
             img=saved_images[key]
         entry={"colour": list(p["colour"]), "image": img, "name": p["name"]}
         entry.update({key:p[key] for key in ('material_id','roughness','surface_id','style_slot') if key in p})
+        if p.get("normal_image") is not None:
+            entry["normal_image"]="normal_%d.png" % i;p["normal_image"].save(folder/entry["normal_image"])
+        if p.get("water_surface"):entry["water_surface"]=True
         meta.append(entry)
     np.savez_compressed(folder / "geometry.npz", **arrays)
     (folder / "parts.json").write_text(json.dumps(meta))
@@ -470,5 +481,9 @@ def load_saved(folder):
         parts.append(_part(z["pos_%d" % i], z["faces_%d" % i],
                            z["uv_%d" % i] if ("uv_%d" % i) in z.files else None, img,
                            tuple(m["colour"]), m.get("name", "part")))
+        if "normals_%d" % i in z.files:parts[-1]["normals"]=z["normals_%d" % i]
+        if m.get("normal_image"):
+            with Image.open(folder/m["normal_image"]) as im:parts[-1]["normal_image"]=im.copy()
+        if m.get("water_surface"):parts[-1]["water_surface"]=True
         parts[-1].update({key:m[key] for key in ('material_id','roughness','surface_id','style_slot') if key in m})
     return parts

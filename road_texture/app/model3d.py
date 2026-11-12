@@ -2333,7 +2333,9 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             info["properties"] = resolved(meta, p, cid)
             if info["properties"]["name"]:
                 info["name"] = info["properties"]["name"]
-            if meta.get('building') or info['properties'].get('units') or info['properties'].get('floors'):
+            if meta.get('scene_role'):info['scene_role']=meta['scene_role']
+            if meta.get('scene_role') not in (None,'building'):info['kind']='object'
+            elif meta.get('scene_role')=='building' or meta.get('building') or info['properties'].get('units') or info['properties'].get('floors'):
                 info['kind']='building'
                 info['floor_revision']=str(meta.get('content_revision') or '')
                 info['floor_scale']=[abs(float(s)) for s in scales]
@@ -2350,7 +2352,8 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
         prims = []
         object_image_indices = {}
         for part in o["parts"]:
-            normals = _vertex_normals(part["pos"], part["faces"])
+            normals = part.get("normals")
+            if normals is None:normals = _vertex_normals(part["pos"], part["faces"])
             if part["image"] is not None and part["uv"] is not None:
                 image_key=id(part['image'])
                 if image_key not in object_image_indices:
@@ -2368,11 +2371,14 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
                                                 "roughnessFactor": float(part.get("roughness",0.8))}}
                 if col[3] < 1.0:
                     mat["alphaMode"] = "BLEND"
+            if part.get('normal_image') is not None:
+                buf=io.BytesIO();part['normal_image'].save(buf,'PNG');mat['normalTexture']={'index':_image_index(images,buf.getvalue(),'image/png'),'scale':.7}
+            if part.get('water_surface'):mat['extras']={'water_surface':True};mat['pbrMetallicRoughness']['metallicFactor']=.12
             materials.append(mat)
             if part.get('material_id'):
                 mat['extras']={'building_material':part['material_id'],'building_surface':part.get('surface_id'),'style_slot':part.get('style_slot')}
             prims.append({"positions": part["pos"], "normals": normals,
-                          "uv0": part["uv"] if (part["image"] is not None and part["uv"] is not None) else None,
+                          "uv0": part["uv"] if ((part["image"] is not None or part.get("normal_image") is not None) and part["uv"] is not None) else None,
                           "indices": part["faces"], "material": len(materials) - 1})
         meshes.append({"name": o["meta"]["name"], "primitives": prims, "instances": inst, "instance_info": instance_info[oid]})
       except Exception as e:

@@ -204,3 +204,5 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create .dc-document button:hover,#pane-create .dc-new-document:hover{background:#3c526b}
 #pane-create [data-studio-key]{position:relative}
 #pane-create [data-studio-key]::after{content:attr(data-studio-key);position:absolute;right:3px;top:2px;font-size:9px;line-height:12px;min-width:12px;color:#b6d5fb;background:#172b40;border-radius:3px;border:1px solid #536c85;text-align:center;pointer-events:none}
+
+.dc-kit-picker{display:flex;align-items:center;gap:6px;margin:4px;font-size:12px}.dc-kit-picker select{max-width:150px;background:#25313d;color:#e3edf5;padding:8px;border:1px solid #536473;border-radius:5px}
