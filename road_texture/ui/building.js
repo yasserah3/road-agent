@@ -168,7 +168,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(host);
 resize();
-function tick(){ controls.update(); renderer.render(scene, camera); }
+function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
   if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging||B.stairTool||B.stairDragging||stairEditor?.active()))cancelDraw();
@@ -222,7 +222,7 @@ function build(){
     if(l.roof&&rectOf(l)){
       const mesh=realRoofMesh(l,base,i===B.sel);mesh.castShadow=mesh.receiveShadow=true;mesh.userData={level:i,entity_id:l.id,role:'roof'};levelsGroup.add(mesh);all.expandByObject(mesh);
       const edges=new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry),new THREE.LineBasicMaterial({color:i===B.sel?0x8fb6f2:0x555b62}));edges.userData.level=i;levelsGroup.add(edges);
-    }else if(l.workshop!=null&&['modular','foliage','assets'].includes(B.cur.preset)&&!structural(l)){
+    }else if((l.free_build||l.workshop!=null&&['modular','foliage','assets'].includes(B.cur.preset))&&!structural(l)){
       // Individual workshop walls and slabs are rendered by the modular editor.
     }else if(structural(l)){
       for(const piece of storeyRoomBoxes(B.cur,i,base)){
@@ -257,7 +257,7 @@ function build(){
       ed.computeLineDistances(); ed.position.copy(ghost.position);ed.userData.level=i;
       levelsGroup.add(ed);
     }
-    if(rectOf(l) && !structural(l) && !l.roof && (l.workshop==null||!['modular','foliage','assets'].includes(B.cur.preset))){
+    if(rectOf(l) && !l.free_build && !structural(l) && !l.roof && (l.workshop==null||!['modular','foliage','assets'].includes(B.cur.preset))){
       const r = rectOf(l), sel = i === B.sel;
       const mat = new THREE.MeshStandardMaterial({ color: colourOf(lv, i), roughness: 0.85,
         emissive: sel ? 0x1d4f9a : 0x000000, emissiveIntensity: sel ? 0.45 : 0 });
@@ -450,7 +450,7 @@ window.addEventListener('pointermove', e => {
   const [x0, x1] = [Math.min(d.start[0], x), Math.max(d.start[0], x)], [z0, z1] = [Math.min(d.start[1], z), Math.max(d.start[1], z)];
   d.tooSmall = x1-x0 < Math.max(MIN_M,2*d.thickness+0.5) || z1-z0 < Math.max(MIN_M,2*d.thickness+0.5);
   const r = {x:(x0+x1)/2,z:(z0+z1)/2,w:Math.max(d.mode === 'room' ? 2*d.thickness+0.5 : 0.5,x1-x0),l:Math.max(d.mode === 'room' ? 2*d.thickness+0.5 : 0.5,z1-z0)};
-  try { if(d.mode === 'room') setRectangleRoom(lv[d.i],r,d.thickness); else setFootprint(lv[d.i],r);siteBoxes(B.cur); } catch(error) { d.tooSmall = true; }
+  try { if(d.mode === 'room') setRectangleRoom(lv[d.i],r,d.thickness); else setFootprint(lv[d.i],r);lv[d.i].free_build=false;siteBoxes(B.cur); } catch(error) { d.tooSmall = true; }
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
@@ -674,7 +674,7 @@ function renderPresets(){
   });
 }
 function usePreset(p){
-  if(p.id==='apartments'){if(B.exporting||B.draw)return;if(B.cur){say('Choose New building before creating the apartment preset.');return;}B.cur=createUnitBuilding('Apartment building '+(B.list.length+1));B.sel=0;B.undo=[];B.redo=[];B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();say('Apartment building: 3 floors, 2 units per floor. Use Building & units to edit assignments, availability and galleries.','ok');return;}
+  if(p.id==='apartments'){if(B.exporting||B.draw)return;if(B.cur?.storeys.length){say('Choose New building before creating the apartment preset.');return;}const previous=B.cur;B.cur=createUnitBuilding('Apartment building '+(B.list.length+1));if(previous){B.cur.id=previous.id;B.cur.revision=previous.revision;B.cur.defaults.wall_asset_id=previous.defaults.wall_asset_id||null;}B.sel=0;B.undo=[];B.redo=[];B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();say('Apartment building: 3 floors, 2 units per floor. Use Building & units to edit assignments, availability and galleries.','ok');return;}
   if(p.id === 'room'){ beginRoom(); return; }
   if(!B.cur){
     const n = B.list.length + 1;
@@ -711,7 +711,7 @@ $('#btnLvAdd').addEventListener('click', () => {
   lv.splice(at, 0, createStorey('floor', at === 0 ? HEIGHT.ground : HEIGHT.floor));
   B.sel = at;
   say(`${levelName(lv, at)} created${hasRoof(lv) ? ', under the roof' : ''}: draw its rectangle in the viewport.`);
-  if(B.cur.storeys.some(l=>l.workshop!=null)){lv[at].workshop=[];setFootprint(lv[at],rectOf(lv[Math.max(0,at-1)])||{x:0,z:0,w:20,l:20});changed();return;}
+  if(modularEditor?.active()){lv[at].workshop=[];lv[at].free_build=true;setFootprint(lv[at],rectOf(lv[Math.max(0,at-1)])||{x:0,z:0,w:20,l:20});changed();return;}
   changed(); startDraw(at,B.cur.storeys.some(l=>structural(l))?'room':undefined);
 });
 $('#btnRoof').addEventListener('click', () => {

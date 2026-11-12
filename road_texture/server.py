@@ -1361,7 +1361,7 @@ def _building(bid):
 def workshop_preview(payload: dict):
     from app import workshop as WK
     try:
-        b=BLD.check(payload);parts=WK.pieces(b);hidden=[]
+        b=BLD.check(payload);parts=WK.pieces(b);hidden=[it['id'] for s in b['storeys'] for it in WK.native_kit_items(b,s)]
         for name,kind,colour,*bounds in BLD.boxes(b):
             if kind!='wall':continue
             for storey in b['storeys']:
@@ -1372,7 +1372,7 @@ def workshop_preview(payload: dict):
                 for part in WK.box_parts(bounds,cutters,tuple(colour)+(1,) if len(colour)==3 else tuple(colour)):
                     part.update(storey_id=storey['id'],name=name,workshop_id=next(it['id'] for it in storey['workshop'] if it['operation']=='subtract' and name.startswith(it['host_id'])));parts.append(part)
         if sum(len(p['faces']) for p in parts)>2000000:raise ValueError('This design exceeds the two-million-triangle preview limit.')
-        return {'parts':[{'pos':p['pos'].tolist(),'faces':p['faces'].tolist(),'uv':None if p['uv'] is None else p['uv'].tolist(),'colour':p['colour'],'texture':p.get('texture'),'roughness':p.get('roughness',.8),'id':p.get('workshop_id'),'storey_id':p.get('storey_id')} for p in parts],'hidden_wall_ids':list(set(hidden))}
+        return {'parts':[{'pos':p['pos'].tolist(),'faces':p['faces'].tolist(),'uv':None if p['uv'] is None else p['uv'].tolist(),'colour':p['colour'],'texture':p.get('texture'),'roughness':p.get('roughness',.8),'normals':p.get('normals').tolist() if p.get('normals') is not None else None,'water_surface':p.get('water_surface',False),'id':p.get('workshop_id'),'storey_id':p.get('storey_id')} for p in parts],'hidden_wall_ids':list(set(hidden))}
     except (ValueError,KeyError) as exc:raise HTTPException(400,str(exc)) from exc
 
 

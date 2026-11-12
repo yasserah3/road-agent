@@ -62,7 +62,7 @@ def boxes(b):
             base += lv['height_m']
             continue
         r = lv["footprint"]["rect"] if lv["footprint"] else None
-        if r and (lv.get('workshop') is None or b['preset'] not in ('modular','foliage','assets')):
+        if r and not lv.get('free_build') and (lv.get('workshop') is None or b['preset'] not in ('modular','foliage','assets')):
             colour = (ROOF_RGB if lv["kind"] == "roof" else GROUND_RGB if i == 0 else FLOOR_RGB[(i - 1) % 2])
             out.append((level_name(levels, i), lv["kind"], colour, r["x"] - r["w"] / 2, r["x"] + r["w"] / 2,
                         base, base + lv["height_m"], r["z"] - r["l"] / 2, r["z"] + r["l"] / 2))
@@ -112,6 +112,7 @@ def parts(b):
         out.append(part)
     for name, kind, colour, x0, x1, y0, y1, z0, z1 in boxes(b):
         owner=owners.get(name)
+        if kind=='wall' and any(name.startswith(w['id']) for s in b['storeys'] for w in s['walls'] if w.get('kit_asset_id') or b['defaults'].get('wall_asset_id')):continue
         from app.workshop import cutters_for,box_parts
         cutters=cutters_for(b,owner,name) if owner else []
         if cutters and kind=='wall':

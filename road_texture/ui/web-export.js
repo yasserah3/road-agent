@@ -177,6 +177,7 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     UNPACK_IMAGES(data.scene);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     const renderer = new THREE.WebGLRenderer({antialias: true});
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -257,6 +258,7 @@ async function viewerRuntime() {
     let before = performance.now();
     const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
     renderer.setAnimationLoop(now => {
+      for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
       if(floors?.isLocked||heroMoving){before=now;lighting?.tick();renderer.render(scene,camera);return;}

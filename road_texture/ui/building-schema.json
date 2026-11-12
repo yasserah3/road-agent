@@ -68,6 +68,19 @@
     "Defaults": {
       "additionalProperties": false,
       "properties": {
+        "wall_asset_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Wall Asset Id"
+        },
         "wall_thickness_m": {
           "default": 0.2,
           "maximum": 5,
@@ -1020,6 +1033,11 @@
     "Storey": {
       "additionalProperties": false,
       "properties": {
+        "free_build": {
+          "default": false,
+          "title": "Free Build",
+          "type": "boolean"
+        },
         "id": {
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
           "title": "Id",
@@ -1145,6 +1163,19 @@
     "Wall": {
       "additionalProperties": false,
       "properties": {
+        "kit_asset_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kit Asset Id"
+        },
         "id": {
           "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
           "title": "Id",
@@ -1393,6 +1424,23 @@
           "minimum": 0.1,
           "title": "Depth M",
           "type": "number"
+        },
+        "deform": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Point"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deform"
         },
         "sport": {
           "default": "basketball",
