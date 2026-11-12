@@ -71,9 +71,11 @@ def _from_trimesh(path, preserve_scene=False):
         frame = "the file's axes (OBJ files keep no object axes)"
     T = np.eye(4); T[:3, :3] = turn
     parts = []
-    meshes = scene.dump(concatenate=False)                 # every mesh where the scene puts it
-    for m in meshes:
-        m.apply_transform(T)                               # in the object's own axes
+    images = {}
+    for node in scene.graph.nodes_geometry:
+        transform, geometry = scene.graph[node]
+        m = scene.geometry[geometry]
+        vertices = trimesh.transform_points(m.vertices, T @ transform)
         if not hasattr(m, "faces") or len(m.faces) == 0:
             continue
         uv, image, colour = None, None, None
@@ -85,7 +87,10 @@ def _from_trimesh(path, preserve_scene=False):
                 uv = np.array(vis.uv, float)
                 img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
                 if img is not None:
-                    image = img.convert("RGB")
+                    key = id(img)
+                    if key not in images:
+                        images[key] = img if img.mode == "RGB" else img.convert("RGB")
+                    image = images[key]
             fac = getattr(mat, "baseColorFactor", None)
             if fac is not None:
                 colour = tuple(np.asarray(fac, float).ravel()[:4] / (255.0 if np.max(fac) > 1 else 1.0))
@@ -98,11 +103,12 @@ def _from_trimesh(path, preserve_scene=False):
             c = np.asarray(vis.face_colors, float)[:, :4].mean(axis=0) / 255.0
             colour = tuple(c)
         # Preserve authoring hierarchy labels (Floor / Unit groups) for reviewable import setup.
-        metadata=getattr(m,'metadata',{});node=metadata.get('node');labels=[];seen=set()
+        metadata=getattr(m,'metadata',{});labels=[];seen=set()
         while node is not None and node!=scene.graph.base_frame and node not in seen:
             seen.add(node);labels.append(str(node));node=scene.graph.transforms.parents.get(node)
         name='/'.join(reversed(labels)) or str(metadata.get('name','part'))
-        parts.append(_part(m.vertices, m.faces, uv, image, colour, name=name))
+        faces = m.faces[:, ::-1] if np.linalg.det((T @ transform)[:3,:3]) < 0 else m.faces
+        parts.append(_part(vertices, faces, uv, image, colour, name=name))
     for q in parts:
         q["frame"] = frame
     return parts
