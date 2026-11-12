@@ -63,10 +63,10 @@ def _main_note(name, count):
             "the axes of its main part '%s' (%d separate objects in the file)" % (name, count))
 
 
-def _from_trimesh(path):
+def _from_trimesh(path, preserve_scene=False):
     import trimesh
     scene = trimesh.load(path, force="scene", process=False)
-    turn, frame = _gltf_own_axes(scene)
+    turn, frame = (np.eye(3), "source scene axes") if preserve_scene else _gltf_own_axes(scene)
     if str(path).lower().endswith(".obj"):
         frame = "the file's axes (OBJ files keep no object axes)"
     T = np.eye(4); T[:3, :3] = turn
@@ -225,7 +225,7 @@ def _euler_xyz(deg):
     return Rz @ Ry @ Rx
 
 
-def _from_fbx(path):
+def _from_fbx(path, preserve_scene=False):
     f = _FBX(open(path, "rb").read())
     top = {n[0]: n for n in f.nodes}
     gs = _props70(top.get("GlobalSettings"))
@@ -295,7 +295,7 @@ def _from_fbx(path):
                 pv = _kid(g, "PolygonVertexIndex")
                 weight[root_of(ms[0])] = weight.get(root_of(ms[0]), 0) + (len(pv[1][0]) if pv else 0)
     turn, frame_note = np.eye(3), "the file's axes"
-    if weight:
+    if weight and not preserve_scene:
         r = max(weight, key=weight.get)
         rname = by_id[r][1][1].split("\x00")[0] if isinstance(by_id[r][1][1], str) else "object"
         Mr = world(r)[:3, :3]
