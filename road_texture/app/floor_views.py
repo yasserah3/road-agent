@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 5
+VERSION = 6
 
 
 def plan(model, index, base):
@@ -19,7 +19,15 @@ def plan(model, index, base):
     storey=model['storeys'][index];r=storey['footprint']['rect']
     out={'bounds':[r['x']-r['w']/2,r['z']-r['l']/2,r['x']+r['w']/2,r['z']+r['l']/2],
          'rooms':[],'walls':[],'openings':[],'columns':[],'holes':stair_openings(model,index),'interior':bool(storey['rooms'])}
-    if not has_structure(storey):return out
+    if not has_structure(storey):
+        items=storey.get('workshop') or []
+        if items:
+            out['units_defined']=False
+            out['outlines']=[{'points':[[p['x'],p['z']] for p in it['points']],'holes':[]} for it in items if it['kind']=='slab']
+            out['walls']=[{'id':it['id'],'start':[it['points'][0]['x'],it['points'][0]['z']],'end':[it['points'][1]['x'],it['points'][1]['z']],'thickness':it['thickness_m']} for it in items if it['kind']=='wall']
+            points=[p for it in items for p in it.get('points') or []]
+            if points:out['bounds']=[min(p['x'] for p in points),min(p['z'] for p in points),max(p['x'] for p in points),max(p['z'] for p in points)]
+        return out
     pieces=storey_room_boxes(model,index,base)
     out['columns']=[[p[3],p[7],p[4],p[8]] for p in pieces if p[1]=='column']
     for region in room_plan(storey)['regions']:

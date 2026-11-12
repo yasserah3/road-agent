@@ -1118,6 +1118,22 @@
           ],
           "default": null,
           "title": "Features"
+        },
+        "workshop": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/WorkshopItem"
+              },
+              "maxItems": 1024,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workshop"
         }
       },
       "required": [
@@ -1207,6 +1223,180 @@
       },
       "title": "WallMaterials",
       "type": "object"
+    },
+    "WorkshopItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "Part",
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "wall",
+            "slab",
+            "column",
+            "part",
+            "sports"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "asset_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asset Id"
+        },
+        "host_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Host Id"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{2,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Id"
+        },
+        "operation": {
+          "default": "add",
+          "enum": [
+            "add",
+            "subtract"
+          ],
+          "title": "Operation",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "maxItems": 8,
+          "title": "Points",
+          "type": "array"
+        },
+        "x": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "Y",
+          "type": "number"
+        },
+        "z": {
+          "default": 0.0,
+          "maximum": 5000,
+          "minimum": -5000,
+          "title": "Z",
+          "type": "number"
+        },
+        "scale": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Scale",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "maximum": 3600,
+          "minimum": -3600,
+          "title": "Rotation Deg",
+          "type": "number"
+        },
+        "height_m": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0.1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height M"
+        },
+        "thickness_m": {
+          "default": 0.25,
+          "maximum": 5,
+          "minimum": 0.02,
+          "title": "Thickness M",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 10.0,
+          "maximum": 200,
+          "minimum": 0.1,
+          "title": "Width M",
+          "type": "number"
+        },
+        "depth_m": {
+          "default": 20.0,
+          "maximum": 200,
+          "minimum": 0.1,
+          "title": "Depth M",
+          "type": "number"
+        },
+        "sport": {
+          "default": "basketball",
+          "enum": [
+            "basketball",
+            "football",
+            "pool"
+          ],
+          "title": "Sport",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "title": "WorkshopItem",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -1285,6 +1475,19 @@
         }
       ],
       "default": null
+    },
+    "properties": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Properties"
     }
   },
   "required": [

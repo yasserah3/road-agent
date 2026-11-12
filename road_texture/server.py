@@ -1357,6 +1357,25 @@ def _building(bid):
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.post('/api/workshop/preview')
+def workshop_preview(payload: dict):
+    from app import workshop as WK
+    try:
+        b=BLD.check(payload);parts=WK.pieces(b);hidden=[]
+        for name,kind,colour,*bounds in BLD.boxes(b):
+            if kind!='wall':continue
+            for storey in b['storeys']:
+                cutters=WK.cutters_for(b,storey['id'],name)
+                if not cutters:continue
+                wall_ids=[it['host_id'] for it in storey.get('workshop') or [] if it['operation']=='subtract' and name.startswith(it.get('host_id') or '!')]
+                hidden.extend(wall_ids)
+                for part in WK.box_parts(bounds,cutters,tuple(colour)+(1,) if len(colour)==3 else tuple(colour)):
+                    part.update(storey_id=storey['id'],name=name,workshop_id=next(it['id'] for it in storey['workshop'] if it['operation']=='subtract' and name.startswith(it['host_id'])));parts.append(part)
+        if sum(len(p['faces']) for p in parts)>2000000:raise ValueError('This design exceeds the two-million-triangle preview limit.')
+        return {'parts':[{'pos':p['pos'].tolist(),'faces':p['faces'].tolist(),'uv':None if p['uv'] is None else p['uv'].tolist(),'colour':p['colour'],'texture':p.get('texture'),'roughness':p.get('roughness',.8),'id':p.get('workshop_id'),'storey_id':p.get('storey_id')} for p in parts],'hidden_wall_ids':list(set(hidden))}
+    except (ValueError,KeyError) as exc:raise HTTPException(400,str(exc)) from exc
+
+
 @app.get("/api/buildings")
 def list_buildings():
     out = []
@@ -1366,7 +1385,11 @@ def list_buildings():
         except ValueError:
             continue
         storeys = b.get("storeys", []) if b.get("schema_version") == 2 else b.get("levels", [])
-        out.append({"id": f.stem, "name": b.get("name", "Building"), "levels": len(storeys) if isinstance(storeys, list) else 0,
+        categories={'assets' if b.get('preset')=='assets' else 'foliage' if b.get('preset')=='foliage' else 'building'}
+        for storey in storeys if isinstance(storeys,list) else []:
+            for item in storey.get('workshop') or []:
+                categories.add('assets' if item.get('kind')=='sports' else 'foliage' if (item.get('asset_id') or '').startswith(('P0','T0','G0')) else 'building')
+        out.append({"id": f.stem, "name": b.get("name", "Building"), 'categories':sorted(categories), 'preset':b.get('preset','block'), "levels": len(storeys) if isinstance(storeys, list) else 0,
                     "schema_version": b.get("schema_version", 1),
                     "object": b.get("object") if b.get("object") and _object_meta(b["object"]) else None,
                     "updated": round(f.stat().st_mtime)})
@@ -1454,6 +1477,7 @@ def building_object(bid: str):
         roof_ids={s['id'] for s in b['storeys'] if s.get('roof')}
         envelope = [box[3:] for box in BLD.boxes(b) if box[0] not in roof_ids and box[1] not in ("frame", "glass", "door-leaf", "corner-trim","foundation","deck","deck-support","fence-post","fence-rail","column","cladding","balcony","balcony-rail","balcony-post","stair-step","stair-landing","stair-core","stair-handrail","stair-post","stair-infill","stair-opening-handrail","stair-opening-post","stair-opening-infill")]
         if not envelope:envelope=[box[3:] for box in BLD.boxes(b)]
+        if not envelope:envelope=[[lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]]]
         cx = (min(box[0] for box in envelope) + max(box[1] for box in envelope)) / 2
         cz = (min(box[4] for box in envelope) + max(box[5] for box in envelope)) / 2
         shift = np.array([cx, lo[1], cz])
@@ -1479,6 +1503,9 @@ def building_object(bid: str):
                 "storeys": sum(s.get("kind") != "roof" and bool(s.get("footprint")) for s in b["storeys"]),
                 "rooms": sum(len(s.get("rooms") or []) for s in b["storeys"]),
                 "triangles": int(sum(len(p["faces"]) for p in parts)), "parts": len(parts)}
+        if any(s.get('workshop') for s in b['storeys']):
+            meta['asset_kind']='sports' if b['preset']=='assets' else 'foliage' if b['preset']=='foliage' else 'modular'
+            if b['preset']=='foliage':meta['foliage']=True
         if old and old.get("package"):
             meta["package"] = old["package"]                  # a slot of a package stays one
         if old and "properties" in old:
