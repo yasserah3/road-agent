@@ -2371,8 +2371,13 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
                                                 "roughnessFactor": float(part.get("roughness",0.8))}}
                 if col[3] < 1.0:
                     mat["alphaMode"] = "BLEND"
+            if part.get('metallic') is not None:
+                mat['pbrMetallicRoughness']['metallicFactor']=part['metallic']
+                mat['pbrMetallicRoughness']['baseColorFactor']=[float(c) for c in part['colour']]
+            if part.get('metallic_roughness_image') is not None:
+                buf=io.BytesIO();part['metallic_roughness_image'].save(buf,'PNG');mat['pbrMetallicRoughness']['metallicRoughnessTexture']={'index':_image_index(images,buf.getvalue(),'image/png')}
             if part.get('normal_image') is not None:
-                buf=io.BytesIO();part['normal_image'].save(buf,'PNG');mat['normalTexture']={'index':_image_index(images,buf.getvalue(),'image/png'),'scale':.7}
+                buf=io.BytesIO();part['normal_image'].save(buf,'PNG');mat['normalTexture']={'index':_image_index(images,buf.getvalue(),'image/png'),'scale':1.0}
             if part.get('water_surface'):mat['extras']={'water_surface':True};mat['pbrMetallicRoughness']['metallicFactor']=.12
             materials.append(mat)
             if part.get('material_id'):

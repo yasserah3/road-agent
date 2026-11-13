@@ -1267,6 +1267,13 @@ def imported_building_setup_model(oid:str):
     if not meta:raise HTTPException(404,'unknown object')
     if meta.get('building'):raise HTTPException(400,'This is a structured building.')
     folder=OBJECTS/oid;path=folder/'imported-setup-v1.glb'
+    if (folder/'native-ref.json').exists():
+        from app import native_glb as NG
+        ref=json.loads((folder/'native-ref.json').read_text());path=folder/'native-local.glb'
+        if not path.exists():
+            document,binary=NG.extract((folder/ref['source']).resolve(),ref['nodes'],__import__('numpy').asarray(ref['transform']));NG.write(path,document,binary)
+        return FileResponse(path,media_type='model/gltf-binary')
+
     with _building_lock:
         if not path.exists():
             temporary=path.with_suffix('.tmp');IB.write_preview(temporary,OB.load_saved(folder));temporary.replace(path)
@@ -4876,6 +4883,8 @@ LA.mount(app,_large_service)
 
 from app import imported_scene as ISC
 ISC.register(app,WORK,OBJECTS,_building_lock,_object_meta)
+from app import layout_surfaces as LS
+LS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

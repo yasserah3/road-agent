@@ -950,7 +950,7 @@ async function loadImportedScene(result,keep=false){
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;prepare(world);scene.add(world);buildLamps([]);
+    if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);prepare(world);scene.add(world);buildLamps([]);
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
@@ -3536,3 +3536,8 @@ window.view3dControl = { setTime: n => setTime(n), tune: (n, patch) => { Object.
   } };
 
 const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const bounds=new THREE.Box3();world.traverse(n=>{if(n.userData.road_object?.copy_id===id)bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
+
+let importedPickStart=null;
+document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0)importedPickStart=[e.clientX,e.clientY];});
+document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id);note('Selected '+n.userData.road_object.name+'. Edit or Delete object in its open layer.');}});
+addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});

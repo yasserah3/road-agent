@@ -476,6 +476,7 @@
     .bottom{ grid-template-columns:1fr; }
     .console{ height:180px; }
   }
+  #pane-layout label{display:block;margin:12px 0}#pane-layout input,#pane-layout select{display:block;width:100%;background:var(--field);color:var(--ink);border:1px solid var(--line);padding:7px;border-radius:5px;color-scheme:dark}
 </style>
 <link rel="stylesheet" href="building-shell.css">
 </head>
@@ -489,6 +490,7 @@
     <button class="tab" role="tab" aria-selected="false" data-tab="generate">Generate</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="view3d">3D</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="create">Dynamic creation</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="layout">Layout</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="memory">Memory</button>
   </div>
   <div class="engine" title="Connection to the local Python server"><i></i>Engine not connected</div>
@@ -1061,6 +1063,19 @@
   </div>
 
   <!-- ===================== MEMORY TAB ===================== -->
+  <div class="tabpane" id="pane-layout" hidden>
+    <aside class="left"><section class="panel"><div class="panel-h">Layout surface</div><div class="panel-b">
+    <p>Apply an image to a lightweight plane with small surface relief.</p>
+    <label>Name<input id="layoutSurfaceName" value="Layout surface"></label>
+    <label>Surface image<input id="layoutImage" type="file" accept="image/*"></label>
+    <label>Plane (FBX / GLB / OBJ)<input id="layoutPlane" type="file" accept=".fbx,.glb,.obj"></label>
+    <label>Relief depth (m)<input id="layoutDepth" type="number" min="0" max="0.2" step="0.005" value="0.02"></label>
+    <button class="btn" id="buildLayoutSurface">Create surface</button>
+    <label>Saved surfaces<select id="layoutSurfaceChoice"></select></label><button class="btn secondary" id="openLayoutSurface">Preview surface</button>
+    <label>Imported scene<select id="layoutTargetScene"></select></label><button class="btn" id="addLayoutToScene">Add surface to scene</button>
+    <p id="layoutSurfaceStatus" role="status"></p><p class="note">Relief suggests small surface detail from the image. It does not reconstruct real terrain heights.</p>
+    </div></section></aside><main style="grid-column:2 / 4;grid-row:1 / 3;min-width:0;min-height:0;display:flex;flex-direction:column;padding:12px"><div id="layoutSurfaceViewport" style="flex:1;min-height:300px"></div><div style="display:flex;gap:12px;height:180px"><figure>Colour<img id="layoutColourPreview" style="max-height:140px;max-width:220px"></figure><figure>Height<img id="layoutHeightPreview" style="max-height:140px;max-width:220px"></figure><figure>Normal<img id="layoutNormalPreview" style="max-height:140px;max-width:220px"></figure></div></main>
+  </div>
   <div class="tabpane" id="pane-memory" hidden>
     <aside class="left">
       <section class="panel">
@@ -1640,6 +1655,7 @@
 </script>
 <script type="module" src="large-areas.js"></script>
 <script type="module" src="view3d.js"></script>
+<script type="module" src="layout-surfaces.js"></script>
 <script type="module" src="topview.js"></script>
 <script type="module" src="building.js"></script>
 </body>

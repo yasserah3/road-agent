@@ -54,7 +54,8 @@ def convex_clip(p,planes):
 
 def section(p,base,top,outline=None):
     q=convex_clip(p,[(np.array([0,1,0]),-base),(np.array([0,-1,0]),top)])
-    if q is None or not outline:return q
+    if q is None:return q
+    if not outline:return cap_horizontal(cap_horizontal(q,base,False),top,True)
     pieces=[]
     for tri in triangles(outline):
         planes=[]
@@ -71,4 +72,53 @@ def section(p,base,top,outline=None):
     faces=np.concatenate(indices);keys=np.sort(np.round(out['positions'][faces],7).view([('',float)]*3).reshape(-1,3),axis=1)
     # Vertical faces exactly on a triangulation diagonal belong to only one section.
     _,unique=np.unique(keys.reshape(len(faces),-1),axis=0,return_index=True);out['indices']=faces[np.sort(unique)]
-    return compact(out)
+    return cap_horizontal(cap_horizontal(compact(out),base,False),top,True)
+
+def cap_horizontal(p,y,up=True):
+    """Close open section loops at a horizontal clipping plane, preserving holes."""
+    from shapely.geometry import LineString,Polygon
+    from shapely.ops import polygonize,triangulate
+    pos=np.asarray(p['positions']);faces=np.asarray(p['indices']).reshape(-1,3)
+    rounded=np.round(pos,7);unique,inverse=np.unique(rounded,axis=0,return_inverse=True)
+    f=inverse[faces];edges=np.sort(np.concatenate([f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]]),axis=1);edge,count=np.unique(edges,axis=0,return_counts=True)
+    edge=edge[(count==1)&(np.abs(unique[edge][:,:,1]-y)<1e-6).all(axis=1)]
+    if not len(edge):return p
+    polys=list(polygonize([LineString(unique[e][:,[0,2]]) for e in edge]));rings=[Polygon(poly.exterior) for poly in polys];tris=[]
+    for poly in polys:
+        if sum(r.covers(poly.representative_point()) for r in rings)%2==0:continue
+        for tri in triangulate(poly):
+            if not poly.covers(tri):continue
+            v=np.array([[x,y,z] for x,z in list(tri.exterior.coords)[:3]])
+            if (np.cross(v[1]-v[0],v[2]-v[0])[1]>0)!=up:v=v[::-1]
+            tris.extend(v)
+    if not tris:return p
+    extra=np.asarray(tris);out={**p};n=len(pos);out['positions']=np.concatenate([pos,extra]);out['indices']=np.concatenate([faces,np.arange(n,n+len(extra)).reshape(-1,3)])
+    for key in ['normals','uv0','colors']:
+        if p.get(key) is None:continue
+        old=np.asarray(p[key]);values=np.tile([0,1 if up else -1,0],(len(extra),1)) if key=='normals' else extra[:,[0,2]] if key=='uv0' else np.tile(old[0],(len(extra),1));out[key]=np.concatenate([old,values])
+    return out
+
+
+def solid_shell(outline,base,top,thickness,material,add_floor=True):
+    """Explicit inward wall shell, capped top/bottom, plus a thin floor slab."""
+    from shapely.geometry import Polygon
+    from shapely.ops import triangulate
+    outer=Polygon(outline).buffer(-.001,join_style=2);inner=Polygon(outline).buffer(-thickness,join_style=2)
+    if inner.is_empty:raise ValueError('Wall thickness is too large for this floor outline.')
+    ring=outer.difference(inner);pos=[];normals=[]
+    def triangle(v):
+        n=np.cross(v[1]-v[0],v[2]-v[0]);n/=max(np.linalg.norm(n),1e-12);pos.extend(v);normals.extend([n]*3)
+    def horizontal(poly,y,up):
+        for t in triangulate(poly):
+            if not poly.covers(t):continue
+            v=np.array([[x,y,z] for x,z in list(t.exterior.coords)[:3]])
+            if (np.cross(v[1]-v[0],v[2]-v[0])[1]>0)!=up:v=v[::-1]
+            triangle(v)
+    for poly in ([ring] if ring.geom_type=='Polygon' else ring.geoms):
+        horizontal(poly,top,True);horizontal(poly,base,False)
+        for boundary in [poly.exterior,*poly.interiors]:
+            coords=list(boundary.coords)
+            for a,b in zip(coords,coords[1:]):
+                A=np.array([a[0],base,a[1]]);B=np.array([b[0],base,b[1]]);C=np.array([b[0],top,b[1]]);D=np.array([a[0],top,a[1]]);triangle(np.array([A,B,C]));triangle(np.array([A,C,D]))
+    if add_floor:horizontal(inner,base+.015,True)
+    return {'positions':np.array(pos),'normals':np.array(normals),'indices':np.arange(len(pos)).reshape(-1,3),'uv0':np.array(pos)[:,[0,2]],'material':material}

@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 7
+VERSION = 8
 
 
 def plan(model, index, base):
@@ -85,7 +85,7 @@ def build(folder,meta,source):
 def build_imported(folder,meta):
     """Slice the actual imported mesh at explicitly authored floor elevations; never infer rooms."""
     from app import objects as OB
-    from app.mesh_sections import section
+    from app.mesh_sections import section,solid_shell
     units=(meta.get('properties') or {}).get('units') or []
     definitions=(meta.get('properties') or {}).get('floors') or []
     if not definitions:
@@ -114,6 +114,9 @@ def build_imported(folder,meta):
                                 polygon=Polygon(tri[:,[0,2]])
                                 if polygon.is_valid and polygon.area>.0001:slabs.append(polygon)
             if prims:output.append({'name':mesh['name'],'primitives':prims})
+        if definition.get('wall_thickness_m') and definition.get('outline'):
+            capmat=len(materials);materials.append({'name':'Interior wall and section cap','doubleSided':True,'pbrMetallicRoughness':{'baseColorFactor':[.75,.73,.68,1],'roughnessFactor':.85,'metallicFactor':0}})
+            output.append({'name':'Solid floor shell','primitives':[solid_shell(definition['outline'],base,base+height-.06,definition['wall_thickness_m'],capmat,add_floor=not bool(slabs))]})
         if not output:raise ValueError('Floor '+str(number)+' contains no imported geometry. Adjust its elevation, height or outline.')
         identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images)
         bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2];rooms=[]
