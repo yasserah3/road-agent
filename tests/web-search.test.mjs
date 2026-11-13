@@ -96,7 +96,7 @@ await test('portable packaging embeds search module with the existing viewer lib
  const original=globalThis.fetch;
  try{globalThis.fetch=async url=>({ok:true,text:()=>readFile(url,'utf8')});const libraries=await loadWebLibraries();assert(libraries.search.includes('setupBuildingSearch'));
  const state={scene:{object:{children:[]}},format:'road-agent-web'};const html=buildWebHTML(state,libraries);
- assert(html.includes('buildingSearchPanel'));assert(html.includes('const search=setupBuildingSearch'));assert(!html.includes('src="http'));assert(!html.includes('UNPACK_IMAGES'));
+ assert(html.includes('buildingSearchPanel'));assert.match(html,/(?:const|let) search=setupBuildingSearch/);assert(!html.includes('src="http'));assert(!html.includes('UNPACK_IMAGES'));
  const runtime=html.match(/<script>\(([\s\S]+)\)\(\);<\/script>/)[1];new Function('return ('+runtime+')');
  }finally{globalThis.fetch=original;}
 });

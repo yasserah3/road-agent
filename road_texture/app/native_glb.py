@@ -3,6 +3,82 @@ import json,struct,copy,math
 from pathlib import Path
 import numpy as np
 
+def accessor(d,b,index):
+ a=d['accessors'][index];width={'SCALAR':1,'VEC2':2,'VEC3':3,'VEC4':4,'MAT4':16}[a['type']];dtype=np.dtype({5120:'i1',5121:'u1',5122:'<i2',5123:'<u2',5125:'<u4',5126:'<f4'}[a['componentType']])
+ def array(view_index,offset,count,columns,kind):
+  view=d['bufferViews'][view_index];return np.ndarray((count,columns),dtype=kind,buffer=b,offset=view.get('byteOffset',0)+offset,strides=(view.get('byteStride',kind.itemsize*columns),kind.itemsize)).copy()
+ out=array(a['bufferView'],a.get('byteOffset',0),a['count'],width,dtype) if 'bufferView' in a else np.zeros((a['count'],width),dtype=dtype)
+ if a.get('sparse'):
+  s=a['sparse'];i=s['indices'];v=s['values'];itype=np.dtype({5121:'u1',5123:'<u2',5125:'<u4'}[i['componentType']]);indices=array(i['bufferView'],i.get('byteOffset',0),s['count'],1,itype).ravel();out[indices]=array(v['bufferView'],v.get('byteOffset',0),s['count'],width,dtype)
+ if a.get('normalized') and a['componentType']!=5126:out=np.maximum(out.astype(float)/np.iinfo(dtype).max,-1)
+ return out
+
+def geometry(d,b):
+ """World-space primitives with original UVs and material indices for floor cuts."""
+ from app import model3d as M3
+ if not d.get('materials'):d['materials']=[{'name':'Default material','pbrMetallicRoughness':{'baseColorFactor':[1,1,1,1]}}]
+ output=[]
+ for r in records(d):
+  world=np.asarray(r['world']);normal_matrix=np.linalg.pinv(world[:3,:3]).T;primitives=[]
+  for p in d['meshes'][d['nodes'][r['node']]['mesh']]['primitives']:
+   if p.get('mode',4)!=4:continue
+   attrs=p['attributes'];v=accessor(d,b,attrs['POSITION']);positions=(np.column_stack([v,np.ones(len(v))])@world.T)[:,:3]
+   indices=accessor(d,b,p['indices']).reshape(-1,3) if 'indices' in p else np.arange(len(v)).reshape(-1,3)
+   if np.linalg.det(world[:3,:3])<0:indices=indices[:,::-1].copy()
+   normals=accessor(d,b,attrs['NORMAL'])@normal_matrix.T if 'NORMAL' in attrs else M3._vertex_normals(positions,indices)
+   normals/=np.maximum(np.linalg.norm(normals,axis=1,keepdims=True),1e-12)
+   q={'positions':positions,'normals':normals,'indices':indices,'material':p.get('material',0)}
+   for i in range(4):
+    if 'TEXCOORD_'+str(i) in attrs:q['uv'+str(i)]=accessor(d,b,attrs['TEXCOORD_'+str(i)])
+   if 'COLOR_0' in attrs:
+    colors=accessor(d,b,attrs['COLOR_0']);q['colors']=np.column_stack([colors,np.ones(len(colors))]) if colors.shape[1]==3 else colors
+   primitives.append(q)
+  if primitives:output.append({'name':d['nodes'][r['node']].get('name','Imported floor'),'primitives':primitives})
+ return output
+
+def retain_material_resources(path,source,binary):
+ """Reattach only used source PBR materials/textures to newly clipped geometry."""
+ import base64
+ d,raw=read(path);blob=bytearray(raw);used=sorted({p['material'] for m in d['meshes'] for p in m['primitives']});material_map={old:new for new,old in enumerate(used)};materials=[copy.deepcopy(d['materials'][i]) for i in used]
+ texture_ids=set()
+ def visit(value,remap=None):
+  if isinstance(value,dict):
+   for key,item in value.items():
+    if (key.endswith('Texture') or key=='texture') and isinstance(item,dict) and 'index' in item:
+     if remap is None:texture_ids.add(item['index'])
+     else:item['index']=remap[item['index']]
+    else:visit(item,remap)
+  elif isinstance(value,list):
+   for item in value:visit(item,remap)
+ for m in materials:visit(m)
+ textures=[];images=[];samplers=[];image_map={};sampler_map={};texture_map={}
+ def image_index(old):
+  if old in image_map:return image_map[old]
+  image=copy.deepcopy(source['images'][old])
+  if 'bufferView' in image:
+   view=source['bufferViews'][image['bufferView']];data=binary[view.get('byteOffset',0):view.get('byteOffset',0)+view['byteLength']]
+  elif image.get('uri','').startswith('data:'):
+   header,data=image.pop('uri').split(',',1);image['mimeType']=header.split(';')[0].split(':',1)[1];data=base64.b64decode(data)
+  else:raise ValueError('Embed imported material images before exporting floor views.')
+  blob.extend(b'\0'*((-len(blob))%4));image['bufferView']=len(d['bufferViews']);d['bufferViews'].append({'buffer':0,'byteOffset':len(blob),'byteLength':len(data)});blob.extend(data);image_map[old]=len(images);images.append(image);return image_map[old]
+ for old in sorted(texture_ids):
+  texture=copy.deepcopy(source['textures'][old]);texture_map[old]=len(textures)
+  if 'source' in texture:texture['source']=image_index(texture['source'])
+  for ext in texture.get('extensions',{}).values():
+   if isinstance(ext,dict) and 'source' in ext:ext['source']=image_index(ext['source'])
+  if 'sampler' in texture:
+   index=texture['sampler']
+   if index not in sampler_map:sampler_map[index]=len(samplers);samplers.append(copy.deepcopy(source['samplers'][index]))
+   texture['sampler']=sampler_map[index]
+  textures.append(texture)
+ for m in materials:visit(m,texture_map)
+ for mesh in d['meshes']:
+  for p in mesh['primitives']:p['material']=material_map[p['material']]
+ d.update(materials=materials,textures=textures,images=images,samplers=samplers)
+ extensions=set(source.get('extensionsUsed',[]))|{key for m in materials for key in m.get('extensions',{})}
+ if extensions:d['extensionsUsed']=sorted(extensions)
+ write(path,d,bytes(blob))
+
 def read(path):
  b=Path(path).read_bytes();n=struct.unpack_from('<I',b,12)[0];d=json.loads(b[20:20+n]);offset=20+n;binary=b[offset+8:offset+8+struct.unpack_from('<I',b,offset)[0]] if offset<len(b) else b''
  if any('uri' in x for x in d.get('buffers',[])):raise ValueError('Embed the GLB buffers before import.')

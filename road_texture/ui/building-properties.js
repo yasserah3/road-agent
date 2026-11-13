@@ -24,7 +24,7 @@
     document.head.append(style);document.body.append(dialog);
     const $=id=>dialog.querySelector('#'+id);let target=null,image='',busy=false;
     const unitEditor=window.createUnitEditor($('bpUnits'),()=>({...target?.object,...target?.model}),message=>$('bpError').textContent=message);
-    const showImage=()=>{$('bpImagePreview').hidden=!image;$('bpRemoveImage').hidden=!image;if(image)$('bpImagePreview').src='/api/property-images/'+image;else $('bpImagePreview').removeAttribute('src');};
+    const showImage=()=>{$('bpImagePreview').hidden=!image;$('bpRemoveImage').hidden=!image;if(image)$('bpImagePreview').src=target?.propertyImages?.[image]||'/api/property-images/'+image;else $('bpImagePreview').removeAttribute('src');};
     const lock=on=>{busy=on;for(const button of dialog.querySelectorAll('button'))button.disabled=on;$('bpImageFile').disabled=on;};
     const row=field=>{
       if($('bpCustom').children.length>=30)return;

@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+
+test('linked client applies saved UI, receives scene/UI changes without navigation and submits drag/resize drafts',async()=>{
+ const nodes=[],handlers={},documentHandlers={},calls=[],updates=[];let interval;
+ const camel=k=>k.replace(/-([a-z])/g,(_,c)=>c.toUpperCase());
+ class Element{
+  constructor(tag='div'){this.tagName=tag.toUpperCase();this.dataset={};this.children=[];this.hidden=false;this.attrs={};this.style={setProperty(k,v){this[camel(k)]=v;}};nodes.push(this);}
+  append(...els){this.children.push(...els);}
+  querySelector(){return null;}
+  closest(){return this.dataset.rtaUi?this:null;}
+  getAttribute(k){return k==='style'?Object.entries(this.style).filter(([k,v])=>typeof v==='string').map(([k,v])=>k+':'+v).join(';'):this.attrs[k];}
+  setAttribute(k,v){if(k==='style'){for(const key of Object.keys(this.style))if(typeof this.style[key]!=='function')delete this.style[key];for(const line of v.split(';')){const [key,...value]=line.split(':');if(value.length)this.style[camel(key.trim())]=value.join(':').trim();}}else this.attrs[k]=v;}
+  getBoundingClientRect(){const width=parseFloat(this.style.width)||200,height=parseFloat(this.style.height)||60,left=parseFloat(this.style.left)||500,top=parseFloat(this.style.top)||300;return {left,top,width,height,right:left+width,bottom:top+height};}
+ }
+ const body=new Element('body'),source=new Element('nav');source.id='tabs';source.dataset.rtaUi='tabs';source.style.background='#123456';
+ const conf={project:'abcdef123456',base:'http://127.0.0.1:8791',token:'test-token',scene_revision:1,ui_revision:1,ui:{new_tab:{id:'new_tab',created:true,kind:'tab',text:'Amenities',style:'glossy',style_source:'tabs',anchor:'bottom-right',live:true,css:{width:'240px',height:'70px'}}}};
+ const config=new Element('script');config.id='road-project-data';config.textContent=JSON.stringify(conf);const data=new Element('script');data.id='road-scene';data.textContent='{}';
+ const document={body,getElementById:id=>nodes.find(n=>n.id===id),querySelector:selector=>{const id=selector.match(/data-rta-ui="(.*?)"/)?.[1];return nodes.find(n=>n.dataset.rtaUi===id);},createElement:tag=>new Element(tag),addEventListener:(name,fn)=>{(documentHandlers[name]??=[]).push(fn);},dispatchEvent(){}};
+ const window={roadViewer:{updateState:async state=>updates.push(state)}};
+ const context={document,window,CSS:{escape:s=>s},URL,CustomEvent:class{constructor(type,{detail}={}){this.type=type;this.detail=detail;}},getComputedStyle:el=>({...el.style,fontFamily:'system-ui',fontSize:'14px',fontWeight:'400',padding:'8px'}),addEventListener:(name,fn)=>{(handlers[name]??=[]).push(fn);},setInterval:fn=>{interval=fn;return 1;},clearInterval(){},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>options?.method==='POST'?{ok:true}:{revision:2,scene_revision:2,ui_revision:2,state:{format:'road-agent-web',marker:'new scene'},ui:{...conf.ui,new_tab:{...conf.ui.new_tab,style:'gradient',css:{width:'260px',height:'70px'}}}}};}};
+ vm.runInNewContext(await readFile(new URL('../road_texture/ui/html-live-client.js',import.meta.url),'utf8'),context);
+ const tab=nodes.find(n=>n.dataset.rtaUi==='new_tab');assert.equal(tab.textContent,'Amenities');assert.equal(tab.style.width,'240px');assert.equal(tab.dataset.roadAppearanceOnly,'true');assert.match(tab.style.background,/gradient/);
+ await interval();assert.equal(updates.length,1);assert.equal(updates[0].marker,'new scene');assert.equal(tab.style.width,'260px');assert.match(calls[0].url,/scene_since=1/);
+ const event=(x,y,target=tab)=>({clientX:x,clientY:y,target,preventDefault(){},stopImmediatePropagation(){}}),fire=(name,e)=>{for(const fn of documentHandlers[name]||[])fn(e);};
+ fire('pointerdown',event(510,310));fire('pointermove',event(530,345));fire('pointerup',event(530,345));for(let i=0;i<5;i++)await Promise.resolve();const draft=JSON.parse(calls.find(c=>c.url.includes('/draft')).options.body);assert.equal(draft.css.left,'520px');assert.equal(draft.css.top,'335px');assert.equal(draft.css.width,'260px');assert.equal(draft.anchor,null);
+ const overlay=nodes.find(n=>n.dataset.roadInternal!==undefined),handle=overlay.children[0];fire('pointerdown',event(780,400,handle));fire('pointermove',event(830,430,handle));fire('pointerup',event(830,430,handle));const allDrafts=calls.filter(c=>c.url.includes('/draft'));assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.width,'310px');assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.height,'100px');
+ await interval();assert.match(calls.filter(c=>c.url.includes('/live?')).at(-1).url,/scene_since=2/);assert.equal(nodes.filter(n=>n.dataset.rtaUi==='new_tab').length,1);
+});

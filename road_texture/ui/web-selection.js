@@ -80,6 +80,7 @@ export function createSelectionHighlight(THREE,scene) {
 }
 
 export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={},onSelect=()=>{}}) {
+  const listeners=[];const listen=(target,...args)=>{target.addEventListener(...args);listeners.push(()=>target.removeEventListener(...args));};const unlisten=()=>listeners.splice(0).forEach(off=>off());
   const documentRoot=document,events=window,EventType=CustomEvent,$=id=>documentRoot.getElementById(id), index=indexSceneObjects(scene);
   const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
   const highlight=createSelectionHighlight(THREE,scene);
@@ -136,19 +137,19 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     const hit=raycaster.intersectObjects(meshes,false)[0];lastHitPoint=hit?.point||null;return entityFromHit(hit,index);
   };
   const canvas=renderer.domElement;
-  canvas.addEventListener('pointerdown',event=>{
+  listen(canvas,'pointerdown',event=>{
     if(!interactive)return;
     press=event.button===0 && event.isPrimary!==false && !event.shiftKey && !event.ctrlKey && !event.metaKey ? {id:event.pointerId,x:event.clientX,y:event.clientY,drag:false} : null;
   });
-  canvas.addEventListener('pointermove',event=>{if(press && Math.hypot(event.clientX-press.x,event.clientY-press.y)>5)press.drag=true;});
-  canvas.addEventListener('pointercancel',()=>{press=null;});
-  canvas.addEventListener('pointerup',event=>{
+  listen(canvas,'pointermove',event=>{if(press && Math.hypot(event.clientX-press.x,event.clientY-press.y)>5)press.drag=true;});
+  listen(canvas,'pointercancel',()=>{press=null;});
+  listen(canvas,'pointerup',event=>{
     if(!interactive){press=null;return;}
     const start=press;press=null;if(!start || start.id!==event.pointerId || start.drag || Math.hypot(event.clientX-start.x,event.clientY-start.y)>5)return;
     const entity=pick(event.clientX,event.clientY);if(entity)select(entity.info.id,lastHitPoint);else clear();
   });
-  window.addEventListener('blur',()=>{press=null;});
-  window.addEventListener('keydown',event=>{if(event.key==='Escape')clear();});
+  listen(window,'blur',()=>{press=null;});
+  listen(window,'keydown',event=>{if(event.key==='Escape')clear();});
   $('buildingInfoClose').onclick=clear;
   toggle.onclick=()=>{
     if(!panel.hidden){clear();return;}
@@ -157,8 +158,8 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     $('buildingInfoHint').textContent=index.size ? 'Click a building or placed object in the scene to see its information.' : 'No selectable objects. Update view in Road Agent, then export a new HTML file to include object information.';
     setOpen(true);
   };
-  $('lightingToggle').addEventListener('click',clear);
-  return {select,clear,setInteractive:value=>{interactive=!!value;press=null;},roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
+  listen($('lightingToggle'),'click',clear);
+  return {dispose:()=>{clear();unlisten();scene.remove(highlight.group);},select,clear,setInteractive:value=>{interactive=!!value;press=null;},roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
       for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);},
