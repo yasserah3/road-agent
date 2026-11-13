@@ -198,8 +198,9 @@ async function viewerRuntime() {
     }, {capture:true});
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain(); };
     home();
-    const {setupWebLighting} = await import(moduleURL(libs.lighting));
+    const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
     const lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    const shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
     window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
     const mode = document.getElementById('mode');
@@ -261,7 +262,7 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();renderer.render(scene,camera);return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();shadows.tick();renderer.render(scene,camera);return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       if (free) {
         camera.getWorldDirection(forward); forward.y = 0;
@@ -276,6 +277,7 @@ async function viewerRuntime() {
       } else if(controls.enabled)controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
       if (lighting) lighting.tick();
+      shadows.tick();
       renderer.render(scene, camera);
     });
     setFree(false);

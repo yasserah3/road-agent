@@ -68,6 +68,28 @@ export function createSkyScheduler({source,moduleURL,WorkerClass=globalThis.Work
   };
 }
 
+// Keep depth precision local to the view; an exported city-sized shadow camera
+// otherwise produces diagonal self-shadow bands on nearby thin facade panels.
+export function createWebShadowController(THREE,scene,renderer,camera,controls) {
+ const sun=scene.children.find(o=>o.isDirectionalLight && o.castShadow);
+ if(!sun)return {tick(){}};
+ const size=Math.min(4096,renderer.capabilities?.maxTextureSize||2048);
+ sun.shadow.mapSize.set(size,size);
+ if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
+ scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});
+ return {tick(){
+  const direction=sun.position.clone().sub(sun.target.position).normalize();
+  if(!direction.lengthSq())return;
+  const radius=THREE.MathUtils.clamp(camera.position.distanceTo(controls.target)*.9,12,1500);
+  const texel=2*radius/size,target=controls.target.clone();
+  target.x=Math.round(target.x/texel)*texel;target.z=Math.round(target.z/texel)*texel;
+  sun.target.position.copy(target);sun.target.updateMatrixWorld();sun.position.copy(target).addScaledVector(direction,radius*3);
+  const c=sun.shadow.camera;c.left=c.bottom=-radius;c.right=c.top=radius;c.near=.5;c.far=radius*6;c.updateProjectionMatrix();
+  sun.shadow.normalBias=THREE.MathUtils.clamp(texel*.7,.015,.15);
+  sun.shadow.bias=-Math.max(.001,texel*.15)/(c.far-c.near);
+ }};
+}
+
 export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL,skyScheduler}) {
   const $ = id => document.getElementById(id);
   const sun = scene.children.find(o => o.isDirectionalLight);
