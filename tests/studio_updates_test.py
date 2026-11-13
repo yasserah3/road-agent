@@ -90,6 +90,17 @@ class StudioUpdates(unittest.TestCase):
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
+    def test_live_preview_reaches_viewers_without_saving_original(self):
+        p,original=self.project(True);before=original.read_bytes()
+        value={'id':'first','kind':'button','live':True,'css':{'right':'120px','top':'35px'},'anchor':'top-right'}
+        self.ok(self.client.post('/api/html-projects/'+p['id']+'/preview',json={'ui':{'first':value}}))
+        private=self.server.app.state.html_projects.load(p['id'])
+        result=self.ok(self.client.get('/api/html-projects/'+p['id']+'/live',params={'token':private['token'],'ui_since':p['ui_revision'],'scene_since':p['scene_revision']}))
+        self.assertEqual(result['drafts']['first']['css']['right'],'120px')
+        self.assertNotIn('state',result);self.assertNotIn('ui',result)
+        self.assertEqual(result['revision'],p['revision']);self.assertEqual(original.read_bytes(),before)
+        self.assertEqual(self.client.post('/api/html-projects/'+p['id']+'/preview',json={'ui':{'bad id':value}}).status_code,400)
+
     def test_desktop_file_selection_links_original_and_handles_cancellation(self):
         from unittest.mock import patch
         original=Path(self.temp.name)/'desktop-selected.html'
