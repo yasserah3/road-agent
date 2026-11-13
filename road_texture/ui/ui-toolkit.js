@@ -1,3 +1,4 @@
+import {setupPreviewViewport} from './preview-viewport.js';
 import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission} from './html-project-api.js';
 const $=id=>document.getElementById(id);let project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
 const status=t=>$('toolkitStatus').textContent=t;
@@ -44,3 +45,5 @@ addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='
 run(async()=>{await refresh();const id=new URLSearchParams(location.search).get('project');if(id)await open(id);});
 
 addEventListener('message',e=>{if(!project||e.origin!==location.origin||e.source!==$('preview').contentWindow||e.data?.type!=='road-ui-inventory'||e.data.project!==project.id)return;const incoming=e.data.elements;if(!Array.isArray(incoming))return;const merged=new Map(project.inventory.map(v=>[v.id,v]));for(const v of incoming)if(v.id&&v.kind)merged.set(v.id,v);project.inventory=[...merged.values()];renderInventory();});
+
+setupPreviewViewport();
