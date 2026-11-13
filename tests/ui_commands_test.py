@@ -17,6 +17,16 @@ class Commands(unittest.TestCase):
  def test_invalid_values_are_rejected(self):
   p=plan('create a panel')
   with self.assertRaises(ValueError):supply(p,{'width':'NaN'})
+ def test_slider_prompts_and_supplied_settings(self):
+  p=plan('create a slider "Brightness" in the bottom right with glossy style')
+  self.assertEqual(p['kind'],'slider');self.assertEqual([f['key'] for f in p['fields']],['width','height','min','max','step','value'])
+  for key,value in [('width',260),('height',90),('min',-10),('max',10),('step',0.5),('value',2)]:p=supply(p,{key:value})
+  self.assertEqual(p['status'],'ready');self.assertEqual(p['values']['min'],-10)
+  p=plan('create slider "Speed" width 250 height 90 minimum 0 maximum 100 step 1 starting value 25')
+  self.assertEqual(p['status'],'ready');self.assertEqual(p['values']['value'],25)
+ def test_invalid_slider_ranges_are_rejected(self):
+  for suffix in ['min 10 max 5 step 1 value 6','min 0 max 100 step 0 value 10','min 0 max 1 step 2 value 0','min 0 max 10 step 1 value 30']:
+   with self.assertRaises(ValueError):plan('create slider width 200 height 90 '+suffix)
  def test_unknown_requests_do_not_execute(self):
   self.assertEqual(plan('run arbitrary python')['status'],'clarify')
 

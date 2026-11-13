@@ -71,11 +71,12 @@ def clean_inventory(items):
 
 def clean_element(value):
     result={}
-    for key in ('id','kind','tag','label','text','image','parent','anchor','style','style_source','created','hidden','live'):
+    for key in ('id','kind','tag','label','text','image','parent','anchor','style','style_source','created','hidden','live','slider'):
         if key in value:result[key]=value[key]
     if result.get('style') not in (*UC.STYLES,None,'original'):raise ValueError('Unknown UI style.')
     if result.get('anchor') not in (*UC.ANCHORS,None,''):raise ValueError('Unknown UI anchor.')
     if 'image' in result and result['image'] and not re.match(r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$',result['image']):raise ValueError('Use an uploaded PNG, JPEG or WebP image.')
+    if 'slider' in result:result['slider']=UC.slider_values(result['slider'])
     styles={}
     for k,v in value.get('css',{}).items():
         if k not in STYLE_KEYS:raise ValueError('Unsupported style property: '+k)

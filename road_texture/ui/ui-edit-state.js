@@ -1,4 +1,4 @@
-const keys=['css','style','anchor','text','image','hidden','live','created','style_source'];
+const keys=['css','style','anchor','text','image','hidden','live','created','style_source','slider'];
 function normalized(value={}){
  const result={};
  for(const key of keys){let v=value[key];if(key==='style'&&v==='original')v=undefined;if(key==='anchor'&&!v)v=undefined;if(['hidden','live','created'].includes(key)&&!v)v=undefined;if(key==='css'&&v&&!Object.keys(v).length)v=undefined;if(v!==undefined)result[key]=v;}

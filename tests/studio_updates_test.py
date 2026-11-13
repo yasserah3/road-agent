@@ -90,6 +90,15 @@ class StudioUpdates(unittest.TestCase):
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
+    def test_slider_settings_survive_html_save_and_reject_invalid_range(self):
+        p,original=self.project(True)
+        value={'id':'speedSlider','kind':'slider','created':True,'text':'Speed','slider':{'min':0,'max':50,'step':0.5,'value':12,'target':'walkSpeed'},'css':{'width':'260px','height':'90px'}}
+        saved=self.ok(self.client.post('/api/html-projects/'+p['id'],json={'revision':p['revision'],'ui':{'speedSlider':value}}))
+        self.assertEqual(saved['ui']['speedSlider']['slider']['value'],12)
+        self.assertIn('speedSlider',original.read_text(encoding='utf-8'))
+        value['slider']['max']=-1
+        self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':saved['revision'],'ui':{'speedSlider':value}}).status_code,400)
+
     def test_live_preview_reaches_viewers_without_saving_original(self):
         p,original=self.project(True);before=original.read_bytes()
         value={'id':'first','kind':'button','live':True,'css':{'right':'120px','top':'35px'},'anchor':'top-right'}

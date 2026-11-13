@@ -1,9 +1,10 @@
 """Small deterministic UI command planner. No model, external service or code execution."""
 import re
+import math
 from copy import deepcopy
 
 STYLES=('glossy','gradient','flat','outlined','glass','soft')
-KINDS=('tab','button','panel','header','footer','label','image')
+KINDS=('tab','button','panel','header','footer','label','image','slider')
 ANCHORS=('top-left','top-center','top-right','center-left','center','center-right','bottom-left','bottom-center','bottom-right')
 
 def plan(command,elements=()):
@@ -21,7 +22,7 @@ def plan(command,elements=()):
   if not candidates:return {'status':'clarify','message':'Choose an existing element or name its label or ID in quotes.'}
   if len(candidates)>1 and not selector['all']:return {'status':'choose_target','message':'Which element should change?','choices':[{'id':e['id'],'label':e.get('label',e['id'])} for e in candidates]}
   selector['ids']=[e['id'] for e in candidates]
- elif kind is None:return {'status':'clarify','message':'What should I create: a tab, button, panel, header, footer, label or image?'}
+ elif kind is None:return {'status':'clarify','message':'What should I create: a tab, button, panel, header, footer, label, image or slider?'}
  values={};fields=[]
  for key in ('width','height','x','y'):
   match=re.search(r'\b'+('(?:height|length)' if key=='height' else key)+r'\s*(?:[:=]|is|of)?\s*(\d+(?:\.\d+)?)\s*(?:px|pixels)?\b',low)
@@ -29,6 +30,12 @@ def plan(command,elements=()):
  if action in ('create','resize'):
   for key in ('width','height'):
    if key not in values:fields.append({'key':key,'label':key.capitalize()+' (px)','min':1,'max':10000})
+ if action=='create' and kind=='slider':
+  patterns={'min':r'(?:minimum|min)','max':r'(?:maximum|max)','step':r'step','value':r'(?:starting value|start(?:ing)?|value)'}
+  for key,pattern in patterns.items():
+   match=re.search(r'\b'+pattern+r'\s*(?:[:=]|is|of)?\s*(-?\d+(?:\.\d+)?)\b',low)
+   if match:values[key]=float(match.group(1))
+   else:fields.append({'key':key,'label':{'min':'Minimum','max':'Maximum','step':'Step','value':'Starting value'}[key],'min':1e-9 if key=='step' else -1e9,'max':1e9})
  if action=='move' and anchor is None:
   for key in ('x','y'):
    if key not in values:fields.append({'key':key,'label':key.upper()+' (px)','min':0,'max':10000})
@@ -42,9 +49,31 @@ def plan(command,elements=()):
  if action=='text':result['text']=quoted[-1]
  return validate(result)
 
+def slider_values(values,partial=False):
+ result={}
+ for key in ('min','max','step','value'):
+  if key not in values:
+   if partial:continue
+   raise ValueError('Enter the slider '+key+'.')
+  try:number=float(values[key])
+  except (ValueError,TypeError):raise ValueError('Enter a number for slider '+key) from None
+  if not math.isfinite(number) or abs(number)>1e9 or (key=='step' and number<1e-9):raise ValueError('Invalid slider '+key+'.')
+  result[key]=number
+ if 'min' in result and 'max' in result:
+  if result['max']<=result['min']:raise ValueError('Slider maximum must be greater than minimum.')
+  if 'step' in result and result['step']>result['max']-result['min']:raise ValueError('Slider step must fit within its range.')
+ if 'value' in result and (('min' in result and result['value']<result['min']) or ('max' in result and result['value']>result['max'])):raise ValueError('Starting value must be within the slider range.')
+ if values.get('target'):
+  if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.:-]{0,120}',str(values['target'])):raise ValueError('Invalid slider control target.')
+  result['target']=str(values['target'])
+ return result
+
 def validate(command_plan):
- for key,value in command_plan.get('values',{}).items():
+ values=command_plan.get('values',{})
+ for key,value in values.items():
+  if key in ('min','max','step','value') and command_plan.get('kind')=='slider':continue
   if key not in ('width','height','x','y') or not isinstance(value,(float,int)) or not (1 if key in ('width','height') else 0)<=value<=10000:raise ValueError('Enter valid pixel values from '+('1' if key in ('width','height') else '0')+' to 10000.')
+ if command_plan.get('kind')=='slider':slider_values(values,partial=True)
  return command_plan
 
 def supply(command_plan,answers):

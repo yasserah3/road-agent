@@ -5,7 +5,7 @@ const $=id=>document.getElementById(id);let savedUI={},project=null,ui={},select
 const status=t=>$('toolkitStatus').textContent=t;
 const log=t=>{const el=$('commandLog');el.textContent+='\n'+t;el.scrollTop=el.scrollHeight;};
 function elements(){return [...new Map([...(project?.inventory||[]),...Object.values(ui).filter(v=>v.created)].map(e=>[e.id,{...e,...ui[e.id],label:ui[e.id]?.text||e.label}])).values()];}
-function value(){const e=elements().find(e=>e.id===selected);return ui[selected]||{...e,css:{}};}
+function value(){const e=elements().find(e=>e.id===selected);return {...e,...ui[selected],css:ui[selected]?.css||{}};}
 let previewTimer=null,previewSending=false,previewQueued=false;
 const liveChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('road-ui-live'):null;
 async function sendLivePreview(){
@@ -23,7 +23,7 @@ function markUnsaved(){
 function preview(){if(!project)return;$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);markUnsaved();broadcastPreview();status('Live changes appear in linked viewers. Update UI saves them to the file.');}
 function renderInventory(){const section=$('section').value,query=$('filter').value.toLowerCase(),host=$('elementInventory');host.replaceChildren();const seen=new Set();for(const e of elements()){if(seen.has(e.id))continue;seen.add(e.id);if(section!=='All'&&(section==='Created'?!e.created:e.section!==section))continue;if(query&&!((e.label||'')+' '+e.id).toLowerCase().includes(query))continue;host.append(new Option((e.created?'＋ ':'')+(e.label||e.id)+' · '+e.kind,e.id));}if([...host.options].some(o=>o.value===selected))host.value=selected;else selected=host.value;renderSelected();markUnsaved();}
 function coordinateKey(key,v){return key==='left'&&v.anchor?.endsWith('-right')?'right':key==='top'&&v.anchor?.startsWith('bottom-')?'bottom':key;}
-function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
+function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('sliderSettings').hidden=e.kind!=='slider';if(e.kind==='slider'){const settings=v.slider||{min:0,max:100,step:1,value:50};for(const input of document.querySelectorAll('[data-slider]'))input.value=settings[input.dataset.slider];$('sliderTarget').replaceChildren(new Option('Value only · no scene action',''),...elements().filter(x=>x.kind==='slider'&&!x.created&&x.id!==selected).map(x=>new Option(x.label||x.id,x.id)));$('sliderTarget').value=settings.target||'';}$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
 function edit(patch){if(!selected)return;manualTimes.set(selected,Date.now());ui[selected]={...value(),...patch,id:selected};preview();}
 async function refresh(){const data=await request('/api/html-projects');$('projectChoice').replaceChildren(...data.projects.map(p=>new Option(p.name,p.id)));if(project)$('projectChoice').value=project.id;}
 async function open(id){seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id);ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
@@ -43,7 +43,8 @@ function applyPlan(p){
  const ids=p.action==='create'?['custom_'+crypto.randomUUID().replaceAll('-','').slice(0,16)]:p.target.ids;
  for(const id of ids){manualTimes.set(id,Date.now());const old=ui[id]||elements().find(e=>e.id===id)||{},v={...old,css:{...old.css},id};if(p.action==='create')Object.assign(v,{created:true,kind:p.kind,tag:p.kind==='image'?'img':p.kind==='button'||p.kind==='tab'?'button':'div',label:p.label,text:p.label,section:'Created',hidden:false,anchor:p.anchor||'bottom-right',style_source:p.style_source});
   if(p.text!==undefined)v.text=p.text;if(p.style)v.style=p.style;if(p.anchor){v.anchor=p.anchor;for(const key of ['left','top','right','bottom'])delete v.css[key];}
-  for(const [k,n] of Object.entries(p.values||{}))v.css[({x:'left',y:'top'})[k]||k]=n+'px';
+  if(p.kind==='slider'&&p.action==='create')v.slider=Object.fromEntries(['min','max','step','value'].map(k=>[k,p.values[k]]));
+  for(const [k,n] of Object.entries(p.values||{}).filter(([k])=>['width','height','x','y'].includes(k)))v.css[({x:'left',y:'top'})[k]||k]=n+'px';
   if(p.action==='hide'||p.action==='delete')v.hidden=true;if(p.action==='show')v.hidden=false;if(p.values?.x!==undefined||p.values?.y!==undefined)v.anchor=null;ui[id]=v;selected=id;
  }renderInventory();preview();log('Applied '+p.action+' to '+ids.length+' element(s). Appearance only; Update UI saves it.');
 }
@@ -70,3 +71,9 @@ addEventListener('message',e=>{
  selected=e.data.id;$('section').value='All';$('filter').value='';renderInventory();
  $('elementInventory').selectedOptions[0]?.scrollIntoView({block:'nearest'});
 });
+
+for(const input of document.querySelectorAll('[data-slider]'))input.addEventListener('change',()=>{
+ const settings={...value().slider};for(const field of document.querySelectorAll('[data-slider]')){if(field.value===''){status('Enter all slider values.');return;}settings[field.dataset.slider]=Number(field.value);}
+ if(Object.values(settings).some(v=>typeof v==='number'&&!Number.isFinite(v))||settings.max<=settings.min||settings.step<=0||settings.step>settings.max-settings.min||settings.value<settings.min||settings.value>settings.max){status('Use max > min, a positive step within the range, and a starting value within the range.');return;}edit({slider:settings});
+});
+$('sliderTarget').onchange=()=>edit({slider:{...value().slider,target:$('sliderTarget').value}});

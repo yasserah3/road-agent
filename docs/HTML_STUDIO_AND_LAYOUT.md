@@ -74,3 +74,13 @@ Generation runs in a background job with progress. Inputs are limited to 256 MB 
 The integrated acceptance suites are `tests/studio_updates_test.py`, `tests/studio-runtime.test.mjs`, `tests/html-live-client.test.mjs` and `tests/html-file-handle.test.mjs`. They cover actual saved files, route integration, map conversion, material-slot identity, UV remapping, live revisions/drafts, resource replacement, scene persistence, baked-light round trips, silhouette geometry and generated/uploaded input combinations.
 
 Browser checks verified importing an exported HTML into Toolkit, sequential width/height prompts, creating an inherited glossy tab, changing its style and saving. The in-app browser has WebGL disabled; native Chrome automation stopped because its URL could not be verified. GPU rendering and interactive 3D visual acceptance therefore still require a WebGL-enabled browser. Automated CPU/HTTP tests do not claim to replace that visual check.
+
+## Slider commands
+
+The UI engine accepts commands such as:
+
+```text
+create a slider "Brightness" in the bottom right with glossy style width 260 height 90 minimum 0 maximum 100 step 1 starting value 50
+```
+
+Omit values to receive sequential prompts. After creation, select the slider and use **Slider settings** to edit its range and initial value. **Controls** can forward its input to an existing scene slider; leave it at **Value only** to show a standalone value. Match the range to the target control's units. Enable Live edit to move the control, then disable Live edit and Click to select UI to operate the slider normally. Unsaved changes stay yellow until Update UI. Existing exports need one save/reopen to install the updated client.
