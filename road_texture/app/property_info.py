@@ -31,6 +31,10 @@ def clean_floors(raw):
         except (KeyError,TypeError,ValueError,OverflowError):continue
         if number in seen or not 1<=number<=200 or not all(math.isfinite(v) for v in (base,height)) or not 0<=base<=20000 or not (.05 if f.get('kind')=='roof' else .5)<=height<=100:continue
         record={'number':number,'elevation_m':base,'height_m':height}
+        if 'wall_thickness_m' in f:
+            thickness=float(f['wall_thickness_m'])
+            if not math.isfinite(thickness) or not .01<=thickness<=2:raise ValueError('Wall thickness must be between 0.01 and 2 metres.')
+            record['wall_thickness_m']=thickness
         if f.get('kind') in ('floor','roof'):record['kind']=f['kind']
         if f.get('name'):record['name']=str(f['name'])[:100]
         if f.get('outline') is not None:

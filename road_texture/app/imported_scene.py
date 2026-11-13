@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
-from app import objects as OB,model3d as M3,imported_building as IB
+from app import objects as OB,model3d as M3,imported_building as IB,native_glb as NG
 
 ROLES={'building','street','layout','asset'}
 def uid():return uuid.uuid4().hex[:12]
@@ -145,6 +145,7 @@ def split_review(parts,groups,selected,rect):
 
 
 def render_scene(root,objects,doc,meta_for):
+    if doc['items'] and any((objects/i['object_id']/'native-ref.json').exists() for i in doc['items']):return render_native(root,objects,doc,meta_for)
     layers=[];scatter={'objects':{},'placements':[]}
     for item in doc['items']:
         meta=meta_for(item['object_id'])
@@ -173,6 +174,25 @@ def render_scene(root,objects,doc,meta_for):
     return {**doc,'layers':layers,**result}
 
 
+def render_native(root,objects,doc,meta_for):
+    layers=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in doc['items']]
+    signature=__import__('hashlib').sha256(json.dumps([doc,layers],sort_keys=True).encode()).hexdigest()[:20];path=root/('scene_'+signature+'.glb');entries=[]
+    for item in layers:
+        if not item['visible']:continue
+        meta=item['object'];refpath=objects/item['object_id']/'native-ref.json'
+        if not refpath.exists():
+            folder=objects/item['object_id'];path_legacy=folder/'scene-source.glb'
+            if not path_legacy.exists():
+                images=[];materials=[];meshes=[];scatter={'objects':{'legacy':{'meta':{**meta,'scale':1,'turn':0},'parts':OB.load_saved(folder)}},'placements':[{'auto':{},'items':[{'id':'legacy','object':'legacy','x':0,'y':0,'a':0}]}]};M3._object_meshes(SimpleNamespace(kerb_surface=box(1e9,1e9,1e9+1,1e9+1)),scatter,1,1,1,0,0,0,images,materials,meshes);M3.write_glb_scene(path_legacy,meshes,materials,images)
+            legacy,_=NG.read(path_legacy);ref={'source':'scene-source.glb','nodes':[r['node'] for r in NG.records(legacy)],'transform':np.eye(4).tolist()}
+        else:ref=json.loads(refpath.read_text())
+        a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
+        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
+        entries.append(((objects/item['object_id']/ref['source']).resolve(),ref['nodes'],pose@np.asarray(ref['transform']),info))
+    if not path.exists():NG.merge(entries,path)
+    return {**doc,'layers':layers,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'model':path.name,'content_revision':signature,'objects':len(entries),'materials':0}
+
+
 def register(app,work,objects,lock,meta_for):
     from fastapi import UploadFile,File,Form,HTTPException
     from fastapi.responses import FileResponse
@@ -180,7 +200,9 @@ def register(app,work,objects,lock,meta_for):
     def load(sid):
         path=root/safe(sid)/'scene.json'
         if not path.exists():raise ValueError('Imported scene not found.')
-        return json.loads(path.read_text())
+        doc=json.loads(path.read_text())
+        if doc.get('deleted'):raise ValueError('This scene has been deleted.')
+        return doc
     def check_revision(doc,payload):
         if payload.get('revision')!=doc['revision']:raise HTTPException(409,'This scene changed. Reopen it before editing.')
     def response(doc):return render_scene(root/doc['id'],objects,doc,meta_for)
@@ -188,7 +210,11 @@ def register(app,work,objects,lock,meta_for):
 
     @app.get('/api/imported-scenes')
     def list_scenes():
-        return {'scenes':[{'id':d.parent.name,'name':json.loads(d.read_text()).get('name','Imported scene')} for d in sorted(root.glob('*/scene.json'))]}
+        scenes=[]
+        for path in sorted(root.glob('*/scene.json')):
+            doc=json.loads(path.read_text())
+            if not doc.get('deleted'):scenes.append({'id':path.parent.name,'name':doc.get('name','Imported scene')})
+        return {'scenes':scenes}
 
     @app.post('/api/imported-scenes')
     def create(payload:dict):
@@ -218,6 +244,38 @@ def register(app,work,objects,lock,meta_for):
                 doc.update(items=clean,name=str(payload.get('name') or doc['name'])[:160],revision=doc['revision']+1);write(root/sid/'scene.json',doc);return response(doc)
         except (ValueError,TypeError,KeyError) as e:fail(e)
 
+    @app.post('/api/imported-scenes/{sid}/delete')
+    def delete_scene(sid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload);doc['deleted']=True;doc['revision']+=1
+                write(root/sid/'scene.json',doc)
+                return {'deleted':sid,'recoverable':True}
+        except ValueError as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/restore')
+    def restore_scene(sid:str):
+        with lock:
+            path=root/safe(sid)/'scene.json'
+            if not path.exists():raise HTTPException(404,'Scene not found.')
+            doc=json.loads(path.read_text())
+            if doc.get('deleted'):
+                doc['deleted']=False;doc['revision']+=1;write(path,doc)
+            return response(doc)
+
+    @app.post('/api/imported-scenes/{sid}/layers/{lid}/delete')
+    def delete_layer(sid:str,lid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                item=next((i for i in doc['items'] if i['id']==lid),None)
+                if item is None:raise ValueError('Scene object not found.')
+                doc.setdefault('removed_items',[]).append(item)
+                doc['items']=[i for i in doc['items'] if i['id']!=lid]
+                doc['revision']+=1;write(root/sid/'scene.json',doc)
+                return response(doc)
+        except ValueError as e:fail(e)
+
     @app.post('/api/imported-scenes/{sid}/imports')
     async def stage(sid:str,file:UploadFile=File(...),role:str=Form('building'),scale:float=Form(1),front:str=Form('+y')):
         try:
@@ -227,6 +285,39 @@ def register(app,work,objects,lock,meta_for):
             data=await file.read(256*1048576+1)
             if len(data)>256*1048576:raise ValueError('Import files smaller than 256 MB, or split the source scene.')
             iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix);source.write_bytes(data)
+            if suffix=='.fbx':
+                import shutil,subprocess,os
+                blender=shutil.which('blender')
+                if not blender:
+                    candidates=sorted(Path(os.environ.get('ProgramFiles','C:/Program Files')).glob('Blender Foundation/Blender */blender.exe'));blender=str(candidates[-1]) if candidates else None
+                if blender:
+                    converted=folder/'source.glb';run=subprocess.run([blender,'--background','--factory-startup','--disable-autoexec','--python',str(Path(__file__).with_name('fbx_to_glb.py')),'--',str(source.resolve()),str(converted.resolve())],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300)
+                    (folder/'conversion.log').write_bytes(run.stdout)
+                    if run.returncode or not converted.exists():raise ValueError('FBX conversion failed. Export an embedded-texture GLB from Blender; conversion details are saved with this import.')
+                    source=converted;suffix='.glb'
+            if suffix=='.glb':
+                document,binary=NG.read(source);rs=NG.records(document)
+                if not rs:raise ValueError('The file contains no mesh objects.')
+                lo=np.min([r['lo'] for r in rs],0)*scale;hi=np.max([r['hi'] for r in rs],0)*scale
+                origin=doc['origin'] or [(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]
+                groups={};records=[]
+                for index,r in enumerate(rs):
+                    node=document['nodes'][r['node']];label=r['name']
+                    if label.lower() in ('world','scene','root'):label=node.get('name','Object')
+                    label=label.split('/')[0];kind=role
+                    if role=='layout':kind='street' if re.search('road|street',label,re.I) else 'layout' if re.search('ground|site|terrain',label,re.I) else 'building'
+                    g=groups.setdefault(label,{'id':'group_'+str(len(groups)+1),'name':label,'role':kind,'part_ids':[]});identity='part_'+str(index);g['part_ids'].append(identity)
+                    a=np.asarray(r['lo'])*scale-origin;b=np.asarray(r['hi'])*scale-origin
+                    records.append({'id':identity,'node':r['node'],'name':label,'bounds':[a[0],a[2],b[0],b[2]],'base':a[1],'top':b[1]})
+                    document['nodes'][r['node']]['name']=identity
+                shift=np.eye(4);shift[:3,:3]*=scale;shift[:3,3]=-np.asarray(origin)
+                for index in document['scenes'][document.get('scene',0)]['nodes']:
+                    node=document['nodes'][index];node['matrix']=(shift@NG.matrix(node)).T.reshape(-1).tolist()
+                    for key in ('translation','rotation','scale'):node.pop(key,None)
+                NG.write(folder/'preview.glb',document,binary)
+                staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(file.filename).name,'parts':records,'groups':list(groups.values()),'format':'glb','native':True,'scale':scale}
+                write(folder/'review.json',staged)
+                return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':'One selectable object per building. Shared meshes, UVs and complete materials are preserved. Review building names below.'}
             parts=OB._from_fbx(source,preserve_scene=True) if suffix=='.fbx' else OB._from_trimesh(source,preserve_scene=True)
             if not parts or sum(len(p['faces']) for p in parts)>5000000:raise ValueError('Use a file with geometry and at most five million triangles.')
             angle=math.radians(OB.FRONT_TURN[front]);c,s=math.cos(angle),math.sin(angle);rotation=np.array([[c,0,s],[0,1,0],[-s,0,c]])
@@ -252,10 +343,37 @@ def register(app,work,objects,lock,meta_for):
             with lock:
                 doc=load(sid);folder=root/sid/'imports'/safe(iid);review=json.loads((folder/'review.json').read_text());check_revision(doc,payload)
                 if review.get('applied'):raise ValueError('This import has already been applied.')
+                if review.get('native'):
+                    # Advanced extraction materializes this source only when explicitly requested.
+                    parts=OB._from_trimesh(folder/'preview.glb',preserve_scene=True);OB.save(parts,folder);review['native']=False
                 parts,groups=split_review(OB.load_saved(folder),payload.get('groups'),payload.get('part_ids'),payload.get('bounds'))
                 records=[{**r} for r in suggestions(parts,'asset')[0]];review.update(parts=records,groups=groups,generation=review.get('generation',0)+1);OB.save(parts,folder);IB.write_preview(folder/'preview.glb',parts);write(folder/'review.json',review)
                 return {**review,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model?v='+str(review['generation'])}
         except (ValueError,TypeError,KeyError,FileNotFoundError) as e:fail(e)
+
+    def apply_native(doc,folder,review,groups,index=None):
+        selected=groups if index is None else [groups[index]]
+        done=review.setdefault('completed',{})
+        for group in selected:
+            if group['id'] in done:continue
+            records=[review['parts'][int(p[5:])] for p in group['part_ids']];lo=np.min([[r['bounds'][0],r['base'],r['bounds'][1]] for r in records],0);hi=np.max([[r['bounds'][2],r['top'],r['bounds'][3]] for r in records],0)
+            offset=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);size=hi-lo;oid=uid();target=objects/oid;target.mkdir()
+            transform=np.eye(4);transform[:3,:3]*=review['scale'];transform[:3,3]=-np.asarray(review['origin'])-offset
+            write(target/'native-ref.json',{'source':__import__('os').path.relpath(folder/'source.glb',target),'nodes':[r['node'] for r in records],'transform':transform.tolist()})
+            meta={'name':group['name'],'format':'glb','file':review['filename'],'scale':1,'turn':0,'scene_only':doc['id'],'scene_role':group['role'],'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(records),'triangles':0,'properties':{'name':group['name'],'floors':[],'units':[]}}
+            write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':group['name'],'role':group['role'],'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item);done[group['id']]=item['id']
+        doc.update(origin=review['origin'],revision=doc['revision']+1);write(root/doc['id']/'scene.json',doc);review['revision']=doc['revision'];review['applied']=len(done)==len(groups);write(folder/'review.json',review)
+        return {'revision':doc['revision'],'completed':len(done),'total':len(groups),'id':doc['id']}
+
+    @app.post('/api/imported-scenes/{sid}/imports/{iid}/apply-one')
+    def apply_one(sid:str,iid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload);folder=root/sid/'imports'/safe(iid);review=json.loads((folder/'review.json').read_text())
+                groups=validate_groups(payload.get('groups'),len(review['parts']));index=int(payload['index'])
+                if not review.get('native') or not 0<=index<len(groups):raise ValueError('Invalid import step.')
+                return apply_native(doc,folder,review,groups,index)
+        except (ValueError,KeyError,TypeError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/imports/{iid}/apply')
     def apply(sid:str,iid:str,payload:dict):
@@ -264,6 +382,8 @@ def register(app,work,objects,lock,meta_for):
                 doc=load(sid);folder=root/sid/'imports'/safe(iid);review=json.loads((folder/'review.json').read_text());check_revision(doc,payload)
                 if review.get('applied'):raise ValueError('This import has already been applied.')
                 if review['revision']!=doc['revision']:raise HTTPException(409,'The scene changed during review. Import the file again.')
+                if review.get('native'):
+                    groups=validate_groups(payload.get('groups'),len(review['parts']));apply_native(doc,folder,review,groups);return response(doc)
                 parts=OB.load_saved(folder);groups=validate_groups(payload.get('groups'),len(parts));created=[]
                 for group in groups:
                     own=[{**parts[int(p[5:])]} for p in group['part_ids']];lo,hi=bounds(own);offset=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);size=hi-lo;oid=uid();target=objects/oid

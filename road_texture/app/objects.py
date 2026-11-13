@@ -85,6 +85,7 @@ def _from_trimesh(path, preserve_scene=False):
             mat = getattr(vis, "material", None)
             if getattr(vis, "uv", None) is not None:
                 uv = np.array(vis.uv, float)
+                if str(path).lower().endswith('.glb'):uv[:,1]=1-uv[:,1]
                 img = getattr(mat, "baseColorTexture", None) or getattr(mat, "image", None)
                 if img is not None:
                     key = id(img)
@@ -109,6 +110,16 @@ def _from_trimesh(path, preserve_scene=False):
         name='/'.join(reversed(labels)) or str(metadata.get('name','part'))
         faces = m.faces[:, ::-1] if np.linalg.det((T @ transform)[:3,:3]) < 0 else m.faces
         parts.append(_part(vertices, faces, uv, image, colour, name=name))
+        if getattr(vis,'kind',None)=='texture':
+            for attr,key in [('normalTexture','normal_image'),('metallicRoughnessTexture','metallic_roughness_image')]:
+                img=getattr(mat,attr,None)
+                if img is not None:
+                    cache_key=(id(img),key)
+                    if cache_key not in images:images[cache_key]=img if img.mode=='RGB' else img.convert('RGB')
+                    parts[-1][key]=images[cache_key]
+            parts[-1]['roughness']=float(getattr(mat,'roughnessFactor',None) if getattr(mat,'roughnessFactor',None) is not None else 1)
+            parts[-1]['metallic']=float(getattr(mat,'metallicFactor',None) if getattr(mat,'metallicFactor',None) is not None else 1)
+
     for q in parts:
         q["frame"] = frame
     return parts
@@ -459,9 +470,11 @@ def save(parts, folder):
                 p["image"].save(folder / saved_images[key])
             img=saved_images[key]
         entry={"colour": list(p["colour"]), "image": img, "name": p["name"]}
-        entry.update({key:p[key] for key in ('material_id','roughness','surface_id','style_slot') if key in p})
+        entry.update({key:p[key] for key in ('material_id','roughness','metallic','surface_id','style_slot') if key in p})
         if p.get("normal_image") is not None:
             entry["normal_image"]="normal_%d.png" % i;p["normal_image"].save(folder/entry["normal_image"])
+        if p.get('metallic_roughness_image') is not None:
+            entry['metallic_roughness_image']='mr_%d.png'%i;p['metallic_roughness_image'].save(folder/entry['metallic_roughness_image'])
         if p.get("water_surface"):entry["water_surface"]=True
         meta.append(entry)
     np.savez_compressed(folder / "geometry.npz", **arrays)
@@ -469,6 +482,13 @@ def save(parts, folder):
 
 
 def load_saved(folder):
+    if (folder/'native-ref.json').exists():
+        from app import native_glb as NG
+        ref=json.loads((folder/'native-ref.json').read_text());path=folder/'native-local.glb'
+        if not path.exists():
+            doc,binary=NG.extract((folder/ref['source']).resolve(),ref['nodes'],np.asarray(ref['transform']));NG.write(path,doc,binary)
+        return _from_trimesh(path,preserve_scene=True)
+
     z = np.load(folder / "geometry.npz")
     meta = json.loads((folder / "parts.json").read_text())
     parts,images = [],{}
@@ -484,6 +504,8 @@ def load_saved(folder):
         if "normals_%d" % i in z.files:parts[-1]["normals"]=z["normals_%d" % i]
         if m.get("normal_image"):
             with Image.open(folder/m["normal_image"]) as im:parts[-1]["normal_image"]=im.copy()
+        if m.get('metallic_roughness_image'):
+            with Image.open(folder/m['metallic_roughness_image']) as im:parts[-1]['metallic_roughness_image']=im.copy()
         if m.get("water_surface"):parts[-1]["water_surface"]=True
-        parts[-1].update({key:m[key] for key in ('material_id','roughness','surface_id','style_slot') if key in m})
+        parts[-1].update({key:m[key] for key in ('material_id','roughness','metallic','surface_id','style_slot') if key in m})
     return parts
