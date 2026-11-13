@@ -2,6 +2,7 @@
 export function captureBakedLight(THREE, renderer, bake, vertex, fragment) {
   if (!bake) return null;
   const read = target => {
+    if(target.exported)return structuredClone(target.exported);
     const Type = target.texture.type === THREE.HalfFloatType ? Uint16Array : Float32Array;
     const pixels = new Type(target.width * target.height * 4);
     renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
@@ -12,6 +13,12 @@ export function captureBakedLight(THREE, renderer, bake, vertex, fragment) {
   const walls = bake.walls;
   return {time: bake.time, vertex, fragment, map: read(bake.map), matrix: bake.matrix.toArray(), tol: [...bake.tol, bake.base, 0],
     walls: walls ? {map: read(walls.map), pos: walls.pos.toArray(), mats: walls.mats.map(m => m.toArray()), rects: walls.rects.map(r => r.toArray())} : null};
+}
+
+export function restoreBakedLight(THREE,bake){
+ if(!bake)return null;
+ const target=map=>{const bytes=Uint8Array.from(atob(map.pixels),c=>c.charCodeAt(0)),texture=new THREE.DataTexture(new globalThis[map.array](bytes.buffer),map.width,map.height,THREE.RGBAFormat,map.type);texture.minFilter=texture.magFilter=THREE.NearestFilter;texture.generateMipmaps=false;texture.needsUpdate=true;return {texture,width:map.width,height:map.height,exported:structuredClone(map),dispose:()=>texture.dispose()};};
+ return {time:bake.time,map:target(bake.map),matrix:new THREE.Matrix4().fromArray(bake.matrix),tol:bake.tol.slice(0,2),base:bake.tol[2],walls:bake.walls?{map:target(bake.walls.map),pos:new THREE.Vector3().fromArray(bake.walls.pos),mats:bake.walls.mats.map(a=>new THREE.Matrix4().fromArray(a)),rects:bake.walls.rects.map(a=>new THREE.Vector4().fromArray(a)),mode:bake.walls.mats.length>1?'around':'view'}:null};
 }
 
 // One running calculation and one replaceable pending request. The embedded viewer
@@ -149,12 +156,14 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       vbRect: {value: [0,1,2,3].map(i => new THREE.Vector4().fromArray(walls && walls.rects[i] || [0,0,0,0]))}};
     const materials = new Set(); scene.traverse(o => { for (const m of [].concat(o.material || [])) if (m.isMeshStandardMaterial) materials.add(m); });
     for (const material of materials) {
+      const previous=material.onBeforeCompile,cacheKey=material.customProgramCacheKey();
       material.onBeforeCompile = shader => {
+        previous.call(material,shader);
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader = 'varying vec3 vBakeWorld;\nvarying float vBakeUp;\nvarying vec3 vBakeN;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + bake.vertex + '\nvBakeN = normalize((vec4(transformedNormal,0.0)*viewMatrix).xyz); vBakeUp = vBakeN.y;');
         shader.fragmentShader = 'uniform highp sampler2D bakeMap; uniform mat4 bakeMatrix; uniform float bakeOn; uniform vec4 bakeTol;\nuniform highp sampler2D vbMap; uniform float vbOn; uniform int vbN; uniform vec3 vbPos; uniform mat4 vbMat[4]; uniform vec4 vbRect[4];\nvarying vec3 vBakeWorld; varying float vBakeUp; varying vec3 vBakeN;\n' + shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + bake.fragment);
       };
-      material.customProgramCacheKey = () => 'road-web-bake-v1'; material.needsUpdate = true;
+      material.customProgramCacheKey = () => cacheKey+'road-web-bake-v1'; material.needsUpdate = true;
     }
   }
   const sync = () => {
@@ -309,6 +318,6 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if(data.bake)for(const item of lamps)if(item.o.material&&item.o.material.transparent&&item.o.material.map)item.visible=false;
     generated=null;restore();
   }
-  const dispose=()=>{revision++;clearTimeout(timer);scheduler?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
+  const dispose=()=>{revision++;clearTimeout(timer);scheduler?.dispose();uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
   return {settings, restore, tick, selectSky,dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: !!data.bake};
 }

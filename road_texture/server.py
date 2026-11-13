@@ -1271,7 +1271,8 @@ def imported_building_setup_model(oid:str):
         from app import native_glb as NG
         ref=json.loads((folder/'native-ref.json').read_text());path=folder/'native-local.glb'
         if not path.exists():
-            document,binary=NG.extract((folder/ref['source']).resolve(),ref['nodes'],__import__('numpy').asarray(ref['transform']));NG.write(path,document,binary)
+            from app.object_materials import derived_source
+            document,binary=NG.extract(derived_source(folder,(folder/ref['source']).resolve()),ref['nodes'],__import__('numpy').asarray(ref['transform']));NG.write(path,document,binary)
         return FileResponse(path,media_type='model/gltf-binary')
 
     with _building_lock:
@@ -4885,6 +4886,12 @@ from app import imported_scene as ISC
 ISC.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import layout_surfaces as LS
 LS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
+from app import object_materials as OM
+OM.register(app,WORK,OBJECTS,_building_lock,_object_meta)
+from app import html_projects as HP
+HP.register(app,WORK,ROOT/'ui')
+from app import layout_geometry as LG
+LG.register(app,WORK)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

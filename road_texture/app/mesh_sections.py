@@ -2,6 +2,8 @@
 import numpy as np
 from shapely.geometry import Polygon
 
+ATTRIBUTES=('positions','normals','uv0','uv1','uv2','uv3','colors')
+
 
 def triangles(points):
     """Ear clipping of a reviewed simple outline; no hull or bounding-box substitution."""
@@ -23,11 +25,11 @@ def triangles(points):
 
 def compact(p):
     used,inverse=np.unique(np.asarray(p['indices']).reshape(-1),return_inverse=True)
-    return {**p,**{k:np.asarray(p[k])[used] for k in ('positions','normals','uv0','colors') if p.get(k) is not None},'indices':inverse.reshape(-1,3)}
+    return {**p,**{k:np.asarray(p[k])[used] for k in ATTRIBUTES if p.get(k) is not None},'indices':inverse.reshape(-1,3)}
 
 
 def convex_clip(p,planes):
-    attrs={k:np.asarray(p[k],float) for k in ('positions','normals','uv0','colors') if p.get(k) is not None}
+    attrs={k:np.asarray(p[k],float) for k in ATTRIBUTES if p.get(k) is not None}
     pos=attrs['positions'];faces=np.asarray(p['indices']).reshape(-1,3)
     distances=np.array([pos@normal+offset for normal,offset in planes]);inside=(distances[:,faces]>=-1e-8).all(axis=(0,2))
     outside=(distances[:,faces]<-1e-8).all(axis=2).any(axis=0)
@@ -67,7 +69,7 @@ def section(p,base,top,outline=None):
     if not pieces:return None
     out={**q};offset=0;indices=[]
     for piece in pieces:indices.append(piece['indices']+offset);offset+=len(piece['positions'])
-    for k in ('positions','normals','uv0','colors'):
+    for k in ATTRIBUTES:
         if q.get(k) is not None:out[k]=np.concatenate([piece[k] for piece in pieces])
     faces=np.concatenate(indices);keys=np.sort(np.round(out['positions'][faces],7).view([('',float)]*3).reshape(-1,3),axis=1)
     # Vertical faces exactly on a triangulation diagonal belong to only one section.
@@ -93,9 +95,9 @@ def cap_horizontal(p,y,up=True):
             tris.extend(v)
     if not tris:return p
     extra=np.asarray(tris);out={**p};n=len(pos);out['positions']=np.concatenate([pos,extra]);out['indices']=np.concatenate([faces,np.arange(n,n+len(extra)).reshape(-1,3)])
-    for key in ['normals','uv0','colors']:
+    for key in ['normals','uv0','uv1','uv2','uv3','colors']:
         if p.get(key) is None:continue
-        old=np.asarray(p[key]);values=np.tile([0,1 if up else -1,0],(len(extra),1)) if key=='normals' else extra[:,[0,2]] if key=='uv0' else np.tile(old[0],(len(extra),1));out[key]=np.concatenate([old,values])
+        old=np.asarray(p[key]);values=np.tile([0,1 if up else -1,0],(len(extra),1)) if key=='normals' else extra[:,[0,2]] if key.startswith('uv') else np.tile(old[0],(len(extra),1));out[key]=np.concatenate([old,values])
     return out
 
 

@@ -1,0 +1,59 @@
+"""Desktop file selection without a Tk dependency on Windows."""
+import ctypes
+import os
+from ctypes import wintypes
+
+
+class OpenFileNameW(ctypes.Structure):
+    _fields_ = [
+        ('lStructSize', wintypes.DWORD), ('hwndOwner', wintypes.HWND),
+        ('hInstance', wintypes.HINSTANCE), ('lpstrFilter', wintypes.LPCWSTR),
+        ('lpstrCustomFilter', wintypes.LPWSTR), ('nMaxCustFilter', wintypes.DWORD),
+        ('nFilterIndex', wintypes.DWORD), ('lpstrFile', wintypes.LPWSTR),
+        ('nMaxFile', wintypes.DWORD), ('lpstrFileTitle', wintypes.LPWSTR),
+        ('nMaxFileTitle', wintypes.DWORD), ('lpstrInitialDir', wintypes.LPCWSTR),
+        ('lpstrTitle', wintypes.LPCWSTR), ('Flags', wintypes.DWORD),
+        ('nFileOffset', wintypes.WORD), ('nFileExtension', wintypes.WORD),
+        ('lpstrDefExt', wintypes.LPCWSTR), ('lCustData', ctypes.c_ssize_t),
+        ('lpfnHook', ctypes.c_void_p), ('lpTemplateName', wintypes.LPCWSTR),
+        ('pvReserved', ctypes.c_void_p), ('dwReserved', wintypes.DWORD),
+        ('FlagsEx', wintypes.DWORD),
+    ]
+
+
+def choose_html_file():
+    if os.name != 'nt':
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            return filedialog.askopenfilename(parent=root, title='Link original Road Agent HTML',
+                                             filetypes=[('Road Agent HTML', '*.html')])
+        finally:
+            root.destroy()
+    # The Windows common dialog runs on this request thread. No Tk/Tcl or
+    # external helper process is required. NOCHANGEDIR preserves server paths.
+    library = ctypes.WinDLL('comdlg32', use_last_error=True)
+    choose = library.GetOpenFileNameW
+    choose.argtypes = [ctypes.POINTER(OpenFileNameW)]
+    choose.restype = wintypes.BOOL
+    error = library.CommDlgExtendedError
+    error.argtypes = []
+    error.restype = wintypes.DWORD
+    filename = ctypes.create_unicode_buffer(32768)
+    options = OpenFileNameW()
+    options.lStructSize = ctypes.sizeof(options)
+    options.lpstrFilter = 'Road Agent HTML (*.html)\0*.html\0\0'
+    options.nFilterIndex = 1
+    options.lpstrFile = ctypes.cast(filename, wintypes.LPWSTR)
+    options.nMaxFile = len(filename)
+    options.lpstrTitle = 'Link original Road Agent HTML file'
+    options.lpstrDefExt = 'html'
+    options.Flags = 0x80000 | 0x1000 | 0x800 | 0x8 | 0x2000000
+    if choose(ctypes.byref(options)):
+        return filename.value
+    code = error()
+    if code:
+        raise OSError('Windows file chooser could not open (code 0x%04x).' % code)
+    return ''  # Cancelled, rather than a failed link.

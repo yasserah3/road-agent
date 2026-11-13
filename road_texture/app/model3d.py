@@ -521,6 +521,8 @@ def write_glb_scene(path, meshes, materials, images):
                      "NORMAL": add_acc(p["normals"].astype(np.float32), 5126, "VEC3", 34962)}
             if p.get("uv0") is not None:
                 attrs["TEXCOORD_0"] = add_acc(p["uv0"].astype(np.float32), 5126, "VEC2", 34962)
+            for channel in range(1,4):
+                if p.get('uv'+str(channel)) is not None:attrs['TEXCOORD_'+str(channel)]=add_acc(p['uv'+str(channel)].astype(np.float32),5126,'VEC2',34962)
             if p.get("colors") is not None:
                 attrs["COLOR_0"] = add_acc(p["colors"].astype(np.float32), 5126, "VEC4", 34962)
             if p.get("uv0") is not None and "normalTexture" in materials[p["material"]]:

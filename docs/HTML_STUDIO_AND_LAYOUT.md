@@ -1,0 +1,76 @@
+# Materials, linked HTML, UI Toolkit and geometry-based Layout
+
+These features use the existing workspace. They do not require a cloud API, model download or subscription.
+
+## 1. Imported object materials
+
+In **3D → Independent imported scene**, expand an object and choose **Materials…**. The same button is available for imported objects in Generate.
+
+1. Select a material slot. Its assigned parts glow blue in the orbitable object preview. The highlight can be turned off to judge the material itself.
+2. Choose **Import standard material** or **Import UDIM material**, then select all the maps together.
+3. Review each filename's channel. Choose DirectX or OpenGL for normal maps whose convention is not in the filename. For UDIMs, review each tile number. An unwanted map can be ignored.
+4. Enter the material name, create it, then choose its library card to assign it to the selected slot. **Restore original slot** removes that object's override.
+
+Supported channels: base colour, specular, roughness **or** glossiness, ambient occlusion, opacity and normal. Glossiness is inverted into roughness; DirectX normal green is inverted into OpenGL convention. Opacity is combined with base-colour alpha. Specular and AO remain separate PBR textures. PNG, JPEG, TIFF, TGA, BMP and WebP are decoded by Pillow; convert unsupported encodings to PNG/TIFF.
+
+UDIM filenames use tile numbers such as 1001, 1002 and 1011. The material is baked into a bounded atlas, and only the selected slot's UVs are remapped. Sparse/missing channel tiles use neutral defaults and are reported. Atlas dimensions are capped at 4096 pixels to bound memory. This trades resolution for portability with very large tile sets.
+
+Original uploaded geometry and materials are retained. Per-object overrides create a derived GLB and change its revision, so scene and floor exports refresh. A linked HTML scene can also edit its embedded material slots even when its original object is not in the current workspace; those changes are saved in that HTML project.
+
+## 2. Link an exported HTML scene
+
+Open **3D → Linked HTML projects → Link original HTML…** and select a Road Agent export. Chrome/Edge use the browser's file handle and ask for write permission once; the local native file picker is the fallback. **Import HTML copy…** deliberately works on a managed copy and does not claim to update the original.
+
+The linked scene is restored into the main 3D viewport. You can edit lighting, rotate/replace skies, add objects, import the generated road, select/transform/delete scene objects, change materials, and edit building properties and units. New floor outlines require the source object in this workspace; already embedded floors remain available in the viewer. Unit images already embedded in the HTML remain usable, and new uploads can be added.
+
+- **Update view** and **Update HTML** save the active linked project. With an original file linked, they also write that file.
+- **Open linked viewer** opens its managed URL. Scene contents and UI changes arrive automatically without reloading the page or replacing its canvas.
+- **HDRIs included in this HTML** removes/adds existing skies; **Export skies** also lets you add workspace HDRIs. Physical sky is always available.
+- **UI Toolkit…** edits the same project in a separate window.
+- Opening a normal imported scene or generating a new road scene closes the linked editing context, so that operation cannot accidentally overwrite the previously linked file.
+
+A previously open export needs **one initial reopen** after linking to load the live client. Later updates are automatic. Keep the local app running for live updates; the saved HTML remains portable when the app is closed. If browser file permission expires, allow access again when saving. A native-linked original has a `.before-link.html` backup beside it.
+
+Project data lives in `workspace/html-projects`. UI drags are small drafts, separate from the large scene snapshot. UI-only updates do not parse/reload geometry. Scene replacement reuses the renderer and canvas, releases old resources and reconnects selection, floor controls, lighting and navigation.
+
+## 3. UI Toolkit
+
+Choose a project or link its original HTML in the Toolkit window. The inventory is grouped as **Header, Tabs, Panels, Footer, Other, Created**. Search by element name/ID. IDs and interaction bindings remain intact.
+
+For each selected element you can change its style (glossy, gradient, flat, outlined, glass or soft), text, anchor, size, X/Y position, font size, padding, radius, colours, opacity, visibility and image. The inventory also picks up controls created at runtime, such as floor/unit buttons. Preview changes are immediate. **Update UI** embeds them in the HTML and updates linked viewers.
+
+Enable **Live edit this element in the browser**, then drag it in the preview or linked viewer. The blue bottom-right handle resizes it. The Toolkit receives the dimensions as a draft; **Update UI** commits them. Escape clears the selection overlay. Live edit temporarily captures clicks on that element so its normal behavior does not fire while moving it.
+
+The **UI engine** is a small deterministic command interpreter, not a general AI model. It needs no API or downloaded model. It supports create, move, resize, style, rename, hide, show and delete. Unknown or ambiguous requests ask for clarification rather than executing code.
+
+Examples:
+
+```text
+create a tab "Amenities" in the bottom right with glossy style the same style the other tabs have
+resize tab "Amenities" width 260 px height 70 px
+move the selected tab to top right
+change all tabs to gradient
+rename "mode" to "Navigate"
+```
+
+Missing width/height or X/Y values are requested one at a time, with focus in the numeric field. Enter moves to the next value. Supplied values are reused. New elements have **appearance only**; no click behavior is invented. Commands can target newly created, unsaved UI elements as well as the original inventory.
+
+## 4. Layout → Import geometry
+
+1. In **Layout**, choose **Import geometry…**.
+2. Choose the full material-bearing GLB, FBX or OBJ, map resolution and outline tolerance, then **Generate**. An embedded-texture GLB is the reliable interchange format. FBX uses installed Blender for conversion.
+3. Review the projected colour/silhouette, parallax height and normal maps, face count, dimensions and measured outline approximation settings.
+4. Choose **Import shape**, **Import maps** or **Import both**. The window closes and those inputs appear in Layout.
+5. Supply the remaining input yourself if needed, adjust relief depth, then **Generate surface**. Preview it or add it to an imported scene.
+
+The output shape is entirely flat: no source height, façade detail or small geometry is retained. Its concavities, courtyard holes and separate islands are preserved while its outline is simplified and triangulated. Projection is raster-based; the reported simplification tolerance and pixel error describe its approximation. Complex silhouettes may require more faces than a rectangle. Maps retain top-facing source material appearance and encode source height as **small surface parallax**, not measured terrain elevation. The maximum relief depth is 0.2 m.
+
+You can mix a generated shape with an uploaded image, generated maps with an uploaded plane, or upload both as before. The surface's parallax metadata and packed height texture are included in new HTML exports too.
+
+Generation runs in a background job with progress. Inputs are limited to 256 MB and 3 million triangles per bake; map resolution is 512, 1024 or 2048. The scene receives only the lightweight generated surface; the source stays in the workspace for recovery.
+
+## Validation
+
+The integrated acceptance suites are `tests/studio_updates_test.py`, `tests/studio-runtime.test.mjs`, `tests/html-live-client.test.mjs` and `tests/html-file-handle.test.mjs`. They cover actual saved files, route integration, map conversion, material-slot identity, UV remapping, live revisions/drafts, resource replacement, scene persistence, baked-light round trips, silhouette geometry and generated/uploaded input combinations.
+
+Browser checks verified importing an exported HTML into Toolkit, sequential width/height prompts, creating an inherited glossy tab, changing its style and saving. The in-app browser has WebGL disabled; native Chrome automation stopped because its URL could not be verified. GPU rendering and interactive 3D visual acceptance therefore still require a WebGL-enabled browser. Automated CPU/HTTP tests do not claim to replace that visual check.

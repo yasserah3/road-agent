@@ -5666,6 +5666,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       if(!K.foliage){
         const properties=document.createElement('button');properties.type='button';properties.className='btn secondary';properties.textContent='Building properties';
         properties.addEventListener('click',ev=>{ev.stopPropagation();openSourceProperties(o);});row.append(properties);
+        const materials=document.createElement('button');materials.type='button';materials.className='btn secondary';materials.textContent='Materials…';materials.onclick=ev=>{ev.stopPropagation();window.openObjectMaterials(o,{onChange:async()=>{await loadObjects();window.dispatchEvent(new Event('scene-objects-changed'));}});};row.append(materials);
       }
       list.appendChild(row);
     });

@@ -1,6 +1,8 @@
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
 import {sanitizeObjectInfo} from './web-selection.js';
+import {applySurfaceRelief} from './surface-relief.js';
+import {replaceWebScene} from './web-scene-update.js';
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
@@ -79,7 +81,10 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
-      const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{}; materials.set(m, c);
+      const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
+      if(m.userData?.surface_relief)c.userData.surface_relief={...m.userData.surface_relief};
+      else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m};
+      materials.set(m, c);
       for (const key of Object.keys(c)) if (c[key] && c[key].isRenderTargetTexture) c[key] = null;
       return c;
     };
@@ -112,9 +117,10 @@ export async function loadWebLibraries() {
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
-  const objects=new Map(),images=new Map();state.floorCatalog={};state.floorImages={};state.floorsIncluded=true;
+  const objects=new Map(),images=new Map(Object.entries(state.floorImages||{}).map(([key,url])=>[url,key]));state.floorCatalog=state.floorCatalog||{};state.floorImages=state.floorImages||{};state.floorsIncluded=true;
   const walk=node=>{const info=node.userData?.road_object;if((!info?.scene_role||info.scene_role==='building')&&(info?.kind==='building'||['fbx','glb','obj'].includes(info?.format)) && /^[0-9a-f]{12}$/.test(info.object_id||''))objects.set(info.object_id,info);for(const child of node.children||[])walk(child);};walk(state.scene.object);
   for(const [id,info] of objects){
+    if(state.floorCatalog[id])continue;
     const query=new URLSearchParams({revision:info.floor_revision||'',source_revision:info.source_revision??-1});
     const response=await fetcher(new URL('/api/objects/'+id+'/floors?'+query,import.meta.url));
     if(!response.ok){let detail='Cannot export the building floors.';try{detail=(await response.json()).detail||detail;}catch(_){}throw new Error(detail);}
@@ -150,8 +156,9 @@ function propertyImageIds(state) {
 
 export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
   const ids=propertyImageIds(state);
-  state.propertyImages={};
+  const previous=state.propertyImages||{};state.propertyImages={};
   for(const id of ids){
+    if(previous[id]){state.propertyImages[id]=previous[id];continue;}
     const response=await fetcher(new URL('/api/property-images/'+id,import.meta.url));
     if(!response.ok)throw new Error('A building image is missing. Choose its image again before exporting.');
     const bytes=new Uint8Array(await response.arrayBuffer());
@@ -177,6 +184,7 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     UNPACK_IMAGES(data.scene);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief)APPLY_SURFACE_RELIEF(THREE,m,m.roughnessMap,m.userData.surface_relief.depth_m);});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     const renderer = new THREE.WebGLRenderer({antialias: true});
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
@@ -199,8 +207,8 @@ async function viewerRuntime() {
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain(); };
     home();
     const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
-    const lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
-    const shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
+    let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    let shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
     window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
     const mode = document.getElementById('mode');
@@ -294,12 +302,26 @@ async function viewerRuntime() {
       return done;
     };
     window.addEventListener('road-building-cleared',()=>{heroAbort?.abort();heroMoving=false;renderer.domElement.style.pointerEvents='';});
-    const selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
-    const search=setupBuildingSearch({selection,onFocus:()=>{}});
+    let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+    let search=setupBuildingSearch({selection,onFocus:()=>{}});
     const {setupWebFloors}=await import(moduleURL(libs.floors));
     floors=setupWebFloors({THREE,OrbitControls,selection,data,city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
-    window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    const updateState=async next=>{
+      // Keep the page and canvas alive; rebuild controllers against the updated objects.
+      await REPLACE_WEB_SCENE(THREE,scene,next,UNPACK_IMAGES,()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
+      applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
+      renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
+      camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);home();navigation.setPickScene(scene);
+      lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
+      shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
+      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+      search=setupBuildingSearch({selection,onFocus:()=>{}});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
+      window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
+    };
+    window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors,updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
@@ -311,7 +333,7 @@ async function viewerRuntime() {
 
 export function buildWebHTML(state, libraries) {
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
-  const runtime = viewerRuntime.toString().replace('UNPACK_IMAGES', '(' + unpackImages.toString() + ')');
+  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>

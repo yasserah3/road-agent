@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 8
+VERSION = 9
 
 
 def plan(model, index, base):
@@ -94,9 +94,14 @@ def build_imported(folder,meta):
     signature=hashlib.sha256(json.dumps([VERSION,meta.get('content_revision'),definitions,units],sort_keys=True).encode()).hexdigest()[:20]
     target=Path(folder)/'floor-views'/signature;manifest=target/'manifest.json'
     if manifest.exists():return target,json.loads(manifest.read_text())
-    target.mkdir(parents=True,exist_ok=True);parts=OB.load_saved(Path(folder));images=[];materials=[];meshes=[]
-    scatter={'objects':{'imported':{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'imported','object':'imported','x':0,'y':0,'a':0}]}]}
-    M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
+    target.mkdir(parents=True,exist_ok=True);images=[];materials=[];meshes=[];native=None
+    if (Path(folder)/'native-ref.json').exists():
+        from app import native_glb as NG
+        from app.object_materials import derived_source
+        ref=json.loads((Path(folder)/'native-ref.json').read_text());native,native_binary=NG.extract(derived_source(Path(folder),(Path(folder)/ref['source']).resolve()),ref['nodes'],np.asarray(ref['transform']));meshes=NG.geometry(native,native_binary);materials=__import__('copy').deepcopy(native['materials'])
+    else:
+        parts=OB.load_saved(Path(folder));scatter={'objects':{'imported':{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'imported','object':'imported','x':0,'y':0,'a':0}]}]}
+        M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
     floors=[]
     for definition in sorted(definitions,key=lambda f:f['elevation_m']):
         if definition.get('kind')=='roof':continue
@@ -119,6 +124,7 @@ def build_imported(folder,meta):
             output.append({'name':'Solid floor shell','primitives':[solid_shell(definition['outline'],base,base+height-.06,definition['wall_thickness_m'],capmat,add_floor=not bool(slabs))]})
         if not output:raise ValueError('Floor '+str(number)+' contains no imported geometry. Adjust its elevation, height or outline.')
         identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images)
+        if native is not None:NG.retain_material_resources(path,native,native_binary)
         bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2];rooms=[]
         for u in own:
             r=u.get('bounds',bounds);x,z,X,Z=r

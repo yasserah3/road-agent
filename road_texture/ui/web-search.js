@@ -37,6 +37,7 @@ export function frameBuilding(THREE,camera,controls,bounds,{aspect=camera.aspect
 }
 
 export function setupBuildingSearch({selection,onFocus}) {
+  const listeners=[];const listen=(target,...args)=>{target.addEventListener(...args);listeners.push(()=>target.removeEventListener(...args));};const unlisten=()=>listeners.splice(0).forEach(off=>off());
   const $=id=>document.getElementById(id),panel=$('buildingSearchPanel'),toggle=$('buildingSearchToggle');
   const rows=createBuildingDirectory(selection.list()),pageSize=50;
   const facets={category:buildingFacets(rows,'category'),status:buildingFacets(rows,'status')};
@@ -47,7 +48,7 @@ export function setupBuildingSearch({selection,onFocus}) {
     if(on)$('buildingSearchInput').focus();
   };
   for(const [key,id,label] of [['category','buildingCategoryFilter','categories'],['status','buildingStatusFilter','statuses']]){
-    const all=document.createElement('option');all.value='';all.textContent='All '+label;$(id).append(all);
+    const all=document.createElement('option');all.value='';all.textContent='All '+label;$(id).replaceChildren(all);
     for(const value of facets[key]){const option=document.createElement('option');option.value=JSON.stringify(value);option.textContent=value||'Not set';$(id).append(option);}
     $(id).disabled=!rows.length;
   }
@@ -77,18 +78,18 @@ export function setupBuildingSearch({selection,onFocus}) {
     render();
   };
   const read=()=>{state={query:$('buildingSearchInput').value,category:$('buildingCategoryFilter').value===''?null:JSON.parse($('buildingCategoryFilter').value),status:$('buildingStatusFilter').value===''?null:JSON.parse($('buildingStatusFilter').value)};};
-  $('buildingSearchInput').addEventListener('input',()=>{read();clearTimeout(timer);timer=setTimeout(apply,150);});
-  for(const id of ['buildingCategoryFilter','buildingStatusFilter'])$(id).addEventListener('change',()=>{read();apply();});
+  listen($('buildingSearchInput'),'input',()=>{read();clearTimeout(timer);timer=setTimeout(apply,150);});
+  for(const id of ['buildingCategoryFilter','buildingStatusFilter'])listen($(id),'change',()=>{read();apply();});
   const clear=()=>{clearTimeout(timer);state={query:'',category:null,status:null};$('buildingSearchInput').value='';$('buildingCategoryFilter').value='';$('buildingStatusFilter').value='';selection.clear();apply();};
   $('buildingSearchClear').onclick=clear;$('buildingSearchClose').onclick=()=>setOpen(false);
   $('buildingSearchPrevious').onclick=()=>{if(page>0){page--;render();}};
   $('buildingSearchNext').onclick=()=>{if((page+1)*pageSize<matches.length){page++;render();}};
   toggle.onclick=()=>setOpen(panel.hidden);
-  window.addEventListener('road-building-selected',()=>{if(window.innerWidth<=900)setOpen(false);});
-  window.addEventListener('keydown',event=>{if(event.key==='Escape')setOpen(false);});
-  for(const id of ['lightingToggle','buildingInfoToggle'])$(id).addEventListener('click',()=>{if(window.innerWidth<=900)setOpen(false);});
+  listen(window,'road-building-selected',()=>{if(window.innerWidth<=900)setOpen(false);});
+  listen(window,'keydown',event=>{if(event.key==='Escape')setOpen(false);});
+  for(const id of ['lightingToggle','buildingInfoToggle'])listen($(id),'click',()=>{if(window.innerWidth<=900)setOpen(false);});
   render();
-  return {clear,setQuery:(patch={})=>{
+  return {dispose:()=>{clearTimeout(timer);unlisten();},clear,setQuery:(patch={})=>{
       const next={...state,query:String(patch.query??state.query).slice(0,200)};
       for(const key of ['category','status'])if(patch[key]!==undefined){
         if(patch[key]===null)next[key]=null;

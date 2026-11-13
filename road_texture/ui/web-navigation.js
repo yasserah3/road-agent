@@ -1,8 +1,8 @@
 // Road Agent's ground-aware wheel navigation, shared by standalone viewers and tests.
 export function createWebNavigation(THREE, camera, controls, settings = {}) {
-  const groundY = Number.isFinite(settings.groundY) ? settings.groundY : 0;
+  let groundY = Number.isFinite(settings.groundY) ? settings.groundY : 0;
   const eyeHeight = 1.6, minimumHeight = 0.6;
-  const limit = Number.isFinite(settings.maxDistance) && settings.maxDistance > 0 ? settings.maxDistance : 2500;
+  let limit = Number.isFinite(settings.maxDistance) && settings.maxDistance > 0 ? settings.maxDistance : 2500;
   controls.maxDistance = limit;
   controls.maxPolarAngle = Math.PI * 0.495;
   controls.enableZoom = false;
@@ -81,5 +81,6 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
     if (!free) controls.update();
     constrain();
   };
-  return {zoom, constrain, translate, beginOrbit, orbit, setPickScene:scene=>{pickScene=scene;}, setScrollSpeed, get scrollSpeed(){return scrollSpeed;}, groundY, eyeHeight, minimumHeight, maxDistance: limit};
+  const configure=next=>{groundY=Number.isFinite(next?.groundY)?next.groundY:0;limit=Number.isFinite(next?.maxDistance)&&next.maxDistance>0?next.maxDistance:2500;controls.maxDistance=limit;orbitPivot=null;};
+  return {zoom, constrain, translate, beginOrbit, orbit,configure,setPickScene:scene=>{pickScene=scene;}, setScrollSpeed, get scrollSpeed(){return scrollSpeed;},get groundY(){return groundY;}, eyeHeight, minimumHeight,get maxDistance(){return limit;}};
 }

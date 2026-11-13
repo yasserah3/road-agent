@@ -188,7 +188,9 @@ def render_native(root,objects,doc,meta_for):
         else:ref=json.loads(refpath.read_text())
         a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
         info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
-        entries.append(((objects/item['object_id']/ref['source']).resolve(),ref['nodes'],pose@np.asarray(ref['transform']),info))
+        from app.object_materials import derived_source
+        source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
+        entries.append((source,ref['nodes'],pose@np.asarray(ref['transform']),info))
     if not path.exists():NG.merge(entries,path)
     return {**doc,'layers':layers,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'model':path.name,'content_revision':signature,'objects':len(entries),'materials':0}
 

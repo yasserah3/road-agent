@@ -8,7 +8,7 @@ ANCHORS=('top-left','top-center','top-right','center-left','center','center-righ
 
 def plan(command,elements=()):
  text=str(command).strip()[:2000];low=text.lower()
- action=next((action for action,words in [('create',r'create|add|make a|new'),('move',r'move|position|place'),('resize',r'resize|bigger|smaller|larger|dimensions'),('style',r'style|glossy|gradient|flat|outlined|glass|soft'),('hide',r'hide'),('show',r'show'),('delete',r'delete|remove')] if re.search(r'\b(?:'+words+r')\b',low)),None)
+ action=next((action for action,words in [('create',r'create|add|make a|new'),('move',r'move|position|place'),('resize',r'resize|bigger|smaller|larger|dimensions|width|height|length|wider|taller|narrower|shorter'),('text',r'rename|text'),('style',r'style|glossy|gradient|flat|outlined|glass|soft'),('hide',r'hide'),('show',r'show'),('delete',r'delete|remove')] if re.search(r'\b(?:'+words+r')\b',low)),None)
  if action is None:return {'status':'clarify','message':'Use create, move, resize, style, hide, show or delete, and name the UI element.'}
  kind=next((k for k in KINDS if re.search(r'\b'+k+r's?\b',low)),None)
  style=next((s for s in STYLES if re.search(r'\b'+s+r'\b',low)),None)
@@ -33,11 +33,13 @@ def plan(command,elements=()):
   for key in ('x','y'):
    if key not in values:fields.append({'key':key,'label':key.upper()+' (px)','min':0,'max':10000})
  if action=='style' and style is None:return {'status':'clarify','message':'Choose a style: '+', '.join(STYLES)+'.'}
+ if action=='text' and len(quoted)<2:return {'status':'clarify','message':'Quote the target ID and replacement text, for example: rename "mode" to "Navigate".'}
  inherit=action=='create' and bool(re.search(r'\bsame\b|\bmatch\b',low))
  source=next((e for e in candidates if e.get('kind')==kind),None)
  if inherit and source is None:return {'status':'clarify','message':'Select the existing element whose style should be copied.'}
  result={'status':'needs_values' if fields else 'ready','command':text,'action':action,'target':selector,'kind':kind,'style':style,'anchor':anchor,'values':values,'fields':fields,'label':quoted[0] if quoted and action=='create' else 'New '+str(kind),'appearance_only':True}
  if inherit:result['style_source']=source['id']
+ if action=='text':result['text']=quoted[-1]
  return validate(result)
 
 def validate(command_plan):

@@ -95,6 +95,8 @@ def _from_trimesh(path, preserve_scene=False):
             fac = getattr(mat, "baseColorFactor", None)
             if fac is not None:
                 colour = tuple(np.asarray(fac, float).ravel()[:4] / (255.0 if np.max(fac) > 1 else 1.0))
+            elif hasattr(mat,'baseColorFactor'):
+                colour = (1.0,1.0,1.0,1.0)
             elif getattr(mat, "diffuse", None) is not None:
                 colour = tuple(np.asarray(mat.diffuse, float).ravel()[:4] / 255.0)
         elif getattr(vis, "kind", None) == "vertex":
@@ -486,7 +488,8 @@ def load_saved(folder):
         from app import native_glb as NG
         ref=json.loads((folder/'native-ref.json').read_text());path=folder/'native-local.glb'
         if not path.exists():
-            doc,binary=NG.extract((folder/ref['source']).resolve(),ref['nodes'],np.asarray(ref['transform']));NG.write(path,doc,binary)
+            from app.object_materials import derived_source
+            doc,binary=NG.extract(derived_source(folder,(folder/ref['source']).resolve()),ref['nodes'],np.asarray(ref['transform']));NG.write(path,doc,binary)
         return _from_trimesh(path,preserve_scene=True)
 
     z = np.load(folder / "geometry.npz")
