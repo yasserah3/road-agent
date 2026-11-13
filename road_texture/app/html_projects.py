@@ -219,7 +219,7 @@ def register(app,work,ui):
         try:
             p=store.load(identity)
             if not secrets.compare_digest(token,p['token']):raise HTTPException(403,'Invalid project link.')
-            result={k:p[k] for k in ('revision','scene_revision','ui_revision')}
+            result={k:p[k] for k in ('revision','scene_revision','ui_revision')};result['drafts']=p.get('drafts',{})
             if scene_since!=p['scene_revision']:result['state']=p['state']
             if ui_since!=p['ui_revision']:result['ui']=p['ui']
             return Response(script_json(result),media_type='application/json',headers={'Access-Control-Allow-Origin':'*','Cache-Control':'no-store'})
@@ -238,6 +238,19 @@ def register(app,work,ui):
                 command=payload.get('command','')+' "'+str(payload['target']).replace('"','')+'"';plan=UC.plan(command,elements)
             if payload.get('answers'):plan=UC.supply(plan,payload['answers'])
             return plan
+        except (ValueError,KeyError,TypeError) as e:fail(e)
+    @app.post('/api/html-projects/{identity}/preview')
+    def preview(identity:str,payload:dict):
+        try:
+            values=payload.get('ui',{})
+            if not isinstance(values,dict) or len(values)>2000:raise ValueError('Invalid UI preview.')
+            with store.lock:
+                p=store.load(identity);drafts=dict(p.get('drafts',{}))
+                for key,value in values.items():
+                    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.:-]{0,120}',key):raise ValueError('Invalid UI element.')
+                    drafts[key]={**clean_element({**value,'id':key}),'_draft_time':time.time()}
+                path=store.path(p)/'drafts.json';temp=path.with_suffix('.tmp');temp.write_text(json.dumps(drafts),encoding='utf-8');temp.replace(path)
+            return {'ok':True}
         except (ValueError,KeyError,TypeError) as e:fail(e)
     @app.post('/api/html-projects/{identity}/draft')
     async def draft(identity:str,token:str,request:Request):
