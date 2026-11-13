@@ -90,6 +90,17 @@ class StudioUpdates(unittest.TestCase):
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
+    def test_button_actions_persist_and_incomplete_or_unsafe_actions_do_not_save(self):
+        p,original=self.project(True)
+        button={'id':'linkButton','kind':'button','created':True,'text':'Website','action':{'type':'open_link','url':'https://example.com'},'css':{}}
+        result=self.ok(self.client.post('/api/html-projects/'+p['id'],json={'revision':p['revision'],'ui':{'linkButton':button}}))
+        self.assertEqual(result['ui']['linkButton']['action']['url'],'https://example.com')
+        self.assertIn('async function runButtonAction',original.read_text(encoding='utf-8'));before=original.read_bytes()
+        for action in [{'type':'open_link'},{'type':'open_link','url':'javascript:alert(1)'},{'type':'execute','script':'alert(1)'}]:
+            button['action']=action
+            self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':result['revision'],'ui':{'linkButton':button}}).status_code,400)
+            self.assertEqual(original.read_bytes(),before)
+
     def test_slider_settings_survive_html_save_and_reject_invalid_range(self):
         p,original=self.project(True)
         value={'id':'speedSlider','kind':'slider','created':True,'text':'Speed','slider':{'min':0,'max':50,'step':0.5,'value':12,'target':'walkSpeed'},'css':{'width':'260px','height':'90px'}}

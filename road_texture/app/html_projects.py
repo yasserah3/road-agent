@@ -10,6 +10,7 @@ import time
 import uuid
 from collections import OrderedDict
 from app import ui_commands as UC
+from app import button_actions as BA
 
 def script_json(value):return json.dumps(value,separators=(',',':')).replace('<','\\u003c').replace('\u2028','\\u2028').replace('\u2029','\\u2029')
 def block(html,identity):
@@ -71,12 +72,13 @@ def clean_inventory(items):
 
 def clean_element(value):
     result={}
-    for key in ('id','kind','tag','label','text','image','parent','anchor','style','style_source','created','hidden','live','slider'):
+    for key in ('id','kind','tag','label','text','image','parent','anchor','style','style_source','created','hidden','live','slider','action'):
         if key in value:result[key]=value[key]
     if result.get('style') not in (*UC.STYLES,None,'original'):raise ValueError('Unknown UI style.')
     if result.get('anchor') not in (*UC.ANCHORS,None,''):raise ValueError('Unknown UI anchor.')
     if 'image' in result and result['image'] and not re.match(r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$',result['image']):raise ValueError('Use an uploaded PNG, JPEG or WebP image.')
     if 'slider' in result:result['slider']=UC.slider_values(result['slider'])
+    if 'action' in result:result['action']=BA.validate(result['action'],partial=True)
     styles={}
     for k,v in value.get('css',{}).items():
         if k not in STYLE_KEYS:raise ValueError('Unsupported style property: '+k)
@@ -118,7 +120,7 @@ class ProjectStore:
         html=(self.path(p)/'template.html').read_text(encoding='utf-8');html=replace_block(html,'road-scene',p['state'])
         html=re.sub(r'<script\b[^>]*id=["\']road-project-(?:data|client)["\'][^>]*>.*?</script\s*>','',html,flags=re.S|re.I)
         config={'project':p['id'],'base':p['base'],'token':p['token'],'scene_revision':p['scene_revision'],'ui_revision':p['ui_revision'],'ui':p['ui']}
-        script=(self.ui/'html-live-client.js').read_text(encoding='utf-8')
+        script=(self.ui/'ui-button-actions.js').read_text(encoding='utf-8').replace('export async function runButtonAction','async function runButtonAction')+'\n'+(self.ui/'html-live-client.js').read_text(encoding='utf-8')
         addition='<script id="road-project-data" type="application/json">'+script_json(config)+'</script><script id="road-project-client">'+script.replace('</script','<\\/script')+'</script>'
         return html.replace('</body>',addition+'</body>')
     def persist(self,p):
@@ -160,6 +162,7 @@ class ProjectStore:
                 if identity not in known and not value.get('created'):raise ValueError('Unknown UI element.')
                 if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.:-]{0,120}',identity):raise ValueError('Invalid element identity.')
                 p['ui'][identity]=clean_element(value)
+                if 'action' in p['ui'][identity]:p['ui'][identity]['action']=BA.validate(p['ui'][identity]['action'])
             p['ui_revision']+=1
             p.pop('drafts',None)
         p['revision']+=1;self.persist(p)

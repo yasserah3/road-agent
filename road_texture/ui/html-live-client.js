@@ -56,6 +56,14 @@
  document.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y,r=drag.rect;if(Math.hypot(dx,dy)<3&&!drag.moved)return;drag.moved=true;Object.assign(drag.el.style,{position:'fixed',margin:'0',transform:'none',right:'auto',bottom:'auto',left:(drag.resize?r.left:r.left+dx)+'px',top:(drag.resize?r.top:r.top+dy)+'px',width:(drag.resize?Math.max(20,r.width+dx):r.width)+'px',height:(drag.resize?Math.max(20,r.height+dy):r.height)+'px'});for(const key of ['position','margin','transform','right','bottom','left','top','width','height'])drag.el.style.setProperty(key,drag.el.style[key],'important');frame(drag.el);if(Date.now()-lastPublish>80){lastPublish=Date.now();publishDrag(dragValue());}e.preventDefault();e.stopImmediatePropagation();},{capture:true});
  document.addEventListener('pointerup',e=>{if(!drag)return;if(!drag.moved){drag=null;e.preventDefault();e.stopImmediatePropagation();return;}const value=dragValue();publishDrag(value);current[drag.id]=value;apply(current);frame(drag.el);drag=null;e.preventDefault();e.stopImmediatePropagation();},{capture:true});
  document.addEventListener('click',e=>{const el=live(e.target);if(el&&(pickMode||current[el.dataset.rtaUi]?.live)){e.preventDefault();e.stopImmediatePropagation();}},{capture:true});
+ document.addEventListener('click',e=>{
+  if(pickMode)return;let el=live(e.target);while(el&&!current[el.dataset.rtaUi]?.action)el=el.parentElement?.closest?.('[data-rta-ui]');
+  const entry=el&&current[el.dataset.rtaUi];if(!entry?.action||entry.action.type==='none'||entry.live)return;
+  e.preventDefault();e.stopImmediatePropagation();
+  Promise.resolve().then(()=>runButtonAction(entry.action,window)).catch(error=>{
+   let note=document.getElementById('roadActionStatus');if(!note){note=document.createElement('div');note.id='roadActionStatus';note.dataset.roadInternal='';note.setAttribute('role','status');note.style.cssText='position:fixed;bottom:100px;left:18px;max-width:420px;background:#30271a;color:#ffe3ab;padding:12px;border:1px solid #dcb66f;border-radius:8px;z-index:2147483645';document.body.append(note);}note.textContent=error.message;
+  });
+ },{capture:true});
  function scan(){
   if(!document.querySelectorAll)return;
   const elements=[],tags='header,footer,nav,aside,section,button,label,h1,h2,h3,p,img,select,input,div,a,span,dl,dt,dd';let added=false;
