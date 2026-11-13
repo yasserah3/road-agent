@@ -1,6 +1,7 @@
+import {changedUIIds} from './ui-edit-state.js';
 import {setupPreviewViewport} from './preview-viewport.js';
 import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission} from './html-project-api.js';
-const $=id=>document.getElementById(id);let project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
+const $=id=>document.getElementById(id);let savedUI={},project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
 const status=t=>$('toolkitStatus').textContent=t;
 const log=t=>{const el=$('commandLog');el.textContent+='\n'+t;el.scrollTop=el.scrollHeight;};
 function elements(){return [...new Map([...(project?.inventory||[]),...Object.values(ui).filter(v=>v.created)].map(e=>[e.id,{...e,...ui[e.id],label:ui[e.id]?.text||e.label}])).values()];}
@@ -9,28 +10,34 @@ let previewTimer=null,previewSending=false,previewQueued=false;
 const liveChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('road-ui-live'):null;
 async function sendLivePreview(){
  if(!project)return;if(previewSending){previewQueued=true;return;}previewSending=true;
- try{const uiLive=Object.fromEntries(Object.entries(ui).filter(([,v])=>v.live));await post('/api/html-projects/'+project.id+'/preview',{ui:uiLive});}
+ try{const uiLive=ui;await post('/api/html-projects/'+project.id+'/preview',{ui:uiLive});}
  catch(e){status('Live preview could not sync: '+e.message);}finally{previewSending=false;if(previewQueued){previewQueued=false;sendLivePreview();}}
 }
-function broadcastPreview(){if(!project)return;const live=Object.fromEntries(Object.entries(ui).filter(([,v])=>v.live));if(!Object.keys(live).length)return;liveChannel?.postMessage({project:project.id,ui:live});clearTimeout(previewTimer);previewTimer=setTimeout(sendLivePreview,80);}
-function preview(){if(!project)return;$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);dirty=true;broadcastPreview();status('Live changes appear in linked viewers. Update UI saves them to the file.');}
-function renderInventory(){const section=$('section').value,query=$('filter').value.toLowerCase(),host=$('elementInventory');host.replaceChildren();const seen=new Set();for(const e of elements()){if(seen.has(e.id))continue;seen.add(e.id);if(section!=='All'&&(section==='Created'?!e.created:e.section!==section))continue;if(query&&!((e.label||'')+' '+e.id).toLowerCase().includes(query))continue;host.append(new Option((e.created?'＋ ':'')+(e.label||e.id)+' · '+e.kind,e.id));}if([...host.options].some(o=>o.value===selected))host.value=selected;else selected=host.value;renderSelected();}
+function broadcastPreview(){if(!project)return;const live=ui;if(!Object.keys(live).length)return;liveChannel?.postMessage({project:project.id,ui:live});clearTimeout(previewTimer);previewTimer=setTimeout(sendLivePreview,80);}
+function markUnsaved(){
+ const changed=changedUIIds(ui,savedUI);dirty=changed.size>0;
+ for(const option of $('elementInventory').options){const unsaved=changed.has(option.value);option.style.color=unsaved?'#ffe082':'';option.style.backgroundColor=unsaved?'#4b3b13':'';const label=option.dataset.label||option.textContent;option.dataset.label=label;option.textContent=(unsaved?'● ':'')+label;}
+ $('unsavedCount').textContent=changed.size?changed.size+' unsaved element'+(changed.size===1?'':'s'):'';
+ $('elementId').classList.toggle('ui-unsaved',changed.has(selected));
+}
+function preview(){if(!project)return;$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);markUnsaved();broadcastPreview();status('Live changes appear in linked viewers. Update UI saves them to the file.');}
+function renderInventory(){const section=$('section').value,query=$('filter').value.toLowerCase(),host=$('elementInventory');host.replaceChildren();const seen=new Set();for(const e of elements()){if(seen.has(e.id))continue;seen.add(e.id);if(section!=='All'&&(section==='Created'?!e.created:e.section!==section))continue;if(query&&!((e.label||'')+' '+e.id).toLowerCase().includes(query))continue;host.append(new Option((e.created?'＋ ':'')+(e.label||e.id)+' · '+e.kind,e.id));}if([...host.options].some(o=>o.value===selected))host.value=selected;else selected=host.value;renderSelected();markUnsaved();}
 function coordinateKey(key,v){return key==='left'&&v.anchor?.endsWith('-right')?'right':key==='top'&&v.anchor?.startsWith('bottom-')?'bottom':key;}
 function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
 function edit(patch){if(!selected)return;manualTimes.set(selected,Date.now());ui[selected]={...value(),...patch,id:selected};preview();}
 async function refresh(){const data=await request('/api/html-projects');$('projectChoice').replaceChildren(...data.projects.map(p=>new Option(p.name,p.id)));if(project)$('projectChoice').value=project.id;}
-async function open(id){seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id);ui=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
+async function open(id){seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id);ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
 async function run(work){try{await work();}catch(e){status(e.message);log('Error: '+e.message);}}
 $('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status);if(p)await open(p.id);});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f);await open(p.id);status('Working copy linked. Use Link original HTML to write back to the original file.');}});
 $('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
-$('preview').addEventListener('load',()=>{if(project){$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-inventory-request',project:project.id},location.origin);}});
-$('section').onchange=$('filter').oninput=renderInventory;$('elementInventory').onchange=()=>{selected=$('elementInventory').value;renderSelected();};
+$('preview').addEventListener('load',()=>{if(project){$('preview').contentWindow?.postMessage({type:'road-ui-pick-mode',project:project.id,enabled:$('pickElements').checked},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-inventory-request',project:project.id},location.origin);}});
+$('section').onchange=$('filter').oninput=renderInventory;$('elementInventory').onchange=()=>{selected=$('elementInventory').value;renderSelected();markUnsaved();};
 $('elementStyle').onchange=()=>edit({style:$('elementStyle').value});$('elementText').oninput=()=>edit({text:$('elementText').value});$('elementAnchor').onchange=()=>{const css={...value().css};for(const k of ['left','top','right','bottom'])delete css[k];edit({anchor:$('elementAnchor').value,css});};$('elementHidden').onchange=()=>edit({hidden:$('elementHidden').checked});
 for(const input of document.querySelectorAll('[data-css]'))input.addEventListener('input',()=>{const css={...value().css},key=coordinateKey(input.dataset.css,value());if(input.value==='')delete css[key];else css[key]=input.type==='color'?input.value:input.value+(key==='opacity'?'':'px');edit({css});});
-$('elementLive').onchange=()=>run(async()=>{const live=$('elementLive').checked;edit({live});if(!project)return;const old=project.ui?.[selected]||{...elements().find(e=>e.id===selected),css:{}};project=await updateProject(project,{ui:{[selected]:{...old,live}},inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});status('Live edit '+(live?'enabled':'disabled')+'. Drag in the preview or the linked browser, then Update UI.');});
+$('elementLive').onchange=()=>{edit({live:$('elementLive').checked});status('Live edit '+($('elementLive').checked?'enabled':'disabled')+'. Update UI saves your changes.');};
 $('elementImage').onchange=()=>{const file=$('elementImage').files[0];if(!file)return;if(file.size>3*1048576){status('Use an image below 3 MB.');return;}const reader=new FileReader();reader.onload=()=>edit({image:reader.result});reader.readAsDataURL(file);};
 $('resetElement').onclick=()=>{const e=elements().find(e=>e.id===selected);if(e)edit({id:e.id,kind:e.kind,tag:e.tag,css:{},style:'original',anchor:null,hidden:false,text:undefined});};
-$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id);receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});dirty=false;seenDrafts.clear();renderSelected();status(project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.');}finally{saving=false;}});
+$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id);receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();status(project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.');}finally{saving=false;}});
 
 function applyPlan(p){
  const ids=p.action==='create'?['custom_'+crypto.randomUUID().replaceAll('-','').slice(0,16)]:p.target.ids;
@@ -47,7 +54,7 @@ async function plan(){if(!project)throw new Error('Link an HTML project first.')
  applyPlan(pending);pending=null;$('command').focus();
 }
 $('commandForm').onsubmit=e=>{e.preventDefault();activeCommand=$('command').value;answers={};target=null;log('> '+activeCommand);run(plan);};$('valueForm').onsubmit=e=>{e.preventDefault();if(!pending?.fields?.length)return;answers[pending.fields[0].key]=$('commandValue').value;run(plan);};
-function receiveDrafts(drafts){let changed=false;for(const [id,value] of Object.entries(drafts)){const key=JSON.stringify(value);if(seenDrafts.get(id)===key)continue;seenDrafts.set(id,key);if((manualTimes.get(id)||0)>(value._draft_time||0)*1000)continue;ui[id]=value;changed=true;}if(changed){dirty=true;renderSelected();$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);status('Live browser dimensions received. Update UI to embed them.');}return changed;}
+function receiveDrafts(drafts){let changed=false;for(const [id,value] of Object.entries(drafts)){const key=JSON.stringify(value);if(seenDrafts.get(id)===key)continue;seenDrafts.set(id,key);if((manualTimes.get(id)||0)>(value._draft_time||0)*1000)continue;ui[id]=value;changed=true;}if(changed){renderSelected();markUnsaved();$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);status('Live browser dimensions received. Update UI to embed them.');}return changed;}
 setInterval(()=>{if(!project||saving)return;run(async()=>{const p=await request('/api/html-projects/'+project.id+'/drafts');receiveDrafts(p.drafts);});},1500);
 addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 run(async()=>{await refresh();const id=new URLSearchParams(location.search).get('project');if(id)await open(id);});
@@ -55,3 +62,11 @@ run(async()=>{await refresh();const id=new URLSearchParams(location.search).get(
 addEventListener('message',e=>{if(!project||e.origin!==location.origin||e.source!==$('preview').contentWindow||e.data?.type!=='road-ui-inventory'||e.data.project!==project.id)return;const incoming=e.data.elements;if(!Array.isArray(incoming))return;const merged=new Map(project.inventory.map(v=>[v.id,v]));for(const v of incoming)if(v.id&&v.kind)merged.set(v.id,v);project.inventory=[...merged.values()];renderInventory();});
 
 setupPreviewViewport();
+
+$('pickElements').onchange=()=>{if(project)$('preview').contentWindow?.postMessage({type:'road-ui-pick-mode',project:project.id,enabled:$('pickElements').checked},location.origin);};
+addEventListener('message',e=>{
+ if(!project||e.origin!==location.origin||e.source!==$('preview').contentWindow||e.data?.project!==project.id||e.data.type!=='road-ui-select')return;
+ if(!elements().some(v=>v.id===e.data.id))return;
+ selected=e.data.id;$('section').value='All';$('filter').value='';renderInventory();
+ $('elementInventory').selectedOptions[0]?.scrollIntoView({block:'nearest'});
+});

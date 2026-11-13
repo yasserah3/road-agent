@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 test('linked client applies saved UI, receives scene/UI changes without navigation and submits drag/resize drafts',async()=>{
- const nodes=[],handlers={},documentHandlers={},calls=[],updates=[];let interval,remoteDrafts={};
+ const nodes=[],handlers={},documentHandlers={},calls=[],updates=[],selections=[];let interval,remoteDrafts={};
  const camel=k=>k.replace(/-([a-z])/g,(_,c)=>c.toUpperCase());
  class Element{
   constructor(tag='div'){this.tagName=tag.toUpperCase();this.dataset={};this.children=[];this.hidden=false;this.attrs={};this.style={setProperty(k,v){this[camel(k)]=v;}};nodes.push(this);}
@@ -19,7 +19,7 @@ test('linked client applies saved UI, receives scene/UI changes without navigati
  const conf={project:'abcdef123456',base:'http://127.0.0.1:8791',token:'test-token',scene_revision:1,ui_revision:1,ui:{new_tab:{id:'new_tab',created:true,kind:'tab',text:'Amenities',style:'glossy',style_source:'tabs',anchor:'bottom-right',live:true,css:{width:'240px',height:'70px'}}}};
  const config=new Element('script');config.id='road-project-data';config.textContent=JSON.stringify(conf);const data=new Element('script');data.id='road-scene';data.textContent='{}';
  const document={body,getElementById:id=>nodes.find(n=>n.id===id),querySelector:selector=>{const id=selector.match(/data-rta-ui="(.*?)"/)?.[1];return nodes.find(n=>n.dataset.rtaUi===id);},createElement:tag=>new Element(tag),addEventListener:(name,fn)=>{(documentHandlers[name]??=[]).push(fn);},dispatchEvent(){}};
- const window={innerWidth:1200,innerHeight:800,roadViewer:{updateState:async state=>updates.push(state)}};
+ const window={parent:{postMessage:message=>selections.push(message)},innerWidth:1200,innerHeight:800,roadViewer:{updateState:async state=>updates.push(state)}};
  const context={document,window,CSS:{escape:s=>s},URL,CustomEvent:class{constructor(type,{detail}={}){this.type=type;this.detail=detail;}},getComputedStyle:el=>({...el.style,fontFamily:'system-ui',fontSize:'14px',fontWeight:'400',padding:'8px'}),addEventListener:(name,fn)=>{(handlers[name]??=[]).push(fn);},setInterval:fn=>{interval=fn;return 1;},clearInterval(){},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>options?.method==='POST'?{ok:true}:{revision:2,scene_revision:2,ui_revision:2,drafts:remoteDrafts,state:{format:'road-agent-web',marker:'new scene'},ui:{...conf.ui,new_tab:{...conf.ui.new_tab,style:'gradient',css:{width:'260px',height:'70px'}}}}};}};
  vm.runInNewContext(await readFile(new URL('../road_texture/ui/html-live-client.js',import.meta.url),'utf8'),context);
  const tab=nodes.find(n=>n.dataset.rtaUi==='new_tab');assert.equal(tab.textContent,'Amenities');assert.equal(tab.style.width,'240px');assert.equal(tab.dataset.roadAppearanceOnly,'true');assert.match(tab.style.background,/gradient/);
@@ -30,4 +30,10 @@ test('linked client applies saved UI, receives scene/UI changes without navigati
  const widerLeft=1920-parseFloat(draft.css.right)-parseFloat(draft.css.width);assert.equal(1920-widerLeft-260,420);
  const overlay=nodes.find(n=>n.dataset.roadInternal!==undefined),handle=overlay.children[0];fire('pointerdown',event(780,400,handle));fire('pointermove',event(830,430,handle));fire('pointerup',event(830,430,handle));for(let i=0;i<10;i++)await Promise.resolve();const allDrafts=calls.filter(c=>c.url.includes('/draft'));assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.width,'310px');assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.height,'100px');
  remoteDrafts={new_tab:{...conf.ui.new_tab,css:{width:'333px',height:'90px'}}};await interval();assert.equal(tab.style.width,'333px');assert.match(calls.filter(c=>c.url.includes('/live?')).at(-1).url,/scene_since=2/);assert.equal(nodes.filter(n=>n.dataset.rtaUi==='new_tab').length,1);
+ const beforePick=calls.filter(c=>c.url.includes('/draft')).length;
+ for(const fn of handlers.message||[])fn({origin:conf.base,source:window.parent,data:{type:'road-ui-pick-mode',project:conf.project,enabled:true}});
+ fire('pointerdown',event(510,310,source));fire('pointerup',event(510,310,source));
+ assert.equal(selections.at(-1).type,'road-ui-select');assert.equal(selections.at(-1).id,'tabs');
+ assert.equal(calls.filter(c=>c.url.includes('/draft')).length,beforePick,'selection alone must not change element geometry');
+
 });
