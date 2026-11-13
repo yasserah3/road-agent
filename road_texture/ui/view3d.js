@@ -1,4 +1,5 @@
 import {setupImportedScenes} from './imported-scene-editor.js';
+import {physicalSkyPose} from './physical-sky-controls.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -342,7 +343,7 @@ function walk(){
 
 // ----------------------------------------------------------------- times of day
 function sunDir(t){
-  const e = THREE.MathUtils.degToRad(t.elev), a = THREE.MathUtils.degToRad(t.azim);
+  const e = THREE.MathUtils.degToRad(t.elev), a = THREE.MathUtils.degToRad(t.hdri ? t.azim : physicalSkyPose(t,SKY).azimuth);
   return new THREE.Vector3(Math.cos(e) * Math.sin(a), Math.sin(e), -Math.cos(e) * Math.cos(a));
 }
 
@@ -500,11 +501,13 @@ function setTime(name, render = true){
     if(envRT) envRT.dispose();
     envRT = pmrem.fromScene(envScene, 0, 1, 10000);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = t.env;
+    scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
     scene.background = nightSky();
+    scene.backgroundIntensity=physicalSkyPose(t,SKY).gain;
+    scene.backgroundRotation.y=scene.environmentRotation.y=physicalSkyPose(t,SKY).rotation;
     scene.fog = new THREE.FogExp2(horizon() || new THREE.Color(t.fog[0]), t.fog[1]);
     sun.color.set(t.color);
-    sunBase = t.sun;
+    sunBase = t.sun * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
     renderer.toneMappingExposure = t.exposure;
     setBloom(t, t.exposure);
@@ -518,13 +521,14 @@ function setTime(name, render = true){
     if(token !== skyToken) return;                                      // another time was chosen meanwhile
     skyNow = sk;
     scene.background = sk.disc;
-    scene.backgroundIntensity = 1;
+    scene.backgroundIntensity = physicalSkyPose(t,SKY).gain;
+    scene.backgroundRotation.y=scene.environmentRotation.y=physicalSkyPose(t,SKY).rotation;
     scene.environment = sk.env.texture;
-    scene.environmentIntensity = t.env;
+    scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
     // the haze takes the sky's own colour at the horizon, so the land fades into it
     scene.fog = new THREE.FogExp2(sk.horizon, t.fog[1]);
     sun.color.copy(sk.sunColor);
-    sunBase = sk.sunIrradiance;
+    sunBase = sk.sunIrradiance * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
     // exposed like a camera for the light falling on a level surface: a grey card shows
     // mid grey; bias makes the time brighter or darker than that
@@ -806,7 +810,15 @@ async function useSky(id, render = true){
 
 // a change of rotation or strength: the same sky, turned or brighter
 function hdriChanged(){
-  if(time !== 'hdri' || !hdri) return;
+  if(time !== 'hdri'){
+    if(!renderer)return;
+    const t=TIMES[time],pose=physicalSkyPose(t,SKY);
+    scene.backgroundRotation.y=scene.environmentRotation.y=pose.rotation;
+    scene.backgroundIntensity=pose.gain;scene.environmentIntensity=t.env*pose.gain;
+    sunBase=(t.sky?(skyNow?.sunIrradiance||0):t.sun)*pose.gain;sun.intensity=sunBase*LIGHT.sun;
+    fitShadow();poolAt=null;BAKE.on=false;applyBake();return;
+  }
+  if(!hdri) return;
   TIMES.hdri = hdriTime(hdri);
   setTime('hdri');
 }
@@ -3306,7 +3318,7 @@ function showSky(){
     box.appendChild(b);
   }
   const e = skyList.find(x => x.id === SKY.id), on = !!e;
-  $('#skyRotation').disabled = !on; $('#skyStrength').disabled = !on;
+  $('#skyRotation').disabled = SKY.id !== 'physical' && !on; $('#skyStrength').disabled = SKY.id !== 'physical' && !on;
   $('#skyRotation').value = SKY.rotation; $('#skyRotationVal').textContent = Math.round(SKY.rotation) + '°';
   $('#skyStrength').value = Math.round(SKY.strength * 10);
   $('#skyStrengthVal').textContent = (SKY.strength > 0 ? '+' : '') + SKY.strength.toFixed(1) + ' EV';

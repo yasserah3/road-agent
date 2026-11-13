@@ -15,3 +15,12 @@ Existing HTML files are snapshots. Export a new HTML after installing this updat
 ## Directly opened downloaded files
 
 The sky worker is one self-contained classic JavaScript Blob, including the atmospheric code and transfer-based message handler. It does not import another Blob module or load a server script. This avoids the module-loading step that can fail for a directly opened HTML file. Sky calculation still runs off the rendering thread, with the same cache and latest-request handling. Existing HTML snapshots need regeneration to receive this correction.
+
+
+## Physical authoring controls and exported shadows
+
+The authoring Sky panel's Rotation and Strength sliders also work with Physical sky. Rotation turns the cached sky/environment and sun or moon together without rebuilding the atmospheric maps. Strength changes sky and directional illumination in EV; the separate Sun/Moon strength control remains an additional multiplier. These settings persist through time-of-day changes. Changing them returns baked scenes to live lighting.
+
+New HTML exports fit the directional shadow camera to the current camera view and use a bounded, texel-aware bias. Shadow casting uses the front surface of double-sided facade materials, reducing rear-surface self-shadowing on thin imported panels. Direction remains controlled by the lighting panel as the shadow region follows navigation. Existing HTML files must be exported again.
+
+Validation covers cached physical-sky control calculations, close-up shadow bounds, depth bias limits, light bearing preservation and existing export/lighting regressions. Installed sliders were checked interactively for enabled state and input updates. The reported diagonal artifacts still require visual comparison in a working WebGL browser; the in-app browser reports its graphics renderer as disabled.
