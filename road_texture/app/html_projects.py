@@ -182,11 +182,8 @@ def register(app,work,ui):
     @app.post('/api/html-projects/pick-original')
     def pick_original():
         try:
-            import tkinter as tk
-            from tkinter import filedialog
-            root=tk.Tk();root.withdraw();root.attributes('-topmost',True)
-            try:path=filedialog.askopenfilename(parent=root,title='Link original Road Agent HTML file',filetypes=[('Road Agent HTML','*.html')])
-            finally:root.destroy()
+            from app.native_dialogs import choose_html_file
+            path=choose_html_file()
             if not path:return {'cancelled':True}
             path=Path(path).resolve()
             if path.suffix.lower()!='.html':raise ValueError('Select an HTML file.')

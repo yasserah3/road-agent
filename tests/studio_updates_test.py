@@ -90,6 +90,23 @@ class StudioUpdates(unittest.TestCase):
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
+    def test_desktop_file_selection_links_original_and_handles_cancellation(self):
+        from unittest.mock import patch
+        original=Path(self.temp.name)/'desktop-selected.html'
+        original.write_text(html_fixture(),encoding='utf-8')
+        with patch('app.native_dialogs.choose_html_file',return_value=str(original)):
+            selected=self.ok(self.client.post('/api/html-projects/pick-original'))
+        self.assertEqual(selected['name'],original.name)
+        project=self.ok(self.client.post('/api/html-projects',json=selected))
+        self.assertTrue(project['original_linked'])
+        self.assertIn('road-project-client',original.read_text(encoding='utf-8'))
+        with patch('app.native_dialogs.choose_html_file',return_value=''):
+            self.assertEqual(self.ok(self.client.post('/api/html-projects/pick-original')),{'cancelled':True})
+        with patch('app.native_dialogs.choose_html_file',side_effect=OSError('Windows dialog unavailable')):
+            response=self.client.post('/api/html-projects/pick-original')
+            self.assertEqual(response.status_code,400)
+            self.assertIn('Windows dialog unavailable',response.json()['detail'])
+
     def test_linked_original_file_updates_and_backup_and_live_revisions(self):
         p,original=self.project(True);self.assertIn('road-project-client',original.read_text());self.assertTrue(original.with_name(original.stem+'.before-link.html').exists())
         private=self.server.app.state.html_projects.load(p['id']);url=f"/api/html-projects/{p['id']}/live?token={private['token']}&scene_since=1&ui_since=1"
