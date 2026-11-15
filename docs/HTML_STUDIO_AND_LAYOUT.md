@@ -101,3 +101,19 @@ assign action to button "Home" to reset view
 The engine asks for missing dimensions and text details such as a URL, panel target or floor. A request with no action still creates an appearance-only button. An incomplete action can be previewed while entering its fields, but Update UI requires all its required settings. Link actions support http/https, mailto/tel and local page links. Custom scripts are not an action type.
 
 Turn off **Click to select UI** and the button's **Live edit** before testing its click behavior. Edits remain live and yellow until saved with Update UI. Existing exports need one save/reopen for the updated action client.
+
+## Merge HTML into the scene and Generate map
+
+**3D → Linked HTML → Import & link HTML** adds the exported geometry to the current scene. Existing objects, road geometry, camera and lighting stay in place when the scene is occupied. Incoming geometry keeps its original world-space metre positions. The HTML's own lighting/camera are used for an initially empty scene. Floor catalogs, images and gallery assets are retained; resource IDs are separated so different exports cannot overwrite one another. Opening the same saved project again does not duplicate its objects.
+
+Generate shows an **HTML scene objects** layer with top-down bounding rectangles. A loaded map uses its centre and metre-per-pixel scale; without a map, a standalone object plan is shown. Moving or deleting imported objects in 3D updates that layer automatically. These rectangles are a visual scene layer, not road-mask pixels or inferred building footprints. The source geometry and materials remain in 3D. Imports survive subsequent scene generation within the editing session; Save HTML persists the combined scene to its linked project/file. Existing HTML files without georeferencing align by their world origin, so adjust object positions if two exports use different origins.
+
+## Enhance UI and interaction motion
+
+In UI Toolkit, wait for the preview to load, choose one of 20 **Enhance UI → Design style** presets and a clickable-motion option, then press **Enhance UI**. The local engine applies consistent spacing, readable type, control sizes, responsive navigation/footer/panel alignment, and theme colours without changing button actions or slider settings. Nested panels keep their relationship to their parent. Custom controls retain their coordinates. This is a deterministic design rules engine, not a general-purpose AI model.
+
+Review the live result and use **Undo enhancement** to return to the previous draft. Unsaved elements remain yellow; **Update UI** commits the result. Individual buttons, links and sliders have **Interaction motion** settings: none, subtle feedback, lift, glow and press. **Replace existing CSS motion** cancels native browser animations and replaces CSS transition/transform behavior on that element; it does not rewrite arbitrary third-party animation scripts. Reduced-motion preferences suppress movement.
+
+## HTML loading
+
+Linking now shows its stage and disables repeat import clicks. Native Windows linking keeps the large HTML on the server instead of sending it to the browser and uploading it again. Runtime upgrades replace only the library/runtime blocks and retain the scene JSON bytes. UI Toolkit metadata and UI saves use compact responses instead of transferring the complete 3D scene. Initial geometry/texture decoding still depends on the scene's size and the computer's resources.

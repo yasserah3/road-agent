@@ -2092,8 +2092,27 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   const scheduleOverlay = () => { if(!ovlFrame) ovlFrame = requestAnimationFrame(() => { ovlFrame = 0; drawOverlay(); }); };
   $('#genVp').addEventListener('vpview', scheduleOverlay);
   new ResizeObserver(scheduleOverlay).observe($('#genVp'));             // resized, or shown again (its tab)
+  let linkedPlanFrame=null,linkedPlanShown=false,linkedMapVisible=true;
+  const htmlMapPanel=document.createElement('section');htmlMapPanel.className='panel';htmlMapPanel.innerHTML='<div class="panel-h">HTML scene objects <span data-count>0</span></div><div class="panel-b"><label><input type="checkbox" data-visible checked> Show HTML objects on the map</label><p class="note">Top-down object bounds from the merged 3D scene. World X/Z positions are aligned with the map centre using its metre scale.</p><button class="btn secondary" data-show>Show object plan</button></div>';htmlMapPanel.hidden=true;$('#pane-generate > aside').append(htmlMapPanel);
+  htmlMapPanel.querySelector('[data-visible]').onchange=e=>{linkedMapVisible=e.target.checked;scheduleOverlay();};
+  function showLinkedPlan(){
+    const objects=window.linkedSceneMap?.objects||[];if(!objects.length)return;
+    if(S.gen.mask){linkedPlanShown=false;genVp.show(S.gen.mask.img,'Map + HTML objects');drawBridges();return;}
+    const bounds=objects.reduce((b,o)=>[Math.min(b[0],o.bounds[0]),Math.min(b[1],o.bounds[1]),Math.max(b[2],o.bounds[2]),Math.max(b[3],o.bounds[3])],[Infinity,Infinity,-Infinity,-Infinity]),x=bounds[0],z=bounds[1],width=Math.max(1,bounds[2]-x),depth=Math.max(1,bounds[3]-z),pad=Math.max(width,depth)*.05;
+    linkedPlanFrame={x:x-pad,z:z-pad,width:width+pad*2,depth:depth+pad*2,pixelsW:1200,pixelsH:Math.max(1,Math.round(1200*(depth+pad*2)/(width+pad*2)))};
+    linkedPlanFrame.pixelsH=Math.min(2400,Math.max(300,linkedPlanFrame.pixelsH));
+    const canvas=document.createElement('canvas');canvas.width=linkedPlanFrame.pixelsW;canvas.height=linkedPlanFrame.pixelsH;const ctx=canvas.getContext('2d');ctx.fillStyle='#18232c';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.strokeStyle='#2d414f';for(let x=0;x<canvas.width;x+=60){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,canvas.height);ctx.stroke();}for(let y=0;y<canvas.height;y+=60){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(canvas.width,y);ctx.stroke();}
+    linkedPlanShown=true;genVp.show(canvas,'HTML scene · top-down bounds in metres');drawOverlay();
+  }
+  htmlMapPanel.querySelector('[data-show]').onclick=showLinkedPlan;
+  addEventListener('html-scene-map',()=>{const count=window.linkedSceneMap?.objects?.length||0;htmlMapPanel.hidden=!count;htmlMapPanel.querySelector('[data-count]').textContent=count;if(!S.gen.mask&&count)showLinkedPlan();else{linkedPlanShown=false;scheduleOverlay();}});
+  function drawHTMLObjects(ctx,v){
+    if(!linkedMapVisible)return;const data=window.linkedSceneMap;if(!data)return;
+    const frame=S.gen.mask?{x:-S.gen.mask.width*mppMask()/2,z:-S.gen.mask.height*mppMask()/2,width:S.gen.mask.width*mppMask(),depth:S.gen.mask.height*mppMask(),pixelsW:S.gen.mask.width,pixelsH:S.gen.mask.height}:linkedPlanFrame;if(!frame)return;
+    const labels=[];for(const object of data.objects){const b=object.bounds,p=data.projectPoint([b[0],b[1]],frame),q=data.projectPoint([b[2],b[3]],frame);if(!inView(v,[...p,...q]))continue;const x=p[0]*v.k+v.ox,y=p[1]*v.k+v.oy,w=(q[0]-p[0])*v.k,h=(q[1]-p[1])*v.k;ctx.fillStyle='rgba(67,191,235,.23)';ctx.strokeStyle='#63d3ff';ctx.lineWidth=Math.max(1,v.dpr);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);if(w>35*v.dpr&&h>16*v.dpr)labels.push([x+w/2,y+h/2,Math.max(9*v.dpr,Math.min(13*v.dpr,w/8)),object.name,'#e8f9ff']);}overlayLabels(ctx,labels,.2);
+  }
   function drawOverlay(){
-    const want = !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
+    const want = linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
                                   || (PAREA.data && (PAREA.on || PAREA.sel.size > 0)) || layShown());
     ovl.hidden = !want;
     if(!want) return;
@@ -2117,6 +2136,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     drawAutoOn(ctx, v);
     drawLanesOn(ctx, v);
     drawHighwayGroups(ctx, v);
+    drawHTMLObjects(ctx,v);
   }
   // a line (mask pixels) as a path on the overlay, its points closer than half a pixel there left out
   function tracePath(ctx, v, pts, close){

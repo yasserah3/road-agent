@@ -1,7 +1,7 @@
-const keys=['css','style','anchor','text','image','hidden','live','created','style_source','slider','action'];
+const keys=['css','style','anchor','text','image','hidden','live','created','style_source','slider','action','motion','replace_motion'];
 function normalized(value={}){
  const result={};
- for(const key of keys){let v=value[key];if(key==='style'&&v==='original')v=undefined;if(key==='anchor'&&!v)v=undefined;if(['hidden','live','created'].includes(key)&&!v)v=undefined;if(key==='css'&&v&&!Object.keys(v).length)v=undefined;if(v!==undefined)result[key]=v;}
+ for(const key of keys){let v=value[key];if(key==='motion'&&v==='none')v=undefined;if(key==='replace_motion'&&!v)v=undefined;if(key==='style'&&v==='original')v=undefined;if(key==='anchor'&&!v)v=undefined;if(['hidden','live','created'].includes(key)&&!v)v=undefined;if(key==='css'&&v&&!Object.keys(v).length)v=undefined;if(v!==undefined)result[key]=v;}
  return result;
 }
 function stable(value){if(!value||typeof value!=='object')return JSON.stringify(value);return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+stable(value[k])).join(',')+'}';}

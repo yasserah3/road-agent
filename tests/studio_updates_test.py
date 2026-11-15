@@ -101,6 +101,25 @@ class StudioUpdates(unittest.TestCase):
             self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':result['revision'],'ui':{'linkButton':button}}).status_code,400)
             self.assertEqual(original.read_bytes(),before)
 
+    def test_native_link_stays_server_side_and_summary_omits_scene_payload(self):
+        from unittest.mock import patch
+        path=Path(self.temp.name)/'large-scene.html'
+        path.write_text(html_fixture().replace('</body>','<script>(async function viewerRuntime(){old()})();</script></body>'),encoding='utf-8')
+        with patch('app.native_dialogs.choose_html_file',return_value=str(path)):
+            selected=self.ok(self.client.post('/api/html-projects/pick-original'))
+        self.assertNotIn('html',selected);self.assertGreater(selected['bytes'],0)
+        payload={**selected,'summary':True,'upgrade':{'runtime':'<script>(async function viewerRuntime(){updated()})();</script>','libraries':'<script id="road-libraries" type="application/json">{}</script>'}}
+        p=self.ok(self.client.post('/api/html-projects',json=payload));self.assertNotIn('state',p)
+        summary=self.ok(self.client.get('/api/html-projects/'+p['id']+'?summary=true'));self.assertNotIn('state',summary);self.assertIn('inventory',summary)
+        text=path.read_text(encoding='utf-8');self.assertIn('updated()',text);self.assertNotIn('old()',text)
+        updated=self.ok(self.client.post('/api/html-projects/'+p['id'],json={'revision':p['revision'],'summary':True,'ui':{'first':{'id':'first','kind':'button','style':'aurora','motion':'lift','replace_motion':True,'css':{'minHeight':'40px','display':'flex','alignItems':'center'}}}}))
+        self.assertNotIn('state',updated);self.assertEqual(updated['ui']['first']['motion'],'lift')
+        self.assertIn('UI_THEMES',path.read_text(encoding='utf-8'))
+        self.ok(self.client.post('/api/html-projects/'+p['id']+'/preview',json={'ui':{'first':updated['ui']['first']},'replace':True}))
+        self.ok(self.client.post('/api/html-projects/'+p['id']+'/preview',json={'ui':{},'replace':True}))
+        self.assertEqual(self.ok(self.client.get('/api/html-projects/'+p['id']+'/drafts'))['drafts'],{})
+        self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':updated['revision'],'ui':{'first':{'id':'first','motion':'unknown'}}}).status_code,400)
+
     def test_slider_settings_survive_html_save_and_reject_invalid_range(self):
         p,original=self.project(True)
         value={'id':'speedSlider','kind':'slider','created':True,'text':'Speed','slider':{'min':0,'max':50,'step':0.5,'value':12,'target':'walkSpeed'},'css':{'width':'260px','height':'90px'}}

@@ -28,7 +28,7 @@ test('linked client applies saved UI, receives scene/UI changes without navigati
  fire('pointerdown',event(510,310));fire('pointermove',event(530,345));fire('pointerup',event(530,345));for(let i=0;i<5;i++)await Promise.resolve();const draft=JSON.parse(calls.find(c=>c.url.includes('/draft')).options.body);assert.equal(draft.css.right,'420px');assert.equal(draft.css.bottom,'395px');assert.equal(draft.css.left,undefined);assert.equal(draft.css.top,undefined);assert.equal(draft.css.width,'260px');assert.equal(draft.anchor,'bottom-right');
  // The same saved right/bottom gaps yield consistent edge distances at a wider viewport.
  const widerLeft=1920-parseFloat(draft.css.right)-parseFloat(draft.css.width);assert.equal(1920-widerLeft-260,420);
- const overlay=nodes.find(n=>n.dataset.roadInternal!==undefined),handle=overlay.children[0];fire('pointerdown',event(780,400,handle));fire('pointermove',event(830,430,handle));fire('pointerup',event(830,430,handle));for(let i=0;i<10;i++)await Promise.resolve();const allDrafts=calls.filter(c=>c.url.includes('/draft'));assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.width,'310px');assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.height,'100px');
+ const overlay=nodes.find(n=>n.tagName==='DIV'&&n.dataset.roadInternal!==undefined),handle=overlay.children[0];fire('pointerdown',event(780,400,handle));fire('pointermove',event(830,430,handle));fire('pointerup',event(830,430,handle));for(let i=0;i<10;i++)await Promise.resolve();const allDrafts=calls.filter(c=>c.url.includes('/draft'));assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.width,'310px');assert.equal(JSON.parse(allDrafts.at(-1).options.body).css.height,'100px');
  remoteDrafts={new_tab:{...conf.ui.new_tab,css:{width:'333px',height:'90px'}}};await interval();assert.equal(tab.style.width,'333px');assert.match(calls.filter(c=>c.url.includes('/live?')).at(-1).url,/scene_since=2/);assert.equal(nodes.filter(n=>n.dataset.rtaUi==='new_tab').length,1);
  const beforePick=calls.filter(c=>c.url.includes('/draft')).length;
  for(const fn of handlers.message||[])fn({origin:conf.base,source:window.parent,data:{type:'road-ui-pick-mode',project:conf.project,enabled:true}});
@@ -52,5 +52,12 @@ test('linked client applies saved UI, receives scene/UI changes without navigati
  fire('click',event(0,0,actionButton));for(let i=0;i<5;i++)await Promise.resolve();assert.equal(actions.length,2);assert.equal(actions[1].type,'fullscreen');
  for(const fn of handlers.message||[])fn({origin:conf.base,source:window.parent,data:{type:'road-ui-pick-mode',project:conf.project,enabled:true}});
  fire('click',event(0,0,actionButton));for(let i=0;i<5;i++)await Promise.resolve();assert.equal(actions.length,2,'pick mode suppresses button actions');
+
+ context.UI_THEMES={aurora:{background:'#173b47',color:'#eefffc'}};
+ // Runtime reads the theme table once at startup; motion remains independently configurable.
+ window.roadProject.applyUI({actionButton:{id:'actionButton',created:true,kind:'button',motion:'lift',replace_motion:true,action:{type:'reset_view'}}});
+ assert.equal(actionButton.dataset.roadMotion,'lift');assert.equal(actionButton.style.animation,'none');
+ assert.ok(nodes.some(n=>n.tagName==='STYLE'&&n.textContent.includes('prefers-reduced-motion')));
+ window.roadProject.applyUI({actionButton:{id:'actionButton',created:true,kind:'button',motion:'none'}});assert.equal(actionButton.dataset.roadMotion,undefined);
 
 });
