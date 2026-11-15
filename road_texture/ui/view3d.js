@@ -32,7 +32,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
-import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages } from './web-export.js';
+import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3248,6 +3248,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
       try{packed=await buildHdri(entry,1024,false);state.skies.push(captureWebSky(THREE,renderer,packed,entry));}
       finally{dropHdri(packed);}
     }
+    await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
@@ -3639,7 +3640,7 @@ const linkedStudio=setupHTMLStudio({
     if(busy)throw new Error('Finish the current scene operation first.');
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable. Use a browser with WebGL enabled.');
     if(htmlImports.has(project.id)){restoreHTMLImports();linkedChanged();return {...state,...htmlAssets};}
-    const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
+    const restored=await new THREE.ObjectLoader().parseAsync(await unpackMeshes(unpackImages(structuredClone(state.scene))));
     const hadObjects=!!world&&world.children.length>0;
     stopPhoto();endDots();dropBakes();
     if(!world){world=new THREE.Group();world.name='Merged HTML scene';scene.add(world);restoreHTMLImports();ground.visible=false;GROUND.show=false;showGround();}
@@ -3681,7 +3682,7 @@ const linkedStudio=setupHTMLStudio({
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
     if(SKY.id!=='physical'&&state.skies.some(s=>s.id===SKY.id))state.initialHDRI={id:SKY.id,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};else if(SKY.id!=='physical'){state.skyCurrent='physical';state.initialPhysical=true;}
     state.floorsIncluded=$('#webExportFloors').checked;if(!state.floorsIncluded){state.floorCatalog={};state.floorImages={};}
-    await embedPropertyImages(state);if(state.floorsIncluded)await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));
+    await packWebMeshes(state);await embedPropertyImages(state);if(state.floorsIncluded)await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));
     const activeIds=new Set();const ids=node=>{if(node.userData?.road_object?.object_id)activeIds.add(node.userData.road_object.object_id);for(const child of node.children||[])ids(child);};ids(state.scene.object);for(const id of Object.keys(state.floorCatalog))if(!activeIds.has(id))delete state.floorCatalog[id];
     const usedImages=new Set();for(const entry of Object.values(state.floorCatalog))for(const floor of entry.floors||[])for(const image of floor.scene?.images||[])if(image.url?.startsWith('floor-image:'))usedImages.add(image.url.slice(12));for(const id of Object.keys(state.floorImages))if(!usedImages.has(id))delete state.floorImages[id];return state;
   },

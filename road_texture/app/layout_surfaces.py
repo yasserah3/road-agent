@@ -80,6 +80,34 @@ def register(app,work,objects,lock,meta_for):
     result={'id':identity,'object_id':identity,'name':name[:160],'depth_m':depth_m,'url':f'/api/layout-surfaces/{identity}/model','colour_url':f'/api/layout-surfaces/{identity}/colour','height_url':f'/api/layout-surfaces/{identity}/height','normal_url':f'/api/layout-surfaces/{identity}/normal','surface_url':f'/api/layout-surfaces/{identity}/surface','channel':3,'relief_m':relief_m,'note':('One parallax texture baked from the model: '+format(relief_m,'.2f')+' m of source height, shown '+format(depth_m,'.2f')+' m deep.') if relief_m is not None else 'One texture; its height is image-derived surface detail, not measured terrain.'};ISC.write(folder/'layout.json',result);return result
    return await asyncio.to_thread(build)
   except (ValueError,OSError) as e:raise HTTPException(400,str(e)) from e
+ @app.post('/api/layout-surfaces/geometry')
+ def create_geometry(map_id:str=Form(...),name:str=Form('Layout geometry')):
+  """The imported model itself as a layout object: real 3D, nothing simplified."""
+  from app import native_glb as NG,layout_geometry as LG
+  ISC.safe(map_id);source=Path(work)/'layout-geometry'/map_id/'source.glb'
+  if not source.exists():raise HTTPException(404,'Import the geometry again: its model is no longer available.')
+  identity=uuid.uuid4().hex[:12];folder=root/identity;folder.mkdir()
+  try:
+   d,b=NG.read(source)
+   if LG.BLOCKING_EXTENSIONS&set(d.get('extensionsRequired',[])):raise ValueError('Export the model without Draco or meshopt compression.')
+   records=NG.records(d)
+   if not records:raise ValueError('No mesh geometry found.')
+   count=LG.glb_triangles(d)
+   if count>LG.MAX_TRIANGLES:raise ValueError(f'Use at most {LG.MAX_TRIANGLES:,} triangles per import.')
+   lo=np.min([r['lo'] for r in records],0);hi=np.max([r['hi'] for r in records],0);span=np.maximum(hi-lo,.001)
+   # Same origin as a parallax surface of this model: footprint centre, standing on y=0.
+   center=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);scene=d['scenes'][d.get('scene',0)]
+   d['nodes'].append({'name':name[:160],'translation':(-center).tolist(),'children':list(scene['nodes'])});scene['nodes']=[len(d['nodes'])-1]
+   path=folder/'surface.glb';NG.write(path,d,b);del d,b
+   target=objects/identity;target.mkdir();doc,_=NG.read(path)
+   ISC.write(target/'native-ref.json',{'source':__import__('os').path.relpath(path,target),'nodes':[r['node'] for r in NG.records(doc)],'transform':np.eye(4).tolist()})
+   meta={'name':name[:160],'format':'glb','file':'Real geometry','scale':1,'turn':0,'scene_only':'layout','scene_role':'layout','content_revision':identity,'width_m':float(span[0]),'height_m':float(span[1]),'depth_m':float(span[2]),'properties':{'name':name[:160],'floors':[],'units':[]}};ISC.write(target/'meta.json',meta)
+   result={'id':identity,'object_id':identity,'name':name[:160],'kind':'geometry','triangles':int(count),'url':f'/api/layout-surfaces/{identity}/model',
+    'note':f'Real geometry: {count:,} triangles, nothing simplified. HTML exports store it quantized (within 0.25 mm) and compressed.'}
+   ISC.write(folder/'layout.json',result);return result
+  except (ValueError,OSError) as e:
+   import shutil;shutil.rmtree(folder,ignore_errors=True);shutil.rmtree(objects/identity,ignore_errors=True)
+   raise HTTPException(400,str(e)) from e
  @app.get('/api/layout-surfaces/{identity}/{kind}')
  def get(identity:str,kind:str):
   ISC.safe(identity);names={'model':'surface.glb','colour':'colour.jpg','height':'height.png','normal':'normal.png','surface':'surface.png'}

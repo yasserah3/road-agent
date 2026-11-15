@@ -85,6 +85,18 @@ You can mix a generated shape with an uploaded image, a generated texture with a
 
 Generation runs in a background job with progress. Inputs are limited to 256 MB and 3 million triangles per bake; texture resolution is 512, 1024, 2048 or 4096. Triangles are rasterized in vectorized batches: a 290,000-triangle model took 1.4 s at 1024 (28 s before), and 940,000 triangles took about 15 s at 4096 with about 0.7 GB peak memory on the test machine. The scene receives only the lightweight generated surface; the source stays in the workspace for recovery.
 
+### Real geometry, compressed in HTML
+
+Parallax is a flat plane, so it cannot show silhouettes or side walls from low angles. When you need the model itself, set **Output → Real geometry** in the Import geometry dialog and **Generate**. Nothing is baked or simplified: every triangle is kept (up to 3 million). **Create real-geometry surface** adds the model to Layout with the same origin as a parallax surface of it (footprint centre, standing on y = 0), and **Add to** places it in the current or a saved scene as usual. Export the model without Draco or meshopt compression; the app compresses it itself.
+
+HTML exports (and linked HTML updates) store every mesh of 5,000 vertices or more in a compact form instead of decimal JSON:
+
+- positions are rounded to a grid of at most 0.5 mm in the world (each point moves 0.25 mm or less per axis), normals to about 0.03°, UVs to 1/65536;
+- vertices that become identical are shared, and triangles are reordered spatially inside each material group (the same triangles, stored in a different order);
+- the result is delta-coded, split into byte planes and deflated, then embedded as base64. The viewer decodes it with the browser's built-in `DecompressionStream` before the scene loads.
+
+A 2-million-triangle model is about 12 MB in the HTML (about 110 MB as JSON before, or 410 MB when every triangle had its own vertices). In the test machine's browser, compressing took about 2 s and decoding about 0.5 s. Drawing it needs a GPU: software rendering takes seconds per frame at this size. Smaller meshes are stored as before.
+
 ## Validation
 
 The integrated acceptance suites are `tests/studio_updates_test.py`, `tests/studio-runtime.test.mjs`, `tests/html-live-client.test.mjs` and `tests/html-file-handle.test.mjs`. They cover actual saved files, route integration, map conversion, material-slot identity, UV remapping, live revisions/drafts, resource replacement, scene persistence, baked-light round trips, silhouette geometry and generated/uploaded input combinations.

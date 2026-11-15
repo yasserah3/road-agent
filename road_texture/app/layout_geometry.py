@@ -26,6 +26,51 @@ def convert(source):
     return target
 
 RESOLUTIONS = (512, 1024, 2048, 4096)
+MAX_TRIANGLES = 3000000
+BLOCKING_EXTENSIONS = {'KHR_draco_mesh_compression', 'EXT_meshopt_compression'}
+
+
+def glb_triangles(document):
+    from app import native_glb as NG
+    return sum(document['accessors'][p['indices']]['count'] // 3 if 'indices' in p else document['accessors'][p['attributes']['POSITION']]['count'] // 3
+               for r in NG.records(document) for p in document['meshes'][document['nodes'][r['node']]['mesh']]['primitives'])
+
+
+def prepare_geometry(source, folder, progress=lambda *args: None):
+    """Keep the model itself (no bake): a GLB the editor loads as real 3D geometry.
+
+    Nothing is simplified. The HTML export later stores it quantized and compressed
+    (ui/mesh-pack.js), so millions of triangles stay a manageable file.
+    """
+    from app import native_glb as NG
+    progress(.1, 'Reading the model…')
+    source = convert(source)
+    model = folder / 'source.glb'
+    if source.suffix.lower() == '.obj':
+        import trimesh
+        trimesh.load(source, force='scene').export(model, file_type='glb')
+    elif source != model:
+        shutil.copyfile(source, model)
+    document, _ = NG.read(model)
+    if BLOCKING_EXTENSIONS & set(document.get('extensionsRequired', [])):
+        raise ValueError('Export the model without Draco or meshopt compression; the app compresses it for HTML itself.')
+    if any(im.get('uri') and not im['uri'].startswith('data:') for im in document.get('images', [])):
+        raise ValueError('Embed the material textures in the GLB before importing it.')
+    records = NG.records(document)
+    if not records:
+        raise ValueError('No mesh geometry found.')
+    count = glb_triangles(document)
+    if count > MAX_TRIANGLES:
+        raise ValueError(f'Use at most {MAX_TRIANGLES:,} triangles per import. Split very large layouts first.')
+    lo = np.min([r['lo'] for r in records], 0)
+    hi = np.max([r['hi'] for r in records], 0)
+    span = hi - lo
+    result = {'kind': 'geometry', 'input_triangles': int(count), 'output_triangles': int(count), 'width_m': float(span[0]), 'depth_m': float(span[2]), 'height_m': float(span[1]),
+              'bounds_lo': lo.tolist(), 'bounds_hi': hi.tolist(),
+              'note': f'The model itself, {count:,} triangles, nothing simplified. HTML exports store it quantized (within 0.25 mm) and compressed.'}
+    (folder / 'geometry.json').write_text(json.dumps(result), encoding='utf-8')
+    progress(1, 'Real geometry ready.')
+    return result
 # Triangles whose pixel box fits one of these windows are rasterized many at a time;
 # only the rare larger ones (big flat panels) are drawn one by one.
 TIERS = (4, 8, 16, 32)
@@ -239,8 +284,7 @@ def bake(source, folder, resolution=1024, tolerance=0, progress=lambda *args: No
         from app import native_glb as NG
         document, binary = NG.read(source)
         records = NG.records(document)
-        faces = sum(document['accessors'][p['indices']]['count'] // 3 if 'indices' in p else document['accessors'][p['attributes']['POSITION']]['count'] // 3
-                    for r in records for p in document['meshes'][document['nodes'][r['node']]['mesh']]['primitives'])
+        faces = glb_triangles(document)
         if faces > 3000000:
             raise ValueError('Bake at most 3 million triangles per import. Split this layout first.')
         if any(im.get('uri') and not im['uri'].startswith('data:') for im in document.get('images', [])):
@@ -366,7 +410,9 @@ def register(app, work):
     jobs = {}
 
     @app.post('/api/layout-geometry')
-    async def create(file: UploadFile = File(...), resolution: int = Form(1024), tolerance_m: float = Form(0), keep_holes: bool = Form(False), height_cap_m: float = Form(0)):
+    async def create(file: UploadFile = File(...), resolution: int = Form(1024), tolerance_m: float = Form(0), keep_holes: bool = Form(False), height_cap_m: float = Form(0), mode: str = Form('parallax')):
+        if mode not in ('parallax', 'geometry'):
+            raise HTTPException(400, 'Choose a parallax plane or real geometry.')
         if not np.isfinite(height_cap_m) or not 0 <= height_cap_m <= 500:
             raise HTTPException(400, 'Use a height cap from 0 (automatic) to 500 metres.')
         if resolution not in RESOLUTIONS or not np.isfinite(tolerance_m) or not 0 <= tolerance_m <= 10:
@@ -390,6 +436,10 @@ def register(app, work):
 
         def run():
             try:
+                if mode == 'geometry':
+                    result = prepare_geometry(source, folder, lambda p, m: job.update(progress=p, message=m))
+                    job.update(state='ready', result={**result, 'id': identity, 'url': f'/api/layout-geometry/{identity}/model'})
+                    return
                 result = bake(source, folder, resolution, tolerance_m, lambda p, m: job.update(progress=p, message=m), keep_holes, height_cap_m)
                 urls = {kind + '_url': f'/api/layout-geometry/{identity}/{kind}' for kind in ('colour', 'height', 'normal', 'surface')}
                 job.update(state='ready', result={**result, 'id': identity, 'url': f'/api/layout-geometry/{identity}/shape', **urls})
@@ -409,7 +459,7 @@ def register(app, work):
         import re
         if not re.fullmatch('[a-f0-9]{12}', identity):
             raise HTTPException(400, 'Invalid geometry ID.')
-        name = {'shape': 'shape.glb', 'colour': 'colour.png', 'height': 'height.png', 'normal': 'normal.png', 'surface': 'surface.png'}.get(kind)
+        name = {'shape': 'shape.glb', 'model': 'source.glb', 'colour': 'colour.png', 'height': 'height.png', 'normal': 'normal.png', 'surface': 'surface.png'}.get(kind)
         path = root / identity / (name or 'missing')
         if not name or not path.exists():
             raise HTTPException(404, 'Generated asset not found.')
