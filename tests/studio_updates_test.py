@@ -76,6 +76,9 @@ class StudioUpdates(unittest.TestCase):
     def test_udim_atlas_and_uvs_and_restore_original(self):
         scene,oid,_=self.imported();m=self.material('udim');self.assertEqual((m['columns'],m['rows']),(2,1));slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
         changed=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}));folder=Path(self.temp.name)/'objects'/oid;d,b=NG.read(folder/'material-derived.glb');node=d['nodes'][0];primitive=d['meshes'][node['mesh']]['primitives'][0];a=d['accessors'][primitive['attributes']['TEXCOORD_0']];v=d['bufferViews'][a['bufferView']];uv=np.frombuffer(b,dtype='<f4',count=a['count']*2,offset=v['byteOffset']).reshape(-1,2);self.assertAlmostEqual(uv[:,0].max(),.5)
+        # Assigning the same UDIM again must not remap the already remapped UVs.
+        for _ in range(3):changed=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':changed['revision'],'material_id':m['id']}))
+        d,b=NG.read(folder/'material-derived.glb');primitive=d['meshes'][d['nodes'][0]['mesh']]['primitives'][0];a=d['accessors'][primitive['attributes']['TEXCOORD_0']];v=d['bufferViews'][a['bufferView']];again=np.frombuffer(b,dtype='<f4',count=a['count']*2,offset=v['byteOffset']+a.get('byteOffset',0)).reshape(-1,2);np.testing.assert_allclose(again,uv)
         restored=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':changed['revision'],'material_id':None}));self.assertIsNone(restored['slots'][0]['replacement'])
         stale=self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']});self.assertEqual(stale.status_code,409)
     def test_udim_vertical_rows_keep_blender_tile_orientation(self):
