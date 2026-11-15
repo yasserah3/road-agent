@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from '../road_texture/ui/html-scene-merge.js';
-import {UI_THEMES,enhanceUI} from '../road_texture/ui/ui-design.js';
+import {UI_THEMES,UI_ARRANGEMENTS,enhanceUI} from '../road_texture/ui/ui-design.js';
 import {replaceViewerRuntime,upgradeParts} from '../road_texture/ui/html-project-api.js';
 test('HTML merge preserves existing objects and resources, namespaces incoming copies and does not duplicate reopened projects',()=>{
  const world=new THREE.Group(),old=new THREE.Mesh(new THREE.BoxGeometry(4,5,6),new THREE.MeshStandardMaterial());old.position.set(10,3,20);world.add(old);let disposed=0;old.geometry.addEventListener('dispose',()=>disposed++);
@@ -82,4 +82,18 @@ test('the Top bar, Side rail and Bottom dock arrangements really rearrange the p
  const dock=enhanceUI(elements,dragged,'glossy',{width:1440,height:900,arrangement:'dock'});
  assert.equal(dock.n.anchor,'bottom-center');assert.equal(dock.f.anchor,'top-right');assert.equal(dock.p.anchor,'top-left');
  assert.equal(enhanceUI(elements,dragged,'glossy',{width:390,height:844,arrangement:'rail'}).n.anchor,'top-right','phones use the compact corners arrangement');
+});
+test('all eight arrangements place the brand, navigation, footer and panels differently and without overlaps',()=>{
+ const elements=[{id:'h',tag:'header',kind:'header'},{id:'b',tag:'div',kind:'panel',classes:'brand glass',displayText:'Road Agent',layout:{parent:'h'}},{id:'n',tag:'nav',kind:'tab',layout:{parent:'h'}},
+  ...['Free camera','Reset view','Buildings','Building info','Lighting','Fullscreen'].map((t,i)=>({id:'n'+i,tag:'button',kind:'button',displayText:t,layout:{parent:'n'}})),{id:'f',tag:'footer',kind:'footer',layout:{rect:{height:80}}},{id:'p',tag:'aside',kind:'panel'}];
+ assert.equal(UI_ARRANGEMENTS.length,8);
+ const signatures=new Set();
+ for(const arrangement of UI_ARRANGEMENTS){
+  const r=enhanceUI(elements,{},'glossy',{width:1440,height:900,arrangement});
+  signatures.add(JSON.stringify([r.h?.css,r.b.anchor,r.b.css.left,r.b.css.right,r.n.anchor,r.n.css.top,r.n.css.flexDirection,r.f.anchor,r.p.anchor,r.p.css.top]));
+  // Panels start below anything placed at the top and never under the footer card.
+  if(r.f.anchor?.startsWith('top'))assert.ok(parseFloat(r.p.css.top)>parseFloat(r.f.css.top),arrangement+': panel below the footer card');
+  if(r.n.anchor==='top-left'&&r.n.css.flexDirection!=='column')assert.ok(parseFloat(r.p.css.top)>parseFloat(r.n.css.top),arrangement+': panel below the navigation');
+ }
+ assert.equal(signatures.size,8,'every arrangement is a different layout');
 });

@@ -222,6 +222,18 @@ class ProjectApiTests(unittest.TestCase):
         self.assertNotIn('state', json.loads((folder / 'project.json').read_text()))
         self.assertEqual(self.ok(self.client.get('/api/html-projects/' + p['id']))['state']['marker'], 'legacy')
 
+    def test_toolkit_full_save_removes_reset_entries_while_partial_saves_merge(self):
+        p = self.link(export_html('reset'), 'reset.html')
+        full = self.ok(self.client.get('/api/html-projects/' + p['id']))
+        ui = {'info': {'id': 'info', 'kind': 'panel', 'style': 'ocean'}, 'custom_a1': {'id': 'custom_a1', 'kind': 'button', 'created': True, 'text': 'youtube'}}
+        saved = self.ok(self.client.post('/api/html-projects/' + p['id'], json={'revision': full['revision'], 'ui': ui}))
+        merged = self.ok(self.client.post('/api/html-projects/' + p['id'], json={'revision': saved['revision'], 'ui': {'info': {'id': 'info', 'kind': 'panel', 'style': 'forest'}}}))
+        self.assertIn('custom_a1', merged['ui'], 'a partial save keeps other entries')
+        reset = self.ok(self.client.post('/api/html-projects/' + p['id'], json={'revision': merged['revision'], 'ui': {}, 'replace_ui': True}))
+        self.assertEqual(reset['ui'], {})
+        _, embedded = HP.block(self.document(p['id']), 'road-project-data')
+        self.assertEqual(embedded['ui'], {}, 'Reset UI reaches the saved file')
+
     def test_layout_enhancement_values_are_accepted(self):
         p = self.link(export_html('enhance'), 'enhance.html')
         full = self.ok(self.client.get('/api/html-projects/' + p['id']))

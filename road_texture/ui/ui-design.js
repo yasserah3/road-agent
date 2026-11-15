@@ -22,7 +22,7 @@ export const UI_THEMES={
  rose:{background:'#4d263cee',color:'#fff2f7',border:'1px solid #e5a7bf'}
 };
 export const UI_MOTIONS=['none','subtle','lift','glow','press'];
-export const UI_ARRANGEMENTS=['topbar','rail','dock','corners'];
+export const UI_ARRANGEMENTS=['topbar','rail','rail-right','dock','bottombar','centered','leftdock','corners'];
 
 // Enhance UI. The visual pass always runs: theme, readable type, rounded corners and
 // hover/press feedback. The layout pass (options.layout) also places and sizes the
@@ -88,7 +88,13 @@ export function enhanceUI(elements,current,theme,options={}){
  const sizeButtons=(column)=>{for(const b of navButtons){const v=patch(b);v.anchor=null;clear(v,'left','right','top','bottom','width','minWidth','minHeight');Object.assign(v.css,{height:px(control),padding:'0px 16px',whiteSpace:'nowrap',display:'inline-flex',alignItems:'center',justifyContent:column?'flex-start':'center',lineHeight:'1',...(column?{textAlign:'left'}:{})});}};
  const placeBrand=(left,topY,w)=>{if(!brand)return;const v=patch(brand);v.anchor='top-left';clear(v,'right','bottom');Object.assign(v.css,{left:px(left),top:px(topY),height:px(row),...(w?{width:px(w)}:{}),padding:mobile?'0px 12px':'0px 20px',display:'flex',flexDirection:'column',justifyContent:'center',alignItems:'flex-start',whiteSpace:'nowrap',boxSizing:'border-box'});if(!w)delete v.css.width;v.enter='down';};
  let reserved={top:0,bottom:0,left:0,right:0};                    // screen edges taken by the arrangement
- if(header&&arrangement!=='topbar'){const v=patch(header);if(v.style===theme)delete v.style;}
+ // Every arrangement starts from a clean slate for the parts it arranges, so nothing from an
+ // earlier arrangement lingers (a styled header bar would otherwise become the frame that fixed
+ // children are positioned in, and a rail's column direction would stay on the navigation).
+ const layoutKeys=['left','right','top','bottom','width','height','maxWidth','minHeight','maxHeight','display','flexDirection','flexWrap','alignItems','justifyContent','gap','padding','textAlign','whiteSpace','lineHeight'];
+ const fresh=e=>{if(!e)return;const v=patch(e);v.anchor=null;delete v.enter;for(const k of layoutKeys)delete v.css[k];for(const k of ['background','borderColor'])if(v.css[k]==='transparent')delete v.css[k];for(const k of ['boxShadow','backdropFilter'])if(v.css[k]==='none')delete v.css[k];};
+ [header,brand,nav,footer,...panels,...navButtons].forEach(fresh);
+ if(header&&!['topbar','bottombar'].includes(arrangement)){const v=patch(header);if(UI_THEMES[v.style])delete v.style;delete v.css.borderRadius;}
 
  if(arrangement==='topbar'){
   // One full-width bar: brand at the start, navigation at the end.
@@ -108,6 +114,31 @@ export function enhanceUI(elements,current,theme,options={}){
   placeBrand(margin,margin);
   if(nav){const v=patch(nav);v.anchor='bottom-center';clear(v,'left','right','top','height','width');Object.assign(v.css,{bottom:px(margin),maxWidth:share(width-2*margin,width)+'vw',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:'8px',padding:'8px',boxSizing:'border-box'});v.enter='up';sizeButtons(false);}
   reserved.top=margin+row;reserved.bottom=margin+control+16;
+ }else if(arrangement==='rail-right'){
+  // The rail on the right: brand and stacked navigation at the right edge; panels open on the left.
+  const railWidth=Math.max(brandWidth,Math.min(240,Math.max(...navButtons.map(textWidth),160)+24));
+  if(brand){const v=patch(brand);v.anchor='top-right';clear(v,'left','bottom');Object.assign(v.css,{right:px(margin),top:px(margin),width:px(railWidth),height:px(row),padding:'0px 20px',display:'flex',flexDirection:'column',justifyContent:'center',alignItems:'flex-start',whiteSpace:'nowrap',boxSizing:'border-box'});v.enter='down';}
+  if(nav){const v=patch(nav);v.anchor='top-right';clear(v,'left','bottom','height','maxWidth');Object.assign(v.css,{right:px(margin),top:px(margin+row+gap),width:px(railWidth),display:'flex',flexDirection:'column',flexWrap:'nowrap',alignItems:'stretch',justifyContent:'flex-start',gap:'8px',padding:'8px',boxSizing:'border-box'});v.enter='right';sizeButtons(true);}
+  reserved.right=margin+railWidth;
+ }else if(arrangement==='bottombar'){
+  // One full-width bar at the bottom; the footer controls become a card at the top centre.
+  if(header){const v=patch(header);v.style=theme;v.anchor='bottom-left';clear(v,'right','top','height','maxWidth');Object.assign(v.css,{left:px(margin),bottom:px(margin),width:share(width-2*margin,width)+'vw',minHeight:px(row+8),padding:'4px 8px 4px 4px',display:'flex',alignItems:'center',justifyContent:'space-between',gap:px(gap),borderRadius:'18px',boxSizing:'border-box'});v.enter='up';}
+  if(brand){const v=patch(brand);unplace(v);flat(v);Object.assign(v.css,{padding:'0px 16px',display:'flex',flexDirection:'column',justifyContent:'center',alignItems:'flex-start',whiteSpace:'nowrap',color:tokens.color});delete v.enter;}
+  if(nav){const v=patch(nav);unplace(v);flat(v);Object.assign(v.css,{display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'flex-end',gap:'8px',padding:'0px'});delete v.enter;sizeButtons(false);}
+  reserved.bottom=margin+row+8+gap;
+ }else if(arrangement==='centered'){
+  // Brand centred at the top with the navigation centred under it.
+  if(brand){const v=patch(brand);v.anchor='top-left';clear(v,'right','bottom');Object.assign(v.css,{left:px((width-brandWidth)/2),top:px(margin),width:px(brandWidth),height:px(row),padding:'0px 20px',display:'flex',flexDirection:'column',justifyContent:'center',alignItems:'center',textAlign:'center',whiteSpace:'nowrap',boxSizing:'border-box'});v.enter='down';}
+  let navHeight=0;
+  if(nav){const v=patch(nav),total=navButtons.reduce((n,e)=>n+textWidth(e)+8,16),needed=Math.min(width-2*margin,total),rows=Math.max(1,Math.ceil(total/(width-2*margin)));navHeight=rows*control+(rows-1)*8+16;
+   v.anchor='top-left';clear(v,'right','bottom','height','maxWidth');Object.assign(v.css,{left:px((width-needed)/2),top:px(margin+row+8),width:px(needed),display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:'8px',padding:'8px',boxSizing:'border-box'});v.enter='down';sizeButtons(false);}
+  reserved.top=margin+row+8+navHeight;
+ }else if(arrangement==='leftdock'){
+  // Brand top-left; a compact vertical dock floats at the middle of the left edge.
+  placeBrand(margin,margin);
+  const dockWidth=Math.min(200,Math.max(...navButtons.map(textWidth),120)+16),dockHeight=navButtons.length*(control+8)+8;
+  if(nav){const v=patch(nav);v.anchor='top-left';clear(v,'right','bottom','height','maxWidth');Object.assign(v.css,{left:px(margin),top:px(Math.max(margin+row+gap,(height-dockHeight)/2)),width:px(dockWidth),display:'flex',flexDirection:'column',flexWrap:'nowrap',alignItems:'stretch',justifyContent:'center',gap:'8px',padding:'8px',borderRadius:'22px',boxSizing:'border-box'});v.enter='left';sizeButtons(false);}
+  reserved.top=margin+row;reserved.left=margin+dockWidth;
  }else{
   // Corners: brand top-left and navigation top-right on one row.
   placeBrand(margin,margin);
@@ -126,7 +157,13 @@ export function enhanceUI(elements,current,theme,options={}){
   if(arrangement==='dock'){
    v.anchor='top-right';Object.assign(v.css,{top:px(margin),right:px(margin),width:px(Math.min(360,width-2*margin)),display:'flex',flexDirection:'column',flexWrap:'nowrap',alignItems:'stretch',justifyContent:'flex-start',gap:'8px',padding:'16px',boxSizing:'border-box'});v.enter='down';
    reserved.right=margin+Math.min(360,width-2*margin);
-  }else if(arrangement==='rail'){
+  }else if(arrangement==='bottombar'){
+   v.anchor='top-center';Object.assign(v.css,{top:px(margin),maxWidth:share(width-2*margin,width)+'vw',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:px(gap),padding:'12px 16px',boxSizing:'border-box'});v.enter='down';
+   reserved.top=margin+(footer.layout?.rect?.height||64);
+  }else if(arrangement==='rail-right'){
+   v.anchor='bottom-left';Object.assign(v.css,{left:px(margin),bottom:px(margin),maxWidth:share(width-reserved.right-gap-margin,width)+'vw',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:px(gap),padding:'12px 16px',boxSizing:'border-box'});v.enter='up';
+   footerReserve=(footer.layout?.rect?.height||64)+margin+gap;
+  }else if(arrangement==='rail'||arrangement==='leftdock'){
    v.anchor='bottom-left';Object.assign(v.css,{left:px(reserved.left+gap),bottom:px(margin),maxWidth:share(width-reserved.left-gap-margin,width)+'vw',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:px(gap),padding:'12px 16px',boxSizing:'border-box'});v.enter='up';
    footerReserve=(footer.layout?.rect?.height||64)+margin+gap;
   }else{
@@ -142,6 +179,8 @@ export function enhanceUI(elements,current,theme,options={}){
   let side=wasRight?'right':'left',offset=margin,panelTop=Math.max(reserved.top+gap,margin);
   if(arrangement==='rail'){side='left';offset=reserved.left+gap;panelTop=margin;}
   if(arrangement==='dock'){side='left';panelTop=reserved.top+gap;}
+  if(arrangement==='rail-right'){side='left';panelTop=margin;}
+  if(arrangement==='leftdock'){side='right';panelTop=reserved.top+gap;}
   const maxHeight=Math.max(120,height-panelTop-Math.max(footerReserve,margin));
   v.anchor='top-'+side;clear(v,'left','right','bottom','height','top');
   Object.assign(v.css,{top:px(panelTop),[side]:px(offset),width:px(panelWidth),maxWidth:share(width-2*margin,width)+'vw',maxHeight:share(maxHeight,height)+'vh',padding:'16px',boxSizing:'border-box'});

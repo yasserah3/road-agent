@@ -472,8 +472,11 @@ class ProjectStore:
             p['scene_revision'] += 1
             state_changed = True
         if 'ui' in payload:
-            p['ui'] = copy.deepcopy(p['ui'])
-            known = {e['id'] for e in p['inventory']} | set(p['ui'])
+            # replace_ui: the Toolkit sends its whole UI, so removed entries (resets, deleted
+            # controls) are removed from the file too; otherwise entries are merged.
+            saved_ids = set(p['ui'])
+            p['ui'] = {} if payload.get('replace_ui') else copy.deepcopy(p['ui'])
+            known = {e['id'] for e in p['inventory']} | saved_ids
             for element, value in payload['ui'].items():
                 if element not in known and not value.get('created'):
                     raise ValueError('Unknown UI element.')

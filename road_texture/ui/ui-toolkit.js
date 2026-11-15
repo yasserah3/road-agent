@@ -2,7 +2,7 @@ import {UI_THEMES,enhanceUI} from './ui-design.js';
 import {changedUIIds} from './ui-edit-state.js';
 import {setupPreviewViewport} from './preview-viewport.js';
 import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission,fillProjectChoice,listProjects,deleteProject,cleanupDuplicates,sizeText,projectLabel} from './html-project-api.js';
-let previewInventoryReady=false,enhancementUndo=null,previewViewportSize={width:1440,height:900};
+let previewInventoryReady=false,undoStack=[],previewViewportSize={width:1440,height:900};
 const $=id=>document.getElementById(id);let savedUI={},project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
 const status=t=>$('toolkitStatus').textContent=t;
 const log=t=>{const el=$('commandLog');el.textContent+='\n'+t;el.scrollTop=el.scrollHeight;};
@@ -32,7 +32,7 @@ function edit(patch){if(!selected)return;manualTimes.set(selected,Date.now());ui
 let savedProjects=[];
 async function refresh(){savedProjects=await listProjects();fillProjectChoice($('projectChoice'),savedProjects,project?.id,savedProjects.length?'':'No saved projects yet');}
 const linkedNote=p=>p.reused?'Reopened your existing project for '+p.name+' — no duplicate was added.':'';
-async function open(id){previewInventoryReady=false;enhancementUndo=null;$('undoEnhance').disabled=true;seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
+async function open(id){previewInventoryReady=false;undoStack=[];updateUndo();seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
 let toolkitBusy=false;async function run(work){if(toolkitBusy){status('Still finishing the previous operation. Try again in a moment.');return;}toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
 $('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status,p=>open(p.id));if(p)status(p.original_write_error||linkedNote(p)||'Original HTML linked. The project is ready to edit.');});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status(linkedNote(p)||'Working copy linked. Use Link original HTML to write back to the original file.');}$('importCopy').value='';});
 $('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));
@@ -60,7 +60,7 @@ for(const input of document.querySelectorAll('[data-css]'))input.addEventListene
 $('elementLive').onchange=()=>{edit({live:$('elementLive').checked});status('Live edit '+($('elementLive').checked?'enabled':'disabled')+'. Update UI saves your changes.');};
 $('elementImage').onchange=()=>{const file=$('elementImage').files[0];if(!file)return;if(file.size>3*1048576){status('Use an image below 3 MB.');return;}const reader=new FileReader();reader.onload=()=>edit({image:reader.result});reader.readAsDataURL(file);};
 $('resetElement').onclick=()=>{const e=elements().find(e=>e.id===selected);if(e)edit({id:e.id,kind:e.kind,tag:e.tag,css:{},style:'original',anchor:null,hidden:false,text:undefined});};
-$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});
+$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,replace_ui:true,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});
  // Saving commits the design: live drag editing ends here and is never written to the file.
  const wasLive=Object.values(ui).some(v=>v.live);for(const v of Object.values(ui))delete v.live;
  savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();await refresh();
@@ -118,11 +118,30 @@ for(const style of Object.keys(UI_THEMES)){
 }
 $('elementMotion').onchange=()=>edit({motion:$('elementMotion').value});
 $('elementReplaceMotion').onchange=()=>edit({replace_motion:$('elementReplaceMotion').checked});
+// ---- Enhance UI history: every Enhance UI and reset can be stepped back, one at a time.
+function updateUndo(){$('undoEnhance').disabled=!undoStack.length;$('undoEnhance').textContent=undoStack.length?'Undo ('+undoStack.length+')':'Undo';}
+function pushUndo(label){undoStack.push({label,ui:structuredClone(ui)});if(undoStack.length>50)undoStack.shift();updateUndo();}
+function replaceUI(next){const now=Date.now();for(const id of new Set([...Object.keys(ui),...Object.keys(next)]))manualTimes.set(id,now);ui=next;renderInventory();preview();}
+// The UI before the first Enhance UI, kept in this browser so Reset enhancement still works after saving.
+const baseKey=()=>'road-ui-enhance-base:'+project.id;
+function enhanceBase(){try{const raw=localStorage.getItem(baseKey());return raw?JSON.parse(raw):null;}catch{return null;}}
+function rememberBase(){try{if(!localStorage.getItem(baseKey()))localStorage.setItem(baseKey(),JSON.stringify(ui));}catch{}}
 $('enhanceUI').onclick=()=>run(async()=>{
  if(!project)throw new Error('Open an HTML project first.');if(!previewInventoryReady)throw new Error('Wait for the HTML preview to finish loading before enhancing it.');
- enhancementUndo=structuredClone(ui);
  const layout=$('enhanceLayout').checked,arrangement=$('enhanceArrangement').value,patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,layout,arrangement});
+ rememberBase();pushUndo('Enhance UI');
  const now=Date.now();for(const [id,value] of Object.entries(patches)){ui[id]=value;manualTimes.set(id,now);}
- $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements'+(layout?' with the '+$('enhanceArrangement').selectedOptions[0].textContent.split(' · ')[0]+' layout for '+previewViewportSize.width+' × '+previewViewportSize.height:' (colours, type and motion only)')+'. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
+ renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements'+(layout?' with the '+$('enhanceArrangement').selectedOptions[0].textContent.split(' · ')[0]+' layout for '+previewViewportSize.width+' × '+previewViewportSize.height:' (colours, type and motion only)')+'. Review the preview; Update UI saves. Undo steps back one change at a time.');
 });
-$('undoEnhance').onclick=()=>{if(!enhancementUndo)return;const now=Date.now();for(const id of Object.keys(ui))manualTimes.set(id,now);ui=enhancementUndo;enhancementUndo=null;$('undoEnhance').disabled=true;renderInventory();preview();status('Enhancement undone. Update UI saves the current draft.');};
+$('undoEnhance').onclick=()=>{const step=undoStack.pop();if(!step)return;replaceUI(step.ui);updateUndo();status('Undid '+step.label+'.'+(undoStack.length?' '+undoStack.length+' more step'+(undoStack.length===1?'':'s')+' can be undone.':'')+' Update UI saves the current draft.');};
+$('resetEnhance').onclick=()=>{
+ if(!project){status('Open an HTML project first.');return;}
+ const base=enhanceBase();if(!base){status('No Enhance UI has been applied to this project in this browser. Use Reset UI to return to the original page.');return;}
+ if(!confirm('Return the page to how it looked before the first Enhance UI?\n\nChanges made after that are removed too. Undo can bring them back, and nothing is saved until Update UI.'))return;
+ pushUndo('Reset enhancement');replaceUI(structuredClone(base));status('Enhancement reset. Update UI saves it; Undo brings the enhanced design back.');
+};
+$('resetUI').onclick=()=>{
+ if(!project){status('Open an HTML project first.');return;}
+ if(!confirm('Remove all UI changes and return to the original page?\n\nStyles, positions, sizes, motion, button actions and created controls (such as added buttons) are removed. Undo can bring them back, and nothing is saved until Update UI.'))return;
+ pushUndo('Reset UI');replaceUI({});try{localStorage.removeItem(baseKey());}catch{}status('All UI changes removed. Update UI saves the original page; Undo brings your changes back.');
+};
