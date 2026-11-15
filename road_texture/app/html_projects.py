@@ -141,12 +141,12 @@ class Inventory(HTMLParser):
 
 STYLE_KEYS = {'width', 'height', 'left', 'top', 'right', 'bottom', 'fontSize', 'borderRadius', 'opacity', 'padding', 'gap', 'color', 'background',
               'borderColor', 'zIndex', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'boxSizing', 'display', 'alignItems', 'justifyContent',
-              'flexWrap', 'flexDirection', 'fontWeight', 'textAlign', 'whiteSpace', 'lineHeight', 'letterSpacing'}
+              'flexWrap', 'flexDirection', 'fontWeight', 'textAlign', 'whiteSpace', 'lineHeight', 'letterSpacing', 'boxShadow', 'backdropFilter'}
 KEYWORD_STYLES = {'boxSizing': ['border-box', 'content-box'], 'display': ['flex', 'grid', 'block', 'inline-flex'],
                   'alignItems': ['center', 'start', 'end', 'stretch', 'flex-start', 'flex-end'],
                   'justifyContent': ['center', 'flex-start', 'flex-end', 'space-between', 'start'],
                   'flexWrap': ['wrap', 'nowrap'], 'flexDirection': ['row', 'column'], 'textAlign': ['left', 'center', 'right'],
-                  'whiteSpace': ['nowrap', 'normal']}
+                  'whiteSpace': ['nowrap', 'normal'], 'boxShadow': ['none'], 'backdropFilter': ['none']}
 ENTER_MOTIONS = (None, 'none', 'fade', 'down', 'up', 'left', 'right')
 
 
@@ -558,11 +558,12 @@ def register(app, work, ui):
     @app.post('/api/html-projects/cleanup')
     def cleanup(payload: dict):
         try:
-            with store.lock:
-                remove = store.duplicates()
-                if not payload.get('dry_run'):
-                    for info in remove:
-                        store.delete(info['id'])
+            # Fingerprints are computed without the store lock, so viewers and the
+            # Toolkit keep working while large old projects are read.
+            remove = store.duplicates()
+            if not payload.get('dry_run'):
+                for info in remove:
+                    store.delete(info['id'])
             return {'removed' if not payload.get('dry_run') else 'would_remove': [{k: info[k] for k in ('id', 'name', 'bytes', 'updated')} for info in remove],
                     'bytes': sum(info['bytes'] for info in remove)}
         except (ValueError, OSError) as e:

@@ -124,7 +124,16 @@ Generate shows an **HTML scene objects** layer with top-down bounding rectangles
 
 In UI Toolkit, wait for the preview to load, choose one of 20 **Enhance UI → Design style** presets and a clickable-motion option, then press **Enhance UI**. The local engine applies theme colours, readable type, rounded corners and hover/press feedback without changing button actions or slider settings. Text inside panels follows the theme too, including the Road Agent brand card's subtitle. Range sliders keep their native look. This is a deterministic design rules engine, not a general-purpose AI model.
 
-With **Layout** checked (the default), it also arranges the page for the preview viewport: the brand card and navigation share one top row at the same height; side panels open below it at the screen edges and stop above the footer; the footer is centred at the bottom; buttons size to their text on one line; icon buttons become square; and containers get an entrance motion (panels slide in from their side, the top row and footer fade in). Hand-placed and custom controls keep their coordinates unless they are off screen. Uncheck **Layout** to change only colours, type and motion.
+With **Layout** checked (the default), it redesigns the page for the preview viewport using fixed layout rules: an 8 px spacing grid with one outer margin (24 px, 8 px on phones), navigation grouped in one container, 40 px touch targets, no overlap between the top area, side panels and footer, and the centre of the 3D view kept clear. Choose an **Arrangement**:
+
+- **Top bar** (default): the brand and navigation join one full-width bar; side panels open below it at the screen edges.
+- **Side rail**: the navigation stacks vertically under the brand on the left; panels open beside the rail and the footer moves right of it.
+- **Bottom dock**: the brand stays top-left, the navigation docks at the bottom centre, the footer controls become a top-right card and panels open on the left.
+- **Corners**: the current places, aligned on the grid.
+
+Every arrangement returns a dragged brand card and dragged navigation buttons to their place, sizes buttons to their text, and adds entrance motion. Custom controls keep their coordinates unless they are off screen. Panels are hidden until opened, so open one in the preview to see where it now goes. Phones always use the compact Corners arrangement. Uncheck **Layout** to change only colours, type and motion.
+
+While a Toolkit operation is running, other buttons say so instead of silently doing nothing. **Remove older duplicates…** runs on its own, so editing continues while it reads large saved projects.
 
 Review the live result and use **Undo enhancement** to return to the previous draft. Unsaved elements remain yellow; **Update UI** commits the result. Individual buttons, links and sliders have **Interaction motion** settings: none, subtle feedback, lift, glow and press. **Replace existing CSS motion** cancels native browser animations and replaces CSS transition/transform behavior on that element; it does not rewrite arbitrary third-party animation scripts. Reduced-motion preferences suppress movement.
 
