@@ -18,9 +18,9 @@ vec3 lt=normalize(lx*uy.y-ly*ux.y)*lsgn,lb=normalize(ly*ux.x-lx*uy.x)*lsgn;
 vec3 lv=normalize(vViewPosition),ln=normalize(cross(lx,ly));
 vec2 physical=vec2(length(lx*uy.y-ly*ux.y),length(ly*ux.x-lx*uy.x))/max(abs(ldet),1e-7);
 float lcos=max(.2,abs(dot(lv,ln)));
-vec2 travel=vec2(dot(lv,lt),dot(lv,lb))*layoutDepth/(lcos*max(physical,vec2(.001)));
-float lsteps=mix(32.,10.,lcos),ldl=1./lsteps,layer=0.,lh=layoutH(layoutUv);vec2 lprev=layoutUv;float lprevL=0.;
-for(int i=0;i<32;i++){if(float(i)>=lsteps||layer>=1.-lh)break;lprev=layoutUv;lprevL=layer;layer+=ldl;layoutUv-=travel*ldl;lh=layoutH(layoutUv);}
+vec2 travel=vec2(dot(lv,lt),dot(lv,lb))*layoutDepth/(lcos*max(physical,vec2(.001)))*smoothstep(.08,.35,abs(dot(lv,ln)));
+float lsteps=mix(64.,12.,lcos),ldl=1./lsteps,layer=0.,lh=layoutH(layoutUv);vec2 lprev=layoutUv;float lprevL=0.;
+for(int i=0;i<64;i++){if(float(i)>=lsteps||layer>=1.-lh)break;lprev=layoutUv;lprevL=layer;layer+=ldl;layoutUv-=travel*ldl;lh=layoutH(layoutUv);}
 vec2 la=lprev,lbUv=layoutUv;float lla=lprevL,llb=layer;
 for(int k=0;k<5;k++){vec2 m=(la+lbUv)*.5;float lm=(lla+llb)*.5;if(lm>=1.-layoutH(m)){lbUv=m;llb=lm;}else{la=m;lla=lm;}}
 layoutUv=lbUv;
@@ -34,5 +34,5 @@ layoutUv=lbUv;
   shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',normalChunk);
   shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',THREE.ShaderChunk.roughnessmap_fragment.replaceAll('vRoughnessMapUv','layoutUv'));
  };
- material.customProgramCacheKey=()=>'layout-parallax-v3-'+read;material.needsUpdate=true;
+ material.customProgramCacheKey=()=>'layout-parallax-v4-'+read;material.needsUpdate=true;
 }

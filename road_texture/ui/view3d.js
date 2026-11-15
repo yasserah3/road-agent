@@ -2201,7 +2201,7 @@ function auxMaterial(m, kind){
     }
     sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + out);
   };
-  a.customProgramCacheKey = () => 'aux-' + kind + (rel && (kind === 'albedo' || kind === 'normal') ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') : '');
+  a.customProgramCacheKey = () => 'aux-' + kind + (rel && (kind === 'albedo' || kind === 'normal') ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
   return c[kind] = a;
 }
 
@@ -2449,12 +2449,12 @@ const RELIEF = new WeakMap();                              // material -> { map,
 // A layout surface's one texture (colour in RGB, height in alpha): the relief shader and the
 // photo tracer get a derived height map, lighting a derived normal map (packed-relief.js).
 function useSingleTextureRelief(m, settings){
-  const derived = packedReliefMaps(THREE, m.map, settings);
+  const derived = packedReliefMaps(THREE, m.map, settings, 4096);   // full resolution: halving it made edges step
   if(!derived) return false;
   m.normalMap = derived.normal; m.normalScale = new THREE.Vector2(1, 1);
   m.pomMap = derived.height; m.pomDepth = settings.depth_m;
   m.userData.surface_relief = { depth_m: settings.depth_m, channel: 3, ...(settings.size_m ? { size_m: settings.size_m } : {}) };
-  RELIEF.set(m, { map: derived.height, depth: settings.depth_m, drift: 0, far: 1e4 });   // the model's own shape: no distance fade
+  RELIEF.set(m, { map: derived.height, depth: settings.depth_m, drift: 0, far: 1e4, layout: true });   // the model's own shape: no distance fade
   m.needsUpdate = true;
   return true;
 }
@@ -2508,6 +2508,9 @@ async function loadRelief(gltf){
 // and the shine wander a little over a metre or few, never repeating.
 const POM_PARS = `
 uniform sampler2D pomMap;
+#ifndef POM_MAX_STEPS
+#define POM_MAX_STEPS 32.0
+#endif
 uniform float pomDepth, reliefScale, reliefFar, pomFar;   // pomFar: this material's share of the fade distance
 varying vec2 vPomUv;
 varying vec2 vGroundW;
@@ -2564,12 +2567,15 @@ void pomMarch( vec3 N ){
   vec3 E = normalize( vViewPosition );
   float En = dot( E, N );
   pomD = pomTop() * reliefScale * ( 1.0 - smoothstep( reliefFar * 0.5 * pomFar, reliefFar * pomFar, length( vViewPosition ) ) ) * ( 1.0 - pomFill );
+#ifdef POM_LAYOUT
+  pomD *= smoothstep( 0.08, 0.35, En );          // deep baked relief flattens at grazing views instead of streaking
+#endif
   if( pomD <= 0.0 || En <= 0.05 || abs( pomDet ) < 1e-30 ){ pomD = 0.0; return; }
   // down the view ray to the full depth: this far across the surface, in uv
   vec2 duv = pomUv( ( N * En - E ) / max( En, 0.2 ) ) * pomD;
-  float n = floor( mix( 32.0, 8.0, En ) ), dl = 1.0 / n, layer = 0.0;
+  float n = floor( mix( POM_MAX_STEPS, 8.0, En ) ), dl = 1.0 / n, layer = 0.0;
   float h = pomHeight( vPomUv ), prevH = h, prevL = 0.0;
-  for( int i = 0; i < 32; i ++ ){
+  for( int i = 0; i < 64; i ++ ){
     if( float( i ) >= n || 1.0 - h <= layer ) break;
     prevH = h; prevL = layer; layer += dl;
     h = pomHeight( vPomUv + duv * layer );
@@ -2640,6 +2646,7 @@ function reliefPatch(sh, rel, wet){
       mixDepth: { value: mix.depth }, mixThresh: { value: mix.thresh }, mixScale: { value: mix.scale }, mixOffset: { value: mix.offset } });
   }
   if(rel.drift){ defs += '#define USE_DRIFT\n'; sh.uniforms.driftAmt = { value: rel.drift }; }
+  if(rel.layout) defs += '#define POM_LAYOUT\n#define POM_MAX_STEPS 64.0\n';   // baked layout: deeper relief needs more steps
   if(rel.pattern) sh.uniforms.groundPattern = { value: rel.pattern };
   sh.vertexShader = 'varying vec2 vPomUv;\nvarying vec2 vGroundW;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvPomUv = uv;')
     .replace('#include <project_vertex>', '#include <project_vertex>\nvGroundW = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
@@ -2674,7 +2681,7 @@ function bakePatch(m){
     sh.fragmentShader = f;
     if(rel) reliefPatch(sh, rel, wet);
   };
-  m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') : '');
+  m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
 }
 
 // ----------------------------------------------------------------- wet roads: reflections

@@ -218,7 +218,11 @@ def outline(parts, covered, lo, span, holes=False, progress=lambda *args: None):
     return [g for g in getattr(geometry, 'geoms', [geometry]) if g.geom_type == 'Polygon' and not g.is_empty]
 
 
-def bake(source, folder, resolution=1024, tolerance=0, progress=lambda *args: None, holes=False):
+AUTO_CAP_PERCENTILE = 98
+SMOOTH_PX = .8
+
+
+def bake(source, folder, resolution=1024, tolerance=0, progress=lambda *args: None, holes=False, height_cap_m=0):
     """
     Project a model straight down onto a flat outline and bake what is seen from above.
 
@@ -307,15 +311,24 @@ def bake(source, folder, resolution=1024, tolerance=0, progress=lambda *args: No
     progress(.9, 'Writing the parallax texture…')
     # The outline is flat; the surface seen from above keeps its real height range in the texture.
     valid = zbuffer[covered]
-    bottom, relief = float(valid.min()), float(valid.max() - valid.min())
+    # Parallax shows shallow relief well. A few tall thin objects (trees, poles) would set
+    # the whole range and squash everything else into a few levels, so heights are capped:
+    # automatically at a high percentile, or at height_cap_m above the ground.
+    bottom = float(np.percentile(valid, .5))
+    full_relief = float(valid.max()) - bottom
+    cap = float(height_cap_m) if height_cap_m and height_cap_m > 0 else float(np.percentile(valid, AUTO_CAP_PERCENTILE)) - bottom
+    relief = min(full_relief, cap) if cap > 1e-6 else full_relief
+    clipped_share = float(np.mean(valid > bottom + relief + 1e-6)) if relief < full_relief else 0.0
     height = np.zeros((h, w), dtype=np.float32)
     if relief > 1e-6:
-        height[covered] = (zbuffer[covered] - bottom) / relief
+        height[covered] = np.clip((zbuffer[covered] - bottom) / relief, 0, 1)
     del zbuffer
     # Colour and height continue past the outline from the nearest covered pixel.
     rows, cols = ndi.distance_transform_edt(~covered, return_distances=False, return_indices=True).astype(np.int32)
     padded = colour[rows, cols, :3]
     height = height[rows, cols]
+    # Soften one-pixel steps: hard steps show as serrated, comb-like edges under parallax.
+    height = ndi.gaussian_filter(height, SMOOTH_PX)
     del rows, cols, colour
     height8 = np.round(height * 255).astype(np.uint8)
     Image.fromarray(np.dstack([padded, height8]), 'RGBA').save(folder / 'surface.png')
@@ -335,10 +348,10 @@ def bake(source, folder, resolution=1024, tolerance=0, progress=lambda *args: No
     M3.write_glb_scene(folder / 'shape.glb', [{'name': 'Flat layout silhouette', 'primitives': [{'positions': pos, 'indices': faces, 'normals': np.tile([0, 1, 0], (len(pos), 1)), 'uv0': uv, 'material': 0}]}],
                        [{'name': 'Flat silhouette', 'doubleSided': True, 'pbrMetallicRoughness': {'baseColorFactor': [.4, .65, .75, 1], 'metallicFactor': 0, 'roughnessFactor': .9}}], [])
     result = {'input_triangles': count, 'output_triangles': len(faces), 'output_vertices': len(pos), 'width_m': float(span[0]), 'depth_m': float(span[2]), 'height_m': 0,
-              'relief_m': relief, 'tolerance_m': used, 'outline': 'exact' if used == 0 else 'simplified', 'outline_vertices': outline_vertices, 'holes': bool(holes),
+              'relief_m': relief, 'full_relief_m': full_relief, 'clipped_share': clipped_share, 'tolerance_m': used, 'outline': 'exact' if used == 0 else 'simplified', 'outline_vertices': outline_vertices, 'holes': bool(holes),
               'texture_pixel_m': float(max(span[0] / w, span[2] / h)), 'map_size': [w, h], 'packed': True,
               'note': (f'Flat plane with the exact outline of the source ({outline_vertices:,} outline points from its own edges, no decimation'
-                       + (', interior holes kept' if holes else ', interior filled') + f'). The {relief:.2f} m of source height is baked into one parallax texture '
+                       + (', interior holes kept' if holes else ', interior filled') + f'). {relief:.2f} m of height is baked into one parallax texture' + (f' (capped from {full_relief:.2f} m; {clipped_share * 100:.1f}% of the surface stands higher)' if clipped_share else '') + ' '
                        '(colour in RGB, height in alpha).')}
     (folder / 'geometry.json').write_text(json.dumps(result), encoding='utf-8')
     progress(1, 'Shape and parallax texture ready.')
@@ -353,7 +366,9 @@ def register(app, work):
     jobs = {}
 
     @app.post('/api/layout-geometry')
-    async def create(file: UploadFile = File(...), resolution: int = Form(1024), tolerance_m: float = Form(0), keep_holes: bool = Form(False)):
+    async def create(file: UploadFile = File(...), resolution: int = Form(1024), tolerance_m: float = Form(0), keep_holes: bool = Form(False), height_cap_m: float = Form(0)):
+        if not np.isfinite(height_cap_m) or not 0 <= height_cap_m <= 500:
+            raise HTTPException(400, 'Use a height cap from 0 (automatic) to 500 metres.')
         if resolution not in RESOLUTIONS or not np.isfinite(tolerance_m) or not 0 <= tolerance_m <= 10:
             raise HTTPException(400, 'Use 512, 1024, 2048 or 4096 pixels and a valid outline tolerance.')
         suffix = Path(file.filename or '').suffix.lower()
@@ -375,7 +390,7 @@ def register(app, work):
 
         def run():
             try:
-                result = bake(source, folder, resolution, tolerance_m, lambda p, m: job.update(progress=p, message=m), keep_holes)
+                result = bake(source, folder, resolution, tolerance_m, lambda p, m: job.update(progress=p, message=m), keep_holes, height_cap_m)
                 urls = {kind + '_url': f'/api/layout-geometry/{identity}/{kind}' for kind in ('colour', 'height', 'normal', 'surface')}
                 job.update(state='ready', result={**result, 'id': identity, 'url': f'/api/layout-geometry/{identity}/shape', **urls})
             except Exception as e:
