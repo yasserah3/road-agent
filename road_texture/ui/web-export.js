@@ -91,6 +91,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       if (materials.has(m)) return materials.get(m);
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
       const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
+      // A library replacement stays recognisable, so the Materials editor can restore the slot later.
+      const om=m.userData?.object_material;if(om&&typeof om.id==='string'&&/^([a-f0-9]{12}|plain)$/.test(om.id))c.userData.object_material={id:om.id,kind:['standard','udim','plain'].includes(om.kind)?om.kind:'standard',...(Number.isFinite(om.columns)&&Number.isFinite(om.rows)?{columns:om.columns,rows:om.rows}:{})};
       if(m.userData?.surface_relief)c.userData.surface_relief={...m.userData.surface_relief};
       else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m,channel:m.userData.relief.channel||2,...(m.userData.relief.size_m?{size_m:m.userData.relief.size_m}:{})};
       // Editor-only maps derived from a single layout texture are rebuilt by the viewer.

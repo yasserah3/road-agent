@@ -110,6 +110,21 @@ class StudioUpdates(unittest.TestCase):
         self.assertIsNone(self.ok(self.client.get(f'/api/objects/{oid}/materials'))['slots'][0]['replacement'])
         self.assertEqual(self.client.delete('/api/object-materials/'+m['id']).status_code,404)
 
+    def test_plain_white_clears_a_slot_and_restore_brings_the_original_back(self):
+        scene,oid,_=self.imported()
+        folder=Path(self.temp.name)/'objects'/oid
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'));original=slots['slots'][0]['name']
+        slots=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':'plain'}))
+        self.assertEqual(slots['slots'][0]['replacement'],'plain')
+        d,_=NG.read(folder/'material-derived.glb');ref=json.loads((folder/'native-ref.json').read_text())
+        used=[d['materials'][p['material']] for n in ref['nodes'] for p in d['meshes'][d['nodes'][n]['mesh']]['primitives'] if p.get('material',-1)>=0]
+        plain=[m for m in used if m.get('name')=='Plain white'];self.assertTrue(plain)
+        self.assertEqual(plain[0]['pbrMetallicRoughness'],{'baseColorFactor':[1,1,1,1],'metallicFactor':0,'roughnessFactor':.8},'no images')
+        self.assertNotIn('normalTexture',plain[0])
+        slots=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':None}))
+        self.assertIsNone(slots['slots'][0]['replacement']);self.assertEqual(slots['slots'][0]['name'],original)
+        self.assertEqual(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':'Plain'}).status_code,400)
+
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)

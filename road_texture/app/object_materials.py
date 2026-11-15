@@ -132,6 +132,12 @@ def remap_udim(doc, blob, primitive, columns, rows):
     vi=len(doc['bufferViews']);doc['bufferViews'].append({'buffer':0,'byteOffset':start,'byteLength':len(raw),'target':34962})
     primitive['attributes']['TEXCOORD_0']=len(doc['accessors']);doc['accessors'].append({'bufferView':vi,'componentType':5126,'count':len(uv),'type':'VEC2'})
 
+PLAIN='plain'
+
+def plain_material():
+    """A plain white principled material: no images, the clean slate for a slot."""
+    return {'name':'Plain white','doubleSided':True,'pbrMetallicRoughness':{'baseColorFactor':[1,1,1,1],'metallicFactor':0,'roughnessFactor':.8}}
+
 def rebuild(folder, library):
     ref=source_ref(folder);doc,binary=NG.read((folder/ref['source']).resolve());blob=bytearray(binary)
     overrides=json.loads((folder/'material-overrides.json').read_text());selected_meshes={doc['nodes'][i]['mesh'] for i in ref['nodes']}
@@ -146,6 +152,9 @@ def rebuild(folder, library):
         for p in mesh['primitives']:
             slot=str(p.get('material',-1));mid=overrides.get(slot)
             if not mid:continue
+            if mid==PLAIN:
+                if PLAIN not in material_cache:material_cache[PLAIN]=len(doc.setdefault('materials',[]));doc['materials'].append(plain_material())
+                p['material']=material_cache[PLAIN];continue
             mf=library/safe(mid);meta=json.loads((mf/'material.json').read_text())
             if meta['kind']=='udim':remap_udim(doc,blob,p,meta['columns'],meta['rows'])
             if mid not in material_cache:
@@ -256,7 +265,7 @@ def register(app,work,objects,lock,meta_for):
                 meta=meta_for(oid)
                 if payload.get('revision')!=meta.get('content_revision'):raise HTTPException(409,'Object changed. Reopen Materials before saving.')
                 mid=payload.get('material_id')
-                if mid is not None and not (library/safe(mid)/'material.json').exists():raise ValueError('Material not found.')
+                if mid is not None and mid!=PLAIN and not (library/safe(mid)/'material.json').exists():raise ValueError('Material not found.')
                 path=folder/'material-overrides.json';values=json.loads(path.read_text()) if path.exists() else {};previous=copy.deepcopy(values)
                 if mid is None:values.pop(str(slot),None)
                 else:values[str(slot)]=mid
