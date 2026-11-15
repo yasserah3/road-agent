@@ -1,6 +1,8 @@
+import {UI_THEMES,enhanceUI} from './ui-design.js';
 import {changedUIIds} from './ui-edit-state.js';
 import {setupPreviewViewport} from './preview-viewport.js';
 import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission} from './html-project-api.js';
+let previewInventoryReady=false,enhancementUndo=null,previewViewportSize={width:1440,height:900};
 const $=id=>document.getElementById(id);let savedUI={},project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
 const status=t=>$('toolkitStatus').textContent=t;
 const log=t=>{const el=$('commandLog');el.textContent+='\n'+t;el.scrollTop=el.scrollHeight;};
@@ -10,10 +12,10 @@ let previewTimer=null,previewSending=false,previewQueued=false;
 const liveChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('road-ui-live'):null;
 async function sendLivePreview(){
  if(!project)return;if(previewSending){previewQueued=true;return;}previewSending=true;
- try{const uiLive=ui;await post('/api/html-projects/'+project.id+'/preview',{ui:uiLive});}
+ try{const uiLive=ui;await post('/api/html-projects/'+project.id+'/preview',{ui:uiLive,replace:true});}
  catch(e){status('Live preview could not sync: '+e.message);}finally{previewSending=false;if(previewQueued){previewQueued=false;sendLivePreview();}}
 }
-function broadcastPreview(){if(!project)return;const live=ui;if(!Object.keys(live).length)return;liveChannel?.postMessage({project:project.id,ui:live});clearTimeout(previewTimer);previewTimer=setTimeout(sendLivePreview,80);}
+function broadcastPreview(){if(!project)return;const live=ui;liveChannel?.postMessage({project:project.id,ui:live,replace:true});clearTimeout(previewTimer);previewTimer=setTimeout(sendLivePreview,80);}
 function markUnsaved(){
  const changed=changedUIIds(ui,savedUI);dirty=changed.size>0;
  for(const option of $('elementInventory').options){const unsaved=changed.has(option.value);option.style.color=unsaved?'#ffe082':'';option.style.backgroundColor=unsaved?'#4b3b13':'';const label=option.dataset.label||option.textContent;option.dataset.label=label;option.textContent=(unsaved?'● ':'')+label;}
@@ -25,12 +27,12 @@ function renderInventory(){const section=$('section').value,query=$('filter').va
 function coordinateKey(key,v){return key==='left'&&v.anchor?.endsWith('-right')?'right':key==='top'&&v.anchor?.startsWith('bottom-')?'bottom':key;}
 const actionFields={none:[],open_link:['url'],toggle_panel:['target'],show_panel:['target'],hide_panel:['target'],reset_view:[],fullscreen:[],camera:['mode'],lighting:['preset'],sky:['sky'],focus_building:['building'],focus_floor:['building','floor'],explore_unit:['building','floor','unit'],open_gallery:['building','floor','unit']};
 function renderAction(v){const action=v.action||{type:'none'};$('buttonAction').value=action.type;for(const row of document.querySelectorAll('[data-action-field]'))row.hidden=!(actionFields[action.type]||[]).includes(row.dataset.actionField);for(const input of document.querySelectorAll('[data-action]'))input.value=action[input.dataset.action]||'';$('actionPanels').replaceChildren(...elements().filter(e=>['panel','header','footer'].includes(e.kind)).map(e=>new Option(e.label||e.id,e.id)));}
-function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('buttonSettings').hidden=!['button','tab'].includes(e.kind);renderAction(v);$('sliderSettings').hidden=e.kind!=='slider';if(e.kind==='slider'){const settings=v.slider||{min:0,max:100,step:1,value:50};for(const input of document.querySelectorAll('[data-slider]'))input.value=settings[input.dataset.slider];$('sliderTarget').replaceChildren(new Option('Value only · no scene action',''),...elements().filter(x=>x.kind==='slider'&&!x.created&&x.id!==selected).map(x=>new Option(x.label||x.id,x.id)));$('sliderTarget').value=settings.target||'';}$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
+function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('elementMotionSettings').hidden=!['button','tab','slider'].includes(e.kind)&&e.tag!=='a';$('elementMotion').value=v.motion||'none';$('elementReplaceMotion').checked=!!v.replace_motion;$('buttonSettings').hidden=!['button','tab'].includes(e.kind);renderAction(v);$('sliderSettings').hidden=e.kind!=='slider';if(e.kind==='slider'){const settings=v.slider||{min:0,max:100,step:1,value:50};for(const input of document.querySelectorAll('[data-slider]'))input.value=settings[input.dataset.slider];$('sliderTarget').replaceChildren(new Option('Value only · no scene action',''),...elements().filter(x=>x.kind==='slider'&&!x.created&&x.id!==selected).map(x=>new Option(x.label||x.id,x.id)));$('sliderTarget').value=settings.target||'';}$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
 function edit(patch){if(!selected)return;manualTimes.set(selected,Date.now());ui[selected]={...value(),...patch,id:selected};preview();}
 async function refresh(){const data=await request('/api/html-projects');$('projectChoice').replaceChildren(...data.projects.map(p=>new Option(p.name,p.id)));if(project)$('projectChoice').value=project.id;}
-async function open(id){seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id);ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
-async function run(work){try{await work();}catch(e){status(e.message);log('Error: '+e.message);}}
-$('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status);if(p)await open(p.id);});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f);await open(p.id);status('Working copy linked. Use Link original HTML to write back to the original file.');}});
+async function open(id){previewInventoryReady=false;enhancementUndo=null;$('undoEnhance').disabled=true;seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
+let toolkitBusy=false;async function run(work){if(toolkitBusy)return;toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
+$('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status);if(p)await open(p.id);});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status('Working copy linked. Use Link original HTML to write back to the original file.');}});
 $('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
 $('preview').addEventListener('load',()=>{if(project){$('preview').contentWindow?.postMessage({type:'road-ui-pick-mode',project:project.id,enabled:$('pickElements').checked},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-inventory-request',project:project.id},location.origin);}});
 $('section').onchange=$('filter').oninput=renderInventory;$('elementInventory').onchange=()=>{selected=$('elementInventory').value;renderSelected();markUnsaved();};
@@ -39,7 +41,7 @@ for(const input of document.querySelectorAll('[data-css]'))input.addEventListene
 $('elementLive').onchange=()=>{edit({live:$('elementLive').checked});status('Live edit '+($('elementLive').checked?'enabled':'disabled')+'. Update UI saves your changes.');};
 $('elementImage').onchange=()=>{const file=$('elementImage').files[0];if(!file)return;if(file.size>3*1048576){status('Use an image below 3 MB.');return;}const reader=new FileReader();reader.onload=()=>edit({image:reader.result});reader.readAsDataURL(file);};
 $('resetElement').onclick=()=>{const e=elements().find(e=>e.id===selected);if(e)edit({id:e.id,kind:e.kind,tag:e.tag,css:{},style:'original',anchor:null,hidden:false,text:undefined});};
-$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id);receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();status(project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.');}finally{saving=false;}});
+$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();status(project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.');}finally{saving=false;}});
 
 function applyPlan(p){
  const ids=p.action==='create'?['custom_'+crypto.randomUUID().replaceAll('-','').slice(0,16)]:p.target.ids;
@@ -63,7 +65,7 @@ setInterval(()=>{if(!project||saving)return;run(async()=>{const p=await request(
 addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 run(async()=>{await refresh();const id=new URLSearchParams(location.search).get('project');if(id)await open(id);});
 
-addEventListener('message',e=>{if(!project||e.origin!==location.origin||e.source!==$('preview').contentWindow||e.data?.type!=='road-ui-inventory'||e.data.project!==project.id)return;const incoming=e.data.elements;if(!Array.isArray(incoming))return;const merged=new Map(project.inventory.map(v=>[v.id,v]));for(const v of incoming)if(v.id&&v.kind)merged.set(v.id,v);project.inventory=[...merged.values()];renderInventory();});
+addEventListener('message',e=>{if(!project||e.origin!==location.origin||e.source!==$('preview').contentWindow||e.data?.type!=='road-ui-inventory'||e.data.project!==project.id)return;const incoming=e.data.elements;if(!Array.isArray(incoming))return;previewInventoryReady=true;if(e.data.viewport)previewViewportSize=e.data.viewport;const merged=new Map(project.inventory.map(v=>[v.id,v]));for(const v of incoming)if(v.id&&v.kind)merged.set(v.id,v);project.inventory=[...merged.values()];renderInventory();});
 
 setupPreviewViewport();
 
@@ -83,3 +85,18 @@ $('sliderTarget').onchange=()=>edit({slider:{...value().slider,target:$('sliderT
 
 $('buttonAction').onchange=()=>{edit({action:{type:$('buttonAction').value}});renderAction(value());};
 for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>edit({action:{...(value().action||{type:'none'}),[input.dataset.action]:input.value.trim()}}));
+
+for(const style of Object.keys(UI_THEMES)){
+ $('enhanceStyle').append(new Option(style.charAt(0).toUpperCase()+style.slice(1),style));
+ if(![...$('elementStyle').options].some(o=>o.value===style))$('elementStyle').append(new Option(style.charAt(0).toUpperCase()+style.slice(1),style));
+}
+$('elementMotion').onchange=()=>edit({motion:$('elementMotion').value});
+$('elementReplaceMotion').onchange=()=>edit({replace_motion:$('elementReplaceMotion').checked});
+$('enhanceUI').onclick=()=>run(async()=>{
+ if(!project)throw new Error('Open an HTML project first.');if(!previewInventoryReady)throw new Error('Wait for the HTML preview to finish loading before enhancing it.');
+ enhancementUndo=structuredClone(ui);
+ const patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked});
+ const now=Date.now();for(const [id,value] of Object.entries(patches)){ui[id]=value;manualTimes.set(id,now);}
+ $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
+});
+$('undoEnhance').onclick=()=>{if(!enhancementUndo)return;const now=Date.now();for(const id of Object.keys(ui))manualTimes.set(id,now);ui=enhancementUndo;enhancementUndo=null;$('undoEnhance').disabled=true;renderInventory();preview();status('Enhancement undone. Update UI saves the current draft.');};

@@ -4,7 +4,7 @@ import math
 from copy import deepcopy
 from app import button_actions as BA
 
-STYLES=('glossy','gradient','flat','outlined','glass','soft')
+STYLES=('glossy','gradient','flat','outlined','glass','soft','midnight','aurora','ocean','forest','sunset','monochrome','ivory','slate','royal','neon','clay','minimal','carbon','rose')
 KINDS=('tab','button','panel','header','footer','label','image','slider')
 ANCHORS=('top-left','top-center','top-right','center-left','center','center-right','bottom-left','bottom-center','bottom-right')
 

@@ -61,7 +61,9 @@ Missing width/height or X/Y values are requested one at a time, with focus in th
 2. Choose the full material-bearing GLB, FBX or OBJ, map resolution and outline tolerance, then **Generate**. An embedded-texture GLB is the reliable interchange format. FBX uses installed Blender for conversion.
 3. Review the projected colour/silhouette, parallax height and normal maps, face count, dimensions and measured outline approximation settings.
 4. Choose **Import shape**, **Import maps** or **Import both**. The window closes and those inputs appear in Layout.
-5. Supply the remaining input yourself if needed, adjust relief depth, then **Generate surface**. Preview it or add it to an imported scene.
+5. Supply the remaining input yourself if needed and adjust relief depth. The pale shape is an **input preview**; **Generate surface** creates the textured preview. Alternatively, **Build & add surface to scene** does both steps.
+6. **Add to → Current 3D scene** keeps the road and existing objects, adds the surface and frames it. Adjust X/Y/Z before adding; Y defaults to 0.25 m to keep it above typical ground. Adding the same saved surface again updates its placement. **Layout surfaces in this view** provides Frame and Remove controls. Current-view additions remain across road rebuilds during the session; export/save HTML to retain the combined scene.
+7. To persist in an imported scene, choose that saved scene in **Add to**. Add saves the surface there and opens it in 3D. Repeating Add updates its existing layer rather than duplicating it.
 
 The output shape is entirely flat: no source height, façade detail or small geometry is retained. Its concavities, courtyard holes and separate islands are preserved while its outline is simplified and triangulated. Projection is raster-based; the reported simplification tolerance and pixel error describe its approximation. Complex silhouettes may require more faces than a rectangle. Maps retain top-facing source material appearance and encode source height as **small surface parallax**, not measured terrain elevation. The maximum relief depth is 0.2 m.
 
@@ -73,7 +75,7 @@ Generation runs in a background job with progress. Inputs are limited to 256 MB 
 
 The integrated acceptance suites are `tests/studio_updates_test.py`, `tests/studio-runtime.test.mjs`, `tests/html-live-client.test.mjs` and `tests/html-file-handle.test.mjs`. They cover actual saved files, route integration, map conversion, material-slot identity, UV remapping, live revisions/drafts, resource replacement, scene persistence, baked-light round trips, silhouette geometry and generated/uploaded input combinations.
 
-Browser checks verified importing an exported HTML into Toolkit, sequential width/height prompts, creating an inherited glossy tab, changing its style and saving. The in-app browser has WebGL disabled; native Chrome automation stopped because its URL could not be verified. GPU rendering and interactive 3D visual acceptance therefore still require a WebGL-enabled browser. Automated CPU/HTTP tests do not claim to replace that visual check.
+Browser checks verified importing an exported HTML into Toolkit, sequential width/height prompts, creating an inherited glossy tab, changing its style and saving. The November 15 Layout check ran with WebGL enabled: generated geometry inputs built directly through Add, textured previews rendered, existing HTML objects stayed present, repeat Add moved one surface, and a saved imported-scene target opened its new layer. This used a small L-shaped GLB fixture; the user’s full-size layout file was not supplied for performance testing.
 
 ## Slider commands
 
@@ -101,3 +103,19 @@ assign action to button "Home" to reset view
 The engine asks for missing dimensions and text details such as a URL, panel target or floor. A request with no action still creates an appearance-only button. An incomplete action can be previewed while entering its fields, but Update UI requires all its required settings. Link actions support http/https, mailto/tel and local page links. Custom scripts are not an action type.
 
 Turn off **Click to select UI** and the button's **Live edit** before testing its click behavior. Edits remain live and yellow until saved with Update UI. Existing exports need one save/reopen for the updated action client.
+
+## Merge HTML into the scene and Generate map
+
+**3D → Linked HTML → Import & link HTML** adds the exported geometry to the current scene. Existing objects, road geometry, camera and lighting stay in place when the scene is occupied. Incoming geometry keeps its original world-space metre positions. The HTML's own lighting/camera are used for an initially empty scene. Floor catalogs, images and gallery assets are retained; resource IDs are separated so different exports cannot overwrite one another. Opening the same saved project again does not duplicate its objects.
+
+Generate shows an **HTML scene objects** layer with top-down bounding rectangles. A loaded map uses its centre and metre-per-pixel scale; without a map, a standalone object plan is shown. Moving or deleting imported objects in 3D updates that layer automatically. These rectangles are a visual scene layer, not road-mask pixels or inferred building footprints. The source geometry and materials remain in 3D. Imports survive subsequent scene generation within the editing session; Save HTML persists the combined scene to its linked project/file. Existing HTML files without georeferencing align by their world origin, so adjust object positions if two exports use different origins.
+
+## Enhance UI and interaction motion
+
+In UI Toolkit, wait for the preview to load, choose one of 20 **Enhance UI → Design style** presets and a clickable-motion option, then press **Enhance UI**. The local engine applies consistent spacing, readable type, control sizes, responsive navigation/footer/panel alignment, and theme colours without changing button actions or slider settings. Nested panels keep their relationship to their parent. Custom controls retain their coordinates. This is a deterministic design rules engine, not a general-purpose AI model.
+
+Review the live result and use **Undo enhancement** to return to the previous draft. Unsaved elements remain yellow; **Update UI** commits the result. Individual buttons, links and sliders have **Interaction motion** settings: none, subtle feedback, lift, glow and press. **Replace existing CSS motion** cancels native browser animations and replaces CSS transition/transform behavior on that element; it does not rewrite arbitrary third-party animation scripts. Reduced-motion preferences suppress movement.
+
+## HTML loading
+
+Linking now shows its stage and disables repeat import clicks. Native Windows linking keeps the large HTML on the server instead of sending it to the browser and uploading it again. Runtime upgrades replace only the library/runtime blocks and retain the scene JSON bytes. UI Toolkit metadata and UI saves use compact responses instead of transferring the complete 3D scene. Initial geometry/texture decoding still depends on the scene's size and the computer's resources.

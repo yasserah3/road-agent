@@ -1,20 +1,74 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-const $=id=>document.getElementById(id);let selected=null,renderer=null,scene,camera,controls,model,active=false,draftShape=null,draftMaps=null;
-async function api(url,options){const r=await fetch(url,options),d=await r.json();if(!r.ok)throw new Error(d.detail||'Layout operation failed.');return d;}
-async function refresh(){const [surfaces,scenes]=await Promise.all([api('/api/layout-surfaces'),api('/api/imported-scenes')]);$('layoutSurfaceChoice').replaceChildren(...surfaces.layouts.map(l=>new Option(l.name,l.id)));$('layoutTargetScene').replaceChildren(...scenes.scenes.map(l=>new Option(l.name,l.id)));if(selected)$('layoutSurfaceChoice').value=selected.id;}
-function relief(material,map,depth){material.onBeforeCompile=shader=>{shader.uniforms.layoutHeight={value:map};shader.uniforms.layoutDepth={value:depth};shader.fragmentShader='uniform sampler2D layoutHeight;uniform float layoutDepth;\n'+shader.fragmentShader;shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`vec2 layoutUv=vMapUv;vec3 lx=dFdx(-vViewPosition),ly=dFdy(-vViewPosition);vec2 ux=dFdx(vMapUv),uy=dFdy(vMapUv);vec3 lt=normalize(lx*uy.y-ly*ux.y),lb=normalize(ly*ux.x-lx*uy.x);vec3 lv=normalize(vViewPosition),ln=normalize(cross(lx,ly));float ld=max(abs(ux.x*uy.y-ux.y*uy.x),.0000001);vec2 physical=vec2(length(lx*uy.y-ly*ux.y),length(ly*ux.x-lx*uy.x))/ld;vec2 shift=vec2(dot(lv,lt),dot(lv,lb))*layoutDepth/(max(.2,abs(dot(lv,ln)))*max(physical,vec2(.001)));float layer=0.;for(int i=0;i<20;i++){if(layer>=1.-texture2D(layoutHeight,layoutUv).b)break;layoutUv-=shift/20.;layer+=.05;}`+THREE.ShaderChunk.map_fragment.replaceAll('vMapUv','layoutUv'));shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',THREE.ShaderChunk.normal_fragment_maps.replaceAll('vNormalMapUv','layoutUv'));};material.needsUpdate=true;}
-async function preview(item,draft=false){selected=draft?null:item;for(const [id,key] of [['layoutColourPreview','colour_url'],['layoutHeightPreview','height_url'],['layoutNormalPreview','normal_url']]){if(item[key])$(id).src=item[key];else $(id).removeAttribute('src');}const host=$('layoutSurfaceViewport');if(!renderer){renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));host.append(renderer.domElement);scene=new THREE.Scene();scene.background=new THREE.Color('#24313b');scene.add(new THREE.HemisphereLight(0xffffff,0x687058,2));const sun=new THREE.DirectionalLight(0xffffff,3);sun.position.set(30,40,20);scene.add(sun);camera=new THREE.PerspectiveCamera(45,1,.01,1e6);controls=new OrbitControls(camera,renderer.domElement);new ResizeObserver(()=>{if(!host.clientWidth||!host.clientHeight)return;renderer.setSize(host.clientWidth,host.clientHeight);camera.aspect=host.clientWidth/host.clientHeight;camera.updateProjectionMatrix();}).observe(host);renderer.setAnimationLoop(()=>{if(active){controls.update();renderer.render(scene,camera);}});}if(model){scene.remove(model);model.traverse(n=>{n.geometry?.dispose();for(const m of [].concat(n.material||[])){for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose();}});}if(!item.url){model=null;$('layoutSurfaceStatus').textContent=item.note||'Generated maps ready.';return;}const gltf=await new GLTFLoader().loadAsync(item.url);model=gltf.scene;const mats=new Set();model.traverse(n=>{if(n.isMesh)[].concat(n.material).forEach(m=>mats.add(m));});for(const m of mats){const r=m.userData?.relief;if(r)relief(m,await gltf.parser.getDependency('texture',r.index),r.depth_m);}scene.add(model);const b=new THREE.Box3().setFromObject(model),c=b.getCenter(new THREE.Vector3()),span=Math.max(1,b.getSize(new THREE.Vector3()).length());camera.position.copy(c).add(new THREE.Vector3(span*.5,span*.65,span*.6));controls.target.copy(c);controls.update();$('layoutSurfaceStatus').textContent=item.note;}
-const run=async work=>{const button=$('buildLayoutSurface');button.disabled=true;try{await work();}catch(e){$('layoutSurfaceStatus').textContent=e.message;}finally{button.disabled=false;}};
-$('buildLayoutSurface').onclick=()=>run(async()=>{const image=$('layoutImage').files[0],plane=$('layoutPlane').files[0];if(!image&&!draftMaps||!plane&&!draftShape)throw new Error('Choose or generate a shape and image/maps.');const data=new FormData();if(image)data.append('image',image);else data.append('map_id',draftMaps.id);if(plane)data.append('plane',plane);else data.append('shape_id',draftShape.id);data.append('depth_m',$('layoutDepth').value);data.append('name',$('layoutSurfaceName').value);$('layoutSurfaceStatus').textContent='Creating height and normal maps…';await preview(await api('/api/layout-surfaces',{method:'POST',body:data}));await refresh();});
-$('openLayoutSurface').onclick=()=>run(async()=>{const d=await api('/api/layout-surfaces');const item=d.layouts.find(l=>l.id===$('layoutSurfaceChoice').value);if(item)await preview(item);});
-$('addLayoutToScene').onclick=()=>run(async()=>{if(!selected)throw new Error('Create or preview a surface first.');const id=$('layoutTargetScene').value;if(!id)throw new Error('Create an imported scene in the 3D tab first.');const scene=await api('/api/imported-scenes/'+id);await api('/api/imported-scenes/'+id+'/layout-surfaces/'+selected.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:scene.revision})});$('layoutSurfaceStatus').textContent='Surface added. Open the scene in the 3D tab to position it.';});
-document.querySelector('[data-tab="layout"]').addEventListener('click',()=>{active=true;refresh().catch(e=>$('layoutSurfaceStatus').textContent=e.message);});document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>active=t.dataset.tab==='layout'));
-
+import {applySurfaceRelief} from './surface-relief.js';
+import {createLayoutWorkflow,layoutInputsReady} from './layout-workflow.js';
+const $=id=>document.getElementById(id);
+let renderer=null,scene,camera,controls,model,active=false,draftShape=null,draftMaps=null,busy=false,savedSurfaces=[];
+const status=text=>$('layoutSurfaceStatus').textContent=text;
+const inputs=()=>({image:$('layoutImage').files[0],plane:$('layoutPlane').files[0],shape:draftShape,maps:draftMaps});
+async function api(url,options){const r=await fetch(url,options),d=await r.json();if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'Layout operation failed.');return d;}
+const workflow=createLayoutWorkflow(async()=>{
+ const {image,plane,shape,maps}=inputs();if(!layoutInputsReady(inputs()))throw new Error('Choose or generate both a shape and image/maps first.');
+ const data=new FormData();if(image)data.append('image',image);else data.append('map_id',maps.id);if(plane)data.append('plane',plane);else data.append('shape_id',shape.id);
+ data.append('depth_m',$('layoutDepth').value);data.append('name',$('layoutSurfaceName').value);
+ status('Building the textured surface from the selected shape and maps…');
+ return api('/api/layout-surfaces',{method:'POST',body:data});
+});
+function readiness(){
+ const ready=layoutInputsReady(inputs()),saved=!!workflow.selected||!!$('layoutSurfaceChoice').value;
+ $('buildLayoutSurface').disabled=busy||!ready;$('addLayoutToScene').disabled=busy||!(ready||saved);$('openLayoutSurface').disabled=busy||!$('layoutSurfaceChoice').value;
+ $('addLayoutToScene').textContent=workflow.selected?'Add/update surface in scene':ready?'Build & add surface to scene':'Add surface to scene';
+ $('layoutSurfaceReady').textContent=workflow.selected?'Textured surface ready. Add it to the current 3D scene or a saved scene.':ready?'Inputs ready. Generate surface, or use Build & add to do both in one step.':'Choose or generate a shape and image/maps, or preview a saved surface.';
+}
+async function refresh(){
+ const [surfaces,scenes]=await Promise.all([api('/api/layout-surfaces'),api('/api/imported-scenes')]);
+ const oldSurface=workflow.selected?.id||$('layoutSurfaceChoice').value,oldScene=$('layoutTargetScene').value||'current';savedSurfaces=surfaces.layouts;
+ $('layoutSurfaceChoice').replaceChildren(new Option('Choose a saved surface',''),...savedSurfaces.map(l=>new Option(l.name,l.id)));$('layoutSurfaceChoice').value=oldSurface;
+ $('layoutTargetScene').replaceChildren(new Option('Current 3D scene · keep existing objects','current'),...scenes.scenes.map(l=>new Option(l.name,l.id)));$('layoutTargetScene').value=[...$('layoutTargetScene').options].some(o=>o.value===oldScene)?oldScene:'current';readiness();
+}
+function clearPreview(){if(!model)return;scene.remove(model);model.traverse(n=>{n.geometry?.dispose();for(const m of [].concat(n.material||[])){for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose();}});model=null;}
+async function preview(item,draft=false){
+ if(!draft)workflow.select(item);
+ for(const [id,key] of [['layoutColourPreview','colour_url'],['layoutHeightPreview','height_url'],['layoutNormalPreview','normal_url']]){if(item[key])$(id).src=item[key];else $(id).removeAttribute('src');}
+ readiness();const host=$('layoutSurfaceViewport');
+ if(!renderer){renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));host.append(renderer.domElement);scene=new THREE.Scene();scene.background=new THREE.Color('#24313b');scene.add(new THREE.HemisphereLight(0xffffff,0x687058,2));const sun=new THREE.DirectionalLight(0xffffff,3);sun.position.set(30,40,20);scene.add(sun);camera=new THREE.PerspectiveCamera(45,1,.01,1e6);controls=new OrbitControls(camera,renderer.domElement);new ResizeObserver(()=>{if(!host.clientWidth||!host.clientHeight)return;renderer.setSize(host.clientWidth,host.clientHeight);camera.aspect=host.clientWidth/host.clientHeight;camera.updateProjectionMatrix();}).observe(host);renderer.setAnimationLoop(()=>{if(active){controls.update();renderer.render(scene,camera);}});}
+ if(!item.url){clearPreview();status(item.note||'Generated maps ready. Choose a shape to finish.');return;}
+ status(draft?'Showing the input shape. Build the surface to apply its maps.':'Loading the textured surface preview…');
+ const gltf=await new GLTFLoader().loadAsync(item.url),next=gltf.scene,mats=new Set();next.traverse(n=>{if(n.isMesh)[].concat(n.material).forEach(m=>mats.add(m));});
+ for(const m of mats){const r=m.userData?.relief;if(r)applySurfaceRelief(THREE,m,await gltf.parser.getDependency('texture',r.index),r.depth_m);}
+ clearPreview();
+ model=next;scene.add(model);const b=new THREE.Box3().setFromObject(model),c=b.getCenter(new THREE.Vector3()),span=Math.max(1,b.getSize(new THREE.Vector3()).length());camera.position.copy(c).add(new THREE.Vector3(span*.5,span*.65,span*.6));controls.target.copy(c);controls.update();status(draft?'Input preview only. Build & add will create the textured surface and place it in 3D.':'Textured surface ready. Add it to a scene below.');
+}
+const run=async work=>{if(busy)return;busy=true;readiness();$('layoutSurfaceProgress').hidden=false;try{await work();}catch(e){status(e.message);}finally{busy=false;$('layoutSurfaceProgress').hidden=true;readiness();}};
+$('buildLayoutSurface').onclick=()=>run(async()=>{workflow.invalidate();const item=await workflow.ensure();await preview(item);await refresh();});
+$('layoutSurfaceChoice').onchange=()=>{const item=savedSurfaces.find(l=>l.id===$('layoutSurfaceChoice').value);if(item)workflow.select(item);else workflow.invalidate();readiness();};
+$('openLayoutSurface').onclick=()=>run(async()=>{const item=savedSurfaces.find(l=>l.id===$('layoutSurfaceChoice').value);if(!item)throw new Error('Choose a saved surface.');await preview(item);});
+$('addLayoutToScene').onclick=()=>run(async()=>{
+ let item=workflow.selected||savedSurfaces.find(l=>l.id===$('layoutSurfaceChoice').value);
+ if(!item){item=await workflow.ensure();try{await preview(item);}catch(e){status('Surface built. Opening it in the main 3D scene…');}await refresh();}
+ const position=['layoutSurfaceX','layoutSurfaceY','layoutSurfaceZ'].map(id=>Number($(id).value));if(position.some(v=>!Number.isFinite(v)))throw new Error('Enter valid X, Y and Z positions.');
+ const id=$('layoutTargetScene').value||'current';status('Adding the surface and framing it in the 3D view…');
+ if(id==='current'){
+  if(!window.addLayoutSurfaceToCurrentScene)throw new Error('The 3D scene tools are still loading. Try again in a moment.');
+  await window.addLayoutSurfaceToCurrentScene(item,position);
+ }else{
+  const target=await api('/api/imported-scenes/'+id),result=await api('/api/imported-scenes/'+id+'/layout-surfaces/'+item.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:target.revision,position})});
+  if(!window.openImportedSceneById)throw new Error('Surface saved. Open the selected imported scene in 3D.');
+  await window.openImportedSceneById(id,result.item_id);window.removeLayoutSurface?.(item.id);
+ }
+ status('Surface added at '+position.map(n=>n.toFixed(2)).join(', ')+' m and framed in 3D. Increase Y if it overlaps existing ground.');renderSceneSurfaces();
+});
+function invalidate(){workflow.invalidate();$('layoutSurfaceChoice').value='';readiness();}
+for(const id of ['layoutDepth','layoutSurfaceName'])$(id).addEventListener('input',invalidate);
+$('layoutImage').addEventListener('change',()=>{draftMaps=null;invalidate();generatedNote();});$('layoutPlane').addEventListener('change',()=>{draftShape=null;invalidate();generatedNote();});
+document.querySelector('[data-tab="layout"]').addEventListener('click',()=>{active=true;refresh().catch(e=>status(e.message));});document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>active=t.dataset.tab==='layout'));
 function generatedNote(){$('layoutGeneratedInputs').textContent='Shape: '+(draftShape?'generated flat silhouette':'upload a plane')+' · Maps: '+(draftMaps?'generated colour / parallax / normal':'upload an image');}
-async function showDraft(){generatedNote();const item={...(draftMaps||{}),url:draftShape?.url,note:'Generated inputs ready. Choose the remaining input if needed, then Generate surface.'};await preview(item,true);}
-$('layoutImage').addEventListener('change',()=>{draftMaps=null;generatedNote();});$('layoutPlane').addEventListener('change',()=>{draftShape=null;generatedNote();});
+async function showDraft(){invalidate();generatedNote();await preview({...draftMaps,url:draftShape?.url},true);}
+const scenePanel=document.createElement('section');scenePanel.className='panel';scenePanel.hidden=true;scenePanel.innerHTML='<div class="panel-h">Layout surfaces in this view</div><div class="panel-b" data-list></div>';document.querySelector('#pane-view3d > aside').append(scenePanel);
+function renderSceneSurfaces(){const items=window.layoutSurfacesInView?.()||[],list=scenePanel.querySelector('[data-list]');scenePanel.hidden=!items.length;list.replaceChildren();for(const item of items){const row=document.createElement('div'),name=document.createElement('p');name.textContent=item.name;row.append(name);for(const [label,action] of [['Frame',()=>window.frameLayoutSurface(item.id)],['Remove',()=>{window.removeLayoutSurface(item.id);renderSceneSurfaces();}]]){const b=document.createElement('button');b.className='btn secondary';b.textContent=label;b.onclick=action;row.append(b);}list.append(row);}}
+addEventListener('layout-surfaces-changed',renderSceneSurfaces);readiness();
+
 $('importLayoutGeometry').onclick=()=>{
  const dialog=document.createElement('dialog');dialog.className='studio-dialog';dialog.setAttribute('aria-label','Generate layout shape and maps');
  dialog.innerHTML=`<header><h2>Import geometry · generate shape and maps</h2><button data-close>×</button></header><div class="studio-body"><section class="studio-controls"><label>Full geometry with materials<input data-file type="file" accept=".glb,.fbx,.obj"></label><p class="hint">Use an embedded-texture GLB for reliable materials. FBX is converted through Blender when installed. The original is preserved. The output shape is flat with a small number of faces.</p><label>Map resolution<select data-resolution><option>512</option><option selected>1024</option><option>2048</option></select></label><label>Outline simplification tolerance (m)<input data-tolerance type="number" min="0" max="10" step="0.01" value="0.05"></label><button data-generate class="primary">Generate</button><progress data-progress max="1" value="0" style="width:100%;margin-top:12px"></progress><p data-status role="status"></p><div class="studio-list"><button data-shape disabled>Import shape</button><button data-map disabled>Import maps</button><button data-both disabled>Import both</button></div><p class="hint">You can pair a generated shape with your own image, or generated maps with your own plane. Generated height is surface detail, not terrain elevation.</p></section><section class="studio-view" style="padding:16px;overflow:auto"><h3>Projected silhouette / baked colour</h3><img data-colour alt="Projected geometry with baked materials" style="max-width:100%;max-height:50vh;object-fit:contain;background:#344e5b"><div class="studio-pair"><figure>Parallax height<img data-height style="width:100%"></figure><figure>Normal<img data-normal style="width:100%"></figure></div><p data-stats></p></section></div>`;

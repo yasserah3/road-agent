@@ -22,7 +22,7 @@ Delete scene acts on the open scene. A different dropdown choice must first be o
 
 ## Layout
 
-Choose an image and an FBX, GLB or OBJ plane in the separate Layout tab. Set small relief depth, Create surface, and inspect the generated colour, height and normal maps. The shader uses parallax surface detail on the existing lightweight plane. Choose a saved imported scene and Add surface to scene, then position it in the 3D tab. Image-derived relief is small surface detail, not measured terrain elevation. Inputs are bounded to keep this workflow lightweight.
+Choose an image and an FBX, GLB or OBJ plane in the separate Layout tab. Set small relief depth, Create surface, and inspect the generated colour, height and normal maps. The shader uses parallax surface detail on the existing lightweight plane. Build & add can create the final surface from generated inputs in one step. Add to the current 3D view to retain the road and other objects, or choose a saved imported scene to persist its layer and open it automatically. X/Y/Z set placement; repeated Add updates the same layer. Image-derived relief is small surface detail, not measured terrain elevation. Inputs are bounded to keep this workflow lightweight.
 
 ## Validation status
 

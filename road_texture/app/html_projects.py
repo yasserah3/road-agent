@@ -60,7 +60,7 @@ class Inventory(HTMLParser):
         for offset,text in reversed(self.edits):html=html[:offset]+text+html[offset:]
         return html,[{**{k:v for k,v in e.items() if k!='text'},'label':e['text'].strip()[:90] or e['label']} for e in self.elements]
 
-STYLE_KEYS={'width','height','left','top','right','bottom','fontSize','borderRadius','opacity','padding','gap','color','background','borderColor','zIndex'}
+STYLE_KEYS={'width','height','left','top','right','bottom','fontSize','borderRadius','opacity','padding','gap','color','background','borderColor','zIndex','minWidth','minHeight','maxWidth','maxHeight','boxSizing','display','alignItems','justifyContent','flexWrap','flexDirection','fontWeight','textAlign'}
 def clean_inventory(items):
     if not isinstance(items,list) or len(items)>2000:raise ValueError('Invalid UI inventory.')
     out={}
@@ -72,11 +72,13 @@ def clean_inventory(items):
 
 def clean_element(value):
     result={}
-    for key in ('id','kind','tag','label','text','image','parent','anchor','style','style_source','created','hidden','live','slider','action'):
+    for key in ('id','kind','tag','label','text','image','parent','anchor','style','style_source','created','hidden','live','slider','action','motion','replace_motion'):
         if key in value:result[key]=value[key]
     if result.get('style') not in (*UC.STYLES,None,'original'):raise ValueError('Unknown UI style.')
     if result.get('anchor') not in (*UC.ANCHORS,None,''):raise ValueError('Unknown UI anchor.')
     if 'image' in result and result['image'] and not re.match(r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$',result['image']):raise ValueError('Use an uploaded PNG, JPEG or WebP image.')
+    if result.get('motion') not in (None,'none','subtle','lift','glow','press'):raise ValueError('Choose a supported motion.')
+    if 'replace_motion' in result and not isinstance(result['replace_motion'],bool):raise ValueError('Invalid motion replacement setting.')
     if 'slider' in result:result['slider']=UC.slider_values(result['slider'])
     if 'action' in result:result['action']=BA.validate(result['action'],partial=True)
     styles={}
@@ -86,6 +88,9 @@ def clean_element(value):
         if len(v)>120 or any(c in v for c in ';{}<>') or 'url(' in v.lower():raise ValueError('Invalid style value.')
         if k in ('color','background','borderColor'):
             if not re.fullmatch(r'#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d., %]+\)',v):raise ValueError('Use a CSS colour, not a style declaration.')
+        elif k in {'boxSizing','display','alignItems','justifyContent','flexWrap','flexDirection','textAlign'}:
+            allowed={'boxSizing':['border-box','content-box'],'display':['flex','grid','block','inline-flex'],'alignItems':['center','start','end','stretch'],'justifyContent':['center','flex-start','flex-end','space-between'],'flexWrap':['wrap','nowrap'],'flexDirection':['row','column'],'textAlign':['left','center','right']}
+            if v not in allowed[k]:raise ValueError('Invalid layout value.')
         else:
             if not re.fullmatch(r'-?\d+(\.\d+)?(px|%|vh|vw)?',v):raise ValueError('Use a numeric style value.')
             number=float(re.match(r'-?\d+(\.\d+)?',v)[0])
@@ -115,12 +120,12 @@ class ProjectStore:
         path=self.path(p)/'project.json';temp=path.with_suffix('.tmp');temp.write_text(json.dumps(p),encoding='utf-8');temp.replace(path)
         (self.path(p)/'project-info.json').write_text(json.dumps({'id':p['id'],'name':p['name']}),encoding='utf-8')
         self.cache[p['id']]=(path.stat().st_mtime_ns,p)
-    def public(self,p):return {**{k:v for k,v in p.items() if k not in ('token','original_path')},'original_linked':bool(p.get('original_path'))}
+    def public(self,p,summary=False):return {**{k:v for k,v in p.items() if k not in ('token','original_path') and not (summary and k=='state')},'original_linked':bool(p.get('original_path'))}
     def document(self,p):
         html=(self.path(p)/'template.html').read_text(encoding='utf-8');html=replace_block(html,'road-scene',p['state'])
         html=re.sub(r'<script\b[^>]*id=["\']road-project-(?:data|client)["\'][^>]*>.*?</script\s*>','',html,flags=re.S|re.I)
         config={'project':p['id'],'base':p['base'],'token':p['token'],'scene_revision':p['scene_revision'],'ui_revision':p['ui_revision'],'ui':p['ui']}
-        script=(self.ui/'ui-button-actions.js').read_text(encoding='utf-8').replace('export async function runButtonAction','async function runButtonAction')+'\n'+(self.ui/'html-live-client.js').read_text(encoding='utf-8')
+        script=(self.ui/'ui-design.js').read_text(encoding='utf-8').replace('export ','')+'\n'+(self.ui/'ui-button-actions.js').read_text(encoding='utf-8').replace('export async function runButtonAction','async function runButtonAction')+'\n'+(self.ui/'html-live-client.js').read_text(encoding='utf-8')
         addition='<script id="road-project-data" type="application/json">'+script_json(config)+'</script><script id="road-project-client">'+script.replace('</script','<\\/script')+'</script>'
         return html.replace('</body>',addition+'</body>')
     def persist(self,p):
@@ -191,18 +196,30 @@ def register(app,work,ui):
             if not path:return {'cancelled':True}
             path=Path(path).resolve()
             if path.suffix.lower()!='.html':raise ValueError('Select an HTML file.')
-            html=path.read_text(encoding='utf-8-sig');block(html,'road-scene');selection=secrets.token_urlsafe(24);store.selections[selection]=path
-            return {'selection':selection,'name':path.name,'html':html}
+            selection=secrets.token_urlsafe(24);store.selections[selection]=path
+            return {'selection':selection,'name':path.name,'bytes':path.stat().st_size}
         except (ValueError,OSError,ImportError) as e:fail(e)
     @app.post('/api/html-projects')
     def create(payload:dict,request:Request):
         try:
-            with store.lock:p=store.create(payload['html'],str(payload.get('name','Linked scene')),str(request.base_url),payload.get('selection'))
-            return store.public(p)
-        except (ValueError,KeyError) as e:fail(e)
+            with store.lock:
+                html=payload.get('html')
+                if html is None:
+                    selected=store.selections.get(payload.get('selection'))
+                    if not selected:raise ValueError('Choose the original HTML file again.')
+                    html=selected.read_text(encoding='utf-8-sig')
+                upgrade=payload.get('upgrade')
+                if upgrade:
+                    runtime=r'<script\b[^>]*>\s*\(async function viewerRuntime\(\)[\s\S]*?</script>'
+                    libraries=r'<script\b(?=[^>]*\bid=["\']road-libraries["\'])[^>]*>[\s\S]*?</script>'
+                    if not re.search(runtime,html,re.I) or not re.search(libraries,html,re.I):raise ValueError('Export this HTML once with the updated app before linking.')
+                    html=re.sub(runtime,lambda m:upgrade['runtime'],html,flags=re.I);html=re.sub(libraries,lambda m:upgrade['libraries'],html,flags=re.I)
+                p=store.create(html,str(payload.get('name','Linked scene')),str(request.base_url),payload.get('selection'))
+            return {k:p[k] for k in ('id','name','revision')} if payload.get('summary') else store.public(p)
+        except (ValueError,KeyError,OSError) as e:fail(e)
     @app.get('/api/html-projects/{identity}')
-    def get(identity:str):
-        try:return store.public(store.load(identity))
+    def get(identity:str,summary:bool=False):
+        try:return store.public(store.load(identity),summary)
         except ValueError as e:fail(e)
     @app.get('/api/html-projects/{identity}/drafts')
     def drafts(identity:str):
@@ -212,7 +229,7 @@ def register(app,work,ui):
     @app.post('/api/html-projects/{identity}')
     def update(identity:str,payload:dict):
         try:
-            with store.lock:return store.public(store.update(identity,payload))
+            with store.lock:return store.public(store.update(identity,payload),bool(payload.get('summary')))
         except (ValueError,OSError,KeyError,TypeError) as e:fail(e)
     @app.get('/api/html-projects/{identity}/document')
     def document(identity:str):
@@ -249,7 +266,7 @@ def register(app,work,ui):
             values=payload.get('ui',{})
             if not isinstance(values,dict) or len(values)>2000:raise ValueError('Invalid UI preview.')
             with store.lock:
-                p=store.load(identity);drafts=dict(p.get('drafts',{}))
+                p=store.load(identity);drafts={} if payload.get('replace') else dict(p.get('drafts',{}))
                 for key,value in values.items():
                     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.:-]{0,120}',key):raise ValueError('Invalid UI element.')
                     drafts[key]={**clean_element({**value,'id':key}),'_draft_time':time.time()}

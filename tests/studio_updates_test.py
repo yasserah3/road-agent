@@ -101,6 +101,25 @@ class StudioUpdates(unittest.TestCase):
             self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':result['revision'],'ui':{'linkButton':button}}).status_code,400)
             self.assertEqual(original.read_bytes(),before)
 
+    def test_native_link_stays_server_side_and_summary_omits_scene_payload(self):
+        from unittest.mock import patch
+        path=Path(self.temp.name)/'large-scene.html'
+        path.write_text(html_fixture().replace('</body>','<script>(async function viewerRuntime(){old()})();</script></body>'),encoding='utf-8')
+        with patch('app.native_dialogs.choose_html_file',return_value=str(path)):
+            selected=self.ok(self.client.post('/api/html-projects/pick-original'))
+        self.assertNotIn('html',selected);self.assertGreater(selected['bytes'],0)
+        payload={**selected,'summary':True,'upgrade':{'runtime':'<script>(async function viewerRuntime(){updated()})();</script>','libraries':'<script id="road-libraries" type="application/json">{}</script>'}}
+        p=self.ok(self.client.post('/api/html-projects',json=payload));self.assertNotIn('state',p)
+        summary=self.ok(self.client.get('/api/html-projects/'+p['id']+'?summary=true'));self.assertNotIn('state',summary);self.assertIn('inventory',summary)
+        text=path.read_text(encoding='utf-8');self.assertIn('updated()',text);self.assertNotIn('old()',text)
+        updated=self.ok(self.client.post('/api/html-projects/'+p['id'],json={'revision':p['revision'],'summary':True,'ui':{'first':{'id':'first','kind':'button','style':'aurora','motion':'lift','replace_motion':True,'css':{'minHeight':'40px','display':'flex','alignItems':'center'}}}}))
+        self.assertNotIn('state',updated);self.assertEqual(updated['ui']['first']['motion'],'lift')
+        self.assertIn('UI_THEMES',path.read_text(encoding='utf-8'))
+        self.ok(self.client.post('/api/html-projects/'+p['id']+'/preview',json={'ui':{'first':updated['ui']['first']},'replace':True}))
+        self.ok(self.client.post('/api/html-projects/'+p['id']+'/preview',json={'ui':{},'replace':True}))
+        self.assertEqual(self.ok(self.client.get('/api/html-projects/'+p['id']+'/drafts'))['drafts'],{})
+        self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':updated['revision'],'ui':{'first':{'id':'first','motion':'unknown'}}}).status_code,400)
+
     def test_slider_settings_survive_html_save_and_reject_invalid_range(self):
         p,original=self.project(True)
         value={'id':'speedSlider','kind':'slider','created':True,'text':'Speed','slider':{'min':0,'max':50,'step':0.5,'value':12,'target':'walkSpeed'},'css':{'width':'260px','height':'90px'}}
@@ -186,6 +205,19 @@ class StudioUpdates(unittest.TestCase):
         vertices=array(primitive['attributes']['POSITION'],3);faces=array(primitive['indices'],1).reshape(-1,3);silhouette=unary_union([Polygon(vertices[f][:,[0,2]]) for f in faces]);self.assertFalse(silhouette.contains(Point(2,2)));self.assertTrue(silhouette.contains(Point(-3,2)));self.assertAlmostEqual(silhouette.area,39,delta=.5);self.assertTrue((np.cross(vertices[faces[:,1]]-vertices[faces[:,0]],vertices[faces[:,2]]-vertices[faces[:,0]])[:,1]>0).all())
         surface=self.ok(self.client.post('/api/layout-surfaces',data={'name':'Generated surface','shape_id':result['id'],'map_id':result['id'],'depth_m':.03}));self.assertEqual(self.client.get(surface['url']).status_code,200)
         actual=Path(self.temp.name)/'surface.glb';actual.write_bytes(self.client.get(surface['url']).content);d,_=NG.read(actual);self.assertAlmostEqual(d['materials'][0]['extras']['relief']['depth_m'],.03)
+    def test_surface_build_keeps_cpu_geometry_work_off_the_event_loop(self):
+        import asyncio,threading
+        from unittest.mock import patch
+        from starlette.datastructures import UploadFile
+        from app import objects as OB
+        path=Path(self.temp.name)/'threaded-plane.glb';fixture_glb(path)
+        endpoint=next(r.endpoint for r in self.server.app.routes if getattr(r,'path','')=='/api/layout-surfaces' and 'POST' in getattr(r,'methods',set()))
+        original=OB._from_trimesh;threads=[]
+        def load(*args,**kwargs):threads.append(threading.get_ident());return original(*args,**kwargs)
+        async def build():return await endpoint(image=UploadFile(filename='map.png',file=io.BytesIO(png((60,100,140)))),plane=UploadFile(filename='plane.glb',file=io.BytesIO(path.read_bytes())),name='Threaded surface',depth_m=.02,shape_id='',map_id='')
+        with patch('app.objects._from_trimesh',side_effect=load):result=asyncio.run(build())
+        self.assertTrue(threads);self.assertNotEqual(threads[0],threading.get_ident());self.assertEqual(self.client.get(result['url']).status_code,200)
+
     def test_layout_supports_generated_shape_with_uploaded_image_and_reverse(self):
         from app.layout_geometry import bake
         identity='abcdef123456';folder=Path(self.temp.name)/'layout-geometry'/identity;folder.mkdir(exist_ok=True);path=folder/'source.glb';fixture_glb(path);bake(path,folder,512,.05)
