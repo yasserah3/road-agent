@@ -1,7 +1,7 @@
 // Editable slots for linked HTML, including scenes whose source object is elsewhere.
 // One editor per object: a new editor on every open took already remapped UVs as the
 // originals, so each UDIM assignment squeezed the texture further.
-const editors=new WeakMap();
+const editors=new WeakMap(),live=new Set();
 export const PLAIN='plain';
 // A plain white principled material: no images, the clean slate for a slot.
 export function plainMaterial(THREE){return new THREE.MeshStandardMaterial({name:'Plain white',color:0xffffff,roughness:.8,metalness:0,side:THREE.DoubleSide});}
@@ -42,11 +42,14 @@ export function createLocalMaterialEditor(THREE,root){
   if(meta?.kind==='udim'&&nodes.some(n=>n.slots.includes(slot)&&!originalGeometry.get(n.node).getAttribute('uv')))throw new Error('This material slot has no UV coordinates.');
   let material;
   if(meta===PLAIN){material=plainMaterial(THREE);material.userData.object_material={id:PLAIN,kind:'plain'};}
-  else if(meta){const loader=new THREE.TextureLoader(),load=async(channel,srgb=false)=>{if(!meta.channels.includes(channel))return null;const texture=await loader.loadAsync('/api/object-materials/'+meta.id+'/'+channel);texture.flipY=false;texture.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=meta.kind==='udim'?THREE.ClampToEdgeWrapping:THREE.RepeatWrapping;return texture;};const [map,normalMap,mr,specularColorMap,aoMap,bumpMap]=await Promise.all([load('base_color',true),load('normal'),load('metallic_roughness'),load('specular',true),load('ambient_occlusion'),load('height')]);material=new THREE.MeshPhysicalMaterial({name:meta.name,map,normalMap,roughnessMap:mr,metalnessMap:mr,metalness:meta.metallic?1:0,bumpMap,roughness:1,specularColorMap,aoMap,transparent:meta.has_alpha||meta.input_channels?.includes('opacity')||false,side:THREE.DoubleSide});material.userData.object_material={id:meta.id,kind:meta.kind,...(meta.kind==='udim'?{columns:meta.columns,rows:meta.rows}:{})};}
+  else if(meta){const loader=new THREE.TextureLoader(),load=async(channel,srgb=false)=>{if(!meta.channels.includes(channel))return null;const texture=await loader.loadAsync('/api/object-materials/'+meta.id+'/'+channel+(meta.revision?'?v='+meta.revision:''));texture.flipY=false;texture.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;texture.wrapS=texture.wrapT=meta.kind==='udim'?THREE.ClampToEdgeWrapping:THREE.RepeatWrapping;return texture;};const [map,normalMap,mr,specularColorMap,aoMap,bumpMap]=await Promise.all([load('base_color',true),load('normal'),load('metallic_roughness'),load('specular',true),load('ambient_occlusion'),load('height')]);material=new THREE.MeshPhysicalMaterial({name:meta.name,map,normalMap,roughnessMap:mr,metalnessMap:mr,metalness:meta.metallic?1:0,bumpMap,roughness:1,specularColorMap,aoMap,transparent:meta.has_alpha||meta.input_channels?.includes('opacity')||false,side:THREE.DoubleSide});material.userData.object_material={id:meta.id,kind:meta.kind,...(meta.kind==='udim'?{columns:meta.columns,rows:meta.rows}:{})};}
   const previous=replacements.get(slot);if(material)replacements.set(slot,{id:meta===PLAIN?PLAIN:meta.id,meta:meta===PLAIN?{kind:'plain'}:meta,material});else replacements.delete(slot);rebuild();
   if(previous){for(const v of new Set(Object.values(previous.material).filter(v=>v?.isTexture)))v.dispose();previous.material.dispose();}
   return catalog();
  }
  function preview(){const clone=root.clone(true),originals=[],copies=[];root.traverse(n=>originals.push(n));clone.traverse(n=>copies.push(n));for(let i=0;i<copies.length;i++){const n=copies[i],source=originals[i];if(!n.isMesh)continue;n.geometry=n.geometry.clone();const record=nodes.find(r=>r.node===source),materials=[].concat(n.material).map((m,j)=>{const c=m.clone();c.userData={...c.userData,preview_slot:record.slots[j]};return c;});n.material=Array.isArray(n.material)?materials:materials[0];}return clone;}
- const editor={catalog,assign,preview};editors.set(root,editor);return editor;
+ // A library material edited in the node editor: slots using it load its new maps.
+ async function refresh(meta){for(const [slot,r] of [...replacements])if(r.id===meta.id)await assign(slot,meta);}
+ const editor={catalog,assign,preview,refresh};editors.set(root,editor);live.add(new WeakRef(editor));return editor;
 }
+export async function refreshLocalMaterial(meta){for(const ref of [...live]){const editor=ref.deref();if(!editor){live.delete(ref);continue;}await editor.refresh(meta);}}

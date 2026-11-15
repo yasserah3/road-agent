@@ -13,7 +13,14 @@ In **3D → Independent imported scene**, expand an object and choose **Material
 
 Supported channels: base colour, specular, roughness **or** glossiness, **metallic**, ambient occlusion, opacity, normal and **height**. Metallic is packed with roughness (glTF: roughness in green, metallic in blue). glTF has no height map, so height travels with the material and is applied as bump detail (surface shading, not displacement) in the 3D tab, the Materials preview and HTML exports.
 
-**Double-click** a library card to see the material as nodes, as in Blender or Unreal: an Image Texture node per map, Separate Color for the packed roughness/metallic map, Normal Map and Bump nodes, a Principled BSDF and the Material Output. Unconnected inputs show their value. Drag nodes by their title, drag the background to pan, use the wheel to zoom and F to frame everything. This first version shows how the material is built; editing values comes later. A single click still assigns the material.
+**Double-click** a library card (or select a slot and choose **Edit nodes**) to edit the material as nodes, as in Blender or Unreal: an Image Texture node per map (base colour, roughness, metallic, normal, height, specular, ambient occlusion), Normal Map and Bump nodes, a Principled BSDF and the Material Output. Unconnected inputs show the value used instead.
+
+- **Replace an image:** click it and choose a file (normal maps ask OpenGL or DirectX; UDIM materials ask which tile). **Add map…** adds a missing one.
+- **Delete a node:** select it and press Delete. An Image Texture node removes that map; Normal Map or Bump disconnects the normal or height map. The Principled BSDF and Material Output stay.
+- **Delete a wire:** click it and press Delete. The map is kept but no longer used (roughness then renders at 0.5, metallic at 0). Drag the node's output onto the shader to connect it again.
+- **Undo** (Ctrl+Z) steps back through unsaved edits; **Save** writes them to the library material, and every object using it is rebuilt. Drag nodes by their title, the background to pan, the wheel to zoom, F to frame everything.
+
+**Make unique for this object** gives the selected slot its own copy of its material, so editing that copy changes only this object.
 
 **Restore original slot** returns the material the model came with. **Plain white** sets the slot to a white principled material with no images: a clean slate, so nothing of an earlier material shows through the next one. For linked HTML objects, the original material is not stored in the saved HTML once replaced; such slots are marked *original not saved*, keep their replacement's look when Materials opens (the UDIM layout is re-applied over the recovered UVs), and **Restore** turns them plain white. HTML saves now keep which library material a slot uses.
 
