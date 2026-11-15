@@ -36,4 +36,21 @@ test('linked client applies saved UI, receives scene/UI changes without navigati
  assert.equal(selections.at(-1).type,'road-ui-select');assert.equal(selections.at(-1).id,'tabs');
  assert.equal(calls.filter(c=>c.url.includes('/draft')).length,beforePick,'selection alone must not change element geometry');
 
+ const nativeSlider=new Element('input');nativeSlider.id='nativeSpeed';nativeSlider.dataset.rtaUi='nativeSpeed';nativeSlider.type='range';let inputEvents=0;nativeSlider.dispatchEvent=()=>inputEvents++;
+ context.Event=class {constructor(type){this.type=type;}};
+ window.roadProject.applyUI({customSlider:{id:'customSlider',created:true,kind:'slider',text:'Speed',slider:{min:0,max:50,step:0.5,value:12,target:'nativeSpeed'},css:{width:'260px',height:'90px'}}});
+ const slider=nodes.find(n=>n.dataset.rtaUi==='customSlider'),parts=slider._roadSlider;
+ assert.equal(parts.range.type,'range');assert.equal(parts.range.min,0);assert.equal(parts.range.max,50);assert.equal(parts.range.step,0.5);assert.equal(parts.label.textContent,'Speed');
+ parts.range.value=15;parts.range.oninput();assert.equal(parts.readout.textContent,'15');assert.equal(nativeSlider.value,15);assert.equal(inputEvents,1);
+
+ const actions=[];context.runButtonAction=async action=>actions.push(action);
+ window.roadProject.applyUI({actionButton:{id:'actionButton',created:true,kind:'button',action:{type:'reset_view'},live:false}});
+ const actionButton=nodes.find(n=>n.dataset.rtaUi==='actionButton');
+ for(const fn of handlers.message||[])fn({origin:conf.base,source:window.parent,data:{type:'road-ui-pick-mode',project:conf.project,enabled:false}});
+ fire('click',event(0,0,actionButton));for(let i=0;i<5;i++)await Promise.resolve();assert.equal(actions.length,1);assert.equal(actions[0].type,'reset_view');
+ window.roadProject.applyUI({actionButton:{id:'actionButton',created:true,kind:'button',action:{type:'fullscreen'},live:false}});
+ fire('click',event(0,0,actionButton));for(let i=0;i<5;i++)await Promise.resolve();assert.equal(actions.length,2);assert.equal(actions[1].type,'fullscreen');
+ for(const fn of handlers.message||[])fn({origin:conf.base,source:window.parent,data:{type:'road-ui-pick-mode',project:conf.project,enabled:true}});
+ fire('click',event(0,0,actionButton));for(let i=0;i<5;i++)await Promise.resolve();assert.equal(actions.length,2,'pick mode suppresses button actions');
+
 });

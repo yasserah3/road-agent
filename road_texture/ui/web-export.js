@@ -321,7 +321,7 @@ async function viewerRuntime() {
       Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
-    window.roadViewer = {THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors,updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors,updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
