@@ -1000,7 +1000,9 @@ async function refreshRoadPreview(){
 
 // keep: Update view, the same camera (and time of day and look); else the whole place framed
 async function generate(keep = false){
-  if(keep&&window.linkedHTML?.active)return window.linkedHTML.update();
+  // With a linked HTML open, Update view still applies Generate-tab changes to the system road in
+  // the scene (HTML objects stay); only a scene without one falls back to saving the HTML.
+  if(keep&&window.linkedHTML?.active&&!worldBase){ if(systemRoads().length) return refreshLinkedRoad(); return window.linkedHTML.update(); }
   if(!keep&&window.linkedHTML?.active)window.linkedHTML.close();
   if(window.LargeRoadAreas?.intercept('model'))return;
   endLargeRoadScene();
@@ -1054,6 +1056,7 @@ async function generate(keep = false){
       if(job) job.done(true, names.length ? `only ${names.join(', ')}` : 'nothing changed');
       window.dispatchEvent(new CustomEvent('scene3d', { detail: { lamps: lamps ? lamps.items.length : 0, parts: names } }));
       busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+      if(window.linkedHTML?.active){ linkedChanged(); note('Road updated in the linked scene. Save HTML to keep it in the file.'); }
       return;
     }
     note('Loading the model into the view…');
@@ -1101,6 +1104,37 @@ async function generate(keep = false){
     if(fresh){ endDots(); if(world) world.visible = true; }
   }
   busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+  if(keep&&window.linkedHTML?.active){ linkedChanged(); linkedStudio.refreshObjects(); note('Road updated in the linked scene. Save HTML to keep it in the file.'); }
+}
+
+// A road added to a linked HTML scene from the system, rebuilt with the current Generate settings.
+function systemRoads(){ const found = []; world?.traverse(o => { if(o.userData?.rta_system_road) found.push(o); }); return found; }
+let linkedRoadLamps = [];
+async function loadSystemRoad(){
+  const generation = window.lastGeneration?.(); if(!generation) throw new Error('Generate a road texture in the Generate tab first.');
+  const response = await fetch('/api/export3d', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...window.exportSettings(), generation, mesh:'tiled'})}), result = await response.json();
+  if(!response.ok) throw new Error(result.detail || 'Road generation failed.');
+  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf); prepare(gltf.scene);
+  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true;
+  return {root: gltf.scene, lamps: result.lamps || []};
+}
+function placeSystemRoad(road){
+  world.add(road.root);
+  const key = l => l.map(v => Math.round(v * 100)).join(','), old = new Set(linkedRoadLamps.map(key));
+  const kept = (lamps?.items || []).map(it => [...it.foot.toArray(), it.dir.x, it.dir.z]).filter(l => !old.has(key(l)));
+  linkedRoadLamps = road.lamps; buildLamps([...kept, ...road.lamps]);
+}
+async function refreshLinkedRoad(){
+  if(busy) return; busy = true;
+  const job = window.trackJob ? window.trackJob('Updating the road in the linked scene') : null;
+  try{
+    const road = await loadSystemRoad();
+    for(const old of systemRoads()){ old.removeFromParent(); old.traverse(o => o.geometry?.dispose()); }
+    placeSystemRoad(road); applyBake(); linkedChanged(); linkedStudio.refreshObjects();
+    if(job) job.done(true, 'road rebuilt with the current Generate settings');
+    note('Road updated in the linked scene. Save HTML to keep it in the file.');
+  }catch(e){ if(job) job.done(false, e.message); note('Could not update the road: ' + e.message, true); }
+  busy = false;
 }
 
 // Download-sized road projects: load only completed selected patches, one model at a time.
@@ -3657,7 +3691,7 @@ const linkedStudio=setupHTMLStudio({
   changed:linkedChanged,
   frame:node=>{if(!node)return;const b=new THREE.Box3().setFromObject(node);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));},
   append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
-  addRoad:async()=>{const generation=window.lastGeneration?.();if(!generation)throw new Error('Generate a road texture in the Generate tab first.');const response=await fetch('/api/export3d',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...window.exportSettings(),generation,mesh:'tiled'})}),result=await response.json();if(!response.ok)throw new Error(result.detail||'Road generation failed.');const gltf=await new GLTFLoader().loadAsync(result.url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);const all=(lamps?.items||[]).map(it=>[...it.foot.toArray(),it.dir.x,it.dir.z]);buildLamps([...all,...result.lamps||[]]);linkedChanged();},
+  addRoad:async()=>{const road=await loadSystemRoad();placeSystemRoad(road);linkedChanged();},
   reloadObject:async node=>{
     const info=node.userData.road_object,source=await new GLTFLoader().loadAsync('/api/objects/'+info.object_id+'/materials/model?revision='+Date.now()),replacement=source.scene;replacement.name=node.name;replacement.userData.road_object=info;
     const pose=info.floor_pose;if(pose){replacement.position.fromArray(pose.position);replacement.quaternion.fromArray(pose.quaternion);replacement.scale.fromArray(info.floor_scale||[1,1,1]);}

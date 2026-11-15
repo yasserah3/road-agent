@@ -23,7 +23,7 @@ Open **3D → Linked HTML projects → Link original HTML…** and select a Road
 
 The linked scene is restored into the main 3D viewport. You can edit lighting, rotate/replace skies, add objects, import the generated road, select/transform/delete scene objects, change materials, and edit building properties and units. New floor outlines require the source object in this workspace; already embedded floors remain available in the viewer. Unit images already embedded in the HTML remain usable, and new uploads can be added.
 
-- **Update view** and **Update HTML** save the active linked project. With an original file linked, they also write that file.
+- **Save HTML** saves the active linked project; with an original file linked, it also writes that file. **Update view** applies Generate-tab changes (materials, island slots, 3D settings) to the system road in the linked scene, either the road built before linking or one added with **Add road from system**, while every HTML object stays; save afterwards to keep the change. A linked scene without a system road keeps the old behaviour: Update view saves it. Roads added from the system stay recognisable after saving and reopening; roads embedded by older exports cannot be rebuilt.
 - **Open linked viewer** opens its managed URL. Scene contents and UI changes arrive automatically without reloading the page or replacing its canvas.
 - **HDRIs included in this HTML** removes/adds existing skies; **Export skies** also lets you add workspace HDRIs. Physical sky is always available.
 - **UI Toolkit…** edits the same project in a separate window.
