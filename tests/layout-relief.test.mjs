@@ -51,3 +51,12 @@ test('the portable parallax shader reads height from alpha and shades from it fo
   assert.equal(single.shader.uniforms.layoutDepth.value, 2);
   assert.match(single.shader.fragmentShader, /lsgn/, 'tangents follow the UV handedness, so relief is never inverted');
 });
+
+test('a road added from the system stays recognisable after the HTML is saved', () => {
+  const road = new THREE.Group(); road.name = 'System road'; road.userData.rta_system_road = true; road.userData.editorCache = 'dropped';
+  road.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 4), new THREE.MeshStandardMaterial()));
+  const scene = new THREE.Scene(), world = new THREE.Group(); world.add(road); scene.add(world);
+  const state = captureWebScene(THREE, {scene, world, camera: new THREE.PerspectiveCamera(), controls: {target: new THREE.Vector3()}, renderer: {toneMappingExposure: 1}});
+  const found = []; const walk = n => { if (n.name === 'System road') found.push(n); (n.children || []).forEach(walk); }; walk(state.scene.object);
+  assert.deepEqual(found[0].userData, {rta_system_road: true}, 'only the tag survives, not editor caches');
+});

@@ -81,7 +81,9 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   const materials = new Map(), packedSources = new Map();
   snapshot.traverse(o => {
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
-    o.userData = info ? {road_object:info} : {};
+    // A material UDIM remap record is kept so a later edit recovers the original UVs.
+    const udim = Array.isArray(o.userData?.rta_udim) ? o.userData.rta_udim.filter(r => [r.start, r.count, r.columns, r.rows].every(Number.isFinite)).map(({start, count, columns, rows}) => ({start, count, columns, rows})) : null;
+    o.userData = {...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {})};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);

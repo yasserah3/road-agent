@@ -1000,7 +1000,9 @@ async function refreshRoadPreview(){
 
 // keep: Update view, the same camera (and time of day and look); else the whole place framed
 async function generate(keep = false){
-  if(keep&&window.linkedHTML?.active)return window.linkedHTML.update();
+  // With a linked HTML open, Update view still applies Generate-tab changes to the system road in
+  // the scene (HTML objects stay); only a scene without one falls back to saving the HTML.
+  if(keep&&window.linkedHTML?.active&&!worldBase){ if(systemRoads().length) return refreshLinkedRoad(); return window.linkedHTML.update(); }
   if(!keep&&window.linkedHTML?.active)window.linkedHTML.close();
   if(window.LargeRoadAreas?.intercept('model'))return;
   endLargeRoadScene();
@@ -1054,6 +1056,7 @@ async function generate(keep = false){
       if(job) job.done(true, names.length ? `only ${names.join(', ')}` : 'nothing changed');
       window.dispatchEvent(new CustomEvent('scene3d', { detail: { lamps: lamps ? lamps.items.length : 0, parts: names } }));
       busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+      if(window.linkedHTML?.active){ linkedChanged(); note('Road updated in the linked scene. Save HTML to keep it in the file.'); }
       return;
     }
     note('Loading the model into the view…');
@@ -1101,6 +1104,37 @@ async function generate(keep = false){
     if(fresh){ endDots(); if(world) world.visible = true; }
   }
   busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+  if(keep&&window.linkedHTML?.active){ linkedChanged(); linkedStudio.refreshObjects(); note('Road updated in the linked scene. Save HTML to keep it in the file.'); }
+}
+
+// A road added to a linked HTML scene from the system, rebuilt with the current Generate settings.
+function systemRoads(){ const found = []; world?.traverse(o => { if(o.userData?.rta_system_road) found.push(o); }); return found; }
+let linkedRoadLamps = [];
+async function loadSystemRoad(){
+  const generation = window.lastGeneration?.(); if(!generation) throw new Error('Generate a road texture in the Generate tab first.');
+  const response = await fetch('/api/export3d', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...window.exportSettings(), generation, mesh:'tiled'})}), result = await response.json();
+  if(!response.ok) throw new Error(result.detail || 'Road generation failed.');
+  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf); prepare(gltf.scene);
+  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true;
+  return {root: gltf.scene, lamps: result.lamps || []};
+}
+function placeSystemRoad(road){
+  world.add(road.root);
+  const key = l => l.map(v => Math.round(v * 100)).join(','), old = new Set(linkedRoadLamps.map(key));
+  const kept = (lamps?.items || []).map(it => [...it.foot.toArray(), it.dir.x, it.dir.z]).filter(l => !old.has(key(l)));
+  linkedRoadLamps = road.lamps; buildLamps([...kept, ...road.lamps]);
+}
+async function refreshLinkedRoad(){
+  if(busy) return; busy = true;
+  const job = window.trackJob ? window.trackJob('Updating the road in the linked scene') : null;
+  try{
+    const road = await loadSystemRoad();
+    for(const old of systemRoads()){ old.removeFromParent(); old.traverse(o => o.geometry?.dispose()); }
+    placeSystemRoad(road); applyBake(); linkedChanged(); linkedStudio.refreshObjects();
+    if(job) job.done(true, 'road rebuilt with the current Generate settings');
+    note('Road updated in the linked scene. Save HTML to keep it in the file.');
+  }catch(e){ if(job) job.done(false, e.message); note('Could not update the road: ' + e.message, true); }
+  busy = false;
 }
 
 // Download-sized road projects: load only completed selected patches, one model at a time.
@@ -2201,7 +2235,7 @@ function auxMaterial(m, kind){
     }
     sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + out);
   };
-  a.customProgramCacheKey = () => 'aux-' + kind + (rel && (kind === 'albedo' || kind === 'normal') ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') : '');
+  a.customProgramCacheKey = () => 'aux-' + kind + (rel && (kind === 'albedo' || kind === 'normal') ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
   return c[kind] = a;
 }
 
@@ -2449,12 +2483,12 @@ const RELIEF = new WeakMap();                              // material -> { map,
 // A layout surface's one texture (colour in RGB, height in alpha): the relief shader and the
 // photo tracer get a derived height map, lighting a derived normal map (packed-relief.js).
 function useSingleTextureRelief(m, settings){
-  const derived = packedReliefMaps(THREE, m.map, settings);
+  const derived = packedReliefMaps(THREE, m.map, settings, 4096);   // full resolution: halving it made edges step
   if(!derived) return false;
   m.normalMap = derived.normal; m.normalScale = new THREE.Vector2(1, 1);
   m.pomMap = derived.height; m.pomDepth = settings.depth_m;
   m.userData.surface_relief = { depth_m: settings.depth_m, channel: 3, ...(settings.size_m ? { size_m: settings.size_m } : {}) };
-  RELIEF.set(m, { map: derived.height, depth: settings.depth_m, drift: 0, far: 1e4 });   // the model's own shape: no distance fade
+  RELIEF.set(m, { map: derived.height, depth: settings.depth_m, drift: 0, far: 1e4, layout: true });   // the model's own shape: no distance fade
   m.needsUpdate = true;
   return true;
 }
@@ -2508,6 +2542,9 @@ async function loadRelief(gltf){
 // and the shine wander a little over a metre or few, never repeating.
 const POM_PARS = `
 uniform sampler2D pomMap;
+#ifndef POM_MAX_STEPS
+#define POM_MAX_STEPS 32.0
+#endif
 uniform float pomDepth, reliefScale, reliefFar, pomFar;   // pomFar: this material's share of the fade distance
 varying vec2 vPomUv;
 varying vec2 vGroundW;
@@ -2564,12 +2601,15 @@ void pomMarch( vec3 N ){
   vec3 E = normalize( vViewPosition );
   float En = dot( E, N );
   pomD = pomTop() * reliefScale * ( 1.0 - smoothstep( reliefFar * 0.5 * pomFar, reliefFar * pomFar, length( vViewPosition ) ) ) * ( 1.0 - pomFill );
+#ifdef POM_LAYOUT
+  pomD *= smoothstep( 0.08, 0.35, En );          // deep baked relief flattens at grazing views instead of streaking
+#endif
   if( pomD <= 0.0 || En <= 0.05 || abs( pomDet ) < 1e-30 ){ pomD = 0.0; return; }
   // down the view ray to the full depth: this far across the surface, in uv
   vec2 duv = pomUv( ( N * En - E ) / max( En, 0.2 ) ) * pomD;
-  float n = floor( mix( 32.0, 8.0, En ) ), dl = 1.0 / n, layer = 0.0;
+  float n = floor( mix( POM_MAX_STEPS, 8.0, En ) ), dl = 1.0 / n, layer = 0.0;
   float h = pomHeight( vPomUv ), prevH = h, prevL = 0.0;
-  for( int i = 0; i < 32; i ++ ){
+  for( int i = 0; i < 64; i ++ ){
     if( float( i ) >= n || 1.0 - h <= layer ) break;
     prevH = h; prevL = layer; layer += dl;
     h = pomHeight( vPomUv + duv * layer );
@@ -2640,6 +2680,7 @@ function reliefPatch(sh, rel, wet){
       mixDepth: { value: mix.depth }, mixThresh: { value: mix.thresh }, mixScale: { value: mix.scale }, mixOffset: { value: mix.offset } });
   }
   if(rel.drift){ defs += '#define USE_DRIFT\n'; sh.uniforms.driftAmt = { value: rel.drift }; }
+  if(rel.layout) defs += '#define POM_LAYOUT\n#define POM_MAX_STEPS 64.0\n';   // baked layout: deeper relief needs more steps
   if(rel.pattern) sh.uniforms.groundPattern = { value: rel.pattern };
   sh.vertexShader = 'varying vec2 vPomUv;\nvarying vec2 vGroundW;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvPomUv = uv;')
     .replace('#include <project_vertex>', '#include <project_vertex>\nvGroundW = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
@@ -2674,7 +2715,7 @@ function bakePatch(m){
     sh.fragmentShader = f;
     if(rel) reliefPatch(sh, rel, wet);
   };
-  m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') : '');
+  m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
 }
 
 // ----------------------------------------------------------------- wet roads: reflections
@@ -3650,7 +3691,7 @@ const linkedStudio=setupHTMLStudio({
   changed:linkedChanged,
   frame:node=>{if(!node)return;const b=new THREE.Box3().setFromObject(node);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));},
   append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
-  addRoad:async()=>{const generation=window.lastGeneration?.();if(!generation)throw new Error('Generate a road texture in the Generate tab first.');const response=await fetch('/api/export3d',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...window.exportSettings(),generation,mesh:'tiled'})}),result=await response.json();if(!response.ok)throw new Error(result.detail||'Road generation failed.');const gltf=await new GLTFLoader().loadAsync(result.url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);const all=(lamps?.items||[]).map(it=>[...it.foot.toArray(),it.dir.x,it.dir.z]);buildLamps([...all,...result.lamps||[]]);linkedChanged();},
+  addRoad:async()=>{const road=await loadSystemRoad();placeSystemRoad(road);linkedChanged();},
   reloadObject:async node=>{
     const info=node.userData.road_object,source=await new GLTFLoader().loadAsync('/api/objects/'+info.object_id+'/materials/model?revision='+Date.now()),replacement=source.scene;replacement.name=node.name;replacement.userData.road_object=info;
     const pose=info.floor_pose;if(pose){replacement.position.fromArray(pose.position);replacement.quaternion.fromArray(pose.quaternion);replacement.scale.fromArray(info.floor_scale||[1,1,1]);}

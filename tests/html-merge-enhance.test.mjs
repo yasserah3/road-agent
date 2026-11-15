@@ -20,7 +20,7 @@ test('merged asset catalogs retain galleries and separate conflicting floor defi
 test('enhancement uses consistent semantic placement, keeps behavior and custom coordinates, and adjusts narrow viewports',()=>{
  const elements=[{id:'nav',tag:'nav',kind:'tab'},{id:'button',tag:'button',kind:'button',layout:{parent:'nav'}},{id:'footer',tag:'footer',kind:'footer'},{id:'panel',tag:'aside',kind:'panel',layout:{rect:{x:100}}},{id:'nested',tag:'section',kind:'panel',layout:{parent:'panel'}},{id:'custom',tag:'button',kind:'button',created:true}];
  const current={button:{action:{type:'reset_view'},css:{width:'2000px',height:'800px'}},custom:{created:true,anchor:'bottom-right',css:{right:'70px',bottom:'90px'}}};
- const result=enhanceUI(elements,current,'ivory',{width:1440,height:900,motion:'lift'});assert.equal(result.nav.anchor,'top-right');assert.equal(result.nav.css.gap,'6px');assert.equal(result.button.action.type,'reset_view');assert.equal(result.button.motion,'lift');assert.equal(result.button.css.height,'40px');assert.equal(result.button.css.width,undefined,'buttons size to their text');assert.equal(result.button.css.whiteSpace,'nowrap');assert.equal(result.nested.anchor,undefined);assert.equal(result.custom.css.right,'70px');assert.equal(result.footer.anchor,'bottom-center');assert.equal(current.button.motion,undefined);
+ const result=enhanceUI(elements,current,'ivory',{width:1440,height:900,motion:'lift',arrangement:'corners'});assert.equal(result.nav.anchor,'top-right');assert.equal(result.nav.css.gap,'8px');assert.equal(result.button.action.type,'reset_view');assert.equal(result.button.motion,'lift');assert.equal(result.button.css.height,'40px');assert.equal(result.button.css.width,undefined,'buttons size to their text');assert.equal(result.button.css.whiteSpace,'nowrap');assert.equal(result.nested.anchor,undefined);assert.equal(result.custom.css.right,'70px');assert.equal(result.footer.anchor,'bottom-center');assert.equal(current.button.motion,undefined);
  const mobile=enhanceUI(elements,current,'ocean',{width:390,height:844});assert.equal(mobile.nav.css.width,'374px');assert.equal(mobile.nav.css.top,'8px');assert.ok(Object.keys(UI_THEMES).length>=20);
 });
 test('runtime upgrade preserves large scene bytes and page UI without DOM parsing or scene reserialization',()=>{
@@ -51,8 +51,8 @@ test('enhancement restyles the Road Agent brand card and its subtitle, and Layou
   {id:'mode',tag:'button',kind:'button',displayText:'Free camera',layout:{parent:'ui_3'}},{id:'home',tag:'button',kind:'button',displayText:'Reset view',layout:{parent:'ui_3'}},
   {id:'info',tag:'aside',kind:'panel',layout:{rect:{x:1100}}},{id:'close',tag:'button',kind:'button',displayText:'×',layout:{parent:'info'}},{id:'speed',tag:'input',kind:'slider',layout:{parent:'info'}}];
  const current={home:{css:{left:'40px',width:'90px'},anchor:'top-left'}};
- const full=enhanceUI(elements,current,'ivory',{width:1440,height:900});
- assert.equal(full.ui_2.style,'ivory');assert.equal(full.ui_2.anchor,'top-left');assert.equal(full.ui_2.css.height,'52px');assert.equal(full.ui_2.enter,'down');
+ const full=enhanceUI(elements,current,'ivory',{width:1440,height:900,arrangement:'corners'});
+ assert.equal(full.ui_2.style,'ivory');assert.equal(full.ui_2.anchor,'top-left');assert.equal(full.ui_2.css.height,'56px');assert.equal(full.ui_2.enter,'down');
  assert.equal(full['ui_2:small_0'].css.color,UI_THEMES.ivory.color,'the brand subtitle follows the theme');assert.equal(full['ui_2:small_0'].css.fontSize,'12px');
  assert.equal(full.ui_3.css.top,full.ui_2.css.top,'brand and navigation share the top row');assert.equal(full.info.anchor,'top-right');assert.equal(full.info.enter,'right');
  assert.ok(parseFloat(full.info.css.top)>=52+18,'panels open below the top row');assert.equal(full.close.css.width,'32px');assert.equal(full.speed,undefined,'range sliders keep their native look');
@@ -61,10 +61,25 @@ test('enhancement restyles the Road Agent brand card and its subtitle, and Layou
  assert.equal(visual.home.css.left,'40px');assert.equal(visual.home.css.width,'90px');assert.equal(visual.home.anchor,'top-left','without Layout positions and sizes are kept');
  assert.equal(visual.home.motion,'subtle');assert.equal(current.home.motion,undefined,'current UI is not mutated');
 });
-test('Layout pulls hand-placed controls that ended up off screen back into view',()=>{
- const elements=[{id:'nav',tag:'nav',kind:'tab'},{id:'home',tag:'button',kind:'button',displayText:'Reset view',layout:{parent:'nav'}}];
- const current={home:{anchor:'top-right',css:{right:'-637px',top:'205px',width:'100px',height:'38px'}}};
+test('Layout pulls hand-placed controls back into view and dragged navigation buttons back into the navigation',()=>{
+ const elements=[{id:'nav',tag:'nav',kind:'tab'},{id:'home',tag:'button',kind:'button',displayText:'Reset view',layout:{parent:'nav'}},{id:'custom',tag:'button',kind:'button',created:true,displayText:'youtube'}];
+ const current={home:{anchor:'top-right',css:{right:'-637px',top:'205px',width:'100px',height:'38px'}},custom:{created:true,anchor:'top-right',css:{right:'-300px',top:'400px',width:'100px',height:'44px'}}};
  const result=enhanceUI(elements,current,'slate',{width:1440,height:900});
- assert.equal(result.home.css.right,'18px');assert.equal(result.home.css.top,'205px');
+ assert.equal(result.home.anchor,null);assert.equal(result.home.css.right,undefined);assert.equal(result.home.css.top,undefined);
+ assert.equal(result.custom.css.right,'24px');assert.equal(result.custom.css.top,'400px');
  assert.equal(enhanceUI(elements,current,'slate',{width:1440,height:900,layout:false}).home.css.right,'-637px','visual-only enhancement does not move anything');
+});
+test('the Top bar, Side rail and Bottom dock arrangements really rearrange the page without overlaps',()=>{
+ const elements=[{id:'h',tag:'header',kind:'header'},{id:'b',tag:'div',kind:'panel',classes:'brand glass',displayText:'Road Agent',layout:{parent:'h'}},{id:'n',tag:'nav',kind:'tab',layout:{parent:'h'}},
+  ...['Free camera','Reset view','Buildings','Lighting'].map((t,i)=>({id:'n'+i,tag:'button',kind:'button',displayText:t,layout:{parent:'n'}})),{id:'f',tag:'footer',kind:'footer',layout:{rect:{height:80}}},{id:'p',tag:'aside',kind:'panel'}];
+ const dragged={b:{anchor:'top-left',live:true,css:{left:'400px',top:'90px'}}};
+ const bar=enhanceUI(elements,dragged,'glossy',{width:1440,height:900,arrangement:'topbar'});
+ assert.equal(bar.h.style,'glossy');assert.equal(bar.b.anchor,null,'the dragged brand returns into the bar');assert.equal(bar.b.css.left,undefined);assert.equal(bar.b.css.background,'transparent');assert.equal(bar.n.anchor,null);
+ assert.ok(parseFloat(bar.p.css.top)>=24+56,'panels open below the bar');
+ const rail=enhanceUI(elements,dragged,'glossy',{width:1440,height:900,arrangement:'rail'});
+ assert.equal(rail.n.css.flexDirection,'column');assert.equal(rail.b.css.left,'24px');assert.equal(rail.b.css.top,'24px');
+ assert.ok(parseFloat(rail.p.css.left)>=24+parseFloat(rail.n.css.width),'panels open beside the rail');assert.equal(rail.n0.css.justifyContent,'flex-start');
+ const dock=enhanceUI(elements,dragged,'glossy',{width:1440,height:900,arrangement:'dock'});
+ assert.equal(dock.n.anchor,'bottom-center');assert.equal(dock.f.anchor,'top-right');assert.equal(dock.p.anchor,'top-left');
+ assert.equal(enhanceUI(elements,dragged,'glossy',{width:390,height:844,arrangement:'rail'}).n.anchor,'top-right','phones use the compact corners arrangement');
 });

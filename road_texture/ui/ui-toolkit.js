@@ -33,7 +33,7 @@ let savedProjects=[];
 async function refresh(){savedProjects=await listProjects();fillProjectChoice($('projectChoice'),savedProjects,project?.id,savedProjects.length?'':'No saved projects yet');}
 const linkedNote=p=>p.reused?'Reopened your existing project for '+p.name+' — no duplicate was added.':'';
 async function open(id){previewInventoryReady=false;enhancementUndo=null;$('undoEnhance').disabled=true;seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
-let toolkitBusy=false;async function run(work){if(toolkitBusy)return;toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
+let toolkitBusy=false;async function run(work){if(toolkitBusy){status('Still finishing the previous operation. Try again in a moment.');return;}toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
 $('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status,p=>open(p.id));if(p)status(p.original_write_error||linkedNote(p)||'Original HTML linked. The project is ready to edit.');});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status(linkedNote(p)||'Working copy linked. Use Link original HTML to write back to the original file.');}$('importCopy').value='';});
 $('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));
 function closeProject(){project=null;ui={};savedUI={};selected='';dirty=false;$('preview').removeAttribute('src');renderInventory();}
@@ -44,14 +44,15 @@ $('removeProject').onclick=()=>run(async()=>{
  if(project?.id===chosen.id){if(dirty&&!confirm('This project has unsaved UI changes. Remove it anyway?'))return;closeProject();}
  await deleteProject(chosen.id);await refresh();status('Removed '+chosen.name+' from the project list.');
 });
-$('cleanupProjects').onclick=()=>run(async()=>{
+// Its own guard: a long duplicate check must not block editing.
+let cleaning=false;$('cleanupProjects').onclick=async()=>{if(cleaning){status('Still checking saved projects for duplicates…');return;}cleaning=true;try{await (async()=>{
  status('Checking saved projects for older duplicates…');const plan=await cleanupDuplicates(true),list=plan.would_remove;
  if(!list.length){status('No older duplicates: each saved project holds a different file or scene.');return;}
  if(project&&list.some(p=>p.id===project.id)&&dirty){status('Save or undo the open project’s UI changes before removing duplicates.');return;}
  if(!confirm('Remove '+list.length+' older duplicate project'+(list.length===1?'':'s')+' ('+sizeText(plan.bytes)+')?\n\nFor each file name and scene, the most recently updated project is kept. Your HTML files on disk are not changed.'))return;
  if(project&&list.some(p=>p.id===project.id))closeProject();
  const done=await cleanupDuplicates(false);await refresh();status('Removed '+done.removed.length+' older duplicate project'+(done.removed.length===1?'':'s')+'.');
-});$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
+})();}catch(e){status(e.message);}finally{cleaning=false;}};$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
 $('preview').addEventListener('load',()=>{if(project){$('preview').contentWindow?.postMessage({type:'road-ui-pick-mode',project:project.id,enabled:$('pickElements').checked},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-inventory-request',project:project.id},location.origin);}});
 $('section').onchange=$('filter').oninput=renderInventory;$('elementInventory').onchange=()=>{selected=$('elementInventory').value;renderSelected();markUnsaved();};
 $('elementStyle').onchange=()=>edit({style:$('elementStyle').value});$('elementText').oninput=()=>edit({text:$('elementText').value});$('elementAnchor').onchange=()=>{const css={...value().css};for(const k of ['left','top','right','bottom'])delete css[k];edit({anchor:$('elementAnchor').value,css});};$('elementHidden').onchange=()=>edit({hidden:$('elementHidden').checked});
@@ -107,7 +108,9 @@ for(const input of document.querySelectorAll('[data-slider]'))input.addEventList
 $('sliderTarget').onchange=()=>edit({slider:{...value().slider,target:$('sliderTarget').value}});
 
 $('buttonAction').onchange=()=>{edit({action:{type:$('buttonAction').value}});renderAction(value());};
-for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>edit({action:{...(value().action||{type:'none'}),[input.dataset.action]:input.value.trim()}}));
+// Filling a field while the action is None chooses the action that uses it (a URL opens a link).
+const actionForField={url:'open_link',target:'toggle_panel',building:'focus_building',floor:'focus_floor',unit:'explore_unit',mode:'camera',preset:'lighting',sky:'sky'};
+for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>{const field=input.dataset.action,current=value().action||{type:'none'},text=input.value.trim();const type=current.type==='none'&&text?actionForField[field]:current.type;edit({action:{...current,type,[field]:text}});if(type!==current.type){renderAction(value());status('Action set to '+$('buttonAction').selectedOptions[0].textContent+'. Update UI saves it.');}});
 
 for(const style of Object.keys(UI_THEMES)){
  $('enhanceStyle').append(new Option(style.charAt(0).toUpperCase()+style.slice(1),style));
@@ -118,8 +121,8 @@ $('elementReplaceMotion').onchange=()=>edit({replace_motion:$('elementReplaceMot
 $('enhanceUI').onclick=()=>run(async()=>{
  if(!project)throw new Error('Open an HTML project first.');if(!previewInventoryReady)throw new Error('Wait for the HTML preview to finish loading before enhancing it.');
  enhancementUndo=structuredClone(ui);
- const layout=$('enhanceLayout').checked,patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,layout});
+ const layout=$('enhanceLayout').checked,arrangement=$('enhanceArrangement').value,patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,layout,arrangement});
  const now=Date.now();for(const [id,value] of Object.entries(patches)){ui[id]=value;manualTimes.set(id,now);}
- $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements'+(layout?' with layout for '+previewViewportSize.width+' × '+previewViewportSize.height:' (colours, type and motion only)')+'. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
+ $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements'+(layout?' with the '+$('enhanceArrangement').selectedOptions[0].textContent.split(' · ')[0]+' layout for '+previewViewportSize.width+' × '+previewViewportSize.height:' (colours, type and motion only)')+'. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
 });
 $('undoEnhance').onclick=()=>{if(!enhancementUndo)return;const now=Date.now();for(const id of Object.keys(ui))manualTimes.set(id,now);ui=enhancementUndo;enhancementUndo=null;$('undoEnhance').disabled=true;renderInventory();preview();status('Enhancement undone. Update UI saves the current draft.');};
