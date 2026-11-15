@@ -3167,7 +3167,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
       lampItems = allLamps.map(([x,y,z,dx,dz]) => ({head:[x+dx*(LAMP.arm-0.15),y+LAMP.height-0.2,z+dz*(LAMP.arm-0.15)],foot:[x,y,z],dir:[dx,0,dz]}));
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
-    if(exportWorld!==world)for(const root of htmlImports.values())exportWorld.add(root.clone(true));
+    if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])exportWorld.add(root.clone(true));
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
@@ -3562,11 +3562,11 @@ window.view3dControl = { setTime: n => setTime(n), tune: (n, patch) => { Object.
 
 const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const bounds=new THREE.Box3();world.traverse(n=>{if(n.userData.road_object?.copy_id===id)bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
 
-const htmlImports=new Map(),htmlPoseBase=new WeakMap();let htmlAssets={};
+const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new WeakMap();let htmlAssets={};
 function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.traverse(n=>{if(n.userData.road_object?.floor_pose&&!htmlPoseBase.has(n))htmlPoseBase.set(n,n.matrixWorld.clone());});}}
-function detachHTMLImports(){for(const root of htmlImports.values())root.removeFromParent();}
-function restoreHTMLImports(){if(world)for(const root of htmlImports.values())if(root.parent!==world)world.add(root);publishHTMLMap();}
-function publishHTMLMap(){const objects=sceneMapObjects(THREE,htmlImports.values());window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
+function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
+function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
+function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
 function linkedChanged(){publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
@@ -3622,7 +3622,7 @@ const linkedStudio=setupHTMLStudio({
   objects:()=>{
     if(!world)return [];const found=[];const visit=(node,owned=false)=>{const info=node.userData.road_object;if(node.userData.htmlImport)found.push(node);if(info){found.push(node);return;}if(node.isMesh){found.push(node);return;}for(const child of node.children)visit(child,owned);};visit(world);return found;
   },
-  remove:node=>{if(node?.userData.htmlImport)htmlImports.delete(node.userData.htmlImport);node?.removeFromParent();linkedChanged();},
+  remove:node=>{if(node?.userData.htmlImport)htmlImports.delete(node.userData.htmlImport);for(const [id,root] of layoutSurfaceImports)if(root===node)layoutSurfaceImports.delete(id);node?.removeFromParent();linkedChanged();window.dispatchEvent(new Event('layout-surfaces-changed'));},
   changed:linkedChanged,
   frame:node=>{if(!node)return;const b=new THREE.Box3().setFromObject(node);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));},
   append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
@@ -3635,6 +3635,23 @@ const linkedStudio=setupHTMLStudio({
   setSkyExport:(id,on)=>{if(on)webSkySelection.add(id);else webSkySelection.delete(id);showWebSkyChoices();},
   close:()=>{linkedFov=null;if(linkedTimes){Object.assign(TIMES,linkedTimes);linkedTimes=null;}note('Linked project closed.');}
 });
+
+window.openImportedSceneById=async(id,layer)=>{document.querySelector('[data-tab="view3d"]').click();await importedSceneUI.open(id,layer);};
+window.layoutSurfacesInView=()=>[...layoutSurfaceImports].map(([id,root])=>({id,name:root.name}));
+window.frameLayoutSurface=id=>{const root=layoutSurfaceImports.get(id);if(root){document.querySelector('[data-tab="view3d"]').click();const b=new THREE.Box3().setFromObject(root);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));}};
+window.removeLayoutSurface=id=>{const root=layoutSurfaceImports.get(id);if(root){root.removeFromParent();layoutSurfaceImports.delete(id);disposeAreaModel(root);linkedChanged();window.dispatchEvent(new Event('layout-surfaces-changed'));}};
+window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
+ if(busy)throw new Error('Wait for the current 3D operation to finish.');
+ document.querySelector('[data-tab="view3d"]').click();if(!renderer&&!init())throw new Error('3D rendering is unavailable. The generated surface is saved; open it in a WebGL-enabled browser.');
+ busy=true;try{
+  let root=layoutSurfaceImports.get(item.id);
+  if(!root){const gltf=await new GLTFLoader().loadAsync(item.url);await loadRelief(gltf);root=new THREE.Group();root.name=item.name;root.add(gltf.scene);root.userData.road_object={id:'layout:'+item.id,object_id:item.object_id,name:item.name,kind:'object',format:'glb',scene_role:'layout'};prepare(root);layoutSurfaceImports.set(item.id,root);}
+  if(!world){world=new THREE.Group();world.name='Layout surface scene';scene.add(world);restoreHTMLImports();}
+  root.position.fromArray(position);world.add(root);linkedChanged();window.frameLayoutSurface(item.id);linkedStudio.refreshObjects();
+  $('#btnScene3dUpdate').disabled=false;$('#btnExportWeb').disabled=false;$('#btnPhoto').disabled=false;$('#btnSaveImg').disabled=false;$('#btnBake').disabled=false;
+  window.dispatchEvent(new Event('layout-surfaces-changed'));note('Layout surface added and framed. Existing scene objects are unchanged. Save HTML to keep the combined scene.');
+ }finally{busy=false;}
+};
 
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest('input,textarea,select')){e.preventDefault();linkedStudio.removeSelected();}});

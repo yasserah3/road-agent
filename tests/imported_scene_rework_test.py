@@ -46,5 +46,10 @@ class ReworkedImports(RestoredBaseline):
   for key in ['url','height_url','normal_url']:self.assertEqual(self.client.get(layout[key]).status_code,200)
   material=self.unpack(self.client.get(layout['url']).content)['materials'][0];self.assertEqual(material['extras']['relief']['depth_m'],.025)
   d,s=self.staged();done=self.apply(d,s);r=self.client.post(f"/api/imported-scenes/{d['id']}/layout-surfaces/{layout['id']}",json={'revision':done['revision']});self.assertEqual(r.status_code,200,r.text);reopened=self.client.get('/api/imported-scenes/'+d['id']).json();self.assertEqual(len(reopened['layers']),4);self.assertEqual(reopened['layers'][-1]['role'],'layout');merged=self.unpack(self.client.get(reopened['url']).content);self.assertTrue(any(m.get('extras',{}).get('relief') for m in merged['materials']))
+  added=r.json();self.assertIn('item_id',added)
+  again=self.client.post(f"/api/imported-scenes/{d['id']}/layout-surfaces/{layout['id']}",json={'revision':reopened['revision'],'position':[12,.75,-8]});self.assertEqual(again.status_code,200,again.text);self.assertFalse(again.json()['added']);self.assertEqual(again.json()['item_id'],added['item_id'])
+  moved=self.client.get('/api/imported-scenes/'+d['id']).json();self.assertEqual(len(moved['layers']),4);self.assertEqual(moved['items'][-1]['position'],[12,.75,-8])
+  invalid=self.client.post(f"/api/imported-scenes/{d['id']}/layout-surfaces/{layout['id']}",json={'revision':moved['revision'],'position':[1,2]});self.assertEqual(invalid.status_code,400)
+
 
 if __name__=='__main__':unittest.main()

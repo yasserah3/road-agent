@@ -61,7 +61,9 @@ Missing width/height or X/Y values are requested one at a time, with focus in th
 2. Choose the full material-bearing GLB, FBX or OBJ, map resolution and outline tolerance, then **Generate**. An embedded-texture GLB is the reliable interchange format. FBX uses installed Blender for conversion.
 3. Review the projected colour/silhouette, parallax height and normal maps, face count, dimensions and measured outline approximation settings.
 4. Choose **Import shape**, **Import maps** or **Import both**. The window closes and those inputs appear in Layout.
-5. Supply the remaining input yourself if needed, adjust relief depth, then **Generate surface**. Preview it or add it to an imported scene.
+5. Supply the remaining input yourself if needed and adjust relief depth. The pale shape is an **input preview**; **Generate surface** creates the textured preview. Alternatively, **Build & add surface to scene** does both steps.
+6. **Add to → Current 3D scene** keeps the road and existing objects, adds the surface and frames it. Adjust X/Y/Z before adding; Y defaults to 0.25 m to keep it above typical ground. Adding the same saved surface again updates its placement. **Layout surfaces in this view** provides Frame and Remove controls. Current-view additions remain across road rebuilds during the session; export/save HTML to retain the combined scene.
+7. To persist in an imported scene, choose that saved scene in **Add to**. Add saves the surface there and opens it in 3D. Repeating Add updates its existing layer rather than duplicating it.
 
 The output shape is entirely flat: no source height, façade detail or small geometry is retained. Its concavities, courtyard holes and separate islands are preserved while its outline is simplified and triangulated. Projection is raster-based; the reported simplification tolerance and pixel error describe its approximation. Complex silhouettes may require more faces than a rectangle. Maps retain top-facing source material appearance and encode source height as **small surface parallax**, not measured terrain elevation. The maximum relief depth is 0.2 m.
 
@@ -73,7 +75,7 @@ Generation runs in a background job with progress. Inputs are limited to 256 MB 
 
 The integrated acceptance suites are `tests/studio_updates_test.py`, `tests/studio-runtime.test.mjs`, `tests/html-live-client.test.mjs` and `tests/html-file-handle.test.mjs`. They cover actual saved files, route integration, map conversion, material-slot identity, UV remapping, live revisions/drafts, resource replacement, scene persistence, baked-light round trips, silhouette geometry and generated/uploaded input combinations.
 
-Browser checks verified importing an exported HTML into Toolkit, sequential width/height prompts, creating an inherited glossy tab, changing its style and saving. The in-app browser has WebGL disabled; native Chrome automation stopped because its URL could not be verified. GPU rendering and interactive 3D visual acceptance therefore still require a WebGL-enabled browser. Automated CPU/HTTP tests do not claim to replace that visual check.
+Browser checks verified importing an exported HTML into Toolkit, sequential width/height prompts, creating an inherited glossy tab, changing its style and saving. The November 15 Layout check ran with WebGL enabled: generated geometry inputs built directly through Add, textured previews rendered, existing HTML objects stayed present, repeat Add moved one surface, and a saved imported-scene target opened its new layer. This used a small L-shaped GLB fixture; the user’s full-size layout file was not supplied for performance testing.
 
 ## Slider commands
 
