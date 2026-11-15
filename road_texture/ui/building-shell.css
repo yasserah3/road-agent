@@ -206,3 +206,16 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create [data-studio-key]::after{content:attr(data-studio-key);position:absolute;right:3px;top:2px;font-size:9px;line-height:12px;min-width:12px;color:#b6d5fb;background:#172b40;border-radius:3px;border:1px solid #536c85;text-align:center;pointer-events:none}
 
 .dc-kit-picker{display:flex;align-items:center;gap:6px;margin:4px;font-size:12px}.dc-kit-picker select{max-width:150px;background:#25313d;color:#e3edf5;padding:8px;border:1px solid #536473;border-radius:5px}
+
+/* Build modes: only the current mode's tools are shown, each group with a caption. */
+#pane-create .dc-toolbar{padding-top:16px}
+#pane-create .dc-tool-group[data-caption]{position:relative}
+#pane-create .dc-tool-group[data-caption]::before{content:attr(data-caption);position:absolute;top:-12px;left:12px;font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:#8d9aa8;white-space:nowrap;pointer-events:none}
+#pane-create .dc-tool-group[data-caption]:first-child::before{left:0}
+#pane-create[data-modular=true] .dc-normal-only,#pane-create:not([data-modular=true]) .dc-free-only{display:none}
+#pane-create .dc-mode{gap:0}
+#pane-create .dc-mode-button{background:#1d242b;color:#c9d4de;border:1px solid #4b5e70;padding:8px 12px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+#pane-create .dc-mode-button:first-child{border-radius:6px 0 0 6px}#pane-create .dc-mode-button:last-child{border-radius:0 6px 6px 0;border-left:0}
+#pane-create .dc-mode-button[aria-pressed=true]{background:#2f6fb3;border-color:#4a8bd0;color:#fff}
+#pane-create .dc-check{display:flex;align-items:center;gap:5px;font-size:12px;color:#c9d4de;white-space:nowrap;margin-left:6px}
+#modularInspector .modular-tools{display:none!important}

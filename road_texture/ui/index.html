@@ -1307,27 +1307,27 @@
       </div>
     </header>
     <div class="dc-toolbar" role="toolbar" aria-label="Building tools">
-      <div class="dc-tool-group" role="group" aria-label="Edit tools">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Edit tools" data-caption="Draw">
         <button type="button" class="dc-tool" id="btnRoom" aria-pressed="false" title="Add a floor and draw a hollow rectangular room"><svg><use href="#dc-icon-rect"/></svg><span>Room</span></button>
         <button type="button" class="dc-tool" data-dc-tool="select" aria-pressed="true" title="Select a level; Escape cancels drawing"><svg><use href="#dc-icon-select"/></svg><span>Select</span></button>
         <button type="button" class="dc-tool" data-dc-tool="footprint" aria-pressed="false" disabled title="Draw the selected level's footprint"><svg><use href="#dc-icon-rect"/></svg><span>Footprint</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Add a level">
+      <div class="dc-tool-group" role="group" aria-label="Add a level" data-caption="Levels">
         <button type="button" class="dc-tool" id="btnLvAdd" disabled title="Add a floor level, then draw its footprint"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span></button>
         <button type="button" class="dc-tool" id="btnRoof" disabled title="Add and edit a real roof"><svg><use href="#dc-icon-roof"/></svg><span>Roof</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Interior walls">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Interior walls" data-caption="Rooms">
         <button type="button" class="dc-tool" id="btnWalls" disabled aria-pressed="false" title="Draw interior walls and divide floors into rooms"><svg><use href="#dc-icon-wall"/></svg><span>Walls</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Openings">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Openings" data-caption="Openings">
         <button type="button" class="dc-tool" id="btnDoor" disabled aria-pressed="false" title="Place a door on a room wall"><svg><use href="#dc-icon-opening"/></svg><span>Door</span></button>
         <button type="button" class="dc-tool" id="btnWindow" disabled aria-pressed="false" title="Place a window on a room wall"><svg><use href="#dc-icon-rect"/></svg><span>Window</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Finishes">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Finishes" data-caption="Look">
         <button type="button" class="dc-tool" id="btnStyles" disabled title="Choose modular styles and independent wall finishes"><svg><use href="#dc-icon-wall"/></svg><span>Finishes</span></button>
         <button type="button" class="dc-tool" id="btnSite" disabled title="Edit foundations, deck outlines and fences"><svg><use href="#dc-icon-floor"/></svg><span>Site</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Viewport options">
+      <div class="dc-tool-group" role="group" aria-label="Viewport options" data-caption="View">
         <button type="button" class="dc-tool" id="btnSnap" aria-pressed="true" title="Snap to edges on the level below"><svg><use href="#dc-icon-rect"/></svg><span>Snap</span></button>
         <button type="button" class="dc-tool" id="btnBdGrid" aria-pressed="true" title="Show or hide the viewport grids"><svg><use href="#dc-icon-grid"/></svg><span>Grid</span></button>
         <button type="button" class="dc-tool" id="btnBdFit" title="Frame the building"><svg><use href="#dc-icon-fit"/></svg><span>Frame</span></button>
@@ -1507,7 +1507,7 @@
         <span class="dc-pack"><small>PACK</small>Starter essentials</span>
         <div class="dc-catalog-tabs" role="tablist" aria-label="Building catalog">
           <button type="button" class="dc-catalog-tab" data-dc-catalog="presets" role="tab" aria-selected="true" aria-controls="dcCatalogPresets">Presets</button>
-          <button type="button" class="dc-catalog-tab" data-dc-catalog="levels" role="tab" aria-selected="false" aria-controls="dcCatalogLevels">Level tools</button>
+          <button type="button" class="dc-catalog-tab" data-dc-catalog="levels" role="tab" aria-selected="false" aria-controls="dcCatalogLevels" hidden>Level tools</button>
           <button type="button" class="dc-catalog-tab" data-dc-catalog="plans" role="tab" aria-selected="false" aria-controls="dcCatalogPlans">Floor plans</button>
           <button type="button" class="dc-catalog-tab" data-dc-catalog="styles" role="tab" aria-selected="false" aria-controls="dcCatalogStyles">Styles</button>
         </div>
@@ -1517,7 +1517,7 @@
       <div class="dc-catalog-body">
         <div class="dc-catalog-panel" id="dcCatalogPresets" role="tabpanel">
           <div id="bdPresets" class="bd-presets"></div>
-          <div class="dc-catalog-guide"><b>Draw your first room</b><p>Choose Room and drag two outside corners. Adjust the walls, slab and dimensions in Properties.</p><small>Simple block keeps the box workflow. Doors and windows are next.</small></div>
+          <div class="dc-catalog-guide"><b>Start a building</b><p>Rectangular room or Apartment building: drag two outside corners for the ground floor, then use Add floor and Roof. Free build (top left) places walls, slabs and columns anywhere.</p><small>Properties on the right show what is selected.</small></div>
         </div>
         <div class="dc-catalog-panel" id="dcCatalogLevels" role="tabpanel" hidden>
           <button type="button" class="dc-asset" data-dc-command="btnLvDraw"><svg><use href="#dc-icon-rect"/></svg><span>Draw footprint</span><small>Drag two corners</small></button>
