@@ -11,5 +11,6 @@ test('changed elements remain marked until saved and reverted values become clea
 test('draft timestamps and inventory metadata do not mark saved appearance dirty',()=>{
  const saved={bar:{css:{right:'20px',top:'10px'}}};
  assert.equal(changedUIIds({bar:{id:'bar',kind:'tab',label:'Bar',_draft_time:123,style:'original',live:false,hidden:false,css:{top:'10px',right:'20px'}}},saved).size,0);
- assert.equal(changedUIIds({bar:{live:true}},{}).size,1);
+ // Live drag editing is a Toolkit-session mode, never saved, so it is not an unsaved change.
+ assert.equal(changedUIIds({bar:{live:true}},{}).size,0);assert.equal(changedUIIds({bar:{enter:'left'}},{}).size,1);
 });
