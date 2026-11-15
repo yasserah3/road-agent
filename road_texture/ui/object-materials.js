@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createLocalMaterialEditor} from './local-materials.js';
+import {openMaterialNodes} from './material-nodes.js';
+import {applyHeightBump} from './packed-relief.js';
 
 export async function materialRequest(url,options){const r=await fetch(url,options);const d=await r.json();if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d;}
 const post=(url,data)=>materialRequest(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-const channels=['base_color','specular','roughness','glossiness','ambient_occlusion','opacity','normal'];
+const channels=['base_color','specular','roughness','glossiness','metallic','ambient_occlusion','opacity','normal','height'];
 export async function openObjectMaterials(object,{onChange=()=>{}}={}){
  const local=object.root?createLocalMaterialEditor(THREE,object.root):null;
  const dialog=document.createElement('dialog');dialog.className='studio-dialog';dialog.setAttribute('aria-label','Object materials');
@@ -15,10 +17,31 @@ export async function openObjectMaterials(object,{onChange=()=>{}}={}){
  const originals=new Map();
  function disposeRoot(){if(!root)return;scene?.remove(root);const textures=new Set(),materials=new Set(),geometries=new Set();root.traverse(n=>{if(n.geometry)geometries.add(n.geometry);for(const m of [].concat(n.material||[])){materials.add(m);for(const v of Object.values(m))if(v?.isTexture)textures.add(v);}});if(!local)textures.forEach(t=>t.dispose());materials.forEach(m=>m.dispose());geometries.forEach(g=>g.dispose());originals.clear();root=null;}
  function highlight(){if(!root)return;root.traverse(n=>{for(const m of [].concat(n.material||[])){if(!originals.has(m))originals.set(m,{color:m.emissive?.clone(),intensity:m.emissiveIntensity});const o=originals.get(m);if(m.emissive){m.emissive.copy(o.color);m.emissiveIntensity=o.intensity;if($('[data-highlight]').checked&&(m.userData.preview_slot??n.geometry?.userData.material_slot)===slot){m.emissive.set('#067dc5');m.emissiveIntensity=1.1;}}}});}
- async function preview(){if(!renderer)return;const loaded=local?{scene:local.preview()}:await new GLTFLoader().loadAsync(catalog.url+'?revision='+catalog.revision);if(closed)return;disposeRoot();root=loaded.scene;if(!local)root.traverse(n=>{if(n.isMesh){n.material=Array.isArray(n.material)?n.material.map(m=>m.clone()):n.material.clone();}});scene.add(root);highlight();const b=new THREE.Box3().setFromObject(root),c=b.getCenter(new THREE.Vector3()),r=Math.max(2,b.getSize(new THREE.Vector3()).length());camera.position.copy(c).add(new THREE.Vector3(.7*r,.5*r,.8*r));controls.target.copy(c);controls.update();}
+ async function preview(){if(!renderer)return;const loaded=local?{scene:local.preview()}:await new GLTFLoader().loadAsync(catalog.url+'?revision='+catalog.revision);if(closed)return;if(!local&&loaded.parser){const mats=new Set();loaded.scene.traverse(n=>{if(n.isMesh)[].concat(n.material).forEach(m=>mats.add(m));});await Promise.all([...mats].map(m=>applyHeightBump(m,loaded.parser)));if(closed)return;}disposeRoot();root=loaded.scene;if(!local)root.traverse(n=>{if(n.isMesh){n.material=Array.isArray(n.material)?n.material.map(m=>m.clone()):n.material.clone();}});scene.add(root);highlight();const b=new THREE.Box3().setFromObject(root),c=b.getCenter(new THREE.Vector3()),r=Math.max(2,b.getSize(new THREE.Vector3()).length());camera.position.copy(c).add(new THREE.Vector3(.7*r,.5*r,.8*r));controls.target.copy(c);controls.update();}
  function slots(){const host=$('[data-slots]');host.replaceChildren();for(const s of catalog.slots){const b=document.createElement('button');b.type='button';b.textContent=s.name+' · '+s.pieces+' parts'+(s.replacement?' · replaced':'');b.setAttribute('aria-pressed',String(s.id===slot));b.onclick=()=>{slot=s.id;slots();highlight();};host.append(b);} $ ('[data-reset]').disabled=slot===undefined;}
  async function assign(mid){if(busy||slot===undefined)return;busy=true;try{status('Saving material assignment…');const meta=local&&mid?(await materialRequest('/api/object-materials')).materials.find(m=>m.id===mid):null;catalog=local?await local.assign(slot,meta):await post('/api/objects/'+object.id+'/materials/'+slot,{material_id:mid,revision:catalog.revision});slots();await preview();await onChange();status('Material saved. Scene uses the new assignment.');}catch(e){status(e.message);}finally{busy=false;}}
- async function library(){const data=await materialRequest('/api/object-materials');$('[data-library]').replaceChildren();for(const m of data.materials){const b=document.createElement('button'),img=document.createElement('img'),label=document.createElement('span');img.src=m.thumb;img.alt='';label.textContent=m.name+' · '+m.kind;b.append(img,label);b.onclick=()=>assign(m.id);$('[data-library]').append(b);}}
+ async function library(){const data=await materialRequest('/api/object-materials');$('[data-library]').replaceChildren();for(const m of data.materials){
+  // Click assigns, double-click opens the node view, × removes the material from the library.
+  const card=document.createElement('div'),b=document.createElement('button'),img=document.createElement('img'),label=document.createElement('span'),remove=document.createElement('button');card.className='material-card';card.style.position='relative';
+  img.src=m.thumb;img.alt='';label.textContent=m.name+' · '+m.kind;b.append(img,label);b.title='Click to assign · double-click to view its nodes';let clickTimer=null;
+  b.onclick=()=>{clearTimeout(clickTimer);clickTimer=setTimeout(()=>assign(m.id),280);};
+  b.ondblclick=e=>{e.preventDefault();clearTimeout(clickTimer);openMaterialNodes(m);};
+  remove.textContent='×';remove.title='Remove '+m.name+' from the library';remove.setAttribute('aria-label','Remove '+m.name);remove.style.cssText='position:absolute;top:4px;right:4px;width:24px;height:24px;padding:0;line-height:20px;border-radius:12px';
+  remove.onclick=e=>{e.stopPropagation();removeMaterial(m);};
+  card.append(b,remove);$('[data-library]').append(card);}}
+async function removeMaterial(m){
+ if(busy)return;if(!confirm('Remove “'+m.name+'” from the material library?'))return;busy=true;
+ try{
+  let response=await fetch('/api/object-materials/'+m.id,{method:'DELETE'});
+  if(response.status===409){const used=(await response.json()).detail,names=(used.objects||[]).map(o=>'• '+o.name+' ('+o.slots+' slot'+(o.slots===1?'':'s')+')').join('\n');
+   if(!confirm('“'+m.name+'” is assigned to:\n'+names+'\n\nRemove it anyway? Those slots go back to their original material.')){status('Material kept.');return;}
+   response=await fetch('/api/object-materials/'+m.id+'?force=true',{method:'DELETE'});}
+  const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'Could not remove the material.');
+  await library();
+  if(!local&&result.restored?.some(o=>o.id===object.id)){catalog=await materialRequest('/api/objects/'+object.id+'/materials');slots();await preview();await onChange();}
+  status('Removed '+m.name+' from the library'+(result.restored?.length?'; '+result.restored.length+' object'+(result.restored.length===1?'':'s')+' went back to the original material':'')+'.');
+ }catch(e){status(e.message);}finally{busy=false;}
+}
  async function importing(kind){const result=await importMaterial(kind);if(result){await library();status('Imported '+result.name+'. Choose its card to assign it to the selected slot.');}}
  $('[data-standard]').onclick=()=>importing('standard');$('[data-udim]').onclick=()=>importing('udim');$('[data-reset]').onclick=()=>assign(null);$('[data-highlight]').onchange=highlight;
  function close(){if(busy)return;closed=true;renderer?.setAnimationLoop(null);observer?.disconnect();controls?.dispose();disposeRoot();renderer?.dispose();renderer?.forceContextLoss();dialog.close();dialog.remove();}

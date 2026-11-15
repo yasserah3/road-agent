@@ -36,7 +36,7 @@ import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embed
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
-import { packedReliefMaps, packedSourceURL } from './packed-relief.js';
+import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -2503,6 +2503,7 @@ async function loadRelief(gltf){
   gltf.scene.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
   const tex = async (i, srgb) => { const t = await gltf.parser.getDependency('texture', i); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   await Promise.all([...mats].map(async m => {
+    await applyHeightBump(m, gltf.parser);                         // a library material's height map
     const r = m.userData && m.userData.relief;
     if(!r || !(r.depth_m > 0) || r.index == null) return;
     if(r.channel === 3){ await singleTextureRelief(m, r, gltf.parser); return; }

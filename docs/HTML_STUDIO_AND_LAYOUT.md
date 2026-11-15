@@ -11,7 +11,11 @@ In **3D → Independent imported scene**, expand an object and choose **Material
 3. Review each filename's channel. Choose DirectX or OpenGL for normal maps whose convention is not in the filename. For UDIMs, review each tile number. An unwanted map can be ignored.
 4. Enter the material name, create it, then choose its library card to assign it to the selected slot. **Restore original slot** removes that object's override.
 
-Supported channels: base colour, specular, roughness **or** glossiness, ambient occlusion, opacity and normal. Glossiness is inverted into roughness; DirectX normal green is inverted into OpenGL convention. Opacity is combined with base-colour alpha. Specular and AO remain separate PBR textures. PNG, JPEG, TIFF, TGA, BMP and WebP are decoded by Pillow; convert unsupported encodings to PNG/TIFF.
+Supported channels: base colour, specular, roughness **or** glossiness, **metallic**, ambient occlusion, opacity, normal and **height**. Metallic is packed with roughness (glTF: roughness in green, metallic in blue). glTF has no height map, so height travels with the material and is applied as bump detail (surface shading, not displacement) in the 3D tab, the Materials preview and HTML exports.
+
+**Double-click** a library card to see the material as nodes, as in Blender or Unreal: an Image Texture node per map, Separate Color for the packed roughness/metallic map, Normal Map and Bump nodes, a Principled BSDF and the Material Output. Unconnected inputs show their value. Drag nodes by their title, drag the background to pan, use the wheel to zoom and F to frame everything. This first version shows how the material is built; editing values comes later. A single click still assigns the material.
+
+The **×** on a library card removes that material. If objects use it, they are listed first; removing it anyway returns those slots to their original material. Glossiness is inverted into roughness; DirectX normal green is inverted into OpenGL convention. Opacity is combined with base-colour alpha. Specular and AO remain separate PBR textures. PNG, JPEG, TIFF, TGA, BMP and WebP are decoded by Pillow; convert unsupported encodings to PNG/TIFF.
 
 UDIM filenames use tile numbers such as 1001, 1002 and 1011. The material is baked into a bounded atlas, and only the selected slot's UVs are remapped. Sparse/missing channel tiles use neutral defaults and are reported. Atlas dimensions are capped at 4096 pixels to bound memory. This trades resolution for portability with very large tile sets.
 
