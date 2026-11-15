@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
-import {createLocalMaterialEditor} from '../road_texture/ui/local-materials.js';
+import {createLocalMaterialEditor, PLAIN} from '../road_texture/ui/local-materials.js';
+import {captureWebScene} from '../road_texture/ui/web-export.js';
 
 class Loader { async loadAsync() { const t = new THREE.DataTexture(new Uint8Array([255, 100, 30, 255]), 1, 1); t.needsUpdate = true; return t; } }
 const LOCAL = {...THREE, TextureLoader: Loader};
@@ -37,4 +38,47 @@ test('a scene saved with a UDIM and edited in a later session recovers its origi
   await createLocalMaterialEditor(LOCAL, reopened).assign(0, null);
   const plain = Array.from(new THREE.PlaneGeometry(4, 4).toNonIndexed().getAttribute('uv').array);
   uvsOf(copy).forEach((v, i) => assert.ok(Math.abs(v - plain[i]) < 1e-6, 'original UVs recovered'));
+});
+
+// A saved HTML comes back as new objects; older files kept only the UV remap record.
+async function savedScene({legacy}) {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({name: 'Wall'})), root = new THREE.Group();
+  root.add(mesh);
+  await createLocalMaterialEditor(LOCAL, root).assign(0, udim);
+  const scene = new THREE.Scene(); scene.add(root);
+  const state = captureWebScene(THREE, {scene, world: root, camera: new THREE.PerspectiveCamera(), controls: {target: new THREE.Vector3()}, renderer: {toneMappingExposure: 1}});
+  const json = JSON.parse(JSON.stringify(state.scene));
+  if (legacy) for (const m of json.materials) delete m.userData.object_material;
+  else assert.deepEqual(json.materials[0].userData.object_material, {id: udim.id, kind: 'udim', columns: 2, rows: 1});
+  const reopened = new THREE.ObjectLoader().parse(json);
+  return reopened.getObjectByProperty('isMesh', true).parent;
+}
+
+for (const legacy of [false, true]) test(`opening Materials on a saved UDIM keeps its look, and restore gives plain white (${legacy ? 'older file' : 'new file'})`, async () => {
+  const root = await savedScene({legacy}), mesh = root.children[0], saved = mesh.material, before = uvsOf(mesh);
+  const editor = createLocalMaterialEditor(LOCAL, root);
+  assert.deepEqual(uvsOf(mesh), before, 'opening the window does not change the UVs under the UDIM material');
+  assert.equal(mesh.material, saved);
+  const slot = editor.catalog().slots[0];
+  assert.equal(slot.original_saved, false); assert.ok(slot.replacement); assert.match(slot.name, /original not saved/);
+  await editor.assign(0, null);
+  assert.equal(mesh.material.name, 'Plain white'); assert.equal(mesh.material.map, null); assert.equal(mesh.material.color.getHex(), 0xffffff);
+  const plain = Array.from(new THREE.PlaneGeometry(4, 4).toNonIndexed().getAttribute('uv').array);
+  uvsOf(mesh).forEach((v, i) => assert.ok(Math.abs(v - plain[i]) < 1e-6, 'original UVs recovered'));
+  assert.equal(mesh.userData.rta_udim, undefined);
+  await editor.assign(0, udim);
+  assert.deepEqual(uvsOf(mesh), remappedOnce(), 'a new UDIM maps once over the original UVs');
+});
+
+test('Plain white clears a slot to a principled material with no images', async () => {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({name: 'Wall', map: new THREE.Texture()})), root = new THREE.Group();
+  root.add(mesh);
+  const editor = createLocalMaterialEditor(LOCAL, root), original = mesh.material;
+  await editor.assign(0, udim);
+  const catalog = await editor.assign(0, PLAIN);
+  assert.equal(catalog.slots[0].replacement, PLAIN);
+  assert.equal(mesh.material.name, 'Plain white'); assert.equal(mesh.material.map, null); assert.equal(mesh.material.normalMap, null);
+  assert.equal(mesh.userData.rta_udim, undefined, 'no UDIM remap left behind');
+  await editor.assign(0, null);
+  assert.equal(mesh.material, original, 'within a session the real original comes back');
 });

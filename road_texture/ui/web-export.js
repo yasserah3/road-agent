@@ -3,6 +3,8 @@
 import {sanitizeObjectInfo} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
+import {packable, packGeometry, unpackMeshes} from './mesh-pack.js';
+export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
@@ -39,7 +41,7 @@ function withPackedSources(json, sources) {
   return json;
 }
 
-export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true}) {
+export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true, packMeshes = true}) {
   if (!world || !world.visible) throw new Error('Generate a complete 3D scene before exporting.');
   const snapshot = new THREE.Scene();
   snapshot.name = 'Road Agent web scene';
@@ -89,6 +91,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       if (materials.has(m)) return materials.get(m);
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
       const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
+      // A library replacement stays recognisable, so the Materials editor can restore the slot later.
+      const om=m.userData?.object_material;if(om&&typeof om.id==='string'&&/^([a-f0-9]{12}|plain)$/.test(om.id))c.userData.object_material={id:om.id,kind:['standard','udim','plain'].includes(om.kind)?om.kind:'standard',...(Number.isFinite(om.columns)&&Number.isFinite(om.rows)?{columns:om.columns,rows:om.rows}:{})};
       if(m.userData?.surface_relief)c.userData.surface_relief={...m.userData.surface_relief};
       else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m,channel:m.userData.relief.channel||2,...(m.userData.relief.size_m?{size_m:m.userData.relief.size_m}:{})};
       // Editor-only maps derived from a single layout texture are rebuilt by the viewer.
@@ -106,6 +110,21 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     o.material = Array.isArray(o.material) ? o.material.map(copy) : copy(o.material);
   });
   snapshot.updateMatrixWorld(true);
+  // Large meshes leave the JSON: packWebMeshes(state) stores them compactly before export.
+  const pending = new Map();
+  if (packMeshes) {
+    const users = new Map();
+    snapshot.traverse(o => { if (o.geometry) { if (!users.has(o.geometry)) users.set(o.geometry, []); users.get(o.geometry).push(o); } });
+    const scale = new THREE.Vector3();
+    for (const [geometry, list] of users) {
+      if (!packable(geometry) || list.some(o => !o.isMesh || o.isSkinnedMesh)) continue;
+      const placeholder = new THREE.BufferGeometry(); placeholder.name = geometry.name;
+      placeholder.userData = {...geometry.userData, rtaMesh: geometry.uuid};
+      let worldScale = 0;
+      for (const o of list) { o.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale); worldScale = Math.max(worldScale, Math.abs(scale.x), Math.abs(scale.y), Math.abs(scale.z)); o.geometry = placeholder; }
+      pending.set(geometry.uuid, {geometry, worldScale: worldScale || 1});
+    }
+  }
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
     scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
@@ -118,6 +137,24 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   for (const image of state.scene.images || []) for (const url of [].concat(image.url || [null])) {
     if (!(typeof url === 'string' && url.startsWith('data:')) && !(url && url.encoding === 'base64' && url.width > 0 && url.height > 0)) throw new Error('A scene texture could not be embedded. Wait for textures to finish loading and try again.');
   }
+  Object.defineProperty(state, 'pendingMeshes', {value: pending, enumerable: false, configurable: true});
+  return state;
+}
+
+// Packs the large meshes captureWebScene set aside (quantized, deflated binary). Run before
+// building or saving the HTML.
+export async function packWebMeshes(state, progress = () => {}) {
+  const pending = state.pendingMeshes;
+  if (!pending?.size) return state;
+  const meshes = state.scene.rtaMeshes = state.scene.rtaMeshes || {};
+  let done = 0;
+  for (const [key, {geometry, worldScale}] of pending) {
+    progress(done++, pending.size, geometry.attributes.position.count);
+    const packed = await packGeometry(geometry, worldScale);
+    if (!packed) throw new Error('A large mesh could not be packed for the HTML file.');
+    meshes[key] = packed;
+  }
+  pending.clear();
   return state;
 }
 
@@ -197,7 +234,7 @@ async function viewerRuntime() {
     document.head.appendChild(map);
     const THREE = await import('three');
     const {OrbitControls} = await import('road-controls');
-    UNPACK_IMAGES(data.scene);
+    UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
     const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
@@ -324,7 +361,7 @@ async function viewerRuntime() {
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
-      await REPLACE_WEB_SCENE(THREE,scene,next,UNPACK_IMAGES,()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
+      await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
       applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);home();navigation.setPickScene(scene);
@@ -347,8 +384,9 @@ async function viewerRuntime() {
 }
 
 export function buildWebHTML(state, libraries) {
+  if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
-  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>

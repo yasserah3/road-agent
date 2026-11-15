@@ -15,6 +15,8 @@ Supported channels: base colour, specular, roughness **or** glossiness, **metall
 
 **Double-click** a library card to see the material as nodes, as in Blender or Unreal: an Image Texture node per map, Separate Color for the packed roughness/metallic map, Normal Map and Bump nodes, a Principled BSDF and the Material Output. Unconnected inputs show their value. Drag nodes by their title, drag the background to pan, use the wheel to zoom and F to frame everything. This first version shows how the material is built; editing values comes later. A single click still assigns the material.
 
+**Restore original slot** returns the material the model came with. **Plain white** sets the slot to a white principled material with no images: a clean slate, so nothing of an earlier material shows through the next one. For linked HTML objects, the original material is not stored in the saved HTML once replaced; such slots are marked *original not saved*, keep their replacement's look when Materials opens (the UDIM layout is re-applied over the recovered UVs), and **Restore** turns them plain white. HTML saves now keep which library material a slot uses.
+
 The **×** on a library card removes that material. If objects use it, they are listed first; removing it anyway returns those slots to their original material. Glossiness is inverted into roughness; DirectX normal green is inverted into OpenGL convention. Opacity is combined with base-colour alpha. Specular and AO remain separate PBR textures. PNG, JPEG, TIFF, TGA, BMP and WebP are decoded by Pillow; convert unsupported encodings to PNG/TIFF.
 
 UDIM filenames use tile numbers such as 1001, 1002 and 1011. The material is baked into a bounded atlas, and only the selected slot's UVs are remapped. Sparse/missing channel tiles use neutral defaults and are reported. Atlas dimensions are capped at 4096 pixels to bound memory. This trades resolution for portability with very large tile sets.
@@ -84,6 +86,18 @@ The texture keeps the top-facing appearance and the height range of the source (
 You can mix a generated shape with an uploaded image, a generated texture with an uploaded plane, or upload both. An uploaded image becomes the same single texture, with height suggested by its brightness. New HTML exports embed the original texture PNG (a canvas re-encode would damage colour where height is low) and rebuild shading in the viewer. Older surfaces with separate maps keep working.
 
 Generation runs in a background job with progress. Inputs are limited to 256 MB and 3 million triangles per bake; texture resolution is 512, 1024, 2048 or 4096. Triangles are rasterized in vectorized batches: a 290,000-triangle model took 1.4 s at 1024 (28 s before), and 940,000 triangles took about 15 s at 4096 with about 0.7 GB peak memory on the test machine. The scene receives only the lightweight generated surface; the source stays in the workspace for recovery.
+
+### Real geometry, compressed in HTML
+
+Parallax is a flat plane, so it cannot show silhouettes or side walls from low angles. When you need the model itself, set **Output → Real geometry** in the Import geometry dialog and **Generate**. Nothing is baked or simplified: every triangle is kept (up to 3 million). **Create real-geometry surface** adds the model to Layout with the same origin as a parallax surface of it (footprint centre, standing on y = 0), and **Add to** places it in the current or a saved scene as usual. Export the model without Draco or meshopt compression; the app compresses it itself.
+
+HTML exports (and linked HTML updates) store every mesh of 5,000 vertices or more in a compact form instead of decimal JSON:
+
+- positions are rounded to a grid of at most 0.5 mm in the world (each point moves 0.25 mm or less per axis), normals to about 0.03°, UVs to 1/65536;
+- vertices that become identical are shared, and triangles are reordered spatially inside each material group (the same triangles, stored in a different order);
+- the result is delta-coded, split into byte planes and deflated, then embedded as base64. The viewer decodes it with the browser's built-in `DecompressionStream` before the scene loads.
+
+A 2-million-triangle model is about 12 MB in the HTML (about 110 MB as JSON before, or 410 MB when every triangle had its own vertices). In the test machine's browser, compressing took about 2 s and decoding about 0.5 s. Drawing it needs a GPU: software rendering takes seconds per frame at this size. Smaller meshes are stored as before.
 
 ## Validation
 

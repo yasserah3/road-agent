@@ -197,6 +197,34 @@ class BakeAndSurfaceTests(unittest.TestCase):
         bad = self.client.post('/api/layout-geometry', files={'file': ('api.glb', path.read_bytes(), 'model/gltf-binary')}, data={'resolution': 8192})
         self.assertEqual(bad.status_code, 400)
 
+    def test_real_geometry_keeps_the_model_and_stands_on_its_footprint_centre(self):
+        path = Path(self.temp.name) / 'real.glb'
+        triangles = dense_relief(path, n=30)
+        job = self.ok(self.client.post('/api/layout-geometry', files={'file': ('real.glb', path.read_bytes(), 'model/gltf-binary')}, data={'mode': 'geometry'}))
+        deadline = time.monotonic() + 60
+        while job['state'] == 'running' and time.monotonic() < deadline:
+            time.sleep(.05)
+            job = self.ok(self.client.get('/api/layout-geometry/' + job['id']))
+        self.assertEqual(job['state'], 'ready', job)
+        result = job['result']
+        self.assertEqual((result['kind'], result['input_triangles']), ('geometry', triangles))
+        self.assertFalse((Path(self.temp.name) / 'layout-geometry' / result['id'] / 'surface.png').exists(), 'no bake in real-geometry mode')
+        self.assertEqual(self.client.get(result['url']).content, path.read_bytes())
+        item = self.ok(self.client.post('/api/layout-surfaces/geometry', data={'map_id': result['id'], 'name': 'Real'}))
+        self.assertEqual((item['kind'], item['triangles']), ('geometry', triangles))
+        out = Path(self.temp.name) / 'out.glb'
+        out.write_bytes(self.client.get(item['url']).content)
+        document, _ = NG.read(out)
+        original, _ = NG.read(path)
+        self.assertEqual(LG.glb_triangles(document), triangles, 'every triangle kept')
+        self.assertEqual(document['accessors'], original['accessors'], 'vertex data unchanged')
+        records = NG.records(document)
+        lo, hi = np.min([r['lo'] for r in records], 0), np.max([r['hi'] for r in records], 0)
+        np.testing.assert_allclose([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2], 0, atol=1e-6)
+        self.assertIn(item['id'], [l['id'] for l in self.ok(self.client.get('/api/layout-surfaces'))['layouts']])
+        self.assertEqual(self.client.post('/api/layout-surfaces/geometry', data={'map_id': 'ffffffffffff'}).status_code, 404)
+        self.assertEqual(self.client.post('/api/layout-geometry', files={'file': ('real.glb', path.read_bytes(), 'model/gltf-binary')}, data={'mode': 'other'}).status_code, 400)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
