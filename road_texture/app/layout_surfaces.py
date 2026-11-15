@@ -1,9 +1,14 @@
-"""Image-derived small surface relief on an imported plane; no terrain reconstruction."""
+"""Layout surfaces: a lightweight plane with ONE parallax texture (colour in RGB, height in alpha).
+
+The height comes from a baked high-poly model (app/layout_geometry.py), whose real height
+range it keeps, or from an uploaded image's brightness as small surface detail.
+"""
 from pathlib import Path
 import json,uuid,io,asyncio
 import numpy as np
 from PIL import Image,ImageFilter
 from app import objects as OB,model3d as M3,imported_scene as ISC
+MAX_DEPTH_M=10.0
 
 def register(app,work,objects,lock,meta_for):
  from fastapi import UploadFile,File,Form,HTTPException
@@ -13,7 +18,7 @@ def register(app,work,objects,lock,meta_for):
  def listing():return {'layouts':[json.loads(p.read_text()) for p in root.glob('*/layout.json')]}
  @app.post('/api/layout-surfaces')
  async def create(image:UploadFile=File(None),plane:UploadFile=File(None),name:str=Form('Layout surface'),depth_m:float=Form(.02),shape_id:str=Form(''),map_id:str=Form('')):
-  if not np.isfinite(depth_m) or not 0<=depth_m<=.2:raise HTTPException(400,'Choose surface relief from 0 to 0.2 metres.')
+  if not np.isfinite(depth_m) or not 0<=depth_m<=MAX_DEPTH_M:raise HTTPException(400,'Choose a relief depth from 0 to 10 metres.')
   if not plane and not shape_id:raise HTTPException(400,'Upload a plane or import a generated shape.')
   if not image and not map_id:raise HTTPException(400,'Upload an image or import generated maps.')
   geometry_root=Path(work)/'layout-geometry'
@@ -33,24 +38,33 @@ def register(app,work,objects,lock,meta_for):
     else:
      import shutil
      shutil.copyfile(geometry_root/shape_id/'shape.glb',source)
+    relief_m=None;texture_m=None
     if image:
      raw=image_bytes
      if len(raw)>64*1048576:raise ValueError('Use an image smaller than 64 MB.')
-     with Image.open(io.BytesIO(raw)) as im:im.thumbnail((2048,2048));colour=im.convert('RGB')
+     with Image.open(io.BytesIO(raw)) as im:im.thumbnail((4096,4096));colour=im.convert('RGB')
+     # Small surface detail from the image's brightness.
+     packed=Image.merge('RGBA',(*colour.split(),colour.convert('L').filter(ImageFilter.GaussianBlur(1))))
     else:
-     with Image.open(geometry_root/map_id/'colour.png') as im:colour=im.convert('RGB')
-    colour.save(folder/'colour.jpg',quality=94)
-    if map_id and not image:
-     with Image.open(geometry_root/map_id/'height.png') as im:height=im.convert('L')
-    else:height=colour.convert('L').filter(ImageFilter.GaussianBlur(1))
-    h=np.asarray(height,dtype=float)/255;gy,gx=np.gradient(h);normal=np.stack([-gx*5,-gy*5,np.ones_like(h)],-1);normal/=np.linalg.norm(normal,axis=-1,keepdims=True)
-    normal=Image.fromarray(((normal*.5+.5)*255).astype('uint8'));packed=np.dstack([np.full_like(h,255),np.full_like(h,190),h*255]).astype('uint8');height.save(folder/'height.png');normal.save(folder/'normal.png')
+     baked=geometry_root/map_id
+     if (baked/'surface.png').exists():
+      with Image.open(baked/'surface.png') as im:packed=im.convert('RGBA')
+     else:  # baked before the single texture existed
+      with Image.open(baked/'colour.png') as c,Image.open(baked/'height.png') as hgt:packed=Image.merge('RGBA',(*c.convert('RGB').split(),hgt.convert('L').resize(c.size)))
+     if (baked/'geometry.json').exists():
+      info=json.loads((baked/'geometry.json').read_text());relief_m=info.get('relief_m');texture_m=[info.get('width_m'),info.get('depth_m')]
+    # Previews of the one texture's two halves.
+    packed.convert('RGB').save(folder/'colour.jpg',quality=94);height=packed.getchannel('A');height.save(folder/'height.png')
+    h=np.asarray(height,dtype=np.float32)/255;gy,gx=np.gradient(h);normal=np.stack([-gx*5,-gy*5,np.ones_like(h)],-1);normal/=np.linalg.norm(normal,axis=-1,keepdims=True)
+    Image.fromarray(((normal*.5+.5)*255).astype('uint8')).save(folder/'normal.png');packed.save(folder/'surface.png')
     parts=OB._from_fbx(source,preserve_scene=True) if suffix=='.fbx' else OB._from_trimesh(source,preserve_scene=True)
     if not parts or sum(len(p['faces']) for p in parts)>200000:raise ValueError('Use a lightweight plane with at most 200,000 triangles.')
     lo,hi=ISC.bounds(parts);center=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);span=np.maximum(hi-lo,.001)
-    images=[]
-    for im in [colour,normal,Image.fromarray(packed)]:buf=io.BytesIO();im.save(buf,'PNG');images.append((buf.getvalue(),'image/png'))
-    material={'name':name,'doubleSided':True,'pbrMetallicRoughness':{'baseColorTexture':{'index':0},'metallicFactor':0,'roughnessFactor':1,'metallicRoughnessTexture':{'index':2}},'normalTexture':{'index':1},'extras':{'relief':{'index':2,'channel':2,'depth_m':depth_m},'layout_surface':True}}
+    images=[((folder/'surface.png').read_bytes(),'image/png')]
+    # One texture: alpha is height, not opacity (the material stays opaque).
+    relief={'index':0,'channel':3,'depth_m':depth_m,'size_m':[float(v) for v in (texture_m or [span[0],span[2]])]}
+    if relief_m is not None:relief['relief_m']=float(relief_m)
+    material={'name':name,'doubleSided':True,'pbrMetallicRoughness':{'baseColorTexture':{'index':0},'metallicFactor':0,'roughnessFactor':.9},'extras':{'relief':relief,'layout_surface':True}}
     meshes=[]
     for p in parts:
      v=p['pos']-center
@@ -63,12 +77,12 @@ def register(app,work,objects,lock,meta_for):
     target=objects/identity;target.mkdir();from app import native_glb as NG
     doc,_=NG.read(path);ISC.write(target/'native-ref.json',{'source':__import__('os').path.relpath(path,target),'nodes':[r['node'] for r in NG.records(doc)],'transform':np.eye(4).tolist()})
     meta={'name':name[:160],'format':'glb','file':plane.filename if plane else 'Generated silhouette','scale':1,'turn':0,'scene_only':'layout','scene_role':'layout','content_revision':identity,'width_m':float(span[0]),'height_m':float(span[1]),'depth_m':float(span[2]),'properties':{'name':name[:160],'floors':[],'units':[]}};ISC.write(target/'meta.json',meta)
-    result={'id':identity,'object_id':identity,'name':name[:160],'depth_m':depth_m,'url':f'/api/layout-surfaces/{identity}/model','colour_url':f'/api/layout-surfaces/{identity}/colour','height_url':f'/api/layout-surfaces/{identity}/height','normal_url':f'/api/layout-surfaces/{identity}/normal','note':'Image-derived small surface detail; not measured terrain height.'};ISC.write(folder/'layout.json',result);return result
+    result={'id':identity,'object_id':identity,'name':name[:160],'depth_m':depth_m,'url':f'/api/layout-surfaces/{identity}/model','colour_url':f'/api/layout-surfaces/{identity}/colour','height_url':f'/api/layout-surfaces/{identity}/height','normal_url':f'/api/layout-surfaces/{identity}/normal','surface_url':f'/api/layout-surfaces/{identity}/surface','channel':3,'relief_m':relief_m,'note':('One parallax texture baked from the model: '+format(relief_m,'.2f')+' m of source height, shown '+format(depth_m,'.2f')+' m deep.') if relief_m is not None else 'One texture; its height is image-derived surface detail, not measured terrain.'};ISC.write(folder/'layout.json',result);return result
    return await asyncio.to_thread(build)
   except (ValueError,OSError) as e:raise HTTPException(400,str(e)) from e
  @app.get('/api/layout-surfaces/{identity}/{kind}')
  def get(identity:str,kind:str):
-  ISC.safe(identity);names={'model':'surface.glb','colour':'colour.jpg','height':'height.png','normal':'normal.png'}
+  ISC.safe(identity);names={'model':'surface.glb','colour':'colour.jpg','height':'height.png','normal':'normal.png','surface':'surface.png'}
   if kind not in names or not (root/identity/names[kind]).exists():raise HTTPException(404,'Layout file not found.')
   return FileResponse(root/identity/names[kind])
  @app.post('/api/imported-scenes/{sid}/layout-surfaces/{identity}')

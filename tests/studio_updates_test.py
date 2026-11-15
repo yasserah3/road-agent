@@ -244,9 +244,31 @@ class StudioUpdates(unittest.TestCase):
         for i,(x,z,w,d) in enumerate([(0,0,10,2),(0,8,10,2),(0,2,2,6),(8,2,2,6),(14,0,2,2)]):
             pos=np.array([[x,i*.25,z],[x+w,i*.25,z],[x+w,i*.25,z+d],[x,i*.25,z+d]])
             meshes.append({'name':'Surface '+str(i),'primitives':[{'positions':pos,'indices':np.array([[0,2,1],[0,3,2]],dtype=np.uint32),'normals':np.tile([0,1,0],(4,1)),'material':0}]})
-        M3.write_glb_scene(source,meshes,[{'pbrMetallicRoughness':{'baseColorFactor':[.5,.8,.2,1]}}],[]);result=bake(source,folder,512,.03)
+        M3.write_glb_scene(source,meshes,[{'pbrMetallicRoughness':{'baseColorFactor':[.5,.8,.2,1]}}],[]);result=bake(source,folder,512,0,holes=True)
         scene=trimesh.load(folder/'shape.glb',force='scene',process=False);mesh=next(iter(scene.geometry.values()));silhouette=unary_union([Polygon(mesh.vertices[f][:,[0,2]]) for f in mesh.faces]);self.assertFalse(silhouette.contains(Point(-3,0)));self.assertTrue(silhouette.contains(Point(-7,0)));self.assertTrue(silhouette.contains(Point(7,-4)));self.assertAlmostEqual(silhouette.area,68,delta=1);self.assertLess(result['output_triangles'],80)
         with Image.open(folder/'height.png') as im:self.assertEqual(im.getextrema(),(0,255))
+    def test_geometry_outline_is_exact_and_filled_by_default_without_decimation(self):
+        from app.layout_geometry import bake
+        import trimesh
+        from shapely.geometry import Point,Polygon
+        from shapely.ops import unary_union
+        folder=Path(self.temp.name)/'outline-only';folder.mkdir();source=folder/'source.glb';meshes=[]
+        for i,(x,z,w,d) in enumerate([(0,0,10,2),(0,8,10,2),(0,2,2,6),(8,2,2,6),(14,0,2,2)]):
+            pos=np.array([[x,0,z],[x+w,0,z],[x+w,0,z+d],[x,0,z+d]],float)
+            meshes.append({'name':'Surface '+str(i),'primitives':[{'positions':pos,'indices':np.array([[0,2,1],[0,3,2]],dtype=np.uint32),'normals':np.tile([0,1,0],(4,1)),'material':0}]})
+        # A 400-point curved edge must survive as it is: no vertex budget simplifies it away.
+        angles=np.linspace(0,np.pi,400);arc=np.column_stack([8+3*np.cos(angles),np.zeros(400),-3*np.sin(angles)]);fan=np.vstack([[8,0,0],arc])
+        meshes.append({'name':'Curved apron','primitives':[{'positions':fan,'indices':np.array([[0,i+1,i+2] for i in range(399)],dtype=np.uint32),'normals':np.tile([0,1,0],(400+1,1)),'material':0}]})
+        M3.write_glb_scene(source,meshes,[{'pbrMetallicRoughness':{'baseColorFactor':[.5,.8,.2,1]}}],[]);result=bake(source,folder,512)
+        scene=trimesh.load(folder/'shape.glb',force='scene',process=False);mesh=next(iter(scene.geometry.values()))
+        # The plane is centred on the source bounds (x 0..16, z -3..10); compare in source coordinates.
+        silhouette=unary_union([Polygon(mesh.vertices[f][:,[0,2]]+[8,3.5]) for f in mesh.faces])
+        self.assertTrue(silhouette.contains(Point(5,5)),'interior courtyards are filled: only the outline is kept')
+        self.assertTrue(silhouette.contains(Point(15,1)),'a separate island keeps its own outline');self.assertFalse(silhouette.contains(Point(12,1)),'the gap between islands is not bridged')
+        self.assertTrue(silhouette.contains(Point(8,-2.9)),'the curved edge is kept to its full extent')
+        self.assertEqual(result['outline'],'exact');self.assertGreater(result['outline_vertices'],300,'no vertex budget decimates the curve')
+        truth=unary_union([Polygon([(0,0),(10,0),(10,10),(0,10)]),Polygon([(14,0),(16,0),(16,2),(14,2)]),Polygon(np.vstack([[8,0],arc[:,[0,2]]]))])
+        self.assertAlmostEqual(silhouette.area,truth.area,delta=1e-3);self.assertLess(silhouette.symmetric_difference(truth).area,1e-3)
     def test_geometry_material_bake_does_not_flip_uvs_or_darken_default_white_factor(self):
         from app.layout_geometry import bake
         folder=Path(self.temp.name)/'uv-bake';folder.mkdir();source=folder/'source.glb';image=Image.new('RGB',(2,2));image.putdata([(255,0,0),(0,255,0),(0,0,255),(255,255,0)]);raw=io.BytesIO();image.save(raw,'PNG');uv=np.array([[0,0],[1,0],[1,1],[0,1]],float)

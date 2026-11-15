@@ -34,6 +34,11 @@ export function unpackImages(json) {
   return json;
 }
 
+function withPackedSources(json, sources) {
+  for (const image of json.images || []) if (sources.has(image.uuid)) image.url = sources.get(image.uuid);
+  return json;
+}
+
 export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true}) {
   if (!world || !world.visible) throw new Error('Generate a complete 3D scene before exporting.');
   const snapshot = new THREE.Scene();
@@ -73,7 +78,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   snapshot.environmentRotation.copy(scene.environmentRotation);
   snapshot.fog = scene.fog && scene.fog.clone();
   // Never serialize editor-only helpers, GPU render targets or material userData caches.
-  const materials = new Map();
+  const materials = new Map(), packedSources = new Map();
   snapshot.traverse(o => {
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
     o.userData = info ? {road_object:info} : {};
@@ -83,7 +88,15 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
       const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
       if(m.userData?.surface_relief)c.userData.surface_relief={...m.userData.surface_relief};
-      else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m};
+      else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m,channel:m.userData.relief.channel||2,...(m.userData.relief.size_m?{size_m:m.userData.relief.size_m}:{})};
+      // Editor-only maps derived from a single layout texture are rebuilt by the viewer.
+      for (const key of ['normalMap','roughnessMap']) if (c[key]?.rtaDerived) c[key] = null;
+      // The single colour+height texture is embedded from its original PNG: a canvas
+      // re-encode premultiplies alpha (destroying colour where the height is low).
+      if (c.userData.surface_relief?.channel === 3 && c.map) {
+        const src = c.map.rtaPackedPNG || (typeof c.map.image?.src === 'string' && c.map.image.src.startsWith('data:image/png') ? c.map.image.src : null);
+        if (src) packedSources.set(c.map.source.uuid, src);
+      }
       materials.set(m, c);
       for (const key of Object.keys(c)) if (c[key] && c[key].isRenderTargetTexture) c[key] = null;
       return c;
@@ -93,7 +106,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   snapshot.updateMatrixWorld(true);
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
-    scene: packImages(snapshot.toJSON()),
+    scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
     camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far,
       navigation: {groundY: 0, maxDistance: Number.isFinite(controls.maxDistance) ? controls.maxDistance : 2500}},
     exposure: renderer.toneMappingExposure,
@@ -184,7 +197,7 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     UNPACK_IMAGES(data.scene);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
-    const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief)APPLY_SURFACE_RELIEF(THREE,m,m.roughnessMap,m.userData.surface_relief.depth_m);});applyRelief(scene);
+    const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     const renderer = new THREE.WebGLRenderer({antialias: true});
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));

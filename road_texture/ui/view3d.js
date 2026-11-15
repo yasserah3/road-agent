@@ -36,6 +36,7 @@ import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embed
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
+import { packedReliefMaps, packedSourceURL } from './packed-relief.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -1636,7 +1637,11 @@ function prepare(root){
     for(const m of [].concat(o.material)){
       if(m.userData.water_surface&&m.normalMap&&!waterTextures.has(m.normalMap)){const t=m.normalMap;waterTextures.add(t);t.addEventListener('dispose',()=>waterTextures.delete(t));}
       const rel = RELIEF.get(m);
-      if(m.userData.surface_relief&&!rel)RELIEF.set(m,{map:m.roughnessMap,depth:m.userData.surface_relief.depth_m,drift:0});
+      if(m.userData.surface_relief&&!rel){
+        const s = m.userData.surface_relief;
+        if(s.channel === 3) useSingleTextureRelief(m, s);       // from a merged HTML export
+        else RELIEF.set(m,{map:m.roughnessMap,depth:s.depth_m,drift:0});
+      }
       for(const t of [m.map, m.normalMap, m.roughnessMap, ...(rel && rel.mix ? [rel.mix.map, rel.mix.normal, rel.mix.orh] : [])])
         if(t) t.anisotropy = aniso;
       // the street surfaces, as built: what Wet roads starts from
@@ -2441,6 +2446,23 @@ if( bakeOn > 0.5 ){
 // a second, short walk towards the sun (and the moon) finds whether a stone stands in
 // the way: the stones' own shadows. Fades out with distance (Surface relief: 0 is off).
 const RELIEF = new WeakMap();                              // material -> { map, depth (m) }
+// A layout surface's one texture (colour in RGB, height in alpha): the relief shader and the
+// photo tracer get a derived height map, lighting a derived normal map (packed-relief.js).
+function useSingleTextureRelief(m, settings){
+  const derived = packedReliefMaps(THREE, m.map, settings);
+  if(!derived) return false;
+  m.normalMap = derived.normal; m.normalScale = new THREE.Vector2(1, 1);
+  m.pomMap = derived.height; m.pomDepth = settings.depth_m;
+  m.userData.surface_relief = { depth_m: settings.depth_m, channel: 3, ...(settings.size_m ? { size_m: settings.size_m } : {}) };
+  RELIEF.set(m, { map: derived.height, depth: settings.depth_m, drift: 0, far: 1e4 });   // the model's own shape: no distance fade
+  m.needsUpdate = true;
+  return true;
+}
+async function singleTextureRelief(m, r, parser){
+  if(!m.map) return;
+  try{ m.map.rtaPackedPNG = await packedSourceURL(parser, r.index); }catch(_){ /* the export re-encodes it instead */ }
+  useSingleTextureRelief(m, r);
+}
 const RELIEF_U = { reliefScale: { value: LIGHT.relief }, reliefFar: { value: 40 } };
 async function loadRelief(gltf){
   const mats = new Set();
@@ -2449,6 +2471,7 @@ async function loadRelief(gltf){
   await Promise.all([...mats].map(async m => {
     const r = m.userData && m.userData.relief;
     if(!r || !(r.depth_m > 0) || r.index == null) return;
+    if(r.channel === 3){ await singleTextureRelief(m, r, gltf.parser); return; }
     try{
       const rel = { map: await tex(r.index, false), depth: r.depth_m, drift: 0 };
       m.pomMap = rel.map; m.pomDepth = r.depth_m;                      // read by the path tracer only
@@ -2485,7 +2508,7 @@ async function loadRelief(gltf){
 // and the shine wander a little over a metre or few, never repeating.
 const POM_PARS = `
 uniform sampler2D pomMap;
-uniform float pomDepth, reliefScale, reliefFar;
+uniform float pomDepth, reliefScale, reliefFar, pomFar;   // pomFar: this material's share of the fade distance
 varying vec2 vPomUv;
 varying vec2 vGroundW;
 vec2 pomOff = vec2( 0.0 ), pomDx = vec2( 0.0 ), pomDy = vec2( 0.0 );
@@ -2540,7 +2563,7 @@ void pomMarch( vec3 N ){
 #endif
   vec3 E = normalize( vViewPosition );
   float En = dot( E, N );
-  pomD = pomTop() * reliefScale * ( 1.0 - smoothstep( reliefFar * 0.5, reliefFar, length( vViewPosition ) ) ) * ( 1.0 - pomFill );
+  pomD = pomTop() * reliefScale * ( 1.0 - smoothstep( reliefFar * 0.5 * pomFar, reliefFar * pomFar, length( vViewPosition ) ) ) * ( 1.0 - pomFill );
   if( pomD <= 0.0 || En <= 0.05 || abs( pomDet ) < 1e-30 ){ pomD = 0.0; return; }
   // down the view ray to the full depth: this far across the surface, in uv
   vec2 duv = pomUv( ( N * En - E ) / max( En, 0.2 ) ) * pomD;
@@ -2608,6 +2631,7 @@ function reliefPatch(sh, rel, wet){
   Object.assign(sh.uniforms, RELIEF_U);
   sh.uniforms.pomMap = { value: rel.map };
   sh.uniforms.pomDepth = { value: rel.depth };
+  sh.uniforms.pomFar = { value: rel.far || 1 };
   const mix = rel.mix;
   let defs = '';
   if(mix){
