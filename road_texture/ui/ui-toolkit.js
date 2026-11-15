@@ -1,7 +1,7 @@
 import {UI_THEMES,enhanceUI} from './ui-design.js';
 import {changedUIIds} from './ui-edit-state.js';
 import {setupPreviewViewport} from './preview-viewport.js';
-import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission} from './html-project-api.js';
+import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission,fillProjectChoice,listProjects,deleteProject,cleanupDuplicates,sizeText,projectLabel} from './html-project-api.js';
 let previewInventoryReady=false,enhancementUndo=null,previewViewportSize={width:1440,height:900};
 const $=id=>document.getElementById(id);let savedUI={},project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
 const status=t=>$('toolkitStatus').textContent=t;
@@ -29,11 +29,29 @@ const actionFields={none:[],open_link:['url'],toggle_panel:['target'],show_panel
 function renderAction(v){const action=v.action||{type:'none'};$('buttonAction').value=action.type;for(const row of document.querySelectorAll('[data-action-field]'))row.hidden=!(actionFields[action.type]||[]).includes(row.dataset.actionField);for(const input of document.querySelectorAll('[data-action]'))input.value=action[input.dataset.action]||'';$('actionPanels').replaceChildren(...elements().filter(e=>['panel','header','footer'].includes(e.kind)).map(e=>new Option(e.label||e.id,e.id)));}
 function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('elementMotionSettings').hidden=!['button','tab','slider'].includes(e.kind)&&e.tag!=='a';$('elementMotion').value=v.motion||'none';$('elementReplaceMotion').checked=!!v.replace_motion;$('buttonSettings').hidden=!['button','tab'].includes(e.kind);renderAction(v);$('sliderSettings').hidden=e.kind!=='slider';if(e.kind==='slider'){const settings=v.slider||{min:0,max:100,step:1,value:50};for(const input of document.querySelectorAll('[data-slider]'))input.value=settings[input.dataset.slider];$('sliderTarget').replaceChildren(new Option('Value only · no scene action',''),...elements().filter(x=>x.kind==='slider'&&!x.created&&x.id!==selected).map(x=>new Option(x.label||x.id,x.id)));$('sliderTarget').value=settings.target||'';}$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
 function edit(patch){if(!selected)return;manualTimes.set(selected,Date.now());ui[selected]={...value(),...patch,id:selected};preview();}
-async function refresh(){const data=await request('/api/html-projects');$('projectChoice').replaceChildren(...data.projects.map(p=>new Option(p.name,p.id)));if(project)$('projectChoice').value=project.id;}
+let savedProjects=[];
+async function refresh(){savedProjects=await listProjects();fillProjectChoice($('projectChoice'),savedProjects,project?.id,savedProjects.length?'':'No saved projects yet');}
+const linkedNote=p=>p.reused?'Reopened your existing project for '+p.name+' — no duplicate was added.':'';
 async function open(id){previewInventoryReady=false;enhancementUndo=null;$('undoEnhance').disabled=true;seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
 let toolkitBusy=false;async function run(work){if(toolkitBusy)return;toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
-$('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status,p=>open(p.id));if(p)status(p.original_write_error||'Original HTML linked. The project is ready to edit.');});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status('Working copy linked. Use Link original HTML to write back to the original file.');}});
-$('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
+$('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status,p=>open(p.id));if(p)status(p.original_write_error||linkedNote(p)||'Original HTML linked. The project is ready to edit.');});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status(linkedNote(p)||'Working copy linked. Use Link original HTML to write back to the original file.');}$('importCopy').value='';});
+$('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));
+function closeProject(){project=null;ui={};savedUI={};selected='';dirty=false;$('preview').removeAttribute('src');renderInventory();}
+$('removeProject').onclick=()=>run(async()=>{
+ const chosen=savedProjects.find(p=>p.id===$('projectChoice').value);if(!chosen){status('Choose a saved project to remove.');return;}
+ const copy=chosen.kind==='copy'?' Edits that exist only in this working copy are lost.':'';
+ if(!confirm('Remove “'+projectLabel(chosen)+'” from the project list?\n\nThis deletes Road Agent’s saved copy in the workspace ('+sizeText(chosen.bytes||0)+'). Your HTML files on disk are not changed.'+copy))return;
+ if(project?.id===chosen.id){if(dirty&&!confirm('This project has unsaved UI changes. Remove it anyway?'))return;closeProject();}
+ await deleteProject(chosen.id);await refresh();status('Removed '+chosen.name+' from the project list.');
+});
+$('cleanupProjects').onclick=()=>run(async()=>{
+ status('Checking saved projects for older duplicates…');const plan=await cleanupDuplicates(true),list=plan.would_remove;
+ if(!list.length){status('No older duplicates: each saved project holds a different file or scene.');return;}
+ if(project&&list.some(p=>p.id===project.id)&&dirty){status('Save or undo the open project’s UI changes before removing duplicates.');return;}
+ if(!confirm('Remove '+list.length+' older duplicate project'+(list.length===1?'':'s')+' ('+sizeText(plan.bytes)+')?\n\nFor each file name and scene, the most recently updated project is kept. Your HTML files on disk are not changed.'))return;
+ if(project&&list.some(p=>p.id===project.id))closeProject();
+ const done=await cleanupDuplicates(false);await refresh();status('Removed '+done.removed.length+' older duplicate project'+(done.removed.length===1?'':'s')+'.');
+});$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
 $('preview').addEventListener('load',()=>{if(project){$('preview').contentWindow?.postMessage({type:'road-ui-pick-mode',project:project.id,enabled:$('pickElements').checked},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-inventory-request',project:project.id},location.origin);}});
 $('section').onchange=$('filter').oninput=renderInventory;$('elementInventory').onchange=()=>{selected=$('elementInventory').value;renderSelected();markUnsaved();};
 $('elementStyle').onchange=()=>edit({style:$('elementStyle').value});$('elementText').oninput=()=>edit({text:$('elementText').value});$('elementAnchor').onchange=()=>{const css={...value().css};for(const k of ['left','top','right','bottom'])delete css[k];edit({anchor:$('elementAnchor').value,css});};$('elementHidden').onchange=()=>edit({hidden:$('elementHidden').checked});
@@ -41,7 +59,11 @@ for(const input of document.querySelectorAll('[data-css]'))input.addEventListene
 $('elementLive').onchange=()=>{edit({live:$('elementLive').checked});status('Live edit '+($('elementLive').checked?'enabled':'disabled')+'. Update UI saves your changes.');};
 $('elementImage').onchange=()=>{const file=$('elementImage').files[0];if(!file)return;if(file.size>3*1048576){status('Use an image below 3 MB.');return;}const reader=new FileReader();reader.onload=()=>edit({image:reader.result});reader.readAsDataURL(file);};
 $('resetElement').onclick=()=>{const e=elements().find(e=>e.id===selected);if(e)edit({id:e.id,kind:e.kind,tag:e.tag,css:{},style:'original',anchor:null,hidden:false,text:undefined});};
-$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();status(project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.');}finally{saving=false;}});
+$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});
+ // Saving commits the design: live drag editing ends here and is never written to the file.
+ const wasLive=Object.values(ui).some(v=>v.live);for(const v of Object.values(ui))delete v.live;
+ savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();await refresh();
+ status((project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.')+(wasLive?' Live edit is now off, so the saved page behaves normally.':''));}finally{saving=false;}});
 
 function applyPlan(p){
  const ids=p.action==='create'?['custom_'+crypto.randomUUID().replaceAll('-','').slice(0,16)]:p.target.ids;
@@ -60,8 +82,9 @@ async function plan(){if(!project)throw new Error('Link an HTML project first.')
  applyPlan(pending);pending=null;$('command').focus();
 }
 $('commandForm').onsubmit=e=>{e.preventDefault();activeCommand=$('command').value;answers={};target=null;log('> '+activeCommand);run(plan);};$('valueForm').onsubmit=e=>{e.preventDefault();if(!pending?.fields?.length)return;answers[pending.fields[0].key]=$('commandValue').value;run(plan);};
-function receiveDrafts(drafts){let changed=false;for(const [id,value] of Object.entries(drafts)){const key=JSON.stringify(value);if(seenDrafts.get(id)===key)continue;seenDrafts.set(id,key);if((manualTimes.get(id)||0)>(value._draft_time||0)*1000)continue;ui[id]=value;changed=true;}if(changed){renderSelected();markUnsaved();$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);status('Live browser dimensions received. Update UI to embed them.');}return changed;}
-setInterval(()=>{if(!project||saving)return;run(async()=>{const p=await request('/api/html-projects/'+project.id+'/drafts');receiveDrafts(p.drafts);});},1500);
+function receiveDrafts(drafts){let changed=false;for(const [id,value] of Object.entries(drafts)){const key=JSON.stringify(value);if(seenDrafts.get(id)===key)continue;seenDrafts.set(id,key);if((manualTimes.get(id)||0)>(value._draft_time||0)*1000)continue;const {_draft_time,...plain}=value;if(!changedUIIds({[id]:plain},{[id]:ui[id]||{}}).size&&!!plain.live===!!ui[id]?.live)continue;ui[id]=plain;changed=true;}if(changed){renderSelected();markUnsaved();$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);status('Live browser dimensions received. Update UI to embed them.');}return changed;}
+// Its own guard: sharing run()'s busy flag made clicks during a poll do nothing.
+let draftPolling=false;setInterval(async()=>{if(!project||saving||draftPolling)return;draftPolling=true;const id=project.id;try{const p=await request('/api/html-projects/'+id+'/drafts');if(project?.id===id&&!saving)receiveDrafts(p.drafts);}catch{}finally{draftPolling=false;}},1500);
 addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 run(async()=>{await refresh();const id=new URLSearchParams(location.search).get('project');if(id)await open(id);});
 
@@ -95,8 +118,8 @@ $('elementReplaceMotion').onchange=()=>edit({replace_motion:$('elementReplaceMot
 $('enhanceUI').onclick=()=>run(async()=>{
  if(!project)throw new Error('Open an HTML project first.');if(!previewInventoryReady)throw new Error('Wait for the HTML preview to finish loading before enhancing it.');
  enhancementUndo=structuredClone(ui);
- const patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked});
+ const layout=$('enhanceLayout').checked,patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,layout});
  const now=Date.now();for(const [id,value] of Object.entries(patches)){ui[id]=value;manualTimes.set(id,now);}
- $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
+ $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements'+(layout?' with layout for '+previewViewportSize.width+' × '+previewViewportSize.height:' (colours, type and motion only)')+'. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
 });
 $('undoEnhance').onclick=()=>{if(!enhancementUndo)return;const now=Date.now();for(const id of Object.keys(ui))manualTimes.set(id,now);ui=enhancementUndo;enhancementUndo=null;$('undoEnhance').disabled=true;renderInventory();preview();status('Enhancement undone. Update UI saves the current draft.');};

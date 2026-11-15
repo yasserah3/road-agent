@@ -31,7 +31,11 @@ The linked scene is restored into the main 3D viewport. You can edit lighting, r
 
 A previously open export needs **one initial reopen** after linking to load the live client. Later updates are automatic. Keep the local app running for live updates; the saved HTML remains portable when the app is closed. If browser file permission expires, allow access again when saving. A native-linked original has a `.before-link.html` backup beside it.
 
-Project data lives in `workspace/html-projects`. UI drags are small drafts, separate from the large scene snapshot. UI-only updates do not parse/reload geometry. Scene replacement reuses the renderer and canvas, releases old resources and reconnects selection, floor controls, lighting and navigation.
+Project data lives in `workspace/html-projects`. Each project keeps its metadata and UI in `project.json` and its 3D scene in a separate `state.json`, which UI-only saves do not rewrite. UI drags are small drafts, separate from the large scene snapshot. UI-only updates do not parse/reload geometry. Scene replacement reuses the renderer and canvas, releases old resources and reconnects selection, floor controls, lighting and navigation. Projects saved before this split open as before and are split on their next save.
+
+**Linking the same file again reopens its project** instead of adding a duplicate: a linked file carries its project ID, a desktop-linked original is matched by its path, and importing the same working copy again reopens that copy. The saved-project list (Toolkit and 3D tab) is grouped into Linked originals, Working copies and Earlier links, newest first, with each entry's date and size; older links of the same scene are marked *older duplicate*. In the Toolkit, **Remove…** deletes one saved project and **Remove older duplicates…** keeps the most recently updated project of each file name and scene. Both ask for confirmation, delete only Road Agent's copy in the workspace and never change HTML files on disk.
+
+Linking a large export is faster: element identities are inserted into the page in one pass (previously the whole document was copied once per element), and the scene JSON is parsed once. A 54 MB export went from about 18 s to about 6 s until its elements were listed in a local browser test.
 
 ## 3. UI Toolkit
 
@@ -39,7 +43,9 @@ Choose a project or link its original HTML in the Toolkit window. The inventory 
 
 For each selected element you can change its style (glossy, gradient, flat, outlined, glass or soft), text, anchor, size, X/Y position, font size, padding, radius, colours, opacity, visibility and image. The inventory also picks up controls created at runtime, such as floor/unit buttons. Preview changes are immediate. **Update UI** embeds them in the HTML and updates linked viewers.
 
-Enable **Live edit this element in the browser**, then drag it in the preview or linked viewer. The blue bottom-right handle resizes it. The Toolkit receives the dimensions as a draft; **Update UI** commits them. Escape clears the selection overlay. Live edit temporarily captures clicks on that element so its normal behavior does not fire while moving it.
+Enable **Live edit this element in the browser**, then drag it in the preview or linked viewer. The blue bottom-right handle resizes it. The Toolkit receives the dimensions as a draft; **Update UI** commits them. Escape clears the selection overlay. Live edit temporarily captures clicks on that element so its normal behavior does not fire while moving it. Dragged positions stay inside the window.
+
+Live edit belongs to the open Toolkit session only. **Update UI** commits the positions and sizes and turns Live edit off; the saved HTML never contains drag mode, so opening the file on its own behaves like a normal page. Unsaved drafts reach linked pages only while a Toolkit window is open on the project. Files saved before this change keep their old embedded client until the next **Update UI**.
 
 The **UI engine** is a small deterministic command interpreter, not a general AI model. It needs no API or downloaded model. It supports create, move, resize, style, rename, hide, show and delete. Unknown or ambiguous requests ask for clarification rather than executing code.
 
@@ -57,19 +63,23 @@ Missing width/height or X/Y values are requested one at a time, with focus in th
 
 ## 4. Layout → Import geometry
 
+Layout turns a high-poly model into a flat low-poly plane with the model's **exact outline** and **one parallax texture**: the colour seen from above in RGB and the height of that surface in alpha.
+
 1. In **Layout**, choose **Import geometry…**.
-2. Choose the full material-bearing GLB, FBX or OBJ, map resolution and outline tolerance, then **Generate**. An embedded-texture GLB is the reliable interchange format. FBX uses installed Blender for conversion.
-3. Review the projected colour/silhouette, parallax height and normal maps, face count, dimensions and measured outline approximation settings.
-4. Choose **Import shape**, **Import maps** or **Import both**. The window closes and those inputs appear in Layout.
-5. Supply the remaining input yourself if needed and adjust relief depth. The pale shape is an **input preview**; **Generate surface** creates the textured preview. Alternatively, **Build & add surface to scene** does both steps.
+2. Choose the full material-bearing GLB, FBX or OBJ and the texture resolution (512–4096), then **Generate**. An embedded-texture GLB is the reliable interchange format. FBX uses installed Blender for conversion.
+3. Review the baked colour, the height (texture alpha), the shading derived from it, face counts and dimensions.
+4. Choose **Create parallax surface** to build the plane with its texture in one step. Alternatively, **Import shape**, **Import texture** or **Import both** brings them into Layout separately.
+5. The relief depth is set to the model's real height range; change it if you want the relief shallower or deeper (up to 10 m). The pale shape is an **input preview**; **Generate surface** creates the textured preview. **Build & add surface to scene** does both steps.
 6. **Add to → Current 3D scene** keeps the road and existing objects, adds the surface and frames it. Adjust X/Y/Z before adding; Y defaults to 0.25 m to keep it above typical ground. Adding the same saved surface again updates its placement. **Layout surfaces in this view** provides Frame and Remove controls. Current-view additions remain across road rebuilds during the session; export/save HTML to retain the combined scene.
 7. To persist in an imported scene, choose that saved scene in **Add to**. Add saves the surface there and opens it in 3D. Repeating Add updates its existing layer rather than duplicating it.
 
-The output shape is entirely flat: no source height, façade detail or small geometry is retained. Its concavities, courtyard holes and separate islands are preserved while its outline is simplified and triangulated. Projection is raster-based; the reported simplification tolerance and pixel error describe its approximation. Complex silhouettes may require more faces than a rectangle. Maps retain top-facing source material appearance and encode source height as **small surface parallax**, not measured terrain elevation. The maximum relief depth is 0.2 m.
+**The outline is not decimated, retopologized or simplified.** A coverage raster only locates the boundary; the source triangles along it are united, so the outline follows the model's own edges. There is no vertex budget. The plane is still triangles (GPUs draw nothing else), but they exactly fill that outline. Interior gaps are filled by default, because the detail inside belongs to the texture; tick **Keep interior holes** for courtyards. Separate pieces keep separate outlines. Specks smaller than four texture pixels are ignored, and a gap that narrows below one texture pixel (such as the tip of a cusp) closes. Previous versions simplified the outline to a 512-point budget, which distorted large site plans; bake those again.
 
-You can mix a generated shape with an uploaded image, generated maps with an uploaded plane, or upload both as before. The surface's parallax metadata and packed height texture are included in new HTML exports too.
+The texture keeps the top-facing appearance and the real height range of the source (`relief_m`). Colour continues past the outline so filtering and parallax at its edges never pick up black. Alpha is height, not opacity: the material stays opaque. Parallax shows what is visible from above; vertical walls have no pixels of their own, so steep sides show stretched colour, and relief is a view-dependent effect, not geometry (no silhouettes or collision).
 
-Generation runs in a background job with progress. Inputs are limited to 256 MB and 3 million triangles per bake; map resolution is 512, 1024 or 2048. The scene receives only the lightweight generated surface; the source stays in the workspace for recovery.
+You can mix a generated shape with an uploaded image, a generated texture with an uploaded plane, or upload both. An uploaded image becomes the same single texture, with height suggested by its brightness. New HTML exports embed the original texture PNG (a canvas re-encode would damage colour where height is low) and rebuild shading in the viewer. Older surfaces with separate maps keep working.
+
+Generation runs in a background job with progress. Inputs are limited to 256 MB and 3 million triangles per bake; texture resolution is 512, 1024, 2048 or 4096. Triangles are rasterized in vectorized batches: a 290,000-triangle model took 1.4 s at 1024 (28 s before), and 940,000 triangles took about 15 s at 4096 with about 0.7 GB peak memory on the test machine. The scene receives only the lightweight generated surface; the source stays in the workspace for recovery.
 
 ## Validation
 
@@ -112,7 +122,9 @@ Generate shows an **HTML scene objects** layer with top-down bounding rectangles
 
 ## Enhance UI and interaction motion
 
-In UI Toolkit, wait for the preview to load, choose one of 20 **Enhance UI → Design style** presets and a clickable-motion option, then press **Enhance UI**. The local engine applies consistent spacing, readable type, control sizes, responsive navigation/footer/panel alignment, and theme colours without changing button actions or slider settings. Nested panels keep their relationship to their parent. Custom controls retain their coordinates. This is a deterministic design rules engine, not a general-purpose AI model.
+In UI Toolkit, wait for the preview to load, choose one of 20 **Enhance UI → Design style** presets and a clickable-motion option, then press **Enhance UI**. The local engine applies theme colours, readable type, rounded corners and hover/press feedback without changing button actions or slider settings. Text inside panels follows the theme too, including the Road Agent brand card's subtitle. Range sliders keep their native look. This is a deterministic design rules engine, not a general-purpose AI model.
+
+With **Layout** checked (the default), it also arranges the page for the preview viewport: the brand card and navigation share one top row at the same height; side panels open below it at the screen edges and stop above the footer; the footer is centred at the bottom; buttons size to their text on one line; icon buttons become square; and containers get an entrance motion (panels slide in from their side, the top row and footer fade in). Hand-placed and custom controls keep their coordinates unless they are off screen. Uncheck **Layout** to change only colours, type and motion.
 
 Review the live result and use **Undo enhancement** to return to the previous draft. Unsaved elements remain yellow; **Update UI** commits the result. Individual buttons, links and sliders have **Interaction motion** settings: none, subtle feedback, lift, glow and press. **Replace existing CSS motion** cancels native browser animations and replaces CSS transition/transform behavior on that element; it does not rewrite arbitrary third-party animation scripts. Reduced-motion preferences suppress movement.
 

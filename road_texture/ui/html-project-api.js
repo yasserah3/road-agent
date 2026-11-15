@@ -55,9 +55,31 @@ export async function linkOriginal(onStatus=()=>{},onReady=async()=>{}){
  const {html:original,name,handle,selection}=selected;
  onStatus('Preparing the viewer runtime…');const upgrade=await upgradeParts();
  onStatus('Registering '+name+' and saving its live connection. Large scenes can take time…');
- const payload={name,selection,summary:true,...(selection?{upgrade}:{html:replaceViewerRuntime(original,upgrade)})};
+ const payload={name,selection,kind:'original',summary:true,...(selection?{upgrade}:{html:replaceViewerRuntime(original,upgrade)})};
  const project=await post('/api/html-projects',payload);return finishOriginalLink(project,handle,onStatus,onReady);
 }
-export async function importHTMLCopy(file,onStatus=()=>{}){onStatus('Reading '+file.name+'…');const html=await file.text();onStatus('Preparing and registering the HTML scene…');return post('/api/html-projects',{name:file.name,html:await upgradeHTML(html),summary:true});}
+export async function importHTMLCopy(file,onStatus=()=>{}){onStatus('Reading '+file.name+'…');const html=await file.text();onStatus('Preparing and registering the HTML scene…');return post('/api/html-projects',{name:file.name,kind:'copy',html:await upgradeHTML(html),summary:true});}
+
+// ---- the saved project list, shared by the UI Toolkit and the 3D tab
+const KIND_LABEL={original:'Linked original',copy:'Working copy',unknown:'Earlier link'};
+const KIND_GROUP={original:'Linked originals',copy:'Working copies',unknown:'Earlier links (before project tracking)'};
+function when(seconds){
+ if(!seconds)return '';const d=new Date(seconds*1000),today=new Date();
+ const time=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+ return d.toDateString()===today.toDateString()?'today '+time:d.toLocaleDateString([], {day:'numeric',month:'short'})+' '+time;
+}
+const size=bytes=>bytes>=1048576?Math.round(bytes/1048576)+' MB':Math.max(1,Math.round(bytes/1024))+' KB';
+export function projectLabel(p){return [p.name,KIND_LABEL[p.kind]||KIND_LABEL.unknown,when(p.updated),p.bytes?size(p.bytes):'',p.older_duplicate?'older duplicate':''].filter(Boolean).join(' · ');}
+// Newest first inside each kind; older links of the same scene are marked, not hidden.
+export function fillProjectChoice(select,projects,current,placeholder=''){
+ const groups=new Map();for(const p of projects){const key=p.kind in KIND_GROUP?p.kind:'unknown';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p);}
+ const children=placeholder?[new Option(placeholder,'')]:[];
+ for(const key of ['original','copy','unknown']){const list=groups.get(key);if(!list)continue;const group=document.createElement('optgroup');group.label=KIND_GROUP[key]+' ('+list.length+')';for(const p of list){const option=new Option(projectLabel(p),p.id);option.title=p.name;group.append(option);}children.push(group);}
+ select.replaceChildren(...children);if(current&&projects.some(p=>p.id===current))select.value=current;
+}
+export const listProjects=async()=>(await request('/api/html-projects')).projects;
+export const deleteProject=id=>request('/api/html-projects/'+id,{method:'DELETE'});
+export const cleanupDuplicates=(dryRun)=>post('/api/html-projects/cleanup',{dry_run:!!dryRun});
+export const sizeText=size;
 export async function updateProject(project,patch){const current=await request('/api/html-projects/'+project.id+'?summary=true');const next=await post('/api/html-projects/'+project.id,{revision:current.revision,...patch,summary:true});const result={...project,...next,...(patch.state?{state:patch.state}:{})};result.original_written=(await writeOriginal(result))||result.original_linked;return result;}
 export function viewerURL(project){return location.origin+'/api/html-projects/'+project.id+'/document';}

@@ -22,31 +22,107 @@ export const UI_THEMES={
  rose:{background:'#4d263cee',color:'#fff2f7',border:'1px solid #e5a7bf'}
 };
 export const UI_MOTIONS=['none','subtle','lift','glow','press'];
-export function enhanceUI(elements,current,theme,{width=1440,height=900,motion='subtle',replaceMotion=true}={}){
- if(!UI_THEMES[theme]||!UI_MOTIONS.includes(motion))throw new Error('Choose a supported style and motion.');
- const byId=new Map(elements.map(e=>[e.id,e])),patches={};
- const nav=elements.find(e=>e.tag==='nav'),navButtons=elements.filter(e=>e.kind==='button'&&e.layout?.parent===nav?.id),rowWidth=Math.max(100,width-52),rows=Math.max(1,Math.ceil((navButtons.reduce((n,e)=>n+Math.max(64,e.layout?.rect?.width||96)+8,0)||576)/rowWidth));
- const mobilePanelTop=88+16+rows*40+Math.max(0,rows-1)*8+16;
 
- const insidePanel=e=>{let parent=byId.get(e.layout?.parent);for(let i=0;parent&&i<50;i++,parent=byId.get(parent.layout?.parent))if(['aside','section','nav','footer'].includes(parent.tag))return true;return false;};
+// Enhance UI. The visual pass always runs: theme, readable type, rounded corners and
+// hover/press feedback. The layout pass (options.layout) also places and sizes the
+// page's semantic parts for the target viewport and gives them entrance motion:
+//   brand card and navigation share one top row; side panels open below it, beside
+//   the screen edges, and stop above the footer; the footer is centred at the bottom;
+//   buttons size to their text on one line; custom floating controls keep their own
+//   coordinates but are pulled back on screen and out from under the top row.
+// Nested content keeps its place inside its panel. Button actions and slider settings
+// are carried over untouched.
+export function enhanceUI(elements,current,theme,{width=1440,height=900,motion='subtle',replaceMotion=true,layout=true}={}){
+ if(!UI_THEMES[theme]||!UI_MOTIONS.includes(motion))throw new Error('Choose a supported style and motion.');
+ const tokens=UI_THEMES[theme],byId=new Map(elements.map(e=>[e.id,e])),patches={};
+ const textTags=new Set(['label','p','span','small','strong','em','b','i','li','dt','dd','output','legend','summary','h1','h2','h3','h4']);
+ const containers=new Set(['nav','aside','footer','section']);
+ const px=n=>Math.round(n)+'px',share=(n,of)=>Math.max(1,Math.min(100,n/of*100)).toFixed(1);
+ const classes=e=>String(e.classes||'').split(/\s+/);
+ const isBrand=e=>classes(e).includes('brand');
+ const ancestors=e=>{const out=[];let p=byId.get(e.layout?.parent);for(let i=0;p&&i<50;i++,p=byId.get(p.layout?.parent))out.push(p);return out;};
+ const nested=e=>ancestors(e).some(a=>containers.has(a.tag)||isBrand(a));
+ const text=e=>String(current[e.id]?.text??e.displayText??e.label??'').trim();
+ const iconOnly=e=>text(e).length<=2;
+ const clickableOf=e=>(['button','tab'].includes(e.kind)&&e.tag!=='nav'&&e.tag!=='input'&&!e.created)||e.tag==='a'||(e.created&&['button','tab'].includes(e.kind));
+ const rangeInput=e=>e.tag==='input'&&e.kind==='slider';
+
+ // ---- visual pass
  for(const e of elements){
-  const v={...current[e.id],id:e.id,kind:e.kind,css:{...current[e.id]?.css}},rect=e.layout?.rect||{},nested=insidePanel(e);
-  const clickable=(['button','tab','slider'].includes(e.kind)&&e.tag!=='nav')||e.tag==='a',textual=e.kind==='label'||/^h[123]$/.test(e.tag),formControl=['input','select','textarea'].includes(e.tag),container=['nav','aside','footer','section'].includes(e.tag),brand=String(e.classes||'').split(' ').includes('brand');
+  const v={...current[e.id],id:e.id,kind:e.kind,css:{...current[e.id]?.css}};
+  const brand=isBrand(e),clickable=clickableOf(e),container=containers.has(e.tag)||(e.created&&e.kind==='slider');
+  const formControl=['input','select','textarea'].includes(e.tag)&&!rangeInput(e),textual=!clickable&&!container&&!brand&&(textTags.has(e.tag)||e.kind==='label')&&!formControl;
   if(!clickable&&!container&&!brand&&!textual&&!formControl)continue;
-  if(textual)Object.assign(v.css,{color:UI_THEMES[theme].color,fontSize:'14px'});
-  if(container||brand||clickable||formControl){v.style=theme;delete v.style_source;Object.assign(v.css,{borderRadius:clickable?'10px':'16px',fontSize:'14px',boxSizing:'border-box'});}
-  if(clickable){Object.assign(v.css,{minHeight:'40px',padding:'10px',fontWeight:'600'});if(e.tag==='button'||e.tag==='a'){const text=String(v.text??e.displayText??e.label??''),icon=text.length<=2;Object.assign(v.css,{height:'40px',width:Math.max(icon?40:64,Math.min(width-72,280,text.length*7+24))+'px'});}v.motion=motion;v.replace_motion=replaceMotion;}
-  if(/^h[123]$/.test(e.tag))Object.assign(v.css,{fontSize:(e.tag==='h1'?22:e.tag==='h2'?18:15)+'px',fontWeight:'700'});
-  if(!nested&&(e.tag==='nav'||e.tag==='footer'||e.tag==='aside'||brand)){
-   for(const k of ['left','top','right','bottom','height'])delete v.css[k];
-   if(e.tag==='nav'){v.anchor='top-right';Object.assign(v.css,{top:width<700?'88px':'18px',right:'18px',width:Math.max(100,Math.min(width-36,width<700?width-36:720))+'px',maxWidth:'94vw',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'flex-end',gap:'8px',padding:'8px'});}
-   else if(e.tag==='footer'){v.anchor='bottom-center';Object.assign(v.css,{bottom:'18px',width:Math.max(100,Math.min(860,width-36))+'px',maxWidth:'94vw',padding:'12px',gap:'12px',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center'});}
-   else if(brand){v.anchor='top-left';Object.assign(v.css,{left:'18px',top:'18px',padding:'14px'});}
-   else if(e.tag==='aside'){v.anchor=v.anchor?.endsWith('-right')||(e.layout?.right&&e.layout.right!=='auto'&&e.layout.left==='auto')||rect.x>width/2?'top-right':'top-left';Object.assign(v.css,{top:width<700?mobilePanelTop+'px':'96px',width:Math.max(100,Math.min(340,width-36))+'px',maxWidth:'94vw',maxHeight:Math.max(120,height-(width<700?mobilePanelTop+180:210))+'px',padding:'16px'});}
+  if(container||brand||clickable||formControl){v.style=theme;delete v.style_source;Object.assign(v.css,{borderRadius:clickable?'10px':formControl?'8px':'16px',boxSizing:'border-box'});}
+  if(container||brand)v.css.fontSize='14px';
+  if(textual){
+   v.css.color=tokens.color;
+   if(/^h[1-4]$/.test(e.tag))Object.assign(v.css,{fontSize:({h1:22,h2:18,h3:15,h4:14})[e.tag]+'px',fontWeight:'700',lineHeight:'1.25'});
+   else if(e.tag==='small')Object.assign(v.css,{fontSize:'12px',opacity:'0.75'});
+   else v.css.fontSize='14px';
   }
-  // Keep existing positioning of custom controls and nested content unless a
-  // semantic container above provides a predictable, responsive layout.
+  if(clickable){Object.assign(v.css,{fontSize:'14px',fontWeight:'600'});v.motion=motion;v.replace_motion=replaceMotion;}
+  if(formControl)v.css.fontSize='14px';
   patches[e.id]=v;
+ }
+ if(!layout)return patches;
+
+ // ---- layout pass
+ const mobile=width<700,margin=mobile?8:18,gap=12,row=mobile?44:52,control=row-12;
+ const patch=e=>patches[e.id]||(patches[e.id]={...current[e.id],id:e.id,kind:e.kind,css:{...current[e.id]?.css}});
+ const clear=(v,...keys)=>{for(const k of keys)delete v.css[k];};
+ const top=elements.filter(e=>!nested(e));
+ const brand=top.find(isBrand),nav=top.find(e=>e.tag==='nav'),footer=top.find(e=>e.tag==='footer'),panels=top.filter(e=>e.tag==='aside');
+ const textWidth=e=>text(e).length*7.6+28;
+
+ let brandWidth=0;
+ if(brand){
+  const v=patch(brand);brandWidth=Math.max(brand.layout?.rect?.width||0,Math.min(260,text(brand).split('\n')[0].length*8+36));
+  v.anchor='top-left';clear(v,'right','bottom','width');
+  Object.assign(v.css,{left:px(margin),top:px(margin),height:px(row),padding:mobile?'0px 12px':'0px 18px',display:'flex',flexDirection:'column',justifyContent:'center',alignItems:'flex-start',whiteSpace:'nowrap',boxSizing:'border-box'});
+  v.enter='down';
+ }
+ let headerBottom=brand?margin+row:0;
+ if(nav){
+  const v=patch(nav),buttons=elements.filter(e=>clickableOf(e)&&e.layout?.parent===nav.id);
+  const available=mobile?width-2*margin:width-3*margin-brandWidth,needed=buttons.reduce((n,e)=>n+textWidth(e)+6,12);
+  const rows=Math.max(1,Math.ceil(needed/Math.max(120,available-12))),navHeight=rows*control+(rows-1)*6+12;
+  v.anchor='top-right';clear(v,'left','bottom','height','width','maxWidth');
+  Object.assign(v.css,{top:px(mobile&&brand?margin+row+8:margin),right:px(margin),display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:mobile?'center':'flex-end',gap:'6px',padding:'5px',minHeight:px(row),boxSizing:'border-box'});
+  if(mobile)v.css.width=px(width-2*margin);else v.css.maxWidth=share(available,width)+'vw';
+  v.enter='down';
+  for(const b of buttons){const bv=patch(b);clear(bv,'width','minWidth','minHeight');Object.assign(bv.css,{height:px(control),padding:'0px 14px',whiteSpace:'nowrap',display:'inline-flex',alignItems:'center',justifyContent:'center',lineHeight:'1'});}
+  headerBottom=Math.max(headerBottom,(mobile&&brand?margin+row+8:margin)+Math.max(row,navHeight));
+ }
+ let footerReserve=0;
+ if(footer){
+  const v=patch(footer);v.anchor='bottom-center';clear(v,'left','top','right','width','height');
+  Object.assign(v.css,{bottom:px(margin),maxWidth:share(width-2*margin,width)+'vw',display:'flex',flexWrap:'wrap',alignItems:'center',justifyContent:'center',gap:px(gap),padding:'10px 16px',boxSizing:'border-box'});
+  v.enter='up';footerReserve=(footer.layout?.rect?.height||64)+margin+gap;
+ }
+ const panelTop=headerBottom+gap,panelWidth=Math.min(340,width-2*margin);
+ for(const p of panels){
+  const v=patch(p),wasRight=v.anchor?.endsWith('-right')||(p.layout?.right&&p.layout.right!=='auto'&&p.layout.left==='auto')||(p.layout?.rect?.x||0)>width/2;
+  const side=wasRight?'right':'left',maxHeight=Math.max(120,height-panelTop-Math.max(footerReserve,margin));
+  v.anchor='top-'+side;clear(v,'left','right','bottom','height','top');
+  Object.assign(v.css,{top:px(panelTop),[side]:px(margin),width:px(panelWidth),maxWidth:share(width-2*margin,width)+'vw',maxHeight:share(maxHeight,height)+'vh',padding:'16px',boxSizing:'border-box'});
+  v.enter=side;
+ }
+ // Controls inside panels: one comfortable height; long labels may wrap.
+ for(const e of elements){
+  if(!nested(e)||ancestors(e).includes(nav)||!(clickableOf(e)||['input','select'].includes(e.tag))||rangeInput(e))continue;
+  const v=patch(e);clear(v,'width','height');
+  if(clickableOf(e)&&iconOnly(e))Object.assign(v.css,{width:'32px',height:'32px',padding:'0px',display:'inline-flex',alignItems:'center',justifyContent:'center'});
+  else Object.assign(v.css,{minHeight:'36px',padding:'0px 12px'});
+ }
+ // Controls placed by hand (custom ones, or ones dragged out of their panel) keep their
+ // coordinates unless they are off screen; custom floating ones also leave the top row.
+ const arranged=new Set([brand,nav,footer,...panels].filter(Boolean).map(e=>e.id));
+ for(const e of elements){
+  const own=patches[e.id]||current[e.id];if(arranged.has(e.id)||!own?.css||!['left','right','top','bottom'].some(k=>own.css[k]!==undefined))continue;
+  const v=patch(e),w=parseFloat(v.css.width)||e.layout?.rect?.width||120,h=parseFloat(v.css.height)||e.layout?.rect?.height||44;
+  for(const [key,size,span] of [['left',w,width],['right',w,width],['top',h,height],['bottom',h,height]])if(v.css[key]!==undefined){const n=parseFloat(v.css[key]);if(Number.isFinite(n)&&(n<margin||n>span-size-margin))v.css[key]=px(Math.max(margin,Math.min(n,span-size-margin)));}
+  if(e.created&&!nested(e)){if(v.css.top!==undefined&&parseFloat(v.css.top)<headerBottom)v.css.top=px(headerBottom+gap);v.enter=v.enter||'fade';}
  }
  return patches;
 }

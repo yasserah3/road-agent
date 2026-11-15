@@ -381,11 +381,16 @@ def check(raw, building_id=None):
     try:
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
+        if result['defaults'].get('wall_asset_id') is None:result['defaults'].pop('wall_asset_id',None)
         if result.get('properties') is None:result.pop('properties',None)
         else:
             from app.property_info import clean
             result['properties']=clean(result['properties'])
         for s in result['storeys']:
+            # Defaults added after these records existed are omitted, so saved designs round-trip unchanged.
+            if not s.get('free_build'):s.pop('free_build',None)
+            for wall in s.get('walls') or []:
+                if wall.get('kit_asset_id') is None:wall.pop('kit_asset_id',None)
             if s.get('workshop') is None:s.pop('workshop',None)
             if s.get('stairs') is None:s.pop('stairs',None)
             for stair in s.get('stairs') or []:
