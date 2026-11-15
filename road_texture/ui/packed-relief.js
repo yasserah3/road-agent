@@ -55,3 +55,14 @@ export async function packedSourceURL(parser, textureIndex) {
   for (let i = 0; i < bytes.length; i += 32768) binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return 'data:image/png;base64,' + btoa(binary);
 }
+
+// glTF has no height map: a library material carries it as extras.height and it is shown
+// as bump detail (bumpMap), which HTML exports keep as a standard material map.
+export async function applyHeightBump(material, parser) {
+  const h = material?.userData?.height;
+  if (!h || h.index == null || material.bumpMap) return;
+  try {
+    const texture = await parser.getDependency('texture', h.index);
+    material.bumpMap = texture; material.bumpScale = Number.isFinite(h.scale) ? h.scale : 1; material.needsUpdate = true;
+  } catch (_) { /* without its height map the material stays as it is */ }
+}

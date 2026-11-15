@@ -65,7 +65,8 @@ def material_images(folder, files, assignments, kind):
     size = min(2048 if kind == 'standard' else 1024, max(16, 4096 // max(cols, rows)),max(max(im.size) for im in occupied.values()))
     width, height = cols * size, rows * size
     defaults = {'base_color': (255,255,255,255), 'specular': (255,255,255), 'roughness': (190,)*3,
-                'glossiness': (65,)*3, 'ambient_occlusion': (255,)*3, 'opacity': (255,)*3, 'normal': (128,128,255)}
+                'glossiness': (65,)*3, 'ambient_occlusion': (255,)*3, 'opacity': (255,)*3, 'normal': (128,128,255),
+                'metallic': (0,)*3, 'height': (128,)*3}
     maps = {}; warnings = []
     for channel in {c for c, _ in occupied} | {'base_color', 'roughness'}:
         if channel == 'roughness' and any(c == 'glossiness' for c, _ in occupied): continue
@@ -85,9 +86,11 @@ def material_images(folder, files, assignments, kind):
         maps['base_color'].putalpha(Image.fromarray(alpha.astype('uint8')))
     rough = maps.get('roughness')
     if rough is None: rough = ImageOps.invert(maps['glossiness'].convert('L'))
-    packed = Image.merge('RGB',(Image.new('L',(width,height),255),rough.convert('L'),Image.new('L',(width,height),0)))
+    # glTF packing: roughness in green, metallic in blue.
+    metal = maps['metallic'].convert('L') if 'metallic' in maps else Image.new('L',(width,height),0)
+    packed = Image.merge('RGB',(Image.new('L',(width,height),255),rough.convert('L'),metal))
     output = {'base_color': maps['base_color'], 'metallic_roughness': packed}
-    for c in ('normal','specular','ambient_occlusion'):
+    for c in ('normal','specular','ambient_occlusion','height'):
         if c in maps: output[c] = maps[c]
     for c, image in output.items(): image.save(folder/(c+'.png'))
     # Compact sphere preview, using the first tile rather than shrinking an entire UDIM atlas.
@@ -95,7 +98,7 @@ def material_images(folder, files, assignments, kind):
     yy,xx=np.mgrid[-1:1:180j,-1:1:180j];radius=xx*xx+yy*yy;zz=np.sqrt(np.maximum(0,1-radius));light=np.maximum(0,-.45*xx-.6*yy+.67*zz)
     colour=np.clip(pixels[:,:,:3]*(.28+.72*light[:,:,None])+.16*np.maximum(0,zz-xx*.3-yy*.3)[:,:,None]**24,0,1)
     sphere=np.dstack([(colour*255).astype('uint8'),np.where(radius<=1,pixels[:,:,3]*255,0).astype('uint8')]);Image.fromarray(sphere).save(folder/'thumb.png')
-    return {'columns':cols,'rows':rows,'tiles':sorted(tiles),'warnings':warnings,'channels':list(output),'atlas_size':[width,height],'has_alpha':maps['base_color'].getchannel('A').getextrema()[0]<255}
+    return {'columns':cols,'rows':rows,'tiles':sorted(tiles),'warnings':warnings,'channels':list(output),'atlas_size':[width,height],'has_alpha':maps['base_color'].getchannel('A').getextrema()[0]<255,'metallic':'metallic' in maps}
 
 def append_material(doc, blob, folder, meta):
     textures = {}
@@ -104,7 +107,9 @@ def append_material(doc, blob, folder, meta):
         vi=len(doc.setdefault('bufferViews',[])); doc['bufferViews'].append({'buffer':0,'byteOffset':start,'byteLength':len(raw)})
         ii=len(doc.setdefault('images',[]));doc['images'].append({'bufferView':vi,'mimeType':'image/png'})
         ti=len(doc.setdefault('textures',[]));doc['textures'].append({'source':ii});textures[channel]={'index':ti}
-    material={'name':meta['name'],'doubleSided':True,'pbrMetallicRoughness':{'baseColorTexture':textures['base_color'],'metallicFactor':0,'roughnessFactor':1,'metallicRoughnessTexture':textures['metallic_roughness']}}
+    material={'name':meta['name'],'doubleSided':True,'pbrMetallicRoughness':{'baseColorTexture':textures['base_color'],'metallicFactor':1 if meta.get('metallic') else 0,'roughnessFactor':1,'metallicRoughnessTexture':textures['metallic_roughness']}}
+    # glTF has no height map: it travels as an extra and is applied as bump detail on load.
+    if 'height' in textures:material['extras']={'height':{'index':textures['height']['index'],'scale':1}}
     if 'normal' in textures:material['normalTexture']=textures['normal']
     if 'ambient_occlusion' in textures:material['occlusionTexture']=textures['ambient_occlusion']
     if meta.get('has_alpha') or 'opacity' in meta.get('input_channels',[]):material.update(alphaMode='BLEND')
@@ -183,11 +188,36 @@ def register(app,work,objects,lock,meta_for):
             if folder:
                 import shutil;shutil.rmtree(folder)
             raise HTTPException(400,str(e))
+    @app.delete('/api/object-materials/{mid}')
+    def remove_material(mid:str,force:bool=False):
+        """Delete a library material. Objects still using it are listed first; with force,
+        their slots go back to the original material and the material is deleted."""
+        try:safe(mid)
+        except ValueError as e:raise HTTPException(400,str(e))
+        folder=library/mid
+        if not (folder/'material.json').exists():raise HTTPException(404,'Material not found.')
+        with lock:
+            users=[]
+            for path in objects.glob('*/material-overrides.json'):
+                values=json.loads(path.read_text());slots=[s for s,v in values.items() if v==mid]
+                if slots:users.append((path.parent,values,slots))
+            if users and not force:
+                raise HTTPException(409,{'message':'This material is used by objects.','objects':[{'id':f.name,'name':(meta_for(f.name) or {}).get('name',f.name),'slots':len(s)} for f,_,s in users]})
+            for target,values,slots in users:
+                for s in slots:values.pop(s)
+                if values:
+                    save_json(target/'material-overrides.json',values);rebuild(target,library)
+                else:
+                    for name in ['material-overrides.json','material-derived.glb','native-local.glb','imported-setup-v1.glb','imported-setup-v3.json']:(target/name).unlink(missing_ok=True)
+                meta=meta_for(target.name)
+                if meta:meta['content_revision']=uuid.uuid4().hex[:12];save_json(target/'meta.json',meta)
+            import shutil;shutil.rmtree(folder)
+        return {'ok':True,'restored':[{'id':f.name,'slots':len(s)} for f,_,s in users]}
     @app.get('/api/object-materials/{mid}/{channel}')
     def image(mid:str,channel:str):
         try:safe(mid)
         except ValueError as e:raise HTTPException(400,str(e))
-        if channel not in ('thumb','base_color','normal','metallic_roughness','specular','ambient_occlusion'):raise HTTPException(404,'Map not found.')
+        if channel not in ('thumb','base_color','normal','metallic_roughness','specular','ambient_occlusion','height'):raise HTTPException(404,'Map not found.')
         path=library/mid/(channel+'.png')
         if not path.exists():raise HTTPException(404,'Map not found.')
         return FileResponse(path,media_type='image/png')

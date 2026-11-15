@@ -10,6 +10,8 @@ CHANNELS = {
  'ambient_occlusion': ('ambientocclusion','occlusion','ao'),
  'opacity': ('opacity','alpha','transparency'),
  'normal': ('normal','normalgl','normaldx','normalopengl','normaldirectx','nor','nrm'),
+ 'metallic': ('metallic','metalness'),
+ 'height': ('height','displacement','disp','bump'),
 }
 EXTENSIONS={'.png','.jpg','.jpeg','.tif','.tiff','.tga','.exr','.bmp','.webp'}
 

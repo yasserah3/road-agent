@@ -90,6 +90,26 @@ class StudioUpdates(unittest.TestCase):
         _,oid,_=self.imported();m=self.material();slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'));self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}))
         folder=Path(self.temp.name)/'objects'/oid;meta=json.loads((folder/'meta.json').read_text());meta['properties']['floors']=[{'number':1,'name':'Ground','kind':'floor','elevation_m':0,'height_m':3}];target,catalog=FV.build_imported(folder,meta);self.assertTrue(catalog['available']);doc,b=NG.read(target/(catalog['floors'][0]['id']+'.glb'));material=next(v for v in doc['materials'] if v.get('name')=='Imported standard');self.assertEqual(material['alphaMode'],'BLEND');self.assertIn('normalTexture',material);self.assertIn('occlusionTexture',material);self.assertIn('KHR_materials_specular',doc['extensionsUsed']);self.assertIn('specularColorTexture',material['extensions']['KHR_materials_specular']);texture=doc['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']];im=doc['images'][texture['source']];view=doc['bufferViews'][im['bufferView']]
         with Image.open(io.BytesIO(b[view['byteOffset']:view['byteOffset']+view['byteLength']])) as image:self.assertEqual(image.getpixel((0,0))[3],180)
+    def test_metallic_and_height_maps_travel_into_the_object_and_materials_can_be_removed(self):
+        scene,oid,_=self.imported()
+        assignments=[{'channel':'base_color','tile':1001},{'channel':'metallic','tile':1001},{'channel':'height','tile':1001}]
+        m=self.ok(self.client.post('/api/object-materials',data={'name':'Brushed steel','kind':'standard','assignments':json.dumps(assignments)},files=[('files',(f'map{i}.png',png(c),'image/png')) for i,c in enumerate([(180,180,190),(230,230,230),(90,90,90)])]))
+        self.assertTrue(m['metallic']);self.assertIn('height',m['channels'])
+        packed=np.asarray(Image.open(io.BytesIO(self.client.get('/api/object-materials/'+m['id']+'/metallic_roughness').content)))
+        self.assertEqual(int(packed[...,2].mean()),230,'metallic is packed into blue')
+        self.assertEqual(self.client.get('/api/object-materials/'+m['id']+'/height').status_code,200)
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}))
+        folder=Path(self.temp.name)/'objects'/oid;d,_=NG.read(folder/'material-derived.glb');material=next(x for x in d['materials'] if x.get('name')=='Brushed steel')
+        self.assertEqual(material['pbrMetallicRoughness']['metallicFactor'],1);self.assertIn('height',material['extras'])
+        # In use: removal asks first, then restores the slot.
+        refused=self.client.delete('/api/object-materials/'+m['id']);self.assertEqual(refused.status_code,409);self.assertEqual(refused.json()['detail']['objects'][0]['id'],oid)
+        removed=self.ok(self.client.delete('/api/object-materials/'+m['id']+'?force=true'));self.assertEqual(removed['restored'][0]['id'],oid)
+        self.assertFalse((folder/'material-overrides.json').exists() and json.loads((folder/'material-overrides.json').read_text()).get('0'))
+        self.assertNotIn(m['id'],{x['id'] for x in self.ok(self.client.get('/api/object-materials'))['materials']})
+        self.assertIsNone(self.ok(self.client.get(f'/api/objects/{oid}/materials'))['slots'][0]['replacement'])
+        self.assertEqual(self.client.delete('/api/object-materials/'+m['id']).status_code,404)
+
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
