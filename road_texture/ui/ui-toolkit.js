@@ -107,7 +107,9 @@ for(const input of document.querySelectorAll('[data-slider]'))input.addEventList
 $('sliderTarget').onchange=()=>edit({slider:{...value().slider,target:$('sliderTarget').value}});
 
 $('buttonAction').onchange=()=>{edit({action:{type:$('buttonAction').value}});renderAction(value());};
-for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>edit({action:{...(value().action||{type:'none'}),[input.dataset.action]:input.value.trim()}}));
+// Filling a field while the action is None chooses the action that uses it (a URL opens a link).
+const actionForField={url:'open_link',target:'toggle_panel',building:'focus_building',floor:'focus_floor',unit:'explore_unit',mode:'camera',preset:'lighting',sky:'sky'};
+for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>{const field=input.dataset.action,current=value().action||{type:'none'},text=input.value.trim();const type=current.type==='none'&&text?actionForField[field]:current.type;edit({action:{...current,type,[field]:text}});if(type!==current.type){renderAction(value());status('Action set to '+$('buttonAction').selectedOptions[0].textContent+'. Update UI saves it.');}});
 
 for(const style of Object.keys(UI_THEMES)){
  $('enhanceStyle').append(new Option(style.charAt(0).toUpperCase()+style.slice(1),style));
