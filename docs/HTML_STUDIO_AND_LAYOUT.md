@@ -129,7 +129,13 @@ With **Layout** checked (the default), it redesigns the page for the preview vie
 - **Top bar** (default): the brand and navigation join one full-width bar; side panels open below it at the screen edges.
 - **Side rail**: the navigation stacks vertically under the brand on the left; panels open beside the rail and the footer moves right of it.
 - **Bottom dock**: the brand stays top-left, the navigation docks at the bottom centre, the footer controls become a top-right card and panels open on the left.
+- **Right rail**: the navigation stacks under the brand on the right; panels open on the left.
+- **Bottom bar**: the brand and navigation join one bar along the bottom; the footer controls become a card at the top centre.
+- **Centred**: the brand is centred at the top with the navigation centred under it.
+- **Floating dock**: a compact vertical navigation dock floats at the middle of the left edge; panels open on the right.
 - **Corners**: the current places, aligned on the grid.
+
+Arrangements can be tried one after another: each starts from a clean slate for the parts it arranges. **Undo** steps back one Enhance UI or reset at a time (the button shows how many steps remain, up to 50). **Reset enhancement** returns the page to how it looked before the first Enhance UI; that starting point is remembered in this browser, so it still works after Update UI or reopening. **Reset UI…** removes every UI change, including created controls, after a confirmation. Both resets are drafts that Undo can reverse, and Update UI writes the result, including removals, to the file.
 
 Every arrangement returns a dragged brand card and dragged navigation buttons to their place, sizes buttons to their text, and adds entrance motion. Custom controls keep their coordinates unless they are off screen. Panels are hidden until opened, so open one in the preview to see where it now goes. Phones always use the compact Corners arrangement. Uncheck **Layout** to change only colours, type and motion.
 
