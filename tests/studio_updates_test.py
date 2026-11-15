@@ -129,6 +129,18 @@ class StudioUpdates(unittest.TestCase):
         value['slider']['max']=-1
         self.assertEqual(self.client.post('/api/html-projects/'+p['id'],json={'revision':saved['revision'],'ui':{'speedSlider':value}}).status_code,400)
 
+    def test_saved_document_streams_cached_file_and_original_reopens_with_saved_ui(self):
+        from unittest.mock import patch
+        from app.html_projects import block
+        p,original=self.project(True)
+        value={'id':'first','kind':'button','text':'Saved to disk','css':{'width':'240px','left':'35px','top':'42px'}}
+        saved=self.ok(self.client.post('/api/html-projects/'+p['id'],json={'revision':p['revision'],'summary':True,'ui':{'first':value}}))
+        disk=original.read_text(encoding='utf-8');_,embedded=block(disk,'road-project-data')
+        self.assertEqual(embedded['ui']['first']['css']['left'],'35px');self.assertEqual(embedded['ui']['first']['text'],'Saved to disk')
+        with patch.object(self.server.app.state.html_projects,'document',side_effect=AssertionError('GET must stream the saved file without rebuilding the scene')):
+            response=self.client.get('/api/html-projects/'+p['id']+'/document')
+        self.assertEqual(response.status_code,200);self.assertEqual(response.content,original.read_bytes());self.assertEqual(int(response.headers['content-length']),len(original.read_bytes()));self.assertEqual(response.headers['cache-control'],'no-store')
+
     def test_live_preview_reaches_viewers_without_saving_original(self):
         p,original=self.project(True);before=original.read_bytes()
         value={'id':'first','kind':'button','live':True,'css':{'right':'120px','top':'35px'},'anchor':'top-right'}

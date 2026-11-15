@@ -176,7 +176,7 @@ class ProjectStore:
 
 def register(app,work,ui):
     from fastapi import HTTPException, Request
-    from fastapi.responses import HTMLResponse,Response
+    from fastapi.responses import HTMLResponse,Response,FileResponse
     store=ProjectStore(Path(work)/'html-projects',ui);app.state.html_projects=store
     def fail(e):raise HTTPException(409 if 'changed.' in str(e) else 400,str(e))
     @app.get('/api/html-projects')
@@ -233,7 +233,10 @@ def register(app,work,ui):
         except (ValueError,OSError,KeyError,TypeError) as e:fail(e)
     @app.get('/api/html-projects/{identity}/document')
     def document(identity:str):
-        try:return HTMLResponse(store.document(store.load(identity)),headers={'Cache-Control':'no-store'})
+        try:
+            p=store.load(identity);path=store.path(p)/'viewer.html'
+            if not path.exists():path.write_text(store.document(p),encoding='utf-8')
+            return FileResponse(path,media_type='text/html',headers={'Cache-Control':'no-store'})
         except ValueError as e:fail(e)
     @app.get('/api/html-projects/{identity}/live')
     def live(identity:str,token:str,scene_since:int=0,ui_since:int=0):
