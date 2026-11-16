@@ -34,7 +34,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
-import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
+import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -94,7 +94,7 @@ try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, trafficAt = 0;
+let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, trafficAt = 0, webExporting = false;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -3182,6 +3182,9 @@ async function bakeLight(){
 
 function loop(){
   if(!visible){ running = false; return; }
+  // Keep the captured view still and let packaging use the CPU/GPU budget. UI
+  // progress continues to paint without redrawing millions of triangles per yield.
+  if(webExporting){requestAnimationFrame(loop);return;}
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
   { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); }
@@ -3215,7 +3218,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
   if (PATCHES && (!PATCHES.finished || [...PATCHES.items.values()].some(it => it.state !== 'ready' || !it.url))) {
     status.textContent = 'Wait until every map patch has finished building successfully before exporting.'; return;
   }
-  busy = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
+  busy = true; webExporting = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
   try {
     status.textContent = 'Packaging the scene and offline viewer…';
@@ -3261,9 +3264,10 @@ $('#btnExportWeb').addEventListener('click', async () => {
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
     if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
-    const html = buildWebHTML(state, libraries);
+    status.textContent='Packaging the HTML download…';
+    const html = await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     downloadWebHTML(html);
-    status.textContent = `Web scene exported (${(new Blob([html]).size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;
     console.error('Web export:', error);
@@ -3274,7 +3278,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
       for (const m of [].concat(o.material || [])) { materials.add(m); for (const v of Object.values(m)) if (v && v.isTexture) textures.add(v); }
     });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
-    busy = false; button.disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+    busy = false; webExporting = false; trafficAt = 0; button.disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
   }
 });
 

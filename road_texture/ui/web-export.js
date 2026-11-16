@@ -5,6 +5,7 @@ import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
 import {packable, unpackMeshes} from './mesh-pack.js';
 import {packExportGeometry} from './mesh-pack-client.js';
+import {encodeWebState,readWebState} from './web-state.js';
 export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -239,7 +240,7 @@ export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
 async function viewerRuntime() {
   const status = document.getElementById('status');
   try {
-    const data = JSON.parse(document.getElementById('road-scene').textContent);
+    const data = await READ_WEB_STATE(document);
     const libs = JSON.parse(document.getElementById('road-libraries').textContent);
     const urls = [];
     const moduleURL = text => { const u = URL.createObjectURL(new Blob([text], {type: 'text/javascript'})); urls.push(u); return u; };
@@ -420,7 +421,7 @@ async function viewerRuntime() {
 export function buildWebHTML(state, libraries) {
   if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
-  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>
@@ -465,8 +466,16 @@ body #buildingInfoPanel{left:18px;right:auto;top:88px;width:320px;max-height:cal
 </body></html>`;
 }
 
+export async function buildWebHTMLBlob(state,libraries,progress=()=>{}) {
+  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
+  for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
+  const {header,blocks}=await encodeWebState(state,progress);
+  const template=buildWebHTML(header,libraries),at=template.indexOf('<script id="road-libraries"');
+  return new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
+}
+
 export function downloadWebHTML(html) {
-  const url = URL.createObjectURL(new Blob([html], {type: 'text/html;charset=utf-8'}));
+  const url = URL.createObjectURL(html instanceof Blob?html:new Blob([html], {type: 'text/html;charset=utf-8'}));
   const link = document.createElement('a'); link.href = url; link.download = 'road-scene.html';
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);

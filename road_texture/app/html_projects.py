@@ -41,10 +41,17 @@ def block(html, identity, parse=True):
     match = re.search(r'<script\b[^>]*\bid=["\']' + re.escape(identity) + r'["\'][^>]*>(.*?)</script\s*>', html, re.I | re.S)
     if not match:
         raise ValueError('Choose an HTML scene exported by Road Agent (missing ' + identity + ').')
-    return match, (json.loads(match[1]) if parse else None)
+    value = json.loads(match[1]) if parse else None
+    if parse and identity == 'road-scene' and isinstance(value,dict) and value.get('storage'):
+        from app.web_state import unpack
+        value = unpack(value,html)
+    return match, value
 
 
 def replace_block(html, identity, value):
+    if identity == 'road-scene':
+        from app.web_state import PAYLOAD_PATTERN
+        html = PAYLOAD_PATTERN.sub('',html)
     match, _ = block(html, identity, parse=False)
     return html[:match.start(1)] + (value if isinstance(value, str) else script_json(value)) + html[match.end(1):]
 
@@ -327,9 +334,17 @@ class ProjectStore:
 
     def document(self, p):
         html = (self.path(p) / 'template.html').read_text(encoding='utf-8')
-        scene = script_json(p['state'])
-        p['scene_sha1'] = _sha1(scene)
+        payload = ''
+        if p.get('packed_state'):
+            from app.web_state import pack
+            scene,payload = pack(p['state'])
+        else:scene = script_json(p['state'])
         html = replace_block(html, 'road-scene', scene)
+        if payload:
+            match,_ = block(html,'road-scene',parse=False)
+            html = html[:match.end()] + '\n' + payload + html[match.end():]
+        from app.web_state import fingerprint
+        p['scene_sha1'] = fingerprint(scene,html)
         html = re.sub(r'<script\b[^>]*id=["\']road-project-(?:data|client)["\'][^>]*>.*?</script\s*>', '', html, flags=re.S | re.I)
         config = {'project': p['id'], 'base': p['base'], 'token': p['token'], 'scene_revision': p['scene_revision'], 'ui_revision': p['ui_revision'], 'ui': committed_ui(p['ui'])}
         script = ((self.ui / 'ui-design.js').read_text(encoding='utf-8').replace('export ', '') + '\n'
@@ -410,7 +425,9 @@ class ProjectStore:
             raise ValueError('Unsupported HTML scene format.')
         if not re.search(r'<script\b[^>]*\bid=["\']road-libraries["\']', html, re.I):
             raise ValueError('Choose an HTML scene exported by Road Agent (missing road-libraries).')
-        source_sha1 = _sha1(match[1])
+        from app.web_state import fingerprint
+        source_sha1 = fingerprint(match[1],html)
+        packed_state = bool(json.loads(match[1]).get('storage'))
         embedded = {}
         if re.search(r'<script\b[^>]*\bid=["\']road-project-data["\']', html, re.I):
             try:
@@ -450,6 +467,7 @@ class ProjectStore:
             p = {'id': identity, 'name': name, 'kind': kind, 'created': now, 'revision': 1, 'scene_revision': 1, 'ui_revision': 1,
                  'token': secrets.token_urlsafe(32), 'base': base.rstrip('/'), 'original_path': str(original) if original else None,
                  'source_sha1': source_sha1, 'state': state, 'ui': committed_ui(embedded.get('ui')), 'inventory': inventory}
+        p['packed_state'] = packed_state
         (self.path(p) / 'template.html').write_text(template, encoding='utf-8')
         reused = p.pop('reused', False)
         self.persist(p, state_changed)
