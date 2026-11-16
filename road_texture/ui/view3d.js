@@ -3220,6 +3220,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
   }
   busy = true; webExporting = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
+  document.getElementById('webExportSizeReport')?.remove();
   try {
     status.textContent = 'Packaging the scene and offline viewer…';
     await skiesReady;
@@ -3269,6 +3270,9 @@ $('#btnExportWeb').addEventListener('click', async () => {
     status.textContent='Packaging the HTML download…';
     const html = await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     downloadWebHTML(html);
+    const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
+    reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='road-scene-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
+    status.after(reportButton);
     status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;

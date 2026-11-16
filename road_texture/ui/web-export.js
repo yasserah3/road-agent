@@ -478,9 +478,11 @@ body #buildingInfoPanel{left:18px;right:auto;top:88px;width:320px;max-height:cal
 export async function buildWebHTMLBlob(state,libraries,progress=()=>{}) {
   if(state.pendingMeshes?.size)throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
-  const {header,blocks}=await encodeWebState(state,progress);
+  const {header,blocks,report}=await encodeWebState(state,progress);
   const template=buildWebHTML(header,libraries),at=template.indexOf('<script id="road-libraries"');
-  return new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
+  const blob=new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
+  blob.exportReport={...report,htmlBytes:blob.size,templateBytes:new Blob([template]).size,selectableObjects:state.exportStats?.selectableObjects??null,packedMeshes:Object.keys(state.scene.rtaMeshes||{}).length,geometryRecords:state.scene.geometries?.length||0,generatedAt:new Date().toISOString(),note:'Category counts are serialized characters before gzip, not individual on-disk asset sizes.'};
+  return blob;
 }
 
 export function downloadWebHTML(html) {

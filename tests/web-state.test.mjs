@@ -18,6 +18,7 @@ test('bounded payload preserves arrays, long text, repeated assets and script-li
  const records=[...stateRecords(state)];assert(records.every(line=>line.length<100000));assert(records.some(line=>line.startsWith('["r"')));
  const progress=[];const blob=await buildWebHTMLBlob(state,{},n=>progress.push(n)),html=await blob.text();
  assert.equal(blob.type,'text/html;charset=utf-8');assert(!html.includes('bad()</script>'));assert(!html.includes('READ_WEB_STATE'));assert(progress.at(-1)>0);
+ assert.equal(blob.exportReport.htmlBytes,blob.size);assert(blob.exportReport.gzipBytes>0);assert(blob.exportReport.serializedCharsByCategory.floorImages>0);
  const restored=await readWebState(documentFor(html));assert.deepEqual(restored,JSON.parse(JSON.stringify(state)));assert.equal(restored.floorImages.first,restored.floorImages.second);
 });
 

@@ -18,14 +18,34 @@ export async function retainEncodedTextures(parser) {
 }
 
 export function preserveExportTextures(THREE,root) {
- const textures=new Map(),materials=new Map();
+ const textures=new Map(),materials=new Map(),canonicalImages=new Map(),serializedSources=new Map();
  const portable=texture=>{
   if(textures.has(texture))return textures.get(texture);
   const url=texture.source?.rtaEncodedURL||texture.rtaPackedPNG||texture.image?.src;
   if(typeof url!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(url))return texture;
   const copy=texture.clone();copy.uuid=texture.uuid;
   copy.source=new THREE.TextureSource(texture.source.data);copy.source.uuid=texture.source.uuid;
-  copy.source.toJSON=function(meta){const result={uuid:this.uuid,url};if(meta?.images)meta.images[this.uuid]=result;return result;};
+  copy.source.toJSON=function(meta){
+   if(serializedSources.has(texture.source)){const result=serializedSources.get(texture.source);if(meta?.images)meta.images[result.uuid]=result;return result;}
+   let result={uuid:this.uuid,url};
+   // A source JPEG can be larger than a PNG of the decoded pixels (e.g. flat
+   // atlases or metadata-heavy files). Do not assume the original is smaller.
+   if(url.startsWith('data:image/jpeg;')){
+    let png;
+    try{png=texture.source.toJSON().url;}catch{}
+    if(typeof png==='string'&&png.startsWith('data:image/png;')){
+     let group=canonicalImages.get(png);
+     if(!group){group={result};canonicalImages.set(png,group);}
+     if(url.length<group.result.url.length)group.result.url=url;
+     if(png.length<group.result.url.length)group.result.url=png;
+     // Identical decoded images share one Source ID, including JPEGs whose
+     // different encodings prevented the payload's exact-string deduplication.
+     result=group.result;
+    }
+   }
+   serializedSources.set(texture.source,result);
+   if(meta?.images)meta.images[result.uuid]=result;return result;
+  };
   textures.set(texture,copy);return copy;
  };
  const material=m=>{

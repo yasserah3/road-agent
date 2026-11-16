@@ -15,9 +15,9 @@ function smallJSON(value) {
  } catch (error) {if (error !== full) throw error;return null;}
 }
 
-export function* stateRecords(state) {
+export function* stateRecords(state,observe=()=>{}) {
  const strings = new Map(), parents = new Set();
- const record = (kind, path, json) => '[' + JSON.stringify(kind) + ',' + JSON.stringify(path) + (json === undefined ? '' : ',' + json) + ']\n';
+ const record = (kind, path, json) => {const line='[' + JSON.stringify(kind) + ',' + JSON.stringify(path) + (json === undefined ? '' : ',' + json) + ']\n';observe(path,line.length,kind);return line;};
  function* walk(value, path) {
   if (typeof value === 'string' && value.length > 4096) {
    if (strings.has(value)) {yield record('r', path, JSON.stringify(strings.get(value)));return;}
@@ -27,7 +27,7 @@ export function* stateRecords(state) {
   if (json !== null) {if (json !== undefined) yield record('v', path, json);return;}
   if (typeof value === 'string') {
    yield record('s', path);
-   for (let i = 0; i < value.length; i += 4096) yield '["c",' + JSON.stringify(value.slice(i, i + 4096)) + ']\n';
+   for (let i = 0; i < value.length; i += 4096){const line='["c",' + JSON.stringify(value.slice(i, i + 4096)) + ']\n';observe(path,line.length,'c');yield line;}
    yield '["e"]\n';return;
   }
   if (!value || typeof value !== 'object') throw new Error('Unsupported scene value.');
@@ -56,11 +56,13 @@ export function* stateRecords(state) {
 
 export async function encodeWebState(state, progress = () => {}) {
  const compression = new CompressionStream('gzip'), writer = compression.writable.getWriter();
- const blocks = [];let bytes = 0;
+ const blocks = [];let bytes = 0,gzipBytes=0,reusedStrings=0;const serializedCharsByCategory={};
+ const observe=(path,length,kind)=>{const section=path[0]==='scene'?['images','textures'].includes(path[1])?'sceneTextures':['geometries','rtaMeshes'].includes(path[1])?'sceneGeometry':'sceneMetadata':path[0]||'metadata';serializedCharsByCategory[section]=(serializedCharsByCategory[section]||0)+length;if(kind==='r')reusedStrings++;};
  const draining = (async () => {
   const reader = compression.readable.getReader();
   while (true) {
    const {done, value} = await reader.read();if (done) break;
+   gzipBytes+=value.byteLength;
    // Each base64 piece is independently encoded and decoded; no giant btoa input.
    for (let i = 0; i < value.length; i += 32768) {
     const part = value.subarray(i, i + 32768);
@@ -72,7 +74,7 @@ export async function encodeWebState(state, progress = () => {}) {
  draining.catch(() => {});
  try {
   const encoder = new TextEncoder();let batch = [], length = 0;
-  for (const line of stateRecords(state)) {
+  for (const line of stateRecords(state,observe)) {
    batch.push(line);length += line.length;
    if (length >= 262144) {
     const data = encoder.encode(batch.join(''));await writer.write(data);bytes += data.length;
@@ -85,7 +87,7 @@ export async function encodeWebState(state, progress = () => {}) {
  } catch (error) {await writer.abort(error).catch(() => {});throw error;}
  const header = {format: state.format, version: state.version, units: state.units, up: state.up,
   scene: {object: {children: []}}, storage: {encoding: 'gzip-json-records-v1', parts: blocks.length}};
- return {header, blocks};
+ return {header, blocks,report:{serializedUTF8Bytes:bytes,gzipBytes,reusedStrings,serializedCharsByCategory}};
 }
 
 // Embedded verbatim into the standalone runtime: keep this function self-contained.
