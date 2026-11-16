@@ -35,6 +35,9 @@ def polygon_tiles(points,pad=0):
     return [[xs[i],xs[i+1],zs[j],zs[j+1]] for i in range(len(xs)-1) for j in range(len(zs)-1) if poly.covers(Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2))]
 
 def clear_width(points,minimum):
+    # Coordinates are compared at 1e-6 m, as in ui/orthogonal.js, so floating-point noise at
+    # wall junctions does not create zero-width slivers.
+    points=[(round(p[0],6),round(p[1],6)) for p in points]
     xs=sorted(set(p[0] for p in points));zs=sorted(set(p[1] for p in points));poly=Polygon(points)
     cells={(i,j) for i in range(len(xs)-1) for j in range(len(zs)-1) if poly.covers(Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2))}
     for i,j in cells:

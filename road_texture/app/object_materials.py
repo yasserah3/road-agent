@@ -3,6 +3,7 @@ from pathlib import Path
 import copy
 import io
 import json
+import shutil
 import uuid
 import numpy as np
 from PIL import Image, ImageOps
@@ -125,7 +126,8 @@ def remap_udim(doc, blob, primitive, columns, rows):
     types={5126:np.dtype('<f4'),5123:np.dtype('<u2'),5121:np.dtype('u1')};dtype=types.get(a['componentType'])
     if dtype is None or a.get('sparse'):raise ValueError('Convert sparse or compressed UVs to ordinary UVs before assigning a UDIM.')
     start=view.get('byteOffset',0)+a.get('byteOffset',0);stride=view.get('byteStride',dtype.itemsize*2)
-    uv=np.ndarray((a['count'],2),dtype=dtype,buffer=bytes(blob),offset=start,strides=(stride,dtype.itemsize)).astype('float32')
+    # A view of the buffer, not a copy of the whole model for every part.
+    uv=np.ndarray((a['count'],2),dtype=dtype,buffer=memoryview(blob),offset=start,strides=(stride,dtype.itemsize)).astype('float32')
     if a.get('normalized') and a['componentType']!=5126:uv/=np.iinfo(dtype).max
     uv[:,0]/=columns;uv[:,1]=(uv[:,1]+rows-1)/rows
     blob.extend(b'\0'*((-len(blob))%4));start=len(blob);raw=uv.astype('<f4').tobytes();blob.extend(raw)
@@ -197,6 +199,70 @@ def register(app,work,objects,lock,meta_for):
             if folder:
                 import shutil;shutil.rmtree(folder)
             raise HTTPException(400,str(e))
+    def users_of(mid):
+        found=[]
+        for path in objects.glob('*/material-overrides.json'):
+            values=json.loads(path.read_text());slots=[s for s,v in values.items() if v==mid]
+            if slots:found.append((path.parent,values,slots))
+        return found
+    @app.post('/api/object-materials/{mid}/edit')
+    async def edit(mid:str,ops:str=Form(...),files:list[UploadFile]=File(default=[])):
+        """Node view edits: replace, delete or disconnect maps. Every object using the material updates."""
+        from app import material_edit as ME
+        try:
+            safe(mid);folder=library/mid
+            if not (folder/'material.json').exists():raise HTTPException(404,'Material not found.')
+            if len(files)>16:raise ValueError('Replace at most 16 maps at a time.')
+            data=[]
+            for f in files:
+                raw=await f.read(32*1048576+1)
+                if len(raw)>32*1048576:raise ValueError('Use images below 32 MB.')
+                data.append(raw)
+            operations=json.loads(ops)
+            def run():
+                with lock:
+                    meta=json.loads((folder/'material.json').read_text());backup=folder/'.edit-backup'
+                    shutil.rmtree(backup,ignore_errors=True);shutil.copytree(folder,backup,ignore=shutil.ignore_patterns('.edit-backup'))
+                    try:
+                        meta=ME.apply_edits(folder,meta,operations,data);save_json(folder/'material.json',meta)
+                        updated=[]
+                        for target,_,_ in users_of(mid):
+                            rebuild(target,library);m=meta_for(target.name)
+                            if m:m['content_revision']=uuid.uuid4().hex[:12];save_json(target/'meta.json',m)
+                            updated.append(target.name)
+                    except Exception:
+                        for p in folder.iterdir():
+                            if p.name!='.edit-backup':shutil.rmtree(p) if p.is_dir() else p.unlink()
+                        for p in backup.iterdir():shutil.move(str(p),folder/p.name)
+                        raise
+                    finally:shutil.rmtree(backup,ignore_errors=True)
+                    return {'material':meta,'objects':updated}
+            from starlette.concurrency import run_in_threadpool
+            return await run_in_threadpool(run)
+        except (ValueError,TypeError,KeyError,json.JSONDecodeError) as e:raise HTTPException(400,str(e))
+    @app.post('/api/object-materials/{mid}/duplicate')
+    def make_unique(mid:str,payload:dict):
+        """A copy for one object's slot, so editing it changes only that object."""
+        from app import material_edit as ME
+        try:
+            safe(mid)
+            if not (library/mid/'material.json').exists():raise HTTPException(404,'Material not found.')
+            name=payload.get('name');name=name.strip() if isinstance(name,str) and name.strip() else None
+            with lock:return ME.duplicate(library,mid,name)
+        except ValueError as e:raise HTTPException(400,str(e))
+    @app.get('/api/object-materials/{mid}/source/{channel}')
+    def source_image(mid:str,channel:str):
+        from app import material_edit as ME
+        try:safe(mid)
+        except ValueError as e:raise HTTPException(400,str(e))
+        folder=library/mid
+        if channel not in ME.SOURCES or not (folder/'material.json').exists():raise HTTPException(404,'Map not found.')
+        with lock:
+            meta=json.loads((folder/'material.json').read_text())
+            if 'sources' not in meta:ME.ensure_sources(folder,meta);save_json(folder/'material.json',meta)
+        path=folder/'sources'/(channel+'.png')
+        if not path.exists():raise HTTPException(404,'Map not found.')
+        return FileResponse(path,media_type='image/png',headers={'Cache-Control':'no-store'})
     @app.delete('/api/object-materials/{mid}')
     def remove_material(mid:str,force:bool=False):
         """Delete a library material. Objects still using it are listed first; with force,
@@ -206,10 +272,7 @@ def register(app,work,objects,lock,meta_for):
         folder=library/mid
         if not (folder/'material.json').exists():raise HTTPException(404,'Material not found.')
         with lock:
-            users=[]
-            for path in objects.glob('*/material-overrides.json'):
-                values=json.loads(path.read_text());slots=[s for s,v in values.items() if v==mid]
-                if slots:users.append((path.parent,values,slots))
+            users=users_of(mid)
             if users and not force:
                 raise HTTPException(409,{'message':'This material is used by objects.','objects':[{'id':f.name,'name':(meta_for(f.name) or {}).get('name',f.name),'slots':len(s)} for f,_,s in users]})
             for target,values,slots in users:
@@ -229,7 +292,7 @@ def register(app,work,objects,lock,meta_for):
         if channel not in ('thumb','base_color','normal','metallic_roughness','specular','ambient_occlusion','height'):raise HTTPException(404,'Map not found.')
         path=library/mid/(channel+'.png')
         if not path.exists():raise HTTPException(404,'Map not found.')
-        return FileResponse(path,media_type='image/png')
+        return FileResponse(path,media_type='image/png',headers={'Cache-Control':'no-cache'})
     @app.get('/api/objects/{oid}/materials')
     def slots(oid:str):
         try:

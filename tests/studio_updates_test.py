@@ -125,6 +125,43 @@ class StudioUpdates(unittest.TestCase):
         self.assertIsNone(slots['slots'][0]['replacement']);self.assertEqual(slots['slots'][0]['name'],original)
         self.assertEqual(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':'Plain'}).status_code,400)
 
+    def test_node_edits_replace_delete_and_disconnect_maps_everywhere_and_unique_copies_stay_separate(self):
+        scene,oid,_=self.imported()
+        assignments=[{'channel':'base_color','tile':1001},{'channel':'roughness','tile':1001},{'channel':'height','tile':1001}]
+        m=self.ok(self.client.post('/api/object-materials',data={'name':'Plaster','kind':'standard','assignments':json.dumps(assignments)},files=[('files',(f'm{i}.png',png(c),'image/png')) for i,c in enumerate([(200,40,40),(60,60,60),(90,90,90)])]))
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}))
+        folder=Path(self.temp.name)/'objects'/oid;lib=Path(self.temp.name)/'object-materials'/m['id']
+        # Older materials split into per-channel sources on first view.
+        rough=np.asarray(Image.open(io.BytesIO(self.client.get(f"/api/object-materials/{m['id']}/source/roughness").content)))
+        self.assertEqual(int(rough.mean()),60)
+        self.assertEqual(self.client.get(f"/api/object-materials/{m['id']}/source/metallic").status_code,404)
+        ops=[{'op':'replace','channel':'normal','file':0,'normal_convention':'opengl'},{'op':'unlink','channel':'roughness'},{'op':'remove','channel':'height'},{'op':'replace','channel':'base_color','file':1}]
+        result=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps(ops)},files=[('files',('n.png',png((128,128,255)),'image/png')),('files',('b.png',png((10,200,10)),'image/png'))]))
+        meta=result['material'];self.assertEqual(result['objects'],[oid])
+        self.assertIn('normal',meta['channels']);self.assertNotIn('height',meta['channels']);self.assertNotIn('height',meta['sources'])
+        self.assertEqual(meta['unlinked'],['roughness']);self.assertIn('roughness',meta['sources'],'a disconnected map is kept')
+        packed=np.asarray(Image.open(lib/'metallic_roughness.png'));self.assertEqual(int(packed[...,1].mean()),128,'disconnected roughness renders at 0.5')
+        self.assertEqual(tuple(np.asarray(Image.open(lib/'base_color.png'))[0,0][:3]),(10,200,10))
+        self.assertFalse((lib/'height.png').exists())
+        d,b=NG.read(folder/'material-derived.glb');mat=next(x for x in d['materials'] if x.get('name')=='Plaster')
+        self.assertIn('normalTexture',mat);self.assertNotIn('extras',mat,'deleted height is gone from the object')
+        # Connect roughness again.
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'roughness'}])}))['material']
+        self.assertEqual(meta['unlinked'],[]);self.assertEqual(int(np.asarray(Image.open(lib/'metallic_roughness.png'))[...,1].mean()),60)
+        # Bad edits change nothing.
+        before=(lib/'material.json').read_text()
+        self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'height'}])}).status_code,400)
+        self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'replace','channel':'normal','file':0}])},files=[('files',('n.png',png((1,2,3)),'image/png'))]).status_code,400)
+        self.assertEqual((lib/'material.json').read_text(),before)
+        # A unique copy for this object: editing it leaves the original alone.
+        copy=self.ok(self.client.post(f"/api/object-materials/{m['id']}/duplicate",json={}))
+        self.assertNotEqual(copy['id'],m['id']);self.assertTrue(copy['name'].endswith('(unique)'))
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':copy['id']}))
+        self.ok(self.client.post(f"/api/object-materials/{copy['id']}/edit",data={'ops':json.dumps([{'op':'remove','channel':'normal'}])}))
+        self.assertIn('normal',json.loads((lib/'material.json').read_text())['channels'])
+
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)

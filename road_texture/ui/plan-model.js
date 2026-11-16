@@ -50,6 +50,8 @@ export function roomPlan(s){
 export const outerRect=r=>({x:r.rect.x,z:r.rect.z,w:r.rect.w+r.thickness,l:r.rect.l+r.thickness});
 export function wallLabel(s,w){const refs=s.rooms.flatMap(r=>r.boundary.filter(e=>e.wall_id===w.id).map(e=>r.name));return `${refs.join(' ↔ ')} · ${near(w.start.z,w.end.z)?'horizontal':'vertical'} ${s.walls.indexOf(w)+1}${refs.length===2?' (shared)':''}`;}
 
+// Builds a storey's walls and rooms from rectangles ({room, rect}) or shaped rooms ({room, points}).
+export function planFromRegions(s,regions,t){return rebuild(s,regions,t);}
 // Rebuild on a detached copy; segment inheritance keeps world-space openings intact.
 function rebuild(s,regions,t,inherit={}){
  const old=s.walls,oldUses=new Map(old.map(w=>[w.id,s.rooms.flatMap(r=>r.boundary.filter(e=>e.wall_id===w.id).map(e=>({room:r.id,reversed:e.reversed})))]));

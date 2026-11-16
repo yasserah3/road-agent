@@ -190,8 +190,22 @@ class WorkshopItem(Record):
     sport: Literal['basketball','football','pool'] = 'basketball'
 
 
+class GeneratorCore(Record):
+    x0: Annotated[float, Field(strict=False, ge=-5000, le=5000, allow_inf_nan=False)]
+    x1: Annotated[float, Field(strict=False, ge=-5000, le=5000, allow_inf_nan=False)]
+
+
+class Generator(Record):
+    """How an apartment-preset storey was laid out, so it can be laid out again."""
+    kind: Literal['ground', 'apartments', 'roof']
+    seed: Annotated[int, Field(strict=True, ge=0, le=2**32)]
+    outline: Annotated[list[Annotated[list[Annotated[float, Field(ge=-5000, le=5000, allow_inf_nan=False)]], Field(min_length=2, max_length=2)]], Field(min_length=4, max_length=128)]
+    core: GeneratorCore | None = None
+
+
 class Storey(Record):
     free_build: bool = False
+    generator: Generator | None = None
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
     height_m: Height = 3.0
@@ -392,6 +406,8 @@ def check(raw, building_id=None):
             for wall in s.get('walls') or []:
                 if wall.get('kit_asset_id') is None:wall.pop('kit_asset_id',None)
             if s.get('workshop') is None:s.pop('workshop',None)
+            if s.get('generator') is None:s.pop('generator',None)
+            elif s['generator'].get('core') is None:s['generator'].pop('core',None)
             if s.get('stairs') is None:s.pop('stairs',None)
             for stair in s.get('stairs') or []:
                 if stair.get('spiral_radius_m') is None:stair.pop('spiral_radius_m',None)
