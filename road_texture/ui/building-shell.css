@@ -219,3 +219,13 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #pane-create .dc-mode-button[aria-pressed=true]{background:#2f6fb3;border-color:#4a8bd0;color:#fff}
 #pane-create .dc-check{display:flex;align-items:center;gap:5px;font-size:12px;color:#c9d4de;white-space:nowrap;margin-left:6px}
 #modularInspector .modular-tools{display:none!important}
+
+/* Properties: the level's basics first; each tool group folded under a plain name, shown only
+   when it has something for the selected level. */
+#dcInspector .dc-more{border-top:1px solid var(--line,#3c4652);padding:4px 0;margin-top:6px}
+#dcInspector .dc-more>summary{cursor:pointer;font-weight:600;font-size:12.5px;padding:6px 0;color:var(--text,#e3edf5)}
+#dcInspector .dc-more:not(:has(>:not(summary):not([hidden]))){display:none}
+#dcInspector .dc-more>section>b:first-child{display:none}
+#partInspector .panel-h small{display:block;font-weight:400;color:var(--faint,#8d9aa8)}
+#partInspector .btn{width:100%;margin-top:6px}
+#pane-create .dc-check select{background:#1d242b;color:#c9d4de;border:1px solid #4b5e70;border-radius:5px;padding:4px 6px;font:inherit;font-size:12px}

@@ -171,6 +171,26 @@ function apartmentLayout(centre, rng, t, core, number) {
   return {regions, roles, units, core: inside ? core : null};
 }
 
+const SIGNS = ['brick-warm', 'paint-sage', 'slate', 'charcoal', 'oak', 'render-white'], AWNINGS = ['charcoal', 'paint-sage', 'oak', 'brick-warm'];
+function addFeature(s, f) { s.features.push(f); try { featureBoxes(s); return true; } catch (_) { s.features.pop(); return false; } }
+function shopfront(s, w, top, rng) {
+  const inset = w.wall.thickness_m / 2 + .05, width = round(w.length - 2 * inset), H = s.height_m;
+  addFeature(s, {...createFeature('cladding', w.wall.id), name: 'Awning', offset_m: round(inset), width_m: width, base_m: round(top + .02), height_m: .1, thickness_m: .5, material_id: rng.pick(AWNINGS)});
+  addFeature(s, {...createFeature('cladding', w.wall.id), name: 'Shop sign', offset_m: round(inset + .15), width_m: round(width - .3), base_m: round(top + .17), height_m: round(Math.min(.7, H - top - .27)), thickness_m: .12, material_id: rng.pick(SIGNS)});
+}
+// A counter towards the back and shelves along the side walls (and the back wall when no door
+// to the storage room is there), seen through the shop window.
+function shopInterior(s, plan, id, roles, rng) {
+  const r = plan.regions.find(x => x.room.id === id), t = plan.thickness, [x0, x1, z0, z1] = r.bounds;
+  const ix0 = x0 + t / 2, ix1 = x1 - t / 2, iz0 = z0 + t / 2, iz1 = z1 - t / 2, W = ix1 - ix0, D = iz1 - iz0;
+  if (W < 2.6 || D < 3.5) return;
+  const counter = Math.min(2.4, W - 1.6);
+  addFeature(s, {...createFeature('column'), name: 'Counter', x: round(ix0 + .8 + counter / 2 + rng.range(0, Math.max(0, W - 1.6 - counter))), z: round(iz0 + D * .62), width_m: round(counter), depth_m: .6, height_m: 1.0, own_height: true, material_id: rng.pick(['oak', 'charcoal', 'render-white'])});
+  const shelf = rng.pick(['oak', 'charcoal', 'slate']), length = round(D - 2.2);
+  for (const x of [ix0 + .25, ix1 - .25]) if (length > 1) addFeature(s, {...createFeature('column'), name: 'Shelves', x: round(x), z: round(iz0 + 1.2 + length / 2), width_m: .4, depth_m: length, height_m: 2.0, own_height: true, material_id: shelf});
+  const storage = [...roles].some(([, role]) => role === 'storage:' + id);
+  if (!storage && W > 2.2) addFeature(s, {...createFeature('column'), name: 'Shelves', x: round((ix0 + ix1) / 2), z: round(iz1 - .25), width_m: round(W - 1.4), depth_m: .4, height_m: 2.0, own_height: true, material_id: shelf});
+}
 function groundOpenings(s, plan, roles, rng) {
   const H = s.height_m;
   for (const [id, role] of roles) {
@@ -178,15 +198,17 @@ function groundOpenings(s, plan, roles, rng) {
     if (role === 'shop' || role === 'lobby') {
       for (const w of walls.filter(w => w.exterior && w.side === 'front')) {
         if (role === 'lobby') { const door = Math.min(1.8, w.length - 1); place(s, w.wall, 'door', door, 2.4, 0); continue; }
-        // Shopfront: a door at one end, glazing panes across the rest.
-        const door = 1.2, doorAt = rng.chance(.5) ? null : 0, margin = w.wall.thickness_m / 2 + .15, sill = .35, height = Math.min(2.6, H - sill - .3);
-        const atStart = doorAt === 0 || w.length < 4.5;
-        place(s, w.wall, 'door', door, Math.min(2.5, H - .3), 0, atStart ? margin : w.length - margin - door);
-        const from = atStart ? margin + door + .2 : margin, to = atStart ? w.length - margin : w.length - margin - door - .2, run = to - from;
-        const panes = Math.max(1, Math.ceil(run / 2.6)), pane = (run - .15 * (panes - 1)) / panes;
-        if (pane >= .6) for (let i = 0; i < panes; i++) place(s, w.wall, 'window', pane, height, sill, from + i * (pane + .15));
+        // Shopfront: glass from just above the floor to the sign zone across the whole front,
+        // the door set into it; a sign board above and an awning over the glass.
+        const door = 1.2, margin = w.wall.thickness_m / 2 + .12, top = round(H - 1), sill = .1, atStart = rng.chance(.5) || w.length < 4.5;
+        place(s, w.wall, 'door', door, top, 0, atStart ? margin : w.length - margin - door);
+        const from = atStart ? margin + door + .12 : margin, to = atStart ? w.length - margin : w.length - margin - door - .12, run = to - from;
+        const panes = Math.max(1, Math.ceil(run / 2.4)), pane = (run - .12 * (panes - 1)) / panes;
+        if (pane >= .6) for (let i = 0; i < panes; i++) place(s, w.wall, 'window', pane, top - sill, sill, from + i * (pane + .12));
+        shopfront(s, w, top, rng);
       }
       for (const w of walls.filter(w => w.exterior && (w.side === 'left' || w.side === 'right') && w.length > 3.5)) windows(s, w.wall, {width: 1.2, height: 1.6, sill: 1.4, spacing: 3.2});
+      if (role === 'shop') shopInterior(s, plan, id, roles, rng);
     }
     if (role.startsWith('storage:')) {
       const shop = role.slice(8), shared = walls.find(w => w.other === shop);

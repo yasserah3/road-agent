@@ -18,7 +18,7 @@ export function featureBoxes(s,base=0){
   if(f.balcony_type!=='interior'&&(f.balcony_room_id||f.balcony_parent_id))throw new Error('Only an interior balcony can own a recessed room.');
   if(typeof f.railing!=='boolean')throw new Error('Railing must be on or off.');
   finite(f.x,-5000,5000,'Column X');finite(f.z,-5000,5000,'Column Z');finite(f.width_m,.1,200,'Width');finite(f.depth_m,.1,10,'Depth');finite(f.thickness_m,.01,.5,'Panel/slab thickness');finite(f.offset_m,0,10000,'Wall offset');finite(f.railing_height_m,.4,2,'Railing height');
-  const column=['column','wall-column'].includes(f.kind),bottom=f.kind==='cladding'?(f.base_m??0):0;finite(bottom,0,s.height_m,'Cladding base');const h=column?s.height_m:(f.height_m??s.height_m-bottom);finite(h,.1,s.height_m-bottom,'Height');
+  const column=['column','wall-column'].includes(f.kind),bottom=f.kind==='cladding'?(f.base_m??0):0;finite(bottom,0,s.height_m,'Cladding base');const h=column?(f.kind==='column'&&f.own_height&&f.height_m!=null?f.height_m:s.height_m):(f.height_m??s.height_m-bottom);finite(h,.1,s.height_m-bottom,'Height');
   if(f.kind==='column'){
    const r={x:f.x,z:f.z,w:f.width_m,l:f.depth_m},ps=rectPoints(r);
    if(!plan.regions.some(r=>coverage([ps],{subtract:coverage([r.points],{pad:-plan.thickness/2}).loops}).cells.size===0))throw new Error('Place the entire interior column inside one clear room floor.');

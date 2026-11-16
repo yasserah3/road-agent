@@ -93,9 +93,27 @@ export function createModularEditor({state,changed,pushUndo,flushSaves,cancelDra
  // Grid: 0.5 m when Snap to grid is on, else 0.1 m; Ctrl or Alt held: 1 cm. While drawing a run of
  // walls, coming near its first point snaps there, so the loop closes exactly.
  const CLOSE_M=.35;
- function point(e){const p=onPlane(e,base());if(!p)return null;const free=e.ctrlKey||e.altKey,step=free? .01:($('snapGrid')?.checked??true)? .5:.1;
+ // Snap (one mode at a time): Grid, the 0.5 m grid; Edges, onto the nearest wall line; Points,
+ // onto the nearest wall end or corner (this floor and the one below); Off, to the centimetre.
+ // Ctrl or Alt held: no snapping.
+ function snapTargets(){
+  const B=state(),floors=[current(),B.cur?.storeys[B.sel-1]].filter(Boolean),segments=[],points=[];
+  for(const s of floors){
+   for(const w of s.walls||[]){segments.push([w.start,w.end]);points.push(w.start,w.end);}
+   for(const it of s.workshop||[]){
+    if(it.kind==='wall'&&it.points?.length===2){const [a,b]=it.points,n=Math.hypot(b.x-a.x,b.z-a.z)||1,t=(it.thickness_m||0)/2,ux=(b.x-a.x)/n,uz=(b.z-a.z)/n,c=[{x:a.x+ux*t,z:a.z+uz*t},{x:b.x-ux*t,z:b.z-uz*t}];segments.push(c);points.push(...c);}
+    else if(it.points?.length>2)it.points.forEach((p,i)=>{points.push(p);segments.push([p,it.points[(i+1)%it.points.length]]);});
+   }
+   if(s.footprint?.rect&&!s.walls?.length){const r=s.footprint.rect,c=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>({x:r.x+a*r.w/2,z:r.z+b*r.l/2}));points.push(...c);c.forEach((p,i)=>segments.push([p,c[(i+1)%4]]));}
+  }
+  return {segments,points};
+ }
+ const near=(e,p,q,reach)=>Math.hypot(p.x-q.x,p.z-q.z)<reach||nearOnScreen(e,q);
+ function point(e){const p=onPlane(e,base());if(!p)return null;const free=e.ctrlKey||e.altKey,snapMode=free?'off':($('snapMode')?.value||'grid'),step=snapMode==='grid'?.5:snapMode==='off'?.01:.1;
   const q={x:Math.round(p.x/step)*step,z:Math.round(p.z/step)*step};
   if(!free&&mode==='wall'&&chain&&start&&chain.count>=2&&(Math.hypot(q.x-chain.first.x,q.z-chain.first.z)<1e-6||Math.hypot(p.x-chain.first.x,p.z-chain.first.z)<Math.max(CLOSE_M,step)||nearOnScreen(e,chain.first)))return {...chain.first,closes:true};
+  if(snapMode==='points'){let best=null;for(const c of snapTargets().points){const d=Math.hypot(p.x-c.x,p.z-c.z);if(near(e,p,c,.6)&&(!best||d<best.d))best={...c,d};}if(best)return {x:best.x,z:best.z,snapped:'point'};}
+  if(snapMode==='edges'){let best=null;for(const [a,b] of snapTargets().segments){const dx=b.x-a.x,dz=b.z-a.z,l2=dx*dx+dz*dz||1,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/l2)),c={x:a.x+dx*t,z:a.z+dz*t},d=Math.hypot(p.x-c.x,p.z-c.z);if(near(e,p,c,.5)&&(!best||d<best.d))best={...c,d};}if(best)return {x:Math.round(best.x*100)/100,z:Math.round(best.z*100)/100,snapped:'edge'};}
   return q;}
  // Within 14 screen pixels of a point: closing works the same from any camera angle.
  function nearOnScreen(e,at){const r=canvas.getBoundingClientRect(),v=new THREE.Vector3(at.x,base(),at.z).project(camera);return v.z<1&&Math.hypot((v.x+1)/2*r.width+r.left-e.clientX,(1-v.y)/2*r.height+r.top-e.clientY)<14;}
@@ -105,7 +123,7 @@ export function createModularEditor({state,changed,pushUndo,flushSaves,cancelDra
   }else if(item.points.length){const shape=new THREE.Shape(item.points.map(p=>new THREE.Vector2(p.x,-p.z)));const geom=new THREE.ExtrudeGeometry(shape,{depth:item.kind==='slab'?item.thickness_m:current().height_m,bevelEnabled:false});geom.rotateX(-Math.PI/2);geom.translate(0,item.kind==='slab'?base()-item.thickness_m:base(),0);ghost.add(new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color:0x39aaff,emissive:0x1599ff,emissiveIntensity:1,transparent:true,opacity:.38,depthWrite:false,side:THREE.DoubleSide})));}
  }
  function blueWall(a,b){const it=draft('wall');it.points=[a,b];it.asset_id=entry()?.kind==='wall'?entry().id:null;if(!it.asset_id){const dx=b.x-a.x,dz=b.z-a.z,n=Math.hypot(dx,dz);if(n<.01)return;const t=it.thickness_m/2;it.points=[{x:a.x-dz/n*t,z:a.z+dx/n*t},{x:b.x-dz/n*t,z:b.z+dx/n*t},{x:b.x+dz/n*t,z:b.z-dx/n*t},{x:a.x+dz/n*t,z:a.z-dx/n*t}];it.kind='column';}previewWall(it);}
- function cursor(p){clear(ghost);const mesh=new THREE.Mesh(new THREE.CylinderGeometry(.035,.035,current().height_m,10),new THREE.MeshStandardMaterial({color:0x4ab6ff,emissive:0x149cff,emissiveIntensity:2,transparent:true,opacity:.65,depthWrite:false}));mesh.position.set(p.x,base()+current().height_m/2,p.z);ghost.add(mesh);}
+ function cursor(p){clear(ghost);const snappedColour=p.snapped?0x4fe08a:0x4ab6ff;const mesh=new THREE.Mesh(new THREE.CylinderGeometry(p.snapped?.06:.035,p.snapped?.06:.035,current().height_m,10),new THREE.MeshStandardMaterial({color:snappedColour,emissive:p.snapped?0x22c060:0x149cff,emissiveIntensity:2,transparent:true,opacity:.65,depthWrite:false}));mesh.position.set(p.x,base()+current().height_m/2,p.z);ghost.add(mesh);}
  function edgeHandles(){clear(handles);const it=chosen();if(!expanded||!it)return;
  let y=base(),height=it.kind==='slab'?.04:current().height_m;if(it.cage){const bounds=new THREE.Box3();for(const n of group.children.filter(n=>n.userData.workshop_id===it.id))bounds.expandByObject(n);if(!bounds.isEmpty()){y=bounds.min.y;height=bounds.max.y-bounds.min.y;}}const points=it.points||[];if(!points.length)return;
  const edges=it.kind==='wall'?[[points[0],points[0],0],[points[1],points[1],1],[points[0],points[1],2]]:points.map((p,i)=>[p,points[(i+1)%points.length],i]);
@@ -121,8 +139,9 @@ export function createModularEditor({state,changed,pushUndo,flushSaves,cancelDra
   try{
    if(mode==='wall'||mode==='slab'){
     if(!start){start={x:p.x,z:p.z};if(mode==='wall')chain={first:{x:p.x,z:p.z},count:0,corners:[{x:p.x,z:p.z}]};feedback='First point set. Move to preview; click the second point to build.';cursor(p);}else{const it=draft(mode);it.points=mode==='wall'?[start,{x:p.x,z:p.z}]:outline(start,p);if(mode==='wall'&&Math.hypot(p.x-start.x,p.z-start.z)<.1)throw new Error('Move at least 0.1 m.');it.asset_id=entry()?.kind===mode?entry().id:null;
-     // Joined plain walls overlap by half their thickness, so corners are closed, not notched.
-     if(mode==='wall'&&!it.asset_id){const [a,b]=it.points,n=Math.hypot(b.x-a.x,b.z-a.z),t=it.thickness_m/2,ux=(b.x-a.x)/n,uz=(b.z-a.z)/n;if(chain?.count)it.points[0]={x:a.x-ux*t,z:a.z-uz*t};if(p.closes)it.points[1]={x:b.x+ux*t,z:b.z+uz*t};}
+     // Every wall (plain or kit) reaches half its thickness past both clicked points, so walls
+     // meeting at a corner or a T overlap there and the corner is solid, never notched.
+     if(mode==='wall'){const [a,b]=it.points,n=Math.hypot(b.x-a.x,b.z-a.z),t=it.thickness_m/2,ux=(b.x-a.x)/n,uz=(b.z-a.z)/n;it.points=[{x:a.x-ux*t,z:a.z-uz*t},{x:b.x+ux*t,z:b.z+uz*t}];}
      commit(it);clear(ghost);
      if(mode==='wall'&&$('modContinuous').checked&&!p.closes&&chain){chain.count++;chain.corners.push({x:p.x,z:p.z});start={x:p.x,z:p.z};feedback='Wall built. Click the next corner; come back to the first point to close the floor. Escape or right-click ends the run.';cursor(p);}
      else{const closed=!!p.closes;endChain();feedback=closed?'Loop closed: the walls meet at the first point. Click to start a new run.':'Part built. Click a new start point, or choose Select / move.';}}return true;
