@@ -126,6 +126,7 @@ class Feature(Record):
     balcony_parent_id: EntityId | None = None
     base_m: Annotated[float, Field(strict=True,ge=0,le=100,allow_inf_nan=False)] | None = None
     railing: bool = True
+    own_height: bool = False
     railing_height_m: Annotated[float, Field(strict=True,ge=.4,le=2,allow_inf_nan=False)] = 1.1
     railing_material_id: MaterialId | None = 'charcoal'
 
@@ -418,7 +419,12 @@ def check(raw, building_id=None):
             for f in s.get('features') or []:
                 for key in ('base_m','balcony_type','balcony_room_id','balcony_parent_id'):
                     if f.get(key) is None:f.pop(key,None)
-                if f['kind'] in ('column','wall-column'):f['height_m']=None
+                # Columns follow their floor's height, unless an interior column has its own
+                # (own_height: a counter, shelves, rooftop units).
+                if f.get('own_height') and f['kind']=='column':f['own_height']=True
+                else:
+                    f.pop('own_height',None)
+                    if f['kind'] in ('column','wall-column'):f['height_m']=None
         return result
     except ValidationError as exc:
         raise ValueError("; ".join(f"{'.'.join(map(str, e['loc'])) or 'building'}: {e['msg']}" for e in exc.errors())) from exc

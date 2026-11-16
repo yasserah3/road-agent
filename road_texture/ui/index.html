@@ -1415,15 +1415,21 @@
       <section class="panel">
         <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">
-          <section id="bdWallProperties" hidden aria-label="Interior wall drawing">
-            <b>Draw interior walls</b>
-            <div class="field"><label for="wallDrawingMode">Drawing mode</label><select id="wallDrawingMode"><option value="room">Room from corner / wall</option><option value="straight">Straight partition</option></select></div>
-            <div class="note" id="wallDrawingFeedback" role="status"></div>
-            <button type="button" class="btn secondary" id="btnWallStart">Start wall drawing</button>
-            <button type="button" class="btn secondary" id="btnWallDone" hidden>Finish drawing</button>
-            <button type="button" class="btn secondary" id="btnWallView" hidden>Free view</button>
-            <div class="note">Drag diagonally from a corner to add two walls, or from a wall to add three. Existing walls close the new room. Each room keeps its own floor finish. Straight partition remains available above. Hold Ctrl or Alt for finer placement. Finish drawing or Escape restores the previous view.</div>
-          </section>
+          <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
+          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled></div>
+          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled></div>
+          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled></div>
+          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled></div>
+          <div class="btn-row"><button type="button" class="btn secondary" id="btnLvDraw" disabled>Draw footprint</button><button type="button" class="btn secondary" id="btnLvSame" disabled>Match below</button></div>
+          <button type="button" class="btn secondary" id="btnLvDelete" disabled>Delete level</button>
+          <div class="note" id="bdLvNote"></div>
+          <details class="dc-more"><summary>Rooms on this floor</summary>
+          <div id="bdRoomProperties" hidden>
+            <div class="field"><label for="roomName">Room name</label><input type="text" id="roomName" maxlength="80"></div>
+            <div class="field"><label for="roomWallThickness">Wall thickness (m)</label><input type="number" id="roomWallThickness" min="0.02" max="5" step="0.05"></div>
+            <div class="field"><label for="roomSlabThickness">Floor slab (m)</label><input type="number" id="roomSlabThickness" min="0.02" max="5" step="0.05"></div>
+            <div class="note" id="bdRoomInterior"></div>
+          </div>
           <section id="bdPlanProperties" hidden aria-label="Rooms on this storey">
             <b>Rooms on this storey</b>
             <div class="field"><label for="roomSelect">Selected room</label><select id="roomSelect"></select></div>
@@ -1439,36 +1445,19 @@
             <button type="button" class="btn secondary" id="btnRoomDelete">Delete selected room</button>
             <div class="note" id="planFeedback" role="status"></div>
           </section>
-          <section id="bdStoreyProperties" aria-label="Storey tools">
-            <b>Storey tools</b>
-            <button type="button" class="btn secondary" id="btnStoreyCopy">Duplicate storey above</button>
-            <div class="field"><label for="storeyVisibility">Show storeys</label><select id="storeyVisibility"><option value="all">All storeys</option><option value="below">Active and below</option><option value="active">Active storey only</option></select></div>
-            <div class="note">Visibility affects this editor only. Export includes every storey. Height is finished floor to finished floor.</div>
+          </details>
+          <details class="dc-more"><summary>Interior walls</summary>
+          <section id="bdWallProperties" hidden aria-label="Interior wall drawing">
+            <b>Draw interior walls</b>
+            <div class="field"><label for="wallDrawingMode">Drawing mode</label><select id="wallDrawingMode"><option value="room">Room from corner / wall</option><option value="straight">Straight partition</option></select></div>
+            <div class="note" id="wallDrawingFeedback" role="status"></div>
+            <button type="button" class="btn secondary" id="btnWallStart">Start wall drawing</button>
+            <button type="button" class="btn secondary" id="btnWallDone" hidden>Finish drawing</button>
+            <button type="button" class="btn secondary" id="btnWallView" hidden>Free view</button>
+            <div class="note">Drag diagonally from a corner to add two walls, or from a wall to add three. Existing walls close the new room. Each room keeps its own floor finish. Straight partition remains available above. Hold Ctrl or Alt for finer placement. Finish drawing or Escape restores the previous view.</div>
           </section>
-          <section id="bdFinishProperties" hidden aria-label="Room finishes">
-            <b>Room finishes</b>
-            <div class="note" id="finishStyleName">No modular style</div>
-            <div class="field"><label for="finishTarget">Apply to</label><select id="finishTarget"></select></div>
-            <div class="field"><label for="finishInterior">Interior finish</label><select id="finishInterior"></select></div>
-            <div class="field"><label for="finishExterior">Exterior finish</label><select id="finishExterior"></select></div>
-            <div class="field"><label for="finishFloor">Floor finish</label><select id="finishFloor"></select></div>
-            <div class="btn-row"><button type="button" class="btn secondary" id="btnFinishReset">Reset room finishes</button></div>
-            <div class="note" id="finishFeedback" role="status"></div>
-          </section>
-          <section id="bdRoadSceneProperties" hidden aria-label="Road scene preview">
-            <b>Road scene preview</b>
-            <div class="field"><label for="roadPreviewCount">Buildings per side</label><input type="number" id="roadPreviewCount" value="3" min="1" max="8" step="1"></div>
-            <div class="field"><label for="roadPreviewGap">Gap (m)</label><input type="number" id="roadPreviewGap" value="4" min="0" max="100" step="1"></div>
-            <button type="button" class="btn secondary" id="btnBuildingRoadPreview">Preview in road scene</button>
-            <div class="note" id="roadPreviewNote">Publishes this building and opens copies on both sides of a sample road in the 3D tab. Generate retains your actual project placements.</div>
-          </section>
-          <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
-          <div id="bdRoomProperties" hidden>
-            <div class="field"><label for="roomName">Room name</label><input type="text" id="roomName" maxlength="80"></div>
-            <div class="field"><label for="roomWallThickness">Wall thickness (m)</label><input type="number" id="roomWallThickness" min="0.02" max="5" step="0.05"></div>
-            <div class="field"><label for="roomSlabThickness">Floor slab (m)</label><input type="number" id="roomSlabThickness" min="0.02" max="5" step="0.05"></div>
-            <div class="note" id="bdRoomInterior"></div>
-          </div>
+          </details>
+          <details class="dc-more"><summary>Doors &amp; windows</summary>
           <section id="bdOpeningProperties" hidden aria-label="Doors and windows">
             <b>Doors &amp; windows</b>
             <div class="field"><label for="openingSelect">Opening</label><select id="openingSelect"><option value="">Select an opening</option></select></div>
@@ -1483,16 +1472,39 @@
             </div>
             <div class="note" id="openingFeedback" role="status"></div>
           </section>
-          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled></div>
-          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled></div>
-          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled></div>
-          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled></div>
-          <div class="btn-row"><button type="button" class="btn secondary" id="btnLvDraw" disabled>Draw footprint</button><button type="button" class="btn secondary" id="btnLvSame" disabled>Match below</button></div>
-          <button type="button" class="btn secondary" id="btnLvDelete" disabled>Delete level</button>
-          <div class="note" id="bdLvNote"></div>
+          </details>
+          <details class="dc-more"><summary>Finishes</summary>
+          <section id="bdFinishProperties" hidden aria-label="Room finishes">
+            <b>Room finishes</b>
+            <div class="note" id="finishStyleName">No modular style</div>
+            <div class="field"><label for="finishTarget">Apply to</label><select id="finishTarget"></select></div>
+            <div class="field"><label for="finishInterior">Interior finish</label><select id="finishInterior"></select></div>
+            <div class="field"><label for="finishExterior">Exterior finish</label><select id="finishExterior"></select></div>
+            <div class="field"><label for="finishFloor">Floor finish</label><select id="finishFloor"></select></div>
+            <div class="btn-row"><button type="button" class="btn secondary" id="btnFinishReset">Reset room finishes</button></div>
+            <div class="note" id="finishFeedback" role="status"></div>
+          </section>
+          </details>
+          <details class="dc-more"><summary>Copies &amp; visibility</summary>
+          <section id="bdStoreyProperties" aria-label="Storey tools">
+            <b>Storey tools</b>
+            <button type="button" class="btn secondary" id="btnStoreyCopy">Duplicate storey above</button>
+            <div class="field"><label for="storeyVisibility">Show storeys</label><select id="storeyVisibility"><option value="all">All storeys</option><option value="below">Active and below</option><option value="active">Active storey only</option></select></div>
+            <div class="note">Visibility affects this editor only. Export includes every storey. Height is finished floor to finished floor.</div>
+          </section>
+          </details>
+          <details class="dc-more"><summary>Road scene preview</summary>
+          <section id="bdRoadSceneProperties" hidden aria-label="Road scene preview">
+            <b>Road scene preview</b>
+            <div class="field"><label for="roadPreviewCount">Buildings per side</label><input type="number" id="roadPreviewCount" value="3" min="1" max="8" step="1"></div>
+            <div class="field"><label for="roadPreviewGap">Gap (m)</label><input type="number" id="roadPreviewGap" value="4" min="0" max="100" step="1"></div>
+            <button type="button" class="btn secondary" id="btnBuildingRoadPreview">Preview in road scene</button>
+            <div class="note" id="roadPreviewNote">Publishes this building and opens copies on both sides of a sample road in the 3D tab. Generate retains your actual project placements.</div>
+          </section>
+          </details>
         </div>
       </section>
-      <section class="panel">
+      <section class="panel" hidden aria-hidden="true">
         <div class="panel-h">Snapping <small>during drawing</small></div>
         <div class="panel-b">
           <div class="field"><label for="snapBelow">Level below</label><input type="checkbox" id="snapBelow" checked></div>

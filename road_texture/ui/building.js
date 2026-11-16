@@ -1,6 +1,7 @@
 import {createStudioNavigation} from './studio-navigation.js';
 import {createModularEditor} from './modular-editor.js';
 import {createUnitBuilding} from './unit-preset.js';
+import {createPartInspector} from './part-inspector.js';
 import {generateStorey,outlineOf,unitList,cleanOutline,newSeed,HEIGHTS as APT_HEIGHTS} from './apartment-generator.js';
 import {createStairEditor} from './stair-editor.js';
 import {roofGeometry,roofSurfaces,setRoof} from './roof-model.js';
@@ -49,7 +50,7 @@ const HEIGHT = { ground: 4, floor: 3, roof: 1 };            // a new level's hei
 const SNAP_M = 0.5, MIN_M = 1;
 // Snapping while drawing, kept in this browser: to the edges of the floor below (within reach,
 // metres) and to the half-metre grid. Ctrl or Alt held while drawing: free, to the centimetre
-const SNAP = { below: true, reach: 1.0, grid: true };
+const SNAP = { below: false, reach: 1.0, grid: true };   // the Snap choice: Grid
 try{ Object.assign(SNAP, JSON.parse(localStorage.getItem('rta.building.snap') || '{}')); }catch(_){}
 const saveSnap = () => { try{ localStorage.setItem('rta.building.snap', JSON.stringify(SNAP)); }catch(_){} };
 const SIDES = { x0: 'left', x1: 'right', z0: 'front', z1: 'back' };
@@ -314,6 +315,13 @@ function setSnap(key, v){
   if(key === 'below') say(v ? `Snap on: a rectangle's edges within ${m(SNAP.reach)} m of the floor below's edges go onto them.` : 'Snap off: rectangles are drawn without the floor below\'s edges.');
 }
 $('#btnSnap').addEventListener('click', () => setSnap('below', !SNAP.below));
+// Snap (one mode at a time), in the View toolbar group and shared with Free build:
+// Grid (0.5 m), Edges or Points of the walls and the floor below, or Off.
+const snapMode=document.createElement('label');snapMode.className='dc-check';snapMode.title='Snap while drawing. Hold Ctrl or Alt to draw freely.';
+snapMode.innerHTML='Snap <select id="snapMode"><option value="grid">Grid (0.5 m)</option><option value="edges">Edges</option><option value="points">Points (corners)</option><option value="off">Off</option></select>';
+$('#btnSnap').before(snapMode);$('#btnSnap').hidden=true;
+$('#snapMode').addEventListener('change',()=>{const v=$('#snapMode').value;SNAP.grid=v==='grid';SNAP.below=v==='edges'||v==='points';renderAll();});
+let partInspector=null;
 $('#snapBelow').addEventListener('change', () => setSnap('below', $('#snapBelow').checked));
 $('#snapGrid').addEventListener('change', () => setSnap('grid', $('#snapGrid').checked));
 $('#snapReach').addEventListener('input', () => {
@@ -493,6 +501,7 @@ window.addEventListener('pointerup', e => {
     if(moved > 4 || e.target !== renderer.domElement) return;
     if(B.openingTool){openingEditor.place(e);return;}
     const hit=hitAt(e);
+    partInspector?.select(hit);
     if(hit){if(stairEditor?.selectHit(hit))return;if(featureEditor?.selectHit(hit)){renderAll();return;}if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
   }
 });
@@ -534,7 +543,7 @@ function undo(){
   if(!previous){ renderAll(); return; }
   B.redo.push(snapshot(B.cur, B.sel));
   B.sel = restore(B.cur, previous); B.openingId=previous.selected_opening_id || null; B.roomId=previous.selected_room_id||null;
-  say('Undone.');
+  say('Undone.');partInspector?.render();
   wallEditor?.clearFeedback();
   changed();
 }
@@ -547,7 +556,7 @@ function redo(){
   if(!next){ renderAll(); return; }
   B.undo.push(snapshot(B.cur, B.sel));
   B.sel = restore(B.cur, next); B.openingId=next.selected_opening_id || null; B.roomId=next.selected_room_id||null;
-  say('Redone.');wallEditor?.clearFeedback(); changed();
+  say('Redone.');partInspector?.render();wallEditor?.clearFeedback(); changed();
 }
 $('#btnBdRedo').addEventListener('click', redo);
 function changed(){
@@ -1086,6 +1095,7 @@ editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
+partInspector=createPartInspector({state:()=>B,pushUndo,changed,say,host:$('#dcInspector')});
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>{featureEditor?.clearSelection();stairEditor?.clearSelection();},baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
 featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),onStairs:()=>stairEditor?.begin(),clearStairSelection:()=>stairEditor?.clearSelection(),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
@@ -1095,6 +1105,11 @@ styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDraw
 stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
 modularEditor=createModularEditor({state:()=>B,changed,pushUndo,flushSaves,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
+// The editors add their sections to the level box; file each in its folded group, and open the
+// group when its tool starts, so the panel stays short until something needs it.
+{const group=title=>[...document.querySelectorAll('#bdLvBox > details.dc-more')].find(d=>d.querySelector('summary').textContent===title);
+ for(const [id,title] of [['bdPlanProperties','Rooms on this floor'],['bdWallProperties','Interior walls'],['bdOpeningProperties','Doors & windows']]){const el=document.getElementById(id),g=group(title);if(el&&g)g.append(el);}
+ for(const [button,title] of [['#btnWalls','Interior walls'],['#btnDoor','Doors & windows'],['#btnWindow','Doors & windows'],['#btnStyles','Finishes']])$(button)?.addEventListener('click',()=>{const g=group(title);if(g)g.open=true;});}
 const studioNavigation=createStudioNavigation(THREE,camera,controls,{pickRoots:()=>[levelsGroup,modularEditor.pickGroup],groundY:()=>0});
 renderer.domElement.addEventListener('wheel',event=>{if(!B.visible||!controls.enabled)return;event.preventDefault();event.stopImmediatePropagation();studioNavigation.zoom(event.deltaY,event.deltaMode,event.clientX,event.clientY,renderer.domElement.getBoundingClientRect());},{capture:true,passive:false});
 renderAll();

@@ -16,6 +16,12 @@ class FeatureGeometryTests(unittest.TestCase):
         clad=[p for p in py if p['role']=='cladding'];self.assertTrue(clad);self.assertTrue(all(3.5<=p['bounds'][2]<p['bounds'][3]<=5.5 for p in clad))
     def test_columns_inherit_height_and_invalid_partial_cladding_rejects(self):
         b=sample();s=b['storeys'][0];s['features'][0]['height_m']=1;s['height_m']=4;canonical=check(b);self.assertIsNone(canonical['storeys'][0]['features'][0]['height_m']);column=next(p for p in feature_boxes(canonical['storeys'][0]) if p['feature_id']==s['features'][0]['id']);self.assertEqual(column['bounds'][3],4)
+        # An interior column marked own_height (a counter, shelves, rooftop units) keeps its own height.
+        own=next((f for f in s['features'] if f['kind']=='column'),None)
+        if own:
+            own.update(height_m=1.0,own_height=True);kept=next(f for f in check(b)['storeys'][0]['features'] if f['id']==own['id'])
+            self.assertEqual((kept['height_m'],kept['own_height']),(1.0,True));box=next(p for p in feature_boxes(check(b)['storeys'][0]) if p['feature_id']==own['id']);self.assertEqual(box['bounds'][3],1.0)
+            own.update(height_m=None,own_height=False)
         s['features'][2]['base_m']=3.5;s['features'][2]['height_m']=1
         with self.assertRaises(ValueError):check(b)
     def test_roundtrip_and_independent_storey_hosts(self):
