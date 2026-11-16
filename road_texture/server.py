@@ -137,6 +137,8 @@ for d in (UPLOADS, ARTIFACTS, OBJECTS, PACKAGES, BUILDINGS):
 
 mem = Memory(WORK / "memory.db")
 app = FastAPI(title="Road Texture Agent")
+from app import model_uploads
+model_uploads.register(app, WORK)
 ERRORS = WORK / "errors"
 
 

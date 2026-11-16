@@ -18,7 +18,8 @@ def read_glb(raw):
     if magic != 0x46546C67 or version != 2:
         raise ValueError('Choose a glTF 2.0 binary (.glb) model.')
     if length != len(raw):
-        raise ValueError('The GLB file length does not match its header. Re-export the complete model.')
+        detail = 'truncated' if len(raw) < length else 'has trailing data'
+        raise ValueError(f'The GLB file length does not match its header ({detail}): the header declares {length:,} bytes, but {len(raw):,} bytes were received. Check that the upload and FBX conversion completed; the original file is preserved.')
     offset, document, binary = 12, None, None
     while offset < length:
         if offset + 8 > length:

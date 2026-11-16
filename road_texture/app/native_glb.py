@@ -81,11 +81,15 @@ def retain_material_resources(path,source,binary):
 
 def read(path):
  from app.gltf_buffers import read_glb
- return read_glb(Path(path).read_bytes())
+ import mmap
+ with Path(path).open('rb') as stream:
+  if not Path(path).stat().st_size:return read_glb(b'')
+  with mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as raw:return read_glb(raw)
 
 def write(path,d,binary):
- d=copy.deepcopy(d);d['buffers']=[{'byteLength':len(binary)}];j=json.dumps(d,separators=(',',':')).encode();j+=b' '*((-len(j))%4);binary+=b'\0'*((-len(binary))%4)
- Path(path).write_bytes(struct.pack('<III',0x46546c67,2,28+len(j)+len(binary))+struct.pack('<II',len(j),0x4e4f534a)+j+struct.pack('<II',len(binary),0x004e4942)+binary)
+ d=copy.deepcopy(d);d['buffers']=[{'byteLength':len(binary)}];j=json.dumps(d,separators=(',',':')).encode();j+=b' '*((-len(j))%4);padding=b'\0'*((-len(binary))%4)
+ with Path(path).open('wb') as stream:
+  stream.write(struct.pack('<III',0x46546c67,2,28+len(j)+len(binary)+len(padding)));stream.write(struct.pack('<II',len(j),0x4e4f534a));stream.write(j);stream.write(struct.pack('<II',len(binary)+len(padding),0x004e4942));stream.write(binary);stream.write(padding)
 
 def matrix(node):
  if 'matrix' in node:return np.asarray(node['matrix']).reshape(4,4).T

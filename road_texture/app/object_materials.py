@@ -10,7 +10,6 @@ from PIL import Image, ImageOps
 from app import native_glb as NG, material_maps as MM
 
 CHANNELS = tuple(MM.CHANNELS)
-MAX_UPLOAD = 256 * 1048576
 
 def save_json(path, value):
     temp = path.with_suffix('.tmp')
@@ -47,9 +46,10 @@ def material_images(folder, files, assignments, kind):
         key = (channel, tile if kind == 'udim' else 1001)
         if key in occupied: raise ValueError('Duplicate channel / tile assignment.')
         try:
-            with Image.open(io.BytesIO(data)) as im:
+            with Image.open(data if isinstance(data,Path) else io.BytesIO(data)) as im:
                 if im.width * im.height > 64 * 1024 * 1024: raise ValueError('Map exceeds 64 megapixels.')
-                im.load(); image = im.convert('RGBA' if channel == 'base_color' else 'RGB')
+                im.thumbnail((2048,2048),Image.Resampling.LANCZOS)
+                image = im.convert('RGBA' if channel == 'base_color' else 'RGB')
         except (OSError, Image.DecompressionBombError) as e:
             raise ValueError('Cannot decode this map. Convert unsupported EXR or compressed maps to PNG/TIFF.') from e
         if channel == 'normal':
@@ -181,23 +181,34 @@ def register(app,work,objects,lock,meta_for):
         try:return MM.plan(payload.get('filenames',[]),payload.get('kind','standard'))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/object-materials')
-    async def create(files:list[UploadFile]=File(...),assignments:str=Form(...),name:str=Form('Imported material'),kind:str=Form('standard')):
+    async def create(files:list[UploadFile]=File(default=[]),upload_ids:str=Form(''),assignments:str=Form(...),name:str=Form('Imported material'),kind:str=Form('standard')):
         folder=None
         try:
-            if len(files)>128:raise ValueError('Import at most 128 maps at a time.')
+            from app import model_uploads as uploads
+            identities=json.loads(upload_ids) if upload_ids else []
+            if not isinstance(identities,list) or bool(files)==bool(identities):raise ValueError('Choose one set of material maps.')
+            if len(files or identities)>128:raise ValueError('Import at most 128 maps at a time.')
             data=[];total=0
+            if identities:
+                mid=uuid.uuid4().hex[:12];folder=library/mid;folder.mkdir();pending=folder/'pending';pending.mkdir()
+                for index,identity in enumerate(identities):
+                    meta=uploads.info(work,identity);total+=meta['size']
+                    if meta['size']>64*1048576 or total>uploads.limit_bytes():raise ValueError('Use maps below 64 MB each; total upload limit is configured with RTA_MAX_IMPORT_MB.')
+                    path=pending/str(index);uploads.consume(work,identity,path);data.append(path)
             for f in files:
-                raw=await f.read(32*1048576+1);total+=len(raw)
-                if len(raw)>32*1048576 or total>MAX_UPLOAD:raise ValueError('Use maps below 32 MB each and 256 MB total.')
+                raw=await f.read(64*1048576+1);total+=len(raw)
+                if len(raw)>64*1048576 or total>uploads.limit_bytes():raise ValueError('Use maps below 64 MB each; total upload limit is configured with RTA_MAX_IMPORT_MB.')
                 data.append(raw)
-            assigned=json.loads(assignments);mid=uuid.uuid4().hex[:12];folder=library/mid;folder.mkdir()
+            assigned=json.loads(assignments)
+            if folder is None:mid=uuid.uuid4().hex[:12];folder=library/mid;folder.mkdir()
             from starlette.concurrency import run_in_threadpool
             metadata=await run_in_threadpool(material_images,folder,data,assigned,kind)
+            shutil.rmtree(folder/'pending',ignore_errors=True)
             metadata.update(id=mid,name=name[:160],kind=kind,input_channels=sorted({a['channel'] for a in assigned}),thumb=f'/api/object-materials/{mid}/thumb')
             save_json(folder/'material.json',metadata);return metadata
-        except (ValueError,TypeError,KeyError) as e:
+        except (ValueError,TypeError,KeyError,OSError) as e:
             if folder:
-                import shutil;shutil.rmtree(folder)
+                shutil.rmtree(folder)
             raise HTTPException(400,str(e))
     def users_of(mid):
         found=[]

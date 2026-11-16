@@ -197,7 +197,7 @@ class BakeAndSurfaceTests(unittest.TestCase):
         bad = self.client.post('/api/layout-geometry', files={'file': ('api.glb', path.read_bytes(), 'model/gltf-binary')}, data={'resolution': 8192})
         self.assertEqual(bad.status_code, 400)
 
-    def test_real_geometry_keeps_the_model_and_stands_on_its_footprint_centre(self):
+    def test_real_geometry_keeps_source_coordinates_and_allows_explicit_centering(self):
         path = Path(self.temp.name) / 'real.glb'
         triangles = dense_relief(path, n=30)
         job = self.ok(self.client.post('/api/layout-geometry', files={'file': ('real.glb', path.read_bytes(), 'model/gltf-binary')}, data={'mode': 'geometry'}))
@@ -220,7 +220,14 @@ class BakeAndSurfaceTests(unittest.TestCase):
         self.assertEqual(document['accessors'], original['accessors'], 'vertex data unchanged')
         records = NG.records(document)
         lo, hi = np.min([r['lo'] for r in records], 0), np.max([r['hi'] for r in records], 0)
-        np.testing.assert_allclose([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2], 0, atol=1e-6)
+        source_records=NG.records(original)
+        np.testing.assert_allclose(lo,np.min([r['lo'] for r in source_records],0),atol=1e-6)
+        np.testing.assert_allclose(hi,np.max([r['hi'] for r in source_records],0),atol=1e-6)
+        self.assertEqual(self.client.get(item['url']).content,path.read_bytes())
+        centered=self.ok(self.client.post('/api/layout-surfaces/geometry',data={'map_id':result['id'],'preserve_source':'false'}))
+        out.write_bytes(self.client.get(centered['url']).content);cr=NG.records(NG.read(out)[0])
+        clo,chi=np.min([r['lo'] for r in cr],0),np.max([r['hi'] for r in cr],0)
+        np.testing.assert_allclose([(clo[0]+chi[0])/2,clo[1],(clo[2]+chi[2])/2],0,atol=1e-6)
         self.assertIn(item['id'], [l['id'] for l in self.ok(self.client.get('/api/layout-surfaces'))['layouts']])
         self.assertEqual(self.client.post('/api/layout-surfaces/geometry', data={'map_id': 'ffffffffffff'}).status_code, 404)
         self.assertEqual(self.client.post('/api/layout-geometry', files={'file': ('real.glb', path.read_bytes(), 'model/gltf-binary')}, data={'mode': 'other'}).status_code, 400)

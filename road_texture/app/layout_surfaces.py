@@ -81,7 +81,7 @@ def register(app,work,objects,lock,meta_for):
    return await asyncio.to_thread(build)
   except (ValueError,OSError) as e:raise HTTPException(400,str(e)) from e
  @app.post('/api/layout-surfaces/geometry')
- def create_geometry(map_id:str=Form(...),name:str=Form('Layout geometry')):
+ def create_geometry(map_id:str=Form(...),name:str=Form('Layout geometry'),preserve_source:bool=Form(True)):
   """The imported model itself as a layout object: real 3D, nothing simplified."""
   from app import native_glb as NG,layout_geometry as LG
   ISC.safe(map_id);source=Path(work)/'layout-geometry'/map_id/'source.glb'
@@ -97,14 +97,19 @@ def register(app,work,objects,lock,meta_for):
    count=LG.glb_triangles(d)
    if count>LG.MAX_TRIANGLES:raise ValueError(f'Use at most {LG.MAX_TRIANGLES:,} triangles per import.')
    lo=np.min([r['lo'] for r in records],0);hi=np.max([r['hi'] for r in records],0);span=np.maximum(hi-lo,.001)
-   # Same origin as a parallax surface of this model: footprint centre, standing on y=0.
-   center=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);scene=d['scenes'][d.get('scene',0)]
-   d['nodes'].append({'name':name[:160],'translation':(-center).tolist(),'children':list(scene['nodes'])});scene['nodes']=[len(d['nodes'])-1]
-   path=folder/'surface.glb';NG.write(path,d,b);del d,b
-   target=objects/identity;target.mkdir();doc,_=NG.read(path)
+   center=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2])
+   path=folder/'surface.glb'
+   if preserve_source:
+    import shutil
+    shutil.copyfile(source,path)
+   else:
+    scene=d['scenes'][d.get('scene',0)]
+    d['nodes'].append({'name':name[:160],'translation':(-center).tolist(),'children':list(scene['nodes'])});scene['nodes']=[len(d['nodes'])-1]
+    NG.write(path,d,b)
+   target=objects/identity;target.mkdir();doc=d;del b
    ISC.write(target/'native-ref.json',{'source':__import__('os').path.relpath(path,target),'nodes':[r['node'] for r in NG.records(doc)],'transform':np.eye(4).tolist()})
    meta={'name':name[:160],'format':'glb','file':'Real geometry','scale':1,'turn':0,'scene_only':'layout','scene_role':'layout','content_revision':identity,'width_m':float(span[0]),'height_m':float(span[1]),'depth_m':float(span[2]),'properties':{'name':name[:160],'floors':[],'units':[]}};ISC.write(target/'meta.json',meta)
-   result={'id':identity,'object_id':identity,'name':name[:160],'kind':'geometry','triangles':int(count),'url':f'/api/layout-surfaces/{identity}/model',
+   result={'id':identity,'object_id':identity,'name':name[:160],'kind':'geometry','triangles':int(count),'preserve_source':preserve_source,'source_bounds_center':center.tolist(),'default_position':[0,0,0],'url':f'/api/layout-surfaces/{identity}/model',
     'note':f'Real geometry: {count:,} triangles, nothing simplified. HTML exports store it quantized (within 0.25 mm) and compressed.'}
    ISC.write(folder/'layout.json',result);return result
   except (ValueError,OSError) as e:
@@ -123,8 +128,12 @@ def register(app,work,objects,lock,meta_for):
    if not path.exists() or not (root/identity/'layout.json').exists():raise HTTPException(404,'Scene or layout not found.')
    doc=json.loads(path.read_text())
    if payload.get('revision')!=doc['revision']:raise HTTPException(409,'Reopen the scene before adding the layout.')
-   position=payload.get('position',[0,.25,0])
+   surface=json.loads((root/identity/'layout.json').read_text())
+   position=payload.get('position',surface.get('default_position',[0,.25,0]))
    if not isinstance(position,list) or len(position)!=3 or any(not isinstance(v,(int,float)) or not np.isfinite(v) or abs(v)>1e9 for v in position):raise HTTPException(400,'Enter valid X, Y and Z positions.')
+   if surface.get('preserve_source'):
+    # Legacy imported scenes use a floating origin. Apply it equally to this source.
+    position=(np.asarray(position)-np.asarray(doc.get('origin') or [0,0,0])).tolist()
    # Check old saved surfaces too, before changing the target scene.
    from app import native_glb as NG
    from app.gltf_buffers import validate_buffers

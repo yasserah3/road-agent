@@ -3738,7 +3738,9 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
   let root=layoutSurfaceImports.get(item.id);
   if(!root){const gltf=await new GLTFLoader().loadAsync(item.url);await loadRelief(gltf);root=new THREE.Group();root.name=item.name;root.add(gltf.scene);root.userData.road_object={id:'layout:'+item.id,object_id:item.object_id,name:item.name,kind:'object',format:'glb',scene_role:'layout'};prepare(root);layoutSurfaceImports.set(item.id,root);}
   if(!world){world=new THREE.Group();world.name='Layout surface scene';scene.add(world);restoreHTMLImports();}
-  root.position.fromArray(position);world.add(root);linkedChanged();window.frameLayoutSurface(item.id);linkedStudio.refreshObjects();
+  root.position.fromArray(position);
+  if(item.preserve_source&&importedScene)root.position.sub(new THREE.Vector3().fromArray(importedSceneUI.current?.origin||[0,0,0]));
+  world.add(root);linkedChanged();window.frameLayoutSurface(item.id);linkedStudio.refreshObjects();
   $('#btnScene3dUpdate').disabled=false;$('#btnExportWeb').disabled=false;$('#btnPhoto').disabled=false;$('#btnSaveImg').disabled=false;$('#btnBake').disabled=false;
   window.dispatchEvent(new Event('layout-surfaces-changed'));note('Layout surface added and framed. Existing scene objects are unchanged. Save HTML to keep the combined scene.');
  }finally{busy=false;}

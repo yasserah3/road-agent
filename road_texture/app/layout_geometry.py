@@ -19,14 +19,27 @@ def convert(source):
     blender=shutil.which('blender')
     if not blender:
         paths=sorted(Path(os.environ.get('ProgramFiles','C:/Program Files')).glob('Blender Foundation/Blender */blender.exe'));blender=str(paths[-1]) if paths else None
-    if not blender:raise ValueError('FBX material baking needs Blender installed. Use an embedded-texture GLB otherwise.')
+    if not blender:raise ValueError('FBX import needs Blender installed. Use an embedded-texture GLB otherwise.')
     target=source.with_suffix('.glb')
-    result=subprocess.run([blender,'--background','--factory-startup','--disable-autoexec','--python',str(Path(__file__).with_name('fbx_to_glb.py')),'--',str(source.resolve()),str(target.resolve())],capture_output=True,timeout=300)
-    if result.returncode or not target.exists():raise ValueError('FBX conversion failed. Export an embedded-texture GLB from Blender.')
+    temporary=source.with_name('converting.glb')
+    log=source.with_name('conversion.log')
+    try:
+        with log.open('wb') as output:
+            result=subprocess.run([blender,'--background','--threads','4','--factory-startup','--disable-autoexec','--python-exit-code','1','--python',str(Path(__file__).with_name('fbx_to_glb.py')),'--',str(source.resolve()),str(temporary.resolve())],stdout=output,stderr=subprocess.STDOUT,timeout=int(os.environ.get('RTA_FBX_TIMEOUT_S','1800')))
+        if result.returncode or not temporary.exists():raise ValueError(f'Blender could not convert this FBX. See {log.name} in this import folder for the conversion error.')
+        # Publish only a finished GLB. Never feed an incomplete conversion to a loader.
+        import struct
+        with temporary.open('rb') as stream:header=stream.read(12)
+        if len(header)!=12 or struct.unpack('<III',header)!=(0x46546c67,2,temporary.stat().st_size):
+            raise ValueError('Blender produced an incomplete GLB. Check conversion.log and free workspace disk space.')
+        temporary.replace(target)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError('FBX conversion timed out. See conversion.log; RTA_FBX_TIMEOUT_S controls the conversion time limit.') from error
+    finally:temporary.unlink(missing_ok=True)
     return target
 
 RESOLUTIONS = (512, 1024, 2048, 4096)
-MAX_TRIANGLES = 3000000
+MAX_TRIANGLES = max(1, int(os.environ.get('RTA_MAX_IMPORT_TRIANGLES','10000000')))
 BLOCKING_EXTENSIONS = {'KHR_draco_mesh_compression', 'EXT_meshopt_compression'}
 
 
@@ -43,8 +56,9 @@ def prepare_geometry(source, folder, progress=lambda *args: None):
     (ui/mesh-pack.js), so millions of triangles stay a manageable file.
     """
     from app import native_glb as NG
-    progress(.1, 'Reading the model…')
+    progress(.1, 'Converting FBX in Blender (large files may take several minutes)…' if source.suffix.lower()=='.fbx' else 'Reading the model…')
     source = convert(source)
+    progress(.6, 'Checking model buffers and source transforms…')
     model = folder / 'source.glb'
     if source.suffix.lower() == '.obj':
         import trimesh
@@ -412,27 +426,30 @@ def register(app, work):
     jobs = {}
 
     @app.post('/api/layout-geometry')
-    async def create(file: UploadFile = File(...), resolution: int = Form(1024), tolerance_m: float = Form(0), keep_holes: bool = Form(False), height_cap_m: float = Form(0), mode: str = Form('parallax')):
+    async def create(file: UploadFile = File(None), upload_id: str = Form(''), resolution: int = Form(1024), tolerance_m: float = Form(0), keep_holes: bool = Form(False), height_cap_m: float = Form(0), mode: str = Form('parallax')):
         if mode not in ('parallax', 'geometry'):
             raise HTTPException(400, 'Choose a parallax plane or real geometry.')
         if not np.isfinite(height_cap_m) or not 0 <= height_cap_m <= 500:
             raise HTTPException(400, 'Use a height cap from 0 (automatic) to 500 metres.')
         if resolution not in RESOLUTIONS or not np.isfinite(tolerance_m) or not 0 <= tolerance_m <= 10:
             raise HTTPException(400, 'Use 512, 1024, 2048 or 4096 pixels and a valid outline tolerance.')
-        suffix = Path(file.filename or '').suffix.lower()
+        from app import model_uploads as uploads
+        if bool(file)==bool(upload_id):raise HTTPException(400,'Choose one model file.')
+        try:filename=uploads.info(work,upload_id)['name'] if upload_id else file.filename or ''
+        except ValueError as error:raise HTTPException(400,str(error)) from error
+        suffix = Path(filename).suffix.lower()
         if suffix not in ('.glb', '.fbx', '.obj'):
             raise HTTPException(400, 'Choose material-bearing GLB, FBX or OBJ geometry. GLB embeds textures reliably.')
         identity = uuid.uuid4().hex[:12]
         folder = root / identity
         folder.mkdir()
         source = folder / ('source' + suffix)
-        total = 0
-        with source.open('wb') as stream:
-            while chunk := await file.read(1048576):
-                total += len(chunk)
-                if total > 256 * 1048576:
-                    raise HTTPException(400, 'Geometry must be below 256 MB.')
-                stream.write(chunk)
+        try:
+            if upload_id:uploads.consume(work,upload_id,source)
+            else:await uploads.save_file(file,source)
+        except (ValueError,OSError) as error:
+            shutil.rmtree(folder,ignore_errors=True)
+            raise HTTPException(400,str(error)) from error
         job = {'id': identity, 'state': 'running', 'progress': 0, 'message': 'Reading source materials and geometry…'}
         jobs[identity] = job
 
