@@ -19,6 +19,7 @@ export async function retainEncodedTextures(parser) {
 
 export function preserveExportTextures(THREE,root) {
  const textures=new Map(),materials=new Map(),canonicalImages=new Map(),serializedSources=new Map();
+ let canonicalChars=0;const canonicalLimit=32*1048576;
  const portable=texture=>{
   if(textures.has(texture))return textures.get(texture);
   const url=texture.source?.rtaEncodedURL||texture.rtaPackedPNG||texture.image?.src;
@@ -35,7 +36,13 @@ export function preserveExportTextures(THREE,root) {
     try{png=texture.source.toJSON().url;}catch{}
     if(typeof png==='string'&&png.startsWith('data:image/png;')){
      let group=canonicalImages.get(png);
-     if(!group){group={result};canonicalImages.set(png,group);}
+     if(!group){
+      group={result};
+      if(png.length<=canonicalLimit){
+       while(canonicalChars+png.length>canonicalLimit){const oldest=canonicalImages.keys().next().value;canonicalChars-=oldest.length;canonicalImages.delete(oldest);}
+       canonicalImages.set(png,group);canonicalChars+=png.length;
+      }
+     }
      if(url.length<group.result.url.length)group.result.url=url;
      if(png.length<group.result.url.length)group.result.url=png;
      // Identical decoded images share one Source ID, including JPEGs whose
