@@ -6,6 +6,7 @@ import {replaceWebScene} from './web-scene-update.js';
 import {packable, unpackMeshes} from './mesh-pack.js';
 import {packExportGeometry} from './mesh-pack-client.js';
 import {encodeWebState,readWebState} from './web-state.js';
+import {preserveExportTextures} from './export-textures.js';
 export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -114,6 +115,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   snapshot.updateMatrixWorld(true);
   // Large meshes leave the JSON: packWebMeshes(state) stores them compactly before export.
   const pending = packMeshes ? prepareMeshPacking(THREE,snapshot) : new Map();
+  preserveExportTextures(THREE,snapshot);
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
     scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
@@ -195,6 +197,7 @@ export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.f
         root.traverse(node=>{node.userData={};for(const material of [].concat(node.material||[]))material.userData={};});
         const floorScale=Array.isArray(info.floor_scale)&&info.floor_scale.length===3&&info.floor_scale.every(v=>Number.isFinite(v)&&v>0)?Math.max(...info.floor_scale):1;
         const copy=root.clone(true),pending=prepareMeshPacking(THREE,copy,floorScale);
+        preserveExportTextures(THREE,copy);
         const floorState={scene:packImages(copy.toJSON())};
         Object.defineProperty(floorState,'pendingMeshes',{value:pending});
         await packWebMeshes(floorState);

@@ -67,7 +67,10 @@ function quantizers(geometry, worldScale) {
     else if (/^uv\d*$/.test(name)) step = 1 / 65536;
     else step = range / 65535;
     if (range / step > 2 ** 30) step = range / 2 ** 30;
-    out.push({name, itemSize, normalized, mode: 'q', step, min, components: itemSize, attribute});
+    // A wide, almost-flat site needs far finer height precision than its X/Z span.
+    // One shared step can flatten road/terrain separations and introduce z-fighting.
+    const steps=name==='position'?max.map((v,c)=>Math.max((v-min[c])/2**30,Math.min(Math.max(v-min[c],1e-12)/65536,.0005/Math.max(1e-9,worldScale)))):undefined;
+    out.push({name, itemSize, normalized, mode: 'q', step, steps, min, components: itemSize, attribute});
   }
   return out;
 }
@@ -98,7 +101,7 @@ export async function packGeometry(geometry, worldScale = 1, {reorder=true} = {}
       const row = i * width + column, at = i * stride + offset;
       if (s.mode === 'int') for (let c = 0; c < itemSize; c++) q[row + c] = array[at + c];
       else if (s.mode === 'oct') { const [u, v] = octEncode(array[at], array[at + 1], array[at + 2], s.bits); q[row] = u; q[row + 1] = v; }
-      else for (let c = 0; c < itemSize; c++) q[row + c] = Math.round((array[at + c] - s.min[c]) / s.step);
+      else for (let c = 0; c < itemSize; c++) q[row + c] = Math.round((array[at + c] - s.min[c]) / (s.steps?.[c]??s.step));
     }
     s.column = column; column += s.components;
   }
@@ -174,8 +177,8 @@ export async function packGeometry(geometry, worldScale = 1, {reorder=true} = {}
   const data = await deflate(bytes);
   return {
     v: 1, vertices, indices: n, groups,
-    attributes: specs.map(({name, itemSize, normalized, mode, type, bits, step, min}) => ({name, itemSize, normalized, mode,
-      ...(mode === 'int' ? {type} : mode === 'oct' ? {bits} : {step, min})})),
+    attributes: specs.map(({name, itemSize, normalized, mode, type, bits, step, steps, min}) => ({name, itemSize, normalized, mode,
+      ...(mode === 'int' ? {type} : mode === 'oct' ? {bits} : {step, ...(steps?{steps}:{}), min})})),
     data: bytesToBase64(data)
   };
 }
@@ -221,7 +224,7 @@ export async function unpackMeshes(json) {
       const Type = a.mode === 'int' ? ({Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array})[a.type] : Float32Array;
       if (!Type) throw new Error('Unknown packed attribute type.');
       const out = new Type(n * a.itemSize);
-      for (let i = 0; i < n; i++) for (let c = 0; c < a.itemSize; c++) out[i * a.itemSize + c] = a.mode === 'int' ? columns[c][i] : a.min[c] + columns[c][i] * a.step;
+      for (let i = 0; i < n; i++) for (let c = 0; c < a.itemSize; c++) out[i * a.itemSize + c] = a.mode === 'int' ? columns[c][i] : a.min[c] + columns[c][i] * (a.steps?.[c]??a.step);
       attributes[a.name] = {itemSize: a.itemSize, type: a.mode === 'int' ? a.type : 'Float32Array', array: out, normalized: !!a.normalized};
     }
     return {attributes, index: {type: big ? 'Uint32Array' : 'Uint16Array', array: index}, groups: p.groups || []};
