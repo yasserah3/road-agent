@@ -32,6 +32,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
+import {createTrafficPanel} from './traffic-panel.js';
 import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
@@ -91,7 +92,7 @@ try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false;
+let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, trafficAt = 0;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -182,6 +183,7 @@ function init(){
   if(SKY.id !== 'physical') skiesReady.then(() => useSky(SKY.id, false));
   frame(new THREE.Vector3(), 250);
   new ResizeObserver(resize).observe(host);
+  try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
   return true;
 }
 
@@ -977,6 +979,7 @@ async function loadImportedScene(result,keep=false){
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
+    trafficPanel?.setScene('imported_'+result.id,[]);
     note('Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.');
   }finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
 }
@@ -1081,6 +1084,7 @@ async function generate(keep = false){
     scene.add(world);restoreHTMLImports();
     const g = scene.getObjectByName('grid'); if(g) scene.remove(g);
     buildLamps(res.lamps || []);
+    trafficPanel?.setScene('generated', res.traffic || []);
     const box = new THREE.Box3().setFromObject(world);
     const c = box.getCenter(new THREE.Vector3()).setY(0), rad = Math.max(60, box.getSize(new THREE.Vector3()).length() / 2);
     if(keep && builtFrom){ centre.copy(c); radius = rad; controls.maxDistance = Math.max(400, 3 * rad); poolAt = null; }
@@ -1159,8 +1163,8 @@ window.openLargeRoadScene=async(doc,ids)=>{
         if(!state.wanted.has(patch.id)||patch.model_state!=='ready'||patch.model_revision!==latest.revision||state.loaded.get(patch.id)?.url===patch.model)continue;
         const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled){disposeAreaModel(gltf.scene);return;}
         const old=state.loaded.get(patch.id);if(old){world.remove(old.root);disposeAreaModel(old.root);}
-        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[];try{const r=await fetch(patch.model.replace('.glb','.json'));lamps=(await r.json()).lamps||[];}catch(_){}
-        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));
+        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
+        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps,traffic});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));trafficPanel?.setScene('generated',[...state.loaded.values()].flatMap(p=>p.traffic||[]));
       }
       note(`Road area: ${state.loaded.size} of ${state.wanted.size} selected patches visible. ${latest.stage}. Unfinished patches are hidden.`);
       $('#btnPhoto').disabled=!state.loaded.size;$('#btnSaveImg').disabled=!state.loaded.size;$('#btnBake').disabled=!state.loaded.size;$('#btnExportWeb').disabled=!state.loaded.size;$('#btnScene3dUpdate').disabled=false;
@@ -3178,6 +3182,7 @@ function loop(){
   if(!visible){ running = false; return; }
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
+  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); }
   if(!(photo && photo.on)) controls.update();                        // the photo's camera stays exactly put
   dotsTick();
   draw();
@@ -3238,6 +3243,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
+    state.traffic = trafficPanel?.exportState() || null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     state.bake = includeCurrentSky ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
@@ -3645,7 +3651,7 @@ const linkedStudio=setupHTMLStudio({
     stopPhoto();endDots();dropBakes();
     if(!world){world=new THREE.Group();world.name='Merged HTML scene';scene.add(world);restoreHTMLImports();ground.visible=false;GROUND.show=false;showGround();}
     rememberHTMLPoses();
-    const merged=mergeHTMLScene(THREE,world,restored,project.id);merged.root.name='HTML · '+project.name;htmlImports.set(project.id,merged.root);
+    const merged=mergeHTMLScene(THREE,world,restored,project.id);merged.root.name='HTML · '+project.name;htmlImports.set(project.id,merged.root);trafficPanel?.setScene('html_'+project.id,(state.traffic?.streets||[]).filter(s=>!s.drawn),{drawn:(state.traffic?.streets||[]).filter(s=>s.drawn),settings:state.traffic?.settings,placed:state.traffic?.placed});
     if(merged.added)htmlAssets=mergeHTMLAssets(htmlAssets,state,merged.root,project.id);rememberHTMLPoses();
     const lights=[];restored.traverse(n=>{if(n.isLight)lights.push(n);});
     if(!hadObjects){if(state.editorLight)Object.assign(LIGHT,state.editorLight);else Object.assign(LIGHT,{sun:(state.initialHDRI?.sun??100)/100,lamps:(state.initialHDRI?.lamps??100)/100,wet:0});showLight();}
@@ -3676,7 +3682,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.traffic=trafficPanel?.exportState()||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
