@@ -4892,6 +4892,8 @@ from app import html_projects as HP
 HP.register(app,WORK,ROOT/'ui')
 from app import layout_geometry as LG
 LG.register(app,WORK)
+from app import traffic_store as TS
+TS.register(app,WORK)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

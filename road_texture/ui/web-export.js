@@ -159,13 +159,13 @@ export async function packWebMeshes(state, progress = () => {}) {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -260,6 +260,22 @@ async function viewerRuntime() {
     home();
     const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    // Traffic: the same simulation as the editor, from the exported lanes and options.
+    let traffic = null;
+    const setupTraffic = async d => {
+      traffic?.dispose(); traffic = null;
+      const t = d.traffic, on = document.getElementById('trafficToggle'), lanesButton = document.getElementById('trafficLanesToggle');
+      on.hidden = lanesButton.hidden = !(t && t.streets && t.streets.length && libs.traffic);
+      if (on.hidden) return;
+      const {createTraffic} = await import(moduleURL(libs.traffic));
+      traffic = createTraffic(THREE, {scene, settings: {...t.settings, show_lanes: false}, fleet: t.fleet || undefined});
+      traffic.placed = t.placed || []; traffic.setNetwork(t.streets); traffic.setSettings({enabled: !!t.settings?.enabled});
+      const sync = () => { on.setAttribute('aria-pressed', String(!!traffic.settings.enabled)); lanesButton.setAttribute('aria-pressed', String(!!traffic.settings.show_lanes)); };
+      on.onclick = () => { traffic.setSettings({enabled: !traffic.settings.enabled}); sync(); on.blur(); };
+      lanesButton.onclick = () => { traffic.setSettings({show_lanes: !traffic.settings.show_lanes}); sync(); lanesButton.blur(); };
+      sync();
+    };
+    await setupTraffic(data);
     let shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
     window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
@@ -324,6 +340,7 @@ async function viewerRuntime() {
       if(floors?.isOpen){before=now;return;}
       if(floors?.isLocked||heroMoving){before=now;lighting?.tick();shadows.tick();renderer.render(scene,camera);return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
+      traffic?.update(dt);
       if (free) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
@@ -366,6 +383,7 @@ async function viewerRuntime() {
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
+      await setupTraffic(data);
       shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
       search=setupBuildingSearch({selection,onFocus:()=>{}});
@@ -393,7 +411,7 @@ export function buildWebHTML(state, libraries) {
 *{box-sizing:border-box}body{margin:0;background:#18202a;color:#f7f9fc;font:14px system-ui,sans-serif;overflow:hidden}#viewport{position:fixed;inset:0}canvas{display:block;touch-action:none}header{position:fixed;top:18px;left:18px;right:18px;display:flex;align-items:center;gap:12px;pointer-events:none}header>*{pointer-events:auto}.glass{background:#15212cdb;border:1px solid #ffffff38;backdrop-filter:blur(16px);box-shadow:0 8px 28px #0003;border-radius:16px}.brand{padding:13px 20px;font-weight:650}.brand small{display:block;color:#b3c6d8;font-size:11px;font-weight:400;margin-top:3px}nav{margin-left:auto;display:flex;gap:6px;padding:6px}button{color:inherit;background:transparent;border:1px solid transparent;border-radius:10px;padding:10px 14px;cursor:pointer;font:inherit}button:hover,button[aria-pressed=true]{background:#ffffff20;border-color:#ffffff35}button:focus-visible,input:focus-visible{outline:2px solid #75c9ff;outline-offset:2px}footer{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);padding:12px 18px;display:flex;align-items:center;gap:18px;max-width:calc(100% - 36px);font-size:12px;color:#d1deea}label{display:flex;align-items:center;gap:8px;white-space:nowrap}input{width:85px}#loading{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:20px;max-width:90%;text-align:center}[hidden]{display:none!important}@media(max-width:650px){header{top:8px;left:8px;right:8px;gap:6px}.brand{padding:10px}.brand small{display:none}button{padding:10px 8px;font-size:12px}footer{bottom:8px;flex-wrap:wrap;justify-content:center;gap:8px;width:calc(100% - 16px)}}
 </style></head><body>
 <main id="viewport" aria-label="Interactive 3D scene"></main>
-<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
+<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="trafficToggle" aria-pressed="false" hidden title="Cars, people and traffic lights">Traffic</button><button id="trafficLanesToggle" aria-pressed="false" hidden title="Show how and which way the cars drive">Lanes</button><button id="fullscreen">Fullscreen</button></nav></header>
 <style>#buildingSearchPanel{position:fixed;left:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px;scrollbar-width:thin;scrollbar-color:#657b8b #1d2c38}#buildingSearchPanel h2{font-size:17px;margin:0 30px 14px 0}#buildingSearchClose{position:absolute;right:8px;top:8px}#buildingSearchPanel label{display:block;font-size:12px;color:#b3c6d8;margin-top:12px}#buildingSearchPanel input,#buildingSearchPanel select{box-sizing:border-box;display:block;width:100%;margin-top:6px;padding:9px;background:#243443;border:1px solid #ffffff38;border-radius:8px;color:white;font:inherit}#buildingSearchPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#buildingSearchResults{list-style:none;padding:0;margin:12px 0}#buildingSearchResults button{display:block;width:100%;text-align:left;background:#ffffff0b;border-color:#ffffff18;margin:6px 0;padding:12px;overflow-wrap:anywhere}#buildingSearchResults strong,#buildingSearchResults span{display:block}#buildingSearchResults span{margin-top:5px;color:#b3c6d8;font-size:11px}#buildingSearchPagination{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px}#buildingSearchPagination button{padding:8px}button:disabled{opacity:.4;cursor:default}@media(max-width:900px){#buildingSearchPanel{left:8px;top:88px}}@media(max-width:650px){header .brand{display:none}header nav{margin-left:0;width:100%;flex-wrap:wrap;justify-content:center}body #buildingSearchPanel,body #buildingInfoPanel,body #lightingPanel{top:132px;max-height:calc(100% - 265px)}}</style>
 <aside id="buildingSearchPanel" class="glass" aria-label="Find buildings" hidden><button id="buildingSearchClose" aria-label="Close building search">×</button><h2>Find buildings</h2><label>Search name or copy ID<input id="buildingSearchInput" type="search" maxlength="200" autocomplete="off" placeholder="e.g. Garden Villa"></label><label>Category<select id="buildingCategoryFilter"></select></label><label>Status<select id="buildingStatusFilter"></select></label><p id="buildingSearchCount" role="status" aria-live="polite"></p><button id="buildingSearchClear">Clear filters</button><p>Filters hide non-matching buildings. Roads and ground stay visible. Select a result to focus its camera view.</p><p id="buildingSearchEmpty"></p><ul id="buildingSearchResults" aria-label="Matching buildings"></ul><div id="buildingSearchPagination"><button id="buildingSearchPrevious" aria-label="Previous building results">Previous</button><span id="buildingSearchPage"></span><button id="buildingSearchNext" aria-label="Next building results">Next</button></div></aside>
 <style>#buildingInfoPanel{position:fixed;right:18px;top:88px;width:320px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px}#buildingInfoPanel h2{font-size:17px;margin:0 30px 10px 0;overflow-wrap:anywhere}#buildingInfoClose{position:absolute;right:8px;top:8px}#buildingInfoHint{color:#b3c6d8;font-size:12px;line-height:1.5}#buildingInfoFields{display:grid;gap:5px;margin:18px 0 0}#buildingInfoFields dt{font-size:11px;color:#b3c6d8;margin-top:8px}#buildingInfoFields dd{font-size:13px;margin:0;overflow-wrap:anywhere}@media(max-width:650px){#buildingInfoPanel{top:72px;right:8px}}</style>

@@ -162,6 +162,16 @@ class StudioUpdates(unittest.TestCase):
         self.ok(self.client.post(f"/api/object-materials/{copy['id']}/edit",data={'ops':json.dumps([{'op':'remove','channel':'normal'}])}))
         self.assertIn('normal',json.loads((lib/'material.json').read_text())['channels'])
 
+    def test_traffic_settings_are_kept_per_scene_and_validated(self):
+        self.assertEqual(self.ok(self.client.get('/api/traffic/generated')),{})
+        data={'settings':{'enabled':True,'cars':40},'drawn':[{'id':'d1','pts':[[0,0,0],[10,0,0]],'width_m':7,'lanes':[1,1]}],'placed':[]}
+        self.ok(self.client.post('/api/traffic/imported_abc',json=data))
+        self.assertEqual(self.ok(self.client.get('/api/traffic/imported_abc')),data)
+        self.ok(self.client.post('/api/traffic/fleet',json={'cars':['sedan','bus'],'people':['casual']}))
+        self.assertEqual(self.ok(self.client.get('/api/traffic/fleet'))['cars'],['sedan','bus'])
+        for key,body in [('../x',{}),('imported_abc',{'evil':1}),('imported_abc',{'drawn':'nope'}),('imported_abc',{'settings':[1]})]:
+            self.assertIn(self.client.post('/api/traffic/'+key,json=body).status_code,(400,404,405))
+
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
