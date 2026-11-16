@@ -3247,6 +3247,8 @@ $('#btnExportWeb').addEventListener('click', async () => {
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
+    const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
+    if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
     state.traffic = trafficPanel?.exportState() || null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
@@ -3267,7 +3269,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
     status.textContent='Packaging the HTML download…';
     const html = await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     downloadWebHTML(html);
-    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;
     console.error('Web export:', error);

@@ -1,6 +1,6 @@
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
-import {sanitizeObjectInfo} from './web-selection.js';
+import {sanitizeObjectInfo,indexSceneObjects} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
 import {packable, unpackMeshes} from './mesh-pack.js';
@@ -129,6 +129,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     if (!(typeof url === 'string' && url.startsWith('data:')) && !(url && url.encoding === 'base64' && url.width > 0 && url.height > 0)) throw new Error('A scene texture could not be embedded. Wait for textures to finish loading and try again.');
   }
   Object.defineProperty(state, 'pendingMeshes', {value: pending, enumerable: false, configurable: true});
+  state.exportStats={selectableObjects:indexSceneObjects(snapshot).size};
   return state;
 }
 
@@ -171,13 +172,13 @@ export async function packWebMeshes(state, progress = () => {}) {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -254,6 +255,11 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    const preparePicking=async root=>{if(libs.bvh&&libs.picking){
+      status.textContent='Preparing high-poly navigation and selection…';
+      const [bvh,picking]=await Promise.all([import(moduleURL(libs.bvh)),import(moduleURL(libs.picking))]);
+      await picking.accelerateWebPicking(root,bvh);
+    }};await preparePicking(scene);
     const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:true});
@@ -399,7 +405,7 @@ async function viewerRuntime() {
     const updateState=async next=>{
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
       await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
-      applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
+      await preparePicking(scene);applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});

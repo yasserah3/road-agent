@@ -44,6 +44,7 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
     return scrollSpeed;
   };
   const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  raycaster.firstHitOnly = true;
   let pickScene = null, orbitPivot = null;
   const rayAt = (x,y,bounds) => {
     camera.updateMatrixWorld();

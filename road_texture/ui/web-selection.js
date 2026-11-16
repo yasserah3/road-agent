@@ -31,15 +31,22 @@ export function sanitizeObjectInfo(raw) {
 
 export function indexSceneObjects(scene) {
   const index=new Map();
+  index.byRoot=new WeakMap();
   scene.traverseVisible(node=>{
     const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info||info.scene_role&&info.scene_role!=='building')return;
-    if(!index.has(info.id))index.set(info.id,{info,roots:[]});index.get(info.id).roots.push(node);
+    let key=info.id;
+    // Some imported copies retain their source ID. Their explicit copy IDs still
+    // distinguish buildings; mesh pieces belonging to the same copy stay together.
+    if(index.has(key)&&info.copy_id&&index.get(key).info.copy_id!==info.copy_id)key+='::copy:'+info.copy_id;
+    if(!index.has(key))index.set(key,{info:{...info,id:key},roots:[]});
+    const entity=index.get(key);entity.roots.push(node);index.byRoot.set(node,entity);
   });
   return index;
 }
 
 export function entityFromHit(hit,index) {
   for(let node=hit && hit.object;node;node=node.parent){
+    if(index.byRoot?.has(node))return index.byRoot.get(node);
     const info=node.userData && node.userData.road_object;
     if(info && index.has(info.id))return index.get(info.id);
   }
@@ -86,7 +93,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   const highlight=createSelectionHighlight(THREE,scene);
   const image=$('buildingInfoImage'),description=$('buildingInfoDescription');
   const resetContent=()=>{image.hidden=true;image.removeAttribute('src');description.hidden=true;description.textContent='';};
-  const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null,interactive=true;
+  const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();raycaster.firstHitOnly=true;let selected=null,press=null,interactive=true;
   let allowed=null,lastHitPoint=null,focusing=false,selectToken=0;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
