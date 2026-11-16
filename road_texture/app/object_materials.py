@@ -126,7 +126,8 @@ def remap_udim(doc, blob, primitive, columns, rows):
     types={5126:np.dtype('<f4'),5123:np.dtype('<u2'),5121:np.dtype('u1')};dtype=types.get(a['componentType'])
     if dtype is None or a.get('sparse'):raise ValueError('Convert sparse or compressed UVs to ordinary UVs before assigning a UDIM.')
     start=view.get('byteOffset',0)+a.get('byteOffset',0);stride=view.get('byteStride',dtype.itemsize*2)
-    uv=np.ndarray((a['count'],2),dtype=dtype,buffer=bytes(blob),offset=start,strides=(stride,dtype.itemsize)).astype('float32')
+    # A view of the buffer, not a copy of the whole model for every part.
+    uv=np.ndarray((a['count'],2),dtype=dtype,buffer=memoryview(blob),offset=start,strides=(stride,dtype.itemsize)).astype('float32')
     if a.get('normalized') and a['componentType']!=5126:uv/=np.iinfo(dtype).max
     uv[:,0]/=columns;uv[:,1]=(uv[:,1]+rows-1)/rows
     blob.extend(b'\0'*((-len(blob))%4));start=len(blob);raw=uv.astype('<f4').tobytes();blob.extend(raw)

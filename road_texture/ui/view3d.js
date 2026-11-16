@@ -3703,6 +3703,22 @@ const linkedStudio=setupHTMLStudio({
   close:()=>{linkedFov=null;if(linkedTimes){Object.assign(TIMES,linkedTimes);linkedTimes=null;}note('Linked project closed.');}
 });
 
+// After a material change, only that object is reloaded in an open imported scene: every copy of
+// it is swapped in place at its saved pose, instead of re-merging and reloading the whole scene.
+window.reloadSceneObject=async oid=>{
+ if(!world||!importedScene||busy)return false;
+ const wrappers=[];world.traverse(n=>{if(n.userData.road_object?.object_id===oid&&n.userData.road_object.floor_pose)wrappers.push(n);});
+ if(!wrappers.length)return false;
+ const gltf=await new GLTFLoader().loadAsync('/api/objects/'+oid+'/materials/model?revision='+Date.now());await loadRelief(gltf);
+ const old=new THREE.Group();
+ wrappers.forEach((w,i)=>{
+  const info=w.userData.road_object,pose=info.floor_pose,copy=i?gltf.scene.clone(true):gltf.scene;
+  copy.position.fromArray(pose.position);copy.quaternion.fromArray(pose.quaternion);copy.scale.fromArray(info.floor_scale||[1,1,1]);
+  for(const child of [...w.children]){w.remove(child);old.add(child);}
+  w.add(copy);prepare(w);
+ });
+ disposeAreaModel(old);dropBakes();applyBake();return true;
+};
 window.openImportedSceneById=async(id,layer)=>{document.querySelector('[data-tab="view3d"]').click();await importedSceneUI.open(id,layer);};
 window.layoutSurfacesInView=()=>[...layoutSurfaceImports].map(([id,root])=>({id,name:root.name}));
 window.frameLayoutSurface=id=>{const root=layoutSurfaceImports.get(id);if(root){document.querySelector('[data-tab="view3d"]').click();const b=new THREE.Box3().setFromObject(root);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));}};

@@ -169,9 +169,17 @@ def render_scene(root,objects,doc,meta_for):
         stats=M3._object_meshes(SimpleNamespace(kerb_surface=box(1e9,1e9,1e9+1,1e9+1)),{'objects':scatter['objects'],'placements':[placement]},1,1,1,0,0,placement['stand_m'],images,materials,meshes)
         if stats['problems']:raise ValueError('; '.join(stats['problems']))
     if not path.exists():
-        temp=path.with_suffix('.tmp');M3.write_glb_scene(temp,meshes,materials,images);temp.replace(path)
+        temp=path.with_suffix('.tmp');M3.write_glb_scene(temp,meshes,materials,images);temp.replace(path);prune_scene_models(root,path)
     result={'model':path.name,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'content_revision':signature,'materials':len(materials),'objects':len(scatter['placements'])};write(cache,result)
     return {**doc,'layers':layers,**result}
+
+
+def prune_scene_models(root,keep,age_s=120):
+    """Every edit renders the scene to a new file; remove superseded ones (not just written ones)."""
+    import time
+    for old in root.glob('scene_*.glb'):
+        if old!=keep and time.time()-old.stat().st_mtime>age_s:
+            old.unlink(missing_ok=True);old.with_suffix('.json').unlink(missing_ok=True)
 
 
 def render_native(root,objects,doc,meta_for):
@@ -191,7 +199,7 @@ def render_native(root,objects,doc,meta_for):
         from app.object_materials import derived_source
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
         entries.append((source,ref['nodes'],pose@np.asarray(ref['transform']),info))
-    if not path.exists():NG.merge(entries,path)
+    if not path.exists():NG.merge(entries,path);prune_scene_models(root,path)
     return {**doc,'layers':layers,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'model':path.name,'content_revision':signature,'objects':len(entries),'materials':0}
 
 
