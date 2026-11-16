@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {floorPlanSVG,floorScale,restoreFloorScene,setupWebFloors,animateFloorCamera,floorAtHeight,canSelectBuildingFloor} from '../road_texture/ui/web-floors.js';
 import {embedFloorViews,loadWebLibraries,buildWebHTML} from '../road_texture/ui/web-export.js';
 import {sanitizeObjectInfo} from '../road_texture/ui/web-selection.js';
@@ -46,8 +47,12 @@ await test('floors package once per source, share textures, carry no server URLs
  let calls=0,loads=0,disposed=0;const target=state();
  const fetcher=async url=>{calls++;assert(url.pathname.endsWith('/api/objects/'+oid+'/floors'));assert.equal(url.searchParams.get('revision'),'snapshot');
  return {ok:true,json:async()=>({available:true,floors:['floor_a','floor_b'].map((id,i)=>({id,name:i?'First floor':'Ground floor',elevation_m:i*3,height_m:3,plan,url:'/api/objects/'+oid+'/floors/'+id+'?revision=snapshot'}))})};};
- const loader=async url=>{loads++;assert(url.startsWith('/api/objects/'+oid+'/floors/'));return {scene:{userData:{private:'cache'},traverse(fn){fn({userData:{},geometry:{dispose(){disposed++;}}});},toJSON(){return {object:{children:[]},images:[{uuid:'image',url:image}]};}}};};
- await embedFloorViews({},target,loader,fetcher);assert.equal(calls,1);assert.equal(loads,2);assert.equal(disposed,2);
+ const loader=async url=>{loads++;assert(url.startsWith('/api/objects/'+oid+'/floors/'));
+  const root=new THREE.Group(),geometry=new THREE.BoxGeometry(),texture=new THREE.Texture();
+  geometry.addEventListener('dispose',()=>disposed++);root.userData.private='cache';
+  texture.source.toJSON=meta=>{const record={uuid:texture.source.uuid,url:image};meta.images[record.uuid]=record;return record;};
+  root.add(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({map:texture})));return {scene:root};};
+ await embedFloorViews(THREE,target,loader,fetcher);assert.equal(calls,1);assert.equal(loads,2);assert.equal(disposed,2);
  assert.equal(Object.keys(target.floorCatalog).length,1);assert.equal(target.floorCatalog[oid].floors.length,2);assert.equal(Object.keys(target.floorImages).length,1);
  assert(!JSON.stringify(target.floorCatalog).includes('/api/'));assert.equal(target.floorCatalog[oid].floors[0].scene.images[0].url,'floor-image:floor_image_0');
 });

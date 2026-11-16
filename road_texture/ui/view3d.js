@@ -1,3 +1,4 @@
+import {createSceneDepthController} from './web-navigation.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
@@ -81,6 +82,7 @@ try{ DENOISE = localStorage.getItem('rta.view3d.denoise') !== 'off'; }catch(e){}
 let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
+let sceneDepth=null,depthRoot=null;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
 // adjustments), for the live view and the photo alike
@@ -113,6 +115,7 @@ function init(){
 
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
+  sceneDepth=createSceneDepthController(THREE,camera);
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
@@ -2062,10 +2065,9 @@ function draw(){
     if(k && k % 4 === 0 && !photo.denoising) photoNote(k);
     return;
   }
-  // near and far planes follow the zoom, for depth precision both close up and far away
-  const dist = camera.position.distanceTo(controls.target);
-  camera.near = THREE.MathUtils.clamp(dist / 1500, 0.05, 2); camera.far = Math.max(9000, dist * 8);
-  camera.updateProjectionMatrix();
+  // Match the exported viewer: preserve precision over a city and close-up access inside it.
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);}
+  sceneDepth.update();
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
@@ -3640,7 +3642,7 @@ function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
 function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
-function linkedChanged(){publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+function linkedChanged(){sceneDepth?.setScene(world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');

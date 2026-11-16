@@ -79,7 +79,7 @@ export function createSelectionHighlight(THREE,scene) {
   return {show,clear,group};
 }
 
-export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={},onSelect=()=>{}}) {
+export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={},onSelect=()=>{},onVisibilityChange=()=>{}}) {
   const listeners=[];const listen=(target,...args)=>{target.addEventListener(...args);listeners.push(()=>target.removeEventListener(...args));};const unlisten=()=>listeners.splice(0).forEach(off=>off());
   const documentRoot=document,events=window,EventType=CustomEvent,$=id=>documentRoot.getElementById(id), index=indexSceneObjects(scene);
   const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
@@ -162,6 +162,6 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   return {dispose:()=>{clear();unlisten();scene.remove(highlight.group);},select,clear,setInteractive:value=>{interactive=!!value;press=null;},roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
-      for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);},
+      for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);onVisibilityChange();},
     get isFocusing(){return focusing;},get selected(){return selected ? {...selected.info} : null;}};
 }

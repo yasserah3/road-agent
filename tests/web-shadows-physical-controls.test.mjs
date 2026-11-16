@@ -23,3 +23,15 @@ test('exported shadows adapt after the light bearing changes',()=>{
  const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;sun.position.set(0,10,10);scene.add(sun,sun.target);const camera=new THREE.PerspectiveCamera();camera.position.set(3,6,9);const controls={target:new THREE.Vector3()};const shadow=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:2048}},camera,controls);
  shadow.tick();sun.position.copy(sun.target.position).add(new THREE.Vector3(10,20,0));const direction=sun.position.clone().sub(sun.target.position).normalize();shadow.tick();assert(sun.position.clone().sub(sun.target.position).normalize().distanceTo(direction)<1e-12);assert.equal(sun.shadow.mapSize.x,2048);
 });
+
+test('static city shadows are reused while camera, lighting and moving actors still invalidate them',()=>{
+ const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;sun.position.set(0,100,100);scene.add(sun,sun.target);
+ const camera=new THREE.PerspectiveCamera();camera.position.set(0,50,80);const controls={target:new THREE.Vector3()};
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,controls);
+ assert.equal(sun.shadow.autoUpdate,false);assert.equal(shadows.tick(),true);
+ sun.shadow.map={dispose(){}};sun.shadow.needsUpdate=false;
+ assert.equal(shadows.tick(),false);assert.equal(sun.shadow.needsUpdate,false);
+ assert.equal(shadows.tick({dynamic:true}),true);assert.equal(sun.shadow.needsUpdate,true);
+ sun.shadow.needsUpdate=false;camera.position.x=10;assert.equal(shadows.tick(),true);
+ sun.shadow.needsUpdate=false;sun.position.x+=10;assert.equal(shadows.tick(),true);
+});

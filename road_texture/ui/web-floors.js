@@ -97,7 +97,7 @@ export function canWalkUnit(plan,unit,point){
 }
 export function unitFloorPlan(floor,unit){const walls=new Set(unit.rooms.flatMap(r=>r.wall_ids||[]));return {...floor.plan,bounds:unit.bounds,walls:(floor.plan.walls||[]).filter(w=>!walls.size||walls.has(w.id)),rooms:unit.rooms.map(r=>({...r,name:r.name||'Unit '+unit.number,label:r.label||[(unit.bounds[0]+unit.bounds[2])/2,(unit.bounds[1]+unit.bounds[3])/2],area_m2:r.area_m2||0}))};}
 
-export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=()=>{},onClose=()=>{}}) {
+export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls,selection,data,city,onOpen=()=>{},onClose=()=>{}}) {
   const listeners=[];const listen=(target,...args)=>{target.addEventListener(...args);listeners.push(()=>target.removeEventListener(...args));};const unlisten=()=>listeners.splice(0).forEach(off=>off());
   const $=id=>document.getElementById(id),catalog=data.floorCatalog||{},images=data.propertyImages||{};
   let info=null,items=[],group=null,chosen=null,unit=null,walking=false,moving=false,focused=null,serial=0,flight=null,saved=null,roots=[],ghost=null,outline=null,keys=new Set(),last=0,press=null,look=null,origin=[0,0,0],hoverKey='',hoverTime=0;
@@ -192,7 +192,7 @@ export function setupWebFloors({THREE,OrbitControls,selection,data,city,onOpen=(
     close(false);const token=++serial;info=selection.selected;const entry=catalog[info?.object_id];if(!entry?.floors?.length)return;
     panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading floors…';const loaded=[];
     try{
-      for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(restoreFloorScene(floor.scene,data.floorImages||{}));loaded.push({...floor,root});if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}}
+      for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})));loaded.push({...floor,root});if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}}
       items=loaded;group=new THREE.Group();items.forEach(i=>group.add(i.root));const box=new THREE.Box3().setFromObject(group),center=box.getCenter(new THREE.Vector3());origin=info.floor_origin||[center.x,box.min.y,center.z];
       items.forEach(i=>i.root.position.sub(new THREE.Vector3(...origin)));group.scale.fromArray(floorScale(info));if(info.floor_pose){group.position.fromArray(info.floor_pose.position);group.quaternion.fromArray(info.floor_pose.quaternion);}else {const bounds=selection.bounds(info.id),c=bounds.getCenter(new THREE.Vector3());group.position.set(c.x,bounds.min.y,c.z);}
       city.scene.add(group);group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();for(const i of items){const o=document.createElement('option');o.value=i.id;o.textContent=i.name;$('floorExplorerSelect').append(o);}

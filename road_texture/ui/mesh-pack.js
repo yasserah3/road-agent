@@ -8,7 +8,7 @@
 // 1/65536 of a texture. Vertices that become identical are shared and the triangles are
 // put in spatial order, which only changes how the mesh is stored, not what it draws.
 
-export const PACK_MIN_VERTICES = 5000;
+export const PACK_MIN_VERTICES = 128;
 const NORMAL_BITS = 12;
 
 const bytesToBase64 = bytes => {
@@ -21,18 +21,28 @@ async function deflate(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-// Whether a geometry can be packed: plain triangle meshes only.
+// Whether a geometry can be packed: triangle meshes, including glTF interleaved views.
+function storage(attribute) {
+  return {array:attribute.isInterleavedBufferAttribute?attribute.data.array:attribute.array,
+    stride:attribute.isInterleavedBufferAttribute?attribute.data.stride:attribute.itemSize,
+    offset:attribute.isInterleavedBufferAttribute?attribute.offset:0};
+}
 export function packable(geometry) {
   if (!geometry?.isBufferGeometry || geometry.userData?.rtaMesh) return false;
   const position = geometry.attributes.position;
   if (!position || position.count < PACK_MIN_VERTICES || position.itemSize !== 3) return false;
+  // Parametric helpers already serialize to a few parameters rather than vertex arrays.
+  if (geometry.parameters && position.count < 5000) return false;
+  if (geometry.index?.isInterleavedBufferAttribute) return false;
   if (Object.keys(geometry.morphAttributes || {}).length) return false;
   for (const a of [...Object.values(geometry.attributes), geometry.index].filter(Boolean)) {
-    if (a.isInterleavedBufferAttribute || !a.array || a.array.length !== a.count * a.itemSize) return false;
+    const {array,stride,offset}=storage(a);
+    if(a.isFloat16BufferAttribute)return false;
+    if (!array || !Number.isInteger(a.count) || stride<a.itemSize || offset<0 || (a.count-1)*stride+offset+a.itemSize>array.length) return false;
     if (a.isInstancedBufferAttribute || a.count !== (a === geometry.index ? a.count : position.count)) return false;
   }
   const n = geometry.index ? geometry.index.count : position.count;
-  if (n % 3) return false;
+  if (n < 3 || n % 3) return false;
   if (geometry.drawRange.start !== 0 || (Number.isFinite(geometry.drawRange.count) && geometry.drawRange.count < n)) return false;
   return true;
 }
@@ -40,13 +50,14 @@ export function packable(geometry) {
 function quantizers(geometry, worldScale) {
   const out = [];
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
-    const {array, itemSize, normalized} = attribute, count = attribute.count;
+    const {itemSize, normalized} = attribute, count = attribute.count;
+    const {array,stride,offset}=storage(attribute);
     const type = array.constructor.name;
     if (!(array instanceof Float32Array || array instanceof Float64Array)) { out.push({name, itemSize, normalized, mode: 'int', type, components: itemSize, attribute}); continue; }
     if (name === 'normal' && itemSize === 3) { out.push({name, itemSize, normalized, mode: 'oct', bits: NORMAL_BITS, components: 2, attribute}); continue; }
     const min = new Array(itemSize).fill(Infinity), max = new Array(itemSize).fill(-Infinity);
     for (let i = 0; i < count; i++) for (let c = 0; c < itemSize; c++) {
-      const v = array[i * itemSize + c];
+      const v = array[i * stride + offset + c];
       if (v < min[c]) min[c] = v; if (v > max[c]) max[c] = v;
     }
     for (let c = 0; c < itemSize; c++) if (!Number.isFinite(min[c]) || !Number.isFinite(max[c])) return null;
@@ -71,7 +82,7 @@ function octEncode(x, y, z, bits) {
 
 // Encodes a THREE.BufferGeometry. worldScale is the largest scale of the meshes using it, so
 // half a millimetre is measured in the world.
-export async function packGeometry(geometry, worldScale = 1) {
+export async function packGeometry(geometry, worldScale = 1, {reorder=true} = {}) {
   if (!packable(geometry)) return null;
   const position = geometry.attributes.position, vertexCount = position.count;
   const specs = quantizers(geometry, worldScale);
@@ -81,9 +92,10 @@ export async function packGeometry(geometry, worldScale = 1) {
   const q = new Int32Array(vertexCount * width);
   let column = 0;
   for (const s of specs) {
-    const {array, itemSize} = s.attribute;
+    const {itemSize} = s.attribute;
+    const {array,stride,offset}=storage(s.attribute);
     for (let i = 0; i < vertexCount; i++) {
-      const row = i * width + column, at = i * itemSize;
+      const row = i * width + column, at = i * stride + offset;
       if (s.mode === 'int') for (let c = 0; c < itemSize; c++) q[row + c] = array[at + c];
       else if (s.mode === 'oct') { const [u, v] = octEncode(array[at], array[at + 1], array[at + 2], s.bits); q[row] = u; q[row + 1] = v; }
       else for (let c = 0; c < itemSize; c++) q[row + c] = Math.round((array[at + c] - s.min[c]) / s.step);
@@ -127,7 +139,7 @@ export async function packGeometry(geometry, worldScale = 1) {
   for (let t = 0; t < triangles; t++) order[t] = t;
   const ranges = groups.length ? groups.map(g => [g.start / 3, Math.min(triangles, (g.start + (Number.isFinite(g.count) ? g.count : n)) / 3)]) : [[0, triangles]];
   const sortable = ranges.every(([a, b]) => Number.isInteger(a) && Number.isInteger(b) && a <= b) && ranges.slice().sort((a, b) => a[0] - b[0]).every((r, i, all) => !i || all[i - 1][1] <= r[0]);
-  if (sortable) for (const [a, b] of ranges) {
+  if (reorder && sortable) for (const [a, b] of ranges) {
     if (b - a < 2 || b - a >= 2 ** 22) continue;
     const keys = new Float64Array(b - a);
     for (let t = a; t < b; t++) keys[t - a] = morton(t) * 4194304 + (t - a);

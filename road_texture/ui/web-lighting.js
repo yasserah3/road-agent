@@ -79,21 +79,29 @@ export function createSkyScheduler({source,moduleURL,WorkerClass=globalThis.Work
 // otherwise produces diagonal self-shadow bands on nearby thin facade panels.
 export function createWebShadowController(THREE,scene,renderer,camera,controls) {
  const sun=scene.children.find(o=>o.isDirectionalLight && o.castShadow);
- if(!sun)return {tick(){}};
+ if(!sun)return {tick(){return false;},invalidate(){}};
  const size=Math.min(4096,renderer.capabilities?.maxTextureSize||2048);
  sun.shadow.mapSize.set(size,size);
  if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
+ sun.shadow.autoUpdate=false;
  scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});
- return {tick(){
-  const direction=sun.position.clone().sub(sun.target.position).normalize();
-  if(!direction.lengthSq())return;
+ const direction=new THREE.Vector3(),target=new THREE.Vector3(),lastDirection=new THREE.Vector3(),lastTarget=new THREE.Vector3();
+ let lastRadius=-1,wasDynamic=false;
+ return {invalidate(){sun.shadow.needsUpdate=true;},tick({dynamic=false}={}){
+  direction.copy(sun.position).sub(sun.target.position).normalize();
   const radius=THREE.MathUtils.clamp(camera.position.distanceTo(controls.target)*.9,12,1500);
-  const texel=2*radius/size,target=controls.target.clone();
+  const texel=2*radius/size;target.copy(controls.target);
   target.x=Math.round(target.x/texel)*texel;target.z=Math.round(target.z/texel)*texel;
-  sun.target.position.copy(target);sun.target.updateMatrixWorld();sun.position.copy(target).addScaledVector(direction,radius*3);
-  const c=sun.shadow.camera;c.left=c.bottom=-radius;c.right=c.top=radius;c.near=.5;c.far=radius*6;c.updateProjectionMatrix();
-  sun.shadow.normalBias=THREE.MathUtils.clamp(texel*.7,.015,.15);
-  sun.shadow.bias=-Math.max(.001,texel*.15)/(c.far-c.near);
+  const changed=dynamic!==wasDynamic || !sun.shadow.map || Math.abs(lastRadius-radius)>1e-4 || lastDirection.distanceToSquared(direction)>1e-12 || lastTarget.distanceToSquared(target)>1e-8;
+  if(changed){
+   sun.target.position.copy(target);sun.target.updateMatrixWorld();sun.position.copy(target).addScaledVector(direction,radius*3);
+   const c=sun.shadow.camera;c.left=c.bottom=-radius;c.right=c.top=radius;c.near=.5;c.far=radius*6;c.updateProjectionMatrix();
+   sun.shadow.normalBias=THREE.MathUtils.clamp(texel*.7,.015,.15);
+   sun.shadow.bias=-Math.max(.001,texel*.15)/(c.far-c.near);
+   lastRadius=radius;lastDirection.copy(direction);lastTarget.copy(target);
+  }
+  if(changed||dynamic)sun.shadow.needsUpdate=true;
+  wasDynamic=dynamic;return sun.shadow.needsUpdate;
  }};
 }
 

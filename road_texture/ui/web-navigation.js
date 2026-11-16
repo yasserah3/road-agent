@@ -1,4 +1,35 @@
 // Road Agent's ground-aware wheel navigation, shared by standalone viewers and tests.
+// Keep depth precision tied to the actual model, not a permanently tiny near plane.
+export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=9000}={}) {
+  const bounds=new THREE.Box3(),center=new THREE.Vector3(),size=new THREE.Vector3();
+  let radius=0;
+  function setScene(root) {
+    bounds.makeEmpty();
+    if(root){
+      root.updateWorldMatrix(true,true);
+      root.traverseVisible(node=>{
+        if(!node.isMesh || node.userData.webSelectionOverlay || (node.name==='ground'&&node.geometry?.type==='CircleGeometry'))return;
+        for(let p=node.parent;p&&p!==root;p=p.parent)if(p.userData.webSelectionOverlay)return;
+        bounds.expandByObject(node);
+      });
+    }
+    if(!bounds.isEmpty()){bounds.getCenter(center);radius=bounds.getSize(size).length()/2;}
+    return !bounds.isEmpty();
+  }
+  function update() {
+    if(bounds.isEmpty())return false;
+    // Bound forward depth, not just Euclidean distance: even a point at a wide
+    // frustum corner must stay beyond the near plane. Leave 20% clearance.
+    const tangent=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+    const cornerCosine=1/Math.sqrt(1+tangent*tangent*(1+camera.aspect*camera.aspect));
+    const near=Math.max(minNear,bounds.distanceToPoint(camera.position)*cornerCosine*.8);
+    const far=Math.max(minFar,near*2,camera.position.distanceTo(center)+radius*1.1);
+    if(Math.abs(camera.near-near)<1e-6&&Math.abs(camera.far-far)<1e-6)return false;
+    camera.near=near;camera.far=far;camera.updateProjectionMatrix();return true;
+  }
+  return {setScene,update,get bounds(){return bounds.clone();}};
+}
+
 export function createWebNavigation(THREE, camera, controls, settings = {}) {
   let groundY = Number.isFinite(settings.groundY) ? settings.groundY : 0;
   const eyeHeight = 1.6, minimumHeight = 0.6;

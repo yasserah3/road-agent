@@ -3,7 +3,8 @@
 import {sanitizeObjectInfo} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
-import {packable, packGeometry, unpackMeshes} from './mesh-pack.js';
+import {packable, unpackMeshes} from './mesh-pack.js';
+import {packExportGeometry} from './mesh-pack-client.js';
 export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -111,20 +112,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   });
   snapshot.updateMatrixWorld(true);
   // Large meshes leave the JSON: packWebMeshes(state) stores them compactly before export.
-  const pending = new Map();
-  if (packMeshes) {
-    const users = new Map();
-    snapshot.traverse(o => { if (o.geometry) { if (!users.has(o.geometry)) users.set(o.geometry, []); users.get(o.geometry).push(o); } });
-    const scale = new THREE.Vector3();
-    for (const [geometry, list] of users) {
-      if (!packable(geometry) || list.some(o => !o.isMesh || o.isSkinnedMesh)) continue;
-      const placeholder = new THREE.BufferGeometry(); placeholder.name = geometry.name;
-      placeholder.userData = {...geometry.userData, rtaMesh: geometry.uuid};
-      let worldScale = 0;
-      for (const o of list) { o.matrixWorld.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale); worldScale = Math.max(worldScale, Math.abs(scale.x), Math.abs(scale.y), Math.abs(scale.z)); o.geometry = placeholder; }
-      pending.set(geometry.uuid, {geometry, worldScale: worldScale || 1});
-    }
-  }
+  const pending = packMeshes ? prepareMeshPacking(THREE,snapshot) : new Map();
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
     scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
@@ -141,6 +129,27 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   return state;
 }
 
+// Called on an export copy: live geometries and instance matrices are untouched.
+function prepareMeshPacking(THREE,root,scaleFactor=1) {
+  const pending=new Map(),users=new Map(),instance=new THREE.Matrix4(),combined=new THREE.Matrix4();
+  root.updateWorldMatrix(true,true);
+  root.traverse(o=>{if(o.geometry){if(!users.has(o.geometry))users.set(o.geometry,[]);users.get(o.geometry).push(o);}});
+  for(const [geometry,list] of users){
+    if(!packable(geometry)||list.some(o=>!o.isMesh||o.isSkinnedMesh))continue;
+    const placeholder=new THREE.BufferGeometry();placeholder.name=geometry.name;
+    placeholder.userData={...geometry.userData,rtaMesh:geometry.uuid};
+    let worldScale=0;
+    for(const o of list){
+      worldScale=Math.max(worldScale,o.matrixWorld.getMaxScaleOnAxis());
+      if(o.isInstancedMesh)for(let i=0;i<o.count;i++){o.getMatrixAt(i,instance);combined.multiplyMatrices(o.matrixWorld,instance);worldScale=Math.max(worldScale,combined.getMaxScaleOnAxis());}
+      o.geometry=placeholder;
+    }
+    const reorder=list.every(o=>[].concat(o.material||[]).every(m=>!m.transparent));
+    pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder});
+  }
+  return pending;
+}
+
 // Packs the large meshes captureWebScene set aside (quantized, deflated binary). Run before
 // building or saving the HTML.
 export async function packWebMeshes(state, progress = () => {}) {
@@ -148,9 +157,9 @@ export async function packWebMeshes(state, progress = () => {}) {
   if (!pending?.size) return state;
   const meshes = state.scene.rtaMeshes = state.scene.rtaMeshes || {};
   let done = 0;
-  for (const [key, {geometry, worldScale}] of pending) {
+  for (const [key, {geometry, worldScale, reorder}] of pending) {
     progress(done++, pending.size, geometry.attributes.position.count);
-    const packed = await packGeometry(geometry, worldScale);
+    const packed = await packExportGeometry(geometry, worldScale, {reorder});
     if (!packed) throw new Error('A large mesh could not be packed for the HTML file.');
     meshes[key] = packed;
   }
@@ -183,7 +192,12 @@ export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.f
       const loaded=await loadModel(floor.url),root=loaded.scene;
       try{
         root.traverse(node=>{node.userData={};for(const material of [].concat(node.material||[]))material.userData={};});
-        const scene=packImages(root.toJSON());
+        const floorScale=Array.isArray(info.floor_scale)&&info.floor_scale.length===3&&info.floor_scale.every(v=>Number.isFinite(v)&&v>0)?Math.max(...info.floor_scale):1;
+        const copy=root.clone(true),pending=prepareMeshPacking(THREE,copy,floorScale);
+        const floorState={scene:packImages(copy.toJSON())};
+        Object.defineProperty(floorState,'pendingMeshes',{value:pending});
+        await packWebMeshes(floorState);
+        const scene=floorState.scene;
         for(const image of scene.images||[]){
           if(typeof image.url!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(image.url))throw new Error('A floor texture could not be embedded.');
           if(!images.has(image.url)){const key='floor_image_'+images.size;images.set(image.url,key);state.floorImages[key]=image.url;}
@@ -238,8 +252,8 @@ async function viewerRuntime() {
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
     const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
-    const renderer = new THREE.WebGLRenderer({antialias: true});
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:true});
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = data.exposure;
@@ -249,14 +263,15 @@ async function viewerRuntime() {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     let floors=null;
-    const {createWebNavigation} = await import(moduleURL(libs.navigation));
+    const {createWebNavigation,createSceneDepthController} = await import(moduleURL(libs.navigation));
+    const depth=createSceneDepthController(THREE,camera);depth.setScene(scene);
     const navigation = createWebNavigation(THREE, camera, controls, data.camera.navigation);
     navigation.setPickScene(scene);
     controls.mouseButtons.LEFT = null; // Left orbit uses the picked surface without recentering the view.
     renderer.domElement.addEventListener('pointerdown', event => {
       if(floors?.handlesCamera)return;if(event.button===0)controls.mouseButtons.LEFT=event.shiftKey ? THREE.MOUSE.PAN : null;
     }, {capture:true});
-    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain(); };
+    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain();depth.update(); };
     home();
     const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
@@ -338,7 +353,7 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();shadows.tick();renderer.render(scene,camera);return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});renderer.render(scene,camera);return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       if (free) {
@@ -353,8 +368,9 @@ async function viewerRuntime() {
         if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
       } else if(controls.enabled)controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
+      depth.update();
       if (lighting) lighting.tick();
-      shadows.tick();
+      shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
       renderer.render(scene, camera);
     });
     setFree(false);
@@ -371,27 +387,27 @@ async function viewerRuntime() {
       return done;
     };
     window.addEventListener('road-building-cleared',()=>{heroAbort?.abort();heroMoving=false;renderer.domElement.style.pointerEvents='';});
-    let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+    let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
     let search=setupBuildingSearch({selection,onFocus:()=>{}});
     const {setupWebFloors}=await import(moduleURL(libs.floors));
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
       await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
       applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
-      camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);home();navigation.setPickScene(scene);
+      camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
       await setupTraffic(data);
       shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
-      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
-    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors,updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
