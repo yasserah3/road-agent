@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {GLTFLoader} from './gltf-loader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {createLayoutWorkflow,layoutInputsReady} from './layout-workflow.js';

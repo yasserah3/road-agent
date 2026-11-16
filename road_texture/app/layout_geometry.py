@@ -51,9 +51,11 @@ def prepare_geometry(source, folder, progress=lambda *args: None):
         trimesh.load(source, force='scene').export(model, file_type='glb')
     elif source != model:
         shutil.copyfile(source, model)
-    document, _ = NG.read(model)
+    document, binary = NG.read(model)
     if BLOCKING_EXTENSIONS & set(document.get('extensionsRequired', [])):
         raise ValueError('Export the model without Draco or meshopt compression; the app compresses it for HTML itself.')
+    from app.gltf_buffers import validate_buffers
+    validate_buffers(document, binary)
     if any(im.get('uri') and not im['uri'].startswith('data:') for im in document.get('images', [])):
         raise ValueError('Embed the material textures in the GLB before importing it.')
     records = NG.records(document)

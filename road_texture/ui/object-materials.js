@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {GLTFLoader} from './gltf-loader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createLocalMaterialEditor,PLAIN,refreshLocalMaterial} from './local-materials.js';
 import {openMaterialNodes} from './material-nodes.js';

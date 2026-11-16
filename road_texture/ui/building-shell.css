@@ -4,7 +4,7 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 .workspace.dc-active>.bottom{display:none}
 .workspace.dc-active.dc-console-open>.bottom{display:grid;position:absolute;z-index:15;left:222px;right:18px;bottom:40px;height:170px;box-shadow:0 10px 40px #0008;grid-template-columns:1fr}
 .workspace.dc-active.dc-console-open>.bottom>.info{display:none}
-#pane-create{--dc-left:210px;--dc-right:250px;display:grid;grid-template-columns:var(--dc-left) minmax(0,1fr) var(--dc-right);grid-template-rows:52px calc(76px + var(--dc-architecture-row,0px) + 74px) minmax(210px,1fr) 170px 28px;height:100%;min-height:0;min-width:0;overflow:hidden;border:1px solid #3b424b;border-radius:10px;background:#20252b}
+#pane-create{--dc-left:210px;--dc-right:250px;display:grid;grid-template-columns:var(--dc-left) minmax(0,1fr) var(--dc-right);grid-template-rows:52px calc(76px + var(--dc-architecture-row,0px) + 74px + var(--dc-workflow-row,0px)) minmax(210px,1fr) 170px 28px;height:100%;min-height:0;min-width:0;overflow:hidden;border:1px solid #3b424b;border-radius:10px;background:#20252b}
 #pane-create[data-library-collapsed=true]{--dc-left:0px}
 #pane-create[data-inspector-collapsed=true]{--dc-right:0px}
 #pane-create .dc-heading,#pane-create .dc-toolbar,#pane-create .dc-catalog,#pane-create .dc-footer{grid-column:1/-1;min-width:0}
@@ -144,13 +144,13 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 @media(max-width:1000px){body:has(.workspace.dc-active) .topbar{gap:8px;padding:0 8px}body:has(.workspace.dc-active) #uiVersion,body:has(.workspace.dc-active) .engine{display:none}body:has(.workspace.dc-active) .tab{padding:0 10px;font-size:12px}}
 @media(max-width:650px){body:has(.workspace.dc-active) .topbar{height:42px;justify-content:center}body:has(.workspace.dc-active) .app-name{display:none}body:has(.workspace.dc-active) .tabs{width:100%;justify-content:space-between}body:has(.workspace.dc-active) .tab{padding:0 8px;white-space:nowrap;font-size:11px}#pane-create .dc-tool-group[aria-label="Planned building tools"]{display:none}.dc-catalog-guide{padding:6px 10px}}
 @media(max-width:650px){#pane-create .dc-heading .dc-title{display:none}}
-@media(max-height:650px){#pane-create,#pane-create[data-catalog-collapsed=true]{min-height:0;grid-template-rows:44px calc(66px + var(--dc-architecture-row,0px) + 74px) minmax(130px,1fr) 120px 24px}#pane-create[data-catalog-collapsed=true]{grid-template-rows:44px calc(66px + var(--dc-architecture-row,0px) + 74px) minmax(130px,1fr) 36px 24px}.dc-tool{height:49px}.dc-catalog-guide{padding:3px 10px}.dc-asset,#pane-create .bd-preset{min-height:60px}.dc-asset svg,#pane-create .bd-preset svg{height:26px}}
-#pane-create[data-catalog-collapsed=true]{grid-template-rows:52px calc(76px + var(--dc-architecture-row,0px) + 74px) minmax(210px,1fr) 36px 28px}
+@media(max-height:650px){#pane-create,#pane-create[data-catalog-collapsed=true]{min-height:0;grid-template-rows:44px calc(66px + var(--dc-architecture-row,0px) + 74px + var(--dc-workflow-row,0px)) minmax(130px,1fr) 120px 24px}#pane-create[data-catalog-collapsed=true]{grid-template-rows:44px calc(66px + var(--dc-architecture-row,0px) + 74px + var(--dc-workflow-row,0px)) minmax(130px,1fr) 36px 24px}.dc-tool{height:49px}.dc-catalog-guide{padding:3px 10px}.dc-asset,#pane-create .bd-preset{min-height:60px}.dc-asset svg,#pane-create .bd-preset svg{height:26px}}
+#pane-create[data-catalog-collapsed=true]{grid-template-rows:52px calc(76px + var(--dc-architecture-row,0px) + 74px + var(--dc-workflow-row,0px)) minmax(210px,1fr) 36px 28px}
 #pane-create[data-catalog-collapsed=true] .dc-catalog-body{display:none}
-@media(min-width:1450px){#pane-create{--dc-left:230px;--dc-right:270px;grid-template-rows:56px calc(80px + var(--dc-architecture-row,0px) + 74px) minmax(210px,1fr) 185px 28px}.dc-tool{width:64px}}
+@media(min-width:1450px){#pane-create{--dc-left:230px;--dc-right:270px;grid-template-rows:56px calc(80px + var(--dc-architecture-row,0px) + 74px + var(--dc-workflow-row,0px)) minmax(210px,1fr) 185px 28px}.dc-tool{width:64px}}
 @media(max-width:1100px){#pane-create{--dc-left:178px;--dc-right:220px}.dc-tool-group{padding:0 7px}.dc-tool{width:48px}.dc-name{max-width:145px}.dc-heading .dc-title small{display:none}.dc-catalog-caption{display:none}}
 @media(max-width:900px){#pane-create{--dc-left:170px;--dc-right:0px}.dc-heading{gap:7px!important;padding:0 9px!important}.dc-heading-mark{display:none}.dc-heading .dc-name{margin-left:0;width:140px}.dc-save{min-width:0}.dc-heading-actions .dc-button{padding:5px 7px}.dc-tool{width:49px}.dc-tool-group{padding:0 6px}.dc-inspector{display:none}#pane-create[data-inspector-collapsed=false] .dc-inspector{display:block;position:absolute;width:240px;top:134px;right:7px;bottom:205px;z-index:8;border:1px solid #596b84;box-shadow:0 8px 28px #0008}.dc-catalog-guide{max-width:220px}.dc-selection-widget{top:auto;bottom:33px}.dc-view-actions{right:8px}.dc-catalog-heading{gap:10px}.dc-footer{gap:7px!important}}
-@media(max-width:650px){.workspace.dc-active{padding:3px}#pane-create{--dc-left:0px;grid-template-rows:52px calc(70px + var(--dc-architecture-row,0px) + 74px) minmax(180px,1fr) 150px 28px;min-height:520px}#pane-create .dc-library{display:none}#pane-create[data-library-collapsed=false] .dc-library{display:block;position:absolute;z-index:9;left:4px;top:125px;bottom:182px;width:200px;border:1px solid #596b84;box-shadow:0 8px 28px #0008}.dc-title{font-size:12px}.dc-heading .dc-name{width:100px}.dc-heading-actions{gap:3px}.dc-heading-actions .dc-icon-button{width:25px}.dc-save{display:none}.dc-heading-actions .dc-button.primary{max-width:105px;white-space:normal;line-height:1.2;font-size:10px}.dc-tool{height:52px}.dc-catalog-tabs{gap:9px}.dc-pack small{display:none}.dc-catalog-heading{padding:0 8px}.dc-asset,#pane-create .bd-preset{min-height:85px;width:110px}.dc-catalog-guide{min-width:170px}.dc-footer-summary{display:none}.dc-viewport-hint{font-size:8px}.workspace.dc-active.dc-console-open>.bottom{left:8px;right:8px;bottom:32px}}
+@media(max-width:650px){.workspace.dc-active{padding:3px}#pane-create{--dc-left:0px;grid-template-rows:52px calc(70px + var(--dc-architecture-row,0px) + 74px + var(--dc-workflow-row,0px)) minmax(180px,1fr) 150px 28px;min-height:520px}#pane-create .dc-library{display:none}#pane-create[data-library-collapsed=false] .dc-library{display:block;position:absolute;z-index:9;left:4px;top:125px;bottom:182px;width:200px;border:1px solid #596b84;box-shadow:0 8px 28px #0008}.dc-title{font-size:12px}.dc-heading .dc-name{width:100px}.dc-heading-actions{gap:3px}.dc-heading-actions .dc-icon-button{width:25px}.dc-save{display:none}.dc-heading-actions .dc-button.primary{max-width:105px;white-space:normal;line-height:1.2;font-size:10px}.dc-tool{height:52px}.dc-catalog-tabs{gap:9px}.dc-pack small{display:none}.dc-catalog-heading{padding:0 8px}.dc-asset,#pane-create .bd-preset{min-height:85px;width:110px}.dc-catalog-guide{min-width:170px}.dc-footer-summary{display:none}.dc-viewport-hint{font-size:8px}.workspace.dc-active.dc-console-open>.bottom{left:8px;right:8px;bottom:32px}}
 
 #pane-create[data-architecture=true]{--dc-architecture-row:44px}
 #pane-create .dc-toolbar-stack{grid-column:1/-1;display:flex;flex-direction:column;min-width:0;min-height:0}
@@ -229,3 +229,55 @@ body:has(.workspace.dc-active){height:100dvh;overflow:hidden}
 #partInspector .panel-h small{display:block;font-weight:400;color:var(--faint,#8d9aa8)}
 #partInspector .btn{width:100%;margin-top:6px}
 #pane-create .dc-check select{background:#1d242b;color:#c9d4de;border:1px solid #4b5e70;border-radius:5px;padding:4px 6px;font:inherit;font-size:12px}
+
+/* A short workflow strip replaces an always-expanded collection of tool groups. */
+#pane-create{--dc-workflow-row:36px}
+#pane-create:not([data-studio-category=building]){--dc-workflow-row:0px}
+#pane-create .dc-workflow{height:36px;min-height:36px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px;background:#202a35;border-bottom:1px solid #405065;overflow-x:auto}
+#pane-create .dc-workflow[hidden]{display:none}
+.dc-workflow [role=tablist]{display:flex;align-self:stretch;gap:5px}
+#pane-create .dc-workflow [role=tab]{white-space:nowrap;border:0;border-bottom:2px solid transparent;background:transparent;color:#a9bbce;padding:0 14px;cursor:pointer;font:inherit;font-size:12px}
+#pane-create .dc-workflow [aria-selected=true]{color:#eef6ff;border-bottom-color:#78b7ff;background:#30445d}
+#pane-create .dc-workflow .dc-mode{border:0;margin:0;padding:0}
+#pane-create .dc-workflow .dc-mode::before{display:none}
+#pane-create .dc-workflow .dc-mode-button{padding:5px 10px;font-size:11px}
+#pane-create[data-build-stage=structure] .dc-toolbar [data-stage]:not([data-stage=structure]),
+#pane-create[data-build-stage=details] .dc-toolbar [data-stage]:not([data-stage=details]),
+#pane-create[data-build-stage=finish] .dc-toolbar [data-stage]:not([data-stage=finish]){display:none}
+#pane-create[data-modular=true] .dc-toolbar [data-stage=structure]{display:flex}
+#pane-create[data-modular=true] .dc-toolbar .dc-normal-only{display:none}
+#pane-create .dc-floor-start{font-size:10px;color:#a5b8ce;display:flex;flex-direction:column;gap:4px;max-width:132px}
+#pane-create .dc-floor-start select{width:132px;background:#1c2632;border:1px solid #4b6078;border-radius:4px;padding:5px;color:#e0eaf7;font-size:10px}
+#pane-create .dc-next-step{margin:8px 12px 14px;border-left:2px solid #71acf4;padding:8px 10px;color:#becfe1;background:#293b50;font-size:11px;line-height:1.6}
+#pane-create:not([data-studio-category=building]) .dc-next-step{display:none}
+#pane-create #dcToolCatalog .dc-asset[aria-pressed=true]{border-color:#8cbcff;background:#365478}
+#pane-create .dc-toolbar .dc-tool-group[aria-label="Add a level"] .dc-tool{width:66px}
+@media(max-width:650px){#pane-create .dc-workflow{padding:0 5px;gap:5px}#pane-create .dc-workflow [role=tab]{padding:0 9px;font-size:11px}#pane-create .dc-workflow .dc-mode-button{font-size:10px;padding:5px 6px}}
+#pane-create .dc-kit-card{align-items:flex-start;text-align:left;min-width:175px;gap:10px;padding:14px;background:linear-gradient(140deg,#334b65,#27333f)}
+#pane-create .dc-kit-card b{font-size:16px;letter-spacing:.04em}
+#pane-create .dc-kit-card small{text-align:left;line-height:1.5}
+#pane-create .dc-kit-card[aria-pressed=true]{border-color:#8cbcff;box-shadow:inset 0 0 0 1px #8cbcff}
+#pane-create #dcKitCatalog{min-height:0;align-items:stretch}
+#pane-create .dc-kit-card{justify-content:flex-start;min-height:0;max-width:180px}
+#pane-create #dcKitCatalog .dc-catalog-guide{min-width:210px}
+@media(max-width:900px){#pane-create[data-inspector-collapsed=false] .dc-inspector{top:calc(52px + 76px + 74px + var(--dc-workflow-row,0px) + var(--dc-architecture-row,0px));bottom:198px}}
+@media(max-width:650px){
+ #pane-create[data-library-collapsed=false] .dc-library,#pane-create[data-inspector-collapsed=false] .dc-inspector{top:calc(52px + 70px + 74px + var(--dc-workflow-row,0px) + var(--dc-architecture-row,0px));bottom:178px}
+ #pane-create .dc-heading{padding:0 6px!important;gap:4px!important}
+ #pane-create .dc-heading-mark,#pane-create #modStudioFrame,#pane-create #btnBuildingUnits{display:none}
+ #pane-create .dc-heading .dc-name{width:64px;min-width:0;flex-shrink:1}
+ #pane-create .dc-heading-actions{gap:3px;min-width:0}
+ #pane-create .dc-heading-actions .dc-button{padding:4px;font-size:10px}
+ #pane-create .dc-heading-actions .dc-icon-button{width:22px}
+ #pane-create .dc-heading-actions .dc-button.primary{max-width:68px}
+ #pane-create .dc-catalog-tab{white-space:nowrap}
+ #pane-create .dc-catalog-tabs{overflow-x:auto;min-width:0;gap:10px}
+}
+/* Fit complete catalog tiles within the dock; only the gallery scrolls horizontally. */
+#pane-create .dc-catalog-panel{min-height:0;height:100%;box-sizing:border-box}
+#pane-create .bd-presets{min-height:0}
+#pane-create .bd-preset{min-height:0;justify-content:flex-start;box-sizing:border-box;gap:5px}
+#pane-create .bd-preset svg{flex:0 0 40px;margin-top:4px}
+#pane-create .bd-preset small{font-size:9px;line-height:1.4;text-align:center;color:#a9bdd2}
+#pane-create .dc-catalog-guide{flex-shrink:0;box-sizing:border-box;overflow:auto}
+@media(max-width:650px){#pane-create .bd-preset svg{flex-basis:26px;height:26px;margin-top:0}}

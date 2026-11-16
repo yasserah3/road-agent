@@ -19,6 +19,9 @@ import {createFeatureEditor} from './feature-editor.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
+import { createBuildingWorkflow } from './building-workflow.js';
+import { newFloorFromOutline } from './floor-workflow.js';
+import { createStarterHouse } from './building-presets.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, storeyRoomBoxes, geometryError } from './room-geometry.js';
 import {foundationHeight,siteBoxes} from './site-model.js';
 import {createSiteEditor} from './site-editor.js';
@@ -80,7 +83,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
-let modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
+let workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -636,6 +639,7 @@ function renderList(){
     box.appendChild(it);
   });
   editorShell?.render();
+  workflow?.render();
 }
 $('#btnBdNew').addEventListener('click', async () => {
   if(modularEditor?.documents){await modularEditor.documents.newTab();return;}
@@ -680,7 +684,7 @@ const buildingPropertiesEditor=window.createBuildingPropertyEditor();
 unitPropertiesButton.onclick=()=>{if(!B.cur||B.exporting)return;buildingPropertiesEditor.open({title:'Building & units',model:B.cur,properties:{...(B.cur.properties||{}),name:B.cur.properties?.name||B.cur.name},note:'Assign rooms to each apartment. Publish with Use as object / Update object and export a new HTML scene.',onSave:async properties=>{pushUndo();B.cur.properties=properties;if(properties.name)B.cur.name=properties.name.slice(0,80);changed();}});};
 
 // ----------------------------------------------------------------- presets
-const PRESETS = [{id:'apartments',name:'Apartment building',title:'Three floors, two apartments per floor, editable room assignments and galleries'},{id:'room',name:'Rectangular room',title:'Draw four real walls and a floor slab'}, { id: 'block', name: 'Simple block', title: 'Every level a box: draw its rectangle, set its height' }];
+const PRESETS = [{id:'starter-house',name:'Starter house',title:'Ready to edit: two floors, door, windows, stone finishes and a gable roof'},{id:'apartments',name:'Apartment building',title:'Three floors, two apartments per floor, editable room assignments and galleries'},{id:'room',name:'Rectangular room',title:'Draw four real walls and a floor slab'}, { id: 'block', name: 'Simple block', title: 'Every level a box: draw its rectangle, set its height' }];
 const presetIcon = '<svg viewBox="0 0 54 44" aria-hidden="true"><path d="M8 38 L8 26 L46 26 L46 38 Z" fill="#ccb08c"/><path d="M12 26 L12 15 L42 15 L42 26 Z" fill="#dbd9d1"/>'
   + '<path d="M12 15 L12 7 L42 7 L42 15 Z" fill="#c2c9d4"/><path d="M10 7 L10 4 L44 4 L44 7 Z" fill="#737880"/></svg>';
 function renderPresets(){
@@ -690,11 +694,21 @@ function renderPresets(){
     b.type = 'button'; b.className = 'bd-preset'; b.title = p.title; b.disabled = B.exporting || !!B.draw || !!geometryError(B.cur);
     b.setAttribute('aria-pressed', B.cur && B.cur.preset === p.id ? 'true' : 'false');
     b.innerHTML = presetIcon + `<span>${p.name}</span>`;
+    const note=document.createElement('small');note.textContent={ 'starter-house':'Ready to edit · 2 floors + roof',apartments:'Generate shops and apartments',room:'Draw walls and a floor slab',block:'Simple solid volumes'}[p.id];b.append(note);
     b.addEventListener('click', () => usePreset(p));
     box.appendChild(b);
   });
 }
 function usePreset(p){
+  if(p.id==='starter-house'){
+    if(B.exporting||B.draw)return;
+    if(B.cur?.storeys.length){say('Choose New building before adding a starter house. Your current design is kept.');return;}
+    cancelDraw();const previous=B.cur,next=createStarterHouse('Starter house '+(B.list.length+1));
+    if(previous){next.id=previous.id;next.revision=previous.revision;next.defaults.wall_asset_id=previous.defaults.wall_asset_id||null;}
+    B.cur=previous||{...next,storeys:[]};pushUndo();Object.assign(B.cur,next);
+    B.sel=0;B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();
+    say('Starter house ready: two floors, door, windows, finishes and a gable roof. Select a floor, then use Details or Finish.','ok');return;
+  }
   if(p.id==='apartments'){if(B.exporting||B.draw)return;if(B.cur?.storeys.length){say('Choose New building before creating the apartment preset.');return;}const previous=B.cur;B.cur=createBuilding('Apartment building '+(B.list.length+1),'apartments');B.cur.properties={units:[]};if(previous){B.cur.id=previous.id;B.cur.revision=previous.revision;B.cur.defaults.wall_asset_id=previous.defaults.wall_asset_id||null;}B.cur.storeys=[createStorey('floor',APT_HEIGHTS.ground)];B.sel=0;B.undo=[];B.redo=[];B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();beginApartmentDraw(0);return;}
   if(p.id === 'room'){ beginRoom(); return; }
   if(!B.cur){
@@ -771,17 +785,28 @@ function beginRoom(){
 $('#btnRoom').addEventListener('click',beginRoom);
 
 // ----------------------------------------------------------------- levels: create, delete, move, roof
+$('#btnGroundFloor').addEventListener('click', () => {
+  if(B.exporting || B.draw || geometryError(B.cur)) return;
+  const ground=B.cur?.storeys.findIndex(s=>s.kind==='floor') ?? -1;
+  if(ground>=0){selectLevel(ground);fit();if(!rectOf(B.cur.storeys[ground]))startDraw(ground,'room');return;}
+  cancelDraw();
+  if(!B.cur){B.cur=createBuilding(`Building ${B.list.length+1}`,'room');B.loadedLegacy=false;B.exportRevision=null;B.undo=[];B.redo=[];}
+  pushUndo();B.cur.storeys.unshift(createStorey('floor',HEIGHT.ground));B.sel=0;
+  changed();startDraw(0,'room');
+  say('Ground floor: drag two corners to create walls and a floor. Then Add floor or Roof.');
+});
 $('#btnLvAdd').addEventListener('click', () => {
-  if(!B.cur) return;
+  if(!B.cur || B.exporting || B.draw || geometryError(B.cur) || B.cur.storeys.length>=200) return;
   if(B.cur.preset === 'apartments' && B.cur.storeys.some(s => s.generator)){ addApartmentFloor(); return; }
-  if(B.draw) endDraw();
-  pushUndo();
-  const lv = B.cur.storeys, at = hasRoof(lv) ? lv.length - 1 : lv.length;
-  lv.splice(at, 0, createStorey('floor', at === 0 ? HEIGHT.ground : HEIGHT.floor));
-  B.sel = at;
-  say(`${levelName(lv, at)} created${hasRoof(lv) ? ', under the roof' : ''}: draw its rectangle in the viewport.`);
-  if(modularEditor?.active()){lv[at].workshop=[];lv[at].free_build=true;setFootprint(lv[at],rectOf(lv[Math.max(0,at-1)])||{x:0,z:0,w:20,l:20});changed();return;}
-  changed(); startDraw(at,B.cur.storeys.some(l=>structural(l))?'room':undefined);
+  const lv=B.cur.storeys,at=hasRoof(lv)?lv.length-1:lv.length,below=lv[at-1];
+  if(!below || !rectOf(below)){say('Draw the ground floor first.','bad');return;}
+  const freeBuild=!!modularEditor?.active(),draw=$('#dcFloorStart').value==='draw';
+  const next=newFloorFromOutline(B.cur,below,{height:HEIGHT.floor,freeBuild,draw});
+  // Clear tool selection before switching levels so old selections cannot edit the new floor.
+  cancelDraw();pushUndo();lv.splice(at,0,next);B.sel=at;B.roomId=null;B.openingId=null;
+  changed();fit();
+  if(draw){startDraw(at,structural(below)?'room':undefined);say(`${levelName(lv,at)}: drag two corners. The outline below is your guide.`);}
+  else say(`${levelName(lv,at)} added on the outline below${hasRoof(lv)?', under the roof':''}. ${freeBuild?'Use Free build to draw its walls.':'Use Walls to divide rooms, or Redraw footprint for another shape.'}`,'ok');
 });
 $('#btnRoof').addEventListener('click', () => {
   const lv=B.cur?.storeys;if(!lv?.length||B.exporting)return;cancelDraw();featureEditor?.clearSelection();
@@ -944,14 +969,14 @@ window.addEventListener('building-open',event=>open(event.detail));
 
 // ----------------------------------------------------------------- drawing the panels
 function renderMsg(){
-  const t = !B.cur&&B.studioCategory==='foliage'?'Choose a trunk, complete crown, grass patch or whole plant. Click to place it in this document.':!B.cur&&B.studioCategory==='assets'?'Choose a court or pool, then click to place it in this document.':!B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
+  const t = !B.cur&&B.studioCategory==='foliage'?'Choose a trunk, complete crown, grass patch or whole plant. Click to place it in this document.':!B.cur&&B.studioCategory==='assets'?'Choose a court or pool, then click to place it in this document.':!B.cur ? 'Start with Ground floor: drag two corners for walls and a slab. Or choose a preset below.'
     : geometryError(B.cur) ? geometryError(B.cur)
     : B.stairTool ? 'Stairs: click to place; drag to size. Escape finishes.'
     : B.featureTool ? 'Architecture: drag to draw; drag an addition to move it. Escape finishes.'
     : B.wallTool ? wallEditor?.message()
     : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
-    : !B.cur.storeys.length ? 'Choose Room, or add a floor for the box workflow.'
+    : !B.cur.storeys.length ? 'Choose Ground floor to begin, or choose a preset below.'
     : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} × ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls${rectangleRoom(B.cur.storeys[B.sel],B.roomId).rectangular===false?' · shaped room bounds':''}` : null;
   msgEl.hidden = !t; if(t) msgEl.textContent = t;
 }
@@ -985,10 +1010,13 @@ function renderLevels(){
   const has = !!B.cur;
   unitPropertiesButton.disabled=!has||B.exporting||!!B.draw;
   const locked = !!geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool;
-  $('#btnLvAdd').disabled = !has || locked || lv.length>=200;
+  $('#btnGroundFloor').disabled = locked || (!lv.some(s=>s.kind==='floor') && lv.length>=200);
+  $('#btnGroundFloor').setAttribute('aria-pressed',String(has && B.sel===0));
+  $('#btnLvAdd').disabled = !has || locked || !lv.some(s=>s.kind==='floor'&&rectOf(s)) || lv.length>=200;
+  $('#dcFloorStart').disabled = $('#btnLvAdd').disabled || B.cur?.preset==='apartments';
   $('#btnLvDelete').disabled = !has || B.sel < 0 || locked;
   $('#btnLvDelete').textContent = B.sel >= 0 && lv[B.sel] && lv[B.sel].kind === 'roof' ? 'Delete roof' : 'Delete floor level';
-  $('#btnRoof').disabled = !has || !lv.length || locked || (!hasRoof(lv)&&lv.length>=200);
+  $('#btnRoof').disabled = !has || !lv.some(s=>rectOf(s)) || locked || (!hasRoof(lv)&&lv.length>=200);
   $('#btnRoof').title = !lv.length ? 'Create a floor level first' : hasRoof(lv) ? 'Select and edit the roof' : 'Add a real roof over the top floor';
   $('#btnBdUndo').disabled = !B.undo.length || !!geometryError(B.cur) || B.exporting;
   $('#btnBdRedo').disabled = !B.redo.length || B.exporting || !!B.draw || !!geometryError(B.cur);
@@ -1089,6 +1117,7 @@ function renderAll(){
   build();
   modularEditor?.render();
   editorShell?.render();
+  workflow?.render();
 }
 const slabToggle=document.createElement('button');slabToggle.type='button';slabToggle.id='btnFloorSlabs';slabToggle.className=$('#btnBdGrid').className;slabToggle.textContent='Hide floor slabs';slabToggle.title='Hide or show floor slabs in this editor; exports keep every floor';slabToggle.setAttribute('aria-pressed','false');$('#btnBdGrid').after(slabToggle);slabToggle.addEventListener('click',()=>{B.hideFloorSlabs=!B.hideFloorSlabs;slabToggle.textContent=B.hideFloorSlabs?'Show floor slabs':'Hide floor slabs';slabToggle.setAttribute('aria-pressed',String(B.hideFloorSlabs));renderAll();});
 editorShell = createBuildingShell({
@@ -1105,6 +1134,7 @@ styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDraw
 stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
 modularEditor=createModularEditor({state:()=>B,changed,pushUndo,flushSaves,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
+workflow=createBuildingWorkflow({state:()=>B,cancelDrawing:cancelDraw,renderAll,showCatalog:name=>editorShell.showCatalog(name)});
 // The editors add their sections to the level box; file each in its folded group, and open the
 // group when its tool starts, so the panel stays short until something needs it.
 {const group=title=>[...document.querySelectorAll('#bdLvBox > details.dc-more')].find(d=>d.querySelector('summary').textContent===title);

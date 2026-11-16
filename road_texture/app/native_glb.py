@@ -80,9 +80,8 @@ def retain_material_resources(path,source,binary):
  write(path,d,bytes(blob))
 
 def read(path):
- b=Path(path).read_bytes();n=struct.unpack_from('<I',b,12)[0];d=json.loads(b[20:20+n]);offset=20+n;binary=b[offset+8:offset+8+struct.unpack_from('<I',b,offset)[0]] if offset<len(b) else b''
- if any('uri' in x for x in d.get('buffers',[])):raise ValueError('Embed the GLB buffers before import.')
- return d,binary
+ from app.gltf_buffers import read_glb
+ return read_glb(Path(path).read_bytes())
 
 def write(path,d,binary):
  d=copy.deepcopy(d);d['buffers']=[{'byteLength':len(binary)}];j=json.dumps(d,separators=(',',':')).encode();j+=b' '*((-len(j))%4);binary+=b'\0'*((-len(binary))%4)

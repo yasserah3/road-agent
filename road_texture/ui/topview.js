@@ -5,7 +5,7 @@
 // variety: an island slot's Mix in patches and the colour's drift, read from the model's
 // ground pattern as the 3D tab, the photo and the islands texture read it.
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader } from './gltf-loader.js';
 
 // A ground material's pattern, drift and mix (its extras), its textures loaded; null if none.
 async function groundLook(parser, m){

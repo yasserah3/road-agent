@@ -90,6 +90,8 @@ def register(app,work,objects,lock,meta_for):
   try:
    d,b=NG.read(source)
    if LG.BLOCKING_EXTENSIONS&set(d.get('extensionsRequired',[])):raise ValueError('Export the model without Draco or meshopt compression.')
+   from app.gltf_buffers import validate_buffers
+   validate_buffers(d,b)
    records=NG.records(d)
    if not records:raise ValueError('No mesh geometry found.')
    count=LG.glb_triangles(d)
@@ -123,6 +125,13 @@ def register(app,work,objects,lock,meta_for):
    if payload.get('revision')!=doc['revision']:raise HTTPException(409,'Reopen the scene before adding the layout.')
    position=payload.get('position',[0,.25,0])
    if not isinstance(position,list) or len(position)!=3 or any(not isinstance(v,(int,float)) or not np.isfinite(v) or abs(v)>1e9 for v in position):raise HTTPException(400,'Enter valid X, Y and Z positions.')
+   # Check old saved surfaces too, before changing the target scene.
+   from app import native_glb as NG
+   from app.gltf_buffers import validate_buffers
+   try:
+    model,binary=NG.read(root/identity/'surface.glb');validate_buffers(model,binary)
+   except (ValueError,OSError) as error:
+    raise HTTPException(400,str(error)) from error
    meta=meta_for(identity);item=next((i for i in doc['items'] if i['object_id']==identity and i['role']=='layout'),None);added=item is None
    if item is None:
     item={'id':uuid.uuid4().hex[:12],'object_id':identity,'name':meta['name'],'role':'layout','visible':True,'position':position,'rotation_deg':0,'scale':1};doc['items'].append(item)

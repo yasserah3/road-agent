@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {validateFloorBands,validateUnitBoundary,validateImportedSetup} from './imported-setup-model.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {GLTFLoader} from './gltf-loader.js';
 
 // Work on detached drafts. Only Apply returns assignments to the parent property form.
 export async function openImportedBuildingSetup(object,existing,savedFloors=[]){

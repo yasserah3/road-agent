@@ -225,6 +225,59 @@ class BakeAndSurfaceTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/layout-surfaces/geometry', data={'map_id': 'ffffffffffff'}).status_code, 404)
         self.assertEqual(self.client.post('/api/layout-geometry', files={'file': ('real.glb', path.read_bytes(), 'model/gltf-binary')}, data={'mode': 'other'}).status_code, 400)
 
+    def test_real_import_validates_binary_spans_and_keeps_short_interleaved_data(self):
+        from gltf_buffers_test import interleaved_glb, glb_bytes
+        document, binary = interleaved_glb()
+        for invalid in (False, True):
+            with self.subTest(invalid=invalid):
+                data = json.loads(json.dumps(document))
+                if invalid:
+                    data['accessors'][1]['count'] = 176118
+                # An extra exporter chunk exercises the native GLB reader too.
+                import struct
+                unknown = struct.pack('<II', 4, 0x12345678) + b'TEST'
+                payload = glb_bytes(data, binary, unknown)
+                job = self.ok(self.client.post('/api/layout-geometry',
+                              files={'file': ('interleaved.glb', payload, 'model/gltf-binary')}, data={'mode': 'geometry'}))
+                deadline = time.monotonic() + 10
+                while job['state'] == 'running' and time.monotonic() < deadline:
+                    time.sleep(.01)
+                    job = self.ok(self.client.get('/api/layout-geometry/' + job['id']))
+                if invalid:
+                    self.assertEqual(job['state'], 'error', job)
+                    self.assertIn('GLB accessor 1 needs 352236 bytes', job['message'])
+                    # Old saved jobs must not bypass validation when creating a surface.
+                    response = self.client.post('/api/layout-surfaces/geometry', data={'map_id': job['id']})
+                    self.assertEqual(response.status_code, 400, response.text)
+                    self.assertIn('incomplete', response.json()['detail'])
+                    continue
+                self.assertEqual(job['state'], 'ready', job)
+                self.assertEqual(self.client.get(job['result']['url']).content, payload, 'source file kept exactly')
+                item = self.ok(self.client.post('/api/layout-surfaces/geometry', data={'map_id': job['id']}))
+                output_path = Path(self.temp.name) / 'interleaved-result.glb'
+                output_path.write_bytes(self.client.get(item['url']).content)
+                output, output_binary = NG.read(output_path)
+                self.assertEqual(output['accessors'], document['accessors'])
+                self.assertEqual(output_binary[:len(binary)], binary)
+                self.assertEqual(item['triangles'], document['accessors'][1]['count'] // 3)
+
+    def test_invalid_old_surface_does_not_change_saved_scene(self):
+        from gltf_buffers_test import interleaved_glb, glb_bytes
+        identity = 'badbadbad123'
+        folder = Path(self.temp.name) / 'layout-surfaces' / identity
+        folder.mkdir()
+        (folder / 'layout.json').write_text(json.dumps({'id': identity, 'name': 'Old surface'}))
+        document, binary = interleaved_glb()
+        document['accessors'][1]['count'] = 176118
+        (folder / 'surface.glb').write_bytes(glb_bytes(document, binary))
+        scene = self.ok(self.client.post('/api/imported-scenes', json={'name': 'Keep unchanged'}))
+        original = self.ok(self.client.get('/api/imported-scenes/' + scene['id']))
+        response = self.client.post(f"/api/imported-scenes/{scene['id']}/layout-surfaces/{identity}",
+                                    json={'revision': scene['revision'], 'position': [0, .25, 0]})
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn('GLB accessor 1 needs 352236 bytes', response.json()['detail'])
+        self.assertEqual(self.ok(self.client.get('/api/imported-scenes/' + scene['id'])), original)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

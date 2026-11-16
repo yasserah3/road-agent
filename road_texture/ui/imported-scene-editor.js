@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {GLTFLoader} from './gltf-loader.js';
 import {openImportedBuildingSetup} from './imported-building-setup.js';
 import {openObjectMaterials} from './object-materials.js';
 import {sceneRequest as request} from './imported-scene-api.js';

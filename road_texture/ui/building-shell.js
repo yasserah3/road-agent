@@ -26,9 +26,15 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     button.title = button.getAttribute('aria-label');
     button.textContent = expanded ? '⌄' : '⌃';
   }
+  for(const [key,query] of [['library','(max-width: 650px)'],['inspector','(max-width: 900px)']]){
+    const media=window.matchMedia(query);
+    media.addEventListener('change',event=>{root.dataset[key+'Collapsed']=String(event.matches?true:preferences[key]??false);panels();});
+  }
   function showCatalog(name) {
     catalog = name;
-    const names = { presets: 'Building presets', levels: 'Selected level tools', plans: 'Building / floor plans', styles:'Modular styles and finishes' };
+    for(const id of ['dcToolCatalog','dcKitCatalog']){const panel=find('#'+id);if(panel)panel.hidden=true;}
+    for(const tab of all('#dcToolCatalogTab,#modTabBuilding')){tab.setAttribute('aria-selected','false');tab.tabIndex=-1;}
+    const names = { presets: 'Building presets', levels: 'Build · floors and outlines', plans: 'Building / floor plans', styles:'Modular styles and finishes' };
     all('[data-dc-catalog]').forEach(button => {
       const selected = button.dataset.dcCatalog === name;
       button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
@@ -55,8 +61,8 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     }
   });
   root.addEventListener('keydown', event => {
-    if (!event.target.matches('[data-dc-catalog]')) return;
-    const tabs = all('[data-dc-catalog]'), current = tabs.indexOf(event.target);
+    if (!event.target.matches('.dc-catalog-tab')) return;
+    const tabs = all('.dc-catalog-tabs [role=tab]').filter(tab=>!tab.hidden), current = tabs.indexOf(event.target);
     const next = event.key === 'ArrowRight' ? (current + 1) % tabs.length : event.key === 'ArrowLeft' ? (current + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null;
     if (next === null) return;
     event.preventDefault(); tabs[next].focus(); tabs[next].click();
@@ -104,9 +110,9 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
     find('#dcCatalogHelp').textContent = !level ? 'Choose Room to draw four walls and a floor slab.' : drawing ? 'Drag two outside corners in the viewport. Snapped edges light up green.' : 'Redraw the outline or match the level below. Adjust exact dimensions in Properties.';
     all('[data-dc-command]').forEach(button => { button.disabled = find('#' + button.dataset.dcCommand).disabled; });
     if (drawing && !lastDrawing) { showCatalog('levels'); root.dataset.catalogCollapsed = 'false'; panels(); }
-    if (lastSelection !== building) { if (!drawing) showCatalog('presets'); lastSelection = building; }
+    if (lastSelection !== building) { if (!drawing && !building?.storeys.length) showCatalog('presets'); lastSelection = building; }
     lastDrawing = drawing;
   }
   panels(); showCatalog(catalog);
-  return { render,showStyles:()=>{showCatalog('styles');root.dataset.catalogCollapsed='false';panels();} };
+  return { render,showCatalog,showStyles:()=>{showCatalog('styles');root.dataset.catalogCollapsed='false';panels();} };
 }
