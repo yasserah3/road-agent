@@ -86,10 +86,30 @@ def read(path):
   if not Path(path).stat().st_size:return read_glb(b'')
   with mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as raw:return read_glb(raw)
 
+def complete(path):
+ try:
+  with Path(path).open('rb') as stream:header=stream.read(12)
+  return len(header)==12 and struct.unpack('<III',header)==(0x46546c67,2,Path(path).stat().st_size)
+ except FileNotFoundError:return False
+
 def write(path,d,binary):
  d=copy.deepcopy(d);d['buffers']=[{'byteLength':len(binary)}];j=json.dumps(d,separators=(',',':')).encode();j+=b' '*((-len(j))%4);padding=b'\0'*((-len(binary))%4)
- with Path(path).open('wb') as stream:
-  stream.write(struct.pack('<III',0x46546c67,2,28+len(j)+len(binary)+len(padding)));stream.write(struct.pack('<II',len(j),0x4e4f534a));stream.write(j);stream.write(struct.pack('<II',len(binary)+len(padding),0x004e4942));stream.write(binary);stream.write(padding)
+ from app.storage import require_space
+ import tempfile,os
+ path=Path(path);size=28+len(j)+len(binary)+len(padding);require_space(path,size);temporary=None
+ try:
+  with tempfile.NamedTemporaryFile(dir=path.parent,prefix=path.name+'.',suffix='.partial',delete=False) as stream:
+   temporary=Path(stream.name)
+   stream.write(struct.pack('<III',0x46546c67,2,size));stream.write(struct.pack('<II',len(j),0x4e4f534a));stream.write(j);stream.write(struct.pack('<II',len(binary)+len(padding),0x004e4942));stream.write(binary);stream.write(padding)
+  os.replace(temporary,path)
+ except OSError as error:
+  from app.storage import is_full,StorageFullError,message,RESERVE
+  if is_full(error):
+   if temporary is not None:temporary.unlink(missing_ok=True);temporary=None
+   raise StorageFullError(error.errno,message(path.parent,size+RESERVE)) from error
+  raise
+ finally:
+  if temporary is not None:temporary.unlink(missing_ok=True)
 
 def matrix(node):
  if 'matrix' in node:return np.asarray(node['matrix']).reshape(4,4).T
@@ -119,14 +139,23 @@ def extract(source,selected,transform=None):
   for key in ['translation','rotation','scale']:n.pop(key,None)
   n['matrix']=((np.eye(4) if transform is None else transform)@np.asarray(rs[i]['world'])).T.reshape(-1).tolist();nodes.append(n)
  d['nodes']=nodes;d['scenes']=[{'nodes':list(range(len(nodes)))}];d['scene']=0;d.pop('animations',None);d.pop('skins',None)
- return d,b
+ from app.gltf_subset import compact
+ return compact(d,b)
 
 def merge(entries,path):
+ entries=list(entries);needed={}
+ for source,selected,_,_ in entries:needed.setdefault(str(source),set()).update(selected)
  out={'asset':{'version':'2.0'},'scene':0,'scenes':[{'nodes':[]}],'nodes':[]};blob=bytearray();cache={}
  for source,selected,transform,info in entries:
   key=str(source)
   if key not in cache:
-   d,b=read(source);offset=len(blob);blob.extend(b);blob.extend(b'\0'*((-len(blob))%4));maps={k:len(out.get(k,[])) for k in ['bufferViews','accessors','images','samplers','textures','materials','meshes']}
+   d,b=read(source);records_by_node={r['node']:r for r in records(d)};selected_nodes=sorted(needed[key]);node_map={old:new for new,old in enumerate(selected_nodes)}
+   d['nodes']=[copy.deepcopy(d['nodes'][i]) for i in selected_nodes]
+   for node in d['nodes']:node.pop('children',None)
+   d['scenes']=[{'nodes':list(range(len(selected_nodes)))}];d['scene']=0;d.pop('animations',None);d.pop('skins',None)
+   from app.gltf_subset import compact
+   d,b=compact(d,b)
+   offset=len(blob);blob.extend(b);blob.extend(b'\0'*((-len(blob))%4));maps={k:len(out.get(k,[])) for k in ['bufferViews','accessors','images','samplers','textures','materials','meshes']}
    for k in maps:out.setdefault(k,[])
    for v in d.get('bufferViews',[]):v=copy.deepcopy(v);v['buffer']=0;v['byteOffset']=v.get('byteOffset',0)+offset;out['bufferViews'].append(v)
    for a in d.get('accessors',[]):
@@ -168,10 +197,12 @@ def merge(entries,path):
      if p.get('targets'):p['targets']=[{k:v+maps['accessors'] for k,v in t.items()} for t in p['targets']]
     out['meshes'].append(mesh)
    if d.get('extensionsRequired'):out['extensionsRequired']=sorted(set(out.get('extensionsRequired',[])+d['extensionsRequired']))
-   out['extensionsUsed']=sorted(set(out.get('extensionsUsed',[])+d.get('extensionsUsed',[])));cache[key]=(d,maps,{r['node']:r for r in records(d)})
-  d,maps,rs=cache[key];children=[]
+   out['extensionsUsed']=sorted(set(out.get('extensionsUsed',[])+d.get('extensionsUsed',[])));cache[key]=(d,maps,records_by_node,node_map)
+  d,maps,rs,node_map=cache[key];children=[]
   for i in selected:
-   n=copy.deepcopy(d['nodes'][i]);n.pop('children',None);n['mesh']+=maps['meshes']
+   n=copy.deepcopy(d['nodes'][node_map[i]]);n.pop('children',None);n['mesh']+=maps['meshes']
+   attributes=n.get('extensions',{}).get('EXT_mesh_gpu_instancing',{}).get('attributes')
+   if attributes is not None:n['extensions']['EXT_mesh_gpu_instancing']['attributes']={k:v+maps['accessors'] for k,v in attributes.items()}
    for k in ['translation','rotation','scale']:n.pop(k,None)
    n['matrix']=(transform@np.asarray(rs[i]['world'])).T.reshape(-1).tolist();children.append(len(out['nodes']));out['nodes'].append(n)
   out['scenes'][0]['nodes'].append(len(out['nodes']));out['nodes'].append({'name':info.get('name','Scene object'),'children':children,'extras':{'road_object':info}})

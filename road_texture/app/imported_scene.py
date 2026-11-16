@@ -199,7 +199,12 @@ def render_native(root,objects,doc,meta_for):
         from app.object_materials import derived_source
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
         entries.append((source,ref['nodes'],pose@np.asarray(ref['transform']),info))
-    if not path.exists():NG.merge(entries,path);prune_scene_models(root,path)
+    if not NG.complete(path):
+        # A previous version could leave a truncated cache after a full-disk error.
+        path.unlink(missing_ok=True)
+        prune_scene_models(root,path)
+        NG.merge(entries,path)
+        prune_scene_models(root,path)
     return {**doc,'layers':layers,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'model':path.name,'content_revision':signature,'objects':len(entries),'materials':0}
 
 
@@ -216,7 +221,10 @@ def register(app,work,objects,lock,meta_for):
     def check_revision(doc,payload):
         if payload.get('revision')!=doc['revision']:raise HTTPException(409,'This scene changed. Reopen it before editing.')
     def response(doc):return render_scene(root/doc['id'],objects,doc,meta_for)
-    def fail(error):raise HTTPException(400,str(error)) from error
+    def fail(error):
+        from app.storage import is_full,message,StorageFullError
+        detail=error.strerror if isinstance(error,StorageFullError) else message(work) if is_full(error) else str(error)
+        raise HTTPException(507 if is_full(error) else 400,detail) from error
 
     @app.get('/api/imported-scenes')
     def list_scenes():

@@ -73,7 +73,9 @@ def register(app, work):
 
     @app.get('/api/model-uploads/settings')
     def settings():
+        from app.storage import usage
         return {'max_bytes': limit_bytes(), 'chunk_bytes': CHUNK_BYTES,
+                'free_bytes':usage(root).free,
                 'max_triangles': max(1,int(os.environ.get('RTA_MAX_IMPORT_TRIANGLES','10000000')))}
 
     @app.post('/api/model-uploads')
@@ -83,6 +85,9 @@ def register(app, work):
             raise HTTPException(400, 'Choose a nonempty file.')
         if size > limit_bytes():
             raise HTTPException(413, f'Import limit is {limit_bytes() // 1048576:,} MB. Increase RTA_MAX_IMPORT_MB on the server for larger files.')
+        from app.storage import require_space,StorageFullError
+        try:require_space(root/'data',size)
+        except StorageFullError as error:raise HTTPException(507,error.strerror) from error
         name = str(payload.get('name', 'upload')).replace('\\', '/').split('/')[-1][:240]
         identity = uuid.uuid4().hex[:24]
         folder = folder_for(work, identity)
