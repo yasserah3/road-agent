@@ -140,6 +140,25 @@ def plain_material():
     """A plain white principled material: no images, the clean slate for a slot."""
     return {'name':'Plain white','doubleSided':True,'pbrMetallicRoughness':{'baseColorFactor':[1,1,1,1],'metallicFactor':0,'roughnessFactor':.8}}
 
+def original_key(source, slot):
+    import hashlib
+    return hashlib.sha256(str(Path(source).resolve()).encode()).hexdigest()[:24]+':'+str(slot)
+
+def stamp_origins(doc, source):
+    """Keep source-slot identity even when replacements share one library material."""
+    cache={}
+    for mesh in doc.get('meshes',[]):
+        for primitive in mesh['primitives']:
+            index=primitive.get('material')
+            if index is None:continue
+            slot=primitive.get('extras',{}).get('rta_original_slot',index)
+            key=(index,slot)
+            if key not in cache:
+                material=copy.deepcopy(doc['materials'][index])
+                material.setdefault('extras',{}).setdefault('original_material',{'key':original_key(source,slot)})
+                cache[key]=len(doc['materials']);doc['materials'].append(material)
+            primitive['material']=cache[key]
+
 def rebuild(folder, library):
     ref=source_ref(folder);doc,binary=NG.read((folder/ref['source']).resolve());blob=bytearray(binary)
     overrides=json.loads((folder/'material-overrides.json').read_text());selected_meshes={doc['nodes'][i]['mesh'] for i in ref['nodes']}
@@ -152,7 +171,7 @@ def rebuild(folder, library):
         for n in ref['nodes']:
             if doc['nodes'][n]['mesh']==old:doc['nodes'][n]['mesh']=new
         for p in mesh['primitives']:
-            slot=str(p.get('material',-1));mid=overrides.get(slot)
+            slot=str(p.get('material',-1));p.setdefault('extras',{})['rta_original_slot']=int(slot);mid=overrides.get(slot)
             if not mid:continue
             if mid==PLAIN:
                 if PLAIN not in material_cache:material_cache[PLAIN]=len(doc.setdefault('materials',[]));doc['materials'].append(plain_material())
@@ -162,7 +181,20 @@ def rebuild(folder, library):
             if mid not in material_cache:
                 material=append_material(doc,blob,mf,meta);material_cache[mid]=len(doc.setdefault('materials',[]));doc['materials'].append(material)
             p['material']=material_cache[mid]
-    temp=folder/'material-derived.tmp';NG.write(temp,doc,bytes(blob));temp.replace(folder/'material-derived.glb')
+    # Retain original node indices for native-ref, but discard unrelated city resources.
+    worlds={r['node']:r['world'] for r in NG.records(doc)}
+    selected=set(ref['nodes'])
+    for i,node in enumerate(doc['nodes']):
+        if i not in selected:doc['nodes'][i]={};continue
+        node.pop('children',None)
+        for key in ('translation','rotation','scale'):node.pop(key,None)
+        node['matrix']=np.asarray(worlds[i]).T.reshape(-1).tolist()
+    doc['scenes']=[{'nodes':ref['nodes']}];doc['scene']=0
+    doc.pop('animations',None);doc.pop('skins',None)
+    stamp_origins(doc,(folder/ref['source']).resolve())
+    from app.gltf_subset import compact
+    doc,binary=compact(doc,bytes(blob))
+    temp=folder/'material-derived.tmp';NG.write(temp,doc,binary);temp.replace(folder/'material-derived.glb')
     for name in ['native-local.glb','imported-setup-v1.glb','imported-setup-v3.json']:
         (folder/name).unlink(missing_ok=True)
 
@@ -313,7 +345,7 @@ def register(app,work,objects,lock,meta_for):
                     for p in doc['meshes'][doc['nodes'][ni]['mesh']]['primitives']:
                         key=p.get('material',-1);used[key]=used.get(key,0)+1
                 override=json.loads((folder/'material-overrides.json').read_text()) if (folder/'material-overrides.json').exists() else {}
-                return {'slots':[{'id':k,'name':doc.get('materials',[])[k].get('name',f'Material {k+1}') if k>=0 else 'Unassigned','pieces':v,'replacement':override.get(str(k))} for k,v in sorted(used.items())],
+                return {'slots':[{'id':k,'name':doc.get('materials',[])[k].get('name',f'Material {k+1}') if k>=0 else 'Unassigned','pieces':v,'replacement':override.get(str(k)),'original_key':original_key((folder/ref['source']).resolve(),k)} for k,v in sorted(used.items())],
                         'revision':meta_for(oid).get('content_revision'), 'url':f'/api/objects/{oid}/materials/model'}
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/objects/{oid}/materials/model')
@@ -348,4 +380,52 @@ def register(app,work,objects,lock,meta_for):
                 except Exception:save_json(path,previous);raise
                 meta['content_revision']=uuid.uuid4().hex[:12];save_json(folder/'meta.json',meta)
                 return slots(oid)
+        except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
+
+    @app.post('/api/objects/{oid}/materials/{slot}/apply-original')
+    def apply_original(oid:str,slot:int,payload:dict):
+        import tempfile
+        import os
+        try:
+            with lock:
+                catalog=slots(oid)
+                selected=next((s for s in catalog['slots'] if s['id']==slot),None)
+                if not selected:raise ValueError('Unknown material slot.')
+                if catalog['revision']!=payload.get('revision'):raise HTTPException(409,'Object changed. Reopen Materials before saving.')
+                mid=selected['replacement']
+                if not mid:raise ValueError('Assign a replacement material before applying to the original material.')
+                source=(obj(oid)/source_ref(obj(oid))['source']).resolve()
+                original,_=NG.read(source)
+                targets=[]
+                for folder in objects.iterdir():
+                    if not (folder/'native-ref.json').exists() or not (folder/'meta.json').exists():continue
+                    ref=source_ref(folder)
+                    if (folder/ref['source']).resolve()!=source:continue
+                    if any(p.get('material',-1)==slot for ni in ref['nodes'] for p in original['meshes'][original['nodes'][ni]['mesh']]['primitives']):targets.append((folder,ref))
+                # Stage all derived files first. A failed build leaves every assignment unchanged.
+                with tempfile.TemporaryDirectory(prefix='material-batch-',dir=work) as temp:
+                    stage=Path(temp);moves=[]
+                    for folder,ref in targets:
+                        dest=stage/folder.name;dest.mkdir()
+                        save_json(dest/'native-ref.json',{**ref,'source':str(source)})
+                        values=json.loads((folder/'material-overrides.json').read_text()) if (folder/'material-overrides.json').exists() else {}
+                        values[str(slot)]=mid;save_json(dest/'material-overrides.json',values)
+                        rebuild(dest,library)
+                        meta=meta_for(folder.name);meta['content_revision']=uuid.uuid4().hex[:12];save_json(dest/'meta.json',meta)
+                    try:
+                        for folder,_ in targets:
+                            for name in ('material-derived.glb','material-overrides.json','meta.json'):
+                                target=folder/name;backup=stage/(folder.name+'-'+name+'.backup')
+                                existed=target.exists()
+                                if existed:os.replace(target,backup)
+                                moves.append((target,backup,existed))
+                                os.replace(stage/folder.name/name,target)
+                    except Exception:
+                        for target,backup,existed in reversed(moves):
+                            if existed:os.replace(backup,target)
+                            else:target.unlink(missing_ok=True)
+                        raise
+                for folder,_ in targets:
+                    for name in ('native-local.glb','imported-setup-v1.glb','imported-setup-v3.json'):(folder/name).unlink(missing_ok=True)
+                return {**slots(oid),'object_ids':[folder.name for folder,_ in targets]}
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))

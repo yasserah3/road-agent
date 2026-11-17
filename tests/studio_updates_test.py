@@ -62,6 +62,45 @@ class StudioUpdates(unittest.TestCase):
         if native:
             original=Path(self.temp.name)/('original_'+os.urandom(4).hex()+'.html');original.write_text(html_fixture(),encoding='utf-8');selected='selected_'+os.urandom(4).hex();self.server.app.state.html_projects.selections[selected]=original
         p=self.ok(self.client.post('/api/html-projects',json={'html':html_fixture(),'name':'Linked test','selection':selected}));return p,original
+    def test_apply_original_material_updates_matching_sources_only_and_is_atomic(self):
+        import shutil
+        from unittest.mock import patch
+        _,oid,_=self.imported();_,unrelated,_=self.imported()
+        folder=Path(self.temp.name)/'objects'/oid;copy_id=os.urandom(6).hex();other=folder.parent/copy_id
+        shutil.copytree(folder,other)
+        meta=json.loads((other/'meta.json').read_text());meta['id']=copy_id;OM.save_json(other/'meta.json',meta)
+        material=self.material();catalog=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        assigned=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':catalog['revision'],'material_id':material['id']}))
+        self.assertIsNone(self.ok(self.client.get(f'/api/objects/{copy_id}/materials'))['slots'][0]['replacement'])
+        before={f: {name:(f/name).read_bytes() if (f/name).exists() else None for name in ('meta.json','material-overrides.json','material-derived.glb')} for f in (folder,other)}
+        original=OM.rebuild;calls=[]
+        def fail_second(*args):
+            calls.append(args)
+            if len(calls)==2:raise OSError('Synthetic disk failure')
+            return original(*args)
+        with patch.object(OM,'rebuild',side_effect=fail_second):
+            failed=self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']})
+        self.assertEqual(failed.status_code,400)
+        for f,files in before.items():
+            for name,value in files.items():self.assertEqual((f/name).read_bytes() if (f/name).exists() else None,value)
+        real_replace=os.replace;failed_commit=[]
+        def fail_commit(source,target,*args,**kwargs):
+            if Path(target)==other/'material-overrides.json' and 'material-batch-' in str(source) and not failed_commit:
+                failed_commit.append(True);raise OSError('Synthetic commit failure')
+            return real_replace(source,target,*args,**kwargs)
+        with patch('os.replace',side_effect=fail_commit):
+            failed=self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']})
+        self.assertEqual(failed.status_code,400);self.assertTrue(failed_commit)
+        for f,files in before.items():
+            for name,value in files.items():self.assertEqual((f/name).read_bytes() if (f/name).exists() else None,value)
+        result=self.ok(self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']}))
+        self.assertEqual(set(result['object_ids']),{oid,copy_id})
+        self.assertEqual(self.ok(self.client.get(f'/api/objects/{copy_id}/materials'))['slots'][0]['replacement'],material['id'])
+        self.assertIsNone(self.ok(self.client.get(f'/api/objects/{unrelated}/materials'))['slots'][0]['replacement'])
+        preview=Path(self.temp.name)/'origin-preview.glb';preview.write_bytes(self.client.get(f'/api/objects/{copy_id}/materials/model').content)
+        doc,_=NG.read(preview);key=result['slots'][0]['original_key']
+        self.assertTrue(any(m.get('extras',{}).get('original_material',{}).get('key')==key for m in doc['materials']))
+
     def test_material_slots_highlight_identity_and_assignment_persist_to_scene(self):
         scene,oid,_=self.imported();folder=Path(self.temp.name)/'objects'/oid;ref=json.loads((folder/'native-ref.json').read_text());source=(folder/ref['source']).resolve();raw=source.read_bytes();slots=self.ok(self.client.get('/api/objects/'+oid+'/materials'));self.assertEqual([s['name'] for s in slots['slots']],['Brick','Render'])
         material=self.material();new=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':material['id']}));self.assertEqual(new['slots'][0]['replacement'],material['id']);self.assertIsNone(new['slots'][1]['replacement']);self.assertEqual(source.read_bytes(),raw)
@@ -145,7 +184,7 @@ class StudioUpdates(unittest.TestCase):
         self.assertEqual(tuple(np.asarray(Image.open(lib/'base_color.png'))[0,0][:3]),(10,200,10))
         self.assertFalse((lib/'height.png').exists())
         d,b=NG.read(folder/'material-derived.glb');mat=next(x for x in d['materials'] if x.get('name')=='Plaster')
-        self.assertIn('normalTexture',mat);self.assertNotIn('extras',mat,'deleted height is gone from the object')
+        self.assertIn('normalTexture',mat);self.assertNotIn('relief',mat.get('extras',{}),'deleted height is gone from the object');self.assertIn('original_material',mat['extras'])
         # Connect roughness again.
         meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'roughness'}])}))['material']
         self.assertEqual(meta['unlinked'],[]);self.assertEqual(int(np.asarray(Image.open(lib/'metallic_roughness.png'))[...,1].mean()),60)

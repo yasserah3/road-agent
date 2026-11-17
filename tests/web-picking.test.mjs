@@ -18,3 +18,8 @@ test('464 copies with a shared source ID retain separate exported identities',as
  const state=captureWebScene(THREE,{scene,world:scene,camera:new THREE.PerspectiveCamera(),controls:{target:new THREE.Vector3()},renderer:{toneMappingExposure:1}});
  assert.equal(state.exportStats.selectableObjects,464);const restored=await new THREE.ObjectLoader().parseAsync(state.scene);assert.equal(indexSceneObjects(restored).size,464);
 });
+
+test('different original objects with colliding IDs remain independently selectable',()=>{
+ const scene=new THREE.Scene();for(const object_id of ['source_a','source_b']){const mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());mesh.userData.road_object={id:'shared',object_id,kind:'building'};scene.add(mesh);}
+ const index=indexSceneObjects(scene);assert.equal(index.size,2);assert.equal(entityFromHit({object:scene.children[1]},index).info.object_id,'source_b');
+});

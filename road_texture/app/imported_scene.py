@@ -184,7 +184,7 @@ def prune_scene_models(root,keep,age_s=120):
 
 def render_native(root,objects,doc,meta_for):
     layers=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in doc['items']]
-    signature=__import__('hashlib').sha256(json.dumps([doc,layers],sort_keys=True).encode()).hexdigest()[:20];path=root/('scene_'+signature+'.glb');entries=[]
+    signature=__import__('hashlib').sha256(json.dumps(['native-material-origins-v1',doc,layers],sort_keys=True).encode()).hexdigest()[:20];path=root/('scene_'+signature+'.glb');entries=[]
     for item in layers:
         if not item['visible']:continue
         meta=item['object'];refpath=objects/item['object_id']/'native-ref.json'
@@ -197,6 +197,7 @@ def render_native(root,objects,doc,meta_for):
         a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
         info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
         from app.object_materials import derived_source
+        info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
         entries.append((source,ref['nodes'],pose@np.asarray(ref['transform']),info))
     if not NG.complete(path):

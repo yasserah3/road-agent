@@ -134,6 +134,8 @@ def records(d):
 
 def extract(source,selected,transform=None):
  d,b=read(source);rs={r['node']:r for r in records(d)};nodes=[]
+ from app.object_materials import stamp_origins
+ if Path(source).name!='material-derived.glb':stamp_origins(d,source)
  for i in selected:
   n=copy.deepcopy(d['nodes'][i]);n.pop('children',None)
   for key in ['translation','rotation','scale']:n.pop(key,None)
@@ -153,6 +155,8 @@ def merge(entries,path):
    d['nodes']=[copy.deepcopy(d['nodes'][i]) for i in selected_nodes]
    for node in d['nodes']:node.pop('children',None)
    d['scenes']=[{'nodes':list(range(len(selected_nodes)))}];d['scene']=0;d.pop('animations',None);d.pop('skins',None)
+   from app.object_materials import stamp_origins
+   if info.get('_material_source') and Path(source).name!='material-derived.glb':stamp_origins(d,info['_material_source'])
    from app.gltf_subset import compact
    d,b=compact(d,b)
    offset=len(blob);blob.extend(b);blob.extend(b'\0'*((-len(blob))%4));maps={k:len(out.get(k,[])) for k in ['bufferViews','accessors','images','samplers','textures','materials','meshes']}
@@ -205,5 +209,5 @@ def merge(entries,path):
    if attributes is not None:n['extensions']['EXT_mesh_gpu_instancing']['attributes']={k:v+maps['accessors'] for k,v in attributes.items()}
    for k in ['translation','rotation','scale']:n.pop(k,None)
    n['matrix']=(transform@np.asarray(rs[i]['world'])).T.reshape(-1).tolist();children.append(len(out['nodes']));out['nodes'].append(n)
-  out['scenes'][0]['nodes'].append(len(out['nodes']));out['nodes'].append({'name':info.get('name','Scene object'),'children':children,'extras':{'road_object':info}})
+  out['scenes'][0]['nodes'].append(len(out['nodes']));out['nodes'].append({'name':info.get('name','Scene object'),'children':children,'extras':{'road_object':{k:v for k,v in info.items() if not k.startswith('_')}}})
  write(path,out,bytes(blob))

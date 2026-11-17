@@ -82,3 +82,10 @@ test('Plain white clears a slot to a principled material with no images', async 
   await editor.assign(0, null);
   assert.equal(mesh.material, original, 'within a session the real original comes back');
 });
+
+test('explicit original-material action propagates to matching scene objects only',async()=>{
+ const scene=new THREE.Scene(),a=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({name:'Concrete'})),b=a.clone(),c=a.clone();b.material=a.material.clone();c.material=a.material.clone();
+ a.material.userData.original_material={key:'source-a:0'};b.material.userData.original_material={key:'source-a:0'};c.material.userData.original_material={key:'source-b:0'};scene.add(a,b,c);
+ const editor=createLocalMaterialEditor(THREE,a);await editor.assign(0,PLAIN);assert.notEqual(b.material.userData.object_material?.id,PLAIN);
+ assert.equal((await editor.applyOriginal(0)).count,2);assert.equal(b.material.userData.object_material.id,PLAIN);assert.equal(b.material.userData.original_material.key,'source-a:0');assert.equal(c.material.name,'Concrete');
+});

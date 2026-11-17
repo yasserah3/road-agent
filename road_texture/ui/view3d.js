@@ -34,6 +34,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
+import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
@@ -3250,6 +3251,10 @@ $('#btnExportWeb').addEventListener('click', async () => {
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
     if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
+    const expectedCopies=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').map(layer=>layer.id)||[];
+    const exportedCopies=new Set();const collectCopies=node=>{if(node.userData?.road_object?.copy_id)exportedCopies.add(node.userData.road_object.copy_id);for(const child of node.children||[])collectCopies(child);};collectCopies(state.scene.object);
+    if(expectedCopies.some(id=>!exportedCopies.has(id)))throw new Error('Some visible building layers have no exported identity. Reopen the saved scene or Update view before exporting.');
+    state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
     state.traffic = trafficPanel?.exportState() || null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
@@ -3262,18 +3267,20 @@ $('#btnExportWeb').addEventListener('click', async () => {
       try{packed=await buildHdri(entry,1024,false);state.skies.push(captureWebSky(THREE,renderer,packed,entry));}
       finally{dropHdri(packed);}
     }
+    if($('#webExportMode').value==='folder')splitWebPackageMeshes(THREE,state);
     await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
     if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
     status.textContent='Packaging the HTML download…';
-    const html = await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
-    downloadWebHTML(html);
+    const folder=$('#webExportMode').value==='folder';
+    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    downloadWebHTML(html,folder?'road-scene.zip':'road-scene.html');
     const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
     reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='road-scene-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
     status.after(reportButton);
-    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;
     console.error('Web export:', error);

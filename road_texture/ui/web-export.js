@@ -96,6 +96,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
       // A library replacement stays recognisable, so the Materials editor can restore the slot later.
       const om=m.userData?.object_material;if(om&&typeof om.id==='string'&&/^([a-f0-9]{12}|plain)$/.test(om.id))c.userData.object_material={id:om.id,kind:['standard','udim','plain'].includes(om.kind)?om.kind:'standard',...(Number.isFinite(om.columns)&&Number.isFinite(om.rows)?{columns:om.columns,rows:om.rows}:{})};
+      if(m.userData?.original_material?.key)c.userData.original_material={key:String(m.userData.original_material.key)};
       if(m.userData?.surface_relief)c.userData.surface_relief={...m.userData.surface_relief};
       else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m,channel:m.userData.relief.channel||2,...(m.userData.relief.size_m?{size_m:m.userData.relief.size_m}:{})};
       // Editor-only maps derived from a single layout texture are rebuilt by the viewer.
@@ -122,6 +123,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far,
       navigation: {groundY: 0, maxDistance: Number.isFinite(controls.maxDistance) ? controls.maxDistance : 2500}},
     exposure: renderer.toneMappingExposure,
+    rendering: {depthMode:renderer.capabilities?.reversedDepthBuffer?'reversed':'standard'},
     notes: 'Interactive scene snapshot. Photo rendering, editor effects and custom surface shader effects are not included.'
   };
   // Embedded image data only. Fail instead of silently creating a viewer tied to localhost.
@@ -255,14 +257,17 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    let pickingModules;
     const preparePicking=async root=>{if(libs.bvh&&libs.picking){
       status.textContent='Preparing high-poly navigation and selection…';
-      const [bvh,picking]=await Promise.all([import(moduleURL(libs.bvh)),import(moduleURL(libs.picking))]);
+      const [bvh,picking]=await (pickingModules??=Promise.all([import(moduleURL(libs.bvh)),import(moduleURL(libs.picking))]));
       await picking.accelerateWebPicking(root,bvh);
     }};await preparePicking(scene);
     const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
-    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:true});
+    // Match the source renderer. Forcing reversed depth changes polygon-offset
+    // layering (especially the offset units) on otherwise identical road meshes.
+    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
@@ -417,7 +422,19 @@ async function viewerRuntime() {
       Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
-    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    const refreshObjects=async()=>{
+      await preparePicking(scene);applyRelief(scene);scene.updateMatrixWorld(true);
+      floors?.dispose?.();search?.dispose?.();selection?.dispose?.();
+      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
+      search=setupBuildingSearch({selection,onFocus:()=>{}});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
+      Object.assign(window.roadViewer,{selection,search,floors});
+    };
+    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    const expectedCopies=data.exportStats?.expectedBuildingCopies||[],actualCopies=new Set(selection.list().map(info=>info.copy_id));
+    if(!data.progressivePackage&&expectedCopies.some(id=>!actualCopies.has(id)))throw new Error('The exported building index is incomplete. Re-export after updating the scene.');
+    if(!data.progressivePackage&&data.exportStats?.selectableObjects!=null&&selection.list().length!==data.exportStats.selectableObjects)throw new Error('The exported selectable object count does not match the source scene.');
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
@@ -485,9 +502,9 @@ export async function buildWebHTMLBlob(state,libraries,progress=()=>{}) {
   return blob;
 }
 
-export function downloadWebHTML(html) {
+export function downloadWebHTML(html,filename='road-scene.html') {
   const url = URL.createObjectURL(html instanceof Blob?html:new Blob([html], {type: 'text/html;charset=utf-8'}));
-  const link = document.createElement('a'); link.href = url; link.download = 'road-scene.html';
+  const link = document.createElement('a'); link.href = url; link.download = filename;
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

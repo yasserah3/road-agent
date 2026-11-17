@@ -1,0 +1,140 @@
+// Progressive offline folder: one compressed record per resource; no city-sized JSON string.
+import {encodeWebState,readWebState} from './web-state.js';
+import {buildWebHTML,unpackImages,unpackMeshes} from './web-export.js';
+
+export function planWebPackage(state){
+ const resources=[],lookup=new Map();
+ const add=(kind,value)=>{const id=kind+'/'+value.uuid;resources.push({id,kind,value});lookup.set(value.uuid,id);return id;};
+ for(const kind of ['images','textures','materials','geometries'])for(const value of state.scene[kind]||[])add(kind,value);
+ const patches=[];let batch=[],triangles=0;
+ const flush=()=>{if(batch.length){patches.push(batch);batch=[];triangles=0;}};
+ const skeleton=node=>{if(node.type==='SkinnedMesh')throw new Error('Use Single portable HTML for scenes containing skinned animation.');const copy={...node};copy.children=[];for(const child of node.children||[]){
+  if(child.geometry){const g=state.scene.geometries?.find(g=>g.uuid===child.geometry),packed=state.scene.rtaMeshes?.[g?.userData?.rtaMesh],n=(packed?.indices||g?.data?.index?.array?.length||g?.data?.attributes?.position?.array?.length/3||0)/3;if(triangles+n>120000)flush();triangles+=n;batch.push({parent:node.uuid,object:child});if(batch.length>=16)flush();}
+  else copy.children.push(skeleton(child));
+ }return copy;};
+ const object=skeleton(state.scene.object);flush();
+ return {resources,lookup,patches,initial:{...state,progressivePackage:true,scene:{...state.scene,object,geometries:[],materials:[],textures:[],images:[],rtaMeshes:{}}}};
+}
+
+// Classic scripts load from file:// as well as HTTP. The callback releases each resource
+// after decoding; resources are never embedded in the HTML or concatenated into one string.
+export async function runWebPackage(readState,unpackImages,unpackMeshes){
+ const status=document.getElementById('status'),loading=document.getElementById('loading');
+ const load=path=>new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=path;script.onload=()=>{script.remove();const value=window.__roadResource;delete window.__roadResource;resolve(value);};script.onerror=()=>{script.remove();reject(new Error('Missing package file: '+path));};document.head.append(script);});
+ const read=async path=>{const entry=await load(path);if(!entry)throw new Error('Empty package file: '+path);return readState({getElementById:id=>id==='road-scene'?{textContent:JSON.stringify(entry.header)}:{textContent:entry.parts[Number(id.slice(13))]}});};
+ const manifest=window.__roadPackage;
+ const initial=(await read(manifest.initial)).value;
+ const environment={background:initial.scene.object.background,environment:initial.scene.object.environment};
+ const records=manifest.resources,loaderCache={},pending=new Map();let loader,THREE,geometries={},materials={},textures={},images={};
+ const ensure=async id=>{
+  if(!id||loaderCache[id])return;
+  if(pending.has(id))return pending.get(id);
+  const task=(async()=>{const entry=records[id];if(!entry)throw new Error('Unknown package resource '+id);const record=(await read(entry.path)).value;
+   if(entry.kind==='images'){const json={images:[record]};unpackImages(json);Object.assign(images,await loader.parseImagesAsync(json.images));}
+   if(entry.kind==='textures'){await ensure('images/'+record.image);Object.assign(textures,loader.parseTextures([record],images));}
+   if(entry.kind==='materials'){for(const key of Object.keys(record))if(typeof record[key]==='string'&&records['textures/'+record[key]])await ensure('textures/'+record[key]);Object.assign(materials,loader.parseMaterials([record],textures));}
+   if(entry.kind==='geometries'){const json={geometries:[record],rtaMeshes:entry.packed?{[record.userData.rtaMesh]:(await read(entry.packed)).value}:{}};await unpackMeshes(json);Object.assign(geometries,loader.parseGeometries(json.geometries,loader.parseShapes(initial.scene.shapes||[])));}
+   loaderCache[id]=true;
+  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
+ };
+ window.__roadInitial=initial;
+ // The regular viewer creates the controls/UI first; geometry patches follow it.
+ window.addEventListener('road-viewer-ready',async()=>{try{
+  const viewer=window.roadViewer;THREE=viewer.THREE;loader=new THREE.ObjectLoader();
+  const scene=viewer.scene;
+  for(const key of ['background','environment']){const uuid=environment[key];if(typeof uuid==='string'&&records['textures/'+uuid]){await ensure('textures/'+uuid);scene[key]=textures[uuid];}}
+  let loaded=0;
+  for(const path of manifest.patches){
+   loading.hidden=false;loading.style.top='auto';loading.style.bottom='100px';loading.textContent=`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;
+   const patch=(await read(path)).value;
+   for(const item of patch){
+    const visit=async node=>{if(node.geometry)await ensure('geometries/'+node.geometry);for(const uuid of [].concat(node.material||[]))await ensure('materials/'+uuid);for(const child of node.children||[])await visit(child);};await visit(item.object);
+    const parent=scene.getObjectByProperty('uuid',item.parent);if(!parent)throw new Error('Missing patch parent '+item.parent);
+    parent.add(loader.parseObject(item.object,geometries,materials,textures,loader.parseAnimations(initial.scene.animations||[])));
+   }
+   await viewer.refreshObjects();loaded++;
+   window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
+   await new Promise(resolve=>setTimeout(resolve,16));
+  }
+  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.hidden=false;loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);}
+  if(manifest.details.length)await viewer.refreshObjects();
+  const actual=viewer.selection.list().length,expected=manifest.selectableObjects;
+  if(expected!=null&&actual!==expected)throw new Error(`Expected ${expected} selectable objects; loaded ${actual}.`);
+  const copies=new Set(viewer.selection.list().map(info=>info.copy_id));if(manifest.expectedBuildingCopies.some(id=>!copies.has(id)))throw new Error('Some building copies were not loaded.');
+  viewer.packageLoaded=true;loading.hidden=true;status.textContent=`Loaded ${loaded} patches · ${actual} selectable buildings / objects`;
+  window.dispatchEvent(new CustomEvent('road-package-ready',{detail:{patches:loaded,selectableObjects:actual}}));
+ }catch(error){loading.hidden=false;loading.textContent='Could not load the complete scene: '+error.message;console.error(error);}} ,{once:true});
+ // Restore background only once its image resource has been decoded.
+ if(typeof initial.scene.object.background==='string')delete initial.scene.object.background;
+ delete initial.scene.object.environment;
+ const header=document.getElementById('road-scene');header.textContent=JSON.stringify(initial);
+ const script=document.createElement('script');script.src='ui/viewer.js';document.body.append(script);
+}
+
+// ZIP STORE, with streamed CRC calculation and Blob parts (no full archive ArrayBuffer).
+export async function zipWebFiles(files,progress=()=>{}){
+ const table=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;table[n]=c;}
+ const parts=[],central=[];let offset=0;
+ const header=(size,signature)=>{const bytes=new Uint8Array(size);new DataView(bytes.buffer).setUint32(0,signature,true);return bytes;};
+ let fileIndex=0;for(const [path,blob] of files){
+  progress(`Archiving file ${++fileIndex} / ${files.size}…`);
+  if(blob.size>0xffffffff)throw new Error('A package asset exceeds the ZIP size limit.');
+  let crc=0xffffffff;for await(const bytes of blob.stream())for(const byte of bytes)crc=table[(crc^byte)&255]^(crc>>>8);crc=(crc^0xffffffff)>>>0;
+  const name=new TextEncoder().encode(path),local=header(30,0x04034b50),v=new DataView(local.buffer);v.setUint16(4,20,true);v.setUint32(14,crc,true);v.setUint32(18,blob.size,true);v.setUint32(22,blob.size,true);v.setUint16(26,name.length,true);
+  parts.push(local,name,blob);const directory=header(46,0x02014b50),d=new DataView(directory.buffer);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint32(16,crc,true);d.setUint32(20,blob.size,true);d.setUint32(24,blob.size,true);d.setUint16(28,name.length,true);d.setUint32(42,offset,true);central.push(directory,name);offset+=30+name.length+blob.size;
+ }
+ const centralSize=central.reduce((sum,p)=>sum+p.length,0);if(offset+centralSize>0xffffffff||files.size>65535)throw new Error('The package exceeds the ZIP size limit.');
+ const end=header(22,0x06054b50),e=new DataView(end.buffer);e.setUint16(8,files.size,true);e.setUint16(10,files.size,true);e.setUint32(12,centralSize,true);e.setUint32(16,offset,true);
+ return new Blob([...parts,...central,end],{type:'application/zip'});
+}
+
+export async function buildWebPackage(state,libraries,progress=()=>{}){
+ if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
+ const plan=planWebPackage(state),files=new Map();let serial=0;
+ const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
+ const resource=async value=>{const path='objects/resource-'+serial+++'.js';const {header,blocks}=await encodeWebState({format:'road-resource',value});files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',':''),JSON.stringify(block.slice(block.indexOf('>')+1,block.indexOf('</script>')))]),']};'],{type:'text/javascript'}));return path;};
+ const manifest={resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
+ for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh]);manifest.resources[entry.id]=record;}
+ for(const patch of plan.patches)manifest.patches.push(await resource(patch));
+ for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value})});}
+ manifest.initial=await resource(plan.initial);
+ let html=buildWebHTML({format:state.format,scene:{object:{children:[]}}},{});
+ html=html.replace(/<script id="road-libraries"[^>]*>[\s\S]*?<\/script>/,'<script id="road-libraries" type="application/json"></script>');
+ const start=html.lastIndexOf('<script>'),end=html.indexOf('</script>',start);
+ let runtime=html.slice(start+8,end);
+ runtime=runtime.replace('const libs = JSON.parse(document.getElementById(\'road-libraries\').textContent);','const libs = window.__roadLibraries;');
+ put('ui/viewer.js',runtime);put('ui/libraries.js','window.__roadLibraries='+JSON.stringify(libraries)+';');
+ const styles=[];html=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>{styles.push(css);return '';});put('ui/styles.css',styles.join('\n'));html=html.replace('</head>','<link rel="stylesheet" href="ui/styles.css"></head>');
+ const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);
+ html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
+ put('road-scene.html',html);put('README.txt','Extract the entire ZIP into one folder, then open road-scene.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.');
+ progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;
+}
+
+// Split a large static mesh into bounded triangle patches before compression.
+// Triangles, UVs, normals, material groups and transforms are preserved.
+export function splitWebPackageMeshes(THREE,state,maxTriangles=60000){
+ const pending=state.pendingMeshes;if(!pending?.size)return 0;let count=0;
+ for(const [key,entry] of [...pending]){
+  const geometry=entry.geometry,total=geometry.index?.count??geometry.attributes.position.count;
+  if(total<=maxTriangles*3||geometry.drawRange.start!==0||Number.isFinite(geometry.drawRange.count))continue;
+  const users=[];const visit=node=>{if((state.scene.geometries||[]).some(g=>g.uuid===node.geometry&&g.userData?.rtaMesh===key))users.push(node);for(const child of node.children||[])visit(child);};visit(state.scene.object);
+  if(!users.length||users.some(n=>n.type!=='Mesh'))continue;
+  const chunks=[];
+  for(let start=0;start<total;start+=maxTriangles*3){
+   const end=Math.min(total,start+maxTriangles*3),map=new Map(),vertices=[],indices=[];
+   for(let i=start;i<end;i++){const old=geometry.index?geometry.index.getX(i):i;if(!map.has(old)){map.set(old,vertices.length);vertices.push(old);}indices.push(map.get(old));}
+   const part=new THREE.BufferGeometry();part.name=geometry.name;
+   for(const [name,a] of Object.entries(geometry.attributes)){
+    const source=a.isInterleavedBufferAttribute?a.data.array:a.array,stride=a.isInterleavedBufferAttribute?a.data.stride:a.itemSize,offset=a.isInterleavedBufferAttribute?a.offset:0,array=new source.constructor(vertices.length*a.itemSize);
+    for(let i=0;i<vertices.length;i++)for(let c=0;c<a.itemSize;c++)array[i*a.itemSize+c]=source[vertices[i]*stride+offset+c];
+    part.setAttribute(name,new THREE.BufferAttribute(array,a.itemSize,a.normalized));
+   }
+   part.setIndex(indices);for(const group of geometry.groups){const lo=Math.max(start,group.start),hi=Math.min(end,group.start+group.count);if(hi>lo)part.addGroup(lo-start,hi-lo,group.materialIndex);}
+   const placeholder=new THREE.BufferGeometry();placeholder.userData={...geometry.userData,rtaMesh:part.uuid};const json=placeholder.toJSON();state.scene.geometries.push(json);pending.set(part.uuid,{...entry,geometry:part});chunks.push(json.uuid);count++;
+  }
+  const oldIds=new Set(state.scene.geometries.filter(g=>g.userData?.rtaMesh===key).map(g=>g.uuid));state.scene.geometries=state.scene.geometries.filter(g=>!oldIds.has(g.uuid));pending.delete(key);
+  for(const node of users){const pieces=chunks.map((id,i)=>{const piece={...node,uuid:THREE.MathUtils.generateUUID(),name:(node.name||'Mesh')+' · part '+(i+1),geometry:id,userData:{}};delete piece.matrix;delete piece.position;delete piece.rotation;delete piece.quaternion;delete piece.scale;delete piece.children;return piece;});node.type='Group';delete node.geometry;delete node.material;node.children=[...pieces,...node.children||[]];}
+ }
+ return count;
+}

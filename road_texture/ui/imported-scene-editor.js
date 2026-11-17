@@ -81,7 +81,7 @@ export function setupImportedScenes({openScene,frameLayer,onError}){
   button('Apply object changes',()=>run(async()=>{const items=structuredClone(current.items),item=items.find(i=>i.id===layer.id);Object.assign(item,{name:name.value,role:role.value,visible:visible.checked,position:fields.slice(0,3).map(n=>Number(n.value)),rotation_deg:Number(fields[3].value),scale:Number(fields[4].value)});await save(items);}));
   button('Frame object',()=>frameLayer(layer.id));
   // Only the changed object is reloaded in 3D; the whole scene is re-rendered only as a fallback.
-  button('Materials…',()=>openObjectMaterials(layer.object,{onChange:async()=>{if(await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;show(await request('/api/imported-scenes/'+current.id),true);}}));
+  button('Materials…',()=>openObjectMaterials(layer.object,{onChange:async(change)=>{if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;await show(await request('/api/imported-scenes/'+current.id),true);}}));
   button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
   if(layer.role==='building'){
    button('Floors & roof…',()=>run(async()=>{const m=layer.object,result=await openImportedBuildingSetup(m,m.properties?.units||[],m.properties?.floors||[]);if(!result)return;await post('/api/objects/'+m.id,{properties:{...m.properties,floors:result.floors,units:result.units}});await show(await request('/api/imported-scenes/'+current.id),true);}));

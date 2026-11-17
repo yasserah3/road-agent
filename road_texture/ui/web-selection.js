@@ -37,7 +37,8 @@ export function indexSceneObjects(scene) {
     let key=info.id;
     // Some imported copies retain their source ID. Their explicit copy IDs still
     // distinguish buildings; mesh pieces belonging to the same copy stay together.
-    if(index.has(key)&&info.copy_id&&index.get(key).info.copy_id!==info.copy_id)key+='::copy:'+info.copy_id;
+    const same=entity=>entity.info.copy_id===info.copy_id&&entity.info.object_id===info.object_id;
+    if(index.has(key)&&!same(index.get(key))){const base=key+'::copy:'+(info.copy_id||info.object_id);key=base;let suffix=1;while(index.has(key)&&!same(index.get(key)))key=base+':'+suffix++;}
     if(!index.has(key))index.set(key,{info:{...info,id:key},roots:[]});
     const entity=index.get(key);entity.roots.push(node);index.byRoot.set(node,entity);
   });
