@@ -25,6 +25,10 @@ import { createStarterHouse } from './building-presets.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, storeyRoomBoxes, geometryError } from './room-geometry.js';
 import {foundationHeight,siteBoxes} from './site-model.js';
 import {createSiteDrawing} from './site-drawing.js';
+import {createWallTool} from './wall-tool.js';
+import {createRoomWidget} from './room-widget.js';
+import {siteOf} from './site-model.js';
+import {isRun} from './wall-graph.js';
 import {createSurfacePainter} from './surface-paint-editor.js';
 import {createSiteEditor} from './site-editor.js';
 import {createWallEditor} from './wall-editor.js';
@@ -85,7 +89,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'below',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
-let siteDrawing=null,painter=null,workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
+let siteDrawing=null,wallTool=null,roomWidget=null,painter=null,workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -175,7 +179,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(host);
 resize();
-function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); }
+function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); roomWidget?.render(); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
   if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging||B.stairTool||B.stairDragging||stairEditor?.active()))cancelDraw();
@@ -251,7 +255,7 @@ function build(){
         }
         all.expandByObject(mesh);
       }
-    }else if(!rectOf(l)){
+    }else if(!rectOf(l)&&!(l.workshop||[]).some(isRun)){
       // not drawn yet: a ghost of its height on the footprint of the level below, so what stands
       // above it (the roof) does not seem to float
       const fb = belowOf(lv, i), r = fb ? fb.rect : { x: 0, z: 0, w: 6, l: 6 }, sel = i === B.sel;
@@ -309,6 +313,11 @@ function fit(){
   scene.fog.near = r * 4; scene.fog.far = r * 4 + 160;
 }
 $('#btnBdFit').addEventListener('click', fit);
+// Top: look straight down on the active floor, north (−Z) up, for drawing plans.
+{const top=document.createElement('button');top.type='button';top.className='dc-tool';top.id='btnBdTop';top.title='Look straight down on the building (plan view)';
+ top.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16M12 4v16"/></svg><span>Top</span>';
+ $('#btnBdFit').after(top);
+ top.addEventListener('click',()=>{const all=build(),plot=B.cur?siteOf(B.cur).plot:null,y=B.cur&&B.sel>=0?baseOf(B.cur.storeys,B.sel):0;let x=0,z=0,size=30;if(plot){x=plot.x;z=plot.z;size=Math.max(plot.w,plot.l)*1.1;}else if(!all.isEmpty()){const c=all.getCenter(new THREE.Vector3()),d=all.getSize(new THREE.Vector3());x=c.x;z=c.z;size=Math.max(d.x,d.z)*1.4+4;}const h=size/2/Math.tan(camera.fov*Math.PI/360)/Math.min(1,camera.aspect);controls.target.set(x,y,z);camera.position.set(x,y+h,z+1e-3);camera.near=Math.max(.05,h/500);camera.far=h*60+1000;camera.updateProjectionMatrix();controls.update();});}
 function renderSnap(){
   $('#btnSnap').setAttribute('aria-pressed', SNAP.below ? 'true' : 'false');
   $('#snapBelow').checked = SNAP.below; $('#snapGrid').checked = SNAP.grid;
@@ -400,7 +409,7 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ polyLine.visible = false; B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
-  const surfaceActive=B.siteTool||B.paintTool||B.siteDragging||B.paintDragging;siteDrawing?.cancel();painter?.cancel();
+  const surfaceActive=B.siteTool||B.paintTool||B.siteDragging||B.paintDragging||B.wallGraphTool;siteDrawing?.cancel();wallTool?.cancel();roomWidget?.cancel();painter?.cancel();
   modularEditor?.cancel();
   const stairActive=B.stairTool||B.stairDragging||stairEditor?.active(),openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;stairEditor?.cancel(false);featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
   if(!B.draw){if(surfaceActive||stairActive||openingActive||wallActive||featureActive)renderAll();return;}
@@ -432,6 +441,8 @@ function drawMessage(){
 host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
   if(siteDrawing?.pointerDown(e))return;
+  if(wallTool?.pointerDown(e))return;
+  if(roomWidget?.pointerDown(e))return;
   if(painter?.pointerDown(e))return;
   if(modularEditor?.pointerDown(e))return;
   if(stairEditor?.pointerDown(e))return;
@@ -454,6 +465,8 @@ host.addEventListener('pointerdown', e => {
 }, true);
 window.addEventListener('pointermove', e => {
   if(siteDrawing?.pointerMove(e))return;
+  if(wallTool?.pointerMove(e))return;
+  if(roomWidget?.pointerMove(e))return;
   if(painter?.pointerMove(e))return;
   if(modularEditor?.pointerMove(e))return;
   if(stairEditor?.pointerMove(e))return;
@@ -476,6 +489,8 @@ window.addEventListener('pointermove', e => {
 });
 window.addEventListener('pointerup', e => {
   if(siteDrawing?.pointerUp(e))return;
+  if(wallTool?.pointerUp(e))return;
+  if(roomWidget?.pointerUp(e))return;
   if(painter?.pointerUp(e))return;
   if(modularEditor?.pointerUp(e))return;
   if(stairEditor?.pointerUp(e))return;
@@ -523,6 +538,9 @@ host.addEventListener('pointerleave',()=>{openingEditor?.leave();stairEditor?.le
 window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
+  if(wallTool?.key(e))return;
+  if(roomWidget?.key(e))return;
+  if(e.key==='Escape'&&B.wallGraphTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
   if(e.key.toLowerCase()==='f'&&(B.openingTool||B.openingId)&&!B.paintTool&&!B.siteTool&&!B.wallTool&&!B.featureTool&&!B.stairTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();if(B.openingTool)openingEditor.flipPending();else $('#btnOpeningFlip').click();return;}
   if(e.key==='Escape'&&(B.siteTool||B.paintTool)&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
   if((e.key==='Escape'||e.key==='Enter')&&B.wallTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();return;}
@@ -1141,6 +1159,7 @@ editorShell = createBuildingShell({
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
 partInspector=createPartInspector({state:()=>B,pushUndo,changed,say,host:$('#dcInspector')});
+roomWidget=createRoomWidget({state:()=>B,scene,camera,canvas:renderer.domElement,controls,onPlane,baseOf,snapStep:e=>e.altKey||!SNAP.grid? .01:.5,pushUndo,changed,renderAll,say,selection:()=>partInspector.selection,select:id=>partInspector.selectRoom(B.sel,id),addFloor:()=>$('#btnLvAdd').click()});
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>{featureEditor?.clearSelection();stairEditor?.clearSelection();},baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
 featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),onStairs:()=>stairEditor?.begin(),clearStairSelection:()=>stairEditor?.clearSelection(),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
@@ -1152,7 +1171,8 @@ modularEditor=createModularEditor({state:()=>B,changed,pushUndo,flushSaves,cance
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
 siteDrawing=createSiteDrawing({state:()=>B,scene,canvas:renderer.domElement,controls,onPlane,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,showError:message=>say(message,'bad'),ensureBuilding:()=>{if(!B.cur){B.cur=createBuilding('Building '+(B.list.length+1),'room');B.sel=-1;B.undo=[];B.redo=[];B.loadedLegacy=false;B.exportRevision=null;}}});
 painter=createSurfacePainter({state:()=>B,scene,canvas:renderer.domElement,controls,hitAt,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,baseOf});
-workflow=createBuildingWorkflow({state:()=>B,cancelDrawing:cancelDraw,renderAll,showCatalog:name=>editorShell.showCatalog(name),siteDrawing,painter});
+wallTool=createWallTool({state:()=>B,scene,canvas:renderer.domElement,controls,onPlane,baseOf,snapStep:e=>e.altKey||!SNAP.grid? .01:.5,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,say,ensureBuilding:()=>{if(!B.cur){B.cur=createBuilding('Building '+(B.list.length+1),'room');B.sel=-1;B.undo=[];B.redo=[];B.loadedLegacy=false;B.exportRevision=null;}}});
+workflow=createBuildingWorkflow({state:()=>B,cancelDrawing:cancelDraw,renderAll,showCatalog:name=>editorShell.showCatalog(name),siteDrawing,painter,wallTool});
 // The editors add their sections to the level box; file each in its folded group, and open the
 // group when its tool starts, so the panel stays short until something needs it.
 {const group=title=>[...document.querySelectorAll('#bdLvBox > details.dc-more')].find(d=>d.querySelector('summary').textContent===title);

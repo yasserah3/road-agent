@@ -1,19 +1,33 @@
 // Traffic: cars on the road lanes, people on the sidewalks, traffic lights at junctions.
 // Self-contained (THREE is passed in), so the exported HTML viewer runs the same file.
 //
-//   buildNetwork(streets)  lanes along every street (right-hand traffic), joined across
-//                          junctions by turn connectors; signals at junctions of 3+ roads;
-//                          sidewalk paths for people.
-//   createSimulation(net)  cars follow the car ahead (intelligent driver model), stop at red
-//                          and yellow lights and give way at junctions without lights; people
-//                          walk the sidewalks and corners. No three.js: testable on its own.
-//   createTraffic(THREE)   low-poly cars, people and traffic lights drawn with instancing, and
-//                          the lane arrows (emissive) that show how the cars go.
+// How it follows real traffic practice (right-hand traffic, as in Saudi Arabia):
+//   Lanes        Left turns only from the leftmost lane, into the far road's leftmost lane;
+//                right turns only from the rightmost lane, into its rightmost lane; going
+//                straight keeps the lane. At a T-junction (no straight road) the left half of
+//                the lanes turn left, the right half turn right. Every lane always has a way
+//                on. No U-turns: where a road ends at the edge of the scene, cars drive out
+//                and new cars drive in there.
+//   Lights       Green, then yellow, then all red, then the next road's green. Yellow follows
+//                the ITE change-interval formula (1 s reaction + speed / (2 x 3.05 m/s2),
+//                3-6 s); all red is (junction width + car length) / speed, at least 1 s.
+//                Plans: each road in turn (split phasing: no crossing traffic, safest) or
+//                opposite roads together (left turns give way to oncoming traffic).
+//                Timing: smart (actuated: green for at least the minimum, kept while cars keep
+//                arriving, ended after a gap or at the maximum; roads with nobody waiting are
+//                skipped) or a fixed cycle.
+//                Right turn on red: allowed after stopping when the way is clear (KSA).
+//   No lights    The wider road has priority; a car from a narrower road waits while cars on a
+//                wider road are close or anyone is crossing.
+// Generated roads are prepared first: duplicate centrelines are dropped (the pieces that end at
+// junctions are kept), and a road is split where another road meets or crosses it at the same
+// height, so every meeting point is a junction (bridges cross without one).
 //
 // A street: {id, pts: [[x, y, z], ...] (its centreline, metres), width_m, lanes: [along, against]}.
 
-export const DEFAULTS = {enabled: false, cars: 30, people: 24, speed_kmh: 40, green_s: 14, yellow_s: 3, allred_s: 1.5,
-  signals: true, show_lanes: false, sim_speed: 1, seed: 7, signal_modes: {}};
+export const DEFAULTS = {enabled: false, cars: 30, people: 24, speed_kmh: 50, sim_speed: 1, seed: 7, show_lanes: false,
+  lights: 'all', plan: 'split', timing: 'smart', min_green_s: 8, max_green_s: 40, green_s: 20, auto_clearance: true, yellow_s: 3, allred_s: 2,
+  right_on_red: true, signal_modes: {}};
 export const CAR_TYPES = [
   {id: 'sedan', name: 'Sedan', length: 4.5, width: 1.8, height: 1.45, cabin: [0.42, 0.45], colours: ['#c8ccd2', '#2b2f36', '#8a1d1d', '#1e3f73', '#f2f2f0']},
   {id: 'hatchback', name: 'Hatchback', length: 3.9, width: 1.75, height: 1.5, cabin: [0.5, 0.42], colours: ['#d23b2a', '#f2f2f0', '#3a6ea5', '#555b63']},
@@ -30,17 +44,29 @@ export const PEOPLE_TYPES = [
 ];
 export const DEFAULT_FLEET = {cars: CAR_TYPES.map(t => t.id), people: PEOPLE_TYPES.map(t => t.id)};
 
+// Older saved options, read into the current ones.
+export function normaliseSettings(s = {}) {
+  const out = {...DEFAULTS, ...s};
+  if (s.signals === false && !s.lights) out.lights = 'none';
+  delete out.signals;
+  for (const [k, lo, hi] of [['cars', 0, 500], ['people', 0, 800], ['speed_kmh', 10, 130], ['sim_speed', 0, 8], ['min_green_s', 3, 60], ['max_green_s', 5, 180], ['green_s', 3, 180], ['yellow_s', 1, 10], ['allred_s', 0, 10]])
+    out[k] = Math.min(hi, Math.max(lo, Number.isFinite(+out[k]) ? +out[k] : DEFAULTS[k]));
+  if (out.max_green_s < out.min_green_s) out.max_green_s = out.min_green_s;
+  if (!['all', 'major', 'none'].includes(out.lights)) out.lights = 'all';
+  if (!['split', 'paired'].includes(out.plan)) out.plan = 'split';
+  if (!['smart', 'fixed'].includes(out.timing)) out.timing = 'smart';
+  return out;
+}
+
 // ---------------------------------------------------------------- small helpers
 export function random(seed) {
   let s = seed >>> 0;
   const next = () => { s = s + 0x6D2B79F5 >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   return {next, range: (a, b) => a + (b - a) * next(), pick: list => list[Math.floor(next() * list.length)], chance: p => next() < p};
 }
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const flat = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 const unit2 = (dx, dz) => { const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; };
 
-// A path: points plus the distance along it, for position/heading at any distance.
 export function makePath(pts) {
   const arc = [0];
   for (let i = 1; i < pts.length; i++) arc.push(arc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
@@ -55,7 +81,7 @@ export function pointAt(path, s) {
   const t = (s - arc[lo]) / ((arc[hi] - arc[lo]) || 1), a = pts[lo], b = pts[hi];
   return {p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t], dir: unit2(b[0] - a[0], b[2] - a[2])};
 }
-// A polyline moved sideways by d metres (positive: to the right of travel, right-hand traffic).
+// A polyline moved sideways by d metres (positive: to the right of travel).
 function offset(pts, d) {
   return pts.map((p, i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], [dx, dz] = unit2(b[0] - a[0], b[2] - a[2]);
@@ -63,7 +89,7 @@ function offset(pts, d) {
   });
 }
 function trim(pts, from, to) {
-  const path = makePath(pts), a = Math.min(from, path.length * .35), b = Math.max(path.length - to, path.length * .65);
+  const path = makePath(pts), a = Math.min(from, path.length * .4), b = Math.max(path.length - to, path.length * .6);
   if (b - a < 1) return null;
   const out = [pointAt(path, a).p];
   for (let i = 1; i < pts.length - 1; i++) if (path.arc[i] > a && path.arc[i] < b) out.push(pts[i]);
@@ -78,29 +104,116 @@ function bezier(p0, d0, p3, d3, steps = 10) {
   }
   return out;
 }
+// The nearest point on a polyline: {d, i (segment), t, p, s (distance along)}.
+function project(pts, q) {
+  let best = null, s = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b[0] - a[0], dz = b[2] - a[2], l2 = dx * dx + dz * dz || 1e-9, len = Math.sqrt(l2);
+    const t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[2] - a[2]) * dz) / l2)), p = [a[0] + dx * t, a[1] + (b[1] - a[1]) * t, a[2] + dz * t], d = flat(p, q);
+    if (!best || d < best.d) best = {d, i, t, p, s: s + t * len};
+    s += len;
+  }
+  return best;
+}
+function segmentCross(a, b, c, d) {
+  const r = [b[0] - a[0], b[2] - a[2]], q = [d[0] - c[0], d[2] - c[2]], den = r[0] * q[1] - r[1] * q[0];
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * q[1] - (c[2] - a[2]) * q[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[2] - a[2]) * r[0]) / den;
+  return t > 0 && t < 1 && u > 0 && u < 1 ? {t, u} : null;
+}
+function splitAt(pts, s) {
+  const path = makePath(pts), at = pointAt(path, s).p, left = [], right = [at];
+  for (let i = 0; i < pts.length; i++) (path.arc[i] < s ? left : right).push(pts[i]);
+  left.push(at);
+  return [left, right].filter(p => p.length >= 2 && makePath(p).length > .5);
+}
+
+// Generated roads: drop duplicated centrelines, split roads where others meet or cross them.
+export function prepareStreets(streets) {
+  let list = (streets || []).filter(s => Array.isArray(s.pts) && s.pts.length >= 2 && makePath(s.pts).length >= 2).map(s => ({...s, length: makePath(s.pts).length}));
+  // 1. A road whose centreline mostly lies on shorter roads (a highway drawn whole as well as in
+  //    pieces) is dropped: the pieces end at the junctions.
+  list = list.filter((s, i) => {
+    let covered = 0, longest = 0;
+    for (const p of s.pts) {
+      const hit = list.find((o, k) => k !== i && Math.abs((o.width_m || 6) - (s.width_m || 6)) < Math.max(4, .5 * (s.width_m || 6)) && project(o.pts, p).d < Math.max(1.5, .25 * Math.min(o.width_m || 6, s.width_m || 6)));
+      if (hit) { covered++; longest = Math.max(longest, hit.length); }
+    }
+    // Covered by shorter roads: this is the whole-road duplicate; covered by a longer one: keep it.
+    return covered / s.pts.length < .7 || longest >= s.length - 1;
+  }).filter((s, i, all) => {
+    // Of exact twins (either direction) keep the first.
+    const j = all.findIndex(o => Math.abs(o.length - s.length) < 1 && Math.min(flat(o.pts[0], s.pts[0]) + flat(o.pts.at(-1), s.pts.at(-1)), flat(o.pts[0], s.pts.at(-1)) + flat(o.pts.at(-1), s.pts[0])) < 3);
+    return j === i;
+  });
+  // 2. Split where a road's end meets another road's middle (a T) or two roads cross at the same height.
+  const cuts = list.map(() => []);
+  list.forEach((s, i) => {
+    for (const end of [s.pts[0], s.pts.at(-1)]) list.forEach((o, k) => {
+      if (k === i) return;
+      const hit = project(o.pts, end), reach = (o.width_m || 6) / 2 + Math.max(4, (s.width_m || 6) * .5);
+      // Near the other road's own end it is a corner, which the end-to-end join handles; split only
+      // where a real piece of road is left on both sides.
+      const join = Math.max(6, .65 * ((o.width_m || 6) + (s.width_m || 6))), clear = along => Math.hypot(along, hit.d) > join && along > 3;
+      if (hit.d < reach && clear(hit.s) && clear(o.length - hit.s) && Math.abs(hit.p[1] - end[1]) < 2) cuts[k].push(hit.s);
+    });
+    list.forEach((o, k) => {
+      if (k <= i) return;
+      let sa = 0;
+      for (let a = 0; a < s.pts.length - 1; a++) {
+        const A = s.pts[a], B = s.pts[a + 1], la = flat(A, B); let sb = 0;
+        for (let b = 0; b < o.pts.length - 1; b++) {
+          const C = o.pts[b], D = o.pts[b + 1], lb = flat(C, D), x = segmentCross(A, B, C, D);
+          if (x && Math.abs((A[1] + (B[1] - A[1]) * x.t) - (C[1] + (D[1] - C[1]) * x.u)) < 2) { cuts[i].push(sa + la * x.t); cuts[k].push(sb + lb * x.u); }
+          sb += lb;
+        }
+        sa += la;
+      }
+    });
+  });
+  const out = [];
+  list.forEach((s, i) => {
+    const at = [...new Set(cuts[i].map(v => Math.round(v * 10) / 10))].sort((a, b) => a - b).filter((v, k, all) => !k || v - all[k - 1] > 4);
+    if (!at.length) { out.push(s); return; }
+    let rest = s.pts, used = 0, n = 0;
+    for (const cut of at) { const parts = splitAt(rest, cut - used); if (parts.length === 2) { out.push({...s, id: s.id + '#' + n++, pts: parts[0]}); rest = parts[1]; used = cut; } }
+    out.push({...s, id: at.length ? s.id + '#' + n : s.id, pts: rest});
+  });
+  return out.map(({length, ...s}) => s);
+}
 
 // ---------------------------------------------------------------- network
-export function buildNetwork(streets, {sidewalkOffset = 1.6} = {}) {
-  streets = (streets || []).filter(s => Array.isArray(s.pts) && s.pts.length >= 2 && makePath(s.pts).length >= 2);
-  // Street ends meeting within reach of each other form a junction (union-find over ends).
+export function buildNetwork(raw, {sidewalkOffset = 1.6, prepare = true} = {}) {
+  const streets = prepare ? prepareStreets(raw) : (raw || []).filter(s => Array.isArray(s.pts) && s.pts.length >= 2 && makePath(s.pts).length >= 2);
+  // Street ends meeting within reach of each other form a junction.
   const ends = [];
   streets.forEach((s, i) => { for (const at of [0, 1]) { const p = at ? s.pts.at(-1) : s.pts[0], q = at ? s.pts.at(-2) : s.pts[1]; ends.push({street: i, at, p, out: unit2(p[0] - q[0], p[2] - q[2]), width: s.width_m || 6}); } });
-  const parent = ends.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  // A junction never holds both ends of one road (a short road would otherwise fold into a single
+  // junction); the closest pairs join first.
+  const parent = ends.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i])), roads = ends.map(e => new Set([e.street]));
+  const pairs = [];
   for (let i = 0; i < ends.length; i++) for (let j = 0; j < i; j++) {
-    if (ends[i].street === ends[j].street && streets[ends[i].street].pts.length > 2 && makePath(streets[ends[i].street].pts).length > 12) continue;
-    if (flat(ends[i].p, ends[j].p) <= Math.max(6, .65 * (ends[i].width + ends[j].width))) parent[find(i)] = find(j);
+    const d = flat(ends[i].p, ends[j].p);
+    if (ends[i].street !== ends[j].street && d <= Math.max(6, .65 * (ends[i].width + ends[j].width)) && Math.abs(ends[i].p[1] - ends[j].p[1]) < 2) pairs.push([d, i, j]);
+  }
+  for (const [, i, j] of pairs.sort((a, b) => a[0] - b[0])) {
+    const a = find(i), b = find(j);
+    if (a === b || [...roads[a]].some(r => roads[b].has(r))) continue;
+    parent[a] = b; for (const r of roads[a]) roads[b].add(r);
   }
   const groups = new Map();
   ends.forEach((e, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(e); });
   const junctions = [];
   for (const members of groups.values()) {
     const c = [0, 1, 2].map(k => members.reduce((sum, e) => sum + e.p[k], 0) / members.length);
-    const j = {id: 'j' + Math.round(c[0] * 10) / 10 + '_' + Math.round(c[2] * 10) / 10, centre: c, members, approaches: [], signal: null, real: members.length >= 3};
-    j.radius = members.length >= 3 ? Math.max(...members.map(e => e.width)) / 2 + 1.5 : 0;
-    for (const e of members) e.junction = j;
+    const j = {id: 'j' + Math.round(c[0] * 10) / 10 + '_' + Math.round(c[2] * 10) / 10, centre: c, members, approaches: [], signal: null, real: members.length >= 3, deadEnd: members.length === 1};
+    // Stop lines stand clear of the widest crossing road (plus a crossing's width).
+    j.stopFromCentre = j.real ? Math.max(...members.map(e => e.width)) / 2 + 2.5 : 0;
+    j.width = j.real ? 2 * j.stopFromCentre : 0;
+    for (const e of members) { e.junction = j; e.trim = Math.max(0, j.stopFromCentre - flat(e.p, c)); }
     junctions.push(j);
   }
-  // Lanes: right-hand traffic; along = the street's direction, against = reversed.
+  // Lanes: index 0 is the leftmost (next to the centre line), the last the rightmost.
   const lanes = [];
   streets.forEach((s, i) => {
     const [a, b] = s.lanes || [1, 1], total = Math.max(1, a + b), w = Math.min(3.6, Math.max(2.4, (s.width_m || 6) / total));
@@ -108,45 +221,69 @@ export function buildNetwork(streets, {sidewalkOffset = 1.6} = {}) {
     for (const [count, forward] of [[a, true], [b, false]]) for (let k = 0; k < count; k++) {
       const centre = forward ? s.pts : [...s.pts].reverse(), d = (b === 0 || a === 0 ? k + .5 - count / 2 : k + .5) * w;
       const from = forward ? startEnd : endEnd, to = forward ? endEnd : startEnd;
-      const pts = trim(offset(centre, d), from.junction.radius, to.junction.radius);
+      const pts = trim(offset(centre, d), from.trim, to.trim);
       if (!pts) continue;
-      const path = makePath(pts);
-      lanes.push({id: `${s.id}:${forward ? 'f' : 'b'}${k}`, kind: 'lane', street: i, forward, index: k, count, width: w, path, from: from.junction, to: to.junction, endRef: to, next: [], cars: []});
+      lanes.push({id: `${s.id}:${forward ? 'f' : 'b'}${k}`, kind: 'lane', street: i, width_m: s.width_m || 6, forward, index: k, count, width: w, path: makePath(pts), from: from.junction, to: to.junction, next: [], cars: []});
     }
   });
-  // Connectors through each junction: straight on every lane, left turns from the inner lane,
-  // right turns from the outer lane; a dead end turns round.
+  // Turns through each junction, by the lane rules above.
   const connectors = [];
+  const connect = (j, ap, l, o, turn) => {
+    const end = pointAt(l.path, l.path.length), start = pointAt(o.path, 0);
+    const c = {id: l.id + '>' + o.id, kind: 'connector', turn, junction: j, approach: ap, from: l, to: o, path: makePath(bezier(end.p, end.dir, start.p, start.dir)), cars: [], next: [o]};
+    connectors.push(c); l.next.push(c);
+  };
   for (const j of junctions) {
-    const incoming = lanes.filter(l => l.to === j), outgoing = lanes.filter(l => l.from === j);
-    const approach = new Map();
-    for (const l of incoming) { const key = l.street + ':' + l.forward; if (!approach.has(key)) approach.set(key, {key, lanes: [], dir: pointAt(l.path, l.path.length).dir, signal: 'green'}); approach.get(key).lanes.push(l); }
+    const incoming = lanes.filter(l => l.to === j), outgoing = lanes.filter(l => l.from === j), approach = new Map();
+    for (const l of incoming) { const key = l.street + ':' + l.forward; if (!approach.has(key)) approach.set(key, {key, lanes: [], dir: pointAt(l.path, l.path.length).dir, street: l.street, width_m: l.width_m}); approach.get(key).lanes.push(l); l.approach = approach.get(key); }
     j.approaches = [...approach.values()];
-    for (const l of incoming) {
-      const end = pointAt(l.path, l.path.length), ap = approach.get(l.street + ':' + l.forward);
-      l.approach = ap;
-      const targets = outgoing.filter(o => o.street !== l.street);
-      const pool = targets.length ? targets : outgoing.filter(o => o.street === l.street && o.forward !== l.forward && o.index === 0 && l.index === 0);
-      for (const o of pool) {
-        const start = pointAt(o.path, 0), cross = end.dir[0] * start.dir[1] - end.dir[1] * start.dir[0], dot = end.dir[0] * start.dir[0] + end.dir[1] * start.dir[1];
-        const turn = o.street === l.street ? 'uturn' : dot > .8 ? 'straight' : cross > 0 ? 'right' : 'left';
-        // Where only two roads meet (a bend, a street cut at a patch edge) every lane continues.
-        if (!j.real || turn === 'straight' || turn === 'uturn') { if (o.index !== Math.min(l.index, o.count - 1)) continue; }
-        else if (turn === 'left' && (l.index !== 0 || o.index !== 0)) continue;
-        else if (turn === 'right' && (l.index !== l.count - 1 || o.index !== o.count - 1)) continue;
-        const path = makePath(bezier(end.p, end.dir, start.p, start.dir));
-        const c = {id: l.id + '>' + o.id, kind: 'connector', turn, junction: j, approach: ap, from: l, to: o, path, cars: []};
-        connectors.push(c); l.next.push(c); c.next = [o];
+    // Exits: the lanes leaving by each other road, grouped per road.
+    const exits = new Map();
+    for (const o of outgoing) { const key = o.street + ':' + o.forward; if (!exits.has(key)) exits.set(key, {street: o.street, lanes: [], dir: pointAt(o.path, 0).dir}); exits.get(key).lanes.push(o); }
+    for (const ex of exits.values()) ex.lanes.sort((a, b) => a.index - b.index);
+    for (const ap of j.approaches) {
+      ap.lanes.sort((a, b) => a.index - b.index);
+      const n = ap.lanes.length, own = ap.street;
+      const roads = [...exits.values()].filter(ex => ex.street !== own).map(ex => {
+        const cross = ap.dir[0] * ex.dir[1] - ap.dir[1] * ex.dir[0], dot = ap.dir[0] * ex.dir[0] + ap.dir[1] * ex.dir[1];
+        return {...ex, turn: !j.real ? 'straight' : dot > .7 ? 'straight' : cross > 0 ? 'right' : 'left', angle: Math.atan2(cross, dot)};
+      });
+      ap.turns = new Set(roads.map(r => r.turn));
+      // Where a road simply ends (the edge of the scene) there is no turning round: cars drive
+      // out of the scene there and new cars drive in.
+      if (!roads.length) continue;
+      const has = t => roads.some(r => r.turn === t);
+      for (const l of ap.lanes) {
+        const i = l.index, made = [];
+        for (const r of roads) {
+          const m = r.lanes.length;
+          if (r.turn === 'straight') made.push([r.lanes[Math.min(i, m - 1)], 'straight']);
+          else if (r.turn === 'left' && (i === 0 || n === 1)) made.push([r.lanes[0], 'left']);
+          else if (r.turn === 'right' && (i === n - 1 || n === 1)) made.push([r.lanes[m - 1], 'right']);
+        }
+        // No straight road (a T): the left half turn left, the right half turn right.
+        if (!made.length && !has('straight')) {
+          const side = i < n / 2 && has('left') ? 'left' : has('right') ? 'right' : 'left';
+          for (const r of roads.filter(r => r.turn === side)) made.push([r.lanes[side === 'left' ? Math.min(i, r.lanes.length - 1) : Math.max(0, r.lanes.length - (n - i))], side]);
+        }
+        if (!made.length) { const r = roads.reduce((a, b) => Math.abs(b.angle) < Math.abs(a.angle) ? b : a); made.push([r.lanes[Math.min(i, r.lanes.length - 1)], r.turn]); }
+        for (const [o, turn] of made) connect(j, ap, l, o, turn);
       }
     }
   }
-  // Traffic lights where 3 or more roads meet: two phases, the approaches split by their axis.
+  // Lights where 3 or more roads meet; the opposing approach of each (for give-way and pairing).
   for (const j of junctions) {
-    if (!j.real || j.approaches.length < 3) continue;
-    const ref = j.approaches[0].dir;
-    for (const ap of j.approaches) ap.phase = Math.abs(ap.dir[0] * ref[0] + ap.dir[1] * ref[1]) > .6 ? 0 : 1;
-    if (j.approaches.every(a => a.phase === 0)) j.approaches.forEach((a, i) => { a.phase = i % 2; });
-    j.signal = {offset: 0, mode: 'auto'};
+    if (!j.real || j.approaches.length < 2) continue;
+    const order = j.approaches.slice().sort((a, b) => Math.atan2(a.dir[1], a.dir[0]) - Math.atan2(b.dir[1], b.dir[0]));
+    order.forEach((ap, k) => { ap.order = k; ap.opposite = j.approaches.find(o => o !== ap && o.dir[0] * ap.dir[0] + o.dir[1] * ap.dir[1] < -.7) || null; ap.name = 'from the ' + compass(ap.dir); });
+    // Pairs for "opposite roads together": an approach and its opposite share a phase.
+    const pairs = [];
+    // Left turns across 3 or more oncoming lanes need their own green (standard practice), so
+    // such wide roads keep going one at a time.
+    const narrow = ap => ap.lanes.length <= 2;
+    for (const ap of order) { if (pairs.some(p => p.includes(ap))) continue; const opp = ap.opposite; pairs.push(opp && narrow(ap) && narrow(opp) && !pairs.some(p => p.includes(opp)) ? [ap, opp] : [ap]); }
+    j.phases = {split: order.map(ap => [ap]), paired: pairs};
+    j.signal = {major: Math.max(...j.members.map(e => e.width)) >= 12};
   }
   // Sidewalk paths along both sides of every street, joined at corners.
   const walks = [];
@@ -165,31 +302,72 @@ export function buildNetwork(streets, {sidewalkOffset = 1.6} = {}) {
   }
   return {streets, lanes, connectors, junctions, walks};
 }
+// Where an approach comes from (its traffic travels the other way); -Z is north.
+function compass([dx, dz]) {
+  const a = (Math.atan2(-dx, dz) * 180 / Math.PI + 360) % 360;   // direction it comes from, 0 = north
+  return ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(a / 45) % 8];
+}
 
 // ---------------------------------------------------------------- signals
-// State of an approach at time t: green, yellow or red.
-export function signalState(j, ap, t, settings) {
-  if (!j.signal || !settings.signals) return 'none';
-  const mode = settings.signal_modes?.[j.id] || 'auto';
-  if (mode === 'off') return 'none';
-  if (mode === 'flash') return Math.floor(t * 1.5) % 2 ? 'yellow' : 'dark';
-  if (mode === 'red') return 'red';
-  if (mode === 'A' || mode === 'B') return ap.phase === (mode === 'A' ? 0 : 1) ? 'green' : 'red';
-  const g = settings.green_s, y = settings.yellow_s, r = settings.allred_s, cycle = 2 * (g + y + r);
-  let u = ((t + j.signal.offset) % cycle + cycle) % cycle;
-  const phase = u < g + y + r ? 0 : 1;
-  if (phase === 1) u -= g + y + r;
-  if (ap.phase !== phase) return 'red';
-  return u < g ? 'green' : u < g + y ? 'yellow' : 'red';
+// Yellow and all red from the speed limit and the junction's size (ITE), or as set by hand.
+export function clearance(j, settings) {
+  if (!settings.auto_clearance) return {yellow: settings.yellow_s, allred: settings.allred_s};
+  const v = Math.max(3, settings.speed_kmh / 3.6);
+  return {yellow: Math.min(6, Math.max(3, Math.round((1 + v / 6.1) * 10) / 10)), allred: Math.min(4, Math.max(1, Math.round((j.width + 5) / v * 10) / 10))};
+}
+export function signalled(j, settings) { return !!j.signal && settings.lights !== 'none' && (settings.lights === 'all' || j.signal.major); }
+// A junction's light controller: green -> yellow -> all red -> the next road with cars waiting.
+export function createController(j, settings) {
+  const phases = () => j.phases[settings.plan] || j.phases.split;
+  const c = {phase: 0, stage: 'green', t: 0, idle: 0, holdFor: null};
+  const demand = (k, lanesWith) => phases()[k]?.some(ap => ap.lanes.some(l => l.cars.some(car => l.path.length - car.s < 45)));
+  c.step = (dt) => {
+    const list = phases(), mode = settings.signal_modes?.[j.id] || 'auto';
+    if (c.phase >= list.length) c.phase = 0;
+    const want = mode.startsWith('hold:') ? list.findIndex(p => p.some(ap => ap.key === mode.slice(5))) : -1;
+    c.t += dt;
+    if (c.stage === 'green') {
+      const others = list.map((_, k) => k).filter(k => k !== c.phase && demand(k));
+      if (want >= 0) { if (want !== c.phase) { c.stage = 'yellow'; c.t = 0; } return; }
+      if (settings.timing === 'fixed') { if (c.t >= settings.green_s) { c.stage = 'yellow'; c.t = 0; } return; }
+      c.idle = demand(c.phase) ? 0 : c.idle + dt;
+      if (c.t >= settings.min_green_s && others.length && (c.idle >= 3 || c.t >= settings.max_green_s)) { c.stage = 'yellow'; c.t = 0; }
+    } else if (c.stage === 'yellow') { if (c.t >= clearance(j, settings).yellow) { c.stage = 'allred'; c.t = 0; } }
+    else if (c.t >= clearance(j, settings).allred) {
+      let next = (c.phase + 1) % list.length;
+      if (want >= 0) next = want;
+      else if (settings.timing !== 'fixed') for (let k = 1; k <= list.length; k++) { const n = (c.phase + k) % list.length; if (demand(n)) { next = n; break; } }
+      c.phase = next; c.stage = 'green'; c.t = 0; c.idle = 0;
+    }
+  };
+  c.state = ap => {
+    const mode = settings.signal_modes?.[j.id] || 'auto';
+    if (mode === 'off') return 'none';
+    if (mode === 'flash') return 'flash';
+    if (mode === 'red') return 'red';
+    const mine = phases()[c.phase]?.includes(ap);
+    return mine ? (c.stage === 'allred' ? 'red' : c.stage) : 'red';
+  };
+  c.served = ap => !!phases()[c.phase]?.includes(ap);   // had (or has) the green of the current phase
+  c.describe = () => {
+    const mode = settings.signal_modes?.[j.id] || 'auto', list = phases();
+    if (mode === 'off') return 'Lights off: drivers give way, the wider road first.';
+    if (mode === 'flash') return 'Flashing yellow: drivers slow down and give way.';
+    if (mode === 'red') return 'All red: everyone waits.';
+    const names = (list[c.phase] || []).map(ap => ap.name).join(' and ');
+    return c.stage === 'green' ? `Green for traffic ${names} (${c.t.toFixed(0)} s)` : c.stage === 'yellow' ? `Yellow for traffic ${names}` : `All red, then the next road`;
+  };
+  return c;
 }
 
 // ---------------------------------------------------------------- simulation
 export function createSimulation(net, initial = {}) {
-  const settings = {...DEFAULTS, ...initial}, rng = random(settings.seed || 1), cars = [], people = [];
+  const settings = normaliseSettings(initial), rng = random(settings.seed || 1), cars = [], people = [];
   let time = 0, serial = 0;
-  net.junctions.forEach(j => { if (j.signal) j.signal.offset = rng.range(0, 2 * (settings.green_s + settings.yellow_s + settings.allred_s)); });
+  for (const j of net.junctions) if (j.signal) { j.controller = createController(j, settings); j.controller.phase = Math.floor(rng.range(0, (j.phases.split.length || 1))); }
   const IDM = {a: 1.4, b: 2.4, s0: 2.2, T: 1.25};
-  function choose(seg) { // the next segment after this one
+  const lightOf = ap => { const j = ap.lanes[0].to; return signalled(j, settings) ? j.controller.state(ap) : 'none'; };
+  function choose(seg) {
     const options = seg.next;
     if (!options.length) return null;
     if (seg.kind !== 'lane') return options[0];
@@ -198,28 +376,39 @@ export function createSimulation(net, initial = {}) {
   }
   function enter(car, seg, s = 0) {
     if (car.seg) car.seg.cars.splice(car.seg.cars.indexOf(car), 1);
-    car.seg = seg; car.s = s; seg.cars.push(car); car.next = choose(seg);
+    car.seg = seg; car.s = s; seg.cars.push(car); car.next = choose(seg); car.waited = 0;
   }
   function addCar(type, colour, seg, s, placed = false) {
     const t = CAR_TYPES.find(x => x.id === type) || CAR_TYPES[0];
-    const car = {id: ++serial, type: t.id, colour, length: t.length, v: 0, v0: settings.speed_kmh / 3.6 * rng.range(.85, 1.1), seg: null, s: 0, placed};
+    const car = {id: ++serial, type: t.id, colour, length: t.length, v: 0, v0: settings.speed_kmh / 3.6 * rng.range(.85, 1.1), seg: null, s: 0, placed, stuck: 0, waited: 0};
     enter(car, seg, s); cars.push(car); return car;
   }
   function addPerson(type, colour, walk, s, placed = false) {
-    const p = {id: ++serial, type, colour, walk, s, dir: rng.chance(.5) ? 1 : -1, speed: rng.range(1.0, 1.55) * (type === 'child' ? .85 : 1), phase: rng.range(0, 6.28), placed, bridge: null};
+    const p = {id: ++serial, type, colour, walk, s, dir: rng.chance(.5) ? 1 : -1, speed: rng.range(1.0, 1.55) * (type === 'child' ? .85 : 1), phase: rng.range(0, 6.28), placed};
     people.push(p); return p;
   }
-  function free(seg, s, length) { return seg.cars.every(c => Math.abs(c.s - s) > (c.length + length) / 2 + 4); }
-  function populate(fleet = DEFAULT_FLEET) {
-    const want = Math.max(0, Math.min(500, settings.cars | 0)), lanes = net.lanes.filter(l => l.path.length > 8);
-    for (let i = cars.length - 1; i >= 0 && cars.filter(c => !c.placed).length > want; i--) if (!cars[i].placed) removeCar(cars[i]);
-    for (let tries = 0; lanes.length && cars.filter(c => !c.placed).length < want && tries < want * 20; tries++) {
-      const lane = rng.pick(lanes), type = rng.pick(fleet.cars?.length ? fleet.cars : DEFAULT_FLEET.cars), t = CAR_TYPES.find(x => x.id === type) || CAR_TYPES[0];
-      if (t.id === 'bus' && lane.count > 1 && lane.index === 0) continue;
-      const s = rng.range(t.length, Math.max(t.length, lane.path.length - t.length));
-      if (free(lane, s, t.length)) addCar(t.id, rng.pick(t.colours), lane, s);
+  const free = (seg, s, length) => seg.cars.every(c => Math.abs(c.s - s) > (c.length + length) / 2 + 4);
+  function spawn(type, colour, placed = false, entering = false) {
+    const t = CAR_TYPES.find(x => x.id === type) || CAR_TYPES[0], lanes = net.lanes.filter(l => l.path.length > t.length + 3);
+    // A car arriving: it drives in at an open road end.
+    const entries = entering ? lanes.filter(l => l.from.deadEnd && !(t.id === 'bus' && l.count > 1 && l.index === 0)) : [];
+    for (let tries = 0; tries < 12 && entries.length; tries++) {
+      const lane = rng.pick(entries), s = t.length / 2 + .5;
+      if (lane.cars.every(c => c.s - s > (c.length + t.length) / 2 + 8)) { const car = addCar(t.id, colour, lane, s, placed); car.v = car.v0 * .7; return car; }
     }
-    const walkers = Math.max(0, Math.min(800, settings.people | 0)), walks = net.walks.filter(w => w.path.length > 4);
+    for (let tries = 0; tries < 40 && lanes.length; tries++) {
+      const lane = rng.pick(lanes);
+      if (t.id === 'bus' && lane.count > 1 && lane.index === 0) continue;
+      const s = rng.range(t.length, Math.max(t.length, lane.path.length - t.length - 15));
+      if (free(lane, s, t.length)) return addCar(t.id, colour, lane, s, placed);
+    }
+    return null;
+  }
+  function populate(fleet = DEFAULT_FLEET) {
+    const want = settings.cars | 0;
+    for (let i = cars.length - 1; i >= 0 && cars.filter(c => !c.placed).length > want; i--) if (!cars[i].placed) removeCar(cars[i]);
+    for (let n = 0; cars.filter(c => !c.placed).length < want && n < want * 3; n++) { const type = rng.pick(fleet.cars?.length ? fleet.cars : DEFAULT_FLEET.cars), t = CAR_TYPES.find(x => x.id === type) || CAR_TYPES[0]; spawn(t.id, rng.pick(t.colours)); }
+    const walkers = settings.people | 0, walks = net.walks.filter(w => w.path.length > 4);
     for (let i = people.length - 1; i >= 0 && people.filter(p => !p.placed).length > walkers; i--) if (!people[i].placed) people.splice(i, 1);
     while (walks.length && people.filter(p => !p.placed).length < walkers) {
       const w = rng.pick(walks), type = rng.pick(fleet.people?.length ? fleet.people : DEFAULT_FLEET.people), t = PEOPLE_TYPES.find(x => x.id === type) || PEOPLE_TYPES[0];
@@ -227,7 +416,6 @@ export function createSimulation(net, initial = {}) {
     }
   }
   function removeCar(car) { car.seg?.cars.splice(car.seg.cars.indexOf(car), 1); cars.splice(cars.indexOf(car), 1); }
-  // Nearest lane or sidewalk to a point, for placing by hand.
   function nearest(list, point) {
     let best = null;
     for (const item of list) for (let i = 0; i < item.path.pts.length; i++) {
@@ -241,37 +429,83 @@ export function createSimulation(net, initial = {}) {
     const hit = nearest(net.walks, point); if (!hit || hit.d > 12) return null;
     const t = PEOPLE_TYPES.find(x => x.id === type) || PEOPLE_TYPES[0]; return addPerson(t.id, colour || t.colours[0], hit.item, hit.s, true);
   }
-  // Distance to whatever this car must not run into: the car ahead (on this segment or the
-  // next), a red or yellow light, or a junction without lights that another approach is using.
-  function gapAhead(car) {
-    let gap = Infinity, leaderV = 0;
-    for (const o of car.seg.cars) if (o !== car && o.s > car.s && o.s - car.s - (o.length + car.length) / 2 < gap) { gap = o.s - car.s - (o.length + car.length) / 2; leaderV = o.v; }
-    const remain = car.seg.path.length - car.s;
-    if (car.next) for (const o of car.next.cars) { const g = remain + o.s - (o.length + car.length) / 2; if (g < gap) { gap = g; leaderV = o.v; } }
-    if (car.seg.kind === 'lane' && car.next && car.seg.approach) {
-      const j = car.seg.to, state = signalState(j, car.seg.approach, time, settings), stop = remain - car.length / 2 - .5;
-      const mustStop = state === 'red' || (state === 'yellow' && stop > car.v * car.v / (2 * IDM.b) + 1);
-      const busy = (state === 'none' || state === 'dark') && j.real && net.connectors.some(c => c.junction === j && c.approach !== car.seg.approach && c.cars.length);
-      if ((mustStop || busy) && stop < gap) { gap = Math.max(.01, stop); leaderV = 0; }
+  // Someone close to (or crossing) the junction from these approaches?
+  const coming = (j, aps, within = 35, moving = true) => aps.some(ap => ap && ap.lanes.some(l => l.cars.some(c => l.path.length - c.s < within && (!moving || c.v > .5))))
+    || net.connectors.some(c => c.junction === j && aps.includes(c.approach) && c.cars.length);
+  // Gap acceptance for a left turn: wait while an oncoming car going straight (or right) is under
+  // 5 s away or crossing. Oncoming cars that turn left themselves pass in front and do not count.
+  const oncoming = (j, opp) => opp.lanes.some(l => l.cars.some(c => c.next?.turn !== 'left' && (l.path.length - c.s) / Math.max(c.v, 1) < 5 && l.path.length - c.s < 60))
+    || net.connectors.some(c => c.junction === j && c.approach === opp && c.turn === 'straight' && c.cars.length);
+  // Does the road facing this one have green in the same phase?
+  const shares = (j, ap) => !!ap.opposite && j.controller.served(ap) && j.controller.served(ap.opposite);
+  const leftCanClear = (j, ap, car, stop) => shares(j, ap) && car.waited > 1 && stop < 3 && !net.connectors.some(c => c.junction === j && c.approach === ap.opposite && c.turn === 'straight' && c.cars.length);
+  // May this car drive into the junction now? (It is at or near its stop line.)
+  function mayEnter(car, stop) {
+    const lane = car.seg, ap = lane.approach, j = lane.to, turn = car.next?.turn, state = lightOf(ap);
+    if (j.deadEnd || !j.real) return true;
+    if (state === 'green') {
+      // Opposite roads together: a left turn gives way to oncoming traffic.
+      if (turn === 'left' && shares(j, ap) && oncoming(j, ap.opposite)) return false;
+      return true;
     }
-    return {gap, leaderV};
+    if (state === 'yellow') {
+      // A left-turner already waiting at the line clears the junction while oncoming traffic stops.
+      if (turn === 'left' && leftCanClear(j, ap, car, stop)) return true;
+      return stop <= car.v * car.v / (2 * IDM.b) + 1;   // too close to stop safely
+    }
+    if (state === 'red') {
+      // The left-turner at the front of the queue also clears in the all-red after its own green.
+      if (turn === 'left' && j.controller.stage === 'allred' && j.controller.served(ap) && leftCanClear(j, ap, car, stop)) return true;
+      // Right turn on red: after a full stop, when nobody with green is close or crossing.
+      if (turn === 'right' && settings.right_on_red && car.waited > 1.5) return !coming(j, j.approaches.filter(o => o !== ap && lightOf(o) === 'green'), 30, false);
+      return false;
+    }
+    // No lights (or flashing): the wider road first; otherwise wait while anyone is crossing.
+    const crossing = net.connectors.some(c => c.junction === j && c.approach !== ap && c.cars.length);
+    const wider = j.approaches.filter(o => o !== ap && o.width_m > ap.width_m + 1);
+    if (crossing || coming(j, wider, 30)) return false;
+    return state !== 'flash' || car.waited > .8 || car.v < 1;
+  }
+  function gapAhead(car) {
+    let gap = Infinity, leaderV = 0, light = false, leader = null;
+    const consider = (g, v, o) => { if (g < gap) { gap = g; leaderV = v; leader = o; } };
+    for (const o of car.seg.cars) if (o !== car && o.s > car.s) consider(o.s - car.s - (o.length + car.length) / 2, o.v, o);
+    const remain = car.seg.path.length - car.s;
+    if (car.next) for (const o of car.next.cars) consider(remain + o.s - (o.length + car.length) / 2, o.v, o);
+    // Lanes joining: cars on other turns into the same lane, nearer to it, go first.
+    const merging = car.seg.kind === 'connector' ? car.seg : car.next?.kind === 'connector' ? car.next : null;
+    if (merging) {
+      const mine = car.seg === merging ? remain : remain + merging.path.length;
+      for (const c of net.connectors) if (c !== merging && c.to === merging.to) for (const o of c.cars) { const theirs = c.path.length - o.s; if (theirs < mine) consider(mine - theirs - (o.length + car.length) / 2, o.v, o); }
+    }
+    if (car.seg.kind === 'lane' && car.next && car.seg.approach) {
+      const stop = remain - car.length / 2 - .5;
+      if (stop < Math.max(25, car.v * car.v / (2 * IDM.b) + 10) && !mayEnter(car, stop) && stop < gap) { gap = Math.max(.01, stop); leaderV = 0; light = true; leader = null; }
+    }
+    // Held: waiting at its stop line, or queued behind a car that is.
+    return {gap, leaderV, held: light || !!leader?.held};
   }
   function step(dt) {
     dt = Math.min(.1, dt) * settings.sim_speed;
     if (dt <= 0) return;
     time += dt;
-    // Accelerations first (everyone reads the same moment), then moves.
+    for (const j of net.junctions) if (j.controller && signalled(j, settings)) j.controller.step(dt);
     for (const car of cars) {
-      const {gap, leaderV} = gapAhead(car), v0 = car.seg.kind === 'connector' && car.seg.turn !== 'straight' ? Math.min(car.v0, 7) : car.v0;
+      const {gap, leaderV, held} = gapAhead(car), v0 = car.seg.kind === 'connector' && car.seg.turn !== 'straight' ? Math.min(car.v0, 7) : car.v0;
       const sStar = IDM.s0 + car.v * IDM.T + car.v * (car.v - leaderV) / (2 * Math.sqrt(IDM.a * IDM.b));
       car.acc = IDM.a * (1 - (car.v / Math.max(.1, v0)) ** 4 - (gap === Infinity ? 0 : (Math.max(0, sStar) / Math.max(.05, gap)) ** 2));
+      car.held = held;
     }
     for (const car of [...cars]) {
       car.v = Math.max(0, Math.min(car.v + car.acc * dt, car.v0 * 1.2));
       car.s += car.v * dt;
+      car.waited = car.v < .3 ? car.waited + dt : 0;
+      // A car stopped for long that is not waiting for its turn (gridlock) leaves; a new one drives in.
+      car.stuck = car.v < .2 && !car.held ? car.stuck + dt : 0;
+      if (car.stuck > 40) { const {type, colour, placed} = car; removeCar(car); spawn(type, colour, placed, true); continue; }
       while (car.s > car.seg.path.length) {
         const over = car.s - car.seg.path.length;
-        if (!car.next) { car.s = car.seg.path.length; car.v = 0; break; }
+        if (!car.next) { const {type, colour, placed} = car; removeCar(car); spawn(type, colour, placed, true); break; }
         enter(car, car.next, over);
       }
     }
@@ -286,7 +520,8 @@ export function createSimulation(net, initial = {}) {
     }
   }
   function reset() { for (const car of [...cars]) removeCar(car); people.length = 0; populate(); }
-  return {settings, cars, people, net, step, populate, place, reset, removeCar, get time() { return time; }, set time(v) { time = v; },
+  return {settings, cars, people, net, step, populate, place, reset, removeCar, light: (j, ap) => signalled(j, settings) ? j.controller.state(ap) : 'none',
+    get time() { return time; }, set time(v) { time = v; },
     carPose: car => { const {p, dir} = pointAt(car.seg.path, car.s); return {p, dir}; },
     personPose: person => { const {p, dir} = pointAt(person.walk.path, person.s); return {p, dir: person.dir > 0 ? dir : [-dir[0], -dir[1]], bob: Math.abs(Math.sin(person.phase)) * .04, swing: Math.sin(person.phase)}; }};
 }
@@ -354,7 +589,7 @@ function arrowGeometry(THREE) {
 // ---------------------------------------------------------------- drawing
 export function createTraffic(THREE, {scene, settings = {}, fleet = DEFAULT_FLEET} = {}) {
   const root = new THREE.Group(); root.name = 'Traffic'; root.userData.trafficRoot = true; scene.add(root);
-  let net = buildNetwork([]), sim = createSimulation(net, settings), state = {...DEFAULTS, ...settings}, layers = null, arrows = null, placedSpec = [];
+  let net = buildNetwork([]), sim = createSimulation(net, settings), state = normaliseSettings(settings), layers = null, arrows = null, placedSpec = [];
   const carMeshes = new Map(), peopleMeshes = new Map(), dummy = new THREE.Object3D(), colour = new THREE.Color();
   const lampColours = {red: new THREE.Color(3, .15, .1), yellow: new THREE.Color(3, 1.9, .15), green: new THREE.Color(.2, 3, .6), dark: new THREE.Color(.05, .05, .05)};
   function clear(group) { group?.traverse(n => { n.geometry?.dispose(); for (const m of [].concat(n.material || [])) m.dispose(); }); group?.removeFromParent(); }
@@ -366,7 +601,7 @@ export function createTraffic(THREE, {scene, settings = {}, fleet = DEFAULT_FLEE
     for (const t of CAR_TYPES) { const m = instanced(carGeometry(THREE, t.id), mat, carMax); carMeshes.set(t.id, m); layers.add(m); }
     for (const t of PEOPLE_TYPES) { const m = instanced(personGeometry(THREE, t.id), mat, peopleMax); peopleMeshes.set(t.id, m); layers.add(m); }
     // Traffic lights: a pole and head at each approach's stop line (on its right), three lamps.
-    const heads = net.junctions.flatMap(j => j.signal ? j.approaches.map(ap => ({j, ap})) : []);
+    const heads = net.junctions.flatMap(j => signalled(j, state) ? j.approaches.map(ap => ({j, ap})) : []);
     const poles = instanced(signalGeometry(THREE), mat, heads.length), bulbs = instanced(new THREE.SphereGeometry(.11, 10, 8), new THREE.MeshBasicMaterial({toneMapped: false, fog: false}), heads.length * 3);
     heads.forEach(({ap}, i) => {
       const lane = ap.lanes.reduce((a, b) => b.index > a.index ? b : a), end = pointAt(lane.path, lane.path.length), side = lane.width / 2 + .6;
@@ -385,7 +620,7 @@ export function createTraffic(THREE, {scene, settings = {}, fleet = DEFAULT_FLEE
     arrows = new THREE.Group(); arrows.name = 'Traffic lanes'; root.add(arrows);
     const spots = [];
     for (const l of net.lanes) for (let s = 3; s < l.path.length - 1; s += 6) spots.push({...pointAt(l.path, s), colour: l.forward ? '#33e6ff' : '#ff4fd8'});
-    for (const c of net.connectors) for (let s = c.path.length / 2; s < c.path.length; s += 100) spots.push({...pointAt(c.path, s), colour: {straight: '#33e6ff', left: '#ffb02e', right: '#5cff7a', uturn: '#ff5a5a'}[c.turn]});
+    for (const c of net.connectors) for (let s = c.path.length / 2; s < c.path.length; s += 100) spots.push({...pointAt(c.path, s), colour: {straight: '#33e6ff', left: '#ffb02e', right: '#5cff7a', uturn: '#ff5a5a'}[c.turn] || '#33e6ff'});
     const mesh = new THREE.InstancedMesh(arrowGeometry(THREE), new THREE.MeshBasicMaterial({toneMapped: false, fog: false, transparent: true, opacity: .95, depthWrite: false, side: THREE.DoubleSide}), Math.max(1, spots.length));
     spots.forEach(({p, dir, colour: c}, i) => { dummy.position.set(p[0], p[1] + .07, p[2]); dummy.rotation.set(0, Math.atan2(dir[0], dir[1]), 0); dummy.scale.set(1.2, 1, 1.2); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); mesh.setColorAt(i, colour.set(c).multiplyScalar(3.2)); });
     mesh.count = spots.length; mesh.renderOrder = 5; arrows.add(mesh);
@@ -414,7 +649,8 @@ export function createTraffic(THREE, {scene, settings = {}, fleet = DEFAULT_FLEE
     const bulbs = layers?.userData.bulbs;
     if (bulbs) {
       for (const {j, ap} of layers.userData.heads) {
-        const s = signalState(j, ap, sim.time, sim.settings);
+        let s = sim.light(j, ap);
+        if (s === 'flash') s = Math.floor(sim.time * 1.5) % 2 ? 'yellow' : 'dark';
         ap.bulbs.forEach((at, k) => bulbs.setColorAt(at, (k === 0 && s === 'red') || (k === 1 && s === 'yellow') || (k === 2 && s === 'green') ? lampColours[s] : lampColours.dark));
       }
       if (bulbs.instanceColor) bulbs.instanceColor.needsUpdate = true;
@@ -430,8 +666,8 @@ export function createTraffic(THREE, {scene, settings = {}, fleet = DEFAULT_FLEE
     root, get network() { return net; }, get simulation() { return sim; }, get settings() { return state; }, get fleet() { return fleet; },
     setNetwork,
     setSettings(next) {
-      const before = state; state = {...state, ...next}; Object.assign(sim.settings, state);
-      if (before.cars !== state.cars || before.people !== state.people || before.speed_kmh !== state.speed_kmh) {
+      const before = state; state = normaliseSettings({...state, ...next}); Object.assign(sim.settings, state);
+      if (before.cars !== state.cars || before.people !== state.people || before.speed_kmh !== state.speed_kmh || before.lights !== state.lights) {
         if (before.speed_kmh !== state.speed_kmh) for (const c of sim.cars) c.v0 = state.speed_kmh / 3.6 * (c.v0 / (before.speed_kmh / 3.6));
         sim.populate(fleet); rebuild();
       }
@@ -447,8 +683,10 @@ export function createTraffic(THREE, {scene, settings = {}, fleet = DEFAULT_FLEE
     set placed(list) { placedSpec = Array.isArray(list) ? list.slice() : []; },
     clearPlaced() { placedSpec = []; for (const c of [...sim.cars]) if (c.placed) sim.removeCar(c); for (let i = sim.people.length - 1; i >= 0; i--) if (sim.people[i].placed) sim.people.splice(i, 1); draw(); },
     update(dt) { if (!state.enabled) return; sim.step(dt); draw(); },
-    stats() { return {lanes: net.lanes.length, junctions: net.junctions.filter(j => j.real).length, signals: net.junctions.filter(j => j.signal).length, cars: sim.cars.length, people: sim.people.length}; },
-    signals() { return net.junctions.filter(j => j.signal).map(j => ({id: j.id, centre: j.centre, approaches: j.approaches.length, mode: state.signal_modes?.[j.id] || 'auto'})); },
+    stats() { return {lanes: net.lanes.length, junctions: net.junctions.filter(j => j.real).length, signals: net.junctions.filter(j => signalled(j, state)).length, cars: sim.cars.length, people: sim.people.length}; },
+    // Junctions that can have lights: their roads, mode, what the lights show now and the
+    // yellow / all-red they use.
+    signals() { return net.junctions.filter(j => j.signal).map(j => ({id: j.id, centre: j.centre, approaches: j.approaches.map(ap => ({key: ap.key, name: ap.name})), mode: state.signal_modes?.[j.id] || 'auto', lit: signalled(j, state), now: signalled(j, state) ? j.controller.describe() : 'No lights here: drivers give way, the wider road first.', clearance: clearance(j, state)})); },
     dispose() { clear(layers); clear(arrows); root.removeFromParent(); },
   };
 }
