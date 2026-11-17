@@ -4,6 +4,7 @@ hand and the cars and people placed by hand. Plain JSON in workspace/traffic."""
 from pathlib import Path
 import json
 import re
+import uuid
 
 MAX_BYTES = 2 * 1048576
 
@@ -37,5 +38,12 @@ def register(app, work):
                 raise HTTPException(400, f'{name} must be a list.')
         if 'settings' in payload and not isinstance(payload['settings'], dict):
             raise HTTPException(400, 'settings must be an object.')
-        tmp = p.with_suffix('.tmp'); tmp.write_text(text, encoding='utf-8'); tmp.replace(p)
+        # The folder may have been removed while the app runs; each save writes its own temp file so
+        # two quick saves never clash.
+        root.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f'{p.stem}.{uuid.uuid4().hex}.tmp')
+        try:
+            tmp.write_text(text, encoding='utf-8'); tmp.replace(p)
+        finally:
+            tmp.unlink(missing_ok=True)
         return {'ok': True}
