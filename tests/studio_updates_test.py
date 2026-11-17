@@ -78,22 +78,29 @@ class StudioUpdates(unittest.TestCase):
             calls.append(args)
             if len(calls)==2:raise OSError('Synthetic disk failure')
             return original(*args)
-        with patch.object(OM,'rebuild',side_effect=fail_second):
-            failed=self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']})
-        self.assertEqual(failed.status_code,400)
+        def apply():
+            import time
+            started=self.ok(self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']}))
+            self.assertEqual(started['total'],2)
+            for _ in range(600):
+                job=self.ok(self.client.get('/api/object-material-jobs/'+started['job']))
+                if job['state']!='running':return job
+                time.sleep(.05)
+            self.fail('The material job did not finish.')
+        with patch.object(OM,'rebuild',side_effect=fail_second):job=apply()
+        self.assertEqual(job['state'],'failed');self.assertIn('Nothing was changed',job['error'])
         for f,files in before.items():
             for name,value in files.items():self.assertEqual((f/name).read_bytes() if (f/name).exists() else None,value)
-        real_replace=os.replace;failed_commit=[]
-        def fail_commit(source,target,*args,**kwargs):
-            if Path(target)==other/'material-overrides.json' and 'material-batch-' in str(source) and not failed_commit:
-                failed_commit.append(True);raise OSError('Synthetic commit failure')
-            return real_replace(source,target,*args,**kwargs)
-        with patch('os.replace',side_effect=fail_commit):
-            failed=self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']})
-        self.assertEqual(failed.status_code,400);self.assertTrue(failed_commit)
+        def disk_full(*args):
+            import errno
+            if len(calls)>=1:raise OSError(errno.ENOSPC,'No space left on device')
+            calls.append(args);return original(*args)
+        calls.clear()
+        with patch.object(OM,'rebuild',side_effect=disk_full):job=apply()
+        self.assertEqual(job['state'],'failed');self.assertIn('disk space',job['error'])
         for f,files in before.items():
             for name,value in files.items():self.assertEqual((f/name).read_bytes() if (f/name).exists() else None,value)
-        result=self.ok(self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']}))
+        job=apply();self.assertEqual(job['state'],'done');result=job['result']
         self.assertEqual(set(result['object_ids']),{oid,copy_id})
         self.assertEqual(self.ok(self.client.get(f'/api/objects/{copy_id}/materials'))['slots'][0]['replacement'],material['id'])
         self.assertIsNone(self.ok(self.client.get(f'/api/objects/{unrelated}/materials'))['slots'][0]['replacement'])
