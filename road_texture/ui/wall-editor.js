@@ -15,7 +15,7 @@ export function createWallEditor({state,pushUndo,changed,renderAll,renderMsg,can
  function topView(){
   if(viewMode==='free')freePose={position:camera.position.clone(),up:camera.up.clone(),target:controls.target.clone(),fov:camera.fov};
   const B=state(),r=current().footprint.rect,base=baseOf(B.cur.storeys,B.sel),distance=Math.max(12,Math.max(r.w,r.l)*1.65)*Math.tan(THREE.MathUtils.degToRad(view.fov/2))/Math.tan(THREE.MathUtils.degToRad(2.5));camera.fov=5;if(scene.fog)Object.assign(scene.fog,{near:distance*2,far:distance*4});
-  B.storeyVisibility='active';Object.assign(controls,{enableDamping:false,enableRotate:false,minPolarAngle:0,maxPolarAngle:.001,maxDistance:Math.max(400,distance*4)});controls.target.set(r.x,base,r.z);camera.up.set(0,1,0);camera.position.set(r.x,base+distance,r.z+.001);camera.near=.02;camera.far=Math.max(6000,distance*6);camera.updateProjectionMatrix();controls.update();viewMode='top';$('#dcViewMode').textContent='Plan · walls · front up';document.querySelector('.dc-viewport-hint').textContent='Drag from corner or wall · Right-drag: pan · Wheel: zoom';
+  B.storeyVisibility='active';Object.assign(controls,{enableDamping:false,enableRotate:false,minPolarAngle:0,maxPolarAngle:.001,maxDistance:Math.max(400,distance*4)});controls.target.set(r.x,base,r.z);camera.up.set(0,1,0);camera.position.set(r.x,base+distance,r.z+.001);camera.near=.02;camera.far=Math.max(6000,distance*6);camera.updateProjectionMatrix();controls.update();viewMode='top';$('#dcViewMode').textContent='Plan · walls · front up';document.querySelector('.dc-viewport-hint').textContent='Click two points or drag · Escape: cancel · Wheel: zoom';
  }
  function freeView(){restoreView(true);if(freePose){camera.position.copy(freePose.position);camera.up.copy(freePose.up);camera.fov=freePose.fov;camera.updateProjectionMatrix();controls.target.copy(freePose.target);controls.update();}state().storeyVisibility='active';controls.enableRotate=true;viewMode='free';$('#dcViewMode').textContent='Free view · walls';document.querySelector('.dc-viewport-hint').textContent='Drag empty space: orbit · Drag floor or wall: draw · Right-drag: pan';}
  $('#btnWallView').addEventListener('click',()=>{if(!state().wallTool||stroke)return;if(viewMode==='top')freeView();else topView();renderAll();});
@@ -40,10 +40,11 @@ export function createWallEditor({state,pushUndo,changed,renderAll,renderMsg,can
  });
  function pointerDown(e){
   const B=state();if(!B.wallTool||e.button!==0||e.target!==canvas)return false;
+  if(stroke?.waiting){e.preventDefault();e.stopPropagation();stroke.waiting=false;stroke.finishing=true;return true;}
   const hit=viewMode==='free'?hitAt(e):null;if(viewMode==='free'&&(!hit||hit.object.userData.level!==B.sel))return false;
   e.preventDefault();e.stopPropagation();B.press=null;clear();
   const p=hit?.object.userData.wall_id?hit.point:onPlane(e,baseOf(B.cur.storeys,B.sel));if(!p)return true;
-  stroke={controlsEnabled:controls.enabled,start:{x:p.x,z:p.z},storey_id:current().id,source:JSON.stringify(current()),snapshot:structuredClone(current()),draft:null,request:null};controls.enabled=false;feedback=$('#wallDrawingMode').value==='room'?'Drag diagonally from the wall or corner into the floor.':'Drag horizontally or vertically. The preview extends to the room walls.';renderMsg();return true;
+  stroke={controlsEnabled:controls.enabled,start:{x:p.x,z:p.z},storey_id:current().id,source:JSON.stringify(current()),snapshot:structuredClone(current()),draft:null,request:null,client:[e.clientX,e.clientY],waiting:false,finishing:false};controls.enabled=false;feedback=$('#wallDrawingMode').value==='room'?'Drag diagonally from the wall or corner into the floor.':'Drag horizontally or vertically. The preview extends to the room walls.';renderMsg();return true;
  }
  function candidate(e){
   if(!stroke)return;
@@ -62,6 +63,7 @@ export function createWallEditor({state,pushUndo,changed,renderAll,renderMsg,can
  function pointerMove(e){if(!state().wallTool||!stroke)return false;const now=performance.now();if(now-lastMove>32){lastMove=now;candidate(e);}return true;}
  function pointerUp(e){
   const B=state();if(!B.wallTool||!stroke)return false;
+  if(!stroke.finishing&&Math.hypot(e.clientX-stroke.client[0],e.clientY-stroke.client[1])<4){stroke.waiting=true;feedback='Move the pointer to preview, then click to finish. Press Escape to cancel.';renderMsg();$('#wallDrawingFeedback').textContent=feedback;return true;}
   candidate(e);const drawn=stroke;controls.enabled=drawn.controlsEnabled;stroke=null;clear();
   if(current()?.id!==drawn.storey_id||JSON.stringify(current())!==drawn.source){feedback='The floor changed during drawing. Draw the wall again.';render();renderMsg();return true;}
   if(drawn.draft){pushUndo();B.cur.storeys[B.sel]=drawn.draft.storey;B.roomId=drawn.draft.result.room_ids[1];B.openingId=null;feedback='Room divided. Drag another room, or finish drawing to choose each room’s floor finish.';changed();}

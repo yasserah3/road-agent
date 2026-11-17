@@ -45,3 +45,21 @@ test('floor texture keys and differing HDRIs are separated when two exports reus
  const old={floorCatalog:{villa:floor},floorImages:{floor_image_0:'old texture'},skies:[{id:'custom',name:'Sky',environment:'old'}]},fresh={floorCatalog:{villa:floor},floorImages:{floor_image_0:'new texture'},skies:[{id:'custom',name:'Sky',environment:'new'}]};
  const merged=mergeHTMLAssets(old,fresh,root,'p2');assert.equal(merged.floorImages.floor_image_0,'old texture');assert.equal(merged.floorImages.p2_floor_image_0,'new texture');assert.equal(merged.floorCatalog.p2_villa.floors[0].scene.images[0].url,'floor-image:p2_floor_image_0');assert.equal(floor.floors[0].scene.images[0].url,'floor-image:floor_image_0');assert.deepEqual(merged.skies.map(s=>s.id),['custom','p2_custom']);
 });
+
+
+test('Update layout is optional: appearance-only retains geometry and alignment while checked reflows it',()=>{
+ const elements=[{id:'nav',tag:'nav',kind:'tab'},{id:'button',tag:'button',kind:'button',layout:{parent:'nav'}},{id:'footer',tag:'footer',kind:'footer'}];
+ const current={nav:{anchor:'bottom-left',css:{left:'123px',bottom:'77px',width:'490px',height:'85px',gap:'19px',padding:'21px',justifyContent:'center'}},button:{action:{type:'reset_view'},css:{width:'180px',height:'65px',fontSize:'19px'}},footer:{anchor:'top-left',css:{top:'50px',left:'300px',width:'700px'}}};
+ const original=structuredClone(current),appearance=enhanceUI(elements,current,'ivory',{updateLayout:false,motion:'glow'});
+ for(const e of elements){assert.deepEqual(appearance[e.id].css,current[e.id].css);assert.equal(appearance[e.id].anchor,current[e.id].anchor);assert.equal(appearance[e.id].style,'ivory');}
+ assert.equal(appearance.button.motion,'glow');assert.equal(appearance.button.action.type,'reset_view');
+ const layout=enhanceUI(elements,current,'ivory',{updateLayout:true});assert.equal(layout.nav.anchor,'top-right');assert.equal(layout.nav.css.gap,'8px');assert.equal(layout.button.css.height,'40px');assert.equal(layout.footer.anchor,'bottom-center');assert.deepEqual(current,original);
+});
+
+
+test('Road Agent header panel participates even in older inventories without class metadata',()=>{
+ const elements=[{id:'brand',tag:'div',kind:'panel',section:'Header'},{id:'nav',tag:'nav',kind:'tab'}];
+ const current={brand:{style:'ocean',anchor:'top-left',css:{background:'#06446a',color:'#fff',borderColor:'#85dce8',left:'35px',top:'22px',width:'146px',height:'60px'}}};
+ const result=enhanceUI(elements,current,'rose',{updateLayout:false});assert.equal(result.brand.style,'rose');assert.equal(result.brand.css.background,undefined);assert.equal(result.brand.css.color,undefined);assert.equal(result.brand.css.borderColor,undefined);assert.equal(result.brand.css.left,'35px');assert.equal(result.brand.css.width,'146px');assert.equal(result.nav.style,'rose');
+ const arranged=enhanceUI(elements,current,'ivory',{updateLayout:true});assert.equal(arranged.brand.anchor,'top-left');assert.equal(arranged.brand.css.left,'18px');
+});

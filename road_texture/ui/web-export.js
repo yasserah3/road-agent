@@ -1,3 +1,4 @@
+import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
 import {sanitizeObjectInfo} from './web-selection.js';
@@ -173,8 +174,11 @@ export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
 async function viewerRuntime() {
   const status = document.getElementById('status');
   try {
-    const data = JSON.parse(document.getElementById('road-scene').textContent);
-    const libs = JSON.parse(document.getElementById('road-libraries').textContent);
+    const {data,libs} = await READ_CACHED_WEB_STATE(document, async doc => {
+      const data = JSON.parse(doc.getElementById('road-scene').textContent);
+      UNPACK_IMAGES(data.scene);
+      return {data,libs:JSON.parse(doc.getElementById('road-libraries').textContent)};
+    });
     const urls = [];
     const moduleURL = text => { const u = URL.createObjectURL(new Blob([text], {type: 'text/javascript'})); urls.push(u); return u; };
     const map = document.createElement('script'); map.type = 'importmap';
@@ -182,7 +186,7 @@ async function viewerRuntime() {
     document.head.appendChild(map);
     const THREE = await import('three');
     const {OrbitControls} = await import('road-controls');
-    UNPACK_IMAGES(data.scene);
+
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
     const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief)APPLY_SURFACE_RELIEF(THREE,m,m.roughnessMap,m.userData.surface_relief.depth_m);});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
@@ -333,7 +337,8 @@ async function viewerRuntime() {
 
 export function buildWebHTML(state, libraries) {
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
-  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')');
+  const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>

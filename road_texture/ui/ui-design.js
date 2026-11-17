@@ -22,7 +22,7 @@ export const UI_THEMES={
  rose:{background:'#4d263cee',color:'#fff2f7',border:'1px solid #e5a7bf'}
 };
 export const UI_MOTIONS=['none','subtle','lift','glow','press'];
-export function enhanceUI(elements,current,theme,{width=1440,height=900,motion='subtle',replaceMotion=true}={}){
+export function enhanceUI(elements,current,theme,{width=1440,height=900,motion='subtle',replaceMotion=true,updateLayout=true}={}){
  if(!UI_THEMES[theme]||!UI_MOTIONS.includes(motion))throw new Error('Choose a supported style and motion.');
  const byId=new Map(elements.map(e=>[e.id,e])),patches={};
  const nav=elements.find(e=>e.tag==='nav'),navButtons=elements.filter(e=>e.kind==='button'&&e.layout?.parent===nav?.id),rowWidth=Math.max(100,width-52),rows=Math.max(1,Math.ceil((navButtons.reduce((n,e)=>n+Math.max(64,e.layout?.rect?.width||96)+8,0)||576)/rowWidth));
@@ -31,9 +31,13 @@ export function enhanceUI(elements,current,theme,{width=1440,height=900,motion='
  const insidePanel=e=>{let parent=byId.get(e.layout?.parent);for(let i=0;parent&&i<50;i++,parent=byId.get(parent.layout?.parent))if(['aside','section','nav','footer'].includes(parent.tag))return true;return false;};
  for(const e of elements){
   const v={...current[e.id],id:e.id,kind:e.kind,css:{...current[e.id]?.css}},rect=e.layout?.rect||{},nested=insidePanel(e);
-  const clickable=(['button','tab','slider'].includes(e.kind)&&e.tag!=='nav')||e.tag==='a',textual=e.kind==='label'||/^h[123]$/.test(e.tag),formControl=['input','select','textarea'].includes(e.tag),container=['nav','aside','footer','section'].includes(e.tag),brand=String(e.classes||'').split(' ').includes('brand');
+  const clickable=(['button','tab','slider'].includes(e.kind)&&e.tag!=='nav')||e.tag==='a',textual=e.kind==='label'||/^h[123]$/.test(e.tag),formControl=['input','select','textarea'].includes(e.tag),container=['nav','aside','footer','section'].includes(e.tag),brand=String(e.classes||'').split(' ').includes('brand')||(e.tag==='div'&&e.section==='Header');
   if(!clickable&&!container&&!brand&&!textual&&!formControl)continue;
-  if(textual)Object.assign(v.css,{color:UI_THEMES[theme].color,fontSize:'14px'});
+  if(textual)v.css.color=UI_THEMES[theme].color;
+  if(container||brand||clickable||formControl){v.style=theme;delete v.style_source;for(const key of ['background','color','borderColor'])delete v.css[key];}
+  if(clickable){v.motion=motion;v.replace_motion=replaceMotion;}
+  if(!updateLayout){patches[e.id]=v;continue;}
+  if(textual)v.css.fontSize='14px';
   if(container||brand||clickable||formControl){v.style=theme;delete v.style_source;Object.assign(v.css,{borderRadius:clickable?'10px':'16px',fontSize:'14px',boxSizing:'border-box'});}
   if(clickable){Object.assign(v.css,{minHeight:'40px',padding:'10px',fontWeight:'600'});if(e.tag==='button'||e.tag==='a'){const text=String(v.text??e.displayText??e.label??''),icon=text.length<=2;Object.assign(v.css,{height:'40px',width:Math.max(icon?40:64,Math.min(width-72,280,text.length*7+24))+'px'});}v.motion=motion;v.replace_motion=replaceMotion;}
   if(/^h[123]$/.test(e.tag))Object.assign(v.css,{fontSize:(e.tag==='h1'?22:e.tag==='h2'?18:15)+'px',fontWeight:'700'});

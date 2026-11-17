@@ -95,8 +95,8 @@ $('elementReplaceMotion').onchange=()=>edit({replace_motion:$('elementReplaceMot
 $('enhanceUI').onclick=()=>run(async()=>{
  if(!project)throw new Error('Open an HTML project first.');if(!previewInventoryReady)throw new Error('Wait for the HTML preview to finish loading before enhancing it.');
  enhancementUndo=structuredClone(ui);
- const patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked});
+ const patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,updateLayout:$('enhanceLayout').checked});
  const now=Date.now();for(const [id,value] of Object.entries(patches)){ui[id]=value;manualTimes.set(id,now);}
- $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements. Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
+ $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements. '+($('enhanceLayout').checked?'Layout updated: positions, sizes and alignment.':'Current layout kept; appearance and motion updated.')+' Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
 });
 $('undoEnhance').onclick=()=>{if(!enhancementUndo)return;const now=Date.now();for(const id of Object.keys(ui))manualTimes.set(id,now);ui=enhancementUndo;enhancementUndo=null;$('undoEnhance').disabled=true;renderInventory();preview();status('Enhancement undone. Update UI saves the current draft.');};

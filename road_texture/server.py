@@ -4888,6 +4888,8 @@ from app import layout_surfaces as LS
 LS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import object_materials as OM
 OM.register(app,WORK,OBJECTS,_building_lock,_object_meta)
+from app import original_slots as OS
+OS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import html_projects as HP
 HP.register(app,WORK,ROOT/'ui')
 from app import layout_geometry as LG

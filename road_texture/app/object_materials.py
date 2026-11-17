@@ -128,7 +128,10 @@ def remap_udim(doc, blob, primitive, columns, rows):
     primitive['attributes']['TEXCOORD_0']=len(doc['accessors']);doc['accessors'].append({'bufferView':vi,'componentType':5126,'count':len(uv),'type':'VEC2'})
 
 def rebuild(folder, library):
-    ref=source_ref(folder);doc,binary=NG.read((folder/ref['source']).resolve());blob=bytearray(binary)
+    ref=source_ref(folder);doc,binary=NG.read((folder/ref['source']).resolve())
+    from app.original_slots import apply_overrides
+    doc,binary=apply_overrides(doc,binary,folder)
+    blob=bytearray(binary)
     overrides=json.loads((folder/'material-overrides.json').read_text());selected_meshes={doc['nodes'][i]['mesh'] for i in ref['nodes']}
     material_cache={}
     # Clone selected meshes so shared, unselected nodes retain their original UVs.
