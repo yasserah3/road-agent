@@ -9,6 +9,8 @@ import re
 import uuid
 from PIL import Image, ImageOps
 
+MAX_MAP_BYTES = 256 * 1048576
+
 MAP_PATHS = {
     'base_color': ('pbrMetallicRoughness', 'baseColorTexture'),
     'metallic_roughness': ('pbrMetallicRoughness', 'metallicRoughnessTexture'),
@@ -39,6 +41,8 @@ def clean_values(values):
     for key in ('roughness', 'metallic', 'alpha_cutoff', 'occlusion_strength'):
         if key in values: result[key] = number(values[key])
     if 'normal_scale' in values: result['normal_scale'] = number(values['normal_scale'], -10, 10)
+    for key in ('tile_x','tile_y'):
+        if key in values: result[key]=number(values[key],.001,10000)
     if 'alpha_mode' in values:
         if values['alpha_mode'] not in ('OPAQUE', 'MASK', 'BLEND'): raise ValueError('Choose an opacity mode.')
         result['alpha_mode'] = values['alpha_mode']
@@ -81,6 +85,7 @@ def apply_overrides(doc, binary, folder):
             vi = len(doc.setdefault('bufferViews', [])); doc['bufferViews'].append({'buffer': 0, 'byteOffset': start, 'byteLength': len(data)})
             ii = len(doc.setdefault('images', [])); doc['images'].append({'bufferView': vi, 'mimeType': 'image/png'})
             ti = len(doc.setdefault('textures', [])); old = parent.get(keys[-1], {})
+            if not old: old=copy.deepcopy(material.get('pbrMetallicRoughness',{}).get('baseColorTexture',{}))
             texture = {}; old_index = old.get('index')
             if isinstance(old_index, int) and 0 <= old_index < len(doc['textures']): texture = copy.deepcopy(doc['textures'][old_index])
             texture['source'] = ii; texture.pop('extensions', None); doc['textures'].append(texture)
@@ -90,12 +95,28 @@ def apply_overrides(doc, binary, folder):
                 if 'KHR_materials_specular' not in extensions: extensions.append('KHR_materials_specular')
         # Apply strengths after a newly added map has been installed.
         doc['materials'][index] = edited_material(material, clean_values(edit.get('values', {})))
+        values=edit.get('values',{});x=values.get('tile_x',1);y=values.get('tile_y',1)
+        material=doc['materials'][index]
+        material.setdefault('extras',{})['original_slot_tiling']={'x':x,'y':y}
+        if x!=1 or y!=1:
+            for keys in MAP_PATHS.values():
+                info=member(material,keys)
+                if 'index' not in info:continue
+                transform=info.setdefault('extensions',{}).setdefault('KHR_texture_transform',{})
+                scale=transform.get('scale',[1,1]);transform['scale']=[scale[0]*x,scale[1]*y]
+                # Copy the sampler, leaving other materials' wrapping untouched.
+                texture=copy.deepcopy(doc['textures'][info['index']]);info['index']=len(doc['textures']);doc['textures'].append(texture);samplers=doc.setdefault('samplers',[])
+                sampler=copy.deepcopy(samplers[texture['sampler']]) if 'sampler' in texture else {}
+                sampler.update(wrapS=10497,wrapT=10497);texture['sampler']=len(samplers);samplers.append(sampler)
+            extensions=doc.setdefault('extensionsUsed',[])
+            if 'KHR_texture_transform' not in extensions:extensions.append('KHR_texture_transform')
     return doc, bytes(blob)
 
 
 def values_of(material):
     pbr = material.get('pbrMetallicRoughness', {})
-    return {'base_color': pbr.get('baseColorFactor', [1, 1, 1, 1]), 'roughness': pbr.get('roughnessFactor', 1),
+    tiling=material.get('extras',{}).get('original_slot_tiling',{})
+    return {'tile_x':tiling.get('x',1),'tile_y':tiling.get('y',1),'base_color': pbr.get('baseColorFactor', [1, 1, 1, 1]), 'roughness': pbr.get('roughnessFactor', 1),
             'metallic': pbr.get('metallicFactor', 1), 'emissive': material.get('emissiveFactor', [0, 0, 0]),
             'alpha_mode': material.get('alphaMode', 'OPAQUE'), 'alpha_cutoff': material.get('alphaCutoff', .5),
             'double_sided': material.get('doubleSided', False), 'normal_scale': material.get('normalTexture', {}).get('scale', 1),
@@ -148,18 +169,29 @@ def register(app, work, objects, lock, meta_for):
         except (ValueError, KeyError, IndexError, OSError) as e: raise HTTPException(400, str(e))
 
     @app.post('/api/objects/{oid}/materials/{slot}/original')
-    async def save_original(oid: str, slot: int, payload: str = Form(...), files: list[UploadFile] = File(default=[])):
+    def save_original(oid: str, slot: int, payload: str = Form(...), files: list[UploadFile] = File(default=[]), upload_ids: str = Form('')):
         created = []
         try:
             request = json.loads(payload); values = clean_values(request.get('values', {})); changes = request.get('maps', {})
             if not isinstance(changes, dict) or any(c not in MAP_PATHS for c in changes) or len(files) > 6: raise ValueError('Invalid map changes.')
+            identities=json.loads(upload_ids) if upload_ids else []
+            if not isinstance(identities,list) or len(identities)>6 or (identities and files): raise ValueError('Choose one set of up to six maps.')
             uploads = []
+            # Chunked uploads stay in the workspace, avoiding large multipart requests and OS temp files.
+            from app import model_uploads as MU
+            for identity in identities:
+                info=MU.info(work,identity)
+                if info['offset']!=info['size']: raise ValueError('Map upload is incomplete. Choose the map again.')
+                if info['size']>MAX_MAP_BYTES: raise ValueError('Each source map can be up to 256 MB. Maps are resized to 4096 pixels for the scene.')
+                with Image.open(MU.folder_for(work,identity)/'data') as image:
+                    if image.width*image.height>64*1048576: raise ValueError('Map exceeds 64 megapixels.')
+                    image.thumbnail((4096,4096));uploads.append(image.convert('RGBA'))
             for f in files:
-                data = await f.read(32 * 1048576 + 1)
-                if len(data) > 32 * 1048576: raise ValueError('Use maps below 32 MB.')
-                with Image.open(io.BytesIO(data)) as image:
+                f.file.seek(0, 2); size=f.file.tell(); f.file.seek(0)
+                if size > MAX_MAP_BYTES: raise ValueError('Each source map can be up to 256 MB. Maps are resized to 4096 pixels for the scene.')
+                with Image.open(f.file) as image:
                     if image.width * image.height > 64 * 1048576: raise ValueError('Map exceeds 64 megapixels.')
-                    image.load(); image = image.convert('RGBA'); image.thumbnail((4096, 4096)); uploads.append(image.copy())
+                    image.thumbnail((4096, 4096)); uploads.append(image.convert('RGBA'))
             with lock:
                 folder, meta, _, _ = read(oid, slot)
                 if request.get('revision') != meta.get('content_revision'): raise HTTPException(409, 'Object changed. Reopen Materials before saving.')

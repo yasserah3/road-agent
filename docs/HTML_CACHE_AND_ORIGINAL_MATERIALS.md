@@ -14,9 +14,11 @@ Existing exported HTML files need to be exported again, or have their viewer run
 
 ## Original object material slots
 
-Open the object's **Materials** window, select a slot that has its original material, then click **Edit original slot**. No library replacement is required. Change base colour, opacity mode, roughness, metallic, emissive colour, normal strength or AO strength. Texture inputs offer **Keep original**, **Replace map**, and **Remove map**. Replacement normal maps support OpenGL and DirectX conventions. Replacement images are bounded to 32 MB and 4096 pixels per side.
+Open the object's **Materials** window, select a slot that has its original material, then click **Edit original slot**. No library replacement is required. Change base colour, opacity mode, roughness, metallic, emissive colour, normal strength or AO strength. Texture inputs offer **Keep original**, **Replace map**, and **Remove map**. Replacement normal maps support OpenGL and DirectX conventions. Source replacement images can be up to 256 MB and 64 megapixels. Server-side edits resize them to 4096 pixels per side for the scene.
 
 **Save changes** saves an object-specific derived GLB. The imported source asset remains unchanged. Unedited maps, UV channels, texture transforms and other material extensions are retained. **Restore original** clears that slot's edits and replacement assignment. Changes are included when the scene is updated and exported.
+
+**Tiling X/Y** multiplies the imported UV scale for the material's maps. Start at 1; larger numbers repeat more often and make the texture detail smaller. Maps retain their offsets, rotations and UV channels. A material exported without its original image or shader scale cannot automatically recover Blender or Unreal's original tiling; adjust these values to match it.
 
 For linked HTML objects, edits affect that object's material, even when neighbors originally shared it. Restore returns to the material present at the beginning of the editing session. Older HTML exports that omitted the original material cannot recover it. This editor exposes the PBR inputs stored in the model; it does not reconstruct Blender or Unreal shader graphs.
 
