@@ -102,7 +102,9 @@ export async function buildWebPackage(state,libraries,progress=()=>{}){
  html=html.replace(/<script id="road-libraries"[^>]*>[\s\S]*?<\/script>/,'<script id="road-libraries" type="application/json"></script>');
  const start=html.lastIndexOf('<script>'),end=html.indexOf('</script>',start);
  let runtime=html.slice(start+8,end);
- runtime=runtime.replace('const libs = JSON.parse(document.getElementById(\'road-libraries\').textContent);','const libs = window.__roadLibraries;');
+ // Populate the shared payload contract before starting the viewer. Do not rewrite
+ // a particular runtime source line: cache-aware viewers read libraries in a callback.
+ runtime="document.getElementById('road-libraries').textContent=JSON.stringify(window.__roadLibraries);\n"+runtime;
  put('ui/viewer.js',runtime);put('ui/libraries.js','window.__roadLibraries='+JSON.stringify(libraries)+';');
  const styles=[];html=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>{styles.push(css);return '';});put('ui/styles.css',styles.join('\n'));html=html.replace('</head>','<link rel="stylesheet" href="ui/styles.css"></head>');
  const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);

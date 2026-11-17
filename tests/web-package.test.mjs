@@ -7,6 +7,16 @@ import {indexSceneObjects,entityFromHit} from '../road_texture/ui/web-selection.
 const capture=world=>captureWebScene(THREE,{world,scene:new THREE.Scene(),camera:new THREE.PerspectiveCamera(),controls:{target:new THREE.Vector3()},renderer:{toneMappingExposure:1}});
 async function files(zip){const bytes=new Uint8Array(await zip.arrayBuffer()),view=new DataView(bytes.buffer),out=new Map();let at=0;while(view.getUint32(at,true)===0x04034b50){const size=view.getUint32(at+18,true),n=view.getUint16(at+26,true),extra=view.getUint16(at+28,true),path=new TextDecoder().decode(bytes.subarray(at+30,at+30+n));out.set(path,new TextDecoder().decode(bytes.subarray(at+30+n+extra,at+30+n+extra+size)));at+=30+n+extra+size;}return out;}
 async function read(file){const context={};vm.runInNewContext(file,{window:context});const {header,parts}=context.__roadResource;return (await readWebState({getElementById:id=>({textContent:id==='road-scene'?JSON.stringify(header):parts[Number(id.slice(13))]})})).value;}
+
+test('folder viewer restores external libraries into the JSON payload before cache-aware startup',async()=>{
+ const world=new THREE.Group();world.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial()));
+ const libs={core:'core-source',three:'three-source',controls:'controls-source'},entries=await files(await buildWebPackage(capture(world),libs));
+ const viewer=entries.get('ui/viewer.js'),prefix=viewer.slice(0,viewer.indexOf('\n'));
+ const node={textContent:''};const context={window:{},document:{getElementById:id=>{assert.equal(id,'road-libraries');return node;}}};
+ vm.runInNewContext(entries.get('ui/libraries.js'),context);vm.runInNewContext(prefix,context);
+ assert.deepEqual(JSON.parse(node.textContent),libs);
+ assert(viewer.indexOf("textContent=JSON.stringify(window.__roadLibraries)")<viewer.indexOf('async function viewerRuntime'));
+});
 test('folder export stores shared assets once and every building is independently pickable',async()=>{
  const world=new THREE.Group(),geometry=new THREE.BoxGeometry(2,4,2),material=new THREE.MeshBasicMaterial();for(let i=0;i<464;i++){const root=new THREE.Group();root.userData.road_object={id:'source',copy_id:'copy_'+i,name:'Villa '+i,kind:'building',scene_role:'building'};root.position.set(i*4,0,0);root.add(new THREE.Mesh(geometry,material));world.add(root);}
  const state=capture(world),plan=planWebPackage(state);assert.equal(plan.resources.filter(r=>r.kind==='geometries').length,1);assert.equal(plan.resources.filter(r=>r.kind==='materials').length,1);assert.equal(plan.patches.flat().length,464);
