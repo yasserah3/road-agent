@@ -35,3 +35,23 @@ test('static city shadows are reused while camera, lighting and moving actors st
  sun.shadow.needsUpdate=false;camera.position.x=10;assert.equal(shadows.tick(),true);
  sun.shadow.needsUpdate=false;sun.position.x+=10;assert.equal(shadows.tick(),true);
 });
+
+test('flat ground layers receive but do not cast shadows; shadow offsets follow the texel', async () => {
+  const THREE = await import('../road_texture/ui/vendor/three/three.module.min.js');
+  const {flatGroundCastsNoShadow, shadowBias, isFlatGround} = await import('../road_texture/ui/web-lighting.js');
+  const root = new THREE.Group();
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200, 50, 50)); ground.rotation.x = -Math.PI / 2;
+  const kerb = new THREE.Mesh(new THREE.BoxGeometry(80, .15, .3));
+  const house = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 10)); house.position.y = 4.5;
+  const pole = new THREE.Mesh(new THREE.BoxGeometry(.2, 6, .2));
+  for (const m of [ground, kerb, house, pole]) { m.castShadow = m.receiveShadow = true; root.add(m); }
+  assert.equal(flatGroundCastsNoShadow(THREE, root), 2);
+  assert.equal(ground.castShadow, false); assert.equal(kerb.castShadow, false); assert.equal(ground.receiveShadow, true);
+  assert.equal(house.castShadow, true); assert.equal(pole.castShadow, true);
+  assert.equal(flatGroundCastsNoShadow(THREE, root), 0, 'already checked meshes are skipped');
+  assert.ok(!isFlatGround(THREE, house));
+  // A city-wide shadow map (1.5 km, 4096 px): the offset covers more than a texel, not 4 cm.
+  const texel = 3000 / 4096, b = shadowBias(texel, 9000);
+  assert.ok(b.normalBias >= texel && b.normalBias <= 1.5); assert.ok(b.bias < 0);
+  assert.ok(shadowBias(.01, 100).normalBias >= .02, 'close views keep a minimum offset');
+});
