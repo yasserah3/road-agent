@@ -186,6 +186,20 @@ class OriginalSlotTests(unittest.TestCase):
             response=self.save({'revision':data['revision'],'values':data['values']})
         self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(),self.hash)
 
+    def test_opening_slot_does_not_read_geometry_or_rebuild_image_buffers(self):
+        from unittest.mock import patch
+        with patch.object(NG,'read',side_effect=AssertionError('Must not load full GLB for slot inspection')):
+            response=self.client.get(self.url)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['values']['tile_x'],1)
+        changed=self.save({'revision':'revision1','values':{'tile_x':6,'normal_scale':.8},'maps':{'normal':{'file':0}}},[('files',('normal.png',image_bytes((128,128,255)),'image/png'))])
+        self.assertEqual(changed.status_code,200,changed.text)
+        with patch.object(NG,'read',side_effect=AssertionError('Must not load full GLB for edited slot inspection')):
+            response=self.client.get(self.url)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()['values']['tile_x'],6)
+        self.assertTrue(response.json()['maps']['normal']['present'])
+
     def test_visible_preview_and_last_library_removal_keep_original_edits(self):
         response=self.save({'revision':'revision1','values':{'roughness':.21}})
         self.assertEqual(response.status_code,200,response.text)
