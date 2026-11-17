@@ -24,7 +24,7 @@ export function createLocalMaterialEditor(THREE,root){
  const slots=[],byMaterial=new Map(),nodes=[],replacements=new Map(),originalGeometry=new Map();let plain=null;
  root.traverse(node=>{if(!node.isMesh)return;const saved=savedReplacements(node);node.geometry=unmapped(node);const materials=[].concat(node.material);nodes.push({node,slots:materials.map((m,i)=>{if(!byMaterial.has(m)){const id=slots.length,s=saved.get(i);byMaterial.set(m,id);
    // A replaced slot's original was not saved with the HTML: it restores to plain white.
-   slots.push({id,origin:m.userData?.original_material?.key||m.uuid,name:s?(m.name||'Material')+' (original not saved)':m.name||'Material '+(id+1),original:s?null:m,pieces:0});if(s)replacements.set(id,{id:s.id,meta:s.meta,material:m,saved:true});}
+   slots.push({id,origin:m.userData?.original_material?.key||m.uuid,name:s?(m.name||'Material')+' (original not saved)':m.name||'Material '+(id+1),original:s?null:m,sourceOriginal:s?null:m,pieces:0});if(s)replacements.set(id,{id:s.id,meta:s.meta,material:m,saved:true});}
   const id=byMaterial.get(m);slots[id].pieces++;return id;})});originalGeometry.set(node,node.geometry);});
  const original=id=>slots[id].original||(plain??=plainMaterial(THREE));
  const catalog=()=>({slots:slots.map(s=>({id:s.id,name:s.name,pieces:s.pieces,replacement:replacements.get(s.id)?.id||null,original_saved:!!s.original,original_key:s.origin})),revision:0});
@@ -61,6 +61,10 @@ export function createLocalMaterialEditor(THREE,root){
   return {count:matches.length};
  }
  const validate=(slot,meta)=>{if(meta?.kind==='udim'&&nodes.some(n=>n.slots.includes(slot)&&!originalGeometry.get(n.node).getAttribute('uv')))throw new Error('A matching object has no UV coordinates.');};
- const editor={catalog,assign,preview,refresh,applyOriginal,validate};for(const {node} of nodes)owners.set(node,editor);editors.set(root,editor);live.add(new WeakRef(editor));return editor;
+
+ function originalSlot(slot){const s=slots[slot];if(!s?.sourceOriginal)throw new Error('This HTML did not save the original material. Assign a replacement instead.');return s.original;}
+ function editOriginal(slot,material){originalSlot(slot);slots[slot].original=material;replacements.delete(slot);rebuild();return catalog();}
+ function resetOriginal(slot){originalSlot(slot);slots[slot].original=slots[slot].sourceOriginal;replacements.delete(slot);rebuild();return catalog();}
+ const editor={catalog,assign,preview,refresh,applyOriginal,validate,originalSlot,editOriginal,resetOriginal};for(const {node} of nodes)owners.set(node,editor);editors.set(root,editor);live.add(new WeakRef(editor));return editor;
 }
 export async function refreshLocalMaterial(meta){for(const ref of [...live]){const editor=ref.deref();if(!editor){live.delete(ref);continue;}await editor.refresh(meta);}}
