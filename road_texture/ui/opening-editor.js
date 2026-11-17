@@ -7,14 +7,16 @@ const WALL_NAMES=['Front','Right','Back','Left'];
 export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,cancelDrawing,hitAt,scene,controls,onPlane,baseOf,snapStation,clearArchitectureSelection}) {
   const $=s=>document.querySelector(s), preview=new THREE.Group(),guide=new THREE.Group(); scene.add(preview,guide);
   $('#bdLvBox').prepend($('#bdOpeningProperties'));
-  let feedback='',hoverHint='',placement=null,drag=null,lastDrag=0;
+  let pendingFacing='left',feedback='',hoverHint='',placement=null,drag=null,lastDrag=0;
   const clearPreview=()=>{for(const child of preview.children){child.geometry.dispose();child.material.dispose();}preview.clear();};
   const current=()=>state().cur?.storeys[state().sel];
   const selected=()=>current()?.openings.find(o=>o.id===state().openingId);
   const clearGuide=()=>{for(const child of guide.children){child.geometry.dispose();child.material.dispose();}guide.clear();};
   function showProperties(){const toggle=document.querySelector('[data-dc-panel="inspector"]');if(toggle?.getAttribute('aria-expanded')==='false')toggle.click();$('#bdOpeningProperties').scrollIntoView({block:'start'});}
   function cancel(){clearPreview();clearGuide();if(drag)controls.enabled=drag.controlsEnabled;drag=null;placement=null;state().openingDragging=false;state().openingTool=null;hoverHint='';feedback='';}
-  function boxPreview(wall,o,index,valid,group=preview,colour=null){const base=baseOf(state().cur.storeys,index),b=wallBox(wall,o.offset_m,o.offset_m+o.width_m,base+o.sill_m,base+o.sill_m+o.height_m,wall.thickness_m+.04),mesh=new THREE.Mesh(new THREE.BoxGeometry(b[1]-b[0],b[3]-b[2],b[5]-b[4]),new THREE.MeshBasicMaterial({color:colour??(valid?0x4fe08a:0xf36e67),wireframe:true,depthTest:false,transparent:true,opacity:.95}));mesh.position.set((b[0]+b[1])/2,(b[2]+b[3])/2,(b[4]+b[5])/2);mesh.renderOrder=20;group.add(mesh);}
+  function boxPreview(wall,o,index,valid,group=preview,colour=null){const base=baseOf(state().cur.storeys,index),b=wallBox(wall,o.offset_m,o.offset_m+o.width_m,base+o.sill_m,base+o.sill_m+o.height_m,wall.thickness_m+.04),mesh=new THREE.Mesh(new THREE.BoxGeometry(b[1]-b[0],b[3]-b[2],b[5]-b[4]),new THREE.MeshBasicMaterial({color:colour??(valid?0x4fe08a:0xf36e67),wireframe:true,depthTest:false,transparent:true,opacity:.95}));mesh.position.set((b[0]+b[1])/2,(b[2]+b[3])/2,(b[4]+b[5])/2);mesh.renderOrder=20;group.add(mesh);
+    if(group===preview&&o.kind){const dx=wall.end.x-wall.start.x,dz=wall.end.z-wall.start.z,n=Math.hypot(dx,dz),side=o.facing==='right'?-1:1,cx=wall.start.x+dx/n*(o.offset_m+o.width_m/2),cz=wall.start.z+dz/n*(o.offset_m+o.width_m/2),nx=-dz/n*side,nz=dx/n*side,tip=[cx+nx*.8,base+.08,cz+nz*.8],points=[[cx,base+.08,cz],tip,[tip[0]-nx*.25+dx/n*.15,base+.08,tip[2]-nz*.25+dz/n*.15],tip,[tip[0]-nx*.25-dx/n*.15,base+.08,tip[2]-nz*.25-dz/n*.15]];const arrow=new THREE.Line(new THREE.BufferGeometry().setFromPoints(points.map(p=>new THREE.Vector3(...p))),new THREE.LineBasicMaterial({color:valid?0x4fe08a:0xf36e67,depthTest:false}));arrow.renderOrder=21;group.add(arrow);}
+  }
   function begin(kind,options={}){
     const s=current();if(!s||geometryError(state().cur)||!rectangleRoom(s)||state().exporting)return false;
     const old=options.moveId?s.openings.find(o=>o.id===options.moveId):null;
@@ -42,10 +44,10 @@ export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,
       if(!hit)throw new Error('Point at a room wall.');index=hit.object.userData.level;storey=B.cur?.storeys[index];wall=storey?.walls.find(w=>w.id===hit.object.userData.wall_id);p=hit.point;
       if(!wall||!rectangleRoom(storey))throw new Error('Point at a room wall.');
     }
-    const opening=placement?.moveId?structuredClone(storey.openings.find(o=>o.id===placement.moveId)):createOpening(B.openingTool,wall.id,0);if(!placement?.moveId)opening.id='op_preview';
+    const opening=placement?.moveId?structuredClone(storey.openings.find(o=>o.id===placement.moveId)):createOpening(B.openingTool,wall.id,0);if(!placement?.moveId){opening.id='op_preview';opening.facing=pendingFacing;}else if(placement.facing)opening.facing=placement.facing;
     opening.offset_m=openingOffsetAtPoint(wall,p,opening.width_m,v=>snapStation(v,event));return {storey,index,wall,opening};
   }
-  function validated(c){const copy=structuredClone(c.storey);if(placement?.moveId)updateOpening(copy,c.opening.id,{offset_m:c.opening.offset_m});else addOpening(copy,c.opening);return copy;}
+  function validated(c){const copy=structuredClone(c.storey);if(placement?.moveId)updateOpening(copy,c.opening.id,{offset_m:c.opening.offset_m,facing:c.opening.facing});else addOpening(copy,c.opening);return copy;}
   function pointerMove(event){
     if(!state().openingTool)return;clearPreview();
     try{const c=candidate(event);let valid=true;try{validated(c);hoverHint='Click to place here. Escape cancels.';}catch(e){valid=false;hoverHint=e.message;}boxPreview(c.wall,c.opening,c.index,valid);}catch(e){hoverHint=e.message;}
@@ -57,8 +59,10 @@ export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,
     catch(e){feedback=e.message;hoverHint=e.message;renderMsg();render();}return true;
   }
   function pointerDown(event){
-    const B=state();if(event.button!==0||B.draw||B.exporting||B.wallTool||B.featureTool||B.stairTool||B.stairDragging||B.openingTool||!event.target.matches('canvas'))return false;
+    const B=state();if(event.button!==0||B.draw||B.exporting||B.wallTool||B.featureTool||B.stairTool||B.stairDragging||!event.target.matches('canvas'))return false;
     const hit=hitAt(event),id=hit?.object.userData.opening_id;if(!id)return false;const index=hit.object.userData.level,s=B.cur.storeys[index],o=s?.openings.find(o=>o.id===id),wall=s?.walls.find(w=>w.id===o?.wall_id);if(!wall)return false;
+    if(event.ctrlKey||event.metaKey){event.preventDefault();B.press=null;cancel();pushUndo();s.openings=s.openings.filter(v=>v.id!==id);B.openingId=null;changed();return true;}
+    if(B.openingTool)cancel();
     const p=onPlane(event,hit.point.y);if(!p)return false;event.preventDefault();event.stopPropagation();B.press=null;clearArchitectureSelection?.();B.sel=index;B.openingId=id;B.openingDragging=true;
     drag={storeyId:s.id,index,source:JSON.stringify(s),opening:structuredClone(o),wall,start:{x:p.x,z:p.z},plane:hit.point.y,client:[event.clientX,event.clientY],controlsEnabled:controls.enabled,draft:null};controls.enabled=false;feedback='Drag along the host wall to move this opening.';renderAll();return true;
   }
@@ -126,5 +130,5 @@ export function createOpeningEditor({state,pushUndo,changed,renderAll,renderMsg,
     $('#openingFeedback').textContent=feedback || (B.openingTool?(placement?'Click along the highlighted wall to choose the position. Green is valid; Escape cancels.':'Point at a wall: green preview is valid, red explains a conflict.'):o?(o.kind==='door'?'Drag the door frame along its wall, use Move opening, or edit Distance from wall start. Facing chooses its swing side.':'Window has a frame and a transparent glass pane.'):'Choose Door or Window, then click a room wall. Select frames or use this list to edit an opening.');
     $('#openingFeedback').classList.toggle('warn',!!feedback);
   }
-  return {render,cancel,beginSharedDoor,pointerDown,dragMove,dragUp,pointerMove,place,selectHit,showError,leave:()=>{clearPreview();hoverHint='';renderMsg();},clearError:()=>{feedback='';},message:()=>state().openingTool?`${state().openingTool==='door'?'Door':'Window'} tool · ${hoverHint || 'Point at a wall; click to place. Escape cancels.'}`:feedback || null};
+  return {flipPending:()=>{if(placement?.moveId){const facing=placement.facing||current()?.openings.find(o=>o.id===placement.moveId)?.facing||'left';placement.facing=facing==='left'?'right':'left';}else pendingFacing=pendingFacing==='left'?'right':'left';},render,cancel,beginSharedDoor,pointerDown,dragMove,dragUp,pointerMove,place,selectHit,showError,leave:()=>{clearPreview();hoverHint='';renderMsg();},clearError:()=>{feedback='';},message:()=>state().openingTool?`${state().openingTool==='door'?'Door':'Window'} tool · ${hoverHint || 'Point at a wall; click to place. Escape cancels.'}`:feedback || null};
 }

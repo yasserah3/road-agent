@@ -24,6 +24,8 @@ import { newFloorFromOutline } from './floor-workflow.js';
 import { createStarterHouse } from './building-presets.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, storeyRoomBoxes, geometryError } from './room-geometry.js';
 import {foundationHeight,siteBoxes} from './site-model.js';
+import {createSiteDrawing} from './site-drawing.js';
+import {createSurfacePainter} from './surface-paint-editor.js';
 import {createSiteEditor} from './site-editor.js';
 import {createWallEditor} from './wall-editor.js';
 import {createPlanEditor} from './plan-editor.js';
@@ -82,8 +84,8 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
-let workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'below',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
+let siteDrawing=null,painter=null,workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -398,9 +400,10 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ polyLine.visible = false; B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
+  const surfaceActive=B.siteTool||B.paintTool||B.siteDragging||B.paintDragging;siteDrawing?.cancel();painter?.cancel();
   modularEditor?.cancel();
   const stairActive=B.stairTool||B.stairDragging||stairEditor?.active(),openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;stairEditor?.cancel(false);featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
-  if(!B.draw){if(stairActive||openingActive||wallActive||featureActive)renderAll();return;}
+  if(!B.draw){if(surfaceActive||stairActive||openingActive||wallActive||featureActive)renderAll();return;}
   const d = B.draw;
   if(d.start){ B.cur.storeys[d.i] = JSON.parse(JSON.stringify(d.before)); if(!d.created) B.undo.pop(); }
   if(d.created){ B.sel = restore(B.cur, d.creation); B.undo.pop(); }
@@ -428,6 +431,8 @@ function drawMessage(){
 }
 host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
+  if(siteDrawing?.pointerDown(e))return;
+  if(painter?.pointerDown(e))return;
   if(modularEditor?.pointerDown(e))return;
   if(stairEditor?.pointerDown(e))return;
   if(featureEditor?.pointerDown(e))return;
@@ -448,6 +453,8 @@ host.addEventListener('pointerdown', e => {
   B.press = { x: e.clientX, y: e.clientY };                       // a click (not a drag) picks a level
 }, true);
 window.addEventListener('pointermove', e => {
+  if(siteDrawing?.pointerMove(e))return;
+  if(painter?.pointerMove(e))return;
   if(modularEditor?.pointerMove(e))return;
   if(stairEditor?.pointerMove(e))return;
   if(featureEditor?.pointerMove(e))return;
@@ -468,6 +475,8 @@ window.addEventListener('pointermove', e => {
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
+  if(siteDrawing?.pointerUp(e))return;
+  if(painter?.pointerUp(e))return;
   if(modularEditor?.pointerUp(e))return;
   if(stairEditor?.pointerUp(e))return;
   if(featureEditor?.pointerUp(e))return;
@@ -514,6 +523,8 @@ host.addEventListener('pointerleave',()=>{openingEditor?.leave();stairEditor?.le
 window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
+  if(e.key.toLowerCase()==='f'&&(B.openingTool||B.openingId)&&!B.paintTool&&!B.siteTool&&!B.wallTool&&!B.featureTool&&!B.stairTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();if(B.openingTool)openingEditor.flipPending();else $('#btnOpeningFlip').click();return;}
+  if(e.key==='Escape'&&(B.siteTool||B.paintTool)&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
   if((e.key==='Escape'||e.key==='Enter')&&B.wallTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Escape'&&(B.featureTool||B.featureDragging)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Escape'&&stairEditor?.active()){e.preventDefault();cancelDraw();return;}
@@ -540,7 +551,7 @@ function pushUndo(){
 }
 function undo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){ cancelDraw(); return; }
+  if(B.siteDragging || B.paintDragging || B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){ cancelDraw(); return; }
   if(!B.undo.length) return;
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
@@ -553,7 +564,7 @@ function undo(){
 $('#btnBdUndo').addEventListener('click', undo);
 function redo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){cancelDraw();return;}
+  if(B.siteDragging || B.paintDragging || B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){cancelDraw();return;}
   if(!B.redo.length) return;
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
@@ -639,6 +650,7 @@ function renderList(){
     box.appendChild(it);
   });
   editorShell?.render();
+  siteDrawing?.render();
   workflow?.render();
 }
 $('#btnBdNew').addEventListener('click', async () => {
@@ -771,6 +783,9 @@ function showPoly(e){
   polyLine.geometry.dispose();polyLine.geometry=new THREE.BufferGeometry().setFromPoints(pts);polyLine.visible=true;
 }
 function beginRoom(){
+  if(B.cur?.storeys[B.sel]?.rooms.length&&!B.exporting){
+    cancelDraw();$('#wallDrawingMode').value='room';$('#wallDrawingMode').dispatchEvent(new Event('change'));$('#btnWallStart').click();return;
+  }
   if(B.exporting || geometryError(B.cur)) return;
   cancelDraw();
   if(B.cur?.storeys[B.sel]?.rooms.length){$('#bdPlanProperties').scrollIntoView({block:'nearest'});say('Use Add joined room to extend this storey, or Add floor / Duplicate storey above for another level.');return;}
@@ -1117,6 +1132,7 @@ function renderAll(){
   build();
   modularEditor?.render();
   editorShell?.render();
+  siteDrawing?.render();
   workflow?.render();
 }
 const slabToggle=document.createElement('button');slabToggle.type='button';slabToggle.id='btnFloorSlabs';slabToggle.className=$('#btnBdGrid').className;slabToggle.textContent='Hide floor slabs';slabToggle.title='Hide or show floor slabs in this editor; exports keep every floor';slabToggle.setAttribute('aria-pressed','false');$('#btnBdGrid').after(slabToggle);slabToggle.addEventListener('click',()=>{B.hideFloorSlabs=!B.hideFloorSlabs;slabToggle.textContent=B.hideFloorSlabs?'Show floor slabs':'Hide floor slabs';slabToggle.setAttribute('aria-pressed',String(B.hideFloorSlabs));renderAll();});
@@ -1134,7 +1150,9 @@ styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDraw
 stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
 modularEditor=createModularEditor({state:()=>B,changed,pushUndo,flushSaves,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
-workflow=createBuildingWorkflow({state:()=>B,cancelDrawing:cancelDraw,renderAll,showCatalog:name=>editorShell.showCatalog(name)});
+siteDrawing=createSiteDrawing({state:()=>B,scene,canvas:renderer.domElement,controls,onPlane,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,showError:message=>say(message,'bad'),ensureBuilding:()=>{if(!B.cur){B.cur=createBuilding('Building '+(B.list.length+1),'room');B.sel=-1;B.undo=[];B.redo=[];B.loadedLegacy=false;B.exportRevision=null;}}});
+painter=createSurfacePainter({state:()=>B,scene,canvas:renderer.domElement,controls,hitAt,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,baseOf});
+workflow=createBuildingWorkflow({state:()=>B,cancelDrawing:cancelDraw,renderAll,showCatalog:name=>editorShell.showCatalog(name),siteDrawing,painter});
 // The editors add their sections to the level box; file each in its folded group, and open the
 // group when its tool starts, so the panel stays short until something needs it.
 {const group=title=>[...document.querySelectorAll('#bdLvBox > details.dc-more')].find(d=>d.querySelector('summary').textContent===title);
@@ -1145,7 +1163,7 @@ renderer.domElement.addEventListener('wheel',event=>{if(!B.visible||!controls.en
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page
-window.buildingEditor = { state: B, fit, modular:modularEditor, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
+window.buildingEditor = { state: B, fit,tools:workflow, modular:modularEditor, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
   camera.updateMatrixWorld();
   const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect();
   return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];

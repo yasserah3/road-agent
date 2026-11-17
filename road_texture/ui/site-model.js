@@ -66,6 +66,7 @@ function pathSegments(f){
 export function siteBoxes(b){
  validateStairs(b);
  if(!b?.site)return [];
+ const plot=b.site.plot;if(plot){for(const field of ['w','l'])finite(plot[field],1,1000,'Plot size');for(const field of ['x','z'])finite(plot[field],-5000,5000,'Plot position');if(rectBounds(plot).some(v=>Math.abs(v)>5000))throw new Error('Plot exceeds the supported coordinate range.');}
  const s=siteOf(b),h=s.foundation_height_m,slab=b.defaults.slab_thickness_m,ground=groundRects(b),floorGround=b.storeys[0]?.rooms.length?-slab:0;
  finite(h,0,10,'Foundation height');finite(s.deck_elevation_m,-10,10,'Deck elevation');finite(s.deck_thickness_m,.05,1,'Deck thickness');finite(s.deck_fence_height_m,.4,3,'Fence height');finite(s.deck_fence_spacing_m,.4,5,'Post spacing');finite(s.entry_width_m,0,5,'Entry width');
  if(!['none','front','right','back','left'].includes(s.entry_side))throw new Error('Choose a valid deck entry side.');

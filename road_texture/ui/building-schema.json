@@ -810,6 +810,17 @@
           "maxItems": 32,
           "title": "Fences",
           "type": "array"
+        },
+        "plot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "Site",

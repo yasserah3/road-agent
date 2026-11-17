@@ -238,6 +238,7 @@ class Fence(Record):
 
 
 class Site(Record):
+    plot: Rect | None = None
     foundation_height_m: Annotated[float, Field(strict=True,ge=0,le=10,allow_inf_nan=False)] = 0.0
     foundation_material: MaterialId | None = 'sandstone'
     deck_elevation_m: Annotated[float, Field(strict=True,ge=-10,le=10,allow_inf_nan=False)] = 0.0
@@ -396,6 +397,7 @@ def check(raw, building_id=None):
     try:
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
+        elif result['site'].get('plot') is None:result['site'].pop('plot',None)
         if result['defaults'].get('wall_asset_id') is None:result['defaults'].pop('wall_asset_id',None)
         if result.get('properties') is None:result.pop('properties',None)
         else:

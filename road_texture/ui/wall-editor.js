@@ -49,7 +49,7 @@ export function createWallEditor({state,pushUndo,changed,renderAll,renderMsg,can
   if(!stroke)return;
   clear();const B=state(),p=onPlane(e,baseOf(B.cur.storeys,B.sel));if(!p)return;
   let request=null,valid=true;
-  try{request=($('#wallDrawingMode').value==='room'?roomDragFromStroke:partitionFromStroke)(stroke.snapshot,stroke.start,{x:p.x,z:p.z},{roomId:B.roomId,...snapOptions(e)});stroke.request=request;const draft=structuredClone(stroke.snapshot),result=applyPartition(draft,request);siteBoxes({...B.cur,storeys:B.cur.storeys.map(s=>s.id===draft.id?draft:s)});stroke.draft={storey:draft,result};feedback=`Release to add ${request.new_wall_count||1} wall${request.new_wall_count===1?'':'s'} and a separate room floor.`;}
+  try{request=(e.shiftKey||$('#wallDrawingMode').value==='room'?roomDragFromStroke:partitionFromStroke)(stroke.snapshot,stroke.start,{x:p.x,z:p.z},{roomId:B.roomId,...snapOptions(e)});stroke.request=request;const draft=structuredClone(stroke.snapshot),result=applyPartition(draft,request);siteBoxes({...B.cur,storeys:B.cur.storeys.map(s=>s.id===draft.id?draft:s)});stroke.draft={storey:draft,result};feedback=`Release to add ${request.new_wall_count||1} wall${request.new_wall_count===1?'':'s'} and a separate room floor.`;}
   catch(error){valid=false;stroke.draft=null;feedback=error.message;}
   if(request){const t=request.thickness,base=baseOf(B.cur.storeys,B.sel),s=stroke.snapshot,height=s.height_m;
    for(const edge of request.segments||[request]){
