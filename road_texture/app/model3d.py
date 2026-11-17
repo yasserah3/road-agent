@@ -1101,7 +1101,8 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
         if keep is not None:
             x0, z0, x1, z1 = keep_world
             lamps = [l for l in lamps if x0 <= l[0] < x1 and z0 <= l[2] < z1]     # this patch's own
-        return (ms, mats, imgs), {"scatter": scatter_info, "lamps": lamps}
+        traffic = _traffic(mesh, world, mpp_out, W, H, keep_world if keep is not None else None)
+        return (ms, mats, imgs), {"scatter": scatter_info, "lamps": lamps, "traffic": traffic}
 
     def decals_part(decals_now):
         """The decals: an object of their own (Decals), or painted: part of the road object, just above it."""
@@ -2394,6 +2395,61 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
     return {"copies": placed, "skipped_on_road": skipped, "objects": len(by_obj), "problems": problems,
             "_feet": feet}
 
+
+
+def _traffic(mesh, world, mpp_out, W, H, keep_world=None, step_m=2.0):
+    """
+    The streets as the traffic system needs them (ui/traffic.js): each street's centreline in
+    world metres (x, road height, z), every step_m along it, its width and its lanes in the
+    direction of its points and against it. Junctions are where street ends meet; the client
+    joins lanes across them. A patch keeps the runs of points inside its own square.
+    Not in the GLB.
+    """
+    from app import lanes as LN
+    from scipy.spatial import cKDTree
+    if not getattr(mesh, "streets", None) or not len(world):
+        return []
+    tree = cKDTree(np.asarray(mesh.v, float))
+    out = []
+    for sid, st in mesh.streets.items():
+        P = np.asarray(st.get("pts"), float)
+        if P.ndim != 2 or len(P) < 2:
+            continue
+        dash = st.get("dash") or {}
+        hw = np.asarray(st.get("hw", []), float)
+        width = float(dash.get("street_m") or (2 * float(np.median(hw)) * mpp_out if len(hw) else 6.0))
+        if dash.get("sides"):
+            a, b = (int(v) for v in dash["sides"][:2])
+        else:
+            a, b, _ = LN.sides_for(width)
+        if a + b == 0:
+            a = b = 1
+        # resample every step_m (texture pixels -> metres)
+        seg = np.hypot(*np.diff(P, axis=0).T) * mpp_out
+        arc = np.concatenate([[0], np.cumsum(seg)])
+        if arc[-1] < 1.0:
+            continue
+        s = np.linspace(0, arc[-1], max(2, int(arc[-1] / step_m) + 1))
+        R = np.column_stack([np.interp(s, arc, P[:, 0]), np.interp(s, arc, P[:, 1])])
+        _, idx = tree.query(R)
+        pts = np.column_stack([R[:, 0] * mpp_out - W * mpp_out / 2, world[idx, 1], R[:, 1] * mpp_out - H * mpp_out / 2])
+        runs = [pts]
+        if keep_world is not None:
+            x0, z0, x1, z1 = keep_world
+            inside = (pts[:, 0] >= x0) & (pts[:, 0] < x1) & (pts[:, 2] >= z0) & (pts[:, 2] < z1)
+            runs, start = [], None
+            for i, flag in enumerate(list(inside) + [False]):
+                if flag and start is None:
+                    start = i
+                elif not flag and start is not None:
+                    if i - start >= 2:
+                        # one point past each cut, so neighbouring patches' runs meet
+                        runs.append(pts[max(0, start - 1):min(len(pts), i + 1)])
+                    start = None
+        for k, run in enumerate(runs):
+            out.append({"id": f"{sid}" + (f".{k}" if len(runs) > 1 else ""), "pts": np.round(run, 2).tolist(),
+                        "width_m": round(width, 2), "lanes": [a, b], "inner": bool(st.get("inner"))})
+    return out
 
 
 def _lamps(mesh, world, feet, mpp_mask, scale, mpp_out, W, H):

@@ -1,4 +1,54 @@
 // Road Agent's ground-aware wheel navigation, shared by standalone viewers and tests.
+// Keep depth precision tied to the actual model, not a permanently tiny near plane.
+// Camera clip: 'auto' fits near/far to the model; 'manual' uses the near and far given (metres).
+// Flat layers a few centimetres apart (road, pavement, ground) only stay apart on screen when
+// near is not tiny: depth precision falls with far/near.
+export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=9000,target=null,clip=null}={}) {
+  const bounds=new THREE.Box3(),center=new THREE.Vector3(),size=new THREE.Vector3();
+  let radius=0,mode='auto',manualNear=1,manualFar=20000;
+  function setClip(value={}){
+    if(value.mode==='auto'||value.mode==='manual')mode=value.mode;
+    if(Number.isFinite(+value.near)&&+value.near>0)manualNear=Math.min(1000,Math.max(.001,+value.near));
+    if(Number.isFinite(+value.far)&&+value.far>0)manualFar=Math.min(1e7,Math.max(manualNear*2,+value.far));
+    return {mode,near:manualNear,far:manualFar};
+  }
+  if(clip)setClip(clip);
+  function setScene(root) {
+    bounds.makeEmpty();
+    if(root){
+      root.updateWorldMatrix(true,true);
+      root.traverseVisible(node=>{
+        if(!node.isMesh || node.userData.webSelectionOverlay || (node.name==='ground'&&node.geometry?.type==='CircleGeometry'))return;
+        for(let p=node.parent;p&&p!==root;p=p.parent)if(p.userData.webSelectionOverlay)return;
+        bounds.expandByObject(node);
+      });
+    }
+    if(!bounds.isEmpty()){bounds.getCenter(center);radius=bounds.getSize(size).length()/2;}
+    return !bounds.isEmpty();
+  }
+  function update() {
+    if(mode==='manual'){
+      if(Math.abs(camera.near-manualNear)<1e-6&&Math.abs(camera.far-manualFar)<1e-6)return false;
+      camera.near=manualNear;camera.far=manualFar;camera.updateProjectionMatrix();return true;
+    }
+    if(bounds.isEmpty())return false;
+    // Bound forward depth, not just Euclidean distance: even a point at a wide
+    // frustum corner must stay beyond the near plane. Leave 20% clearance.
+    const tangent=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+    const cornerCosine=1/Math.sqrt(1+tangent*tangent*(1+camera.aspect*camera.aspect));
+    let near=Math.max(minNear,bounds.distanceToPoint(camera.position)*cornerCosine*.8);
+    // Over the model (inside its box) that distance is 0: use the camera's height above the
+    // ground instead, capped by the distance to the orbit point, so a city overview keeps its
+    // precision and a close-up or interior view (orbit point near) still sees close surfaces.
+    const height=camera.position.y-bounds.min.y,focus=typeof target==='function'?target():target;
+    if(height>0){const reach=focus?camera.position.distanceTo(focus)*.05:height*.08;near=Math.max(near,Math.min(height*.08,reach));}
+    const far=Math.max(minFar,near*2,camera.position.distanceTo(center)+radius*1.1);
+    if(Math.abs(camera.near-near)<1e-6&&Math.abs(camera.far-far)<1e-6)return false;
+    camera.near=near;camera.far=far;camera.updateProjectionMatrix();return true;
+  }
+  return {setScene,update,setClip,get clip(){return {mode,near:manualNear,far:manualFar};},get bounds(){return bounds.clone();}};
+}
+
 export function createWebNavigation(THREE, camera, controls, settings = {}) {
   let groundY = Number.isFinite(settings.groundY) ? settings.groundY : 0;
   const eyeHeight = 1.6, minimumHeight = 0.6;
@@ -13,6 +63,7 @@ export function createWebNavigation(THREE, camera, controls, settings = {}) {
     return scrollSpeed;
   };
   const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  raycaster.firstHitOnly = true;
   let pickScene = null, orbitPivot = null;
   const rayAt = (x,y,bounds) => {
     camera.updateMatrixWorld();

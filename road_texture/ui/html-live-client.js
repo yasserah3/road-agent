@@ -9,8 +9,15 @@
  [data-road-motion="glow"]:hover{filter:brightness(1.15) drop-shadow(0 0 7px #71cfff88)}
  [data-road-motion="press"]:active,[data-road-motion="subtle"]:active,[data-road-motion="lift"]:active{scale:.97}
  @media(prefers-reduced-motion:reduce){[data-road-motion]{transition:none!important;translate:none!important;scale:none!important}}
+ [data-road-enter]:not([hidden]){animation:road-enter .32s cubic-bezier(.2,.8,.2,1) both}
+ [data-road-enter="down"]{--road-enter:0 -14px}[data-road-enter="up"]{--road-enter:0 14px}[data-road-enter="left"]{--road-enter:-18px 0}[data-road-enter="right"]{--road-enter:18px 0}[data-road-enter="fade"]{--road-enter:0 0}
+ @keyframes road-enter{from{opacity:0;translate:var(--road-enter)}to{opacity:1;translate:0 0}}
+ @media(prefers-reduced-motion:reduce){[data-road-enter]{animation:none!important}}
  `;document.body.append(motionSheet);
- const original=new Map(),applied=new Map();let committed=conf.ui||{},current=conf.ui||{},sceneRevision=conf.scene_revision,uiRevision=conf.ui_revision,updating=false,stopped=false;
+ // Saved UI never enables drag editing: only an open Toolkit session (its drafts or its
+ // preview messages) can, so a saved file opened on its own behaves as a normal page.
+ const settled=ui=>Object.fromEntries(Object.entries(ui||{}).map(([id,value])=>{const {live,...rest}=value||{};return [id,rest];}));
+ const original=new Map(),applied=new Map();let committed=settled(conf.ui),current=committed,sceneRevision=conf.scene_revision,uiRevision=conf.ui_revision,updating=false,stopped=false;
  const find=id=>document.querySelector('[data-rta-ui="'+CSS.escape(id)+'"]')||document.getElementById(id);
  function slider(el,value){
   const settings=value.slider||{min:0,max:100,step:1,value:50};let input=el,output;
@@ -22,7 +29,7 @@
   if(output){output.textContent=String(input.value);input.oninput=()=>{output.textContent=String(input.value);const target=settings.target&&find(settings.target);if(target&&target!==input&&target.tagName==='INPUT'&&target.type==='range'){target.value=input.value;target.dispatchEvent(new Event('input',{bubbles:true}));}};}
  }
  function apply(ui){
-  for(const [id,old] of Object.entries(current))if(!ui?.[id]){const el=find(id),saved=original.get(id);if(el&&saved){if(old.created)el.remove?.();else{el.setAttribute('style',saved.css);el.hidden=saved.hidden;delete el.dataset.roadMotion;}}}
+  for(const [id,old] of Object.entries(current))if(!ui?.[id]){const el=find(id),saved=original.get(id);if(el&&saved){if(old.created)el.remove?.();else{el.setAttribute('style',saved.css);el.hidden=saved.hidden;delete el.dataset.roadMotion;delete el.dataset.roadEnter;}}}
   current=ui||{};
   for(const [id,value] of Object.entries(current)){
    let el=find(id);
@@ -36,11 +43,14 @@
    if(value.style&&value.style!=='original')Object.assign(styles,css[value.style]||{});
    if(value.anchor){const [vertical,horizontal]=value.anchor==='center'?['center','center']:value.anchor.split('-');Object.assign(styles,{position:'fixed',margin:'0',left:'auto',right:'auto',top:'auto',bottom:'auto',transform:'none'});if(horizontal==='left')styles.left='18px';else if(horizontal==='right')styles.right='18px';else{styles.left='50%';styles.transform='translateX(-50%)';}if(vertical==='top')styles.top='18px';else if(vertical==='bottom')styles.bottom='18px';else{styles.top='50%';styles.transform+=(styles.transform==='none'?'':' ')+'translateY(-50%)';}}
    Object.assign(styles,value.css||{});
-   if(value.css?.left!==undefined||value.css?.top!==undefined){styles.position='fixed';styles.transform='none';styles.margin='0';if(value.css.left!==undefined)styles.right='auto';if(value.css.top!==undefined)styles.bottom='auto';}
+   if(value.css?.left!==undefined||value.css?.top!==undefined){styles.position='fixed';const keepX=/-center$|^center$/.test(value.anchor||'')&&value.css.left===undefined,keepY=/^center/.test(value.anchor||'')&&value.css.top===undefined;styles.transform=[keepX?'translateX(-50%)':'',keepY?'translateY(-50%)':''].join(' ').trim()||'none';styles.margin='0';if(value.css.left!==undefined)styles.right='auto';if(value.css.top!==undefined)styles.bottom='auto';}
    for(const [key,v] of Object.entries(styles))el.style.setProperty(key.replace(/[A-Z]/g,c=>'-'+c.toLowerCase()),v,'important');
    if(value.replace_motion){el.getAnimations?.().forEach(a=>a.cancel());el.style.setProperty('animation','none','important');el.style.setProperty('transition','translate .18s ease,scale .14s ease,filter .18s ease','important');if(!styles.transform)el.style.setProperty('transform',original.get(id).transform||'none','important');}
    if(value.motion&&value.motion!=='none')el.dataset.roadMotion=value.motion;else delete el.dataset.roadMotion;
+   if(value.enter&&value.enter!=='none')el.dataset.roadEnter=value.enter;else delete el.dataset.roadEnter;
    if(value.hidden!==undefined)el.hidden=!!value.hidden;
+   // A layout display value is !important and would otherwise override the hidden attribute.
+   if(value.hidden)el.style.setProperty('display','none','important');
    if(value.text!==undefined&&el.textContent!==value.text&&['button','tab','label','panel','header','footer'].includes(value.kind)&& (value.created||!el.children.length))el.textContent=value.text;
    if(value.image&&el.tagName==='IMG')el.src=value.image;
    applied.set(id,styles);
@@ -54,7 +64,9 @@
   const horizontal=previous.anchor?.endsWith('-right')?'right':previous.anchor?.endsWith('-left')?'left':r.left>(w-r.width)/2?'right':'left';
   const vertical=previous.anchor?.startsWith('bottom-')?'bottom':previous.anchor?.startsWith('top-')?'top':r.top>(h-r.height)/2?'bottom':'top';
   const styles={...previous.css};for(const key of ['left','right','top','bottom'])delete styles[key];
-  styles[horizontal]=Math.round(horizontal==='right'?w-r.right:r.left)+'px';styles[vertical]=Math.round(vertical==='bottom'?h-r.bottom:r.top)+'px';
+  // Kept on screen: a gap below zero would hide the element outside the window.
+  const keep=(n,span,size)=>Math.round(Math.min(Math.max(n,0),Math.max(0,span-size)));
+  styles[horizontal]=keep(horizontal==='right'?w-r.right:r.left,w,r.width)+'px';styles[vertical]=keep(vertical==='bottom'?h-r.bottom:r.top,h,r.height)+'px';
   return {...previous,id:drag.id,anchor:vertical+'-'+horizontal,css:{...styles,width:Math.round(r.width)+'px',height:Math.round(r.height)+'px'}};
  }
  function publishDrag(value){channel?.postMessage({project,ui:{[value.id]:value}});sendDraft(value);}
@@ -77,7 +89,7 @@
  },{capture:true});
  function scan(){
   if(!document.querySelectorAll)return;
-  const elements=[],tags='header,footer,nav,aside,section,button,label,h1,h2,h3,p,img,select,input,div,a,span,dl,dt,dd';let added=false;
+  const elements=[],tags='header,footer,nav,aside,section,button,label,h1,h2,h3,h4,p,img,select,input,div,a,span,small,strong,em,b,i,li,summary,legend,output,dl,dt,dd';let added=false;
   for(const el of document.querySelectorAll(tags)){
    if(el.closest('#viewport,#loading,#floorHover,[data-road-internal],[data-road-slider-part]'))continue;
    if(!el.dataset.rtaUi){const parent=el.parentElement?.closest('[data-rta-ui]'),siblings=[...el.parentElement?.children||[]].filter(n=>n.tagName===el.tagName),suffix=el.tagName.toLowerCase()+'_'+siblings.indexOf(el);el.dataset.rtaUi=el.id||((parent?.dataset.rtaUi||'live')+':'+suffix).slice(0,120);added=true;}
@@ -92,7 +104,7 @@
  function message(e){if(e.origin!==new URL(base).origin||e.data?.project!==project)return;if(e.data.type==='road-ui-preview'){if(drag)return;apply(e.data.ui);overlay.style.display='none';}if(e.data.type==='road-ui-focus'){selected=e.data.id;const el=find(selected);if(el)frame(el);}if(e.data.type==='road-ui-inventory-request')scan();if(e.data.type==='road-ui-pick-mode'&&e.source===window.parent&&window.parent!==window){pickMode=!!e.data.enabled;}}
  addEventListener('message',message);
  addEventListener('keydown',e=>{if(e.key==='Escape'){overlay.style.display='none';selected=null;drag=null;}});
- async function poll(){if(stopped||updating)return;updating=true;try{const url=base+'/api/html-projects/'+project+'/live?token='+encodeURIComponent(conf.token)+'&scene_since='+sceneRevision+'&ui_since='+uiRevision,r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error('Live connection unavailable');const data=await r.json();if(data.ui){committed=data.ui;if(!drag)apply(data.ui);uiRevision=data.ui_revision;lastDrafts='';}const drafts=JSON.stringify(data.drafts||{});if(!drag&&drafts!==lastDrafts){apply({...committed,...data.drafts});lastDrafts=drafts;}if(data.state){if(!window.roadViewer?.updateState)throw new Error('Viewer is still starting');await window.roadViewer.updateState(data.state);sceneRevision=data.scene_revision;document.getElementById('road-scene').textContent=JSON.stringify(data.state);apply(current);}document.dispatchEvent(new CustomEvent('road-project-synced',{detail:data.revision}));}catch(e){/* Keep the portable viewer usable while the local app is closed. */}finally{updating=false;}}
+ async function poll(){if(stopped||updating)return;updating=true;try{const url=base+'/api/html-projects/'+project+'/live?token='+encodeURIComponent(conf.token)+'&scene_since='+sceneRevision+'&ui_since='+uiRevision,r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error('Live connection unavailable');const data=await r.json();if(data.ui){committed=settled(data.ui);if(!drag)apply(committed);uiRevision=data.ui_revision;lastDrafts='';}const drafts=JSON.stringify(data.drafts||{});if(!drag&&drafts!==lastDrafts){apply({...committed,...data.drafts});lastDrafts=drafts;}if(data.state){if(!window.roadViewer?.updateState)throw new Error('Viewer is still starting');await window.roadViewer.updateState(data.state);sceneRevision=data.scene_revision;document.getElementById('road-scene').textContent=JSON.stringify(data.state);apply(current);}document.dispatchEvent(new CustomEvent('road-project-synced',{detail:data.revision}));}catch(e){/* Keep the portable viewer usable while the local app is closed. */}finally{updating=false;}}
  let scanTimer=null;const scheduleScan=records=>{if(scanTimer||!records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&!n.closest?.('#viewport,#loading,#floorHover,[data-road-internal],[data-road-slider-part]'))))return;scanTimer=setTimeout(()=>{scanTimer=null;scan();},150);};
  apply(current);scan();const observer=typeof MutationObserver==='function'?new MutationObserver(scheduleScan):null;observer?.observe(document.body,{subtree:true,childList:true});addEventListener('road-viewer-ready',scan);addEventListener('road-viewer-updated',scan);const timer=setInterval(poll,250);addEventListener('pagehide',e=>{if(!e.persisted){stopped=true;clearInterval(timer);if(scanTimer)clearTimeout(scanTimer);observer?.disconnect();}});window.roadProject={project,applyUI:apply,refresh:poll};
 })();

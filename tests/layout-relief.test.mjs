@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
+import {captureWebScene} from '../road_texture/ui/web-export.js';
+import {applySurfaceRelief} from '../road_texture/ui/surface-relief.js';
+
+function sceneWith(material) {
+  const scene = new THREE.Scene(), world = new THREE.Group();
+  world.add(new THREE.Mesh(new THREE.PlaneGeometry(40, 30), material));
+  scene.add(world);
+  const camera = new THREE.PerspectiveCamera(45, 1, .1, 5000);
+  return {scene, world, camera, controls: {target: new THREE.Vector3()}, renderer: {toneMappingExposure: 1}};
+}
+const rgba = () => { const t = new THREE.DataTexture(new Uint8Array([200, 120, 80, 0, 90, 160, 70, 255, 30, 40, 50, 128, 250, 250, 250, 64]), 2, 2); t.needsUpdate = true; return t; };
+
+test('a layout surface exports its one colour+height texture losslessly and drops editor-only maps', () => {
+  const map = rgba(), normal = rgba();
+  map.rtaPackedPNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  normal.rtaDerived = true;
+  const material = new THREE.MeshStandardMaterial({map, normalMap: normal});
+  material.userData.surface_relief = {depth_m: 4.02, channel: 3, size_m: [40, 30]};
+  const state = captureWebScene(THREE, sceneWith(material));
+  const saved = state.scene.materials.find(m => m.userData?.surface_relief);
+  assert.deepEqual(saved.userData.surface_relief, {depth_m: 4.02, channel: 3, size_m: [40, 30]});
+  assert.equal(saved.normalMap, undefined, 'the derived normal map is rebuilt by the viewer, not exported');
+  const texture = state.scene.textures.find(t => t.uuid === saved.map), image = state.scene.images.find(i => i.uuid === texture.image);
+  assert.equal(image.url, map.rtaPackedPNG, 'the original PNG is embedded, not a canvas re-encode');
+});
+
+test('older layout materials keep their relief channel through export', () => {
+  const material = new THREE.MeshStandardMaterial({map: rgba()});
+  material.userData = {layout_surface: true, relief: {index: 2, channel: 2, depth_m: .03}};
+  const saved = captureWebScene(THREE, sceneWith(material)).scene.materials.find(m => m.userData?.surface_relief);
+  assert.deepEqual(saved.userData.surface_relief, {depth_m: .03, channel: 2});
+});
+
+test('the portable parallax shader reads height from alpha and shades from it for the single texture', () => {
+  const compile = channel => {
+    const material = new THREE.MeshStandardMaterial({map: rgba()});
+    applySurfaceRelief(THREE, material, material.map, 2, channel);
+    const shader = {uniforms: {}, fragmentShader: 'void main(){\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <roughnessmap_fragment>\n}'};
+    material.onBeforeCompile(shader);
+    return {shader, key: material.customProgramCacheKey()};
+  };
+  const single = compile(3), legacy = compile(2);
+  assert.match(single.shader.fragmentShader, /texture2D\(layoutHeight,uv\)\.a/);
+  assert.match(single.shader.fragmentShader, /textureSize\(layoutHeight,0\)/, 'normals are derived from the heights');
+  assert.match(legacy.shader.fragmentShader, /texture2D\(layoutHeight,uv\)\.b/);
+  assert.doesNotMatch(legacy.shader.fragmentShader, /textureSize\(layoutHeight/);
+  assert.notEqual(single.key, legacy.key, 'the two variants never share a compiled program');
+  assert.equal(single.shader.uniforms.layoutDepth.value, 2);
+  assert.match(single.shader.fragmentShader, /lsgn/, 'tangents follow the UV handedness, so relief is never inverted');
+});
+
+test('a road added from the system stays recognisable after the HTML is saved', () => {
+  const road = new THREE.Group(); road.name = 'System road'; road.userData.rta_system_road = true; road.userData.editorCache = 'dropped';
+  road.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 4), new THREE.MeshStandardMaterial()));
+  const scene = new THREE.Scene(), world = new THREE.Group(); world.add(road); scene.add(world);
+  const state = captureWebScene(THREE, {scene, world, camera: new THREE.PerspectiveCamera(), controls: {target: new THREE.Vector3()}, renderer: {toneMappingExposure: 1}});
+  const found = []; const walk = n => { if (n.name === 'System road') found.push(n); (n.children || []).forEach(walk); }; walk(state.scene.object);
+  assert.deepEqual(found[0].userData, {rta_system_road: true}, 'only the tag survives, not editor caches');
+});

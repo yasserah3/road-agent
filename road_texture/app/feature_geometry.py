@@ -22,7 +22,8 @@ def feature_boxes(s,base=0):
         if f['kind'] not in ('column','wall-column','cladding','balcony'):raise ValueError('Unknown architectural addition.')
         for k,lo,hi,label in [('x',-5000,5000,'Column X'),('z',-5000,5000,'Column Z'),('width_m',.1,200,'Width'),('depth_m',.1,10,'Depth'),('thickness_m',.01,.5,'Panel/slab thickness'),('offset_m',0,10000,'Wall offset'),('railing_height_m',.4,2,'Railing height')]:finite(f[k],lo,hi,label)
         bottom=(f.get('base_m') or 0) if f['kind']=='cladding' else 0;finite(bottom,0,s['height_m'],'Cladding base')
-        h=s['height_m'] if f['kind'] in ('column','wall-column') else (s['height_m']-bottom if f['height_m'] is None else f['height_m']);finite(h,.1,s['height_m']-bottom,'Height')
+        # An interior column marked own_height keeps its own height (a counter, shelves, rooftop units).
+        h=(f['height_m'] if f['kind']=='column' and f.get('own_height') and f.get('height_m') is not None else s['height_m']) if f['kind'] in ('column','wall-column') else (s['height_m']-bottom if f['height_m'] is None else f['height_m']);finite(h,.1,s['height_m']-bottom,'Height')
         if f['kind']=='column':
             rect=box(f['x']-f['width_m']/2,f['z']-f['depth_m']/2,f['x']+f['width_m']/2,f['z']+f['depth_m']/2)
             if not any(rect.difference(Polygon(r['points']).buffer(-plan['thickness']/2,join_style=2)).area<E for r in plan['regions']):raise ValueError('Place the entire interior column inside one clear room floor.')

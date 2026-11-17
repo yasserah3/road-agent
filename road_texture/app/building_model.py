@@ -126,6 +126,7 @@ class Feature(Record):
     balcony_parent_id: EntityId | None = None
     base_m: Annotated[float, Field(strict=True,ge=0,le=100,allow_inf_nan=False)] | None = None
     railing: bool = True
+    own_height: bool = False
     railing_height_m: Annotated[float, Field(strict=True,ge=.4,le=2,allow_inf_nan=False)] = 1.1
     railing_material_id: MaterialId | None = 'charcoal'
 
@@ -190,8 +191,22 @@ class WorkshopItem(Record):
     sport: Literal['basketball','football','pool'] = 'basketball'
 
 
+class GeneratorCore(Record):
+    x0: Annotated[float, Field(strict=False, ge=-5000, le=5000, allow_inf_nan=False)]
+    x1: Annotated[float, Field(strict=False, ge=-5000, le=5000, allow_inf_nan=False)]
+
+
+class Generator(Record):
+    """How an apartment-preset storey was laid out, so it can be laid out again."""
+    kind: Literal['ground', 'apartments', 'roof']
+    seed: Annotated[int, Field(strict=True, ge=0, le=2**32)]
+    outline: Annotated[list[Annotated[list[Annotated[float, Field(ge=-5000, le=5000, allow_inf_nan=False)]], Field(min_length=2, max_length=2)]], Field(min_length=4, max_length=128)]
+    core: GeneratorCore | None = None
+
+
 class Storey(Record):
     free_build: bool = False
+    generator: Generator | None = None
     id: EntityId
     kind: Literal["floor", "roof"] = "floor"
     height_m: Height = 3.0
@@ -223,6 +238,7 @@ class Fence(Record):
 
 
 class Site(Record):
+    plot: Rect | None = None
     foundation_height_m: Annotated[float, Field(strict=True,ge=0,le=10,allow_inf_nan=False)] = 0.0
     foundation_material: MaterialId | None = 'sandstone'
     deck_elevation_m: Annotated[float, Field(strict=True,ge=-10,le=10,allow_inf_nan=False)] = 0.0
@@ -381,12 +397,20 @@ def check(raw, building_id=None):
     try:
         result=Building.model_validate(data).model_dump(mode="json", exclude_none=False)
         if result.get('site') is None:result.pop('site',None)
+        elif result['site'].get('plot') is None:result['site'].pop('plot',None)
+        if result['defaults'].get('wall_asset_id') is None:result['defaults'].pop('wall_asset_id',None)
         if result.get('properties') is None:result.pop('properties',None)
         else:
             from app.property_info import clean
             result['properties']=clean(result['properties'])
         for s in result['storeys']:
+            # Defaults added after these records existed are omitted, so saved designs round-trip unchanged.
+            if not s.get('free_build'):s.pop('free_build',None)
+            for wall in s.get('walls') or []:
+                if wall.get('kit_asset_id') is None:wall.pop('kit_asset_id',None)
             if s.get('workshop') is None:s.pop('workshop',None)
+            if s.get('generator') is None:s.pop('generator',None)
+            elif s['generator'].get('core') is None:s['generator'].pop('core',None)
             if s.get('stairs') is None:s.pop('stairs',None)
             for stair in s.get('stairs') or []:
                 if stair.get('spiral_radius_m') is None:stair.pop('spiral_radius_m',None)
@@ -397,7 +421,12 @@ def check(raw, building_id=None):
             for f in s.get('features') or []:
                 for key in ('base_m','balcony_type','balcony_room_id','balcony_parent_id'):
                     if f.get(key) is None:f.pop(key,None)
-                if f['kind'] in ('column','wall-column'):f['height_m']=None
+                # Columns follow their floor's height, unless an interior column has its own
+                # (own_height: a counter, shelves, rooftop units).
+                if f.get('own_height') and f['kind']=='column':f['own_height']=True
+                else:
+                    f.pop('own_height',None)
+                    if f['kind'] in ('column','wall-column'):f['height_m']=None
         return result
     except ValidationError as exc:
         raise ValueError("; ".join(f"{'.'.join(map(str, e['loc'])) or 'building'}: {e['msg']}" for e in exc.errors())) from exc

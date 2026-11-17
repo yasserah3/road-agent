@@ -75,6 +75,10 @@ def path_segments(f):
 def site_boxes(b):
     s=b.get('site')
     if not s:return []
+    plot=s.get('plot')
+    if plot:
+        for field in ('w','l'):finite(plot[field],1,1000,'Plot size')
+        if any(abs(v)>5000 for v in rect_bounds(plot)):raise ValueError('Plot exceeds the supported coordinate range.')
     h=s['foundation_height_m'];slab=b['defaults']['slab_thickness_m'];ground=ground_rects(b);floor_ground=-slab if b['storeys'] and b['storeys'][0]['rooms'] else 0
     for field,lo,hi,label in [('foundation_height_m',0,10,'Foundation height'),('deck_elevation_m',-10,10,'Deck elevation'),('deck_thickness_m',.05,1,'Deck thickness'),('deck_fence_height_m',.4,3,'Fence height'),('deck_fence_spacing_m',.4,5,'Post spacing'),('entry_width_m',0,5,'Entry width')]:finite(s[field],lo,hi,label)
     if (h>0 or s['decks']) and not ground:raise ValueError('Draw the ground floor before adding foundations or decks.')

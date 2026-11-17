@@ -1,3 +1,5 @@
+import {createSceneDepthController} from './web-navigation.js';
+import {shadowBias,flatGroundCastsNoShadow} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
@@ -21,7 +23,7 @@ const waterTextures=new Set();
 // the top of the map north. Everything is bundled in ui/vendor, so it works offline.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader } from './gltf-loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -32,10 +34,13 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
-import { captureWebScene, loadWebLibraries, buildWebHTML, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages } from './web-export.js';
+import {createTrafficPanel} from './traffic-panel.js';
+import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
+import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
+import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -79,6 +84,7 @@ try{ DENOISE = localStorage.getItem('rta.view3d.denoise') !== 'off'; }catch(e){}
 let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
+let sceneDepth=null,depthRoot=null;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
 // adjustments), for the live view and the photo alike
@@ -90,7 +96,7 @@ try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false;
+let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, trafficAt = 0, webExporting = false;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -111,6 +117,9 @@ function init(){
 
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
+  // Camera clip (3D tab > Camera clip): Auto fits the scene; Manual uses the typed near/far.
+  let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
+  sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
@@ -181,6 +190,7 @@ function init(){
   if(SKY.id !== 'physical') skiesReady.then(() => useSky(SKY.id, false));
   frame(new THREE.Vector3(), 250);
   new ResizeObserver(resize).observe(host);
+  try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
   return true;
 }
 
@@ -567,6 +577,8 @@ function fitShadow(){
   sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
   sc.near = 1; sc.far = r * 6;
   sc.updateProjectionMatrix();
+  // Offsets follow the shadow texel, so ground surfaces do not shadow themselves (shadow acne).
+  const bias = shadowBias(texel, sc.far - sc.near); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
 }
 
 // ----------------------------------------------------------------- HDRI skies
@@ -976,6 +988,7 @@ async function loadImportedScene(result,keep=false){
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
+    trafficPanel?.setScene('imported_'+result.id,[]);
     note('Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.');
   }finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
 }
@@ -999,7 +1012,9 @@ async function refreshRoadPreview(){
 
 // keep: Update view, the same camera (and time of day and look); else the whole place framed
 async function generate(keep = false){
-  if(keep&&window.linkedHTML?.active)return window.linkedHTML.update();
+  // With a linked HTML open, Update view still applies Generate-tab changes to the system road in
+  // the scene (HTML objects stay); only a scene without one falls back to saving the HTML.
+  if(keep&&window.linkedHTML?.active&&!worldBase){ if(systemRoads().length) return refreshLinkedRoad(); return window.linkedHTML.update(); }
   if(!keep&&window.linkedHTML?.active)window.linkedHTML.close();
   if(window.LargeRoadAreas?.intercept('model'))return;
   endLargeRoadScene();
@@ -1053,6 +1068,7 @@ async function generate(keep = false){
       if(job) job.done(true, names.length ? `only ${names.join(', ')}` : 'nothing changed');
       window.dispatchEvent(new CustomEvent('scene3d', { detail: { lamps: lamps ? lamps.items.length : 0, parts: names } }));
       busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+      if(window.linkedHTML?.active){ linkedChanged(); note('Road updated in the linked scene. Save HTML to keep it in the file.'); }
       return;
     }
     note('Loading the model into the view…');
@@ -1077,6 +1093,7 @@ async function generate(keep = false){
     scene.add(world);restoreHTMLImports();
     const g = scene.getObjectByName('grid'); if(g) scene.remove(g);
     buildLamps(res.lamps || []);
+    trafficPanel?.setScene('generated', res.traffic || []);
     const box = new THREE.Box3().setFromObject(world);
     const c = box.getCenter(new THREE.Vector3()).setY(0), rad = Math.max(60, box.getSize(new THREE.Vector3()).length() / 2);
     if(keep && builtFrom){ centre.copy(c); radius = rad; controls.maxDistance = Math.max(400, 3 * rad); poolAt = null; }
@@ -1100,6 +1117,37 @@ async function generate(keep = false){
     if(fresh){ endDots(); if(world) world.visible = true; }
   }
   busy = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+  if(keep&&window.linkedHTML?.active){ linkedChanged(); linkedStudio.refreshObjects(); note('Road updated in the linked scene. Save HTML to keep it in the file.'); }
+}
+
+// A road added to a linked HTML scene from the system, rebuilt with the current Generate settings.
+function systemRoads(){ const found = []; world?.traverse(o => { if(o.userData?.rta_system_road) found.push(o); }); return found; }
+let linkedRoadLamps = [];
+async function loadSystemRoad(){
+  const generation = window.lastGeneration?.(); if(!generation) throw new Error('Generate a road texture in the Generate tab first.');
+  const response = await fetch('/api/export3d', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...window.exportSettings(), generation, mesh:'tiled'})}), result = await response.json();
+  if(!response.ok) throw new Error(result.detail || 'Road generation failed.');
+  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf); prepare(gltf.scene);
+  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true;
+  return {root: gltf.scene, lamps: result.lamps || []};
+}
+function placeSystemRoad(road){
+  world.add(road.root);
+  const key = l => l.map(v => Math.round(v * 100)).join(','), old = new Set(linkedRoadLamps.map(key));
+  const kept = (lamps?.items || []).map(it => [...it.foot.toArray(), it.dir.x, it.dir.z]).filter(l => !old.has(key(l)));
+  linkedRoadLamps = road.lamps; buildLamps([...kept, ...road.lamps]);
+}
+async function refreshLinkedRoad(){
+  if(busy) return; busy = true;
+  const job = window.trackJob ? window.trackJob('Updating the road in the linked scene') : null;
+  try{
+    const road = await loadSystemRoad();
+    for(const old of systemRoads()){ old.removeFromParent(); old.traverse(o => o.geometry?.dispose()); }
+    placeSystemRoad(road); applyBake(); linkedChanged(); linkedStudio.refreshObjects();
+    if(job) job.done(true, 'road rebuilt with the current Generate settings');
+    note('Road updated in the linked scene. Save HTML to keep it in the file.');
+  }catch(e){ if(job) job.done(false, e.message); note('Could not update the road: ' + e.message, true); }
+  busy = false;
 }
 
 // Download-sized road projects: load only completed selected patches, one model at a time.
@@ -1124,8 +1172,8 @@ window.openLargeRoadScene=async(doc,ids)=>{
         if(!state.wanted.has(patch.id)||patch.model_state!=='ready'||patch.model_revision!==latest.revision||state.loaded.get(patch.id)?.url===patch.model)continue;
         const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled){disposeAreaModel(gltf.scene);return;}
         const old=state.loaded.get(patch.id);if(old){world.remove(old.root);disposeAreaModel(old.root);}
-        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[];try{const r=await fetch(patch.model.replace('.glb','.json'));lamps=(await r.json()).lamps||[];}catch(_){}
-        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));
+        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
+        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps,traffic});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));trafficPanel?.setScene('generated',[...state.loaded.values()].flatMap(p=>p.traffic||[]));
       }
       note(`Road area: ${state.loaded.size} of ${state.wanted.size} selected patches visible. ${latest.stage}. Unfinished patches are hidden.`);
       $('#btnPhoto').disabled=!state.loaded.size;$('#btnSaveImg').disabled=!state.loaded.size;$('#btnBake').disabled=!state.loaded.size;$('#btnExportWeb').disabled=!state.loaded.size;$('#btnScene3dUpdate').disabled=false;
@@ -1636,7 +1684,11 @@ function prepare(root){
     for(const m of [].concat(o.material)){
       if(m.userData.water_surface&&m.normalMap&&!waterTextures.has(m.normalMap)){const t=m.normalMap;waterTextures.add(t);t.addEventListener('dispose',()=>waterTextures.delete(t));}
       const rel = RELIEF.get(m);
-      if(m.userData.surface_relief&&!rel)RELIEF.set(m,{map:m.roughnessMap,depth:m.userData.surface_relief.depth_m,drift:0});
+      if(m.userData.surface_relief&&!rel){
+        const s = m.userData.surface_relief;
+        if(s.channel === 3) useSingleTextureRelief(m, s);       // from a merged HTML export
+        else RELIEF.set(m,{map:m.roughnessMap,depth:s.depth_m,drift:0});
+      }
       for(const t of [m.map, m.normalMap, m.roughnessMap, ...(rel && rel.mix ? [rel.mix.map, rel.mix.normal, rel.mix.orh] : [])])
         if(t) t.anisotropy = aniso;
       // the street surfaces, as built: what Wet roads starts from
@@ -2019,10 +2071,9 @@ function draw(){
     if(k && k % 4 === 0 && !photo.denoising) photoNote(k);
     return;
   }
-  // near and far planes follow the zoom, for depth precision both close up and far away
-  const dist = camera.position.distanceTo(controls.target);
-  camera.near = THREE.MathUtils.clamp(dist / 1500, 0.05, 2); camera.far = Math.max(9000, dist * 8);
-  camera.updateProjectionMatrix();
+  // Match the exported viewer: preserve precision over a city and close-up access inside it.
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);}
+  sceneDepth.update();clipReadout();
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
@@ -2196,7 +2247,7 @@ function auxMaterial(m, kind){
     }
     sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + out);
   };
-  a.customProgramCacheKey = () => 'aux-' + kind + (rel && (kind === 'albedo' || kind === 'normal') ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') : '');
+  a.customProgramCacheKey = () => 'aux-' + kind + (rel && (kind === 'albedo' || kind === 'normal') ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
   return c[kind] = a;
 }
 
@@ -2441,14 +2492,33 @@ if( bakeOn > 0.5 ){
 // a second, short walk towards the sun (and the moon) finds whether a stone stands in
 // the way: the stones' own shadows. Fades out with distance (Surface relief: 0 is off).
 const RELIEF = new WeakMap();                              // material -> { map, depth (m) }
+// A layout surface's one texture (colour in RGB, height in alpha): the relief shader and the
+// photo tracer get a derived height map, lighting a derived normal map (packed-relief.js).
+function useSingleTextureRelief(m, settings){
+  const derived = packedReliefMaps(THREE, m.map, settings, 4096);   // full resolution: halving it made edges step
+  if(!derived) return false;
+  m.normalMap = derived.normal; m.normalScale = new THREE.Vector2(1, 1);
+  m.pomMap = derived.height; m.pomDepth = settings.depth_m;
+  m.userData.surface_relief = { depth_m: settings.depth_m, channel: 3, ...(settings.size_m ? { size_m: settings.size_m } : {}) };
+  RELIEF.set(m, { map: derived.height, depth: settings.depth_m, drift: 0, far: 1e4, layout: true });   // the model's own shape: no distance fade
+  m.needsUpdate = true;
+  return true;
+}
+async function singleTextureRelief(m, r, parser){
+  if(!m.map) return;
+  try{ m.map.rtaPackedPNG = await packedSourceURL(parser, r.index); }catch(_){ /* the export re-encodes it instead */ }
+  useSingleTextureRelief(m, r);
+}
 const RELIEF_U = { reliefScale: { value: LIGHT.relief }, reliefFar: { value: 40 } };
 async function loadRelief(gltf){
   const mats = new Set();
   gltf.scene.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
   const tex = async (i, srgb) => { const t = await gltf.parser.getDependency('texture', i); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   await Promise.all([...mats].map(async m => {
+    await applyHeightBump(m, gltf.parser);                         // a library material's height map
     const r = m.userData && m.userData.relief;
     if(!r || !(r.depth_m > 0) || r.index == null) return;
+    if(r.channel === 3){ await singleTextureRelief(m, r, gltf.parser); return; }
     try{
       const rel = { map: await tex(r.index, false), depth: r.depth_m, drift: 0 };
       m.pomMap = rel.map; m.pomDepth = r.depth_m;                      // read by the path tracer only
@@ -2485,7 +2555,10 @@ async function loadRelief(gltf){
 // and the shine wander a little over a metre or few, never repeating.
 const POM_PARS = `
 uniform sampler2D pomMap;
-uniform float pomDepth, reliefScale, reliefFar;
+#ifndef POM_MAX_STEPS
+#define POM_MAX_STEPS 32.0
+#endif
+uniform float pomDepth, reliefScale, reliefFar, pomFar;   // pomFar: this material's share of the fade distance
 varying vec2 vPomUv;
 varying vec2 vGroundW;
 vec2 pomOff = vec2( 0.0 ), pomDx = vec2( 0.0 ), pomDy = vec2( 0.0 );
@@ -2540,13 +2613,16 @@ void pomMarch( vec3 N ){
 #endif
   vec3 E = normalize( vViewPosition );
   float En = dot( E, N );
-  pomD = pomTop() * reliefScale * ( 1.0 - smoothstep( reliefFar * 0.5, reliefFar, length( vViewPosition ) ) ) * ( 1.0 - pomFill );
+  pomD = pomTop() * reliefScale * ( 1.0 - smoothstep( reliefFar * 0.5 * pomFar, reliefFar * pomFar, length( vViewPosition ) ) ) * ( 1.0 - pomFill );
+#ifdef POM_LAYOUT
+  pomD *= smoothstep( 0.08, 0.35, En );          // deep baked relief flattens at grazing views instead of streaking
+#endif
   if( pomD <= 0.0 || En <= 0.05 || abs( pomDet ) < 1e-30 ){ pomD = 0.0; return; }
   // down the view ray to the full depth: this far across the surface, in uv
   vec2 duv = pomUv( ( N * En - E ) / max( En, 0.2 ) ) * pomD;
-  float n = floor( mix( 32.0, 8.0, En ) ), dl = 1.0 / n, layer = 0.0;
+  float n = floor( mix( POM_MAX_STEPS, 8.0, En ) ), dl = 1.0 / n, layer = 0.0;
   float h = pomHeight( vPomUv ), prevH = h, prevL = 0.0;
-  for( int i = 0; i < 32; i ++ ){
+  for( int i = 0; i < 64; i ++ ){
     if( float( i ) >= n || 1.0 - h <= layer ) break;
     prevH = h; prevL = layer; layer += dl;
     h = pomHeight( vPomUv + duv * layer );
@@ -2608,6 +2684,7 @@ function reliefPatch(sh, rel, wet){
   Object.assign(sh.uniforms, RELIEF_U);
   sh.uniforms.pomMap = { value: rel.map };
   sh.uniforms.pomDepth = { value: rel.depth };
+  sh.uniforms.pomFar = { value: rel.far || 1 };
   const mix = rel.mix;
   let defs = '';
   if(mix){
@@ -2616,6 +2693,7 @@ function reliefPatch(sh, rel, wet){
       mixDepth: { value: mix.depth }, mixThresh: { value: mix.thresh }, mixScale: { value: mix.scale }, mixOffset: { value: mix.offset } });
   }
   if(rel.drift){ defs += '#define USE_DRIFT\n'; sh.uniforms.driftAmt = { value: rel.drift }; }
+  if(rel.layout) defs += '#define POM_LAYOUT\n#define POM_MAX_STEPS 64.0\n';   // baked layout: deeper relief needs more steps
   if(rel.pattern) sh.uniforms.groundPattern = { value: rel.pattern };
   sh.vertexShader = 'varying vec2 vPomUv;\nvarying vec2 vGroundW;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvPomUv = uv;')
     .replace('#include <project_vertex>', '#include <project_vertex>\nvGroundW = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
@@ -2650,7 +2728,7 @@ function bakePatch(m){
     sh.fragmentShader = f;
     if(rel) reliefPatch(sh, rel, wet);
   };
-  m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') : '');
+  m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
 }
 
 // ----------------------------------------------------------------- wet roads: reflections
@@ -3110,8 +3188,12 @@ async function bakeLight(){
 
 function loop(){
   if(!visible){ running = false; return; }
+  // Keep the captured view still and let packaging use the CPU/GPU budget. UI
+  // progress continues to paint without redrawing millions of triangles per yield.
+  if(webExporting){requestAnimationFrame(loop);return;}
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
+  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); }
   if(!(photo && photo.on)) controls.update();                        // the photo's camera stays exactly put
   dotsTick();
   draw();
@@ -3142,8 +3224,9 @@ $('#btnExportWeb').addEventListener('click', async () => {
   if (PATCHES && (!PATCHES.finished || [...PATCHES.items.values()].some(it => it.state !== 'ready' || !it.url))) {
     status.textContent = 'Wait until every map patch has finished building successfully before exporting.'; return;
   }
-  busy = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
+  busy = true; webExporting = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
+  document.getElementById('webExportSizeReport')?.remove();
   try {
     status.textContent = 'Packaging the scene and offline viewer…';
     await skiesReady;
@@ -3168,10 +3251,17 @@ $('#btnExportWeb').addEventListener('click', async () => {
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
     if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])exportWorld.add(root.clone(true));
-    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, includeSky:sourceSky === 'physical',
+    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
+    const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
+    if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
+    const expectedCopies=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').map(layer=>layer.id)||[];
+    const exportedCopies=new Set();const collectCopies=node=>{if(node.userData?.road_object?.copy_id)exportedCopies.add(node.userData.road_object.copy_id);for(const child of node.children||[])collectCopies(child);};collectCopies(state.scene.object);
+    if(expectedCopies.some(id=>!exportedCopies.has(id)))throw new Error('Some visible building layers have no exported identity. Reopen the saved scene or Update view before exporting.');
+    state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
+    state.traffic = trafficPanel?.exportState() || null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     state.bake = includeCurrentSky ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
@@ -3182,13 +3272,20 @@ $('#btnExportWeb').addEventListener('click', async () => {
       try{packed=await buildHdri(entry,1024,false);state.skies.push(captureWebSky(THREE,renderer,packed,entry));}
       finally{dropHdri(packed);}
     }
+    if($('#webExportMode').value==='folder')splitWebPackageMeshes(THREE,state);
+    await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
     if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
-    const html = buildWebHTML(state, libraries);
-    downloadWebHTML(html);
-    status.textContent = `Web scene exported (${(new Blob([html]).size / 1048576).toFixed(1)} MB). Open road-scene.html in your browser. Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent='Packaging the HTML download…';
+    const folder=$('#webExportMode').value==='folder';
+    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    downloadWebHTML(html,folder?'road-scene.zip':'road-scene.html');
+    const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
+    reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='road-scene-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
+    status.after(reportButton);
+    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;
     console.error('Web export:', error);
@@ -3199,7 +3296,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
       for (const m of [].concat(o.material || [])) { materials.add(m); for (const v of Object.values(m)) if (v && v.isTexture) textures.add(v); }
     });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
-    busy = false; button.disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+    busy = false; webExporting = false; trafficAt = 0; button.disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
   }
 });
 
@@ -3567,18 +3664,18 @@ function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
 function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
-function linkedChanged(){publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+function linkedChanged(){sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable. Use a browser with WebGL enabled.');
     if(htmlImports.has(project.id)){restoreHTMLImports();linkedChanged();return {...state,...htmlAssets};}
-    const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
+    const restored=await new THREE.ObjectLoader().parseAsync(await unpackMeshes(unpackImages(structuredClone(state.scene))));
     const hadObjects=!!world&&world.children.length>0;
     stopPhoto();endDots();dropBakes();
     if(!world){world=new THREE.Group();world.name='Merged HTML scene';scene.add(world);restoreHTMLImports();ground.visible=false;GROUND.show=false;showGround();}
     rememberHTMLPoses();
-    const merged=mergeHTMLScene(THREE,world,restored,project.id);merged.root.name='HTML · '+project.name;htmlImports.set(project.id,merged.root);
+    const merged=mergeHTMLScene(THREE,world,restored,project.id);merged.root.name='HTML · '+project.name;htmlImports.set(project.id,merged.root);trafficPanel?.setScene('html_'+project.id,(state.traffic?.streets||[]).filter(s=>!s.drawn),{drawn:(state.traffic?.streets||[]).filter(s=>s.drawn),settings:state.traffic?.settings,placed:state.traffic?.placed});
     if(merged.added)htmlAssets=mergeHTMLAssets(htmlAssets,state,merged.root,project.id);rememberHTMLPoses();
     const lights=[];restored.traverse(n=>{if(n.isLight)lights.push(n);});
     if(!hadObjects){if(state.editorLight)Object.assign(LIGHT,state.editorLight);else Object.assign(LIGHT,{sun:(state.initialHDRI?.sun??100)/100,lamps:(state.initialHDRI?.lamps??100)/100,wet:0});showLight();}
@@ -3609,13 +3706,13 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.traffic=trafficPanel?.exportState()||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
     if(SKY.id!=='physical'&&state.skies.some(s=>s.id===SKY.id))state.initialHDRI={id:SKY.id,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};else if(SKY.id!=='physical'){state.skyCurrent='physical';state.initialPhysical=true;}
     state.floorsIncluded=$('#webExportFloors').checked;if(!state.floorsIncluded){state.floorCatalog={};state.floorImages={};}
-    await embedPropertyImages(state);if(state.floorsIncluded)await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));
+    await packWebMeshes(state);await embedPropertyImages(state);if(state.floorsIncluded)await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));
     const activeIds=new Set();const ids=node=>{if(node.userData?.road_object?.object_id)activeIds.add(node.userData.road_object.object_id);for(const child of node.children||[])ids(child);};ids(state.scene.object);for(const id of Object.keys(state.floorCatalog))if(!activeIds.has(id))delete state.floorCatalog[id];
     const usedImages=new Set();for(const entry of Object.values(state.floorCatalog))for(const floor of entry.floors||[])for(const image of floor.scene?.images||[])if(image.url?.startsWith('floor-image:'))usedImages.add(image.url.slice(12));for(const id of Object.keys(state.floorImages))if(!usedImages.has(id))delete state.floorImages[id];return state;
   },
@@ -3626,7 +3723,7 @@ const linkedStudio=setupHTMLStudio({
   changed:linkedChanged,
   frame:node=>{if(!node)return;const b=new THREE.Box3().setFromObject(node);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));},
   append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
-  addRoad:async()=>{const generation=window.lastGeneration?.();if(!generation)throw new Error('Generate a road texture in the Generate tab first.');const response=await fetch('/api/export3d',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...window.exportSettings(),generation,mesh:'tiled'})}),result=await response.json();if(!response.ok)throw new Error(result.detail||'Road generation failed.');const gltf=await new GLTFLoader().loadAsync(result.url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);const all=(lamps?.items||[]).map(it=>[...it.foot.toArray(),it.dir.x,it.dir.z]);buildLamps([...all,...result.lamps||[]]);linkedChanged();},
+  addRoad:async()=>{const road=await loadSystemRoad();placeSystemRoad(road);linkedChanged();},
   reloadObject:async node=>{
     const info=node.userData.road_object,source=await new GLTFLoader().loadAsync('/api/objects/'+info.object_id+'/materials/model?revision='+Date.now()),replacement=source.scene;replacement.name=node.name;replacement.userData.road_object=info;
     const pose=info.floor_pose;if(pose){replacement.position.fromArray(pose.position);replacement.quaternion.fromArray(pose.quaternion);replacement.scale.fromArray(info.floor_scale||[1,1,1]);}
@@ -3636,6 +3733,22 @@ const linkedStudio=setupHTMLStudio({
   close:()=>{linkedFov=null;if(linkedTimes){Object.assign(TIMES,linkedTimes);linkedTimes=null;}note('Linked project closed.');}
 });
 
+// After a material change, only that object is reloaded in an open imported scene: every copy of
+// it is swapped in place at its saved pose, instead of re-merging and reloading the whole scene.
+window.reloadSceneObject=async oid=>{
+ if(!world||!importedScene||busy)return false;
+ const wrappers=[];world.traverse(n=>{if(n.userData.road_object?.object_id===oid&&n.userData.road_object.floor_pose)wrappers.push(n);});
+ if(!wrappers.length)return false;
+ const gltf=await new GLTFLoader().loadAsync('/api/objects/'+oid+'/materials/model?revision='+Date.now());await loadRelief(gltf);
+ const old=new THREE.Group();
+ wrappers.forEach((w,i)=>{
+  const info=w.userData.road_object,pose=info.floor_pose,copy=i?gltf.scene.clone(true):gltf.scene;
+  copy.position.fromArray(pose.position);copy.quaternion.fromArray(pose.quaternion);copy.scale.fromArray(info.floor_scale||[1,1,1]);
+  for(const child of [...w.children]){w.remove(child);old.add(child);}
+  w.add(copy);prepare(w);
+ });
+ disposeAreaModel(old);dropBakes();applyBake();return true;
+};
 window.openImportedSceneById=async(id,layer)=>{document.querySelector('[data-tab="view3d"]').click();await importedSceneUI.open(id,layer);};
 window.layoutSurfacesInView=()=>[...layoutSurfaceImports].map(([id,root])=>({id,name:root.name}));
 window.frameLayoutSurface=id=>{const root=layoutSurfaceImports.get(id);if(root){document.querySelector('[data-tab="view3d"]').click();const b=new THREE.Box3().setFromObject(root);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));}};
@@ -3647,7 +3760,9 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
   let root=layoutSurfaceImports.get(item.id);
   if(!root){const gltf=await new GLTFLoader().loadAsync(item.url);await loadRelief(gltf);root=new THREE.Group();root.name=item.name;root.add(gltf.scene);root.userData.road_object={id:'layout:'+item.id,object_id:item.object_id,name:item.name,kind:'object',format:'glb',scene_role:'layout'};prepare(root);layoutSurfaceImports.set(item.id,root);}
   if(!world){world=new THREE.Group();world.name='Layout surface scene';scene.add(world);restoreHTMLImports();}
-  root.position.fromArray(position);world.add(root);linkedChanged();window.frameLayoutSurface(item.id);linkedStudio.refreshObjects();
+  root.position.fromArray(position);
+  if(item.preserve_source&&importedScene)root.position.sub(new THREE.Vector3().fromArray(importedSceneUI.current?.origin||[0,0,0]));
+  world.add(root);linkedChanged();window.frameLayoutSurface(item.id);linkedStudio.refreshObjects();
   $('#btnScene3dUpdate').disabled=false;$('#btnExportWeb').disabled=false;$('#btnPhoto').disabled=false;$('#btnSaveImg').disabled=false;$('#btnBake').disabled=false;
   window.dispatchEvent(new Event('layout-surfaces-changed'));note('Layout surface added and framed. Existing scene objects are unchanged. Save HTML to keep the combined scene.');
  }finally{busy=false;}
@@ -3660,3 +3775,21 @@ let importedPickStart=null;
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0)importedPickStart=[e.clientX,e.clientY];});
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id);note('Selected '+n.userData.road_object.name+'. Edit or Delete object in its open layer.');}});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});
+
+// Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
+let clipShownAt=0;
+const fmtClip=v=>v>=100?String(Math.round(v)):v>=1?v.toFixed(2).replace(/\.?0+$/,''):v.toFixed(3).replace(/0+$/,'');
+function clipReadout(force=false){
+  const now=performance.now();if(!force&&now-clipShownAt<400)return;clipShownAt=now;
+  const mode=$('#clipMode');if(!mode||!camera)return;const clip=sceneDepth.clip;
+  if(document.activeElement!==mode)mode.value=clip.mode;
+  for(const [id,value] of [['#clipNear',clip.mode==='manual'?clip.near:camera.near],['#clipFar',clip.mode==='manual'?clip.far:camera.far]]){const el=$(id);if(document.activeElement!==el)el.value=fmtClip(value);el.disabled=clip.mode!=='manual';}
+  $('#clipNow').textContent=`Now: near ${fmtClip(camera.near)} m · far ${fmtClip(camera.far)} m`+(clip.mode==='auto'?' (auto)':'');
+}
+function setClip(change){
+  const clip=sceneDepth.setClip(change);try{localStorage.setItem('rta-camera-clip',JSON.stringify(clip));}catch{}
+  sceneDepth.update();clipReadout(true);
+}
+$('#clipMode')?.addEventListener('change',()=>{const mode=$('#clipMode').value;setClip(mode==='manual'&&sceneDepth.clip.mode==='auto'?{mode,near:+camera.near.toFixed(3)||1,far:Math.round(camera.far)}:{mode});});
+$('#clipNear')?.addEventListener('change',()=>setClip({near:+$('#clipNear').value}));
+$('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value}));

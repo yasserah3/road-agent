@@ -31,15 +31,23 @@ export function sanitizeObjectInfo(raw) {
 
 export function indexSceneObjects(scene) {
   const index=new Map();
+  index.byRoot=new WeakMap();
   scene.traverseVisible(node=>{
     const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info||info.scene_role&&info.scene_role!=='building')return;
-    if(!index.has(info.id))index.set(info.id,{info,roots:[]});index.get(info.id).roots.push(node);
+    let key=info.id;
+    // Some imported copies retain their source ID. Their explicit copy IDs still
+    // distinguish buildings; mesh pieces belonging to the same copy stay together.
+    const same=entity=>entity.info.copy_id===info.copy_id&&entity.info.object_id===info.object_id;
+    if(index.has(key)&&!same(index.get(key))){const base=key+'::copy:'+(info.copy_id||info.object_id);key=base;let suffix=1;while(index.has(key)&&!same(index.get(key)))key=base+':'+suffix++;}
+    if(!index.has(key))index.set(key,{info:{...info,id:key},roots:[]});
+    const entity=index.get(key);entity.roots.push(node);index.byRoot.set(node,entity);
   });
   return index;
 }
 
 export function entityFromHit(hit,index) {
   for(let node=hit && hit.object;node;node=node.parent){
+    if(index.byRoot?.has(node))return index.byRoot.get(node);
     const info=node.userData && node.userData.road_object;
     if(info && index.has(info.id))return index.get(info.id);
   }
@@ -79,14 +87,14 @@ export function createSelectionHighlight(THREE,scene) {
   return {show,clear,group};
 }
 
-export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={},onSelect=()=>{}}) {
+export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={},onSelect=()=>{},onVisibilityChange=()=>{}}) {
   const listeners=[];const listen=(target,...args)=>{target.addEventListener(...args);listeners.push(()=>target.removeEventListener(...args));};const unlisten=()=>listeners.splice(0).forEach(off=>off());
   const documentRoot=document,events=window,EventType=CustomEvent,$=id=>documentRoot.getElementById(id), index=indexSceneObjects(scene);
   const panel=$('buildingInfoPanel'), toggle=$('buildingInfoToggle'), fields=$('buildingInfoFields'),sourceFields=$('buildingSourceFields'),sourceDetails=$('buildingSourceDetails');
   const highlight=createSelectionHighlight(THREE,scene);
   const image=$('buildingInfoImage'),description=$('buildingInfoDescription');
   const resetContent=()=>{image.hidden=true;image.removeAttribute('src');description.hidden=true;description.textContent='';};
-  const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();let selected=null,press=null,interactive=true;
+  const raycaster=new THREE.Raycaster(),mouse=new THREE.Vector2();raycaster.firstHitOnly=true;let selected=null,press=null,interactive=true;
   let allowed=null,lastHitPoint=null,focusing=false,selectToken=0;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
@@ -162,6 +170,6 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   return {dispose:()=>{clear();unlisten();scene.remove(highlight.group);},select,clear,setInteractive:value=>{interactive=!!value;press=null;},roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
-      for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);},
+      for(const [id,entity] of index)for(const root of entity.roots)root.visible=!allowed||allowed.has(id);onVisibilityChange();},
     get isFocusing(){return focusing;},get selected(){return selected ? {...selected.info} : null;}};
 }

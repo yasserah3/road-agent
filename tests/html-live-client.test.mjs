@@ -23,8 +23,13 @@ test('linked client applies saved UI, receives scene/UI changes without navigati
  const context={document,window,CSS:{escape:s=>s},URL,CustomEvent:class{constructor(type,{detail}={}){this.type=type;this.detail=detail;}},getComputedStyle:el=>({...el.style,fontFamily:'system-ui',fontSize:'14px',fontWeight:'400',padding:'8px'}),addEventListener:(name,fn)=>{(handlers[name]??=[]).push(fn);},setInterval:fn=>{interval=fn;return 1;},clearInterval(){},fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>options?.method==='POST'?{ok:true}:{revision:2,scene_revision:2,ui_revision:2,drafts:remoteDrafts,state:{format:'road-agent-web',marker:'new scene'},ui:{...conf.ui,new_tab:{...conf.ui.new_tab,style:'gradient',css:{width:'260px',height:'70px'}}}}};}};
  vm.runInNewContext(await readFile(new URL('../road_texture/ui/html-live-client.js',import.meta.url),'utf8'),context);
  const tab=nodes.find(n=>n.dataset.rtaUi==='new_tab');assert.equal(tab.textContent,'Amenities');assert.equal(tab.style.width,'240px');assert.equal(tab.dataset.roadAppearanceOnly,'true');assert.match(tab.style.background,/gradient/);
- await interval();assert.equal(updates.length,1);assert.equal(updates[0].marker,'new scene');assert.equal(tab.style.width,'260px');assert.match(calls[0].url,/scene_since=1/);
  const event=(x,y,target=tab)=>({clientX:x,clientY:y,target,preventDefault(){},stopImmediatePropagation(){}}),fire=(name,e)=>{for(const fn of documentHandlers[name]||[])fn(e);};
+ // A saved file on its own never enters drag editing, even when an older save stored live:true.
+ fire('pointerdown',event(510,310));fire('pointermove',event(560,360));fire('pointerup',event(560,360));for(let i=0;i<5;i++)await Promise.resolve();
+ assert.equal(calls.filter(c=>c.url.includes('/draft')).length,0,'saved UI must not be draggable');
+ // An open Toolkit session supplies live editing through its drafts.
+ remoteDrafts={new_tab:{...conf.ui.new_tab,style:'gradient',css:{width:'260px',height:'70px'},live:true}};
+ await interval();assert.equal(updates.length,1);assert.equal(updates[0].marker,'new scene');assert.equal(tab.style.width,'260px');assert.match(calls[0].url,/scene_since=1/);
  fire('pointerdown',event(510,310));fire('pointermove',event(530,345));fire('pointerup',event(530,345));for(let i=0;i<5;i++)await Promise.resolve();const draft=JSON.parse(calls.find(c=>c.url.includes('/draft')).options.body);assert.equal(draft.css.right,'420px');assert.equal(draft.css.bottom,'395px');assert.equal(draft.css.left,undefined);assert.equal(draft.css.top,undefined);assert.equal(draft.css.width,'260px');assert.equal(draft.anchor,'bottom-right');
  // The same saved right/bottom gaps yield consistent edge distances at a wider viewport.
  const widerLeft=1920-parseFloat(draft.css.right)-parseFloat(draft.css.width);assert.equal(1920-widerLeft-260,420);

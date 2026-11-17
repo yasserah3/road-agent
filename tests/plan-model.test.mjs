@@ -27,9 +27,9 @@ test('shared door is one opening; neighbor finishes bind to opposite faces',()=>
  assert.equal(wall.materials.left,'plaster-ivory');assert.equal(wall.materials.right,'paint-sage');assert.equal(roomBoxes(s,0,.2).filter(p=>p.id===door.id+'_leaf').length,1);
  const slab=roomBoxes(s,0,.2).find(p=>p.id.startsWith(rid+'_floor'));assert(surfaceFaces(slab,s).some(f=>f.material_id==='slate'));
 });
-test('room removal retains shared openings, drops exclusive openings, rejects disconnection',()=>{
+test('room removal retains shared openings, drops exclusive openings, allows detached rooms',()=>{
  const s=sample().storeys[0],first=s.rooms[0].id,second=joinRoom(s,first,'right'),p=roomPlan(s),shared=s.walls.find(w=>p.uses.get(w.id).length===2);addOpening(s,createOpening('door',shared.id,1));deleteRoom(s,second);assert.equal(s.rooms.length,1);assert.equal(s.openings.length,1);assert.equal(geometryError({storeys:[s]}),null);
- const b=sample(),x=b.storeys[0],mid=joinRoom(x,x.rooms[0].id,'right');joinRoom(x,mid,'right');const before=JSON.stringify(x);assert.throws(()=>deleteRoom(x,mid),/join/);assert.equal(JSON.stringify(x),before);
+ const b=sample(),x=b.storeys[0],mid=joinRoom(x,x.rooms[0].id,'right');joinRoom(x,mid,'right');deleteRoom(x,mid);assert.equal(x.rooms.length,2,'detached rooms may share a floor');roomPlan(x);
 });
 test('storey duplication remaps every entity and host without sharing mutable records',()=>{
  const b=sample(),s=b.storeys[0],rid=joinRoom(s,s.rooms[0].id,'right');const w=s.walls[0];addOpening(s,createOpening('window',w.id,1));

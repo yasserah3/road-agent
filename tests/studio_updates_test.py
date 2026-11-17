@@ -62,6 +62,52 @@ class StudioUpdates(unittest.TestCase):
         if native:
             original=Path(self.temp.name)/('original_'+os.urandom(4).hex()+'.html');original.write_text(html_fixture(),encoding='utf-8');selected='selected_'+os.urandom(4).hex();self.server.app.state.html_projects.selections[selected]=original
         p=self.ok(self.client.post('/api/html-projects',json={'html':html_fixture(),'name':'Linked test','selection':selected}));return p,original
+    def test_apply_original_material_updates_matching_sources_only_and_is_atomic(self):
+        import shutil
+        from unittest.mock import patch
+        _,oid,_=self.imported();_,unrelated,_=self.imported()
+        folder=Path(self.temp.name)/'objects'/oid;copy_id=os.urandom(6).hex();other=folder.parent/copy_id
+        shutil.copytree(folder,other)
+        meta=json.loads((other/'meta.json').read_text());meta['id']=copy_id;OM.save_json(other/'meta.json',meta)
+        material=self.material();catalog=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        assigned=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':catalog['revision'],'material_id':material['id']}))
+        self.assertIsNone(self.ok(self.client.get(f'/api/objects/{copy_id}/materials'))['slots'][0]['replacement'])
+        before={f: {name:(f/name).read_bytes() if (f/name).exists() else None for name in ('meta.json','material-overrides.json','material-derived.glb')} for f in (folder,other)}
+        original=OM.rebuild;calls=[]
+        def fail_second(*args):
+            calls.append(args)
+            if len(calls)==2:raise OSError('Synthetic disk failure')
+            return original(*args)
+        def apply():
+            import time
+            started=self.ok(self.client.post(f'/api/objects/{oid}/materials/0/apply-original',json={'revision':assigned['revision']}))
+            self.assertEqual(started['total'],2)
+            for _ in range(600):
+                job=self.ok(self.client.get('/api/object-material-jobs/'+started['job']))
+                if job['state']!='running':return job
+                time.sleep(.05)
+            self.fail('The material job did not finish.')
+        with patch.object(OM,'rebuild',side_effect=fail_second):job=apply()
+        self.assertEqual(job['state'],'failed');self.assertIn('Nothing was changed',job['error'])
+        for f,files in before.items():
+            for name,value in files.items():self.assertEqual((f/name).read_bytes() if (f/name).exists() else None,value)
+        def disk_full(*args):
+            import errno
+            if len(calls)>=1:raise OSError(errno.ENOSPC,'No space left on device')
+            calls.append(args);return original(*args)
+        calls.clear()
+        with patch.object(OM,'rebuild',side_effect=disk_full):job=apply()
+        self.assertEqual(job['state'],'failed');self.assertIn('disk space',job['error'])
+        for f,files in before.items():
+            for name,value in files.items():self.assertEqual((f/name).read_bytes() if (f/name).exists() else None,value)
+        job=apply();self.assertEqual(job['state'],'done');result=job['result']
+        self.assertEqual(set(result['object_ids']),{oid,copy_id})
+        self.assertEqual(self.ok(self.client.get(f'/api/objects/{copy_id}/materials'))['slots'][0]['replacement'],material['id'])
+        self.assertIsNone(self.ok(self.client.get(f'/api/objects/{unrelated}/materials'))['slots'][0]['replacement'])
+        preview=Path(self.temp.name)/'origin-preview.glb';preview.write_bytes(self.client.get(f'/api/objects/{copy_id}/materials/model').content)
+        doc,_=NG.read(preview);key=result['slots'][0]['original_key']
+        self.assertTrue(any(m.get('extras',{}).get('original_material',{}).get('key')==key for m in doc['materials']))
+
     def test_material_slots_highlight_identity_and_assignment_persist_to_scene(self):
         scene,oid,_=self.imported();folder=Path(self.temp.name)/'objects'/oid;ref=json.loads((folder/'native-ref.json').read_text());source=(folder/ref['source']).resolve();raw=source.read_bytes();slots=self.ok(self.client.get('/api/objects/'+oid+'/materials'));self.assertEqual([s['name'] for s in slots['slots']],['Brick','Render'])
         material=self.material();new=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':material['id']}));self.assertEqual(new['slots'][0]['replacement'],material['id']);self.assertIsNone(new['slots'][1]['replacement']);self.assertEqual(source.read_bytes(),raw)
@@ -76,6 +122,9 @@ class StudioUpdates(unittest.TestCase):
     def test_udim_atlas_and_uvs_and_restore_original(self):
         scene,oid,_=self.imported();m=self.material('udim');self.assertEqual((m['columns'],m['rows']),(2,1));slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
         changed=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}));folder=Path(self.temp.name)/'objects'/oid;d,b=NG.read(folder/'material-derived.glb');node=d['nodes'][0];primitive=d['meshes'][node['mesh']]['primitives'][0];a=d['accessors'][primitive['attributes']['TEXCOORD_0']];v=d['bufferViews'][a['bufferView']];uv=np.frombuffer(b,dtype='<f4',count=a['count']*2,offset=v['byteOffset']).reshape(-1,2);self.assertAlmostEqual(uv[:,0].max(),.5)
+        # Assigning the same UDIM again must not remap the already remapped UVs.
+        for _ in range(3):changed=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':changed['revision'],'material_id':m['id']}))
+        d,b=NG.read(folder/'material-derived.glb');primitive=d['meshes'][d['nodes'][0]['mesh']]['primitives'][0];a=d['accessors'][primitive['attributes']['TEXCOORD_0']];v=d['bufferViews'][a['bufferView']];again=np.frombuffer(b,dtype='<f4',count=a['count']*2,offset=v['byteOffset']+a.get('byteOffset',0)).reshape(-1,2);np.testing.assert_allclose(again,uv)
         restored=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':changed['revision'],'material_id':None}));self.assertIsNone(restored['slots'][0]['replacement'])
         stale=self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']});self.assertEqual(stale.status_code,409)
     def test_udim_vertical_rows_keep_blender_tile_orientation(self):
@@ -87,6 +136,99 @@ class StudioUpdates(unittest.TestCase):
         _,oid,_=self.imported();m=self.material();slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'));self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}))
         folder=Path(self.temp.name)/'objects'/oid;meta=json.loads((folder/'meta.json').read_text());meta['properties']['floors']=[{'number':1,'name':'Ground','kind':'floor','elevation_m':0,'height_m':3}];target,catalog=FV.build_imported(folder,meta);self.assertTrue(catalog['available']);doc,b=NG.read(target/(catalog['floors'][0]['id']+'.glb'));material=next(v for v in doc['materials'] if v.get('name')=='Imported standard');self.assertEqual(material['alphaMode'],'BLEND');self.assertIn('normalTexture',material);self.assertIn('occlusionTexture',material);self.assertIn('KHR_materials_specular',doc['extensionsUsed']);self.assertIn('specularColorTexture',material['extensions']['KHR_materials_specular']);texture=doc['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']];im=doc['images'][texture['source']];view=doc['bufferViews'][im['bufferView']]
         with Image.open(io.BytesIO(b[view['byteOffset']:view['byteOffset']+view['byteLength']])) as image:self.assertEqual(image.getpixel((0,0))[3],180)
+    def test_metallic_and_height_maps_travel_into_the_object_and_materials_can_be_removed(self):
+        scene,oid,_=self.imported()
+        assignments=[{'channel':'base_color','tile':1001},{'channel':'metallic','tile':1001},{'channel':'height','tile':1001}]
+        m=self.ok(self.client.post('/api/object-materials',data={'name':'Brushed steel','kind':'standard','assignments':json.dumps(assignments)},files=[('files',(f'map{i}.png',png(c),'image/png')) for i,c in enumerate([(180,180,190),(230,230,230),(90,90,90)])]))
+        self.assertTrue(m['metallic']);self.assertIn('height',m['channels'])
+        packed=np.asarray(Image.open(io.BytesIO(self.client.get('/api/object-materials/'+m['id']+'/metallic_roughness').content)))
+        self.assertEqual(int(packed[...,2].mean()),230,'metallic is packed into blue')
+        self.assertEqual(self.client.get('/api/object-materials/'+m['id']+'/height').status_code,200)
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}))
+        folder=Path(self.temp.name)/'objects'/oid;d,_=NG.read(folder/'material-derived.glb');material=next(x for x in d['materials'] if x.get('name')=='Brushed steel')
+        self.assertEqual(material['pbrMetallicRoughness']['metallicFactor'],1);self.assertIn('height',material['extras'])
+        # In use: removal asks first, then restores the slot.
+        refused=self.client.delete('/api/object-materials/'+m['id']);self.assertEqual(refused.status_code,409);self.assertEqual(refused.json()['detail']['objects'][0]['id'],oid)
+        removed=self.ok(self.client.delete('/api/object-materials/'+m['id']+'?force=true'));self.assertEqual(removed['restored'][0]['id'],oid)
+        self.assertFalse((folder/'material-overrides.json').exists() and json.loads((folder/'material-overrides.json').read_text()).get('0'))
+        self.assertNotIn(m['id'],{x['id'] for x in self.ok(self.client.get('/api/object-materials'))['materials']})
+        self.assertIsNone(self.ok(self.client.get(f'/api/objects/{oid}/materials'))['slots'][0]['replacement'])
+        self.assertEqual(self.client.delete('/api/object-materials/'+m['id']).status_code,404)
+
+    def test_plain_white_clears_a_slot_and_restore_brings_the_original_back(self):
+        scene,oid,_=self.imported()
+        folder=Path(self.temp.name)/'objects'/oid
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'));original=slots['slots'][0]['name']
+        slots=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':'plain'}))
+        self.assertEqual(slots['slots'][0]['replacement'],'plain')
+        d,_=NG.read(folder/'material-derived.glb');ref=json.loads((folder/'native-ref.json').read_text())
+        used=[d['materials'][p['material']] for n in ref['nodes'] for p in d['meshes'][d['nodes'][n]['mesh']]['primitives'] if p.get('material',-1)>=0]
+        plain=[m for m in used if m.get('name')=='Plain white'];self.assertTrue(plain)
+        self.assertEqual(plain[0]['pbrMetallicRoughness'],{'baseColorFactor':[1,1,1,1],'metallicFactor':0,'roughnessFactor':.8},'no images')
+        self.assertNotIn('normalTexture',plain[0])
+        slots=self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':None}))
+        self.assertIsNone(slots['slots'][0]['replacement']);self.assertEqual(slots['slots'][0]['name'],original)
+        self.assertEqual(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':'Plain'}).status_code,400)
+
+    def test_node_edits_replace_delete_and_disconnect_maps_everywhere_and_unique_copies_stay_separate(self):
+        scene,oid,_=self.imported()
+        assignments=[{'channel':'base_color','tile':1001},{'channel':'roughness','tile':1001},{'channel':'height','tile':1001}]
+        m=self.ok(self.client.post('/api/object-materials',data={'name':'Plaster','kind':'standard','assignments':json.dumps(assignments)},files=[('files',(f'm{i}.png',png(c),'image/png')) for i,c in enumerate([(200,40,40),(60,60,60),(90,90,90)])]))
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':m['id']}))
+        folder=Path(self.temp.name)/'objects'/oid;lib=Path(self.temp.name)/'object-materials'/m['id']
+        # Older materials split into per-channel sources on first view.
+        rough=np.asarray(Image.open(io.BytesIO(self.client.get(f"/api/object-materials/{m['id']}/source/roughness").content)))
+        self.assertEqual(int(rough.mean()),60)
+        self.assertEqual(self.client.get(f"/api/object-materials/{m['id']}/source/metallic").status_code,404)
+        ops=[{'op':'replace','channel':'normal','file':0,'normal_convention':'opengl'},{'op':'unlink','channel':'roughness'},{'op':'remove','channel':'height'},{'op':'replace','channel':'base_color','file':1}]
+        result=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps(ops)},files=[('files',('n.png',png((128,128,255)),'image/png')),('files',('b.png',png((10,200,10)),'image/png'))]))
+        meta=result['material'];self.assertEqual(result['objects'],[oid])
+        self.assertIn('normal',meta['channels']);self.assertNotIn('height',meta['channels']);self.assertNotIn('height',meta['sources'])
+        self.assertEqual(meta['unlinked'],['roughness']);self.assertIn('roughness',meta['sources'],'a disconnected map is kept')
+        packed=np.asarray(Image.open(lib/'metallic_roughness.png'));self.assertEqual(int(packed[...,1].mean()),128,'disconnected roughness renders at 0.5')
+        self.assertEqual(tuple(np.asarray(Image.open(lib/'base_color.png'))[0,0][:3]),(10,200,10))
+        self.assertFalse((lib/'height.png').exists())
+        d,b=NG.read(folder/'material-derived.glb');mat=next(x for x in d['materials'] if x.get('name')=='Plaster')
+        self.assertIn('normalTexture',mat);self.assertNotIn('relief',mat.get('extras',{}),'deleted height is gone from the object');self.assertIn('original_material',mat['extras'])
+        # Connect roughness again.
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'roughness'}])}))['material']
+        self.assertEqual(meta['unlinked'],[]);self.assertEqual(int(np.asarray(Image.open(lib/'metallic_roughness.png'))[...,1].mean()),60)
+        # The Alpha wire: deleting it makes the material opaque and keeps the base colour.
+        buf=io.BytesIO();Image.new('RGBA',(16,16),(200,40,40,90)).save(buf,'PNG')
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'replace','channel':'base_color','file':0}])},files=[('files',('a.png',buf.getvalue(),'image/png'))]))['material']
+        self.assertTrue(meta['has_alpha']);self.assertTrue(meta['source_alpha'])
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'unlink','channel':'alpha'}])}))['material']
+        self.assertEqual(meta['unlinked'],['alpha']);self.assertFalse(meta['has_alpha']);self.assertTrue(meta['source_alpha'],'the image keeps its alpha')
+        pixel=np.asarray(Image.open(lib/'base_color.png'))[0,0];self.assertEqual(tuple(pixel[:3]),(200,40,40));self.assertEqual(int(pixel[3]),255)
+        d,b=NG.read(folder/'material-derived.glb');mat=next(x for x in d['materials'] if x.get('name')=='Plaster');self.assertNotEqual(mat.get('alphaMode'),'BLEND')
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'alpha'}])}))['material']
+        self.assertEqual(meta['unlinked'],[]);self.assertTrue(meta['has_alpha']);self.assertEqual(int(np.asarray(Image.open(lib/'base_color.png'))[0,0][3]),90)
+        self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'remove','channel':'alpha'}])}).status_code,400)
+        # Bad edits change nothing.
+        before=(lib/'material.json').read_text()
+        self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'height'}])}).status_code,400)
+        self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'replace','channel':'normal','file':0}])},files=[('files',('n.png',png((1,2,3)),'image/png'))]).status_code,400)
+        self.assertEqual((lib/'material.json').read_text(),before)
+        # A unique copy for this object: editing it leaves the original alone.
+        copy=self.ok(self.client.post(f"/api/object-materials/{m['id']}/duplicate",json={}))
+        self.assertNotEqual(copy['id'],m['id']);self.assertTrue(copy['name'].endswith('(unique)'))
+        slots=self.ok(self.client.get(f'/api/objects/{oid}/materials'))
+        self.ok(self.client.post(f'/api/objects/{oid}/materials/0',json={'revision':slots['revision'],'material_id':copy['id']}))
+        self.ok(self.client.post(f"/api/object-materials/{copy['id']}/edit",data={'ops':json.dumps([{'op':'remove','channel':'normal'}])}))
+        self.assertIn('normal',json.loads((lib/'material.json').read_text())['channels'])
+
+    def test_traffic_settings_are_kept_per_scene_and_validated(self):
+        self.assertEqual(self.ok(self.client.get('/api/traffic/generated')),{})
+        data={'settings':{'enabled':True,'cars':40},'drawn':[{'id':'d1','pts':[[0,0,0],[10,0,0]],'width_m':7,'lanes':[1,1]}],'placed':[]}
+        self.ok(self.client.post('/api/traffic/imported_abc',json=data))
+        self.assertEqual(self.ok(self.client.get('/api/traffic/imported_abc')),data)
+        self.ok(self.client.post('/api/traffic/fleet',json={'cars':['sedan','bus'],'people':['casual']}))
+        self.assertEqual(self.ok(self.client.get('/api/traffic/fleet'))['cars'],['sedan','bus'])
+        for key,body in [('../x',{}),('imported_abc',{'evil':1}),('imported_abc',{'drawn':'nope'}),('imported_abc',{'settings':[1]})]:
+            self.assertIn(self.client.post('/api/traffic/'+key,json=body).status_code,(400,404,405))
+
     def test_material_ambiguous_duplicate_and_invalid_images_are_rejected(self):
         self.assertEqual(self.client.post('/api/object-materials/recognize',json={'filenames':['a_BaseColor.1001.png','b_BaseColor.1001.png'],'kind':'udim'}).status_code,400)
         r=self.client.post('/api/object-materials',data={'assignments':json.dumps([{'channel':'normal'}])},files={'files':('bad.png',b'not an image','image/png')});self.assertEqual(r.status_code,400)
@@ -244,9 +386,31 @@ class StudioUpdates(unittest.TestCase):
         for i,(x,z,w,d) in enumerate([(0,0,10,2),(0,8,10,2),(0,2,2,6),(8,2,2,6),(14,0,2,2)]):
             pos=np.array([[x,i*.25,z],[x+w,i*.25,z],[x+w,i*.25,z+d],[x,i*.25,z+d]])
             meshes.append({'name':'Surface '+str(i),'primitives':[{'positions':pos,'indices':np.array([[0,2,1],[0,3,2]],dtype=np.uint32),'normals':np.tile([0,1,0],(4,1)),'material':0}]})
-        M3.write_glb_scene(source,meshes,[{'pbrMetallicRoughness':{'baseColorFactor':[.5,.8,.2,1]}}],[]);result=bake(source,folder,512,.03)
+        M3.write_glb_scene(source,meshes,[{'pbrMetallicRoughness':{'baseColorFactor':[.5,.8,.2,1]}}],[]);result=bake(source,folder,512,0,holes=True)
         scene=trimesh.load(folder/'shape.glb',force='scene',process=False);mesh=next(iter(scene.geometry.values()));silhouette=unary_union([Polygon(mesh.vertices[f][:,[0,2]]) for f in mesh.faces]);self.assertFalse(silhouette.contains(Point(-3,0)));self.assertTrue(silhouette.contains(Point(-7,0)));self.assertTrue(silhouette.contains(Point(7,-4)));self.assertAlmostEqual(silhouette.area,68,delta=1);self.assertLess(result['output_triangles'],80)
         with Image.open(folder/'height.png') as im:self.assertEqual(im.getextrema(),(0,255))
+    def test_geometry_outline_is_exact_and_filled_by_default_without_decimation(self):
+        from app.layout_geometry import bake
+        import trimesh
+        from shapely.geometry import Point,Polygon
+        from shapely.ops import unary_union
+        folder=Path(self.temp.name)/'outline-only';folder.mkdir();source=folder/'source.glb';meshes=[]
+        for i,(x,z,w,d) in enumerate([(0,0,10,2),(0,8,10,2),(0,2,2,6),(8,2,2,6),(14,0,2,2)]):
+            pos=np.array([[x,0,z],[x+w,0,z],[x+w,0,z+d],[x,0,z+d]],float)
+            meshes.append({'name':'Surface '+str(i),'primitives':[{'positions':pos,'indices':np.array([[0,2,1],[0,3,2]],dtype=np.uint32),'normals':np.tile([0,1,0],(4,1)),'material':0}]})
+        # A 400-point curved edge must survive as it is: no vertex budget simplifies it away.
+        angles=np.linspace(0,np.pi,400);arc=np.column_stack([8+3*np.cos(angles),np.zeros(400),-3*np.sin(angles)]);fan=np.vstack([[8,0,0],arc])
+        meshes.append({'name':'Curved apron','primitives':[{'positions':fan,'indices':np.array([[0,i+1,i+2] for i in range(399)],dtype=np.uint32),'normals':np.tile([0,1,0],(400+1,1)),'material':0}]})
+        M3.write_glb_scene(source,meshes,[{'pbrMetallicRoughness':{'baseColorFactor':[.5,.8,.2,1]}}],[]);result=bake(source,folder,512)
+        scene=trimesh.load(folder/'shape.glb',force='scene',process=False);mesh=next(iter(scene.geometry.values()))
+        # The plane is centred on the source bounds (x 0..16, z -3..10); compare in source coordinates.
+        silhouette=unary_union([Polygon(mesh.vertices[f][:,[0,2]]+[8,3.5]) for f in mesh.faces])
+        self.assertTrue(silhouette.contains(Point(5,5)),'interior courtyards are filled: only the outline is kept')
+        self.assertTrue(silhouette.contains(Point(15,1)),'a separate island keeps its own outline');self.assertFalse(silhouette.contains(Point(12,1)),'the gap between islands is not bridged')
+        self.assertTrue(silhouette.contains(Point(8,-2.9)),'the curved edge is kept to its full extent')
+        self.assertEqual(result['outline'],'exact');self.assertGreater(result['outline_vertices'],300,'no vertex budget decimates the curve')
+        truth=unary_union([Polygon([(0,0),(10,0),(10,10),(0,10)]),Polygon([(14,0),(16,0),(16,2),(14,2)]),Polygon(np.vstack([[8,0],arc[:,[0,2]]]))])
+        self.assertAlmostEqual(silhouette.area,truth.area,delta=1e-3);self.assertLess(silhouette.symmetric_difference(truth).area,1e-3)
     def test_geometry_material_bake_does_not_flip_uvs_or_darken_default_white_factor(self):
         from app.layout_geometry import bake
         folder=Path(self.temp.name)/'uv-bake';folder.mkdir();source=folder/'source.glb';image=Image.new('RGB',(2,2));image.putdata([(255,0,0),(0,255,0),(0,0,255),(255,255,0)]);raw=io.BytesIO();image.save(raw,'PNG');uv=np.array([[0,0],[1,0],[1,1],[0,1]],float)

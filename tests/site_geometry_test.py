@@ -16,6 +16,13 @@ from app import buildings
 def sample():return json.loads((ROOT/'tests/fixtures/site-v2.json').read_text())
 
 class SiteGeometryTests(unittest.TestCase):
+    def test_plot_boundary_roundtrip_does_not_change_export_geometry(self):
+        b=sample();before=site_boxes(b);b['site']['plot']={'x':0,'z':0,'w':40,'l':30}
+        saved=check(b);self.assertEqual(saved['site']['plot'],b['site']['plot']);self.assertEqual(site_boxes(saved),before)
+        for plot in ({'x':0,'z':0,'w':0,'l':30},{'x':4999,'z':0,'w':40,'l':30}):
+            bad=deepcopy(b);bad['site']['plot']=plot
+            with self.assertRaises(ValueError):check(bad)
+
     def test_schema_roundtrip_and_site_identity_relationships(self):
         b=sample();self.assertEqual(check(b),b);self.assertEqual(elevation(b,0),.8);self.assertEqual(elevation(b,1),3.8)
         broken=deepcopy(b);broken['site']['decks'][0]['id']=b['storeys'][0]['id']

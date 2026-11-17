@@ -1,6 +1,8 @@
 import {createStudioNavigation} from './studio-navigation.js';
 import {createModularEditor} from './modular-editor.js';
 import {createUnitBuilding} from './unit-preset.js';
+import {createPartInspector} from './part-inspector.js';
+import {generateStorey,outlineOf,unitList,cleanOutline,newSeed,HEIGHTS as APT_HEIGHTS} from './apartment-generator.js';
 import {createStairEditor} from './stair-editor.js';
 import {roofGeometry,roofSurfaces,setRoof} from './roof-model.js';
 import {createRoofEditor} from './roof-editor.js';
@@ -17,8 +19,17 @@ import {createFeatureEditor} from './feature-editor.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createBuildingShell } from './building-shell.js';
+import { createBuildingWorkflow } from './building-workflow.js';
+import { newFloorFromOutline } from './floor-workflow.js';
+import { createStarterHouse } from './building-presets.js';
 import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, storeyRoomBoxes, geometryError } from './room-geometry.js';
 import {foundationHeight,siteBoxes} from './site-model.js';
+import {createSiteDrawing} from './site-drawing.js';
+import {createWallTool} from './wall-tool.js';
+import {createRoomWidget} from './room-widget.js';
+import {siteOf} from './site-model.js';
+import {isRun} from './wall-graph.js';
+import {createSurfacePainter} from './surface-paint-editor.js';
 import {createSiteEditor} from './site-editor.js';
 import {createWallEditor} from './wall-editor.js';
 import {createPlanEditor} from './plan-editor.js';
@@ -40,7 +51,7 @@ const say = (text, kind) => window.dispatchEvent(new CustomEvent('rta-log', { de
 const ORDINALS = ['Ground', 'First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth',
                   'Tenth', 'Eleventh', 'Twelfth', 'Thirteenth', 'Fourteenth', 'Fifteenth', 'Sixteenth',
                   'Seventeenth', 'Eighteenth', 'Nineteenth', 'Twentieth'];
-const levelName = (lv, i) => lv[i].kind === 'roof' ? 'Roof' : i < ORDINALS.length ? `${ORDINALS[i]} floor` : `Floor ${i}`;
+const levelName = (lv, i) => lv[i].kind === 'roof' ? 'Roof' : lv[i].generator?.kind === 'roof' ? 'Roof terrace' : i < ORDINALS.length ? `${ORDINALS[i]} floor` : `Floor ${i}`;
 const COLOURS = { ground: 0xccb08c, floors: [0xdbd9d1, 0xc2c9d4], roof: 0x737880 };
 const colourOf = (lv, i) => lv[i].kind === 'roof' ? COLOURS.roof : i === 0 ? COLOURS.ground : COLOURS.floors[(i - 1) % 2];
 const hex = c => '#' + c.toString(16).padStart(6, '0');
@@ -48,7 +59,7 @@ const HEIGHT = { ground: 4, floor: 3, roof: 1 };            // a new level's hei
 const SNAP_M = 0.5, MIN_M = 1;
 // Snapping while drawing, kept in this browser: to the edges of the floor below (within reach,
 // metres) and to the half-metre grid. Ctrl or Alt held while drawing: free, to the centimetre
-const SNAP = { below: true, reach: 1.0, grid: true };
+const SNAP = { below: false, reach: 1.0, grid: true };   // the Snap choice: Grid
 try{ Object.assign(SNAP, JSON.parse(localStorage.getItem('rta.building.snap') || '{}')); }catch(_){}
 const saveSnap = () => { try{ localStorage.setItem('rta.building.snap', JSON.stringify(SNAP)); }catch(_){} };
 const SIDES = { x0: 'left', x1: 'right', z0: 'front', z1: 'back' };
@@ -77,8 +88,8 @@ function belowOf(lv, i){
 
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
-            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'all',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
-let modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
+            editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'below',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
+let siteDrawing=null,wallTool=null,roomWidget=null,painter=null,workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -168,7 +179,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(host);
 resize();
-function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); }
+function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); roomWidget?.render(); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
   if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging||B.stairTool||B.stairDragging||stairEditor?.active()))cancelDraw();
@@ -244,7 +255,7 @@ function build(){
         }
         all.expandByObject(mesh);
       }
-    }else if(!rectOf(l)){
+    }else if(!rectOf(l)&&!(l.workshop||[]).some(isRun)){
       // not drawn yet: a ghost of its height on the footprint of the level below, so what stands
       // above it (the roof) does not seem to float
       const fb = belowOf(lv, i), r = fb ? fb.rect : { x: 0, z: 0, w: 6, l: 6 }, sel = i === B.sel;
@@ -302,6 +313,11 @@ function fit(){
   scene.fog.near = r * 4; scene.fog.far = r * 4 + 160;
 }
 $('#btnBdFit').addEventListener('click', fit);
+// Top: look straight down on the active floor, north (−Z) up, for drawing plans.
+{const top=document.createElement('button');top.type='button';top.className='dc-tool';top.id='btnBdTop';top.title='Look straight down on the building (plan view)';
+ top.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16M12 4v16"/></svg><span>Top</span>';
+ $('#btnBdFit').after(top);
+ top.addEventListener('click',()=>{const all=build(),plot=B.cur?siteOf(B.cur).plot:null,y=B.cur&&B.sel>=0?baseOf(B.cur.storeys,B.sel):0;let x=0,z=0,size=30;if(plot){x=plot.x;z=plot.z;size=Math.max(plot.w,plot.l)*1.1;}else if(!all.isEmpty()){const c=all.getCenter(new THREE.Vector3()),d=all.getSize(new THREE.Vector3());x=c.x;z=c.z;size=Math.max(d.x,d.z)*1.4+4;}const h=size/2/Math.tan(camera.fov*Math.PI/360)/Math.min(1,camera.aspect);controls.target.set(x,y,z);camera.position.set(x,y+h,z+1e-3);camera.near=Math.max(.05,h/500);camera.far=h*60+1000;camera.updateProjectionMatrix();controls.update();});}
 function renderSnap(){
   $('#btnSnap').setAttribute('aria-pressed', SNAP.below ? 'true' : 'false');
   $('#snapBelow').checked = SNAP.below; $('#snapGrid').checked = SNAP.grid;
@@ -313,6 +329,13 @@ function setSnap(key, v){
   if(key === 'below') say(v ? `Snap on: a rectangle's edges within ${m(SNAP.reach)} m of the floor below's edges go onto them.` : 'Snap off: rectangles are drawn without the floor below\'s edges.');
 }
 $('#btnSnap').addEventListener('click', () => setSnap('below', !SNAP.below));
+// Snap (one mode at a time), in the View toolbar group and shared with Free build:
+// Grid (0.5 m), Edges or Points of the walls and the floor below, or Off.
+const snapMode=document.createElement('label');snapMode.className='dc-check';snapMode.title='Snap while drawing. Hold Ctrl or Alt to draw freely.';
+snapMode.innerHTML='Snap <select id="snapMode"><option value="grid">Grid (0.5 m)</option><option value="edges">Edges</option><option value="points">Points (corners)</option><option value="off">Off</option></select>';
+$('#btnSnap').before(snapMode);$('#btnSnap').hidden=true;
+$('#snapMode').addEventListener('change',()=>{const v=$('#snapMode').value;SNAP.grid=v==='grid';SNAP.below=v==='edges'||v==='points';renderAll();});
+let partInspector=null;
 $('#snapBelow').addEventListener('change', () => setSnap('below', $('#snapBelow').checked));
 $('#snapGrid').addEventListener('change', () => setSnap('grid', $('#snapGrid').checked));
 $('#snapReach').addEventListener('input', () => {
@@ -384,11 +407,12 @@ function startDraw(i, mode = null){
   belowLine.visible = !!bc;
   renderAll();
 }
-function endDraw(){ B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
+function endDraw(){ polyLine.visible = false; B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
+  const surfaceActive=B.siteTool||B.paintTool||B.siteDragging||B.paintDragging||B.wallGraphTool;siteDrawing?.cancel();wallTool?.cancel();roomWidget?.cancel();painter?.cancel();
   modularEditor?.cancel();
   const stairActive=B.stairTool||B.stairDragging||stairEditor?.active(),openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;stairEditor?.cancel(false);featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
-  if(!B.draw){if(stairActive||openingActive||wallActive||featureActive)renderAll();return;}
+  if(!B.draw){if(surfaceActive||stairActive||openingActive||wallActive||featureActive)renderAll();return;}
   const d = B.draw;
   if(d.start){ B.cur.storeys[d.i] = JSON.parse(JSON.stringify(d.before)); if(!d.created) B.undo.pop(); }
   if(d.created){ B.sel = restore(B.cur, d.creation); B.undo.pop(); }
@@ -416,6 +440,10 @@ function drawMessage(){
 }
 host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
+  if(siteDrawing?.pointerDown(e))return;
+  if(wallTool?.pointerDown(e))return;
+  if(roomWidget?.pointerDown(e))return;
+  if(painter?.pointerDown(e))return;
   if(modularEditor?.pointerDown(e))return;
   if(stairEditor?.pointerDown(e))return;
   if(featureEditor?.pointerDown(e))return;
@@ -436,12 +464,17 @@ host.addEventListener('pointerdown', e => {
   B.press = { x: e.clientX, y: e.clientY };                       // a click (not a drag) picks a level
 }, true);
 window.addEventListener('pointermove', e => {
+  if(siteDrawing?.pointerMove(e))return;
+  if(wallTool?.pointerMove(e))return;
+  if(roomWidget?.pointerMove(e))return;
+  if(painter?.pointerMove(e))return;
   if(modularEditor?.pointerMove(e))return;
   if(stairEditor?.pointerMove(e))return;
   if(featureEditor?.pointerMove(e))return;
   if(wallEditor?.pointerMove(e))return;
   if(openingEditor?.dragMove(e))return;
   const d = B.draw;
+  if(d && !d.start && d.mode === 'apartment' && d.poly?.length){ showPoly(e); return; }
   if(!d || !d.start) return;
   const lv = B.cur.storeys, p = onPlane(e, baseOf(lv, d.i));
   if(!p) return;
@@ -449,17 +482,31 @@ window.addEventListener('pointermove', e => {
   const x = snap(p.x, d.edges.x, free(e)).v, z = snap(p.z, d.edges.z, free(e)).v;
   const [x0, x1] = [Math.min(d.start[0], x), Math.max(d.start[0], x)], [z0, z1] = [Math.min(d.start[1], z), Math.max(d.start[1], z)];
   d.tooSmall = x1-x0 < Math.max(MIN_M,2*d.thickness+0.5) || z1-z0 < Math.max(MIN_M,2*d.thickness+0.5);
-  const r = {x:(x0+x1)/2,z:(z0+z1)/2,w:Math.max(d.mode === 'room' ? 2*d.thickness+0.5 : 0.5,x1-x0),l:Math.max(d.mode === 'room' ? 2*d.thickness+0.5 : 0.5,z1-z0)};
-  try { if(d.mode === 'room') setRectangleRoom(lv[d.i],r,d.thickness); else setFootprint(lv[d.i],r);lv[d.i].free_build=false;siteBoxes(B.cur); } catch(error) { d.tooSmall = true; }
+  const r = {x:(x0+x1)/2,z:(z0+z1)/2,w:Math.max(d.mode !== 'footprint' ? 2*d.thickness+0.5 : 0.5,x1-x0),l:Math.max(d.mode !== 'footprint' ? 2*d.thickness+0.5 : 0.5,z1-z0)};
+  if(d.mode === 'apartment' && d.poly?.length) return;
+  try { if(d.mode === 'room' || d.mode === 'apartment') setRectangleRoom(lv[d.i],r,d.thickness); else setFootprint(lv[d.i],r);lv[d.i].free_build=false;siteBoxes(B.cur); } catch(error) { d.tooSmall = true; }
   build(); showSnapped(d, baseOf(lv, d.i)); renderMsg();
 });
 window.addEventListener('pointerup', e => {
+  if(siteDrawing?.pointerUp(e))return;
+  if(wallTool?.pointerUp(e))return;
+  if(roomWidget?.pointerUp(e))return;
+  if(painter?.pointerUp(e))return;
   if(modularEditor?.pointerUp(e))return;
   if(stairEditor?.pointerUp(e))return;
   if(featureEditor?.pointerUp(e))return;
   if(wallEditor?.pointerUp(e))return;
   if(openingEditor?.dragUp(e))return;
   const d = B.draw;
+  if(d && d.start && d.mode === 'apartment'){
+    const lv = B.cur.storeys, r = rectOf(lv[d.i]);
+    d.start = null;
+    if(!d.moved || d.poly.length){ lv[d.i] = JSON.parse(JSON.stringify(d.before)); build(); apartmentCorner(e); renderMsg(); return; }
+    lv[d.i] = JSON.parse(JSON.stringify(d.before));
+    if(!r || d.tooSmall){ say(`Too small: drag a rectangle at least ${MIN_M} m each way.`, 'bad'); build(); renderMsg(); return; }
+    finishApartmentDraw([[r.x-r.w/2,r.z-r.l/2],[r.x+r.w/2,r.z-r.l/2],[r.x+r.w/2,r.z+r.l/2],[r.x-r.w/2,r.z+r.l/2]]);
+    return;
+  }
   if(d && d.start){
     const lv = B.cur.storeys, r = rectOf(lv[d.i]), name = levelName(lv, d.i);
     d.start = null;
@@ -481,6 +528,7 @@ window.addEventListener('pointerup', e => {
     if(moved > 4 || e.target !== renderer.domElement) return;
     if(B.openingTool){openingEditor.place(e);return;}
     const hit=hitAt(e);
+    partInspector?.select(hit);
     if(hit){if(stairEditor?.selectHit(hit))return;if(featureEditor?.selectHit(hit)){renderAll();return;}if(siteEditor?.selectHit(hit))return;openingEditor.selectHit(hit);renderAll();}
   }
 });
@@ -490,6 +538,11 @@ host.addEventListener('pointerleave',()=>{openingEditor?.leave();stairEditor?.le
 window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
+  if(wallTool?.key(e))return;
+  if(roomWidget?.key(e))return;
+  if(e.key==='Escape'&&B.wallGraphTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
+  if(e.key.toLowerCase()==='f'&&(B.openingTool||B.openingId)&&!B.paintTool&&!B.siteTool&&!B.wallTool&&!B.featureTool&&!B.stairTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();if(B.openingTool)openingEditor.flipPending();else $('#btnOpeningFlip').click();return;}
+  if(e.key==='Escape'&&(B.siteTool||B.paintTool)&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
   if((e.key==='Escape'||e.key==='Enter')&&B.wallTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Escape'&&(B.featureTool||B.featureDragging)){e.preventDefault();cancelDraw();return;}
   if(e.key==='Escape'&&stairEditor?.active()){e.preventDefault();cancelDraw();return;}
@@ -516,26 +569,26 @@ function pushUndo(){
 }
 function undo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){ cancelDraw(); return; }
+  if(B.siteDragging || B.paintDragging || B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){ cancelDraw(); return; }
   if(!B.undo.length) return;
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
   B.redo.push(snapshot(B.cur, B.sel));
   B.sel = restore(B.cur, previous); B.openingId=previous.selected_opening_id || null; B.roomId=previous.selected_room_id||null;
-  say('Undone.');
+  say('Undone.');partInspector?.render();
   wallEditor?.clearFeedback();
   changed();
 }
 $('#btnBdUndo').addEventListener('click', undo);
 function redo(){
   if(!B.cur) return;
-  if(B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){cancelDraw();return;}
+  if(B.siteDragging || B.paintDragging || B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){cancelDraw();return;}
   if(!B.redo.length) return;
   const next = takeHistory(B.redo, B.cur);
   if(!next){ renderAll(); return; }
   B.undo.push(snapshot(B.cur, B.sel));
   B.sel = restore(B.cur, next); B.openingId=next.selected_opening_id || null; B.roomId=next.selected_room_id||null;
-  say('Redone.');wallEditor?.clearFeedback(); changed();
+  say('Redone.');partInspector?.render();wallEditor?.clearFeedback(); changed();
 }
 $('#btnBdRedo').addEventListener('click', redo);
 function changed(){
@@ -615,6 +668,8 @@ function renderList(){
     box.appendChild(it);
   });
   editorShell?.render();
+  siteDrawing?.render();
+  workflow?.render();
 }
 $('#btnBdNew').addEventListener('click', async () => {
   if(modularEditor?.documents){await modularEditor.documents.newTab();return;}
@@ -659,7 +714,7 @@ const buildingPropertiesEditor=window.createBuildingPropertyEditor();
 unitPropertiesButton.onclick=()=>{if(!B.cur||B.exporting)return;buildingPropertiesEditor.open({title:'Building & units',model:B.cur,properties:{...(B.cur.properties||{}),name:B.cur.properties?.name||B.cur.name},note:'Assign rooms to each apartment. Publish with Use as object / Update object and export a new HTML scene.',onSave:async properties=>{pushUndo();B.cur.properties=properties;if(properties.name)B.cur.name=properties.name.slice(0,80);changed();}});};
 
 // ----------------------------------------------------------------- presets
-const PRESETS = [{id:'apartments',name:'Apartment building',title:'Three floors, two apartments per floor, editable room assignments and galleries'},{id:'room',name:'Rectangular room',title:'Draw four real walls and a floor slab'}, { id: 'block', name: 'Simple block', title: 'Every level a box: draw its rectangle, set its height' }];
+const PRESETS = [{id:'starter-house',name:'Starter house',title:'Ready to edit: two floors, door, windows, stone finishes and a gable roof'},{id:'apartments',name:'Apartment building',title:'Three floors, two apartments per floor, editable room assignments and galleries'},{id:'room',name:'Rectangular room',title:'Draw four real walls and a floor slab'}, { id: 'block', name: 'Simple block', title: 'Every level a box: draw its rectangle, set its height' }];
 const presetIcon = '<svg viewBox="0 0 54 44" aria-hidden="true"><path d="M8 38 L8 26 L46 26 L46 38 Z" fill="#ccb08c"/><path d="M12 26 L12 15 L42 15 L42 26 Z" fill="#dbd9d1"/>'
   + '<path d="M12 15 L12 7 L42 7 L42 15 Z" fill="#c2c9d4"/><path d="M10 7 L10 4 L44 4 L44 7 Z" fill="#737880"/></svg>';
 function renderPresets(){
@@ -669,12 +724,22 @@ function renderPresets(){
     b.type = 'button'; b.className = 'bd-preset'; b.title = p.title; b.disabled = B.exporting || !!B.draw || !!geometryError(B.cur);
     b.setAttribute('aria-pressed', B.cur && B.cur.preset === p.id ? 'true' : 'false');
     b.innerHTML = presetIcon + `<span>${p.name}</span>`;
+    const note=document.createElement('small');note.textContent={ 'starter-house':'Ready to edit · 2 floors + roof',apartments:'Generate shops and apartments',room:'Draw walls and a floor slab',block:'Simple solid volumes'}[p.id];b.append(note);
     b.addEventListener('click', () => usePreset(p));
     box.appendChild(b);
   });
 }
 function usePreset(p){
-  if(p.id==='apartments'){if(B.exporting||B.draw)return;if(B.cur?.storeys.length){say('Choose New building before creating the apartment preset.');return;}const previous=B.cur;B.cur=createUnitBuilding('Apartment building '+(B.list.length+1));if(previous){B.cur.id=previous.id;B.cur.revision=previous.revision;B.cur.defaults.wall_asset_id=previous.defaults.wall_asset_id||null;}B.sel=0;B.undo=[];B.redo=[];B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();say('Apartment building: 3 floors, 2 units per floor. Use Building & units to edit assignments, availability and galleries.','ok');return;}
+  if(p.id==='starter-house'){
+    if(B.exporting||B.draw)return;
+    if(B.cur?.storeys.length){say('Choose New building before adding a starter house. Your current design is kept.');return;}
+    cancelDraw();const previous=B.cur,next=createStarterHouse('Starter house '+(B.list.length+1));
+    if(previous){next.id=previous.id;next.revision=previous.revision;next.defaults.wall_asset_id=previous.defaults.wall_asset_id||null;}
+    B.cur=previous||{...next,storeys:[]};pushUndo();Object.assign(B.cur,next);
+    B.sel=0;B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();
+    say('Starter house ready: two floors, door, windows, finishes and a gable roof. Select a floor, then use Details or Finish.','ok');return;
+  }
+  if(p.id==='apartments'){if(B.exporting||B.draw)return;if(B.cur?.storeys.length){say('Choose New building before creating the apartment preset.');return;}const previous=B.cur;B.cur=createBuilding('Apartment building '+(B.list.length+1),'apartments');B.cur.properties={units:[]};if(previous){B.cur.id=previous.id;B.cur.revision=previous.revision;B.cur.defaults.wall_asset_id=previous.defaults.wall_asset_id||null;}B.cur.storeys=[createStorey('floor',APT_HEIGHTS.ground)];B.sel=0;B.undo=[];B.redo=[];B.sent=null;B.loadedLegacy=false;B.exportRevision=null;changed();fit();beginApartmentDraw(0);return;}
   if(p.id === 'room'){ beginRoom(); return; }
   if(!B.cur){
     const n = B.list.length + 1;
@@ -688,7 +753,57 @@ function usePreset(p){
   if(B.cur.preset !== p.id){ B.cur.preset = p.id; changed(); }
 }
 
+// ----------------------------------------------------------------- apartment preset
+// The ground floor (and any later redraw) is drawn like a room: drag two corners for a
+// rectangle, or click corner after corner for an L or other right-angled shape. Each storey is
+// then filled: shops facing the front, apartments above, a roof terrace with rooftop items.
+const polyLine=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x4fe08a,depthTest:false}));polyLine.renderOrder=40;polyLine.visible=false;
+function beginApartmentDraw(i){
+  if(!B.cur||B.exporting)return;cancelDraw();
+  const lv=B.cur.storeys,creation=snapshot(B.cur,B.sel);pushUndo();
+  const original=lv[i];lv[i]={...createStorey('floor',original.height_m||APT_HEIGHTS.ground),id:original.id};B.sel=i;
+  startDraw(i,'apartment');Object.assign(B.draw,{created:true,creation,poly:[],kind:original.generator?.kind||(i===0?'ground':'apartments')});
+  if(!polyLine.parent)scene.add(polyLine);
+  say(`${levelName(lv,i)}: drag two outside corners for a rectangle, or click corner after corner for an L or other shape and click the first corner to close it. Esc cancels.`);
+}
+function apartmentContext(i,kind){const lv=B.cur.storeys,ground=lv.find(s=>s.generator?.kind==='ground');return {thickness:B.cur.defaults.wall_thickness_m||.2,core:kind==='ground'?null:ground?.generator?.core||null,number:i};}
+function generateLevel(i,kind,outline,seed=newSeed()){
+  const lv=B.cur.storeys,{storey}=generateStorey(kind,outline,{seed,...apartmentContext(i,kind)});
+  lv[i]={...storey,id:lv[i]?.id||storey.id};
+  B.cur.properties={...(B.cur.properties||{}),units:unitList(B.cur)};return lv[i];
+}
+function describeLevel(lv,i){const s=lv[i],k=s.generator?.kind,count=(n,one,many)=>`${n} ${n===1?one:many}`,shops=s.rooms.filter(r=>/^Shop \d+$/.test(r.name)).length,flats=new Set(s.rooms.map(r=>/^Apt (\d+)/.exec(r.name)?.[1]).filter(Boolean)).size,extras=(s.features||[]).length;return k==='ground'?count(shops,'shop','shops')+(s.rooms.some(r=>/lobby/i.test(r.name))?', the entrance lobby':''):k==='apartments'?count(flats,'apartment','apartments')+', '+count(extras,'balcony','balconies'):'parapet and '+count(extras,'rooftop item','rooftop items');}
+function finishApartmentDraw(outline){
+  const d=B.draw,lv=B.cur.storeys;
+  try{generateLevel(d.i,d.kind,outline);}catch(error){say(error.message,'bad');return false;}
+  polyLine.visible=false;endDraw();B.sel=d.i;changed();fit();
+  say(`${levelName(lv,d.i)}: ${describeLevel(lv,d.i)}. ${d.i===0?'Add floor stacks apartments above it, Roof adds the roof terrace. ':''}Randomize layout gives a new arrangement.`,'ok');return true;
+}
+function apartmentCorner(e){
+  const d=B.draw,lv=B.cur.storeys,y=baseOf(lv,d.i),p=onPlane(e,y);if(!p)return;
+  let c=[snap(p.x,[],free(e)).v,snap(p.z,[],free(e)).v];const last=d.poly.at(-1),first=d.poly[0];
+  // Closing is checked on the click itself (within 0.6 m, or 14 screen pixels of the first corner).
+  const r=renderer.domElement.getBoundingClientRect(),v=first&&new THREE.Vector3(first[0],y,first[1]).project(camera);
+  const closes=first&&d.poly.length>=3&&(Math.hypot(c[0]-first[0],c[1]-first[1])<Math.max(.6,SNAP_M)||v.z<1&&Math.hypot((v.x+1)/2*r.width+r.left-e.clientX,(1-v.y)/2*r.height+r.top-e.clientY)<14);
+  if(closes){
+    const poly=[...d.poly];if(!(Math.abs(last[0]-first[0])<1e-6||Math.abs(last[1]-first[1])<1e-6))poly.push([first[0],last[1]]);
+    try{cleanOutline(poly);}catch(error){say(error.message,'bad');return;}
+    finishApartmentDraw(poly);return;
+  }
+  if(last){if(Math.abs(c[0]-last[0])>Math.abs(c[1]-last[1]))c[1]=last[1];else c[0]=last[0];}
+  if(last&&Math.hypot(c[0]-last[0],c[1]-last[1])<.5)return;
+  d.poly.push(c);showPoly(e);say(`${d.poly.length} corner${d.poly.length===1?'':'s'}. Click the next corner; click the first corner to close the outline. Esc cancels.`);
+}
+function showPoly(e){
+  const d=B.draw;if(!d||d.mode!=='apartment'||!d.poly?.length){polyLine.visible=false;return;}
+  const y=baseOf(B.cur.storeys,d.i)+.06,pts=d.poly.map(([x,z])=>new THREE.Vector3(x,y,z));
+  const p=e&&onPlane(e,y-.06);if(p){const last=d.poly.at(-1);let c=[p.x,p.z];if(Math.abs(c[0]-last[0])>Math.abs(c[1]-last[1]))c[1]=last[1];else c[0]=last[0];pts.push(new THREE.Vector3(c[0],y,c[1]));}
+  polyLine.geometry.dispose();polyLine.geometry=new THREE.BufferGeometry().setFromPoints(pts);polyLine.visible=true;
+}
 function beginRoom(){
+  if(B.cur?.storeys[B.sel]?.rooms.length&&!B.exporting){
+    cancelDraw();$('#wallDrawingMode').value='room';$('#wallDrawingMode').dispatchEvent(new Event('change'));$('#btnWallStart').click();return;
+  }
   if(B.exporting || geometryError(B.cur)) return;
   cancelDraw();
   if(B.cur?.storeys[B.sel]?.rooms.length){$('#bdPlanProperties').scrollIntoView({block:'nearest'});say('Use Add joined room to extend this storey, or Add floor / Duplicate storey above for another level.');return;}
@@ -703,19 +818,32 @@ function beginRoom(){
 $('#btnRoom').addEventListener('click',beginRoom);
 
 // ----------------------------------------------------------------- levels: create, delete, move, roof
+$('#btnGroundFloor').addEventListener('click', () => {
+  if(B.exporting || B.draw || geometryError(B.cur)) return;
+  const ground=B.cur?.storeys.findIndex(s=>s.kind==='floor') ?? -1;
+  if(ground>=0){selectLevel(ground);fit();if(!rectOf(B.cur.storeys[ground]))startDraw(ground,'room');return;}
+  cancelDraw();
+  if(!B.cur){B.cur=createBuilding(`Building ${B.list.length+1}`,'room');B.loadedLegacy=false;B.exportRevision=null;B.undo=[];B.redo=[];}
+  pushUndo();B.cur.storeys.unshift(createStorey('floor',HEIGHT.ground));B.sel=0;
+  changed();startDraw(0,'room');
+  say('Ground floor: drag two corners to create walls and a floor. Then Add floor or Roof.');
+});
 $('#btnLvAdd').addEventListener('click', () => {
-  if(!B.cur) return;
-  if(B.draw) endDraw();
-  pushUndo();
-  const lv = B.cur.storeys, at = hasRoof(lv) ? lv.length - 1 : lv.length;
-  lv.splice(at, 0, createStorey('floor', at === 0 ? HEIGHT.ground : HEIGHT.floor));
-  B.sel = at;
-  say(`${levelName(lv, at)} created${hasRoof(lv) ? ', under the roof' : ''}: draw its rectangle in the viewport.`);
-  if(modularEditor?.active()){lv[at].workshop=[];lv[at].free_build=true;setFootprint(lv[at],rectOf(lv[Math.max(0,at-1)])||{x:0,z:0,w:20,l:20});changed();return;}
-  changed(); startDraw(at,B.cur.storeys.some(l=>structural(l))?'room':undefined);
+  if(!B.cur || B.exporting || B.draw || geometryError(B.cur) || B.cur.storeys.length>=200) return;
+  if(B.cur.preset === 'apartments' && B.cur.storeys.some(s => s.generator)){ addApartmentFloor(); return; }
+  const lv=B.cur.storeys,at=hasRoof(lv)?lv.length-1:lv.length,below=lv[at-1];
+  if(!below || !rectOf(below)){say('Draw the ground floor first.','bad');return;}
+  const freeBuild=!!modularEditor?.active(),draw=$('#dcFloorStart').value==='draw';
+  const next=newFloorFromOutline(B.cur,below,{height:HEIGHT.floor,freeBuild,draw});
+  // Clear tool selection before switching levels so old selections cannot edit the new floor.
+  cancelDraw();pushUndo();lv.splice(at,0,next);B.sel=at;B.roomId=null;B.openingId=null;
+  changed();fit();
+  if(draw){startDraw(at,structural(below)?'room':undefined);say(`${levelName(lv,at)}: drag two corners. The outline below is your guide.`);}
+  else say(`${levelName(lv,at)} added on the outline below${hasRoof(lv)?', under the roof':''}. ${freeBuild?'Use Free build to draw its walls.':'Use Walls to divide rooms, or Redraw footprint for another shape.'}`,'ok');
 });
 $('#btnRoof').addEventListener('click', () => {
   const lv=B.cur?.storeys;if(!lv?.length||B.exporting)return;cancelDraw();featureEditor?.clearSelection();
+  if(B.cur.preset==='apartments'&&lv.some(s=>s.generator)){addApartmentRoof();return;}
   if(hasRoof(lv)){B.sel=lv.length-1;renderAll();roofEditor?.show();return;}
   const below=[...lv].reverse().find(s=>rectOf(s));if(!below){say('Draw a floor before adding a roof.','bad');return;}
   const roof=createStorey('roof',HEIGHT.roof);setFootprint(roof,rectOf(below));try{setRoof(roof);}catch(error){say(error.message,'bad');return;}pushUndo();lv.push(roof);B.sel=lv.length-1;changed();roofEditor?.show();say('Roof added. Choose its type, height and pitch in Roof properties.');
@@ -732,6 +860,28 @@ $('#btnLvDelete').addEventListener('click', () => {
   const moved = lv.slice(i).filter(l => l.kind !== 'roof').length;
   say(`Deleted the ${name}.` + (moved ? ` The ${moved} level${moved > 1 ? 's' : ''} above moved down and ${moved > 1 ? 'were' : 'was'} named again.` : ''));
   changed();
+});
+// Apartment floors stack on the outline below; the roof terrace closes the top.
+function addApartmentFloor(){
+  if(B.draw) endDraw();
+  const lv=B.cur.storeys,terrace=lv.findIndex(s=>s.generator?.kind==='roof'),at=terrace>=0?terrace:hasRoof(lv)?lv.length-1:lv.length,below=lv[at-1],outline=outlineOf(below);
+  if(!outline){say('Draw the ground floor first.','bad');return;}
+  pushUndo();lv.splice(at,0,{...createStorey('floor',APT_HEIGHTS.apartments)});
+  try{generateLevel(at,'apartments',outline);}catch(error){lv.splice(at,1);B.undo.pop();say(error.message,'bad');return;}
+  B.sel=at;changed();say(`${levelName(lv,at)}: ${describeLevel(lv,at)}, on the outline of the floor below. Randomize layout gives a new arrangement; Redraw outline reshapes it.`,'ok');
+}
+function addApartmentRoof(){
+  const lv=B.cur.storeys,existing=lv.findIndex(s=>s.generator?.kind==='roof');
+  if(existing>=0){B.sel=existing;renderAll();say('The roof terrace is selected. Randomize layout moves its rooftop items.');return;}
+  const top=[...lv].reverse().find(s=>s.kind==='floor'&&outlineOf(s));if(!top){say('Draw a floor before adding the roof.','bad');return;}
+  pushUndo();lv.push(createStorey('floor',APT_HEIGHTS.roof));const at=lv.length-1;
+  try{generateLevel(at,'roof',outlineOf(top));}catch(error){lv.pop();B.undo.pop();say(error.message,'bad');return;}
+  B.sel=at;changed();say(`Roof terrace: ${describeLevel(lv,at)}. Randomize layout moves them.`,'ok');
+}
+$('#btnLvRandomize').addEventListener('click',()=>{
+  const lv=B.cur?.storeys,s=lv?.[B.sel];if(!s?.generator||B.exporting)return;cancelDraw();pushUndo();
+  try{generateLevel(B.sel,s.generator.kind,s.generator.outline);}catch(error){B.undo.pop();say(error.message,'bad');return;}
+  changed();say(`${levelName(lv,B.sel)}: new layout, ${describeLevel(lv,B.sel)}.`,'ok');
 });
 // up (+1) or down (-1) the building: the levels swap places, names and heights follow
 function moveLevel(i, d){
@@ -801,9 +951,10 @@ FIELDS.forEach(([id, key]) => {
     changed();
   });
 });
-$('#btnLvDraw').addEventListener('click', () => { if(B.cur && B.sel >= 0) startDraw(B.sel); });
+$('#btnLvDraw').addEventListener('click', () => { if(!B.cur || B.sel < 0) return; if(B.cur.storeys[B.sel].generator) beginApartmentDraw(B.sel); else startDraw(B.sel); });
 $('#btnLvSame').addEventListener('click', () => {
   const lv = B.cur && B.cur.storeys, below = lv && belowOf(lv, B.sel);
+  if(lv?.[B.sel]?.generator && B.sel > 0){ const outline = outlineOf(lv[B.sel-1]); if(!outline) return; pushUndo(); try{ generateLevel(B.sel, lv[B.sel].generator.kind, outline); }catch(error){ B.undo.pop(); say(error.message,'bad'); return; } changed(); say(`${levelName(lv,B.sel)}: the outline of the ${levelName(lv,B.sel-1)}, ${describeLevel(lv,B.sel)}.`,'ok'); return; }
   if(!below) return;
   pushUndo();
   try { const room=rectangleRoom(lv[B.sel]); if(room) setRectangleRoom(lv[B.sel],below.rect,room.thickness); else setFootprint(lv[B.sel],below.rect); } catch(error){ B.undo.pop(); say(error.message,'bad'); return; }
@@ -851,14 +1002,14 @@ window.addEventListener('building-open',event=>open(event.detail));
 
 // ----------------------------------------------------------------- drawing the panels
 function renderMsg(){
-  const t = !B.cur&&B.studioCategory==='foliage'?'Choose a trunk, complete crown, grass patch or whole plant. Click to place it in this document.':!B.cur&&B.studioCategory==='assets'?'Choose a court or pool, then click to place it in this document.':!B.cur ? 'Choose Room to draw four walls and a floor slab, or Simple block for the box workflow.'
+  const t = !B.cur&&B.studioCategory==='foliage'?'Choose a trunk, complete crown, grass patch or whole plant. Click to place it in this document.':!B.cur&&B.studioCategory==='assets'?'Choose a court or pool, then click to place it in this document.':!B.cur ? 'Start with Ground floor: drag two corners for walls and a slab. Or choose a preset below.'
     : geometryError(B.cur) ? geometryError(B.cur)
     : B.stairTool ? 'Stairs: click to place; drag to size. Escape finishes.'
     : B.featureTool ? 'Architecture: drag to draw; drag an addition to move it. Escape finishes.'
     : B.wallTool ? wallEditor?.message()
     : B.openingTool ? openingEditor?.message()
     : B.draw ? drawMessage()
-    : !B.cur.storeys.length ? 'Choose Room, or add a floor for the box workflow.'
+    : !B.cur.storeys.length ? 'Choose Ground floor to begin, or choose a preset below.'
     : structural(B.cur.storeys[B.sel]) ? `${(B.cur.storeys[B.sel].rooms.find(r=>r.id===B.roomId)||B.cur.storeys[B.sel].rooms[0]).name}: ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.w)} × ${m(rectangleRoom(B.cur.storeys[B.sel],B.roomId).rect.l)} m outside · ${m(B.cur.storeys[B.sel].height_m)} m walls${rectangleRoom(B.cur.storeys[B.sel],B.roomId).rectangular===false?' · shaped room bounds':''}` : null;
   msgEl.hidden = !t; if(t) msgEl.textContent = t;
 }
@@ -892,10 +1043,13 @@ function renderLevels(){
   const has = !!B.cur;
   unitPropertiesButton.disabled=!has||B.exporting||!!B.draw;
   const locked = !!geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool;
-  $('#btnLvAdd').disabled = !has || locked || lv.length>=200;
+  $('#btnGroundFloor').disabled = locked || (!lv.some(s=>s.kind==='floor') && lv.length>=200);
+  $('#btnGroundFloor').setAttribute('aria-pressed',String(has && B.sel===0));
+  $('#btnLvAdd').disabled = !has || locked || !lv.some(s=>s.kind==='floor'&&rectOf(s)) || lv.length>=200;
+  $('#dcFloorStart').disabled = $('#btnLvAdd').disabled || B.cur?.preset==='apartments';
   $('#btnLvDelete').disabled = !has || B.sel < 0 || locked;
   $('#btnLvDelete').textContent = B.sel >= 0 && lv[B.sel] && lv[B.sel].kind === 'roof' ? 'Delete roof' : 'Delete floor level';
-  $('#btnRoof').disabled = !has || !lv.length || locked || (!hasRoof(lv)&&lv.length>=200);
+  $('#btnRoof').disabled = !has || !lv.some(s=>rectOf(s)) || locked || (!hasRoof(lv)&&lv.length>=200);
   $('#btnRoof').title = !lv.length ? 'Create a floor level first' : hasRoof(lv) ? 'Select and edit the roof' : 'Add a real roof over the top floor';
   $('#btnBdUndo').disabled = !B.undo.length || !!geometryError(B.cur) || B.exporting;
   $('#btnBdRedo').disabled = !B.redo.length || B.exporting || !!B.draw || !!geometryError(B.cur);
@@ -907,10 +1061,12 @@ function renderLevelBox(){
     el.disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || B.stairTool || B.stairDragging || (key !== 'height_m' && (!rectOf(l)||isJoinedPlan(l)));
     if(document.activeElement !== el) el.value = !l ? '' : key === 'height_m' ? m(l.height_m) : rectOf(l) ? m((structural(l)&&!geometryError(B.cur)?rectangleRoom(l,B.roomId).rect:rectOf(l))[key]) : '';
   });
-  $('#btnLvDraw').disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || isJoinedPlan(l);
-  $('#btnLvDraw').textContent = structural(l) ? 'Redraw room' : !l || !rectOf(l) ? 'Draw footprint' : 'Redraw footprint';
+  const generated = !!l?.generator;
+  $('#btnLvDraw').disabled = !l || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || (isJoinedPlan(l) && !generated);
+  $('#btnLvDraw').textContent = generated ? 'Redraw outline' : structural(l) ? 'Redraw room' : !l || !rectOf(l) ? 'Draw footprint' : 'Redraw footprint';
+  $('#btnLvRandomize').hidden = !generated; $('#btnLvRandomize').disabled = B.exporting || !!B.draw;
   const below = l && belowOf(lv, B.sel);
-  $('#btnLvSame').disabled = !below || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || isJoinedPlan(l);
+  $('#btnLvSame').disabled = !below || geometryError(B.cur) || B.exporting || !!B.draw || B.wallTool || (isJoinedPlan(l) && !generated);
   if(!l){ $('#bdRoomProperties').hidden=true; $('#bdLvTitle').textContent = 'No level selected'; $('#bdLvRange').textContent = ''; $('#bdLvNote').textContent = ''; return; }
   renderRoomProperties(l);
   const y0 = baseOf(lv, B.sel);
@@ -994,12 +1150,16 @@ function renderAll(){
   build();
   modularEditor?.render();
   editorShell?.render();
+  siteDrawing?.render();
+  workflow?.render();
 }
 const slabToggle=document.createElement('button');slabToggle.type='button';slabToggle.id='btnFloorSlabs';slabToggle.className=$('#btnBdGrid').className;slabToggle.textContent='Hide floor slabs';slabToggle.title='Hide or show floor slabs in this editor; exports keep every floor';slabToggle.setAttribute('aria-pressed','false');$('#btnBdGrid').after(slabToggle);slabToggle.addEventListener('click',()=>{B.hideFloorSlabs=!B.hideFloorSlabs;slabToggle.textContent=B.hideFloorSlabs?'Show floor slabs':'Hide floor slabs';slabToggle.setAttribute('aria-pressed',String(B.hideFloorSlabs));renderAll();});
 editorShell = createBuildingShell({
   state: () => B, cancelDrawing: cancelDraw, selectLevel, levelName,
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
+partInspector=createPartInspector({state:()=>B,pushUndo,changed,say,host:$('#dcInspector')});
+roomWidget=createRoomWidget({state:()=>B,scene,camera,canvas:renderer.domElement,controls,onPlane,baseOf,snapStep:e=>e.altKey||!SNAP.grid? .01:.5,pushUndo,changed,renderAll,say,selection:()=>partInspector.selection,select:id=>partInspector.selectRoom(B.sel,id),addFloor:()=>$('#btnLvAdd').click()});
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>{featureEditor?.clearSelection();stairEditor?.clearSelection();},baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
 featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),onStairs:()=>stairEditor?.begin(),clearStairSelection:()=>stairEditor?.clearSelection(),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});
@@ -1009,12 +1169,21 @@ styleEditor=createStyleEditor({state:()=>B,pushUndo,changed,renderAll,cancelDraw
 stairEditor=createStairEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,clearArchitectureSelection:()=>featureEditor?.clearSelection(),showError:message=>say(message,'bad'),scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),levelName});
 modularEditor=createModularEditor({state:()=>B,changed,pushUndo,flushSaves,cancelDrawing:cancelDraw,renderAll,scene,camera,controls,canvas:renderer.domElement,onPlane,baseOf,nativeGroup:levelsGroup,fit,showError:message=>say(message,'bad')});
 roofEditor=createRoofEditor({state:()=>B,pushUndo,changed,renderAll,showError:message=>say(message,'bad')});
+siteDrawing=createSiteDrawing({state:()=>B,scene,canvas:renderer.domElement,controls,onPlane,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,showError:message=>say(message,'bad'),ensureBuilding:()=>{if(!B.cur){B.cur=createBuilding('Building '+(B.list.length+1),'room');B.sel=-1;B.undo=[];B.redo=[];B.loadedLegacy=false;B.exportRevision=null;}}});
+painter=createSurfacePainter({state:()=>B,scene,canvas:renderer.domElement,controls,hitAt,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,baseOf});
+wallTool=createWallTool({state:()=>B,scene,canvas:renderer.domElement,controls,onPlane,baseOf,snapStep:e=>e.altKey||!SNAP.grid? .01:.5,cancelDrawing:cancelDraw,pushUndo,changed,renderAll,say,ensureBuilding:()=>{if(!B.cur){B.cur=createBuilding('Building '+(B.list.length+1),'room');B.sel=-1;B.undo=[];B.redo=[];B.loadedLegacy=false;B.exportRevision=null;}}});
+workflow=createBuildingWorkflow({state:()=>B,cancelDrawing:cancelDraw,renderAll,showCatalog:name=>editorShell.showCatalog(name),siteDrawing,painter,wallTool});
+// The editors add their sections to the level box; file each in its folded group, and open the
+// group when its tool starts, so the panel stays short until something needs it.
+{const group=title=>[...document.querySelectorAll('#bdLvBox > details.dc-more')].find(d=>d.querySelector('summary').textContent===title);
+ for(const [id,title] of [['bdPlanProperties','Rooms on this floor'],['bdWallProperties','Interior walls'],['bdOpeningProperties','Doors & windows']]){const el=document.getElementById(id),g=group(title);if(el&&g)g.append(el);}
+ for(const [button,title] of [['#btnWalls','Interior walls'],['#btnDoor','Doors & windows'],['#btnWindow','Doors & windows'],['#btnStyles','Finishes']])$(button)?.addEventListener('click',()=>{const g=group(title);if(g)g.open=true;});}
 const studioNavigation=createStudioNavigation(THREE,camera,controls,{pickRoots:()=>[levelsGroup,modularEditor.pickGroup],groundY:()=>0});
 renderer.domElement.addEventListener('wheel',event=>{if(!B.visible||!controls.enabled)return;event.preventDefault();event.stopImmediatePropagation();studioNavigation.zoom(event.deltaY,event.deltaMode,event.clientX,event.clientY,renderer.domElement.getBoundingClientRect());},{capture:true,passive:false});
 renderAll();
 loadList();
 // for the console and tests: the state, Fit, and where a point (metres) shows on the page
-window.buildingEditor = { state: B, fit, modular:modularEditor, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
+window.buildingEditor = { state: B, fit,tools:workflow, modular:modularEditor, saveIfCurrent:id=>B.cur?.id===id?save():Promise.resolve(true), toScreen: (x, y, z) => {
   camera.updateMatrixWorld();
   const v = new THREE.Vector3(x, y, z).project(camera), r = renderer.domElement.getBoundingClientRect();
   return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];

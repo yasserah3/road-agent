@@ -1,8 +1,8 @@
 import {UI_THEMES,enhanceUI} from './ui-design.js';
 import {changedUIIds} from './ui-edit-state.js';
 import {setupPreviewViewport} from './preview-viewport.js';
-import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission} from './html-project-api.js';
-let previewInventoryReady=false,enhancementUndo=null,previewViewportSize={width:1440,height:900};
+import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission,fillProjectChoice,listProjects,deleteProject,cleanupDuplicates,sizeText,projectLabel} from './html-project-api.js';
+let previewInventoryReady=false,undoStack=[],previewViewportSize={width:1440,height:900};
 const $=id=>document.getElementById(id);let savedUI={},project=null,ui={},selected='',pending=null,dirty=false,activeCommand='',answers={},target=null,saving=false;const seenDrafts=new Map(),manualTimes=new Map();
 const status=t=>$('toolkitStatus').textContent=t;
 const log=t=>{const el=$('commandLog');el.textContent+='\n'+t;el.scrollTop=el.scrollHeight;};
@@ -29,11 +29,30 @@ const actionFields={none:[],open_link:['url'],toggle_panel:['target'],show_panel
 function renderAction(v){const action=v.action||{type:'none'};$('buttonAction').value=action.type;for(const row of document.querySelectorAll('[data-action-field]'))row.hidden=!(actionFields[action.type]||[]).includes(row.dataset.actionField);for(const input of document.querySelectorAll('[data-action]'))input.value=action[input.dataset.action]||'';$('actionPanels').replaceChildren(...elements().filter(e=>['panel','header','footer'].includes(e.kind)).map(e=>new Option(e.label||e.id,e.id)));}
 function renderSelected(){const e=elements().find(e=>e.id===selected);if(!e)return;const v=value();$('elementMotionSettings').hidden=!['button','tab','slider'].includes(e.kind)&&e.tag!=='a';$('elementMotion').value=v.motion||'none';$('elementReplaceMotion').checked=!!v.replace_motion;$('buttonSettings').hidden=!['button','tab'].includes(e.kind);renderAction(v);$('sliderSettings').hidden=e.kind!=='slider';if(e.kind==='slider'){const settings=v.slider||{min:0,max:100,step:1,value:50};for(const input of document.querySelectorAll('[data-slider]'))input.value=settings[input.dataset.slider];$('sliderTarget').replaceChildren(new Option('Value only · no scene action',''),...elements().filter(x=>x.kind==='slider'&&!x.created&&x.id!==selected).map(x=>new Option(x.label||x.id,x.id)));$('sliderTarget').value=settings.target||'';}$('elementId').textContent=e.id+' · '+e.tag+' · '+(e.section||'Created');$('elementStyle').value=v.style||'original';$('elementText').value=v.text??e.label??'';$('elementAnchor').value=v.anchor||'';$('elementHidden').checked=!!v.hidden;$('elementLive').checked=!!v.live;for(const input of document.querySelectorAll('[data-css]')){const key=coordinateKey(input.dataset.css,v),current=v.css?.[key];if(['left','top'].includes(input.dataset.css)&&input.parentElement.firstChild.nodeType===3)input.parentElement.firstChild.textContent=({left:'Left gap',right:'Right gap',top:'Top gap',bottom:'Bottom gap'})[key]+' (px)';if(input.type==='color'){if(/^#[0-9a-f]{6}$/i.test(current||''))input.value=current;}else input.value=current===undefined?'':parseFloat(current);}if(project)$('preview').contentWindow?.postMessage({type:'road-ui-focus',project:project.id,id:selected},location.origin);}
 function edit(patch){if(!selected)return;manualTimes.set(selected,Date.now());ui[selected]={...value(),...patch,id:selected};preview();}
-async function refresh(){const data=await request('/api/html-projects');$('projectChoice').replaceChildren(...data.projects.map(p=>new Option(p.name,p.id)));if(project)$('projectChoice').value=project.id;}
-async function open(id){previewInventoryReady=false;enhancementUndo=null;$('undoEnhance').disabled=true;seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
-let toolkitBusy=false;async function run(work){if(toolkitBusy)return;toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
-$('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status,p=>open(p.id));if(p)status(p.original_write_error||'Original HTML linked. The project is ready to edit.');});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status('Working copy linked. Use Link original HTML to write back to the original file.');}});
-$('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
+let savedProjects=[];
+async function refresh(){savedProjects=await listProjects();fillProjectChoice($('projectChoice'),savedProjects,project?.id,savedProjects.length?'':'No saved projects yet');}
+const linkedNote=p=>p.reused?'Reopened your existing project for '+p.name+' — no duplicate was added.':'';
+async function open(id){previewInventoryReady=false;undoStack=[];updateUndo();seenDrafts.clear();manualTimes.clear();project=await request('/api/html-projects/'+id+'?summary=true');ui=structuredClone(project.ui||{});savedUI=structuredClone(project.ui||{});dirty=false;selected='';$('preview').src=viewerURL(project);await refresh();renderInventory();status('Linked project open. Choose an element or enter a UI command.');}
+let toolkitBusy=false;async function run(work){if(toolkitBusy){status('Still finishing the previous operation. Try again in a moment.');return;}toolkitBusy=true;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=true;try{await work();}catch(e){status(e.message);log('Error: '+e.message);}finally{toolkitBusy=false;for(const id of ['linkOriginal','copyButton','openProject'])$(id).disabled=false;}}
+$('linkOriginal').onclick=()=>run(async()=>{const p=await linkOriginal(status,p=>open(p.id));if(p)status(p.original_write_error||linkedNote(p)||'Original HTML linked. The project is ready to edit.');});$('copyButton').onclick=()=>$('importCopy').click();$('importCopy').onchange=()=>run(async()=>{const f=$('importCopy').files[0];if(f){const p=await importHTMLCopy(f,status);await open(p.id);status(linkedNote(p)||'Working copy linked. Use Link original HTML to write back to the original file.');}$('importCopy').value='';});
+$('openProject').onclick=()=>run(()=>$('projectChoice').value&&open($('projectChoice').value));
+function closeProject(){project=null;ui={};savedUI={};selected='';dirty=false;$('preview').removeAttribute('src');renderInventory();}
+$('removeProject').onclick=()=>run(async()=>{
+ const chosen=savedProjects.find(p=>p.id===$('projectChoice').value);if(!chosen){status('Choose a saved project to remove.');return;}
+ const copy=chosen.kind==='copy'?' Edits that exist only in this working copy are lost.':'';
+ if(!confirm('Remove “'+projectLabel(chosen)+'” from the project list?\n\nThis deletes Road Agent’s saved copy in the workspace ('+sizeText(chosen.bytes||0)+'). Your HTML files on disk are not changed.'+copy))return;
+ if(project?.id===chosen.id){if(dirty&&!confirm('This project has unsaved UI changes. Remove it anyway?'))return;closeProject();}
+ await deleteProject(chosen.id);await refresh();status('Removed '+chosen.name+' from the project list.');
+});
+// Its own guard: a long duplicate check must not block editing.
+let cleaning=false;$('cleanupProjects').onclick=async()=>{if(cleaning){status('Still checking saved projects for duplicates…');return;}cleaning=true;try{await (async()=>{
+ status('Checking saved projects for older duplicates…');const plan=await cleanupDuplicates(true),list=plan.would_remove;
+ if(!list.length){status('No older duplicates: each saved project holds a different file or scene.');return;}
+ if(project&&list.some(p=>p.id===project.id)&&dirty){status('Save or undo the open project’s UI changes before removing duplicates.');return;}
+ if(!confirm('Remove '+list.length+' older duplicate project'+(list.length===1?'':'s')+' ('+sizeText(plan.bytes)+')?\n\nFor each file name and scene, the most recently updated project is kept. Your HTML files on disk are not changed.'))return;
+ if(project&&list.some(p=>p.id===project.id))closeProject();
+ const done=await cleanupDuplicates(false);await refresh();status('Removed '+done.removed.length+' older duplicate project'+(done.removed.length===1?'':'s')+'.');
+})();}catch(e){status(e.message);}finally{cleaning=false;}};$('openBrowser').onclick=()=>{if(project)window.open(viewerURL(project),'_blank');};
 $('preview').addEventListener('load',()=>{if(project){$('preview').contentWindow?.postMessage({type:'road-ui-pick-mode',project:project.id,enabled:$('pickElements').checked},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);$('preview').contentWindow?.postMessage({type:'road-ui-inventory-request',project:project.id},location.origin);}});
 $('section').onchange=$('filter').oninput=renderInventory;$('elementInventory').onchange=()=>{selected=$('elementInventory').value;renderSelected();markUnsaved();};
 $('elementStyle').onchange=()=>edit({style:$('elementStyle').value});$('elementText').oninput=()=>edit({text:$('elementText').value});$('elementAnchor').onchange=()=>{const css={...value().css};for(const k of ['left','top','right','bottom'])delete css[k];edit({anchor:$('elementAnchor').value,css});};$('elementHidden').onchange=()=>edit({hidden:$('elementHidden').checked});
@@ -41,7 +60,11 @@ for(const input of document.querySelectorAll('[data-css]'))input.addEventListene
 $('elementLive').onchange=()=>{edit({live:$('elementLive').checked});status('Live edit '+($('elementLive').checked?'enabled':'disabled')+'. Update UI saves your changes.');};
 $('elementImage').onchange=()=>{const file=$('elementImage').files[0];if(!file)return;if(file.size>3*1048576){status('Use an image below 3 MB.');return;}const reader=new FileReader();reader.onload=()=>edit({image:reader.result});reader.readAsDataURL(file);};
 $('resetElement').onclick=()=>{const e=elements().find(e=>e.id===selected);if(e)edit({id:e.id,kind:e.kind,tag:e.tag,css:{},style:'original',anchor:null,hidden:false,text:undefined});};
-$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();status(project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.');}finally{saving=false;}});
+$('updateUI').onclick=()=>run(async()=>{if(!project)throw new Error('Link or open an HTML project first.');saving=true;try{await ensureOriginalPermission(project);const p=await request('/api/html-projects/'+project.id+'?summary=true');receiveDrafts(p.drafts||{});project=await updateProject(p,{ui,replace_ui:true,inventory:elements().map(({id,kind,tag,label,section})=>({id,kind,tag,label,section}))});
+ // Saving commits the design: live drag editing ends here and is never written to the file.
+ const wasLive=Object.values(ui).some(v=>v.live);for(const v of Object.values(ui))delete v.live;
+ savedUI=structuredClone(project.ui||{});dirty=false;seenDrafts.clear();renderSelected();markUnsaved();await refresh();
+ status((project.original_written?'UI embedded in the original HTML. Linked browser updates automatically.':'UI embedded in the linked working copy. Link the original file for disk updates.')+(wasLive?' Live edit is now off, so the saved page behaves normally.':''));}finally{saving=false;}});
 
 function applyPlan(p){
  const ids=p.action==='create'?['custom_'+crypto.randomUUID().replaceAll('-','').slice(0,16)]:p.target.ids;
@@ -60,8 +83,9 @@ async function plan(){if(!project)throw new Error('Link an HTML project first.')
  applyPlan(pending);pending=null;$('command').focus();
 }
 $('commandForm').onsubmit=e=>{e.preventDefault();activeCommand=$('command').value;answers={};target=null;log('> '+activeCommand);run(plan);};$('valueForm').onsubmit=e=>{e.preventDefault();if(!pending?.fields?.length)return;answers[pending.fields[0].key]=$('commandValue').value;run(plan);};
-function receiveDrafts(drafts){let changed=false;for(const [id,value] of Object.entries(drafts)){const key=JSON.stringify(value);if(seenDrafts.get(id)===key)continue;seenDrafts.set(id,key);if((manualTimes.get(id)||0)>(value._draft_time||0)*1000)continue;ui[id]=value;changed=true;}if(changed){renderSelected();markUnsaved();$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);status('Live browser dimensions received. Update UI to embed them.');}return changed;}
-setInterval(()=>{if(!project||saving)return;run(async()=>{const p=await request('/api/html-projects/'+project.id+'/drafts');receiveDrafts(p.drafts);});},1500);
+function receiveDrafts(drafts){let changed=false;for(const [id,value] of Object.entries(drafts)){const key=JSON.stringify(value);if(seenDrafts.get(id)===key)continue;seenDrafts.set(id,key);if((manualTimes.get(id)||0)>(value._draft_time||0)*1000)continue;const {_draft_time,...plain}=value;if(!changedUIIds({[id]:plain},{[id]:ui[id]||{}}).size&&!!plain.live===!!ui[id]?.live)continue;ui[id]=plain;changed=true;}if(changed){renderSelected();markUnsaved();$('preview').contentWindow?.postMessage({type:'road-ui-preview',project:project.id,ui},location.origin);status('Live browser dimensions received. Update UI to embed them.');}return changed;}
+// Its own guard: sharing run()'s busy flag made clicks during a poll do nothing.
+let draftPolling=false;setInterval(async()=>{if(!project||saving||draftPolling)return;draftPolling=true;const id=project.id;try{const p=await request('/api/html-projects/'+id+'/drafts');if(project?.id===id&&!saving)receiveDrafts(p.drafts);}catch{}finally{draftPolling=false;}},1500);
 addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 run(async()=>{await refresh();const id=new URLSearchParams(location.search).get('project');if(id)await open(id);});
 
@@ -84,7 +108,9 @@ for(const input of document.querySelectorAll('[data-slider]'))input.addEventList
 $('sliderTarget').onchange=()=>edit({slider:{...value().slider,target:$('sliderTarget').value}});
 
 $('buttonAction').onchange=()=>{edit({action:{type:$('buttonAction').value}});renderAction(value());};
-for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>edit({action:{...(value().action||{type:'none'}),[input.dataset.action]:input.value.trim()}}));
+// Filling a field while the action is None chooses the action that uses it (a URL opens a link).
+const actionForField={url:'open_link',target:'toggle_panel',building:'focus_building',floor:'focus_floor',unit:'explore_unit',mode:'camera',preset:'lighting',sky:'sky'};
+for(const input of document.querySelectorAll('[data-action]'))input.addEventListener('change',()=>{const field=input.dataset.action,current=value().action||{type:'none'},text=input.value.trim();const type=current.type==='none'&&text?actionForField[field]:current.type;edit({action:{...current,type,[field]:text}});if(type!==current.type){renderAction(value());status('Action set to '+$('buttonAction').selectedOptions[0].textContent+'. Update UI saves it.');}});
 
 for(const style of Object.keys(UI_THEMES)){
  $('enhanceStyle').append(new Option(style.charAt(0).toUpperCase()+style.slice(1),style));
@@ -92,11 +118,30 @@ for(const style of Object.keys(UI_THEMES)){
 }
 $('elementMotion').onchange=()=>edit({motion:$('elementMotion').value});
 $('elementReplaceMotion').onchange=()=>edit({replace_motion:$('elementReplaceMotion').checked});
+// ---- Enhance UI history: every Enhance UI and reset can be stepped back, one at a time.
+function updateUndo(){$('undoEnhance').disabled=!undoStack.length;$('undoEnhance').textContent=undoStack.length?'Undo ('+undoStack.length+')':'Undo';}
+function pushUndo(label){undoStack.push({label,ui:structuredClone(ui)});if(undoStack.length>50)undoStack.shift();updateUndo();}
+function replaceUI(next){const now=Date.now();for(const id of new Set([...Object.keys(ui),...Object.keys(next)]))manualTimes.set(id,now);ui=next;renderInventory();preview();}
+// The UI before the first Enhance UI, kept in this browser so Reset enhancement still works after saving.
+const baseKey=()=>'road-ui-enhance-base:'+project.id;
+function enhanceBase(){try{const raw=localStorage.getItem(baseKey());return raw?JSON.parse(raw):null;}catch{return null;}}
+function rememberBase(){try{if(!localStorage.getItem(baseKey()))localStorage.setItem(baseKey(),JSON.stringify(ui));}catch{}}
 $('enhanceUI').onclick=()=>run(async()=>{
  if(!project)throw new Error('Open an HTML project first.');if(!previewInventoryReady)throw new Error('Wait for the HTML preview to finish loading before enhancing it.');
- enhancementUndo=structuredClone(ui);
- const patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,updateLayout:$('enhanceLayout').checked});
+ const layout=$('enhanceLayout').checked,arrangement=$('enhanceArrangement').value,patches=enhanceUI(elements(),ui,$('enhanceStyle').value,{...previewViewportSize,motion:$('enhanceMotion').value,replaceMotion:$('enhanceReplace').checked,layout,arrangement});
+ rememberBase();pushUndo('Enhance UI');
  const now=Date.now();for(const [id,value] of Object.entries(patches)){ui[id]=value;manualTimes.set(id,now);}
- $('undoEnhance').disabled=false;renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements. '+($('enhanceLayout').checked?'Layout updated: positions, sizes and alignment.':'Current layout kept; appearance and motion updated.')+' Review the preview; Update UI saves. Undo enhancement restores the previous draft.');
+ renderInventory();preview();status('Enhanced '+Object.keys(patches).length+' elements'+(layout?' with the '+$('enhanceArrangement').selectedOptions[0].textContent.split(' · ')[0]+' layout for '+previewViewportSize.width+' × '+previewViewportSize.height:' (colours, type and motion only)')+'. Review the preview; Update UI saves. Undo steps back one change at a time.');
 });
-$('undoEnhance').onclick=()=>{if(!enhancementUndo)return;const now=Date.now();for(const id of Object.keys(ui))manualTimes.set(id,now);ui=enhancementUndo;enhancementUndo=null;$('undoEnhance').disabled=true;renderInventory();preview();status('Enhancement undone. Update UI saves the current draft.');};
+$('undoEnhance').onclick=()=>{const step=undoStack.pop();if(!step)return;replaceUI(step.ui);updateUndo();status('Undid '+step.label+'.'+(undoStack.length?' '+undoStack.length+' more step'+(undoStack.length===1?'':'s')+' can be undone.':'')+' Update UI saves the current draft.');};
+$('resetEnhance').onclick=()=>{
+ if(!project){status('Open an HTML project first.');return;}
+ const base=enhanceBase();if(!base){status('No Enhance UI has been applied to this project in this browser. Use Reset UI to return to the original page.');return;}
+ if(!confirm('Return the page to how it looked before the first Enhance UI?\n\nChanges made after that are removed too. Undo can bring them back, and nothing is saved until Update UI.'))return;
+ pushUndo('Reset enhancement');replaceUI(structuredClone(base));status('Enhancement reset. Update UI saves it; Undo brings the enhanced design back.');
+};
+$('resetUI').onclick=()=>{
+ if(!project){status('Open an HTML project first.');return;}
+ if(!confirm('Remove all UI changes and return to the original page?\n\nStyles, positions, sizes, motion, button actions and created controls (such as added buttons) are removed. Undo can bring them back, and nothing is saved until Update UI.'))return;
+ pushUndo('Reset UI');replaceUI({});try{localStorage.removeItem(baseKey());}catch{}status('All UI changes removed. Update UI saves the original page; Undo brings your changes back.');
+};

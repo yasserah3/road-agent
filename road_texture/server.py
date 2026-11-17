@@ -137,6 +137,8 @@ for d in (UPLOADS, ARTIFACTS, OBJECTS, PACKAGES, BUILDINGS):
 
 mem = Memory(WORK / "memory.db")
 app = FastAPI(title="Road Texture Agent")
+from app import model_uploads
+model_uploads.register(app, WORK)
 ERRORS = WORK / "errors"
 
 
@@ -148,6 +150,10 @@ async def _unexpected(request, exc):
     """
     import traceback, time as _t
     from fastapi.responses import JSONResponse
+    from app.storage import is_full,message,StorageFullError
+    if is_full(exc):
+        # Logging to the same full drive can fail too; preserve the useful response.
+        return JSONResponse(status_code=507,content={'detail':exc.strerror if isinstance(exc,StorageFullError) else message(WORK)})
     tb = traceback.extract_tb(exc.__traceback__)
     ours = [f for f in tb if "road-texture-agent" in f.filename.replace("\\", "/") or "/app/" in f.filename.replace("\\", "/")]
     where = ours[-1] if ours else (tb[-1] if tb else None)
@@ -1270,7 +1276,7 @@ def imported_building_setup_model(oid:str):
     if (folder/'native-ref.json').exists():
         from app import native_glb as NG
         ref=json.loads((folder/'native-ref.json').read_text());path=folder/'native-local.glb'
-        if not path.exists():
+        if not NG.complete(path):
             from app.object_materials import derived_source
             document,binary=NG.extract(derived_source(folder,(folder/ref['source']).resolve()),ref['nodes'],__import__('numpy').asarray(ref['transform']));NG.write(path,document,binary)
         return FileResponse(path,media_type='model/gltf-binary')
@@ -4890,10 +4896,14 @@ from app import object_materials as OM
 OM.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import original_slots as OS
 OS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
+from app import original_slots as OS
+OS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import html_projects as HP
 HP.register(app,WORK,ROOT/'ui')
 from app import layout_geometry as LG
 LG.register(app,WORK)
+from app import traffic_store as TS
+TS.register(app,WORK)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

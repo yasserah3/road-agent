@@ -35,6 +35,9 @@ def polygon_tiles(points,pad=0):
     return [[xs[i],xs[i+1],zs[j],zs[j+1]] for i in range(len(xs)-1) for j in range(len(zs)-1) if poly.covers(Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2))]
 
 def clear_width(points,minimum):
+    # Coordinates are compared at 1e-6 m, as in ui/orthogonal.js, so floating-point noise at
+    # wall junctions does not create zero-width slivers.
+    points=[(round(p[0],6),round(p[1],6)) for p in points]
     xs=sorted(set(p[0] for p in points));zs=sorted(set(p[1] for p in points));poly=Polygon(points)
     cells={(i,j) for i in range(len(xs)-1) for j in range(len(zs)-1) if poly.covers(Point((xs[i]+xs[i+1])/2,(zs[j]+zs[j+1])/2))}
     for i,j in cells:
@@ -76,7 +79,7 @@ def room_plan(s):
         for refs in uses.values():
             if any(r['room']['id'] in reached for r in refs):reached.update(r['room']['id'] for r in refs)
         if len(reached)==before:break
-    if len(reached)!=len(regions):raise ValueError('Each room must join another room along a shared wall.')
+    # Detached structures may share a storey (one plot can hold several buildings).
     bounds=[min(r['bounds'][0] for r in regions)-t/2,max(r['bounds'][1] for r in regions)+t/2,min(r['bounds'][2] for r in regions)-t/2,max(r['bounds'][3] for r in regions)+t/2];f=s['footprint']['rect']
     if not all(near(a,b) for a,b in zip([f['x']-f['w']/2,f['x']+f['w']/2,f['z']-f['l']/2,f['z']+f['l']/2],bounds)):raise ValueError('Storey footprint must bound its rooms.')
     validate_openings(s)

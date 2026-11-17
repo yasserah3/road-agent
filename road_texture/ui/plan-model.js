@@ -42,7 +42,7 @@ export function roomPlan(s){
  }
  const reached=new Set([regions[0].room.id]);let before;
  do{before=reached.size;for(const refs of uses.values())if(refs.some(r=>reached.has(r.room.id)))refs.forEach(r=>reached.add(r.room.id));}while(reached.size>before);
- if(reached.size!==regions.length)throw new Error('Each room must join another room along a shared wall.');
+ // Detached structures may share a storey (one plot can hold several buildings).
  const bounds=[Math.min(...regions.map(r=>r.bounds[0]))-t/2,Math.max(...regions.map(r=>r.bounds[1]))+t/2,Math.min(...regions.map(r=>r.bounds[2]))-t/2,Math.max(...regions.map(r=>r.bounds[3]))+t/2],f=s.footprint.rect;
  if(![f.x-f.w/2,f.x+f.w/2,f.z-f.l/2,f.z+f.l/2].every((v,i)=>near(v,bounds[i])))throw new Error('Storey footprint must bound its rooms.');
  validateOpenings(s);return {regions,uses,thickness:t,bounds};
@@ -50,6 +50,8 @@ export function roomPlan(s){
 export const outerRect=r=>({x:r.rect.x,z:r.rect.z,w:r.rect.w+r.thickness,l:r.rect.l+r.thickness});
 export function wallLabel(s,w){const refs=s.rooms.flatMap(r=>r.boundary.filter(e=>e.wall_id===w.id).map(e=>r.name));return `${refs.join(' ↔ ')} · ${near(w.start.z,w.end.z)?'horizontal':'vertical'} ${s.walls.indexOf(w)+1}${refs.length===2?' (shared)':''}`;}
 
+// Builds a storey's walls and rooms from rectangles ({room, rect}) or shaped rooms ({room, points}).
+export function planFromRegions(s,regions,t){return rebuild(s,regions,t);}
 // Rebuild on a detached copy; segment inheritance keeps world-space openings intact.
 function rebuild(s,regions,t,inherit={}){
  const old=s.walls,oldUses=new Map(old.map(w=>[w.id,s.rooms.flatMap(r=>r.boundary.filter(e=>e.wall_id===w.id).map(e=>({room:r.id,reversed:e.reversed})))]));

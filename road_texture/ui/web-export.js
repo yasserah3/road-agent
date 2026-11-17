@@ -1,9 +1,14 @@
 import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
-import {sanitizeObjectInfo} from './web-selection.js';
+import {sanitizeObjectInfo,indexSceneObjects} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
+import {packable, unpackMeshes} from './mesh-pack.js';
+import {packExportGeometry} from './mesh-pack-client.js';
+import {encodeWebState,readWebState} from './web-state.js';
+import {preserveExportTextures} from './export-textures.js';
+export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
@@ -35,7 +40,12 @@ export function unpackImages(json) {
   return json;
 }
 
-export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true}) {
+function withPackedSources(json, sources) {
+  for (const image of json.images || []) if (sources.has(image.uuid)) image.url = sources.get(image.uuid);
+  return json;
+}
+
+export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true, packMeshes = true, clip = null}) {
   if (!world || !world.visible) throw new Error('Generate a complete 3D scene before exporting.');
   const snapshot = new THREE.Scene();
   snapshot.name = 'Road Agent web scene';
@@ -74,17 +84,30 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   snapshot.environmentRotation.copy(scene.environmentRotation);
   snapshot.fog = scene.fog && scene.fog.clone();
   // Never serialize editor-only helpers, GPU render targets or material userData caches.
-  const materials = new Map();
+  const materials = new Map(), packedSources = new Map();
   snapshot.traverse(o => {
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
-    o.userData = info ? {road_object:info} : {};
+    // A material UDIM remap record is kept so a later edit recovers the original UVs.
+    const udim = Array.isArray(o.userData?.rta_udim) ? o.userData.rta_udim.filter(r => [r.start, r.count, r.columns, r.rows].every(Number.isFinite)).map(({start, count, columns, rows}) => ({start, count, columns, rows})) : null;
+    o.userData = {...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {})};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
       const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
+      // A library replacement stays recognisable, so the Materials editor can restore the slot later.
+      const om=m.userData?.object_material;if(om&&typeof om.id==='string'&&/^([a-f0-9]{12}|plain)$/.test(om.id))c.userData.object_material={id:om.id,kind:['standard','udim','plain'].includes(om.kind)?om.kind:'standard',...(Number.isFinite(om.columns)&&Number.isFinite(om.rows)?{columns:om.columns,rows:om.rows}:{})};
+      if(m.userData?.original_material?.key)c.userData.original_material={key:String(m.userData.original_material.key)};
       if(m.userData?.surface_relief)c.userData.surface_relief={...m.userData.surface_relief};
-      else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m};
+      else if(m.userData?.layout_surface&&m.userData.relief)c.userData.surface_relief={depth_m:m.userData.relief.depth_m,channel:m.userData.relief.channel||2,...(m.userData.relief.size_m?{size_m:m.userData.relief.size_m}:{})};
+      // Editor-only maps derived from a single layout texture are rebuilt by the viewer.
+      for (const key of ['normalMap','roughnessMap']) if (c[key]?.rtaDerived) c[key] = null;
+      // The single colour+height texture is embedded from its original PNG: a canvas
+      // re-encode premultiplies alpha (destroying colour where the height is low).
+      if (c.userData.surface_relief?.channel === 3 && c.map) {
+        const src = c.map.rtaPackedPNG || (typeof c.map.image?.src === 'string' && c.map.image.src.startsWith('data:image/png') ? c.map.image.src : null);
+        if (src) packedSources.set(c.map.source.uuid, src);
+      }
       materials.set(m, c);
       for (const key of Object.keys(c)) if (c[key] && c[key].isRenderTargetTexture) c[key] = null;
       return c;
@@ -92,29 +115,73 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     o.material = Array.isArray(o.material) ? o.material.map(copy) : copy(o.material);
   });
   snapshot.updateMatrixWorld(true);
+  // Large meshes leave the JSON: packWebMeshes(state) stores them compactly before export.
+  const pending = packMeshes ? prepareMeshPacking(THREE,snapshot) : new Map();
+  preserveExportTextures(THREE,snapshot);
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
-    scene: packImages(snapshot.toJSON()),
-    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far,
+    scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
+    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far, clip,
       navigation: {groundY: 0, maxDistance: Number.isFinite(controls.maxDistance) ? controls.maxDistance : 2500}},
     exposure: renderer.toneMappingExposure,
+    rendering: {depthMode:renderer.capabilities?.reversedDepthBuffer?'reversed':'standard'},
     notes: 'Interactive scene snapshot. Photo rendering, editor effects and custom surface shader effects are not included.'
   };
   // Embedded image data only. Fail instead of silently creating a viewer tied to localhost.
   for (const image of state.scene.images || []) for (const url of [].concat(image.url || [null])) {
     if (!(typeof url === 'string' && url.startsWith('data:')) && !(url && url.encoding === 'base64' && url.width > 0 && url.height > 0)) throw new Error('A scene texture could not be embedded. Wait for textures to finish loading and try again.');
   }
+  Object.defineProperty(state, 'pendingMeshes', {value: pending, enumerable: false, configurable: true});
+  state.exportStats={selectableObjects:indexSceneObjects(snapshot).size};
+  return state;
+}
+
+// Called on an export copy: live geometries and instance matrices are untouched.
+function prepareMeshPacking(THREE,root,scaleFactor=1) {
+  const pending=new Map(),users=new Map(),instance=new THREE.Matrix4(),combined=new THREE.Matrix4();
+  root.updateWorldMatrix(true,true);
+  root.traverse(o=>{if(o.geometry){if(!users.has(o.geometry))users.set(o.geometry,[]);users.get(o.geometry).push(o);}});
+  for(const [geometry,list] of users){
+    if(!packable(geometry)||list.some(o=>!o.isMesh||o.isSkinnedMesh))continue;
+    const placeholder=new THREE.BufferGeometry();placeholder.name=geometry.name;
+    placeholder.userData={...geometry.userData,rtaMesh:geometry.uuid};
+    let worldScale=0;
+    for(const o of list){
+      worldScale=Math.max(worldScale,o.matrixWorld.getMaxScaleOnAxis());
+      if(o.isInstancedMesh)for(let i=0;i<o.count;i++){o.getMatrixAt(i,instance);combined.multiplyMatrices(o.matrixWorld,instance);worldScale=Math.max(worldScale,combined.getMaxScaleOnAxis());}
+      o.geometry=placeholder;
+    }
+    const reorder=list.every(o=>[].concat(o.material||[]).every(m=>!m.transparent));
+    pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder});
+  }
+  return pending;
+}
+
+// Packs the large meshes captureWebScene set aside (quantized, deflated binary). Run before
+// building or saving the HTML.
+export async function packWebMeshes(state, progress = () => {}) {
+  const pending = state.pendingMeshes;
+  if (!pending?.size) return state;
+  const meshes = state.scene.rtaMeshes = state.scene.rtaMeshes || {};
+  let done = 0;
+  for (const [key, {geometry, worldScale, reorder}] of pending) {
+    progress(done++, pending.size, geometry.attributes.position.count);
+    const packed = await packExportGeometry(geometry, worldScale, {reorder});
+    if (!packed) throw new Error('A large mesh could not be packed for the HTML file.');
+    meshes[key] = packed;
+  }
+  pending.clear();
   return state;
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -132,7 +199,13 @@ export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.f
       const loaded=await loadModel(floor.url),root=loaded.scene;
       try{
         root.traverse(node=>{node.userData={};for(const material of [].concat(node.material||[]))material.userData={};});
-        const scene=packImages(root.toJSON());
+        const floorScale=Array.isArray(info.floor_scale)&&info.floor_scale.length===3&&info.floor_scale.every(v=>Number.isFinite(v)&&v>0)?Math.max(...info.floor_scale):1;
+        const copy=root.clone(true),pending=prepareMeshPacking(THREE,copy,floorScale);
+        preserveExportTextures(THREE,copy);
+        const floorState={scene:packImages(copy.toJSON())};
+        Object.defineProperty(floorState,'pendingMeshes',{value:pending});
+        await packWebMeshes(floorState);
+        const scene=floorState.scene;
         for(const image of scene.images||[]){
           if(typeof image.url!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(image.url))throw new Error('A floor texture could not be embedded.');
           if(!images.has(image.url)){const key='floor_image_'+images.size;images.set(image.url,key);state.floorImages[key]=image.url;}
@@ -175,8 +248,8 @@ async function viewerRuntime() {
   const status = document.getElementById('status');
   try {
     const {data,libs} = await READ_CACHED_WEB_STATE(document, async doc => {
-      const data = JSON.parse(doc.getElementById('road-scene').textContent);
-      UNPACK_IMAGES(data.scene);
+      const data = await READ_WEB_STATE(doc);
+      UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
       return {data,libs:JSON.parse(doc.getElementById('road-libraries').textContent)};
     });
     const urls = [];
@@ -188,10 +261,18 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
 
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
-    const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief)APPLY_SURFACE_RELIEF(THREE,m,m.roughnessMap,m.userData.surface_relief.depth_m);});applyRelief(scene);
+    let pickingModules;
+    const preparePicking=async root=>{if(libs.bvh&&libs.picking){
+      status.textContent='Preparing high-poly navigation and selection…';
+      const [bvh,picking]=await (pickingModules??=Promise.all([import(moduleURL(libs.bvh)),import(moduleURL(libs.picking))]));
+      await picking.accelerateWebPicking(root,bvh);
+    }};await preparePicking(scene);
+    const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
-    const renderer = new THREE.WebGLRenderer({antialias: true});
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    // Match the source renderer. Forcing reversed depth changes polygon-offset
+    // layering (especially the offset units) on otherwise identical road meshes.
+    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = data.exposure;
@@ -201,17 +282,43 @@ async function viewerRuntime() {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     let floors=null;
-    const {createWebNavigation} = await import(moduleURL(libs.navigation));
+    const {createWebNavigation,createSceneDepthController} = await import(moduleURL(libs.navigation));
+    const depth=createSceneDepthController(THREE,camera,{target:()=>controls.target,clip:data.camera.clip});depth.setScene(scene);
+    // Camera clip panel: Auto fits the scene; Manual uses the typed near/far (metres).
+    {const panel=document.getElementById('clipPanel'),toggle=document.getElementById('clipToggle'),mode=document.getElementById('clipMode'),near=document.getElementById('clipNear'),far=document.getElementById('clipFar'),now=document.getElementById('clipNow');
+     const fmt=v=>v>=100?String(Math.round(v)):v>=1?v.toFixed(2).replace(/\.?0+$/,''):v.toFixed(3).replace(/0+$/,'');
+     const show=()=>{const c=depth.clip;if(document.activeElement!==mode)mode.value=c.mode;for(const [el,v] of [[near,c.mode==='manual'?c.near:camera.near],[far,c.mode==='manual'?c.far:camera.far]]){if(document.activeElement!==el)el.value=fmt(v);el.disabled=c.mode!=='manual';}now.textContent='Now: near '+fmt(camera.near)+' m · far '+fmt(camera.far)+' m'+(c.mode==='auto'?' (auto)':'');};
+     const set=change=>{depth.setClip(change);depth.update();show();};
+     let timer=null;const open=value=>{panel.hidden=!value;toggle.setAttribute('aria-expanded',String(value));clearInterval(timer);if(value){show();timer=setInterval(show,400);}};
+     toggle.onclick=()=>{open(panel.hidden);toggle.blur();};document.getElementById('clipClose').onclick=()=>open(false);
+     mode.onchange=()=>set(mode.value==='manual'&&depth.clip.mode==='auto'?{mode:'manual',near:+camera.near.toFixed(3)||1,far:Math.round(camera.far)}:{mode:mode.value});
+     near.onchange=()=>set({near:+near.value});far.onchange=()=>set({far:+far.value});}
     const navigation = createWebNavigation(THREE, camera, controls, data.camera.navigation);
     navigation.setPickScene(scene);
     controls.mouseButtons.LEFT = null; // Left orbit uses the picked surface without recentering the view.
     renderer.domElement.addEventListener('pointerdown', event => {
       if(floors?.handlesCamera)return;if(event.button===0)controls.mouseButtons.LEFT=event.shiftKey ? THREE.MOUSE.PAN : null;
     }, {capture:true});
-    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain(); };
+    const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain();depth.update(); };
     home();
     const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    // Traffic: the same simulation as the editor, from the exported lanes and options.
+    let traffic = null;
+    const setupTraffic = async d => {
+      traffic?.dispose(); traffic = null;
+      const t = d.traffic, on = document.getElementById('trafficToggle'), lanesButton = document.getElementById('trafficLanesToggle');
+      on.hidden = lanesButton.hidden = !(t && t.streets && t.streets.length && libs.traffic);
+      if (on.hidden) return;
+      const {createTraffic} = await import(moduleURL(libs.traffic));
+      traffic = createTraffic(THREE, {scene, settings: {...t.settings, show_lanes: false}, fleet: t.fleet || undefined});
+      traffic.placed = t.placed || []; traffic.setNetwork(t.streets); traffic.setSettings({enabled: !!t.settings?.enabled});
+      const sync = () => { on.setAttribute('aria-pressed', String(!!traffic.settings.enabled)); lanesButton.setAttribute('aria-pressed', String(!!traffic.settings.show_lanes)); };
+      on.onclick = () => { traffic.setSettings({enabled: !traffic.settings.enabled}); sync(); on.blur(); };
+      lanesButton.onclick = () => { traffic.setSettings({show_lanes: !traffic.settings.show_lanes}); sync(); lanesButton.blur(); };
+      sync();
+    };
+    await setupTraffic(data);
     let shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
     window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
@@ -274,8 +381,9 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();shadows.tick();renderer.render(scene,camera);return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});renderer.render(scene,camera);return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
+      traffic?.update(dt);
       if (free) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
@@ -288,8 +396,9 @@ async function viewerRuntime() {
         if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
       } else if(controls.enabled)controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
+      depth.update();
       if (lighting) lighting.tick();
-      shadows.tick();
+      shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
       renderer.render(scene, camera);
     });
     setFree(false);
@@ -306,26 +415,39 @@ async function viewerRuntime() {
       return done;
     };
     window.addEventListener('road-building-cleared',()=>{heroAbort?.abort();heroMoving=false;renderer.domElement.style.pointerEvents='';});
-    let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+    let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
     let search=setupBuildingSearch({selection,onFocus:()=>{}});
     const {setupWebFloors}=await import(moduleURL(libs.floors));
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
-      await REPLACE_WEB_SCENE(THREE,scene,next,UNPACK_IMAGES,()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
-      applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
+      await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
+      await preparePicking(scene);applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
-      camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);home();navigation.setPickScene(scene);
+      camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
+      await setupTraffic(data);
       shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
-      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onSelect:focusBuilding});
+      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
-    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, lighting, selection, search, floors,updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    const refreshObjects=async()=>{
+      await preparePicking(scene);applyRelief(scene);scene.updateMatrixWorld(true);
+      floors?.dispose?.();search?.dispose?.();selection?.dispose?.();
+      selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
+      search=setupBuildingSearch({selection,onFocus:()=>{}});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
+      Object.assign(window.roadViewer,{selection,search,floors});
+    };
+    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    const expectedCopies=data.exportStats?.expectedBuildingCopies||[],actualCopies=new Set(selection.list().map(info=>info.copy_id));
+    if(!data.progressivePackage&&expectedCopies.some(id=>!actualCopies.has(id)))throw new Error('The exported building index is incomplete. Re-export after updating the scene.');
+    if(!data.progressivePackage&&data.exportStats?.selectableObjects!=null&&selection.list().length!==data.exportStats.selectableObjects)throw new Error('The exported selectable object count does not match the source scene.');
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
@@ -336,16 +458,17 @@ async function viewerRuntime() {
 }
 
 export function buildWebHTML(state, libraries) {
+  if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
-  const runtime = viewerRuntime.toString().replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#18202a;color:#f7f9fc;font:14px system-ui,sans-serif;overflow:hidden}#viewport{position:fixed;inset:0}canvas{display:block;touch-action:none}header{position:fixed;top:18px;left:18px;right:18px;display:flex;align-items:center;gap:12px;pointer-events:none}header>*{pointer-events:auto}.glass{background:#15212cdb;border:1px solid #ffffff38;backdrop-filter:blur(16px);box-shadow:0 8px 28px #0003;border-radius:16px}.brand{padding:13px 20px;font-weight:650}.brand small{display:block;color:#b3c6d8;font-size:11px;font-weight:400;margin-top:3px}nav{margin-left:auto;display:flex;gap:6px;padding:6px}button{color:inherit;background:transparent;border:1px solid transparent;border-radius:10px;padding:10px 14px;cursor:pointer;font:inherit}button:hover,button[aria-pressed=true]{background:#ffffff20;border-color:#ffffff35}button:focus-visible,input:focus-visible{outline:2px solid #75c9ff;outline-offset:2px}footer{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);padding:12px 18px;display:flex;align-items:center;gap:18px;max-width:calc(100% - 36px);font-size:12px;color:#d1deea}label{display:flex;align-items:center;gap:8px;white-space:nowrap}input{width:85px}#loading{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:20px;max-width:90%;text-align:center}[hidden]{display:none!important}@media(max-width:650px){header{top:8px;left:8px;right:8px;gap:6px}.brand{padding:10px}.brand small{display:none}button{padding:10px 8px;font-size:12px}footer{bottom:8px;flex-wrap:wrap;justify-content:center;gap:8px;width:calc(100% - 16px)}}
 </style></head><body>
 <main id="viewport" aria-label="Interactive 3D scene"></main>
-<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="fullscreen">Fullscreen</button></nav></header>
+<header><div class="brand glass">Road Agent<small>Interactive web scene</small></div><nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel">Lighting</button><button id="trafficToggle" aria-pressed="false" hidden title="Cars, people and traffic lights">Traffic</button><button id="trafficLanesToggle" aria-pressed="false" hidden title="Show how and which way the cars drive">Lanes</button><button id="clipToggle" aria-expanded="false" aria-controls="clipPanel" title="Camera clip: how close and how far the camera draws">Clip</button><button id="fullscreen">Fullscreen</button></nav></header>
 <style>#buildingSearchPanel{position:fixed;left:18px;top:88px;width:300px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px;scrollbar-width:thin;scrollbar-color:#657b8b #1d2c38}#buildingSearchPanel h2{font-size:17px;margin:0 30px 14px 0}#buildingSearchClose{position:absolute;right:8px;top:8px}#buildingSearchPanel label{display:block;font-size:12px;color:#b3c6d8;margin-top:12px}#buildingSearchPanel input,#buildingSearchPanel select{box-sizing:border-box;display:block;width:100%;margin-top:6px;padding:9px;background:#243443;border:1px solid #ffffff38;border-radius:8px;color:white;font:inherit}#buildingSearchPanel p{font-size:12px;line-height:1.5;color:#b3c6d8}#buildingSearchResults{list-style:none;padding:0;margin:12px 0}#buildingSearchResults button{display:block;width:100%;text-align:left;background:#ffffff0b;border-color:#ffffff18;margin:6px 0;padding:12px;overflow-wrap:anywhere}#buildingSearchResults strong,#buildingSearchResults span{display:block}#buildingSearchResults span{margin-top:5px;color:#b3c6d8;font-size:11px}#buildingSearchPagination{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px}#buildingSearchPagination button{padding:8px}button:disabled{opacity:.4;cursor:default}@media(max-width:900px){#buildingSearchPanel{left:8px;top:88px}}@media(max-width:650px){header .brand{display:none}header nav{margin-left:0;width:100%;flex-wrap:wrap;justify-content:center}body #buildingSearchPanel,body #buildingInfoPanel,body #lightingPanel{top:132px;max-height:calc(100% - 265px)}}</style>
 <aside id="buildingSearchPanel" class="glass" aria-label="Find buildings" hidden><button id="buildingSearchClose" aria-label="Close building search">×</button><h2>Find buildings</h2><label>Search name or copy ID<input id="buildingSearchInput" type="search" maxlength="200" autocomplete="off" placeholder="e.g. Garden Villa"></label><label>Category<select id="buildingCategoryFilter"></select></label><label>Status<select id="buildingStatusFilter"></select></label><p id="buildingSearchCount" role="status" aria-live="polite"></p><button id="buildingSearchClear">Clear filters</button><p>Filters hide non-matching buildings. Roads and ground stay visible. Select a result to focus its camera view.</p><p id="buildingSearchEmpty"></p><ul id="buildingSearchResults" aria-label="Matching buildings"></ul><div id="buildingSearchPagination"><button id="buildingSearchPrevious" aria-label="Previous building results">Previous</button><span id="buildingSearchPage"></span><button id="buildingSearchNext" aria-label="Next building results">Next</button></div></aside>
 <style>#buildingInfoPanel{position:fixed;right:18px;top:88px;width:320px;max-width:calc(100% - 36px);max-height:calc(100% - 210px);overflow:auto;padding:18px}#buildingInfoPanel h2{font-size:17px;margin:0 30px 10px 0;overflow-wrap:anywhere}#buildingInfoClose{position:absolute;right:8px;top:8px}#buildingInfoHint{color:#b3c6d8;font-size:12px;line-height:1.5}#buildingInfoFields{display:grid;gap:5px;margin:18px 0 0}#buildingInfoFields dt{font-size:11px;color:#b3c6d8;margin-top:8px}#buildingInfoFields dd{font-size:13px;margin:0;overflow-wrap:anywhere}@media(max-width:650px){#buildingInfoPanel{top:72px;right:8px}}</style>
@@ -370,6 +493,7 @@ export function buildWebHTML(state, libraries) {
 <label><input id="bakedLight" type="checkbox" disabled> Use exported baked light</label>
 <button id="restoreLight" data-light-time="saved">Restore exported light</button><p id="lightingStatus" role="status"></p>
 </aside>
+<style>#clipPanel{position:fixed;right:18px;top:88px;width:280px;max-width:calc(100% - 36px);padding:16px}#clipPanel h2{font-size:15px;display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#clipPanel label{display:block;margin:12px 0}#clipPanel select,#clipPanel input{display:block;width:100%;margin-top:6px;background:#243443;color:white;border:1px solid #ffffff38;border-radius:8px;padding:8px;box-sizing:border-box}#clipPanel input:disabled{opacity:.6}#clipPanel p{font-size:12px;line-height:1.5;color:#b3c6d8;margin:8px 0 0}@media(max-width:650px){#clipPanel{top:72px;right:8px}}</style><aside id="clipPanel" class="glass" aria-label="Camera clip" hidden><h2>Camera clip<button id="clipClose" aria-label="Close camera clip">×</button></h2><label>Clip<select id="clipMode"><option value="auto">Auto (fits the scene)</option><option value="manual">Manual</option></select></label><label>Near clip (m)<input id="clipNear" type="number" min="0.001" max="1000" step="0.1"></label><label>Far clip (m)<input id="clipFar" type="number" min="1" max="10000000" step="100"></label><p id="clipNow">Now: …</p><p>Flat layers a few centimetres apart (road, pavement, ground) flicker when the near clip is too small for the far clip. Raise Near clip or lower Far clip; too large a near clip cuts off what is close to the camera.</p></aside>
 <style>
 .glass,header nav,header .brand,#buildingInfoPanel,#floorExplorer{background:linear-gradient(130deg,#ffffff38 0%,#1c35499c 36%,#071b2cad 75%,#ffffff18 100%);border:1px solid #ffffff60;box-shadow:inset 0 1px 1px #ffffff88,inset 0 -1px 0 #ffffff20,0 18px 50px #0006;backdrop-filter:blur(28px) saturate(160%);-webkit-backdrop-filter:blur(28px) saturate(160%)}
 body #buildingInfoPanel{left:18px;right:auto;top:88px;width:320px;max-height:calc(100vh - 120px);padding:18px}#floorUnitFields,#buildingInfoFields{display:grid;grid-template-columns:1fr auto;gap:8px;font-size:13px}#floorUnitFields dt,#buildingInfoFields dt{color:#c6d9e7}#floorUnitFields dd,#buildingInfoFields dd{margin:0;text-align:right;font-weight:600}#floorUnitList{display:grid;gap:6px;margin:12px 0}#floorUnitList button{border:1px solid #ffffff38;text-align:left;background:#ffffff10}#unitExploreAction,#unitExitAction{width:100%;margin:10px 0;background:#157eac;border-color:#63c8ef}#unitBackAction{width:100%;margin:5px 0}#floorPlanView{background:#f7fafb;border-radius:10px;overflow:hidden}#floorPlanRender{filter:none}#unitGallery{display:grid;grid-template-columns:1fr 1fr;gap:8px}#unitGallery button{padding:0;overflow:hidden;border:1px solid #ffffff40}#unitGallery img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover}#unitGalleryDialog{max-width:90vw;max-height:90vh;background:#0c1d2a;color:white;border:1px solid #ffffff88;border-radius:14px;padding:12px}#unitGalleryDialog::backdrop{background:#000b;backdrop-filter:blur(8px)}#unitGalleryFull{max-width:85vw;max-height:78vh;object-fit:contain}#unitGalleryClose{display:block;margin-left:auto}#buildingInfoClose{right:8px;top:8px}@media(max-width:650px){body #buildingInfoPanel{left:8px;top:auto;bottom:8px;width:calc(100vw - 16px);max-height:43vh}#floorExplorer{max-height:48vh}#unitGallery{grid-template-columns:1fr 1fr}}
@@ -383,9 +507,19 @@ body #buildingInfoPanel{left:18px;right:auto;top:88px;width:320px;max-height:cal
 </body></html>`;
 }
 
-export function downloadWebHTML(html) {
-  const url = URL.createObjectURL(new Blob([html], {type: 'text/html;charset=utf-8'}));
-  const link = document.createElement('a'); link.href = url; link.download = 'road-scene.html';
+export async function buildWebHTMLBlob(state,libraries,progress=()=>{}) {
+  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
+  for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
+  const {header,blocks,report}=await encodeWebState(state,progress);
+  const template=buildWebHTML(header,libraries),at=template.indexOf('<script id="road-libraries"');
+  const blob=new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
+  blob.exportReport={...report,htmlBytes:blob.size,templateBytes:new Blob([template]).size,selectableObjects:state.exportStats?.selectableObjects??null,packedMeshes:Object.keys(state.scene.rtaMeshes||{}).length,geometryRecords:state.scene.geometries?.length||0,generatedAt:new Date().toISOString(),note:'Category counts are serialized characters before gzip, not individual on-disk asset sizes.'};
+  return blob;
+}
+
+export function downloadWebHTML(html,filename='road-scene.html') {
+  const url = URL.createObjectURL(html instanceof Blob?html:new Blob([html], {type: 'text/html;charset=utf-8'}));
+  const link = document.createElement('a'); link.href = url; link.download = filename;
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }

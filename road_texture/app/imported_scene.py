@@ -169,14 +169,22 @@ def render_scene(root,objects,doc,meta_for):
         stats=M3._object_meshes(SimpleNamespace(kerb_surface=box(1e9,1e9,1e9+1,1e9+1)),{'objects':scatter['objects'],'placements':[placement]},1,1,1,0,0,placement['stand_m'],images,materials,meshes)
         if stats['problems']:raise ValueError('; '.join(stats['problems']))
     if not path.exists():
-        temp=path.with_suffix('.tmp');M3.write_glb_scene(temp,meshes,materials,images);temp.replace(path)
+        temp=path.with_suffix('.tmp');M3.write_glb_scene(temp,meshes,materials,images);temp.replace(path);prune_scene_models(root,path)
     result={'model':path.name,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'content_revision':signature,'materials':len(materials),'objects':len(scatter['placements'])};write(cache,result)
     return {**doc,'layers':layers,**result}
 
 
+def prune_scene_models(root,keep,age_s=120):
+    """Every edit renders the scene to a new file; remove superseded ones (not just written ones)."""
+    import time
+    for old in root.glob('scene_*.glb'):
+        if old!=keep and time.time()-old.stat().st_mtime>age_s:
+            old.unlink(missing_ok=True);old.with_suffix('.json').unlink(missing_ok=True)
+
+
 def render_native(root,objects,doc,meta_for):
     layers=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in doc['items']]
-    signature=__import__('hashlib').sha256(json.dumps([doc,layers],sort_keys=True).encode()).hexdigest()[:20];path=root/('scene_'+signature+'.glb');entries=[]
+    signature=__import__('hashlib').sha256(json.dumps(['native-material-origins-v1',doc,layers],sort_keys=True).encode()).hexdigest()[:20];path=root/('scene_'+signature+'.glb');entries=[]
     for item in layers:
         if not item['visible']:continue
         meta=item['object'];refpath=objects/item['object_id']/'native-ref.json'
@@ -189,9 +197,15 @@ def render_native(root,objects,doc,meta_for):
         a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
         info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
         from app.object_materials import derived_source
+        info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
         entries.append((source,ref['nodes'],pose@np.asarray(ref['transform']),info))
-    if not path.exists():NG.merge(entries,path)
+    if not NG.complete(path):
+        # A previous version could leave a truncated cache after a full-disk error.
+        path.unlink(missing_ok=True)
+        prune_scene_models(root,path)
+        NG.merge(entries,path)
+        prune_scene_models(root,path)
     return {**doc,'layers':layers,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'model':path.name,'content_revision':signature,'objects':len(entries),'materials':0}
 
 
@@ -208,7 +222,10 @@ def register(app,work,objects,lock,meta_for):
     def check_revision(doc,payload):
         if payload.get('revision')!=doc['revision']:raise HTTPException(409,'This scene changed. Reopen it before editing.')
     def response(doc):return render_scene(root/doc['id'],objects,doc,meta_for)
-    def fail(error):raise HTTPException(400,str(error)) from error
+    def fail(error):
+        from app.storage import is_full,message,StorageFullError
+        detail=error.strerror if isinstance(error,StorageFullError) else message(work) if is_full(error) else str(error)
+        raise HTTPException(507 if is_full(error) else 400,detail) from error
 
     @app.get('/api/imported-scenes')
     def list_scenes():
@@ -278,58 +295,95 @@ def register(app,work,objects,lock,meta_for):
                 return response(doc)
         except ValueError as e:fail(e)
 
+    import_jobs={}
+
+    @app.post('/api/imported-scenes/{sid}/imports/start')
+    def start_import(sid:str,upload_id:str=Form(...),role:str=Form('building'),scale:float=Form(1)):
+        """Long FBX conversion runs independently of browser/proxy request timeouts."""
+        import asyncio,threading,time
+        from app import model_uploads as uploads
+        try:
+            load(sid);meta=uploads.info(work,upload_id)
+            if meta['offset']!=meta['size']:raise ValueError('Finish uploading the model before importing it.')
+            if role not in ROLES or not math.isfinite(scale) or not .0001<=scale<=10000:raise ValueError('Choose an object type and valid scale.')
+            # Keep this registry bounded. Completed imports themselves remain on disk.
+            if len(import_jobs)>128:
+                for key,value in list(import_jobs.items()):
+                    if value['state']!='running':import_jobs.pop(key,None)
+            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':'Converting FBX in Blender and reading groups…' if meta['name'].lower().endswith('.fbx') else 'Reading geometry and object groups…'}
+            import_jobs[identity]=job
+            def run():
+                try:
+                    result=asyncio.run(stage(sid,file=None,upload_id=upload_id,role=role,scale=scale,front='+y'))
+                    job.update(state='ready',result=result,message='Ready to review.')
+                except Exception as error:
+                    job.update(state='error',message=str(getattr(error,'detail',error)))
+            threading.Thread(target=run,daemon=True).start()
+            return job
+        except ValueError as error:fail(error)
+
+    @app.get('/api/imported-scenes/{sid}/imports/jobs/{identity}')
+    def import_status(sid:str,identity:str):
+        import time
+        job=import_jobs.get(identity)
+        if job is None or job['scene_id']!=sid:raise HTTPException(404,'Import job not found. Reopen the file after restarting the server.')
+        return {**job,'elapsed_s':int(time.time()-job['started'])}
+
     @app.post('/api/imported-scenes/{sid}/imports')
-    async def stage(sid:str,file:UploadFile=File(...),role:str=Form('building'),scale:float=Form(1),front:str=Form('+y')):
+    async def stage(sid:str,file:UploadFile=File(None),upload_id:str=Form(''),role:str=Form('building'),scale:float=Form(1),front:str=Form('+y')):
         try:
             if role not in ROLES or not math.isfinite(scale) or not .0001<=scale<=10000 or front not in OB.FRONT_TURN:raise ValueError('Choose an object type, valid scale and front axis.')
-            doc=load(sid);suffix=Path(file.filename or '').suffix.lower()
+            from app import model_uploads as uploads
+            if bool(file) == bool(upload_id):raise ValueError('Choose one model file.')
+            filename=uploads.info(work,upload_id)['name'] if upload_id else file.filename or ''
+            doc=load(sid);suffix=Path(filename).suffix.lower()
             if suffix not in ('.glb','.obj','.fbx'):raise ValueError('Choose a GLB, OBJ or FBX file.')
-            data=await file.read(256*1048576+1)
-            if len(data)>256*1048576:raise ValueError('Import files smaller than 256 MB, or split the source scene.')
-            iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix);source.write_bytes(data)
-            if suffix=='.fbx':
-                import shutil,subprocess,os
-                blender=shutil.which('blender')
-                if not blender:
-                    candidates=sorted(Path(os.environ.get('ProgramFiles','C:/Program Files')).glob('Blender Foundation/Blender */blender.exe'));blender=str(candidates[-1]) if candidates else None
-                if blender:
-                    converted=folder/'source.glb';run=subprocess.run([blender,'--background','--factory-startup','--disable-autoexec','--python',str(Path(__file__).with_name('fbx_to_glb.py')),'--',str(source.resolve()),str(converted.resolve())],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300)
-                    (folder/'conversion.log').write_bytes(run.stdout)
-                    if run.returncode or not converted.exists():raise ValueError('FBX conversion failed. Export an embedded-texture GLB from Blender; conversion details are saved with this import.')
-                    source=converted;suffix='.glb'
-            if suffix=='.glb':
-                document,binary=NG.read(source);rs=NG.records(document)
-                if not rs:raise ValueError('The file contains no mesh objects.')
-                lo=np.min([r['lo'] for r in rs],0)*scale;hi=np.max([r['hi'] for r in rs],0)*scale
-                origin=doc['origin'] or [(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]
-                groups={};records=[]
-                for index,r in enumerate(rs):
-                    node=document['nodes'][r['node']];label=r['name']
-                    if label.lower() in ('world','scene','root'):label=node.get('name','Object')
-                    label=label.split('/')[0];kind=role
-                    if role=='layout':kind='street' if re.search('road|street',label,re.I) else 'layout' if re.search('ground|site|terrain',label,re.I) else 'building'
-                    g=groups.setdefault(label,{'id':'group_'+str(len(groups)+1),'name':label,'role':kind,'part_ids':[]});identity='part_'+str(index);g['part_ids'].append(identity)
-                    a=np.asarray(r['lo'])*scale-origin;b=np.asarray(r['hi'])*scale-origin
-                    records.append({'id':identity,'node':r['node'],'name':label,'bounds':[a[0],a[2],b[0],b[2]],'base':a[1],'top':b[1]})
-                    document['nodes'][r['node']]['name']=identity
-                shift=np.eye(4);shift[:3,:3]*=scale;shift[:3,3]=-np.asarray(origin)
-                for index in document['scenes'][document.get('scene',0)]['nodes']:
-                    node=document['nodes'][index];node['matrix']=(shift@NG.matrix(node)).T.reshape(-1).tolist()
-                    for key in ('translation','rotation','scale'):node.pop(key,None)
-                NG.write(folder/'preview.glb',document,binary)
-                staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(file.filename).name,'parts':records,'groups':list(groups.values()),'format':'glb','native':True,'scale':scale}
-                write(folder/'review.json',staged)
-                return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':'One selectable object per building. Shared meshes, UVs and complete materials are preserved. Review building names below.'}
-            parts=OB._from_fbx(source,preserve_scene=True) if suffix=='.fbx' else OB._from_trimesh(source,preserve_scene=True)
-            if not parts or sum(len(p['faces']) for p in parts)>5000000:raise ValueError('Use a file with geometry and at most five million triangles.')
-            angle=math.radians(OB.FRONT_TURN[front]);c,s=math.cos(angle),math.sin(angle);rotation=np.array([[c,0,s],[0,1,0],[-s,0,c]])
-            for p in parts:p['pos']=p['pos']@rotation.T*scale
-            lo,hi=bounds(parts);origin=doc['origin'] or [(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]
-            for p in parts:p['pos']-=origin
-            parts=split_components(parts);OB.save(parts,folder);records,groups=suggestions(parts,role);IB.write_preview(folder/'preview.glb',parts)
-            staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(file.filename).name,'parts':records,'groups':groups,'format':suffix[1:]};write(folder/'review.json',staged)
-            return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':'Suggestions only. Review building groups and types. Mesh pieces can be reassigned before import. Source coordinates are kept across files.'}
-        except (ValueError,TypeError,KeyError) as e:fail(e)
+            iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix)
+            if upload_id:uploads.consume(work,upload_id,source)
+            else:await uploads.save_file(file,source)
+            def prepare():
+                source_path=source
+                source_suffix=suffix
+                if source_suffix=='.fbx':
+                    from app.layout_geometry import convert
+                    source_path=convert(source_path);source_suffix='.glb'
+                if source_suffix=='.glb':
+                    document,binary=NG.read(source_path)
+                    from app.gltf_buffers import validate_buffers
+                    validate_buffers(document,binary);rs=NG.records(document)
+                    if not rs:raise ValueError('The file contains no mesh objects.')
+                    lo=np.min([r['lo'] for r in rs],0)*scale;hi=np.max([r['hi'] for r in rs],0)*scale
+                    origin=doc['origin'] if doc['origin'] is not None else [0,0,0]
+                    groups={};records=[]
+                    for index,r in enumerate(rs):
+                        node=document['nodes'][r['node']];label=r['name']
+                        if label.lower() in ('world','scene','root'):label=node.get('name','Object')
+                        label=label.split('/')[0];kind=role
+                        if role=='layout':kind='street' if re.search('road|street',label,re.I) else 'layout' if re.search('ground|site|terrain',label,re.I) else 'building'
+                        g=groups.setdefault(label,{'id':'group_'+str(len(groups)+1),'name':label,'role':kind,'part_ids':[]});identity='part_'+str(index);g['part_ids'].append(identity)
+                        a=np.asarray(r['lo'])*scale-origin;b=np.asarray(r['hi'])*scale-origin
+                        records.append({'id':identity,'node':r['node'],'name':label,'bounds':[a[0],a[2],b[0],b[2]],'base':a[1],'top':b[1]})
+                        document['nodes'][r['node']]['name']=identity
+                    shift=np.eye(4);shift[:3,:3]*=scale;shift[:3,3]=-np.asarray(origin)
+                    for index in document['scenes'][document.get('scene',0)]['nodes']:
+                        node=document['nodes'][index];node['matrix']=(shift@NG.matrix(node)).T.reshape(-1).tolist()
+                        for key in ('translation','rotation','scale'):node.pop(key,None)
+                    NG.write(folder/'preview.glb',document,binary)
+                    staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(filename).name,'parts':records,'groups':list(groups.values()),'format':'glb','native':True,'scale':scale}
+                    write(folder/'review.json',staged)
+                    return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':'One selectable object per building. Shared meshes, UVs and complete materials are preserved. Review building names below.'}
+                parts=OB._from_fbx(source,preserve_scene=True) if source_suffix=='.fbx' else OB._from_trimesh(source,preserve_scene=True)
+                if not parts or sum(len(p['faces']) for p in parts)>5000000:raise ValueError('Use a file with geometry and at most five million triangles.')
+                angle=math.radians(OB.FRONT_TURN[front]);c,s=math.cos(angle),math.sin(angle);rotation=np.array([[c,0,s],[0,1,0],[-s,0,c]])
+                for p in parts:p['pos']=p['pos']@rotation.T*scale
+                lo,hi=bounds(parts);origin=doc['origin'] if doc['origin'] is not None else [0,0,0]
+                for p in parts:p['pos']-=origin
+                parts=split_components(parts);OB.save(parts,folder);records,groups=suggestions(parts,role);IB.write_preview(folder/'preview.glb',parts)
+                staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(filename).name,'parts':records,'groups':groups,'format':source_suffix[1:]};write(folder/'review.json',staged)
+                return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':'Suggestions only. Review building groups and types. Mesh pieces can be reassigned before import. Source coordinates are kept across files.'}
+            from starlette.concurrency import run_in_threadpool
+            return await run_in_threadpool(prepare)
+        except (ValueError,TypeError,KeyError,OSError) as e:fail(e)
 
     @app.get('/api/imported-scenes/{sid}/imports/{iid}/model')
     def review_model(sid:str,iid:str):

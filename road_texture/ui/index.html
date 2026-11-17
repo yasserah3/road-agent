@@ -1065,18 +1065,18 @@
   <!-- ===================== MEMORY TAB ===================== -->
   <div class="tabpane" id="pane-layout" hidden>
     <aside class="left"><section class="panel"><div class="panel-h">Layout surface</div><div class="panel-b">
-    <p>Apply an image to a lightweight plane with small surface relief.</p>
+    <p>Turn a high-poly model into a flat plane with its exact outline and one parallax texture (colour + height), or apply an image to your own plane.</p>
     <button class="btn secondary" id="importLayoutGeometry">Import geometry…</button>
-    <p class="note" id="layoutGeneratedInputs">Upload a plane and image, or generate them from geometry.</p>
+    <p class="note" id="layoutGeneratedInputs">Import geometry to bake a model, or upload a plane and an image.</p>
     <label>Name<input id="layoutSurfaceName" value="Layout surface"></label>
     <label>Surface image<input id="layoutImage" type="file" accept="image/*"></label>
     <label>Plane (FBX / GLB / OBJ)<input id="layoutPlane" type="file" accept=".fbx,.glb,.obj"></label>
-    <label>Relief depth (m)<input id="layoutDepth" type="number" min="0" max="0.2" step="0.005" value="0.02"></label>
+    <label>Relief depth (m)<input id="layoutDepth" type="number" min="0" max="10" step="0.01" value="0.02"></label>
     <button class="btn" id="buildLayoutSurface">Generate surface</button>
     <label>Saved surfaces<select id="layoutSurfaceChoice"></select></label><button class="btn secondary" id="openLayoutSurface">Preview surface</button>
     <label>Add to<select id="layoutTargetScene"><option value="current">Current 3D scene · keep existing objects</option></select></label><div class="studio-pair"><label>X (m)<input id="layoutSurfaceX" type="number" step="any" value="0"></label><label>Y (m)<input id="layoutSurfaceY" type="number" step="any" value="0.25"></label><label>Z (m)<input id="layoutSurfaceZ" type="number" step="any" value="0"></label></div><p id="layoutSurfaceReady" class="note"></p><progress id="layoutSurfaceProgress" hidden style="width:100%" aria-label="Layout surface operation"></progress><button class="btn" id="addLayoutToScene">Add surface to scene</button>
-    <p id="layoutSurfaceStatus" role="status"></p><p class="note">Relief suggests small surface detail from the image. It does not reconstruct real terrain heights.</p>
-    </div></section></aside><main style="grid-column:2 / 4;grid-row:1 / 3;min-width:0;min-height:0;display:flex;flex-direction:column;padding:12px"><div id="layoutSurfaceViewport" style="flex:1;min-height:300px"></div><div style="display:flex;gap:12px;height:180px"><figure>Colour<img id="layoutColourPreview" style="max-height:140px;max-width:220px"></figure><figure>Height<img id="layoutHeightPreview" style="max-height:140px;max-width:220px"></figure><figure>Normal<img id="layoutNormalPreview" style="max-height:140px;max-width:220px"></figure></div></main>
+    <p id="layoutSurfaceStatus" role="status"></p><p class="note">A baked model keeps its real height range as the relief depth. An uploaded image only suggests small detail from its brightness.</p>
+    </div></section></aside><main style="grid-column:2 / 4;grid-row:1 / 3;min-width:0;min-height:0;display:flex;flex-direction:column;padding:12px"><div id="layoutSurfaceViewport" style="flex:1;min-height:300px"></div><div style="display:flex;gap:12px;height:180px"><figure>Texture colour<img id="layoutColourPreview" style="max-height:140px;max-width:220px"></figure><figure>Texture height (alpha)<img id="layoutHeightPreview" style="max-height:140px;max-width:220px"></figure><figure>Shading from height<img id="layoutNormalPreview" style="max-height:140px;max-width:220px"></figure></div></main>
   </div>
   <div class="tabpane" id="pane-memory" hidden>
     <aside class="left">
@@ -1136,7 +1136,8 @@
           <div class="note bad" id="scene3dStale" hidden>Materials or settings changed since this scene was built: press Update view.</div>
           <a class="btn secondary" id="buildingSceneDownload" hidden download>Download road preview GLB</a>
           <details style="margin-top:10px" id="webSkyOptions"><summary>Export skies</summary><div class="note">Physical sky is always included. Check the HDRIs to embed. Unchecked HDRIs are left out; if the current HDRI is unchecked, the viewer starts with physical sky. Each extra sky increases file size.</div><div class="btn-row"><button class="btn secondary" type="button" id="webSkiesAll">Select all</button><button class="btn secondary" type="button" id="webSkiesNone">Physical only</button></div><div id="webSkyChoices" style="display:grid;gap:8px;margin-top:8px"></div></details>
-          <div class="btn-row" style="margin-top:8px"><button class="btn secondary" id="btnExportWeb" title="Save the current 3D scene as a standalone HTML viewer with orbit and free-camera navigation">Export web scene</button><button class="btn secondary" id="btnUIToolkit">UI Toolkit…</button></div>
+          <label for="webExportMode">Web export format</label><select id="webExportMode"><option value="folder">Folder ZIP · progressive loading</option><option value="single">Single portable HTML</option></select>
+          <div class="btn-row" style="margin-top:8px"><button class="btn secondary" id="btnExportWeb" title="Export a progressive folder ZIP or a single portable HTML viewer">Export web scene</button><button class="btn secondary" id="btnUIToolkit">UI Toolkit…</button></div>
           <label class="note"><input type="checkbox" id="webExportFloors" checked> Include building floors and plans</label>
           <div class="note" id="webExportNote" role="status">Portable HTML with free camera and sun/sky controls. Includes the active light bake.</div>
           <div class="note" id="scene3dNote">Builds the last generated texture in 3D: streets and inner streets, sidewalks and kerbs, blocks and your objects, with the 3D model settings of the Generate tab, and street lamps along the sidewalks.</div>
@@ -1224,6 +1225,11 @@
             <div style="display:flex;gap:4px;align-items:center"><select id="lookLut" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="A colour lookup table: a film emulation or a colour grade from a .cube file or a Hald CLUT picture. Import one with Import"><option value="">None</option></select>
             <button class="btn secondary" id="btnLutDelete" disabled title="Remove this LUT of yours from the workspace" style="width:auto;margin:0;padding:4px 8px">×</button></div></div>
           <div id="lookLutMix"></div>
+          <div style="margin-top:10px;font-weight:600;font-size:13px">Camera clip</div>
+          <div class="field"><label for="clipMode">Clip</label><select id="clipMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="How close and how far the camera draws. Flat layers a few centimetres apart (road, pavement, ground) flicker into each other when the near clip is too small for the far clip."><option value="auto">Auto (fits the scene)</option><option value="manual">Manual</option></select></div>
+          <div class="field"><label for="clipNear">Near clip (m)</label><input type="number" id="clipNear" min="0.001" max="1000" step="0.1" value="1" title="Nothing closer than this is drawn. Larger = fewer flickering layers; too large cuts off what is close to the camera."></div>
+          <div class="field"><label for="clipFar">Far clip (m)</label><input type="number" id="clipFar" min="1" max="10000000" step="100" value="20000" title="Nothing farther than this is drawn. Smaller also helps against flickering."></div>
+          <p class="note" id="clipNow" style="margin:2px 0 6px">Now: …</p>
           <div style="margin-top:10px;font-weight:600;font-size:13px">Depth of field</div>
           <div class="field"><label for="camLens">Lens</label>
             <select id="camLens" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="The camera's focal length on a 35 mm frame: a wider lens sees more and keeps more sharp, a longer one sees less (zoomed in) and blurs more behind and before the focus. Applies to the live view and Render photo">
@@ -1290,7 +1296,7 @@
       <symbol id="dc-icon-roof" viewBox="0 0 24 24"><path d="m2 12 10-8 10 8M5 10v10h14V10M9 20v-6h6v6"/></symbol>
       <symbol id="dc-icon-wall" viewBox="0 0 24 24"><path d="M3 5h18v15H3zM3 10h18M3 15h18M9 5v5m6 0v5m-6 0v5"/></symbol>
       <symbol id="dc-icon-opening" viewBox="0 0 24 24"><path d="M4 21V3h16v18M8 21V7h8v14M2 21h20M13 13v2"/></symbol>
-      <symbol id="dc-icon-grid" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M4 15h16M9 4v16M15 4v16"/></symbol>
+      <symbol id="dc-icon-stairs" viewBox="0 0 24 24"><path d="M3 20h5v-5h5v-5h5V5h4M3 23h20V2"/></symbol><symbol id="dc-icon-paint" viewBox="0 0 24 24"><path d="M3 3h14v7H3zM17 6h4v8H10v7M8 17h4v5H8z"/></symbol><symbol id="dc-icon-grid" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M4 15h16M9 4v16M15 4v16"/></symbol>
       <symbol id="dc-icon-fit" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5M8 8h8v8H8z"/></symbol>
     </defs></svg>
     <header class="dc-heading">
@@ -1307,27 +1313,29 @@
       </div>
     </header>
     <div class="dc-toolbar" role="toolbar" aria-label="Building tools">
-      <div class="dc-tool-group" role="group" aria-label="Edit tools">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Edit tools" data-caption="Draw">
         <button type="button" class="dc-tool" id="btnRoom" aria-pressed="false" title="Add a floor and draw a hollow rectangular room"><svg><use href="#dc-icon-rect"/></svg><span>Room</span></button>
         <button type="button" class="dc-tool" data-dc-tool="select" aria-pressed="true" title="Select a level; Escape cancels drawing"><svg><use href="#dc-icon-select"/></svg><span>Select</span></button>
         <button type="button" class="dc-tool" data-dc-tool="footprint" aria-pressed="false" disabled title="Draw the selected level's footprint"><svg><use href="#dc-icon-rect"/></svg><span>Footprint</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Add a level">
-        <button type="button" class="dc-tool" id="btnLvAdd" disabled title="Add a floor level, then draw its footprint"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span></button>
+      <div class="dc-tool-group" role="group" aria-label="Add a level" data-caption="Levels">
+        <button type="button" class="dc-tool" id="btnGroundFloor" title="Create the ground floor, or return to it"><svg><use href="#dc-icon-floor"/></svg><span>Ground floor</span></button>
+        <button type="button" class="dc-tool" id="btnLvAdd" disabled title="Add a floor above the top floor"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span></button>
+        <label class="dc-floor-start">New floor<select id="dcFloorStart" aria-label="New floor starting shape"><option value="match">Match outline below</option><option value="draw">Draw a new outline</option></select></label>
         <button type="button" class="dc-tool" id="btnRoof" disabled title="Add and edit a real roof"><svg><use href="#dc-icon-roof"/></svg><span>Roof</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Interior walls">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Interior walls" data-caption="Rooms">
         <button type="button" class="dc-tool" id="btnWalls" disabled aria-pressed="false" title="Draw interior walls and divide floors into rooms"><svg><use href="#dc-icon-wall"/></svg><span>Walls</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Openings">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Openings" data-caption="Openings">
         <button type="button" class="dc-tool" id="btnDoor" disabled aria-pressed="false" title="Place a door on a room wall"><svg><use href="#dc-icon-opening"/></svg><span>Door</span></button>
         <button type="button" class="dc-tool" id="btnWindow" disabled aria-pressed="false" title="Place a window on a room wall"><svg><use href="#dc-icon-rect"/></svg><span>Window</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Finishes">
+      <div class="dc-tool-group dc-normal-only" role="group" aria-label="Finishes" data-caption="Look">
         <button type="button" class="dc-tool" id="btnStyles" disabled title="Choose modular styles and independent wall finishes"><svg><use href="#dc-icon-wall"/></svg><span>Finishes</span></button>
         <button type="button" class="dc-tool" id="btnSite" disabled title="Edit foundations, deck outlines and fences"><svg><use href="#dc-icon-floor"/></svg><span>Site</span></button>
       </div>
-      <div class="dc-tool-group" role="group" aria-label="Viewport options">
+      <div class="dc-tool-group" role="group" aria-label="Viewport options" data-caption="View">
         <button type="button" class="dc-tool" id="btnSnap" aria-pressed="true" title="Snap to edges on the level below"><svg><use href="#dc-icon-rect"/></svg><span>Snap</span></button>
         <button type="button" class="dc-tool" id="btnBdGrid" aria-pressed="true" title="Show or hide the viewport grids"><svg><use href="#dc-icon-grid"/></svg><span>Grid</span></button>
         <button type="button" class="dc-tool" id="btnBdFit" title="Frame the building"><svg><use href="#dc-icon-fit"/></svg><span>Frame</span></button>
@@ -1344,7 +1352,7 @@
       <div class="dc-pane-heading">Your buildings<button type="button" class="dc-button dc-icon-button" data-dc-panel="library" aria-label="Collapse building library" title="Collapse library">‹</button></div>
       <div class="dc-library-actions"><button type="button" class="dc-button" id="btnBdNew" title="Start a new building">＋ New building</button></div>
       <div id="bdList" class="bd-list"></div>
-      <div id="dcLibraryEmpty" class="dc-empty-library">Your saved buildings appear here.<br>Choose Simple block below to begin.</div>
+      <div id="dcLibraryEmpty" class="dc-empty-library">Start with Ground floor, or choose a building preset below. Your designs save automatically.</div>
       <section class="panel">
         <div class="panel-h">Levels <small id="bdLevelCount"></small></div>
         <div id="bdLevels" class="bd-levels" role="listbox" aria-label="Levels, the top one first"></div>
@@ -1365,6 +1373,7 @@
         <button type="button" class="dc-button" data-dc-command="btnLvDraw">Draw footprint</button>
         <button type="button" class="dc-button" data-dc-command="btnLvSame">Match below</button>
         <button type="button" class="dc-button" data-dc-command="btnLvDelete">Delete level</button>
+        <button type="button" class="dc-button" id="btnLvRandomize" hidden title="Lay this level out again with a new random arrangement">Randomize layout</button>
       </div>
       <div id="bdMsg" class="bd-msg" role="status" hidden></div>
       <div class="dc-viewport-hint">Drag to orbit · Wheel to zoom · Right-drag to pan</div>
@@ -1420,15 +1429,21 @@
       <section class="panel">
         <div class="panel-h"><span id="bdLvTitle">No level selected</span><small id="bdLvRange"></small></div>
         <div class="panel-b" id="bdLvBox">
-          <section id="bdWallProperties" hidden aria-label="Interior wall drawing">
-            <b>Draw interior walls</b>
-            <div class="field"><label for="wallDrawingMode">Drawing mode</label><select id="wallDrawingMode"><option value="room">Room from corner / wall</option><option value="straight">Straight partition</option></select></div>
-            <div class="note" id="wallDrawingFeedback" role="status"></div>
-            <button type="button" class="btn secondary" id="btnWallStart">Start wall drawing</button>
-            <button type="button" class="btn secondary" id="btnWallDone" hidden>Finish drawing</button>
-            <button type="button" class="btn secondary" id="btnWallView" hidden>Free view</button>
-            <div class="note">Drag diagonally from a corner to add two walls, or from a wall to add three. Existing walls close the new room. Each room keeps its own floor finish. Straight partition remains available above. Hold Ctrl or Alt for finer placement. Finish drawing or Escape restores the previous view.</div>
-          </section>
+          <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
+          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled></div>
+          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled></div>
+          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled></div>
+          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled></div>
+          <div class="btn-row"><button type="button" class="btn secondary" id="btnLvDraw" disabled>Draw footprint</button><button type="button" class="btn secondary" id="btnLvSame" disabled>Match below</button></div>
+          <button type="button" class="btn secondary" id="btnLvDelete" disabled>Delete level</button>
+          <div class="note" id="bdLvNote"></div>
+          <details class="dc-more"><summary>Rooms on this floor</summary>
+          <div id="bdRoomProperties" hidden>
+            <div class="field"><label for="roomName">Room name</label><input type="text" id="roomName" maxlength="80"></div>
+            <div class="field"><label for="roomWallThickness">Wall thickness (m)</label><input type="number" id="roomWallThickness" min="0.02" max="5" step="0.05"></div>
+            <div class="field"><label for="roomSlabThickness">Floor slab (m)</label><input type="number" id="roomSlabThickness" min="0.02" max="5" step="0.05"></div>
+            <div class="note" id="bdRoomInterior"></div>
+          </div>
           <section id="bdPlanProperties" hidden aria-label="Rooms on this storey">
             <b>Rooms on this storey</b>
             <div class="field"><label for="roomSelect">Selected room</label><select id="roomSelect"></select></div>
@@ -1444,36 +1459,19 @@
             <button type="button" class="btn secondary" id="btnRoomDelete">Delete selected room</button>
             <div class="note" id="planFeedback" role="status"></div>
           </section>
-          <section id="bdStoreyProperties" aria-label="Storey tools">
-            <b>Storey tools</b>
-            <button type="button" class="btn secondary" id="btnStoreyCopy">Duplicate storey above</button>
-            <div class="field"><label for="storeyVisibility">Show storeys</label><select id="storeyVisibility"><option value="all">All storeys</option><option value="below">Active and below</option><option value="active">Active storey only</option></select></div>
-            <div class="note">Visibility affects this editor only. Export includes every storey. Height is finished floor to finished floor.</div>
+          </details>
+          <details class="dc-more"><summary>Interior walls</summary>
+          <section id="bdWallProperties" hidden aria-label="Interior wall drawing">
+            <b>Draw interior walls</b>
+            <div class="field"><label for="wallDrawingMode">Drawing mode</label><select id="wallDrawingMode"><option value="room">Room from corner / wall</option><option value="straight">Straight partition</option></select></div>
+            <div class="note" id="wallDrawingFeedback" role="status"></div>
+            <button type="button" class="btn secondary" id="btnWallStart">Start wall drawing</button>
+            <button type="button" class="btn secondary" id="btnWallDone" hidden>Finish drawing</button>
+            <button type="button" class="btn secondary" id="btnWallView" hidden>Free view</button>
+            <div class="note">Drag diagonally from a corner to add two walls, or from a wall to add three. Existing walls close the new room. Each room keeps its own floor finish. Straight partition remains available above. Hold Ctrl or Alt for finer placement. Finish drawing or Escape restores the previous view.</div>
           </section>
-          <section id="bdFinishProperties" hidden aria-label="Room finishes">
-            <b>Room finishes</b>
-            <div class="note" id="finishStyleName">No modular style</div>
-            <div class="field"><label for="finishTarget">Apply to</label><select id="finishTarget"></select></div>
-            <div class="field"><label for="finishInterior">Interior finish</label><select id="finishInterior"></select></div>
-            <div class="field"><label for="finishExterior">Exterior finish</label><select id="finishExterior"></select></div>
-            <div class="field"><label for="finishFloor">Floor finish</label><select id="finishFloor"></select></div>
-            <div class="btn-row"><button type="button" class="btn secondary" id="btnFinishReset">Reset room finishes</button></div>
-            <div class="note" id="finishFeedback" role="status"></div>
-          </section>
-          <section id="bdRoadSceneProperties" hidden aria-label="Road scene preview">
-            <b>Road scene preview</b>
-            <div class="field"><label for="roadPreviewCount">Buildings per side</label><input type="number" id="roadPreviewCount" value="3" min="1" max="8" step="1"></div>
-            <div class="field"><label for="roadPreviewGap">Gap (m)</label><input type="number" id="roadPreviewGap" value="4" min="0" max="100" step="1"></div>
-            <button type="button" class="btn secondary" id="btnBuildingRoadPreview">Preview in road scene</button>
-            <div class="note" id="roadPreviewNote">Publishes this building and opens copies on both sides of a sample road in the 3D tab. Generate retains your actual project placements.</div>
-          </section>
-          <div class="field"><label for="lvH">Height (m)</label><input type="number" id="lvH" step="0.1" min="0.1" disabled></div>
-          <div id="bdRoomProperties" hidden>
-            <div class="field"><label for="roomName">Room name</label><input type="text" id="roomName" maxlength="80"></div>
-            <div class="field"><label for="roomWallThickness">Wall thickness (m)</label><input type="number" id="roomWallThickness" min="0.02" max="5" step="0.05"></div>
-            <div class="field"><label for="roomSlabThickness">Floor slab (m)</label><input type="number" id="roomSlabThickness" min="0.02" max="5" step="0.05"></div>
-            <div class="note" id="bdRoomInterior"></div>
-          </div>
+          </details>
+          <details class="dc-more"><summary>Doors &amp; windows</summary>
           <section id="bdOpeningProperties" hidden aria-label="Doors and windows">
             <b>Doors &amp; windows</b>
             <div class="field"><label for="openingSelect">Opening</label><select id="openingSelect"><option value="">Select an opening</option></select></div>
@@ -1488,16 +1486,39 @@
             </div>
             <div class="note" id="openingFeedback" role="status"></div>
           </section>
-          <div class="field"><label for="lvW">Width (m)</label><input type="number" id="lvW" step="0.5" min="0.5" disabled></div>
-          <div class="field"><label for="lvL">Length (m)</label><input type="number" id="lvL" step="0.5" min="0.5" disabled></div>
-          <div class="field"><label for="lvX">Position X (m)</label><input type="number" id="lvX" step="0.5" disabled></div>
-          <div class="field"><label for="lvZ">Position Z (m)</label><input type="number" id="lvZ" step="0.5" disabled></div>
-          <div class="btn-row"><button type="button" class="btn secondary" id="btnLvDraw" disabled>Draw footprint</button><button type="button" class="btn secondary" id="btnLvSame" disabled>Match below</button></div>
-          <button type="button" class="btn secondary" id="btnLvDelete" disabled>Delete level</button>
-          <div class="note" id="bdLvNote"></div>
+          </details>
+          <details class="dc-more"><summary>Finishes</summary>
+          <section id="bdFinishProperties" hidden aria-label="Room finishes">
+            <b>Room finishes</b>
+            <div class="note" id="finishStyleName">No modular style</div>
+            <div class="field"><label for="finishTarget">Apply to</label><select id="finishTarget"></select></div>
+            <div class="field"><label for="finishInterior">Interior finish</label><select id="finishInterior"></select></div>
+            <div class="field"><label for="finishExterior">Exterior finish</label><select id="finishExterior"></select></div>
+            <div class="field"><label for="finishFloor">Floor finish</label><select id="finishFloor"></select></div>
+            <div class="btn-row"><button type="button" class="btn secondary" id="btnFinishReset">Reset room finishes</button></div>
+            <div class="note" id="finishFeedback" role="status"></div>
+          </section>
+          </details>
+          <details class="dc-more"><summary>Copies &amp; visibility</summary>
+          <section id="bdStoreyProperties" aria-label="Storey tools">
+            <b>Storey tools</b>
+            <button type="button" class="btn secondary" id="btnStoreyCopy">Duplicate storey above</button>
+            <div class="field"><label for="storeyVisibility">Show storeys</label><select id="storeyVisibility"><option value="all">All storeys</option><option value="below">Active and below</option><option value="active">Active storey only</option></select></div>
+            <div class="note">Visibility affects this editor only. Export includes every storey. Height is finished floor to finished floor.</div>
+          </section>
+          </details>
+          <details class="dc-more"><summary>Road scene preview</summary>
+          <section id="bdRoadSceneProperties" hidden aria-label="Road scene preview">
+            <b>Road scene preview</b>
+            <div class="field"><label for="roadPreviewCount">Buildings per side</label><input type="number" id="roadPreviewCount" value="3" min="1" max="8" step="1"></div>
+            <div class="field"><label for="roadPreviewGap">Gap (m)</label><input type="number" id="roadPreviewGap" value="4" min="0" max="100" step="1"></div>
+            <button type="button" class="btn secondary" id="btnBuildingRoadPreview">Preview in road scene</button>
+            <div class="note" id="roadPreviewNote">Publishes this building and opens copies on both sides of a sample road in the 3D tab. Generate retains your actual project placements.</div>
+          </section>
+          </details>
         </div>
       </section>
-      <section class="panel">
+      <section class="panel" hidden aria-hidden="true">
         <div class="panel-h">Snapping <small>during drawing</small></div>
         <div class="panel-b">
           <div class="field"><label for="snapBelow">Level below</label><input type="checkbox" id="snapBelow" checked></div>
@@ -1513,7 +1534,7 @@
         <span class="dc-pack"><small>PACK</small>Starter essentials</span>
         <div class="dc-catalog-tabs" role="tablist" aria-label="Building catalog">
           <button type="button" class="dc-catalog-tab" data-dc-catalog="presets" role="tab" aria-selected="true" aria-controls="dcCatalogPresets">Presets</button>
-          <button type="button" class="dc-catalog-tab" data-dc-catalog="levels" role="tab" aria-selected="false" aria-controls="dcCatalogLevels">Level tools</button>
+          <button type="button" class="dc-catalog-tab" data-dc-catalog="levels" role="tab" aria-selected="false" aria-controls="dcCatalogLevels">Build</button>
           <button type="button" class="dc-catalog-tab" data-dc-catalog="plans" role="tab" aria-selected="false" aria-controls="dcCatalogPlans">Floor plans</button>
           <button type="button" class="dc-catalog-tab" data-dc-catalog="styles" role="tab" aria-selected="false" aria-controls="dcCatalogStyles">Styles</button>
         </div>
@@ -1523,9 +1544,10 @@
       <div class="dc-catalog-body">
         <div class="dc-catalog-panel" id="dcCatalogPresets" role="tabpanel">
           <div id="bdPresets" class="bd-presets"></div>
-          <div class="dc-catalog-guide"><b>Draw your first room</b><p>Choose Room and drag two outside corners. Adjust the walls, slab and dimensions in Properties.</p><small>Simple block keeps the box workflow. Doors and windows are next.</small></div>
+          <div class="dc-catalog-guide"><b>Start a building</b><p>Ground floor starts a room: drag two corners. Add floor matches its outline, or choose Draw a new outline. Add Roof to finish. Apartment building generates shops, apartments and a roof terrace. Free build draws modular wall runs, slabs and columns.</p><small>Properties on the right show what is selected.</small></div>
         </div>
         <div class="dc-catalog-panel" id="dcCatalogLevels" role="tabpanel" hidden>
+          <button type="button" class="dc-asset" data-dc-command="btnGroundFloor"><svg><use href="#dc-icon-floor"/></svg><span>Ground floor</span><small>Start here or return downstairs</small></button>
           <button type="button" class="dc-asset" data-dc-command="btnLvDraw"><svg><use href="#dc-icon-rect"/></svg><span>Draw footprint</span><small>Drag two corners</small></button>
           <button type="button" class="dc-asset" data-dc-command="btnLvSame"><svg><use href="#dc-icon-floor"/></svg><span>Match below</span><small>Copy the lower footprint</small></button>
           <button type="button" class="dc-asset" data-dc-command="btnLvAdd"><svg><use href="#dc-icon-floor"/></svg><span>Add floor</span><small>Build another level</small></button>
