@@ -3,6 +3,7 @@ from pathlib import Path
 import copy
 import io
 import json
+import os
 import shutil
 import uuid
 import numpy as np
@@ -159,28 +160,23 @@ def stamp_origins(doc, source):
                 cache[key]=len(doc['materials']);doc['materials'].append(material)
             primitive['material']=cache[key]
 
-def rebuild(folder, library):
-    ref=source_ref(folder);doc,binary=NG.read((folder/ref['source']).resolve());blob=bytearray(binary)
-    overrides=json.loads((folder/'material-overrides.json').read_text());selected_meshes={doc['nodes'][i]['mesh'] for i in ref['nodes']}
-    material_cache={}
-    # Clone selected meshes so shared, unselected nodes retain their original UVs.
+def rebuild(folder, library, source=None):
+    """Write the object's material-derived GLB. The object is first cut down to its own parts, then
+    its replacement materials are applied, so the work and the file scale with the object, not
+    with the whole imported file. `source` (document, binary) lets a batch read the file once."""
+    ref=source_ref(folder);path=(folder/ref['source']).resolve()
+    if source is None:source=NG.read(path)
+    doc=copy.deepcopy(source[0]);binary=source[1]
+    overrides=json.loads((folder/'material-overrides.json').read_text());selected_meshes={doc['nodes'][i]['mesh'] for i in ref['nodes'] if 'mesh' in doc['nodes'][i]}
+    # Clone selected meshes so shared, unselected nodes retain their original UVs, and tag every
+    # part with its original material slot before indices change.
     for node in ref['nodes']:
-        old=doc['nodes'][node]['mesh']
+        old=doc['nodes'][node].get('mesh')
         if old not in selected_meshes:continue
         selected_meshes.remove(old);mesh=copy.deepcopy(doc['meshes'][old]);new=len(doc['meshes']);doc['meshes'].append(mesh)
         for n in ref['nodes']:
-            if doc['nodes'][n]['mesh']==old:doc['nodes'][n]['mesh']=new
-        for p in mesh['primitives']:
-            slot=str(p.get('material',-1));p.setdefault('extras',{})['rta_original_slot']=int(slot);mid=overrides.get(slot)
-            if not mid:continue
-            if mid==PLAIN:
-                if PLAIN not in material_cache:material_cache[PLAIN]=len(doc.setdefault('materials',[]));doc['materials'].append(plain_material())
-                p['material']=material_cache[PLAIN];continue
-            mf=library/safe(mid);meta=json.loads((mf/'material.json').read_text())
-            if meta['kind']=='udim':remap_udim(doc,blob,p,meta['columns'],meta['rows'])
-            if mid not in material_cache:
-                material=append_material(doc,blob,mf,meta);material_cache[mid]=len(doc.setdefault('materials',[]));doc['materials'].append(material)
-            p['material']=material_cache[mid]
+            if doc['nodes'][n].get('mesh')==old:doc['nodes'][n]['mesh']=new
+        for p in mesh['primitives']:p.setdefault('extras',{})['rta_original_slot']=int(p.get('material',-1))
     # Retain original node indices for native-ref, but discard unrelated city resources.
     worlds={r['node']:r['world'] for r in NG.records(doc)}
     selected=set(ref['nodes'])
@@ -191,8 +187,23 @@ def rebuild(folder, library):
         node['matrix']=np.asarray(worlds[i]).T.reshape(-1).tolist()
     doc['scenes']=[{'nodes':ref['nodes']}];doc['scene']=0
     doc.pop('animations',None);doc.pop('skins',None)
-    stamp_origins(doc,(folder/ref['source']).resolve())
     from app.gltf_subset import compact
+    doc,binary=compact(doc,binary);blob=bytearray(binary)
+    material_cache={}
+    for mi in sorted({doc['nodes'][i]['mesh'] for i in ref['nodes'] if 'mesh' in doc['nodes'][i]}):
+        for p in doc['meshes'][mi]['primitives']:
+            mid=overrides.get(str(p.get('extras',{}).get('rta_original_slot',p.get('material',-1))))
+            if not mid:continue
+            if mid==PLAIN:
+                if PLAIN not in material_cache:material_cache[PLAIN]=len(doc.setdefault('materials',[]));doc['materials'].append(plain_material())
+                p['material']=material_cache[PLAIN];continue
+            mf=library/safe(mid);meta=json.loads((mf/'material.json').read_text())
+            if meta['kind']=='udim':remap_udim(doc,blob,p,meta['columns'],meta['rows'])
+            if mid not in material_cache:
+                material=append_material(doc,blob,mf,meta);material_cache[mid]=len(doc.setdefault('materials',[]));doc['materials'].append(material)
+            p['material']=material_cache[mid]
+    stamp_origins(doc,path)
+    # Drop the replaced originals' images.
     doc,binary=compact(doc,bytes(blob))
     temp=folder/'material-derived.tmp';NG.write(temp,doc,binary);temp.replace(folder/'material-derived.glb')
     for name in ['native-local.glb','imported-setup-v1.glb','imported-setup-v3.json']:
@@ -382,10 +393,43 @@ def register(app,work,objects,lock,meta_for):
                 return slots(oid)
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
 
+    # Apply to original material: a background job, so a large imported file (hundreds of parts,
+    # big UDIM images) never holds one request open or blocks other object requests for minutes.
+    jobs={}
+    def run_job(job,targets,slot,mid,source,oid):
+        import threading
+        backups=Path(work)/('material-batch-'+job['id']);backups.mkdir(exist_ok=True);done=[]
+        try:
+            original=NG.read(source)
+            for folder,_ in targets:
+                with lock:
+                    saved=[]
+                    for name in ('material-derived.glb','material-overrides.json','meta.json'):
+                        target=folder/name;backup=backups/(folder.name+'-'+name)
+                        if target.exists():shutil.copy2(target,backup) if name!='material-derived.glb' else os.replace(target,backup);saved.append(name)
+                    done.append((folder,saved))
+                    values=json.loads((backups/(folder.name+'-material-overrides.json')).read_text()) if 'material-overrides.json' in saved else {}
+                    values[str(slot)]=mid;save_json(folder/'material-overrides.json',values)
+                    rebuild(folder,library,original)
+                    meta=meta_for(folder.name);meta['content_revision']=uuid.uuid4().hex[:12];save_json(folder/'meta.json',meta)
+                job['done']+=1
+            with lock:job['result']={**slots(oid),'object_ids':[f.name for f,_ in targets]}
+            job['state']='done'
+        except Exception as e:
+            # Put every object back as it was: all or nothing.
+            with lock:
+                for folder,saved in reversed(done):
+                    for name in ('material-derived.glb','material-overrides.json','meta.json'):
+                        backup=backups/(folder.name+'-'+name)
+                        if name in saved and backup.exists():os.replace(backup,folder/name)
+                        elif name not in saved:(folder/name).unlink(missing_ok=True)
+            job['state']='failed';job['error']=('Not enough disk space to finish. ' if isinstance(e,OSError) and getattr(e,'errno',None)==28 else '')+str(e)+' Nothing was changed.'
+        finally:
+            shutil.rmtree(backups,ignore_errors=True)
+
     @app.post('/api/objects/{oid}/materials/{slot}/apply-original')
     def apply_original(oid:str,slot:int,payload:dict):
-        import tempfile
-        import os
+        import threading
         try:
             with lock:
                 catalog=slots(oid)
@@ -394,6 +438,7 @@ def register(app,work,objects,lock,meta_for):
                 if catalog['revision']!=payload.get('revision'):raise HTTPException(409,'Object changed. Reopen Materials before saving.')
                 mid=selected['replacement']
                 if not mid:raise ValueError('Assign a replacement material before applying to the original material.')
+                if any(j['state']=='running' for j in jobs.values()):raise ValueError('Another material update is still running. Wait for it to finish.')
                 source=(obj(oid)/source_ref(obj(oid))['source']).resolve()
                 original,_=NG.read(source)
                 targets=[]
@@ -401,31 +446,20 @@ def register(app,work,objects,lock,meta_for):
                     if not (folder/'native-ref.json').exists() or not (folder/'meta.json').exists():continue
                     ref=source_ref(folder)
                     if (folder/ref['source']).resolve()!=source:continue
-                    if any(p.get('material',-1)==slot for ni in ref['nodes'] for p in original['meshes'][original['nodes'][ni]['mesh']]['primitives']):targets.append((folder,ref))
-                # Stage all derived files first. A failed build leaves every assignment unchanged.
-                with tempfile.TemporaryDirectory(prefix='material-batch-',dir=work) as temp:
-                    stage=Path(temp);moves=[]
-                    for folder,ref in targets:
-                        dest=stage/folder.name;dest.mkdir()
-                        save_json(dest/'native-ref.json',{**ref,'source':str(source)})
-                        values=json.loads((folder/'material-overrides.json').read_text()) if (folder/'material-overrides.json').exists() else {}
-                        values[str(slot)]=mid;save_json(dest/'material-overrides.json',values)
-                        rebuild(dest,library)
-                        meta=meta_for(folder.name);meta['content_revision']=uuid.uuid4().hex[:12];save_json(dest/'meta.json',meta)
-                    try:
-                        for folder,_ in targets:
-                            for name in ('material-derived.glb','material-overrides.json','meta.json'):
-                                target=folder/name;backup=stage/(folder.name+'-'+name+'.backup')
-                                existed=target.exists()
-                                if existed:os.replace(target,backup)
-                                moves.append((target,backup,existed))
-                                os.replace(stage/folder.name/name,target)
-                    except Exception:
-                        for target,backup,existed in reversed(moves):
-                            if existed:os.replace(backup,target)
-                            else:target.unlink(missing_ok=True)
-                        raise
-                for folder,_ in targets:
-                    for name in ('native-local.glb','imported-setup-v1.glb','imported-setup-v3.json'):(folder/name).unlink(missing_ok=True)
-                return {**slots(oid),'object_ids':[folder.name for folder,_ in targets]}
+                    meshes=[original['nodes'][ni].get('mesh') for ni in ref['nodes'] if ni<len(original['nodes'])]
+                    if any(p.get('material',-1)==slot for m in meshes if m is not None for p in original['meshes'][m]['primitives']):targets.append((folder,ref))
+                # Each object's file carries the material's images: check the disk can hold them.
+                images=0 if mid==PLAIN else sum(f.stat().st_size for f in (library/safe(mid)).glob('*.png'))
+                need=len(targets)*(images+2*1048576);free=shutil.disk_usage(work).free
+                if need>free*.9:raise ValueError(f'Not enough disk space: updating {len(targets)} objects needs about {need/1073741824:.1f} GB, {free/1073741824:.1f} GB is free. Free some space or use a smaller material.')
+            job={'id':uuid.uuid4().hex[:12],'state':'running','done':0,'total':len(targets),'error':None,'result':None}
+            jobs[job['id']]=job
+            threading.Thread(target=run_job,args=(job,targets,slot,mid,source,oid),daemon=True).start()
+            return {'job':job['id'],'total':len(targets)}
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
+
+    @app.get('/api/object-material-jobs/{job_id}')
+    def material_job(job_id:str):
+        job=jobs.get(job_id)
+        if not job:raise HTTPException(404,'This material update is no longer known. Reopen Materials.')
+        return {k:job[k] for k in ('state','done','total','error','result')}

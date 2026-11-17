@@ -148,6 +148,9 @@ def merge(entries,path):
  entries=list(entries);needed={}
  for source,selected,_,_ in entries:needed.setdefault(str(source),set()).update(selected)
  out={'asset':{'version':'2.0'},'scene':0,'scenes':[{'nodes':[]}],'nodes':[]};blob=bytearray();cache={}
+ # Identical images (one material applied to many objects) are stored once: each object file
+ # carries its own copy, and the scene would otherwise hold hundreds of copies of one texture.
+ import hashlib;seen_images={}
  for source,selected,transform,info in entries:
   key=str(source)
   if key not in cache:
@@ -159,6 +162,14 @@ def merge(entries,path):
    if info.get('_material_source') and Path(source).name!='material-derived.glb':stamp_origins(d,info['_material_source'])
    from app.gltf_subset import compact
    d,b=compact(d,b)
+   shared={}
+   for i,im in enumerate(d.get('images',[])):
+    if 'bufferView' not in im:continue
+    v=d['bufferViews'][im['bufferView']];start=v.get('byteOffset',0)
+    h=hashlib.sha1(b[start:start+v['byteLength']]).hexdigest()+':'+str(im.get('mimeType'))
+    if h in seen_images:shared[i]=seen_images[h];d['images'][i]={'_shared':seen_images[h]}
+    else:im['_hash']=h
+   if shared:d,b=compact(d,b)
    offset=len(blob);blob.extend(b);blob.extend(b'\0'*((-len(blob))%4));maps={k:len(out.get(k,[])) for k in ['bufferViews','accessors','images','samplers','textures','materials','meshes']}
    for k in maps:out.setdefault(k,[])
    for v in d.get('bufferViews',[]):v=copy.deepcopy(v);v['buffer']=0;v['byteOffset']=v.get('byteOffset',0)+offset;out['bufferViews'].append(v)
@@ -168,17 +179,21 @@ def merge(entries,path):
     if 'sparse' in a:
      for k in ['indices','values']:a['sparse'][k]['bufferView']+=maps['bufferViews']
     out['accessors'].append(a)
+   image_map=[]
    for im in d.get('images',[]):
-    im=copy.deepcopy(im)
+    if '_shared' in im:image_map.append(im['_shared']);continue
+    im=copy.deepcopy(im);h=im.pop('_hash',None)
     if 'bufferView' in im:im['bufferView']+=maps['bufferViews']
+    image_map.append(len(out['images']))
+    if h:seen_images[h]=len(out['images'])
     out['images'].append(im)
    out['samplers'].extend(copy.deepcopy(d.get('samplers',[])))
    for t in d.get('textures',[]):
     t=copy.deepcopy(t)
-    if 'source' in t:t['source']+=maps['images']
+    if 'source' in t:t['source']=image_map[t['source']]
     if 'sampler' in t:t['sampler']+=maps['samplers']
     for extension in t.get('extensions',{}).values():
-     if isinstance(extension,dict) and 'source' in extension:extension['source']+=maps['images']
+     if isinstance(extension,dict) and 'source' in extension:extension['source']=image_map[extension['source']]
     out['textures'].append(t)
    def textures(v):
     if isinstance(v,dict):
