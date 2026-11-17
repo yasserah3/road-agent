@@ -33,6 +33,7 @@ def source_ref(folder):
     return json.loads(refpath.read_text())
 
 def derived_source(folder, source):
+    if (folder/'original-material-pending.json').exists():rebuild(folder,folder.parent.parent/'object-materials')
     path = folder / 'material-derived.glb'
     return path if path.exists() and (folder / 'material-overrides.json').exists() else source
 
@@ -208,6 +209,7 @@ def rebuild(folder, library, source=None):
     # Drop the replaced originals' images.
     doc,binary=compact(doc,bytes(blob))
     temp=folder/'material-derived.tmp';NG.write(temp,doc,binary);temp.replace(folder/'material-derived.glb')
+    (folder/'original-material-pending.json').unlink(missing_ok=True)
     for name in ['native-local.glb','imported-setup-v1.glb','imported-setup-v3.json']:
         (folder/name).unlink(missing_ok=True)
 
@@ -354,7 +356,9 @@ def register(app,work,objects,lock,meta_for):
     def slots(oid:str):
         try:
             with lock:
-                folder=obj(oid);ref=source_ref(folder);doc,_=NG.read((folder/ref['source']).resolve());used={}
+                folder=obj(oid);ref=source_ref(folder)
+                from app.original_slots import material_document
+                doc=material_document((folder/ref['source']).resolve());used={}
                 for ni in ref['nodes']:
                     for p in doc['meshes'][doc['nodes'][ni]['mesh']]['primitives']:
                         key=p.get('material',-1);used[key]=used.get(key,0)+1

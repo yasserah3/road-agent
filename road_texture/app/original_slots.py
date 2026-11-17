@@ -163,7 +163,7 @@ def register(app, work, objects, lock, meta_for):
             if change is None:parent.pop(keys[-1],None)
             else:parent[keys[-1]]={'index':-1}  # Presence only; image endpoint reads bytes on demand.
         material=edited_material(material,values)
-        return {'name': material.get('name', 'Original material'), 'revision': meta.get('content_revision'), 'values': values_of(material),
+        return {'fast_values_supported':True,'name': material.get('name', 'Original material'), 'revision': meta.get('content_revision'), 'values': values_of(material),
                 'maps': {c: {'present': bool(member(material, p)), 'url': f'/api/objects/{oid}/materials/{slot}/original/maps/{c}?v={meta.get("content_revision", "")}'} for c, p in MAP_PATHS.items()}}
 
     def prune_maps(folder, edits):
@@ -233,7 +233,10 @@ def register(app, work, objects, lock, meta_for):
                 edits[str(slot)] = {'values': {**previous.get('values', {}), **values}, 'maps': maps}; OM.save_json(path, edits)
                 overrides = folder / 'material-overrides.json'
                 if not overrides.exists(): OM.save_json(overrides, {})
-                try: OM.rebuild(folder, library)
+                fast=request.get('values_only') is True and not changes and not files and not identities
+                try:
+                    if fast:OM.save_json(folder/'original-material-pending.json',{'pending':True})
+                    else:OM.rebuild(folder, library)
                 except Exception:
                     if old is None: path.unlink(missing_ok=True)
                     else: path.write_bytes(old)
@@ -241,7 +244,7 @@ def register(app, work, objects, lock, meta_for):
                 meta['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(folder / 'meta.json', meta)
                 # Prune replaced map files only after the derived model was saved successfully.
                 prune_maps(folder, edits)
-                return result(oid, slot)
+                return {**result(oid, slot),'values_only':fast}
         except HTTPException: raise
         except (ValueError, TypeError, KeyError, IndexError, OSError, Image.DecompressionBombError) as e:
             for path in created: path.unlink(missing_ok=True)

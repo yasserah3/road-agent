@@ -190,7 +190,9 @@ class OriginalSlotTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(NG,'read',side_effect=AssertionError('Must not load full GLB for slot inspection')):
             response=self.client.get(self.url)
+            catalog=self.client.get(f'/api/objects/{self.oid}/materials')
         self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(catalog.status_code,200,catalog.text)
         self.assertEqual(response.json()['values']['tile_x'],1)
         changed=self.save({'revision':'revision1','values':{'tile_x':6,'normal_scale':.8},'maps':{'normal':{'file':0}}},[('files',('normal.png',image_bytes((128,128,255)),'image/png'))])
         self.assertEqual(changed.status_code,200,changed.text)
@@ -199,6 +201,15 @@ class OriginalSlotTests(unittest.TestCase):
         self.assertEqual(response.status_code,200,response.text)
         self.assertEqual(response.json()['values']['tile_x'],6)
         self.assertTrue(response.json()['maps']['normal']['present'])
+
+    def test_fast_value_save_writes_settings_without_geometry_rebuild_and_export_materializes_later(self):
+        from unittest.mock import patch
+        with patch.object(OM,'rebuild',side_effect=AssertionError('Tiling save must not rebuild geometry')):
+            response=self.save({'revision':'revision1','values_only':True,'values':{'tile_x':4,'tile_y':2}})
+        self.assertEqual(response.status_code,200,response.text);self.assertTrue(response.json()['values_only'])
+        self.assertTrue((self.folder/'original-material-pending.json').exists());self.assertFalse((self.folder/'material-derived.glb').exists())
+        source=OM.derived_source(self.folder,self.source);self.assertEqual(source,self.folder/'material-derived.glb');self.assertFalse((self.folder/'original-material-pending.json').exists())
+        doc,_=NG.read(source);self.assertEqual(doc['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['extensions']['KHR_texture_transform']['scale'],[8,6])
 
     def test_visible_preview_and_last_library_removal_keep_original_edits(self):
         response=self.save({'revision':'revision1','values':{'roughness':.21}})

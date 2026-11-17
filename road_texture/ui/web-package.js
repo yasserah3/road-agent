@@ -1,6 +1,8 @@
 // Progressive offline folder: one compressed record per resource; no city-sized JSON string.
 import {encodeWebState,readWebState} from './web-state.js';
 import {buildWebHTML,unpackImages,unpackMeshes} from './web-export.js';
+import {createHTMLFileCache} from './html-file-cache.js';
+import {packageResourceCache} from './package-resource-cache.js';
 
 export function planWebPackage(state){
  const resources=[],lookup=new Map();
@@ -18,15 +20,18 @@ export function planWebPackage(state){
 
 // Classic scripts load from file:// as well as HTTP. The callback releases each resource
 // after decoding; resources are never embedded in the HTML or concatenated into one string.
-export async function runWebPackage(readState,unpackImages,unpackMeshes){
+export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFactory,packageCache){
  const status=document.getElementById('status'),loading=document.getElementById('loading');
+ const visible=()=>!document.hidden?Promise.resolve():new Promise(resolve=>{const resumed=()=>{if(!document.hidden){document.removeEventListener('visibilitychange',resumed);resolve();}};document.addEventListener('visibilitychange',resumed);});
  const load=path=>new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=path;script.onload=()=>{script.remove();const value=window.__roadResource;delete window.__roadResource;resolve(value);};script.onerror=()=>{script.remove();reject(new Error('Missing package file: '+path));};document.head.append(script);});
- const read=async path=>{const entry=await load(path);if(!entry)throw new Error('Empty package file: '+path);return readState({getElementById:id=>id==='road-scene'?{textContent:JSON.stringify(entry.header)}:{textContent:entry.parts[Number(id.slice(13))]}});};
  const manifest=window.__roadPackage;
+ const cached=await packageCache(document,manifest,cacheFactory);
+ const read=async path=>cached.read(path,async()=>{const entry=await load(path);if(!entry)throw new Error('Empty package file: '+path);return readState({getElementById:id=>id==='road-scene'?{textContent:JSON.stringify(entry.header)}:{textContent:entry.parts[Number(id.slice(13))]}});});
  const initial=(await read(manifest.initial)).value;
  const environment={background:initial.scene.object.background,environment:initial.scene.object.environment};
  const records=manifest.resources,loaderCache={},pending=new Map();let loader,THREE,geometries={},materials={},textures={},images={};
  const ensure=async id=>{
+  await visible();
   if(!id||loaderCache[id])return;
   if(pending.has(id))return pending.get(id);
   const task=(async()=>{const entry=records[id];if(!entry)throw new Error('Unknown package resource '+id);const record=(await read(entry.path)).value;
@@ -45,6 +50,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes){
   for(const key of ['background','environment']){const uuid=environment[key];if(typeof uuid==='string'&&records['textures/'+uuid]){await ensure('textures/'+uuid);scene[key]=textures[uuid];}}
   let loaded=0;
   for(const path of manifest.patches){
+   await visible();
    loading.hidden=false;loading.style.top='auto';loading.style.bottom='100px';loading.textContent=`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;
    const patch=(await read(path)).value;
    for(const item of patch){
@@ -62,6 +68,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes){
   if(expected!=null&&actual!==expected)throw new Error(`Expected ${expected} selectable objects; loaded ${actual}.`);
   const copies=new Set(viewer.selection.list().map(info=>info.copy_id));if(manifest.expectedBuildingCopies.some(id=>!copies.has(id)))throw new Error('Some building copies were not loaded.');
   viewer.packageLoaded=true;loading.hidden=true;status.textContent=`Loaded ${loaded} patches · ${actual} selectable buildings / objects`;
+  await cached.finish();viewer.packageCache=cached.stats();
   window.dispatchEvent(new CustomEvent('road-package-ready',{detail:{patches:loaded,selectableObjects:actual}}));
  }catch(error){loading.hidden=false;loading.textContent='Could not load the complete scene: '+error.message;console.error(error);}} ,{once:true});
  // Restore background only once its image resource has been decoded.
@@ -93,11 +100,12 @@ export async function buildWebPackage(state,libraries,progress=()=>{}){
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
  const resource=async value=>{const path='objects/resource-'+serial+++'.js';const {header,blocks}=await encodeWebState({format:'road-resource',value});files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',':''),JSON.stringify(block.slice(block.indexOf('>')+1,block.indexOf('</script>')))]),']};'],{type:'text/javascript'}));return path;};
- const manifest={resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
+ const manifest={cacheKey:crypto.randomUUID(),sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
  for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh]);manifest.resources[entry.id]=record;}
  for(const patch of plan.patches)manifest.patches.push(await resource(patch));
  for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value})});}
  manifest.initial=await resource(plan.initial);
+ for(const [path,blob] of files)manifest.sizes[path]=blob.size;
  let html=buildWebHTML({format:state.format,scene:{object:{children:[]}}},{});
  html=html.replace(/<script id="road-libraries"[^>]*>[\s\S]*?<\/script>/,'<script id="road-libraries" type="application/json"></script>');
  const start=html.lastIndexOf('<script>'),end=html.indexOf('</script>',start);
@@ -107,7 +115,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{}){
  runtime="document.getElementById('road-libraries').textContent=JSON.stringify(window.__roadLibraries);\n"+runtime;
  put('ui/viewer.js',runtime);put('ui/libraries.js','window.__roadLibraries='+JSON.stringify(libraries)+';');
  const styles=[];html=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>{styles.push(css);return '';});put('ui/styles.css',styles.join('\n'));html=html.replace('</head>','<link rel="stylesheet" href="ui/styles.css"></head>');
- const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);
+ const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+','+createHTMLFileCache.toString()+','+packageResourceCache.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
  put('road-scene.html',html);put('README.txt','Extract the entire ZIP into one folder, then open road-scene.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.');
  progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;

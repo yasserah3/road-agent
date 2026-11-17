@@ -82,6 +82,8 @@ export function createHTMLFileCache(options={}){
 export async function readCachedWebState(doc,decode,options={}){
  const env=options.env||globalThis,cache=options.cache||CREATE_HTML_FILE_CACHE({env}),identity=(env.location?.origin||'')+(env.location?.pathname||'');
  const text=id=>doc.getElementById(id)?.textContent||'';
+ // The progressive folder loader owns its resource cache and permission button.
+ try{if(JSON.parse(text('road-scene')).progressivePackage)return decode(doc);}catch{}
  let folder=null,key=null,result=null,hit=false,cacheMessage='Enable HTML cache';try{folder=await cache.restore(identity);}catch{}
  const status=message=>{const el=doc.getElementById('status');if(el)el.textContent=message;};
  async function fingerprint(){
