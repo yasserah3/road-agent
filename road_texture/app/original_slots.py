@@ -6,24 +6,10 @@ import io
 import json
 import math
 import re
-import struct
 import uuid
 from PIL import Image, ImageOps
 
 MAX_MAP_BYTES = 256 * 1048576
-
-def material_document(path):
-    """Read only GLB metadata: inspecting a slot must not copy city geometry/images."""
-    with Path(path).open('rb') as stream:
-        header=stream.read(12)
-        if len(header)!=12 or struct.unpack('<4sII',header)[:2]!=(b'glTF',2):raise ValueError('Invalid GLB source.')
-        chunk=stream.read(8)
-        if len(chunk)!=8:raise ValueError('Missing GLB metadata.')
-        size,kind=struct.unpack('<II',chunk)
-        if kind!=0x4e4f534a or size>64*1048576:raise ValueError('Invalid GLB metadata.')
-        raw=stream.read(size)
-        if len(raw)!=size:raise ValueError('Incomplete GLB metadata.')
-        return json.loads(raw)
 
 MAP_PATHS = {
     'base_color': ('pbrMetallicRoughness', 'baseColorTexture'),
@@ -143,26 +129,16 @@ def register(app, work, objects, lock, meta_for):
     from app import object_materials as OM, native_glb as NG
     library = Path(work) / 'object-materials'
 
-    def read(oid, slot, include_binary=True):
+    def read(oid, slot):
         OM.safe(oid); folder = Path(objects) / oid; meta = meta_for(oid)
         if not meta: raise ValueError('Object not found.')
-        ref = OM.source_ref(folder);source=(folder/ref['source']).resolve()
-        doc,binary=NG.read(source) if include_binary else (material_document(source),b'')
+        ref = OM.source_ref(folder); doc, binary = NG.read((folder / ref['source']).resolve())
         used = {p.get('material', -1) for i in ref['nodes'] if 'mesh' in doc['nodes'][i] for p in doc['meshes'][doc['nodes'][i]['mesh']]['primitives']}
         if slot not in used or not 0 <= slot < len(doc.get('materials', [])): raise ValueError('This slot has no original material.')
         return folder, meta, doc, binary
 
     def result(oid, slot):
-        folder,meta,doc,_=read(oid,slot,False)
-        path=folder/'original-material-edits.json';edits=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
-        edit=edits.get(str(slot),{});values=clean_values(edit.get('values',{}));material=edited_material(doc['materials'][slot],values)
-        material.setdefault('extras',{})['original_slot_tiling']={'x':values.get('tile_x',1),'y':values.get('tile_y',1)}
-        for channel,change in edit.get('maps',{}).items():
-            parent=material;keys=MAP_PATHS[channel]
-            for key in keys[:-1]:parent=parent.setdefault(key,{})
-            if change is None:parent.pop(keys[-1],None)
-            else:parent[keys[-1]]={'index':-1}  # Presence only; image endpoint reads bytes on demand.
-        material=edited_material(material,values)
+        folder, meta, doc, binary = read(oid, slot); doc, binary = apply_overrides(doc, binary, folder); material = doc['materials'][slot]
         return {'name': material.get('name', 'Original material'), 'revision': meta.get('content_revision'), 'values': values_of(material),
                 'maps': {c: {'present': bool(member(material, p)), 'url': f'/api/objects/{oid}/materials/{slot}/original/maps/{c}?v={meta.get("content_revision", "")}'} for c, p in MAP_PATHS.items()}}
 
@@ -217,7 +193,7 @@ def register(app, work, objects, lock, meta_for):
                     if image.width * image.height > 64 * 1048576: raise ValueError('Map exceeds 64 megapixels.')
                     image.thumbnail((4096, 4096)); uploads.append(image.convert('RGBA'))
             with lock:
-                folder, meta, _, _ = read(oid, slot,False)
+                folder, meta, _, _ = read(oid, slot)
                 if request.get('revision') != meta.get('content_revision'): raise HTTPException(409, 'Object changed. Reopen Materials before saving.')
                 path = folder / 'original-material-edits.json'; old = path.read_bytes() if path.exists() else None
                 edits = json.loads(old) if old else {}; previous = edits.get(str(slot), {}); maps = dict(previous.get('maps', {}))
@@ -251,7 +227,7 @@ def register(app, work, objects, lock, meta_for):
     def reset_original(oid: str, slot: int, payload: dict):
         try:
             with lock:
-                folder, meta, _, _ = read(oid, slot,False)
+                folder, meta, _, _ = read(oid, slot)
                 if payload.get('revision') != meta.get('content_revision'): raise HTTPException(409, 'Object changed. Reopen Materials before resetting.')
                 path = folder / 'original-material-edits.json'; old = path.read_bytes() if path.exists() else None
                 edits = json.loads(old) if old else {}; edits.pop(str(slot), None); OM.save_json(path, edits)
