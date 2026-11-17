@@ -7,7 +7,7 @@ const ui=resolve(process.env.RTA_TEST_APP||'road_texture','ui');
 const THREE=await import(pathToFileURL(resolve(ui,'vendor/three/three.module.min.js')));
 const {createLocalMaterialEditor}=await import(pathToFileURL(resolve(ui,'local-materials.js')));
 const source=await readFile(resolve(ui,'original-slot-editor.js'),'utf8');
-const {originalSlotAdapter}=await import('data:text/javascript;base64,'+Buffer.from(source.replace("from 'three'","from "+JSON.stringify(pathToFileURL(resolve(ui,'vendor/three/three.module.min.js')).href))).toString('base64'));
+const {originalSlotAdapter}=await import('data:text/javascript;base64,'+Buffer.from(source.split('\n').filter(line=>!line.includes("from './original-slot-api.js'")&&!line.includes("from './material-dialog-tasks.js'")).join('\n').replace("from 'three'","from "+JSON.stringify(pathToFileURL(resolve(ui,'vendor/three/three.module.min.js')).href))).toString('base64'));
 
 function fixture(){
  const material=new THREE.MeshStandardMaterial({name:'Original concrete',roughness:.73,metalness:.12});material.color.setRGB(.123456,.4,.6);
@@ -34,4 +34,9 @@ test('local stale saves and invalid numeric values leave the material unchanged'
  await assert.rejects(adapter.save({revision:record.revision,values:{...record.values,roughness:7},maps:{}},[]),/range|allowed|Roughness|Material/i);assert.equal(f.a.children[0].material,f.material);
  await adapter.save({revision:record.revision,values:record.values,maps:{}},[]);
  await assert.rejects(adapter.save({revision:record.revision,values:record.values,maps:{}},[]),/changed/);
+});
+test('tiling clones textures per object and repeated saves do not compound the scale',async()=>{
+ const f=fixture(),adapter=originalSlotAdapter(f.first,0);let record=await adapter.read();
+ for(let i=0;i<2;i++){record=await adapter.save({revision:record.revision,values:{...record.values,tile_x:8,tile_y:4},maps:{}},[]);assert.deepEqual(f.a.children[0].material.map.repeat.toArray(),[16,12]);assert.deepEqual(f.material.map.repeat.toArray(),[2,3]);assert.notEqual(f.a.children[0].material.map,f.material.map);}
+ await adapter.reset(record.revision);assert.equal(f.a.children[0].material.map,f.material.map);
 });
