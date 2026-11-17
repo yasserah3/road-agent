@@ -42,7 +42,7 @@ export function roomPlan(s){
  }
  const reached=new Set([regions[0].room.id]);let before;
  do{before=reached.size;for(const refs of uses.values())if(refs.some(r=>reached.has(r.room.id)))refs.forEach(r=>reached.add(r.room.id));}while(reached.size>before);
- if(reached.size!==regions.length)throw new Error('Each room must join another room along a shared wall.');
+ // Detached structures may share a storey (one plot can hold several buildings).
  const bounds=[Math.min(...regions.map(r=>r.bounds[0]))-t/2,Math.max(...regions.map(r=>r.bounds[1]))+t/2,Math.min(...regions.map(r=>r.bounds[2]))-t/2,Math.max(...regions.map(r=>r.bounds[3]))+t/2],f=s.footprint.rect;
  if(![f.x-f.w/2,f.x+f.w/2,f.z-f.l/2,f.z+f.l/2].every((v,i)=>near(v,bounds[i])))throw new Error('Storey footprint must bound its rooms.');
  validateOpenings(s);return {regions,uses,thickness:t,bounds};

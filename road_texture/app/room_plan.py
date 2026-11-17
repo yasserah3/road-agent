@@ -79,7 +79,7 @@ def room_plan(s):
         for refs in uses.values():
             if any(r['room']['id'] in reached for r in refs):reached.update(r['room']['id'] for r in refs)
         if len(reached)==before:break
-    if len(reached)!=len(regions):raise ValueError('Each room must join another room along a shared wall.')
+    # Detached structures may share a storey (one plot can hold several buildings).
     bounds=[min(r['bounds'][0] for r in regions)-t/2,max(r['bounds'][1] for r in regions)+t/2,min(r['bounds'][2] for r in regions)-t/2,max(r['bounds'][3] for r in regions)+t/2];f=s['footprint']['rect']
     if not all(near(a,b) for a,b in zip([f['x']-f['w']/2,f['x']+f['w']/2,f['z']-f['l']/2,f['z']+f['l']/2],bounds)):raise ValueError('Storey footprint must bound its rooms.')
     validate_openings(s)
