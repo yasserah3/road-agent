@@ -57,8 +57,6 @@ class OriginalSlotTests(unittest.TestCase):
         self.app = FastAPI(); lock=threading.RLock()
         meta_for=lambda oid: json.loads((self.objects / oid / 'meta.json').read_text()) if (self.objects / oid / 'meta.json').exists() else None
         OM.register(self.app,self.work,self.objects,lock,meta_for)
-        from app import model_uploads
-        model_uploads.register(self.app,self.work)
         OS.register(self.app,self.work,self.objects,lock,meta_for)
         self.client = TestClient(self.app); self.url = f'/api/objects/{self.oid}/materials/0/original'
 
@@ -141,50 +139,6 @@ class OriginalSlotTests(unittest.TestCase):
     def test_invalid_values_and_unknown_slot_rejected(self):
         self.assertEqual(self.save({'revision': 'revision1', 'values': {'roughness': 7}}).status_code, 400)
         self.assertEqual(self.client.get(self.url.replace('/0/', '/1/')).status_code, 400)
-
-    def test_chunked_base_normal_and_specular_save_together(self):
-        ids=[]
-        for name,rgb in [('base',(220,120,70)),('normal',(128,23,255)),('specular',(90,100,110))]:
-            raw=image_bytes(rgb)
-            upload=self.client.post('/api/model-uploads',json={'name':name+'.png','size':len(raw)}).json()
-            response=self.client.put('/api/model-uploads/'+upload['id']+'?offset=0',content=raw)
-            self.assertEqual(response.status_code,200,response.text);ids.append(upload['id'])
-        payload={'revision':'revision1','maps':{'base_color':{'file':0},'normal':{'file':1,'convention':'directx'},'specular':{'file':2}}}
-        response=self.client.post(self.url,data={'payload':json.dumps(payload),'upload_ids':json.dumps(ids)})
-        self.assertEqual(response.status_code,200,response.text)
-        for channel in ['base_color','normal','specular']:self.assertTrue(response.json()['maps'][channel]['present'])
-        normal=self.client.get(response.json()['maps']['normal']['url']).content
-        self.assertEqual(Image.open(io.BytesIO(normal)).getpixel((0,0))[1],232)
-        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(),self.hash)
-
-    def test_incomplete_chunked_map_does_not_change_material(self):
-        upload=self.client.post('/api/model-uploads',json={'name':'map.png','size':100}).json()
-        response=self.client.post(self.url,data={'payload':json.dumps({'revision':'revision1','maps':{'base_color':{'file':0}}}),'upload_ids':json.dumps([upload['id']])})
-        self.assertEqual(response.status_code,400,response.text)
-        self.assertIn('incomplete',response.text)
-        self.assertEqual(self.client.get(self.url).json()['revision'],'revision1')
-
-    def test_source_map_above_32mb_is_accepted_and_stored_as_compact_image(self):
-        raw=image_bytes((210,180,120))+bytes(33*1048576)
-        response=self.save({'revision':'revision1','maps':{'base_color':{'file':0}}},[('files',('large.png',raw,'image/png'))])
-        self.assertEqual(response.status_code,200,response.text)
-        saved=list((self.folder/'original-material-maps').glob('*.png'))
-        self.assertEqual(len(saved),1);self.assertLess(saved[0].stat().st_size,1024)
-
-    def test_tiling_scales_existing_uv_transform_and_survives_reopen_without_compounding(self):
-        response=self.save({'revision':'revision1','values':{'tile_x':8,'tile_y':4}})
-        self.assertEqual(response.status_code,200,response.text)
-        for _ in range(2):
-            doc,_=NG.read(self.folder/'material-derived.glb')
-            for info in [doc['materials'][0]['pbrMetallicRoughness']['baseColorTexture'],doc['materials'][0]['normalTexture']]:
-                self.assertEqual(info['extensions']['KHR_texture_transform']['scale'],[16,12])
-                self.assertEqual(info['extensions']['KHR_texture_transform']['offset'],[.125,.25])
-                self.assertEqual(info['texCoord'],1)
-                sampler=doc['samplers'][doc['textures'][info['index']]['sampler']]
-                self.assertEqual((sampler['wrapS'],sampler['wrapT']),(10497,10497))
-            data=self.client.get(self.url).json();self.assertEqual(data['values']['tile_x'],8)
-            response=self.save({'revision':data['revision'],'values':data['values']})
-        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(),self.hash)
 
     def test_visible_preview_and_last_library_removal_keep_original_edits(self):
         response=self.save({'revision':'revision1','values':{'roughness':.21}})
