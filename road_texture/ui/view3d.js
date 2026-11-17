@@ -116,7 +116,9 @@ function init(){
 
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
-  sceneDepth=createSceneDepthController(THREE,camera);
+  // Camera clip (3D tab > Camera clip): Auto fits the scene; Manual uses the typed near/far.
+  let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
+  sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
@@ -2068,7 +2070,7 @@ function draw(){
   }
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);}
-  sceneDepth.update();
+  sceneDepth.update();clipReadout();
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
@@ -3246,7 +3248,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
     if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])exportWorld.add(root.clone(true));
-    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, includeSky:sourceSky === 'physical',
+    const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
@@ -3701,7 +3703,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.traffic=trafficPanel?.exportState()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.traffic=trafficPanel?.exportState()||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
@@ -3770,3 +3772,21 @@ let importedPickStart=null;
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0)importedPickStart=[e.clientX,e.clientY];});
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id);note('Selected '+n.userData.road_object.name+'. Edit or Delete object in its open layer.');}});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});
+
+// Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
+let clipShownAt=0;
+const fmtClip=v=>v>=100?String(Math.round(v)):v>=1?v.toFixed(2).replace(/\.?0+$/,''):v.toFixed(3).replace(/0+$/,'');
+function clipReadout(force=false){
+  const now=performance.now();if(!force&&now-clipShownAt<400)return;clipShownAt=now;
+  const mode=$('#clipMode');if(!mode||!camera)return;const clip=sceneDepth.clip;
+  if(document.activeElement!==mode)mode.value=clip.mode;
+  for(const [id,value] of [['#clipNear',clip.mode==='manual'?clip.near:camera.near],['#clipFar',clip.mode==='manual'?clip.far:camera.far]]){const el=$(id);if(document.activeElement!==el)el.value=fmtClip(value);el.disabled=clip.mode!=='manual';}
+  $('#clipNow').textContent=`Now: near ${fmtClip(camera.near)} m · far ${fmtClip(camera.far)} m`+(clip.mode==='auto'?' (auto)':'');
+}
+function setClip(change){
+  const clip=sceneDepth.setClip(change);try{localStorage.setItem('rta-camera-clip',JSON.stringify(clip));}catch{}
+  sceneDepth.update();clipReadout(true);
+}
+$('#clipMode')?.addEventListener('change',()=>{const mode=$('#clipMode').value;setClip(mode==='manual'&&sceneDepth.clip.mode==='auto'?{mode,near:+camera.near.toFixed(3)||1,far:Math.round(camera.far)}:{mode});});
+$('#clipNear')?.addEventListener('change',()=>setClip({near:+$('#clipNear').value}));
+$('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value}));

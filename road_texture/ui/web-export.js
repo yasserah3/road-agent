@@ -44,7 +44,7 @@ function withPackedSources(json, sources) {
   return json;
 }
 
-export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true, packMeshes = true}) {
+export function captureWebScene(THREE, {scene, world, camera, controls, renderer, environment, extra = [], includeSky = true, packMeshes = true, clip = null}) {
   if (!world || !world.visible) throw new Error('Generate a complete 3D scene before exporting.');
   const snapshot = new THREE.Scene();
   snapshot.name = 'Road Agent web scene';
@@ -120,7 +120,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   const state = {
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
     scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
-    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far,
+    camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far, clip,
       navigation: {groundY: 0, maxDistance: Number.isFinite(controls.maxDistance) ? controls.maxDistance : 2500}},
     exposure: renderer.toneMappingExposure,
     rendering: {depthMode:renderer.capabilities?.reversedDepthBuffer?'reversed':'standard'},
@@ -279,7 +279,7 @@ async function viewerRuntime() {
     controls.enableDamping = true;
     let floors=null;
     const {createWebNavigation,createSceneDepthController} = await import(moduleURL(libs.navigation));
-    const depth=createSceneDepthController(THREE,camera);depth.setScene(scene);
+    const depth=createSceneDepthController(THREE,camera,{target:()=>controls.target,clip:data.camera.clip});depth.setScene(scene);
     const navigation = createWebNavigation(THREE, camera, controls, data.camera.navigation);
     navigation.setPickScene(scene);
     controls.mouseButtons.LEFT = null; // Left orbit uses the picked surface without recentering the view.
