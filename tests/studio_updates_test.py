@@ -195,6 +195,17 @@ class StudioUpdates(unittest.TestCase):
         # Connect roughness again.
         meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'roughness'}])}))['material']
         self.assertEqual(meta['unlinked'],[]);self.assertEqual(int(np.asarray(Image.open(lib/'metallic_roughness.png'))[...,1].mean()),60)
+        # The Alpha wire: deleting it makes the material opaque and keeps the base colour.
+        buf=io.BytesIO();Image.new('RGBA',(16,16),(200,40,40,90)).save(buf,'PNG')
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'replace','channel':'base_color','file':0}])},files=[('files',('a.png',buf.getvalue(),'image/png'))]))['material']
+        self.assertTrue(meta['has_alpha']);self.assertTrue(meta['source_alpha'])
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'unlink','channel':'alpha'}])}))['material']
+        self.assertEqual(meta['unlinked'],['alpha']);self.assertFalse(meta['has_alpha']);self.assertTrue(meta['source_alpha'],'the image keeps its alpha')
+        pixel=np.asarray(Image.open(lib/'base_color.png'))[0,0];self.assertEqual(tuple(pixel[:3]),(200,40,40));self.assertEqual(int(pixel[3]),255)
+        d,b=NG.read(folder/'material-derived.glb');mat=next(x for x in d['materials'] if x.get('name')=='Plaster');self.assertNotEqual(mat.get('alphaMode'),'BLEND')
+        meta=self.ok(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'alpha'}])}))['material']
+        self.assertEqual(meta['unlinked'],[]);self.assertTrue(meta['has_alpha']);self.assertEqual(int(np.asarray(Image.open(lib/'base_color.png'))[0,0][3]),90)
+        self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'remove','channel':'alpha'}])}).status_code,400)
         # Bad edits change nothing.
         before=(lib/'material.json').read_text()
         self.assertEqual(self.client.post(f"/api/object-materials/{m['id']}/edit",data={'ops':json.dumps([{'op':'link','channel':'height'}])}).status_code,400)

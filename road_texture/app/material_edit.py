@@ -59,6 +59,10 @@ def render_outputs(folder, meta):
     linked = [c for c in meta['sources'] if c not in meta.get('unlinked', [])]
     load = lambda c: Image.open(src / (c + '.png')).convert(MODES[c])
     base = load('base_color') if 'base_color' in linked else Image.new('RGBA', (width, height), (255, 255, 255, 255))
+    # The base colour image's own transparency; with the Alpha wire deleted the material is opaque
+    # (the source keeps its alpha, so reconnecting brings it back).
+    meta['source_alpha'] = 'base_color' in linked and base.getchannel('A').getextrema()[0] < 255
+    if 'alpha' in meta.get('unlinked', []): base.putalpha(255)
     rough = load('roughness') if 'roughness' in linked else Image.new('L', (width, height), UNCONNECTED_ROUGHNESS)
     metal = load('metallic') if 'metallic' in linked else Image.new('L', (width, height), 0)
     base.save(folder / 'base_color.png')
@@ -105,6 +109,12 @@ def apply_edits(folder, meta, ops, files):
         raise ValueError('Nothing to save.')
     for op in ops:
         channel, kind = op.get('channel'), op.get('op')
+        if channel == 'alpha':
+            # The Alpha wire from the base colour image: only connected or not.
+            if kind not in ('unlink', 'link'):
+                raise ValueError('Alpha can only be connected or disconnected.')
+            unlinked = [c for c in unlinked if c != 'alpha'] + (['alpha'] if kind == 'unlink' else [])
+            continue
         if channel not in SOURCES:
             raise ValueError('Unknown map.')
         if kind == 'replace':
@@ -141,7 +151,7 @@ def apply_edits(folder, meta, ops, files):
         else:
             raise ValueError('Unknown edit.')
     meta['sources'] = [c for c in SOURCES if c in sources]
-    meta['unlinked'] = [c for c in SOURCES if c in unlinked]
+    meta['unlinked'] = [c for c in SOURCES if c in unlinked] + (['alpha'] if 'alpha' in unlinked else [])
     return render_outputs(folder, meta)
 
 
