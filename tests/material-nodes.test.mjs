@@ -42,3 +42,17 @@ test('deleting a wire disconnects its map, deleting a node removes it, and edits
   const relinked = materialGraph(steel, editState(steel, [...ops, {op: 'link', channel: 'roughness'}]));
   assert.ok(linked(relinked, 'roughness', 'bsdf.Roughness'));
 });
+
+test('the Alpha wire is its own connection: deleting it keeps Base Color', () => {
+  const meta = {id: 'abcdef123456', name: 'Atlas', kind: 'udim', tiles: [1001], sources: ['base_color'], unlinked: [], has_alpha: true, source_alpha: true};
+  const graph = materialGraph(meta), wire = graph.links.find(l => l[3] === 'Alpha');
+  assert.ok(wire, 'an alpha wire'); assert.deepEqual(deletion({wire}), {op: 'unlink', channel: 'alpha'});
+  const after = materialGraph(meta, editState(meta, [{op: 'unlink', channel: 'alpha'}]));
+  assert.ok(after.links.some(l => l[3] === 'Base Color'), 'base colour stays connected');
+  assert.ok(!after.links.some(l => l[3] === 'Alpha'), 'alpha is disconnected');
+  assert.equal(after.nodes.find(n => n.id === 'bsdf').inputs.find(i => i[0] === 'Alpha')[2], '1.000');
+  // Saved without alpha: has_alpha is false, but the image still has it, so the wire can come back.
+  const saved = {...meta, has_alpha: false, unlinked: ['alpha']};
+  assert.ok(!materialGraph(saved).links.some(l => l[3] === 'Alpha'));
+  assert.ok(materialGraph(saved, editState(saved, [{op: 'link', channel: 'alpha'}])).links.some(l => l[3] === 'Alpha'));
+});

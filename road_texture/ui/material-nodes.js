@@ -7,7 +7,7 @@
 const SOCKET = {color: '#c7c729', float: '#a1a1a1', vector: '#6363c7', shader: '#63c763'};
 const HEADER = {texture: '#7a4a1f', vector: '#4a3f8a', shader: '#2d6b3a', output: '#7a2d2d'};
 export const MAPS = ['base_color', 'roughness', 'metallic', 'normal', 'height', 'specular', 'ambient_occlusion'];
-const TITLES = {base_color: 'Base colour', roughness: 'Roughness', metallic: 'Metallic', normal: 'Normal', height: 'Height', specular: 'Specular colour', ambient_occlusion: 'Ambient occlusion'};
+const TITLES = {alpha: 'Alpha (transparency)', base_color: 'Base colour', roughness: 'Roughness', metallic: 'Metallic', normal: 'Normal', height: 'Height', specular: 'Specular colour', ambient_occlusion: 'Ambient occlusion'};
 const NOTES = {base_color: 'sRGB colour', roughness: 'Non-colour data', metallic: 'Non-colour data', normal: 'Non-colour data · OpenGL (+Y)', height: 'Non-colour data', specular: 'sRGB colour', ambient_occlusion: 'Non-colour data'};
 // Where each map's own output goes when it is connected.
 const TARGET = {base_color: ['bsdf', 'Base Color'], roughness: ['bsdf', 'Roughness'], metallic: ['bsdf', 'Metallic'], normal: ['nmap', 'Color'], height: ['bump', 'Height'], specular: ['bsdf', 'Specular Tint'], ambient_occlusion: ['bsdf', 'Ambient Occlusion']};
@@ -23,6 +23,8 @@ export function materialSources(meta) {
 export function materialGraph(meta, state = null) {
   const sources = state?.sources || materialSources(meta), unlinked = state?.unlinked || meta.unlinked || [];
   const has = c => sources.includes(c), on = c => has(c) && !unlinked.includes(c);
+  // The Alpha wire is its own connection: off, the material is opaque and Base Color stays.
+  const alpha = on('base_color') && (meta.source_alpha ?? meta.has_alpha) && !unlinked.includes('alpha');
   const udim = meta.kind === 'udim' ? `UDIM atlas · ${(meta.tiles || []).length} tile${(meta.tiles || []).length === 1 ? '' : 's'}` : 'Single image';
   const url = c => state?.images?.[c] || `/api/object-materials/${meta.id}/source/${c}${meta.revision ? '?v=' + meta.revision : ''}`;
   const nodes = [], links = [];
@@ -35,13 +37,13 @@ export function materialGraph(meta, state = null) {
   if (on('height')) nodes.push({id: 'bump', kind: 'vector', channel: 'height', title: 'Bump', notes: ['Surface detail, no displacement'], inputs: [['Height', 'float'], ['Normal', 'vector']], outputs: [['Normal', 'vector']]});
   nodes.push({id: 'bsdf', kind: 'shader', title: 'Principled BSDF', subtitle: meta.name,
     inputs: [['Base Color', 'color', on('base_color') ? null : 'white'], ['Metallic', 'float', on('metallic') ? null : '0.000'], ['Roughness', 'float', on('roughness') ? null : '0.500'],
-             ['Specular Tint', 'color', on('specular') ? null : 'white'], ['Alpha', 'float', on('base_color') && meta.has_alpha ? null : '1.000'], ['Normal', 'vector'],
+             ['Specular Tint', 'color', on('specular') ? null : 'white'], ['Alpha', 'float', alpha ? null : '1.000'], ['Normal', 'vector'],
              ['Ambient Occlusion', 'float', on('ambient_occlusion') ? null : '1.000']],
     outputs: [['BSDF', 'shader']]});
   nodes.push({id: 'out', kind: 'output', title: 'Material Output', inputs: [['Surface', 'shader']], outputs: []});
   // [from, output, to, input, channel]: deleting a wire disconnects that channel.
   for (const c of sources) if (on(c)) links.push([c, 'Color', ...TARGET[c], c]);
-  if (on('base_color') && meta.has_alpha) links.push(['base_color', 'Alpha', 'bsdf', 'Alpha', 'base_color']);
+  if (alpha) links.push(['base_color', 'Alpha', 'bsdf', 'Alpha', 'alpha']);
   if (on('normal')) links.push(on('height') ? ['nmap', 'Normal', 'bump', 'Normal', 'normal'] : ['nmap', 'Normal', 'bsdf', 'Normal', 'normal']);
   if (on('height')) links.push(['bump', 'Normal', 'bsdf', 'Normal', 'height']);
   links.push(['bsdf', 'BSDF', 'out', 'Surface', null]);
@@ -64,7 +66,7 @@ export function editState(meta, ops) {
     const c = op.channel;
     if (op.op === 'replace') { if (!state.sources.includes(c)) state.sources = MAPS.filter(m => m === c || state.sources.includes(m)); state.unlinked = state.unlinked.filter(u => u !== c); state.images[c] = op.preview; }
     else if (op.op === 'remove') { state.sources = state.sources.filter(m => m !== c); state.unlinked = state.unlinked.filter(u => u !== c); delete state.images[c]; }
-    else if (op.op === 'unlink') { if (state.sources.includes(c) && !state.unlinked.includes(c)) state.unlinked.push(c); }
+    else if (op.op === 'unlink') { if ((state.sources.includes(c) || c === 'alpha') && !state.unlinked.includes(c)) state.unlinked.push(c); }
     else if (op.op === 'link') state.unlinked = state.unlinked.filter(u => u !== c);
   }
   return state;
@@ -165,7 +167,7 @@ export function openMaterialNodes(meta, {onSaved = () => {}, fetcher = fetch} = 
     r.append(dot, document.createTextNode(name));
     if (value) { const v = document.createElement('em'); v.textContent = value; r.append(v); }
     // Drag a map's output onto the node it feeds to connect it again.
-    if (side === 'out' && n.kind === 'texture') { r.style.cursor = 'crosshair'; r.title = 'Drag onto the shader to connect'; r.addEventListener('pointerdown', e => connectDrag(e, n, r)); }
+    if (side === 'out' && n.kind === 'texture') { r.style.cursor = 'crosshair'; r.title = 'Drag onto the shader to connect'; r.addEventListener('pointerdown', e => connectDrag(e, n, r, name)); }
     return r;
   }
   function socket(node, side, name) {
@@ -206,9 +208,9 @@ export function openMaterialNodes(meta, {onSaved = () => {}, fetcher = fetch} = 
     status({remove: 'Map deleted', unlink: 'Disconnected', link: 'Connected', replace: 'Image replaced'}[op.op] + '. Save to update every object using “' + saved.name + '”.');
   }
   function removeSelected() { if (selection) edit(deletion(selection)); }
-  function connectDrag(e, n, dot) {
+  function connectDrag(e, n, dot, output = 'Color') {
     e.stopPropagation(); e.preventDefault(); dot.setPointerCapture(e.pointerId);
-    const a = socket(n.id, 'out', 'Color'), temp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const a = socket(n.id, 'out', output), temp = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     temp.setAttribute('fill', 'none'); temp.setAttribute('stroke', '#e8a33d'); temp.setAttribute('stroke-width', '2.5'); temp.setAttribute('stroke-dasharray', '6 4'); wires.append(temp);
     const at = ev => { const base = world.getBoundingClientRect(); return {x: (ev.clientX - base.left) / view.k, y: (ev.clientY - base.top) / view.k}; };
     const move = ev => temp.setAttribute('d', curve(a, at(ev)));
@@ -216,6 +218,14 @@ export function openMaterialNodes(meta, {onSaved = () => {}, fetcher = fetch} = 
       dot.removeEventListener('pointermove', move); dot.removeEventListener('pointerup', up); temp.remove();
       const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.mn-node')?.dataset.node, target = TARGET[n.channel][0];
       if (!over || over === n.id) return;
+      if (output === 'Alpha') {
+        if (over !== 'bsdf') status('Alpha connects to the Principled BSDF.');
+        else if (graph.links.some(l => l[4] === 'alpha')) status('Alpha is already connected.');
+        else if (!n.linked) status('Connect the base colour first; its alpha comes with it.');
+        else if (!(saved.source_alpha ?? saved.has_alpha)) status('This image has no transparency to connect.');
+        else edit({op: 'link', channel: 'alpha'});
+        return;
+      }
       if (n.linked) { status(TITLES[n.channel] + ' is already connected.'); return; }
       // A disconnected normal or height map connects through its converter, which is added back.
       if (over === target || over === 'bsdf') edit({op: 'link', channel: n.channel});

@@ -114,7 +114,7 @@ def append_material(doc, blob, folder, meta):
     if 'height' in textures:material['extras']={'height':{'index':textures['height']['index'],'scale':1}}
     if 'normal' in textures:material['normalTexture']=textures['normal']
     if 'ambient_occlusion' in textures:material['occlusionTexture']=textures['ambient_occlusion']
-    if meta.get('has_alpha') or 'opacity' in meta.get('input_channels',[]):material.update(alphaMode='BLEND')
+    if (meta.get('has_alpha') or 'opacity' in meta.get('input_channels',[])) and 'alpha' not in meta.get('unlinked',[]):material.update(alphaMode='BLEND')
     if 'specular' in textures:
         material['extensions']={'KHR_materials_specular':{'specularFactor':1,'specularColorTexture':textures['specular']}}
         doc['extensionsUsed']=sorted(set(doc.get('extensionsUsed',[])+['KHR_materials_specular']))

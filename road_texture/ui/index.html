@@ -1225,6 +1225,11 @@
             <div style="display:flex;gap:4px;align-items:center"><select id="lookLut" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="A colour lookup table: a film emulation or a colour grade from a .cube file or a Hald CLUT picture. Import one with Import"><option value="">None</option></select>
             <button class="btn secondary" id="btnLutDelete" disabled title="Remove this LUT of yours from the workspace" style="width:auto;margin:0;padding:4px 8px">×</button></div></div>
           <div id="lookLutMix"></div>
+          <div style="margin-top:10px;font-weight:600;font-size:13px">Camera clip</div>
+          <div class="field"><label for="clipMode">Clip</label><select id="clipMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="How close and how far the camera draws. Flat layers a few centimetres apart (road, pavement, ground) flicker into each other when the near clip is too small for the far clip."><option value="auto">Auto (fits the scene)</option><option value="manual">Manual</option></select></div>
+          <div class="field"><label for="clipNear">Near clip (m)</label><input type="number" id="clipNear" min="0.001" max="1000" step="0.1" value="1" title="Nothing closer than this is drawn. Larger = fewer flickering layers; too large cuts off what is close to the camera."></div>
+          <div class="field"><label for="clipFar">Far clip (m)</label><input type="number" id="clipFar" min="1" max="10000000" step="100" value="20000" title="Nothing farther than this is drawn. Smaller also helps against flickering."></div>
+          <p class="note" id="clipNow" style="margin:2px 0 6px">Now: …</p>
           <div style="margin-top:10px;font-weight:600;font-size:13px">Depth of field</div>
           <div class="field"><label for="camLens">Lens</label>
             <select id="camLens" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="The camera's focal length on a 35 mm frame: a wider lens sees more and keeps more sharp, a longer one sees less (zoomed in) and blurs more behind and before the focus. Applies to the live view and Render photo">
