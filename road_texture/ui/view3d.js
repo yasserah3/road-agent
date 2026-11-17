@@ -1,4 +1,5 @@
 import {createSceneDepthController} from './web-navigation.js';
+import {shadowBias,flatGroundCastsNoShadow} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
@@ -576,6 +577,8 @@ function fitShadow(){
   sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
   sc.near = 1; sc.far = r * 6;
   sc.updateProjectionMatrix();
+  // Offsets follow the shadow texel, so ground surfaces do not shadow themselves (shadow acne).
+  const bias = shadowBias(texel, sc.far - sc.near); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
 }
 
 // ----------------------------------------------------------------- HDRI skies
@@ -2069,7 +2072,7 @@ function draw(){
     return;
   }
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
-  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);}
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);}
   sceneDepth.update();clipReadout();
   fitShadow();
   assignPool();
@@ -3661,7 +3664,7 @@ function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
 function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
-function linkedChanged(){sceneDepth?.setScene(world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+function linkedChanged(){sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');
