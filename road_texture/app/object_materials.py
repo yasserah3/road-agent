@@ -167,8 +167,6 @@ def rebuild(folder, library, source=None):
     ref=source_ref(folder);path=(folder/ref['source']).resolve()
     if source is None:source=NG.read(path)
     doc=copy.deepcopy(source[0]);binary=source[1]
-    from app.original_slots import apply_overrides
-    doc,binary=apply_overrides(doc,binary,folder)
     overrides=json.loads((folder/'material-overrides.json').read_text());selected_meshes={doc['nodes'][i]['mesh'] for i in ref['nodes'] if 'mesh' in doc['nodes'][i]}
     # Clone selected meshes so shared, unselected nodes retain their original UVs, and tag every
     # part with its original material slot before indices change.
@@ -333,8 +331,7 @@ def register(app,work,objects,lock,meta_for):
                 raise HTTPException(409,{'message':'This material is used by objects.','objects':[{'id':f.name,'name':(meta_for(f.name) or {}).get('name',f.name),'slots':len(s)} for f,_,s in users]})
             for target,values,slots in users:
                 for s in slots:values.pop(s)
-                edits=target/'original-material-edits.json'
-                if values or (edits.exists() and json.loads(edits.read_text())):
+                if values:
                     save_json(target/'material-overrides.json',values);rebuild(target,library)
                 else:
                     for name in ['material-overrides.json','material-derived.glb','native-local.glb','imported-setup-v1.glb','imported-setup-v3.json']:(target/name).unlink(missing_ok=True)
