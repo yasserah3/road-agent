@@ -1,3 +1,4 @@
+import {createReflectionProbes} from './reflection-probes.js';
 import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
@@ -303,6 +304,8 @@ async function viewerRuntime() {
     home();
     const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    const reflectionProbes=CREATE_REFLECTION_PROBES(THREE,{scene,renderer});reflectionProbes.set(data.reflectionProbes?.probes||[],data.reflectionProbes?.assets||{});
+    window.addEventListener('pagehide',event=>{if(!event.persisted)reflectionProbes.dispose();});
     // Traffic: the same simulation as the editor, from the exported lanes and options.
     let traffic = null;
     const setupTraffic = async d => {
@@ -376,8 +379,10 @@ async function viewerRuntime() {
     const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
     window.addEventListener('resize', resize); resize();
     let before = performance.now();
+    document.addEventListener('visibilitychange',()=>{before=performance.now();clearKeys();});
     const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
     renderer.setAnimationLoop(now => {
+      if(document.hidden){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
@@ -421,6 +426,7 @@ async function viewerRuntime() {
     floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
+      reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
       await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
       await preparePicking(scene);applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
@@ -432,10 +438,11 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
-      Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
+      reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
     const refreshObjects=async()=>{
+      reflectionProbes.refresh();
       await preparePicking(scene);applyRelief(scene);scene.updateMatrixWorld(true);
       floors?.dispose?.();search?.dispose?.();selection?.dispose?.();
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
@@ -461,7 +468,7 @@ export function buildWebHTML(state, libraries) {
   if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
-  const runtime = viewerRuntime.toString().replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>

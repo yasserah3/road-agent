@@ -487,7 +487,7 @@ def load_saved(folder):
     if (folder/'native-ref.json').exists():
         from app import native_glb as NG
         ref=json.loads((folder/'native-ref.json').read_text());path=folder/'native-local.glb'
-        if not NG.complete(path):
+        if not NG.complete(path) or (folder/'original-material-pending.json').exists():
             from app.object_materials import derived_source
             doc,binary=NG.extract(derived_source(folder,(folder/ref['source']).resolve()),ref['nodes'],np.asarray(ref['transform']));NG.write(path,doc,binary)
         return _from_trimesh(path,preserve_scene=True)
