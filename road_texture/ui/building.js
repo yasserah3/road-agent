@@ -26,6 +26,7 @@ import { structural, rectangleRoom, setRectangleRoom, setRoomHeight, roomBoxes, 
 import {foundationHeight,siteBoxes} from './site-model.js';
 import {createSiteDrawing} from './site-drawing.js';
 import {createWallTool} from './wall-tool.js';
+import {createRoomWidget} from './room-widget.js';
 import {siteOf} from './site-model.js';
 import {isRun} from './wall-graph.js';
 import {createSurfacePainter} from './surface-paint-editor.js';
@@ -88,7 +89,7 @@ function belowOf(lv, i){
 // ----------------------------------------------------------------- state
 const B = { list: [], cur: null, sel: -1, draw: null, undo: [], redo: [], timer: null, saving: null, visible: false, sent: null,
             editVersion: 0, loadedLegacy: false, exportRevision: null, exporting: false, openingTool:null, openingDragging:false, openingId:null,roomId:null,storeyVisibility:'below',hiddenStoreys:new Set(),hideFloorSlabs:false,wallTool:false,featureTool:null,featureDragging:false,stairTool:false,stairPanelOpen:false,stairDragging:false };
-let siteDrawing=null,wallTool=null,painter=null,workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
+let siteDrawing=null,wallTool=null,roomWidget=null,painter=null,workflow = null, modularEditor=null, editorShell = null, openingEditor = null, styleEditor=null, planEditor=null, siteEditor=null, featureEditor=null, wallEditor=null, roofEditor=null, stairEditor=null, gridVisible = true;
 const snapshot=(model,index)=>({...designSnapshot(model,index),selected_opening_id:B.openingId,selected_room_id:B.roomId});
 const saveQueue = createSaveQueue(async payload => {
   const response = await fetch('/api/buildings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -178,7 +179,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(host);
 resize();
-function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); }
+function tick(){modularEditor?.animate(performance.now()*.001); controls.update(); renderer.render(scene, camera); roomWidget?.render(); }
 window.addEventListener('create-tab', e => {
   B.visible = !!e.detail;
   if(!B.visible&&(B.wallTool||B.featureTool||B.featureDragging||B.openingTool||B.openingDragging||B.stairTool||B.stairDragging||stairEditor?.active()))cancelDraw();
@@ -408,7 +409,7 @@ function startDraw(i, mode = null){
 }
 function endDraw(){ polyLine.visible = false; B.draw = null; showDrawGrid(null); belowLine.visible = false; snapLines.visible = false; renderAll(); }
 function cancelDraw(){
-  const surfaceActive=B.siteTool||B.paintTool||B.siteDragging||B.paintDragging||B.wallGraphTool;siteDrawing?.cancel();wallTool?.cancel();painter?.cancel();
+  const surfaceActive=B.siteTool||B.paintTool||B.siteDragging||B.paintDragging||B.wallGraphTool;siteDrawing?.cancel();wallTool?.cancel();roomWidget?.cancel();painter?.cancel();
   modularEditor?.cancel();
   const stairActive=B.stairTool||B.stairDragging||stairEditor?.active(),openingActive=B.openingTool||B.openingDragging,wallActive=B.wallTool,featureActive=B.featureTool||B.featureDragging;stairEditor?.cancel(false);featureEditor?.cancel(false);wallEditor?.cancel(false);openingEditor?.cancel();
   if(!B.draw){if(surfaceActive||stairActive||openingActive||wallActive||featureActive)renderAll();return;}
@@ -441,6 +442,7 @@ host.addEventListener('pointerdown', e => {
   if(!B.cur || e.button !== 0 || e.target.closest('.dc-modes, .vp-tools')) return;
   if(siteDrawing?.pointerDown(e))return;
   if(wallTool?.pointerDown(e))return;
+  if(roomWidget?.pointerDown(e))return;
   if(painter?.pointerDown(e))return;
   if(modularEditor?.pointerDown(e))return;
   if(stairEditor?.pointerDown(e))return;
@@ -464,6 +466,7 @@ host.addEventListener('pointerdown', e => {
 window.addEventListener('pointermove', e => {
   if(siteDrawing?.pointerMove(e))return;
   if(wallTool?.pointerMove(e))return;
+  if(roomWidget?.pointerMove(e))return;
   if(painter?.pointerMove(e))return;
   if(modularEditor?.pointerMove(e))return;
   if(stairEditor?.pointerMove(e))return;
@@ -487,6 +490,7 @@ window.addEventListener('pointermove', e => {
 window.addEventListener('pointerup', e => {
   if(siteDrawing?.pointerUp(e))return;
   if(wallTool?.pointerUp(e))return;
+  if(roomWidget?.pointerUp(e))return;
   if(painter?.pointerUp(e))return;
   if(modularEditor?.pointerUp(e))return;
   if(stairEditor?.pointerUp(e))return;
@@ -535,6 +539,7 @@ window.addEventListener('pointercancel',()=>cancelDraw());
 window.addEventListener('keydown', e => {
   if(!B.visible || B.exporting) return;
   if(wallTool?.key(e))return;
+  if(roomWidget?.key(e))return;
   if(e.key==='Escape'&&B.wallGraphTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
   if(e.key.toLowerCase()==='f'&&(B.openingTool||B.openingId)&&!B.paintTool&&!B.siteTool&&!B.wallTool&&!B.featureTool&&!B.stairTool&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();if(B.openingTool)openingEditor.flipPending();else $('#btnOpeningFlip').click();return;}
   if(e.key==='Escape'&&(B.siteTool||B.paintTool)&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){e.preventDefault();cancelDraw();renderAll();return;}
@@ -1154,6 +1159,7 @@ editorShell = createBuildingShell({
   toggleGrid: visible => { gridVisible = visible; grid.visible = visible; if(drawGrid) drawGrid.visible = visible; }
 });
 partInspector=createPartInspector({state:()=>B,pushUndo,changed,say,host:$('#dcInspector')});
+roomWidget=createRoomWidget({state:()=>B,scene,camera,canvas:renderer.domElement,controls,onPlane,baseOf,snapStep:e=>e.altKey||!SNAP.grid? .01:.5,pushUndo,changed,renderAll,say,selection:()=>partInspector.selection,select:id=>partInspector.selectRoom(B.sel,id),addFloor:()=>$('#btnLvAdd').click()});
 openingEditor=createOpeningEditor({state:()=>B,pushUndo,changed,renderAll,renderMsg,cancelDrawing:cancelDraw,hitAt,scene,controls,onPlane,clearArchitectureSelection:()=>{featureEditor?.clearSelection();stairEditor?.clearSelection();},baseOf,snapStation:(value,event)=>!free(event) && SNAP.grid ? Math.round(value*10)/10 : Math.round(value*100)/100});
 featureEditor=createFeatureEditor({state:()=>B,pushUndo,changed,renderAll,cancelDrawing:cancelDraw,scene,camera,controls,canvas:renderer.domElement,onPlane,hitAt,baseOf,snapOptions:event=>({step:(!free(event)&&SNAP.grid)?.5:.01}),onStairs:()=>stairEditor?.begin(),clearStairSelection:()=>stairEditor?.clearSelection(),showError:message=>say(message,'bad')});
 siteEditor=createSiteEditor({state:()=>B,pushUndo,changed,cancelDrawing:cancelDraw,showError:message=>say(message,'bad')});

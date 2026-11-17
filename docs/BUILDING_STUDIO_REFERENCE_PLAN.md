@@ -43,6 +43,31 @@ silently raise the building. Fences remain site-level, square-grid railings.
 The material brush currently targets structural walls and room floors, not all
 roof, stair and authored mesh slots.
 
+## Delivered: walls first, rooms found (stage 2, first part)
+
+The Walls tool now works like the reference: walls come first and rooms are found.
+
+- **Drawing runs:** click, click or drag. A run snaps to one of eight directions (square or 45°) and lands on the grid. A length readout follows the cursor. Clicking the start point again, or Esc, cancels.
+- **Rooms from loops:** runs are split where they cross or meet, and overlaps merge. Every closed loop that can hold a room (at least 0.5 m clear) becomes a room with a floor. Walls that close no room stay as open runs.
+- **Rooms keep their identity:** a room split by a new wall keeps its id, name and finishes in the larger part. Walls keep their ids and finishes, and doors and windows ride their walls. A door on a wall that no longer bounds a room is removed and reported; Ctrl+Z brings it back.
+- **Modifiers** (they re-route the gesture live):
+  - Shift + drag: a room.
+  - Ctrl + drag: delete the wall pieces under the line.
+  - Ctrl + click, click: delete the stretch between the clicks.
+  - Shift + Ctrl + drag: delete every wall inside the rectangle, previewed in red.
+- **Room tool:** drag a rectangle. Ctrl + drag erases inside it.
+- **Plot:** walls and rooms stay inside the plot.
+- **Detached structures:** separate rooms may share a floor, so one plot can hold several buildings.
+- **Top view:** a Top button gives a plan view for drawing.
+- **Edit widget beside a selected room:** rotate left, Move, rotate right, Copy, Add floor, Delete.
+  - Move and Copy carry a ghost that follows the cursor. `,` / `.` turn it; click drops it; Esc cancels.
+  - The room's own walls, doors and windows go with it. A wall shared with a neighbour stays.
+  - `,` / `.` also turn the selected room, and Del deletes it.
+
+Code: `ui/wall-graph.js` (pure model, tested in `tests/wall-graph.test.mjs`), `ui/wall-tool.js`, `ui/room-widget.js`. Open runs are stored as plain workshop walls (ids start with `run_`), which export as before.
+
+Not yet: rooms with 45° walls (such loops stay open runs for now), room hide, dropped (garage) floors, ceiling height override, the wall push/pull arrow, and doors and windows on open runs.
+
 ## Reference coverage and remaining work
 
 | Reference | Implemented foundation / existing capability | Further parity work |

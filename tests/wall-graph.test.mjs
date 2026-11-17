@@ -48,3 +48,26 @@ test('separate buildings, diagonal runs, erasing a stretch and a rectangle', () 
   assert.equal(box.storey.rooms.length, 0);
   assert.throws(() => eraseInside(box.storey, {x0: 50, x1: 60, z0: 50, z1: 60}, o), /No walls/);
 });
+
+test('rooms move, turn, copy and delete as whole things, with their doors', async () => {
+  const {transformRoom, copyRoom, deleteRoomWalls} = await import('../road_texture/ui/wall-graph.js');
+  let s = addRoomRect(createStorey('floor', 3), {x0: 0, x1: 4, z0: 0, z1: 3}, o).storey;
+  s = addRoomRect(s, {x0: 4, x1: 8, z0: 0, z1: 3}, o).storey;
+  const [left] = s.rooms.filter(r => r.name === 'Room 1'), front = s.walls.find(w => Math.abs(w.start.z) < 1e-6 && Math.abs(w.end.z) < 1e-6 && Math.max(w.start.x, w.end.x) <= 4 + 1e-6);
+  s.openings.push({id: entityId('op'), wall_id: front.id, kind: 'door', offset_m: 1, width_m: 1, height_m: 2.1, sill_m: 0, facing: 'left', asset_id: null});
+  s.rooms.find(r => r.id === left.id).materials = {floor: 'oak', ceiling: null};
+  const moved = transformRoom(s, left.id, {dx: -6, dz: 0}, o).storey;
+  const m = moved.rooms.find(r => r.id === left.id);
+  assert.ok(m && m.materials.floor === 'oak', 'the moved room keeps its id and floor finish');
+  assert.equal(moved.rooms.length, 2); assert.equal(moved.openings.length, 1, 'its door goes with it');
+  const door = moved.openings[0], host = moved.walls.find(w => w.id === door.wall_id);
+  assert.ok(Math.max(host.start.x, host.end.x) <= -2 + 1e-6, 'the door sits on the moved wall');
+  const turned = transformRoom(moved, left.id, {turn: 1}, o).storey;
+  assert.equal(turned.rooms.length, 2); assert.equal(turned.openings.length, 1);
+  const copied = copyRoom(turned, left.id, {dx: 0, dz: 8}, o);
+  assert.equal(copied.storey.rooms.length, 3); assert.equal(copied.storey.openings.length, 2, 'the copy gets its own door');
+  assert.ok(copied.room_id && copied.storey.rooms.find(r => r.id === copied.room_id).materials.floor === 'oak');
+  const gone = deleteRoomWalls(copied.storey, copied.room_id, o).storey;
+  assert.equal(gone.rooms.length, 2); assert.equal(gone.openings.length, 1);
+  roomPlan(gone);
+});

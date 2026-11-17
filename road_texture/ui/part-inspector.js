@@ -132,5 +132,7 @@ export function createPartInspector({state, pushUndo, changed, say, host}) {
    render();
   },
   render, clear() { selection = null; render(); }, get selection() { return selection; },
+  // By id, after an edit replaces the meshes (a moved or copied room stays selected).
+  selectRoom(level, id) { selection = id ? {kind: 'room', id, level, point: null} : null; render(); },
  };
 }

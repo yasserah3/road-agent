@@ -134,10 +134,10 @@ function insidePoint(ps) {
 // Turn wall lines into rooms (closed loops) and open runs (everything else). Rooms keep the id,
 // name, finishes and style of the old room they cover; walls keep their id, finishes and the
 // doors, windows and additions on them where the same stretch of wall survives.
-export function rebuildStorey(storey, lines, {thickness = .2} = {}) {
+export function rebuildStorey(storey, lines, {thickness = .2, regions: hints = null, carry = []} = {}) {
   const pieces = planarize(lines), {faces} = findLoops(pieces), t = thickness;
-  const why = [], oldRegions = [];
-  for (const r of storey.rooms) { try { oldRegions.push(roomRegion(storey, r)); } catch { /* an invalid old room is simply replaced */ } }
+  const why = [], oldRegions = hints ? hints.slice() : [];
+  if (!hints) for (const r of storey.rooms) { try { oldRegions.push(roomRegion(storey, r)); } catch { /* an invalid old room is simply replaced */ } }
   const accepted = [];
   for (const f of faces.sort((a, b) => a.area - b.area)) {
     const ps = simplify(f.points);
@@ -173,6 +173,12 @@ export function rebuildStorey(storey, lines, {thickness = .2} = {}) {
   const runs = pieces.filter(p => !roomPieces.has(p.id));
   next.workshop = (storey.workshop || []).filter(it => !isRun(it)).concat(runItems(runs, pieces, storey, t));
   if (next.workshop.length === 0 && storey.workshop == null) delete next.workshop;
+  for (const {opening, a, b} of carry) {
+    const host = next.walls.find(w => onSegment(a, w.start, w.end) && onSegment(b, w.start, w.end));
+    if (!host) { removed.openings++; continue; }
+    const L = len(host.start, host.end), hx = (host.end.x - host.start.x) / L, hz = (host.end.z - host.start.z) / L, same = (b.x - a.x) * hx + (b.z - a.z) * hz > 0, p = same ? a : b;
+    next.openings.push({...opening, wall_id: host.id, offset_m: (p.x - host.start.x) * hx + (p.z - host.start.z) * hz, facing: same ? opening.facing : opening.facing === 'left' ? 'right' : 'left'});
+  }
   return {storey: next, rooms: regions.length, runs: runs.length, notes: [...new Set(why)], removed};
 }
 
@@ -257,4 +263,54 @@ export function erasePreview(storey, kind, start, end) {
     if (kind === 'rect') { const r = {x0: Math.min(start.x, end.x), x1: Math.max(start.x, end.x), z0: Math.min(start.z, end.z), z1: Math.max(start.z, end.z)}; return pieces.filter(p => { const m = {x: (p.a.x + p.b.x) / 2, z: (p.a.z + p.b.z) / 2}; return m.x >= r.x0 - E && m.x <= r.x1 + E && m.z >= r.z0 - E && m.z <= r.z1 + E; }); }
     return pieces.filter(p => cross(start, end, p.a, p.b) || collinear(p.a, p.b, start, end) && (onSegment(p.a, start, end) || onSegment(p.b, start, end) || onSegment(start, p.a, p.b)));
   } catch { return []; }
+}
+
+// ------------------------------------------------------------------ rooms as things
+// Move, turn, copy or delete a whole room. Its own walls (and the doors and windows in them) go
+// with it; a wall it shares with a neighbour stays for the neighbour. The room keeps its id,
+// name and finishes.
+const roomTransform = (room, {dx = 0, dz = 0, turn = 0}) => {
+  const xs = room.points.map(p => p[0]), zs = room.points.map(p => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const c = Math.round(Math.cos(turn * Math.PI / 2)), s = Math.round(Math.sin(turn * Math.PI / 2));
+  // Turning a room whose size is an odd number of grid steps keeps its corners on the grid.
+  return p => { const x = p.x - cx, z = p.z - cz; return pt(cx + dx + (c * x - s * z), cz + dz + (s * x + c * z)); };
+};
+export function roomParts(storey, roomId) {
+  const room = storey.rooms.find(r => r.id === roomId); if (!room) throw new Error('Select a room first.');
+  const region = roomRegion(storey, room), own = new Set(), shared = new Set();
+  for (const e of room.boundary) (storey.rooms.some(r => r !== room && r.boundary.some(x => x.wall_id === e.wall_id)) ? shared : own).add(e.wall_id);
+  return {room, region, own, shared};
+}
+function openingSpans(storey, wallIds, map) {
+  return storey.openings.filter(o => wallIds.has(o.wall_id)).map(o => {
+    const w = storey.walls.find(x => x.id === o.wall_id), L = len(w.start, w.end), dx = (w.end.x - w.start.x) / L, dz = (w.end.z - w.start.z) / L;
+    const a = {x: w.start.x + dx * o.offset_m, z: w.start.z + dz * o.offset_m}, b = {x: a.x + dx * o.width_m, z: a.z + dz * o.width_m};
+    return {opening: o, a: map(a), b: map(b)};
+  });
+}
+export function transformRoom(storey, roomId, move, opts = {}) {
+  const {room, region, own} = roomParts(storey, roomId), map = roomTransform(region, move);
+  const loop = region.points.map(([x, z]) => map({x, z})), lines = wallLines(storey).filter(l => !own.has(l.wall));
+  const edges = loop.map((a, i) => ({a, b: loop[(i + 1) % loop.length]}));
+  if (opts.inPlot && !opts.inPlot(loop)) throw new Error('The room would leave the plot.');
+  const carry = openingSpans(storey, new Set([...own, ...room.boundary.map(e => e.wall_id)].filter(id => own.has(id))), map);
+  const moving = new Set(carry.map(c => c.opening.id));
+  const base = {...structuredClone(storey), openings: storey.openings.filter(o => !moving.has(o.id))};
+  const hints = storey.rooms.filter(r => r !== room).map(r => { try { return roomRegion(storey, r); } catch { return null; } }).filter(Boolean);
+  hints.unshift({room, points: loop.map(p => [p.x, p.z])});
+  return rebuildStorey(base, [...lines, ...edges], {...opts, regions: hints, carry});
+}
+export function copyRoom(storey, roomId, move, opts = {}) {
+  const {room, region} = roomParts(storey, roomId), map = roomTransform(region, move), loop = region.points.map(([x, z]) => map({x, z}));
+  if (opts.inPlot && !opts.inPlot(loop)) throw new Error('The copy would leave the plot.');
+  const twin = {...structuredClone(room), id: entityId('room'), name: room.name + ' copy', boundary: []};
+  const carry = openingSpans(storey, new Set(room.boundary.map(e => e.wall_id)), map).map(c => ({...c, opening: {...c.opening, id: entityId('op')}}));
+  const hints = storey.rooms.map(r => { try { return roomRegion(storey, r); } catch { return null; } }).filter(Boolean);
+  hints.push({room: twin, points: loop.map(p => [p.x, p.z])});
+  const result = rebuildStorey(storey, [...wallLines(storey), ...loop.map((a, i) => ({a, b: loop[(i + 1) % loop.length]}))], {...opts, regions: hints, carry});
+  return {...result, room_id: result.storey.rooms.some(r => r.id === twin.id) ? twin.id : null};
+}
+export function deleteRoomWalls(storey, roomId, opts = {}) {
+  const {own} = roomParts(storey, roomId);
+  return rebuildStorey(storey, wallLines(storey).filter(l => !own.has(l.wall)), opts);
 }
