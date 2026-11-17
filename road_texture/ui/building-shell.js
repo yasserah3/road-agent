@@ -54,6 +54,12 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
       showCatalog(button.dataset.dcCatalog);
     } else if (button.dataset.dcCommand) {
       find('#' + button.dataset.dcCommand).click();
+    } else if (['btnWalls','btnRoom'].includes(button.id)) {
+      showCatalog('styles');
+    } else if (button.id === 'btnLvAdd') {
+      showCatalog('levels');
+    } else if (button.id === 'btnStyles') {
+      showCatalog('styles'); root.dataset.catalogCollapsed = 'false'; panels();
     } else if (button.dataset.dcTool === 'select') {
       cancelDrawing(); showCatalog('presets'); render();
     } else if (button.dataset.dcTool === 'footprint') {
@@ -96,6 +102,9 @@ export function createBuildingShell({ state, cancelDrawing, selectLevel, levelNa
       select.dataset.signature = signature;
     }
     select.disabled = !levels.length; select.value = level ? level.id : '';
+    find('#dcAddGround').hidden = levels.length > 0;
+    find('#dcAddFloor').hidden = !levels.length;
+    find('#dcLevelHelp').textContent = !building ? 'Create a building to begin.' : !levels.length ? 'Add a ground floor, then draw its outline.' : !level?.footprint ? 'Draw the selected floor in the viewport.' : 'Select a level to edit it. Add another floor or a roof when ready.';
     find('#dcFloorDown').disabled = !level || model.sel <= 0;
     find('#dcFloorUp').disabled = !level || model.sel >= levels.length - 1;
     find('[data-dc-tool="footprint"]').disabled = find('#btnLvDraw').disabled;

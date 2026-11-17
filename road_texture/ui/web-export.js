@@ -1,3 +1,4 @@
+import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
 import {sanitizeObjectInfo,indexSceneObjects} from './web-selection.js';
@@ -246,8 +247,11 @@ export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
 async function viewerRuntime() {
   const status = document.getElementById('status');
   try {
-    const data = await READ_WEB_STATE(document);
-    const libs = JSON.parse(document.getElementById('road-libraries').textContent);
+    const {data,libs} = await READ_CACHED_WEB_STATE(document, async doc => {
+      const data = await READ_WEB_STATE(doc);
+      UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
+      return {data,libs:JSON.parse(doc.getElementById('road-libraries').textContent)};
+    });
     const urls = [];
     const moduleURL = text => { const u = URL.createObjectURL(new Blob([text], {type: 'text/javascript'})); urls.push(u); return u; };
     const map = document.createElement('script'); map.type = 'importmap';
@@ -255,7 +259,7 @@ async function viewerRuntime() {
     document.head.appendChild(map);
     const THREE = await import('three');
     const {OrbitControls} = await import('road-controls');
-    UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
+
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
     let pickingModules;
     const preparePicking=async root=>{if(libs.bvh&&libs.picking){
@@ -456,7 +460,8 @@ async function viewerRuntime() {
 export function buildWebHTML(state, libraries) {
   if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
-  const runtime = viewerRuntime.toString().replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
+  const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>
