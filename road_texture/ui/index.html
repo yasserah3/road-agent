@@ -138,6 +138,9 @@
   /* an automatic placement (laid on the islands) has no rectangle: none of its settings */
   #plBox.auto .hand-only{ display:none; }
   .select-full{ margin:4px 0 10px; }
+  .web-export-select{display:block;width:100%;min-height:34px;padding:7px 9px;background:#18232d;color:#f1f5f9;border:1px solid #60758a;border-radius:5px;color-scheme:dark;}
+  .web-export-select option{background:#18232d;color:#f1f5f9;}
+  .web-export-select:disabled{background:#26313b;color:#bdcbd8;opacity:1;}
 
   .btn{ width:100%; border:none; border-radius:5px; padding:10px; font-weight:500; cursor:pointer; background:var(--blue); color:#fff; margin-top:8px; }
   .btn:disabled{ background:var(--panel-2); color:var(--faint); cursor:not-allowed; }
@@ -1136,8 +1139,9 @@
           <div class="note bad" id="scene3dStale" hidden>Materials or settings changed since this scene was built: press Update view.</div>
           <a class="btn secondary" id="buildingSceneDownload" hidden download>Download road preview GLB</a>
           <details style="margin-top:10px" id="webSkyOptions"><summary>Export skies</summary><div class="note">Physical sky is always included. Check the HDRIs to embed. Unchecked HDRIs are left out; if the current HDRI is unchecked, the viewer starts with physical sky. Each extra sky increases file size.</div><div class="btn-row"><button class="btn secondary" type="button" id="webSkiesAll">Select all</button><button class="btn secondary" type="button" id="webSkiesNone">Physical only</button></div><div id="webSkyChoices" style="display:grid;gap:8px;margin-top:8px"></div></details>
-          <label for="webExportMode">Web export format</label><select id="webExportMode"><option value="folder">Folder ZIP · progressive loading</option><option value="single">Single portable HTML</option></select>
-          <div class="btn-row" style="margin-top:8px"><button class="btn secondary" id="btnExportWeb" title="Export a progressive folder ZIP or a single portable HTML viewer">Export web scene</button><button class="btn secondary" id="btnUIToolkit">UI Toolkit…</button></div>
+          <label for="webExportMode">Web export format</label><select id="webExportMode" class="select-full web-export-select"><option value="folder">Folder ZIP · progressive loading</option><option value="single">Single portable HTML</option></select>
+          <label for="webTextureCompression">Texture compression</label><select id="webTextureCompression" class="select-full web-export-select"><option value="on">Fast web · cached KTX2</option><option value="off">Original images · no compression</option></select><label for="webTextureSize">Maximum texture size</label><select id="webTextureSize" class="select-full web-export-select"><option value="1024" selected>1024 px · fast / smallest</option><option value="2048">2048 px · more detail</option><option value="4096">4096 px · more detail</option></select><p class="note">Reuses compressed textures. New images have a 30-second export budget; remaining images stay original. Height maps stay exact.</p><p class="note" id="webTextureCacheNote">Imported textures prepare in the background.</p><button class="btn secondary" id="btnSkipTextureCompression" hidden>Skip remaining texture optimization</button>
+          <div class="btn-row" style="margin-top:8px"><button class="btn secondary" id="btnExportWeb" title="Export a progressive folder ZIP or a single portable HTML viewer">Export web scene</button><button class="btn secondary" id="btnUIToolkit">UI Toolkit…</button><button class="btn secondary" id="btnEditorToolkit">Editor Toolkit…</button></div>
           <label class="note"><input type="checkbox" id="webExportFloors" checked> Include building floors and plans</label>
           <div class="note" id="webExportNote" role="status">Portable HTML with free camera and sun/sky controls. Includes the active light bake.</div>
           <div class="note" id="scene3dNote">Builds the last generated texture in 3D: streets and inner streets, sidewalks and kerbs, blocks and your objects, with the 3D model settings of the Generate tab, and street lamps along the sidewalks.</div>

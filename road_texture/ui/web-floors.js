@@ -29,7 +29,7 @@ export function restoreFloorScene(asset,images) {
   for(const image of copy.images||[]){
     if(typeof image.url!=='string'||!image.url.startsWith('floor-image:'))throw new Error('Invalid embedded floor image.');
     const value=images[image.url.slice('floor-image:'.length)];
-    if(typeof value!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(value))throw new Error('A floor texture is missing from this export.');
+    if(typeof value!=='string'||!/^data:image\/(png|jpeg|webp|ktx2);base64,/.test(value))throw new Error('A floor texture is missing from this export.');
     image.url=value;
   }
   return copy;

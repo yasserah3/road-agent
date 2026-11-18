@@ -1,0 +1,29 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {textureCompressionPlan} from '../road_texture/ui/texture-compression-plan.js';
+import {compressStateTextures} from '../road_texture/ui/texture-compression.js';
+const url=seed=>'data:image/png;base64,'+seed.repeat(40000);
+function fixture(source=url('A')){return {scene:{object:{},images:[{uuid:'image',url:source}],textures:[{uuid:'texture',image:'image',flipY:true,repeat:[3,4],offset:[.1,.2]}],materials:[{uuid:'mat',map:'texture'}]}};}
+test('compression classifies colour and normal maps, preserves height data, and resolves floor images',()=>{
+ const state=fixture();state.scene.materials[0].normalMap='texture';let plan=textureCompressionPlan(state);assert.equal(plan[0].mode,'uastc');assert.equal(plan[0].normal,true);assert.equal(plan[0].flipY,true);
+ state.scene.materials[0].userData={surface_relief:{channel:3}};assert.equal(textureCompressionPlan(state)[0].eligible,false);
+ const floor=fixture(url('B')).scene;floor.images[0].url='floor-image:shared';state.floorImages={shared:url('B')};state.floorCatalog={building:{floors:[{scene:floor}]}};plan=textureCompressionPlan(state);assert(plan.some(p=>p.targets[0].floor==='shared'&&p.eligible));
+});
+test('worker output is cached, UV transforms survive, and originals remain when not worthwhile',async()=>{
+ const originalWorker=globalThis.Worker;let calls=0;
+ globalThis.Worker=class{postMessage({id}){calls++;setTimeout(()=>this.onmessage({data:{id,bytes:new Uint8Array(100),width:512,height:512,elapsed:1}}),0);}terminate(){}};
+ try{const a=fixture(url('C')),b=fixture(url('C')),original=a.scene.images[0].url;
+  const cold=await compressStateTextures(a,{minSavings:0}),warm=await compressStateTextures(b,{minSavings:0});assert.equal(calls,1);assert.equal(cold.compressed,1);assert.equal(warm.cacheHits,1);assert(a.scene.images[0].url.startsWith('data:image/ktx2;'));assert.equal(a.scene.textures[0].flipY,false);assert.deepEqual(a.scene.textures[0].repeat,[3,4]);assert.deepEqual(a.scene.textures[0].offset,[.1,.2]);
+  const small=fixture(original);const report=await compressStateTextures(small);assert.equal(report.compressed,0);assert.equal(small.scene.images[0].url,original);assert.equal(small.scene.textures[0].flipY,true);
+ }finally{globalThis.Worker=originalWorker;}
+});
+test('zero time budget and user skip do not start encoding or break an export',async()=>{
+ const originalWorker=globalThis.Worker;globalThis.Worker=class{constructor(){throw new Error('Must not encode');}};
+ try{for(const options of [{budgetMs:-1},{cancelled:()=>true}]){const state=fixture(url('D')),before=state.scene.images[0].url;const report=await compressStateTextures(state,options);assert.equal(state.scene.images[0].url,before);assert.equal(report.compressed,0);assert.equal(report.skipped,1);}}finally{globalThis.Worker=originalWorker;}
+});
+test('an in-flight encode cannot extend the export deadline or mutate the returned snapshot later',async()=>{
+ const originalWorker=globalThis.Worker;globalThis.Worker=class{postMessage({id}){setTimeout(()=>this.onmessage({data:{id,bytes:new Uint8Array(100),width:512,height:512,elapsed:50}}),50);}terminate(){}};
+ try{const {compressStateTextures:bounded}=await import('../road_texture/ui/texture-compression.js?budget-test'),state=fixture(url('E')),before=state.scene.images[0].url,start=performance.now();
+  const cold=await bounded(state,{budgetMs:2,minSavings:0});assert(performance.now()-start<250);assert.equal(cold.compressed,0);assert.equal(state.scene.images[0].url,before);
+  await new Promise(resolve=>setTimeout(resolve,80));assert.equal(state.scene.images[0].url,before);const next=fixture(before),warm=await bounded(next,{minSavings:0});assert.equal(warm.cacheHits,1);assert.equal(warm.compressed,1);
+ }finally{globalThis.Worker=originalWorker;}
+});

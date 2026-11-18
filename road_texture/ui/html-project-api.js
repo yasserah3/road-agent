@@ -30,7 +30,10 @@ export function replaceViewerRuntime(html,parts){
  const scene=html.match(scriptPattern('road-scene'))?.[0];
  if(!scene||!/["']format["']\s*:\s*["']road-agent-web["']/.test(scene.slice(0,500)))throw new Error('Choose an HTML scene exported by this system.');
  if(!runtimePattern.test(html)||!scriptPattern('road-libraries').test(html))throw new Error('This viewer version cannot be linked. Export it once with the updated app.');
- return html.replace(runtimePattern,()=>parts.runtime).replace(scriptPattern('road-libraries'),()=>parts.libraries);
+ const oldBlock=html.match(scriptPattern('road-libraries'))?.[0],oldLibraries=JSON.parse(oldBlock.slice(oldBlock.indexOf('>')+1,oldBlock.lastIndexOf('</script>'))),newBlock=parts.libraries,newLibraries=JSON.parse(newBlock.slice(newBlock.indexOf('>')+1,newBlock.lastIndexOf('</script>')));
+ for(const key of ['textureTranscoderJS','textureTranscoderWASM','textureCodecLicense'])if(oldLibraries[key])newLibraries[key]=oldLibraries[key];
+ const libraries=newBlock.slice(0,newBlock.indexOf('>')+1)+JSON.stringify(newLibraries).replace(/</g,'\\u003c')+'</script>';
+ return html.replace(runtimePattern,()=>parts.runtime).replace(scriptPattern('road-libraries'),()=>libraries);
 }
 export function upgradeParts(){return upgradePartsPromise??=(async()=>{const libs=await loadWebLibraries(),template=buildWebHTML({format:'road-agent-web',scene:{object:{children:[]}}},libs);return {runtime:template.match(runtimePattern)[0],libraries:template.match(scriptPattern('road-libraries'))[0]};})().catch(e=>{upgradePartsPromise=null;throw e;});}
 export async function upgradeHTML(html){return replaceViewerRuntime(html,await upgradeParts());}

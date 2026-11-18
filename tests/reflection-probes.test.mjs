@@ -12,6 +12,8 @@ test('HDRIs are prepared once and shared; radius changes update uniforms without
  const f=fixture();f.engine.set([probe,{...probe,id:'two',position:[20,1,0]}],{sky:asset});assert.equal(f.created,1);
  const shader={uniforms:{},vertexShader:'#include <project_vertex>',fragmentShader:'#include <envmap_physical_pars_fragment>'};f.material.onBeforeCompile(shader);
  assert.equal(shader.uniforms.rpRadius0.value,10);assert(shader.fragmentShader.includes('smoothstep'));assert(shader.vertexShader.includes('instanceMatrix'));
+ f.engine.move('one',[4,5,6]);assert.deepEqual(shader.uniforms.rpCenter0.value.toArray(),[4,5,6]);assert.equal(f.created,1);
+ f.engine.adjust('one',{radius:25,rotation:90});assert.equal(shader.uniforms.rpRadius0.value,25);assert.equal(shader.uniforms.rpRotation0.value,Math.PI/2);assert.equal(f.created,1);
  assert(shader.fragmentShader.includes('rp_bilinearCubeUV( envMap, sampleDir, mipInt, rpWidth, rpHeight, rpMip )'));
  f.engine.set([{...probe,radius:20,enabled:false}],{sky:asset});assert.equal(f.created,1);assert.equal(shader.uniforms.rpRadius0.value,0);
  f.engine.set([],{sky:asset});assert.equal(f.disposed,1);f.engine.dispose();

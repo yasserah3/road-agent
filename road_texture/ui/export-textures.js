@@ -17,6 +17,7 @@ export async function retainEncodedTextures(parser) {
  }
 }
 
+const jpegPixelCache=new WeakMap();let jpegPixelCacheChars=0;
 export function preserveExportTextures(THREE,root) {
  const textures=new Map(),materials=new Map(),canonicalImages=new Map(),serializedSources=new Map();
  let canonicalChars=0;const canonicalLimit=32*1048576;
@@ -33,7 +34,9 @@ export function preserveExportTextures(THREE,root) {
    // atlases or metadata-heavy files). Do not assume the original is smaller.
    if(url.startsWith('data:image/jpeg;')){
     let png;
-    try{png=texture.source.toJSON().url;}catch{}
+    const remembered=jpegPixelCache.get(texture.source);
+    if(remembered?.url===url&&remembered.version===texture.source.version)png=remembered.png;
+    else{try{png=texture.source.toJSON().url;}catch{}if(typeof png==='string'&&jpegPixelCacheChars+png.length<=32*1048576){jpegPixelCache.set(texture.source,{url,version:texture.source.version,png});jpegPixelCacheChars+=png.length;}}
     if(typeof png==='string'&&png.startsWith('data:image/png;')){
      let group=canonicalImages.get(png);
      if(!group){

@@ -23,9 +23,11 @@ import shutil
 import threading
 import time
 import uuid
+import base64
 from collections import OrderedDict
 from app import ui_commands as UC
 from app import button_actions as BA
+from app import scene_edits as SE
 
 ELEMENT_ID = r'[A-Za-z_][A-Za-z0-9_.:-]{0,120}'
 # Drafts (unsaved Toolkit edits, including live drag mode) reach viewers only while a
@@ -237,6 +239,8 @@ class ProjectStore:
         self.meta_cache = OrderedDict()     # id -> (project.json mtime, metadata without the scene)
         self.state_cache = OrderedDict()    # id -> (source key, scene)
         self.editors = {}                   # id -> when a Toolkit last polled it
+        self.scene_drafts = {}
+        self.scene_commits = {}
 
     # ---------------------------------------------------------------- reading
     def path(self, p):
@@ -334,6 +338,15 @@ class ProjectStore:
 
     def document(self, p):
         html = (self.path(p) / 'template.html').read_text(encoding='utf-8')
+        encoded_images = [image.get('url') for image in p['state'].get('scene', {}).get('images', [])]
+        encoded_images.extend(p['state'].get('floorImages', {}).values())
+        if any(isinstance(url, str) and url.startswith('data:image/ktx2;base64,') for url in encoded_images):
+            libraries = block(html, 'road-libraries')[1]
+            if not libraries.get('textureTranscoderJS'):
+                libraries['textureCodecLicense'] = (self.ui / 'vendor/basis/LICENSE').read_text(encoding='utf-8')
+                libraries['textureTranscoderJS'] = (self.ui / 'vendor/basis/basis_transcoder.js').read_text(encoding='utf-8')
+                libraries['textureTranscoderWASM'] = base64.b64encode((self.ui / 'vendor/basis/basis_transcoder.wasm').read_bytes()).decode('ascii')
+                html = replace_block(html, 'road-libraries', script_json(libraries))
         payload = ''
         if p.get('packed_state'):
             from app.web_state import pack
@@ -349,6 +362,7 @@ class ProjectStore:
         config = {'project': p['id'], 'base': p['base'], 'token': p['token'], 'scene_revision': p['scene_revision'], 'ui_revision': p['ui_revision'], 'ui': committed_ui(p['ui'])}
         script = ((self.ui / 'ui-design.js').read_text(encoding='utf-8').replace('export ', '') + '\n'
                   + (self.ui / 'ui-button-actions.js').read_text(encoding='utf-8').replace('export async function runButtonAction', 'async function runButtonAction') + '\n'
+                  + (self.ui / 'scene-edit-state.js').read_text(encoding='utf-8').replace('export function ', 'function ') + '\n'
                   + (self.ui / 'html-live-client.js').read_text(encoding='utf-8'))
         addition = '<script id="road-project-data" type="application/json">' + script_json(config) + '</script><script id="road-project-client">' + script.replace('</script', '<\\/script') + '</script>'
         return html.replace('</body>', addition + '</body>')
@@ -479,6 +493,16 @@ class ProjectStore:
         if payload.get('revision') != p['revision']:
             raise ValueError('HTML project changed. Reopen it before saving to avoid overwriting other edits.')
         state_changed = False
+        scene_commit = None
+        if 'scene_edits' in payload:
+            if payload.get('base_scene_revision') != p['scene_revision']:
+                raise ValueError('The scene changed in another editor. Reopen it before committing.')
+            edits = SE.clean(payload['scene_edits'])
+            base = p['scene_revision']
+            p['state'] = SE.apply(p['state'], edits)
+            p['scene_revision'] += 1
+            state_changed = True
+            scene_commit = {'base': base, 'revision': p['scene_revision'], 'edits': edits}
         if 'inventory' in payload:
             merged = {e['id']: e for e in p['inventory']}
             merged.update({e['id']: e for e in clean_inventory(payload['inventory'])})
@@ -510,6 +534,12 @@ class ProjectStore:
         p['revision'] += 1
         p.pop('drafts', None)
         self.persist(p, state_changed)
+        if state_changed:
+            self.scene_drafts.pop(identity, None)
+            if scene_commit:
+                self.scene_commits[identity] = scene_commit
+            else:
+                self.scene_commits.pop(identity, None)
         if 'ui' in payload:
             (self.path(p) / 'drafts.json').unlink(missing_ok=True)
         return p
@@ -523,6 +553,8 @@ class ProjectStore:
             self.meta_cache.pop(identity, None)
             self.state_cache.pop(identity, None)
             self.editors.pop(identity, None)
+            self.scene_drafts.pop(identity, None)
+            self.scene_commits.pop(identity, None)
 
     def scene_fingerprint(self, identity):
         """The saved scene's hash, computed once for projects saved before it was recorded."""
@@ -607,7 +639,12 @@ def register(app, work, ui):
                     if not re.search(runtime, html, re.I) or not re.search(libraries, html, re.I):
                         raise ValueError('Export this HTML once with the updated app before linking.')
                     html = re.sub(runtime, lambda m: upgrade['runtime'], html, flags=re.I)
-                    html = re.sub(libraries, lambda m: upgrade['libraries'], html, flags=re.I)
+                    old_libraries = block(html, 'road-libraries')[1]
+                    new_libraries = block(upgrade['libraries'], 'road-libraries')[1]
+                    for key in ('textureTranscoderJS', 'textureTranscoderWASM', 'textureCodecLicense'):
+                        if key in old_libraries:
+                            new_libraries[key] = old_libraries[key]
+                    html = replace_block(html, 'road-libraries', script_json(new_libraries))
                 kind = payload.get('kind') or ('original' if payload.get('selection') else 'copy')
                 if kind not in ('original', 'copy'):
                     raise ValueError('Unknown HTML project kind.')
@@ -661,8 +698,37 @@ def register(app, work, ui):
         except ValueError as e:
             fail(e)
 
+    @app.post('/api/html-projects/{identity}/scene-preview')
+    def scene_preview(identity: str, payload: dict):
+        try:
+            with store.lock:
+                p = store.load(identity, state=False)
+                if payload.get('base_scene_revision') != p['scene_revision']:
+                    raise ValueError('The scene changed in another editor. Reopen before editing.')
+                edits = SE.clean(payload.get('edits', {}))
+                version = uuid.uuid4().hex
+                store.scene_drafts[identity] = {'version': version, 'base': p['scene_revision'], 'edits': edits, 'touched': time.monotonic()}
+            return {'ok': True, 'version': version}
+        except (ValueError, KeyError, TypeError) as e:
+            fail(e)
+
+    @app.post('/api/html-projects/{identity}/scene-heartbeat')
+    def scene_heartbeat(identity: str):
+        try:
+            p = store.load(identity, state=False)
+            if identity in store.scene_drafts:
+                store.scene_drafts[identity]['touched'] = time.monotonic()
+            return {'scene_revision': p['scene_revision']}
+        except ValueError as e:
+            fail(e)
+
+    @app.delete('/api/html-projects/{identity}/scene-preview')
+    def discard_scene_preview(identity: str):
+        store.scene_drafts.pop(identity, None)
+        return {'ok': True}
+
     @app.get('/api/html-projects/{identity}/live')
-    def live(identity: str, token: str, scene_since: int = 0, ui_since: int = 0):
+    def live(identity: str, token: str, scene_since: int = 0, ui_since: int = 0, edit_since: str = ''):
         try:
             p = store.load(identity, state=False)
             if not secrets.compare_digest(token, p['token']):
@@ -672,7 +738,20 @@ def register(app, work, ui):
             # must not leave a saved page in drag-editing mode.
             result['drafts'] = p.get('drafts', {}) if store.editing(identity) else {}
             if scene_since != p['scene_revision']:
-                result['state'] = store.load(identity)['state']
+                commit = store.scene_commits.get(identity)
+                if commit and commit['base'] == scene_since and commit['revision'] == p['scene_revision']:
+                    result['scene_commit'] = commit
+                else:
+                    result['state'] = store.load(identity)['state']
+                    state_images = [image.get('url') for image in result['state'].get('scene', {}).get('images', [])]
+                    state_images.extend(result['state'].get('floorImages', {}).values())
+                    if any(isinstance(url, str) and url.startswith('data:image/ktx2;base64,') for url in state_images):
+                        result['textureLibraries'] = {'textureCodecLicense': (store.ui / 'vendor/basis/LICENSE').read_text(encoding='utf-8'), 'textureTranscoderJS': (store.ui / 'vendor/basis/basis_transcoder.js').read_text(encoding='utf-8'), 'textureTranscoderWASM': base64.b64encode((store.ui / 'vendor/basis/basis_transcoder.wasm').read_bytes()).decode('ascii')}
+            draft = store.scene_drafts.get(identity)
+            active = draft and draft['base'] == p['scene_revision'] and time.monotonic() - draft['touched'] < EDITOR_TIMEOUT_S
+            version = draft['version'] if active else ''
+            if version != edit_since:
+                result['scene_preview'] = {'version': version, 'edits': draft['edits'] if active else {'objects': {}, 'materials': {}}}
             if ui_since != p['ui_revision']:
                 result['ui'] = committed_ui(p['ui'])
             return Response(script_json(result), media_type='application/json', headers={'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'})
