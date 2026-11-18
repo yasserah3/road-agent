@@ -39,5 +39,8 @@ export function createReflectionProbes(THREE,{scene,renderer}){
   refresh();
  }
  function dispose(){for(const [m,old] of materials){m.onBeforeCompile=old.previous;m.customProgramCacheKey=old.key;m.needsUpdate=true;delete m.rtaProbeHooks;}materials.clear();for(const e of maps.values())e.target.dispose();maps.clear();pmrem.dispose();}
- return {set,refresh,dispose,maximum};
+ // Position-only updates avoid traversing the scene or rebuilding HDRIs while dragging.
+ function move(id,position){const i=records.findIndex(p=>p.id===id);if(i<0)return;records[i].position=[...position];uniforms['rpCenter'+i].value.fromArray(position);}
+ function adjust(id,{radius,rotation}={}){const i=records.findIndex(p=>p.id===id);if(i<0)return;const p=records[i];if(Number.isFinite(radius)&&radius>=.1){p.radius=radius;if(p.enabled!==false&&uniforms['rpMap'+i].value)uniforms['rpRadius'+i].value=radius;}if(Number.isFinite(rotation)){p.rotation=rotation;uniforms['rpRotation'+i].value=rotation*Math.PI/180;}}
+ return {set,move,adjust,refresh,dispose,maximum};
 }

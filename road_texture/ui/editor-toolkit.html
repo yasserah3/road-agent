@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Editor Toolkit</title>
+<link rel="stylesheet" href="editor-toolkit.css"></head><body><main>
+<header><h1>Editor Toolkit</h1><button id="link">Link original HTML…</button><button id="copy">Import working copy…</button><input id="file" type="file" accept=".html" hidden><select id="projects" aria-label="Saved HTML projects"></select><button id="open">Open project</button><button id="viewer">Open linked viewer</button><button id="commit" class="primary">Update · commit changes</button><button id="discard">Discard changes</button><span id="status" role="status">Link an HTML exported by Road Agent to begin.</span></header>
+<div class="body"><aside>
+<h2>Scene objects <span id="dirty"></span></h2><input id="filter" placeholder="Find an object" aria-label="Find an object"><select id="objects" size="9" aria-label="Scene objects"></select>
+<div class="actions"><button id="frame">Frame selected</button><label><input id="pick" type="checkbox" checked> Select in scene</label></div>
+<section id="selection" hidden><h2>Transform</h2><label>Name<input id="name"></label><div id="transforms"></div><label><input id="visible" type="checkbox"> Visible</label>
+<h2>Materials</h2><select id="materials" aria-label="Material slots"></select><p id="shared" class="hint"></p><div id="materialFields"></div>
+<details><summary>Texture maps</summary><p class="hint">Replace or remove maps in the selected material. All assigned maps retain their UV coordinates.</p><div id="maps"></div><div class="pair"><label>Tiling X<input id="repeatX" type="number" step="any"></label><label>Tiling Y<input id="repeatY" type="number" step="any"></label></div></details></section>
+<p class="hint">Changes preview automatically in this view and open linked viewers. The original file changes only when you press Update. Yellow entries have uncommitted edits.</p></aside>
+<section class="viewport"><nav aria-label="Object tools"><button data-mode="move" aria-pressed="true">Move</button><button data-mode="rotate">Rotate</button><button data-mode="scale">Scale</button><span>Drag handles to edit · drag background to orbit · scroll to zoom</span></nav><iframe id="preview" title="Live scene editor" allow="fullscreen" allowfullscreen></iframe></section></div></main><script type="module" src="editor-toolkit.js"></script></body></html>

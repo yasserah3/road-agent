@@ -118,7 +118,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{}){
  const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+','+createHTMLFileCache.toString()+','+packageResourceCache.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
  put('road-scene.html',html);put('README.txt','Extract the entire ZIP into one folder, then open road-scene.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.');
- progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;
+ progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;
 }
 
 // Split a large static mesh into bounded triangle patches before compression.

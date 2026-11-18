@@ -1,4 +1,5 @@
 import {createReflectionProbes} from './reflection-probes.js';
+import {installTextureCodec} from './texture-codec.js';
 import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
 // No workspace URLs, server, CDN or build tool is needed by the exported viewer.
@@ -260,7 +261,8 @@ async function viewerRuntime() {
     document.head.appendChild(map);
     const THREE = await import('three');
     const {OrbitControls} = await import('road-controls');
-
+    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
+    if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
     let pickingModules;
     const preparePicking=async root=>{if(libs.bvh&&libs.picking){
@@ -272,7 +274,6 @@ async function viewerRuntime() {
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     // Match the source renderer. Forcing reversed depth changes polygon-offset
     // layering (especially the offset units) on otherwise identical road meshes.
-    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
@@ -451,7 +452,7 @@ async function viewerRuntime() {
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };
-    window.roadViewer = {actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
+    window.roadViewer = {prepareTextures:async values=>{Object.assign(libs,values);await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);},actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     const expectedCopies=data.exportStats?.expectedBuildingCopies||[],actualCopies=new Set(selection.list().map(info=>info.copy_id));
     if(!data.progressivePackage&&expectedCopies.some(id=>!actualCopies.has(id)))throw new Error('The exported building index is incomplete. Re-export after updating the scene.');
     if(!data.progressivePackage&&data.exportStats?.selectableObjects!=null&&selection.list().length!==data.exportStats.selectableObjects)throw new Error('The exported selectable object count does not match the source scene.');
@@ -468,7 +469,7 @@ export function buildWebHTML(state, libraries) {
   if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
-  const runtime = viewerRuntime.toString().replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('INSTALL_TEXTURE_CODEC','('+installTextureCodec.toString()+')').replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>
@@ -520,7 +521,7 @@ export async function buildWebHTMLBlob(state,libraries,progress=()=>{}) {
   const {header,blocks,report}=await encodeWebState(state,progress);
   const template=buildWebHTML(header,libraries),at=template.indexOf('<script id="road-libraries"');
   const blob=new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
-  blob.exportReport={...report,htmlBytes:blob.size,templateBytes:new Blob([template]).size,selectableObjects:state.exportStats?.selectableObjects??null,packedMeshes:Object.keys(state.scene.rtaMeshes||{}).length,geometryRecords:state.scene.geometries?.length||0,generatedAt:new Date().toISOString(),note:'Category counts are serialized characters before gzip, not individual on-disk asset sizes.'};
+  blob.exportReport={...report,htmlBytes:blob.size,templateBytes:new Blob([template]).size,selectableObjects:state.exportStats?.selectableObjects??null,textureCompression:state.textureCompression||null,packedMeshes:Object.keys(state.scene.rtaMeshes||{}).length,geometryRecords:state.scene.geometries?.length||0,generatedAt:new Date().toISOString(),note:'Category counts are serialized characters before gzip, not individual on-disk asset sizes.'};
   return blob;
 }
 

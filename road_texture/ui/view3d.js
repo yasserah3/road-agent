@@ -1,3 +1,5 @@
+import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
+import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import {createSceneDepthController} from './web-navigation.js';
@@ -3227,6 +3229,8 @@ window.addEventListener('view3d', e => {
 $('#btnScene3d').addEventListener('click', () => generate(false));
 // Export the rendered scene rather than the last GLB: includes placed objects,
 // the current camera, ground and lights. Large maps include every built patch.
+$('#webTextureCompression').addEventListener('change',()=>queueTextureWarmup(world));
+$('#webTextureSize').addEventListener('change',()=>queueTextureWarmup(world));
 $('#btnExportWeb').addEventListener('click', async () => {
   const button = $('#btnExportWeb'), status = $('#webExportNote');
   if (!world || !renderer) { status.textContent = 'Generate a 3D scene before exporting.'; return; }
@@ -3288,6 +3292,10 @@ $('#btnExportWeb').addEventListener('click', async () => {
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
     if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
+    const skipCompression=$('#btnSkipTextureCompression');let skipTextures=false;skipCompression.hidden=false;skipCompression.onclick=()=>{skipTextures=true;skipCompression.disabled=true;};
+    let textureReport;try{textureReport=await compressStateTextures(state,{enabled:$('#webTextureCompression').value==='on',sources:exportTextureSources(exportWorld),maxSize:Number($('#webTextureSize').value),budgetMs:30000,progress:message=>{status.textContent=message;},cancelled:()=>skipTextures});}finally{skipCompression.hidden=true;skipCompression.disabled=false;}
+    const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
+    if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
     const folder=$('#webExportMode').value==='folder';
     const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
@@ -3295,7 +3303,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
     const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
     reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='road-scene-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
     status.after(reportButton);
-    status.textContent = `Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'} Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `${textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:''}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;
     console.error('Web export:', error);
@@ -3674,12 +3682,13 @@ function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
 function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
-function linkedChanged(){reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable. Use a browser with WebGL enabled.');
     if(htmlImports.has(project.id)){restoreHTMLImports();linkedChanged();return {...state,...htmlAssets};}
+    if((state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;')))await installTextureCodec(THREE,renderer,await compressionLibraries());
     const restored=await new THREE.ObjectLoader().parseAsync(await unpackMeshes(unpackImages(structuredClone(state.scene))));
     const hadObjects=!!world&&world.children.length>0;if(state.reflectionProbes){reflectionProbeEditor?.setScene('rta-reflection-probes:'+project.id);reflectionProbeEditor?.restore(state.reflectionProbes);}
     stopPhoto();endDots();dropBakes();

@@ -234,6 +234,54 @@ class ProjectApiTests(unittest.TestCase):
         _, embedded = HP.block(self.document(p['id']), 'road-project-data')
         self.assertEqual(embedded['ui'], {}, 'Reset UI reaches the saved file')
 
+    def test_scene_drafts_do_not_write_the_document_and_commit_uses_small_live_delta(self):
+        html = export_html('scene-draft')
+        _, state = HP.block(html, 'road-scene')
+        state['scene']['object']['children'] = [{'uuid': 'villa', 'type': 'Mesh', 'matrix': [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}]
+        state['scene']['materials'] = [{'uuid': 'paint', 'type': 'MeshStandardMaterial', 'roughness': .8}]
+        html = HP.replace_block(html, 'road-scene', HP.script_json(state))
+        original_file = Path(self.temp.name) / 'scene-draft.html'
+        original_file.write_text(html, encoding='utf-8')
+        self.store.selections['scene-edit-original'] = original_file
+        p = self.ok(self.client.post('/api/html-projects', json={'html': html, 'name': original_file.name, 'selection': 'scene-edit-original', 'kind': 'original', 'summary': True}))
+        p = self.ok(self.client.get('/api/html-projects/'+p['id']+'?summary=true'))
+        _, conf = HP.block(self.document(p['id']), 'road-project-data')
+        original = self.document(p['id'])
+        original_bytes = original_file.read_bytes()
+        patch = {'objects': {'villa': {'position': [7,8,9], 'rotation': [0,.5,0], 'scale': [2,2,2]}}, 'materials': {'paint': {'values': {'roughness': .1}}}}
+        draft = self.ok(self.client.post('/api/html-projects/'+p['id']+'/scene-preview', json={'base_scene_revision': p['scene_revision'], 'edits': patch}))
+        self.assertEqual(self.document(p['id']), original)
+        self.assertEqual(original_file.read_bytes(), original_bytes)
+        url = '/api/html-projects/'+p['id']+'/live'
+        query = {'token': conf['token'], 'scene_since': p['scene_revision'], 'ui_since': p['ui_revision']}
+        live = self.ok(self.client.get(url, params=query))
+        self.assertEqual(live['scene_preview']['edits'], patch)
+        self.assertNotIn('state', live)
+        self.assertNotIn('scene_preview', self.ok(self.client.get(url, params={**query, 'edit_since': draft['version']})))
+        saved = self.ok(self.client.post('/api/html-projects/'+p['id'], json={'revision': p['revision'], 'base_scene_revision': p['scene_revision'], 'scene_edits': patch, 'summary': True}))
+        live = self.ok(self.client.get(url, params={**query, 'edit_since': draft['version']}))
+        self.assertEqual(live['scene_commit']['edits'], patch)
+        self.assertEqual(live['scene_preview']['edits'], {'objects': {}, 'materials': {}})
+        self.assertNotIn('state', live)
+        _, committed = HP.block(self.document(p['id']), 'road-scene')
+        self.assertEqual(committed['scene']['object']['children'][0]['matrix'][12:15], [7,8,9])
+        self.assertEqual(committed['scene']['materials'][0]['roughness'], .1)
+        _, disk = HP.block(original_file.read_text(encoding='utf-8'), 'road-scene')
+        self.assertEqual(disk['scene']['object']['children'][0]['matrix'][12:15], [7,8,9])
+        stale = self.client.post('/api/html-projects/'+p['id']+'/scene-preview', json={'base_scene_revision': p['scene_revision'], 'edits': patch})
+        self.assertEqual(stale.status_code, 400)
+
+    def test_compressed_snapshot_always_receives_a_portable_offline_decoder(self):
+        html = export_html('compressed')
+        _, state = HP.block(html, 'road-scene')
+        state['scene']['images'] = [{'uuid': 'compressed-image', 'url': 'data:image/ktx2;base64,AAAA'}]
+        html = HP.replace_block(html, 'road-scene', HP.script_json(state))
+        project = self.link(html, 'compressed.html')
+        _, libraries = HP.block(self.document(project['id']), 'road-libraries')
+        self.assertGreater(len(libraries['textureTranscoderJS']), 100000)
+        self.assertGreater(len(libraries['textureTranscoderWASM']), 500000)
+        self.assertIn('Apache License', libraries['textureCodecLicense'])
+
     def test_layout_enhancement_values_are_accepted(self):
         p = self.link(export_html('enhance'), 'enhance.html')
         full = self.ok(self.client.get('/api/html-projects/' + p['id']))

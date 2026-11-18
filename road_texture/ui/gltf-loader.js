@@ -1,3 +1,4 @@
+import {queueTextureWarmup} from './texture-compression.js';
 import {GLTFLoader as ThreeGLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {bufferViewAccessors,checkedBufferView} from './gltf-buffers.js';
 import {retainEncodedTextures} from './export-textures.js';
@@ -11,7 +12,7 @@ export class GLTFLoader extends ThreeGLTFLoader {
       const accessors = bufferViewAccessors(parser.json);
       return {
         name:'RTA_checked_buffer_views',
-        afterRoot(){return retainEncodedTextures(parser);},
+        afterRoot(result){return retainEncodedTextures(parser).then(()=>queueTextureWarmup(result.scene));},
         loadBufferView(index) {
           const view = parser.json.bufferViews[index];
           if (!view) return Promise.reject(new Error(`GLB buffer view ${index} is missing.`));
