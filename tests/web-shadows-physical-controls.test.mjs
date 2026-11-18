@@ -87,3 +87,20 @@ test('flat ground layers receive but do not cast shadows; shadow offsets follow 
   assert.ok(b.normalBias >= texel && b.normalBias <= 1.5); assert.ok(b.bias < 0);
   assert.ok(shadowBias(.01, 100).normalBias >= .02, 'close views keep a minimum offset');
 });
+
+test('a huge ground plane does not stretch the cascades, and casters get a slope-scaled shadow offset',()=>{
+ const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;scene.add(sun,sun.target);
+ // Dawn: the sun 4° above the horizon.
+ const el=4*Math.PI/180;sun.position.set(Math.cos(el)*100,Math.sin(el)*100,0);
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(12000,12000),new THREE.MeshStandardMaterial());ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+ const house=new THREE.Mesh(new THREE.BoxGeometry(8,24,8),new THREE.MeshStandardMaterial());house.position.set(0,12,0);house.castShadow=house.receiveShadow=true;scene.add(house);
+ const camera=new THREE.PerspectiveCamera(45,1.6,1,9000);camera.position.set(60,30,40);camera.lookAt(0,10,0);camera.updateMatrixWorld();
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:8192}},camera,{target:new THREE.Vector3()});shadows.tick();
+ const widths=shadows.cascades.lights.map(l=>l.shadow.camera.right-l.shadow.camera.left);
+ // The house's shadow is at most 10 heights long, so nothing needs to reach kilometres away.
+ assert(widths[2]<700,'the far cascade covers the shadows, not the 12 km ground: '+widths.map(v=>v.toFixed(0)));
+ assert(widths[1]/2048<.1,'the middle cascade stays sharp: '+(widths[1]/2048).toFixed(3)+' m per texel');
+ assert.equal(ground.castShadow,false,'the flat ground does not cast');
+ assert.ok(house.customDepthMaterial?.polygonOffset&&house.customDepthMaterial.polygonOffsetFactor>0,'casters render with a slope-scaled offset');
+ assert.equal(ground.customDepthMaterial,undefined);
+});

@@ -44,6 +44,7 @@ import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, e
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
+import { captureLook } from './web-look.js';
 import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
 
 const $ = s => document.querySelector(s);
@@ -3268,6 +3269,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
+    state.look = captureLook(look.settings, look.lut);
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
     if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
     const expectedCopies=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').map(layer=>layer.id)||[];
@@ -3725,7 +3727,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.look=captureLook(look.settings,look.lut);state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}

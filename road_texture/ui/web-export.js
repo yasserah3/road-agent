@@ -177,13 +177,13 @@ export async function packWebMeshes(state, progress = () => {}) {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -278,6 +278,12 @@ async function viewerRuntime() {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = data.exposure;
+    // The look exported from the 3D tab (film, grade, LUT): applied after every frame and
+    // independent of the lighting, so changing the sun, sky or exposure keeps it.
+    let grade = null;
+    const setLook = async look => {grade?.dispose(); grade = null; if (!look || !libs.look) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look);} catch (error) {console.warn('Look not applied:', error);}};
+    await setLook(data.look);
+    const present = () => grade ? grade.render(scene, camera) : renderer.render(scene, camera);
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
     document.getElementById('viewport').appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
@@ -387,7 +393,7 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});renderer.render(scene,camera);return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});present();return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       if (free) {
@@ -405,7 +411,7 @@ async function viewerRuntime() {
       depth.update();
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
-      renderer.render(scene, camera);
+      present();
     });
     setFree(false);
     const {setupWebSelection}=await import(moduleURL(libs.selection));
@@ -430,7 +436,7 @@ async function viewerRuntime() {
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
       await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
-      await preparePicking(scene);applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;
+      await preparePicking(scene);applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;await setLook(next.look);
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
