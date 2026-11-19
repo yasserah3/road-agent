@@ -80,8 +80,9 @@ section called **Scatter on material islands**:
    is on, so a click on an island chooses it or drops it. You can also use **All islands** or
    **None**.
 4. Set the **Spacing** (metres between copies), the **Random scale** and the **Random turn**.
-   Then press **Scatter the selected plant**. It uses the plant selected in Foliage, or an
-   object, or a plant package, whose plants are then mixed by weight. The chosen islands are
+   Choose the **Plant to scatter** (any imported plant, plant package, object or object package;
+   the Foliage selection is preselected) and press **Scatter the selected plant**. A package's
+   plants are mixed by weight. The chosen islands are
    filled by dart throwing: copies land at random spots inside them, never closer than the
    spacing. **New random** scatters again with a new seed.
 5. The result is one placement that keeps its copies as laid (`"surface"`, with `items`).

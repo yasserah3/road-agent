@@ -11,14 +11,17 @@ export function surfaceSlots(THREE, root, skip = () => false) {
   const slots = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
   eachTriangle(THREE, root, skip, (material, mesh, p0, p1, p2) => {
     let s = slots.get(material.uuid);
-    if (!s) slots.set(material.uuid, s = {key: material.uuid, name: material.name || 'Material', triangles: 0, area: 0, meshes: new Set()});
+    if (!s) slots.set(material.uuid, s = {key: material.uuid, name: material.name || 'Material', triangles: 0, area: 0, meshes: new Set(), objects: new Set()});
     n.subVectors(p1, p0).cross(b.subVectors(p2, p0));
     const area = n.length() / 2;
-    if (area > 0 && Math.abs(n.y) / (2 * area) > 0.2) { s.triangles++; s.area += Math.abs(n.y) / 2; s.meshes.add(mesh); }
+    if (area > 0 && Math.abs(n.y) / (2 * area) > 0.2) { s.triangles++; s.area += Math.abs(n.y) / 2; if (!s.meshes.has(mesh)) { s.meshes.add(mesh); s.objects.add(ownerName(mesh)); } }
   }, a, b, c);
-  return [...slots.values()].filter(s => s.triangles).map(s => ({key: s.key, name: s.name, triangles: s.triangles, area_m2: Math.round(s.area), meshes: s.meshes.size}))
+  return [...slots.values()].filter(s => s.triangles).map(s => ({key: s.key, name: s.name, objects: [...s.objects].filter(Boolean), triangles: s.triangles, area_m2: Math.round(s.area), meshes: s.meshes.size}))
     .sort((x, y) => y.area_m2 - x.area_m2);
 }
+
+// The object a mesh belongs to: its nearest ancestor with a scene identity, else its own name.
+function ownerName(mesh) { for (let n = mesh; n; n = n.parent) if (n.userData?.road_object?.name) return n.userData.road_object.name; return mesh.name || ''; }
 
 // Every world-space triangle of the meshes under root, with its material (groups and arrays too).
 function eachTriangle(THREE, root, skip, visit) {
