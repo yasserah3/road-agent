@@ -8,6 +8,7 @@ import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './htm
 import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
 import {physicalSkyPose} from './physical-sky-controls.js';
+import {createScenePlants} from './plants-3d.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -90,7 +91,7 @@ let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
 let reflectionProbeEditor=null;
-let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0;
+let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0,plants=null;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
 // adjustments), for the live view and the photo alike
@@ -199,6 +200,8 @@ function init(){
   if(SKY.id !== 'physical') skiesReady.then(() => useSky(SKY.id, false));
   frame(new THREE.Vector3(), 250);
   new ResizeObserver(resize).observe(host);
+  // Plants: optimised plants as instanced fields with levels of detail (ui/plants-3d.js)
+  try{plants=createScenePlants(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,onChange:()=>sunCascades?.refresh()});}catch(e){console.error('Plants:',e);}
   try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
   reflectionProbeEditor=createReflectionProbeEditor({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left'),sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',skies:()=>skyList,loadSky:async entry=>{
     const h=await buildHdri(entry,512,false);try{const src=h.env.image,w=Math.min(512,src.width),height=Math.round(src.height*w/src.width),pixels=new src.data.constructor(w*height*4);for(let y=0;y<height;y++)for(let x=0;x<w;x++){const from=(Math.min(src.height-1,Math.floor(y*src.height/height))*src.width+Math.min(src.width-1,Math.floor(x*src.width/w)))*4;pixels.set(src.data.subarray(from,from+4),(y*w+x)*4);}const bytes=new Uint8Array(pixels.buffer);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {width:w,height,array:pixels.constructor.name,type:THREE.HalfFloatType,pixels:btoa(binary)};}finally{dropHdri(h);}
@@ -1004,6 +1007,7 @@ async function loadImportedScene(result,keep=false){
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
     detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
+    plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
@@ -1112,6 +1116,7 @@ async function generate(keep = false){
     await loadRelief(gltf);
     prepare(world);
     scene.add(world);restoreHTMLImports();
+    plants?.clear(); plants?.optimiseWorld(world).then(n => { if(n) note($('#scene3dNote').textContent + ` ${n.toLocaleString()} plant copies drawn with levels of detail.`); }).catch(e => console.warn('Plants:', e));
     const g = scene.getObjectByName('grid'); if(g) scene.remove(g);
     buildLamps(res.lamps || []);
     trafficPanel?.setScene('generated', res.traffic || []);
@@ -3219,6 +3224,7 @@ function loop(){
   if(!(photo && photo.on)) controls.update();                        // the photo's camera stays exactly put
   reflectionProbeEditor?.tick();
   dotsTick();
+  plants?.update(camera);
   draw();
   requestAnimationFrame(loop);
 }
@@ -3693,7 +3699,59 @@ const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new Weak
 function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.traverse(n=>{if(n.userData.road_object?.floor_pose&&!htmlPoseBase.has(n))htmlPoseBase.set(n,n.matrixWorld.clone());});}}
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
-function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
+function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));
+  window.dispatchEvent(new CustomEvent('imported-scene-open',{detail:importedScene?.id?{id:importedScene.id,name:importedScene.name,objects:importedScene.objects||0}:null}));}
+
+// ----------------------------------------------------------------- the imported scene's plan
+// The imported scene photographed from straight above: the Generate tab shows it as the map to
+// place plants and objects on (app/scene_plants.py). X to the right, Z down, mpp metres a pixel.
+// A scene keeps its plan's scale; when the scene has grown, the plan grows round it.
+function planBounds(){
+  const box=new THREE.Box3();world.updateWorldMatrix(true,true);
+  const visit=n=>{if(!n.visible||n.userData?.rta_foliage||n.userData?.rta_runtime)return;if(n.isMesh&&!n.isInstancedMesh)box.expandByObject(n);for(const c of n.children)visit(c);};
+  visit(world);return box;
+}
+window.importedScenePlan=async()=>{
+  if(!importedScene?.id||!world||!renderer)throw new Error('Open an imported scene in the 3D tab first.');
+  const box=planBounds();if(box.isEmpty())throw new Error('The imported scene has no visible objects to map.');
+  const old=await fetch('/api/scene-plans/'+importedScene.id).then(r=>r.ok?r.json():{}).catch(()=>({}));
+  const w=box.max.x-box.min.x,d=box.max.z-box.min.z,pad=Math.max(2,Math.max(w,d)*.05);
+  const lo={x:box.min.x-pad,z:box.min.z-pad},hi={x:box.max.x+pad,z:box.max.z+pad};
+  let frame;
+  if(old.plan){
+    const o=old.plan,m=o.mpp,x0=o.x0-Math.ceil(Math.max(0,o.x0-lo.x)/m-1e-9)*m,z0=o.z0-Math.ceil(Math.max(0,o.z0-lo.z)/m-1e-9)*m;
+    const x1=Math.max(o.x0+o.width*m,hi.x),z1=Math.max(o.z0+o.height*m,hi.z);
+    frame={x0,z0,mpp:m,width:Math.ceil((x1-x0)/m-1e-9),height:Math.ceil((z1-z0)/m-1e-9)};
+  }else{
+    const mpp=Math.min(5,Math.max(.05,Math.max(hi.x-lo.x,hi.z-lo.z)/2048));
+    frame={x0:lo.x,z0:lo.z,mpp,width:Math.max(16,Math.ceil((hi.x-lo.x)/mpp)),height:Math.max(16,Math.ceil((hi.z-lo.z)/mpp))};
+  }
+  if(frame.width>8192||frame.height>8192)throw new Error('The scene has grown too large for its plan. Remove placements far outside it, or start a new scene.');
+  // the picture: at most 4096 pixels a side (the plan keeps its own size; the map scales it)
+  const k=Math.min(1,4096/Math.max(frame.width,frame.height)),pw=Math.max(16,Math.round(frame.width*k)),ph=Math.max(16,Math.round(frame.height*k));
+  const W=frame.width*frame.mpp,D=frame.height*frame.mpp,cx=frame.x0+W/2,cz=frame.z0+D/2;
+  const cam=new THREE.OrthographicCamera(-W/2,W/2,D/2,-D/2,.1,box.max.y-box.min.y+40);cam.up.set(0,0,-1);cam.position.set(cx,box.max.y+20,cz);cam.lookAt(cx,box.min.y,cz);cam.updateMatrixWorld();
+  const hidden=[];for(const f of plants?.fields||[]){if(f.group.visible){f.group.visible=false;hidden.push(f.group);}}
+  const fog=scene.fog;scene.fog=null;
+  const rt=new THREE.WebGLRenderTarget(pw,ph,{type:THREE.FloatType});
+  try{renderer.setRenderTarget(rt);renderer.clear();renderer.render(scene,cam);}
+  finally{renderer.setRenderTarget(null);scene.fog=fog;hidden.forEach(g=>g.visible=true);}
+  const pixels=new Float32Array(pw*ph*4);renderer.readRenderTargetPixels(rt,0,0,pw,ph,pixels);rt.dispose();
+  const canvas=document.createElement('canvas');canvas.width=pw;canvas.height=ph;const ctx=canvas.getContext('2d'),image=ctx.createImageData(pw,ph),exposure=renderer.toneMappingExposure||1;
+  const encode=v=>{v=1-Math.exp(-Math.max(0,v)*exposure*1.1);return Math.round(255*(v<=.0031308?v*12.92:1.055*Math.pow(v,1/2.4)-.055));};
+  for(let y=0;y<ph;y++)for(let x=0;x<pw;x++){const from=((ph-1-y)*pw+x)*4,to=(y*pw+x)*4;image.data[to]=encode(pixels[from]);image.data[to+1]=encode(pixels[from+1]);image.data[to+2]=encode(pixels[from+2]);image.data[to+3]=255;}
+  ctx.putImageData(image,0,0);
+  const blob=await new Promise((res,rej)=>canvas.toBlob(b=>b?res(b):rej(new Error('The plan picture could not be made.')),'image/jpeg',.9));
+  return {scene:{id:importedScene.id,name:importedScene.name||'Imported scene'},frame,blob};
+};
+let plantsRefresh=0;
+function refreshPlants(){clearTimeout(plantsRefresh);plantsRefresh=setTimeout(()=>{
+  if(!world||!plants)return;
+  if(importedScene?.id){plants.clear();plants.importedScene(world,importedScene.id).catch(e=>note('Plants not added: '+e.message,true));}
+  else if(!roadPreview)plants.optimiseWorld(world).catch(e=>console.warn('Plants:',e));
+},400);}
+addEventListener('plants-changed',refreshPlants);
+addEventListener('scene-plan-changed',e=>{if(importedScene?.id&&e.detail?.scene===importedScene.id)refreshPlants();});
 function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{

@@ -1163,8 +1163,9 @@ async def import_object(file: UploadFile = File(...), package: str = Form(""), f
     folder.mkdir(parents=True, exist_ok=True)
     src = folder / ("source." + ext)
     src.write_bytes(await file.read())
+    plant = bool(pk.get("foliage") if pk is not None else foliage.strip().lower() in ("1", "true", "yes"))
     try:
-        parts, info = OB.load(src)
+        parts, info = OB.load(src, keep_alpha=plant)          # a plant's leaves keep their cut-out
     except Exception as e:
         import shutil
         shutil.rmtree(folder, ignore_errors=True)
@@ -1173,7 +1174,7 @@ async def import_object(file: UploadFile = File(...), package: str = Form(""), f
         info.update(OB.face_front(parts, front))                # its front made +Y, as every object here
     OB.save(parts, folder)
     meta = {"name": Path(name).stem, "file": name, "format": ext, "scale": 1.0, "turn": 0, "front": front, **info}
-    if (pk.get("foliage") if pk is not None else foliage.strip().lower() in ("1", "true", "yes")):
+    if plant:
         meta["foliage"] = True
     if pk is not None:
         meta["package"] = package
@@ -4904,6 +4905,10 @@ from app import layout_geometry as LG
 LG.register(app,WORK)
 from app import traffic_store as TS
 TS.register(app,WORK)
+from app import foliage_lod as FL
+FL.register(app,OBJECTS,_object_meta,lambda oid,meta:_write_json(OBJECTS/oid/'meta.json',meta),_safe_id,_building_lock)
+from app import scene_plants as SP
+SP.register(app,WORK,mem,_object_meta,lambda raw:_scatter_for_export(raw,parts=False))
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

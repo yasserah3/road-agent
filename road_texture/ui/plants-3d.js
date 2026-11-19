@@ -1,0 +1,180 @@
+// Plants in the 3D tab, drawn as instanced fields with levels of detail (ui/foliage-field.js):
+//  * a generated scene: the copies of every optimised plant (its own mesh per copy in the
+//    model file) are taken out and drawn by the plant's field instead;
+//  * an imported scene: the plants (and objects) placed on its plan in the Generate tab
+//    (app/scene_plants.py) are added, each set down on the surface below it.
+// Each field sits in the world under a hidden template (the levels and the impostor, with the
+// copies in userData.rta_foliage), which the HTML export carries; the viewer rebuilds the field.
+import {GLTFLoader} from './gltf-loader.js';
+import {assembleTemplate, createFoliageField, templateFrom, encodeInstances, decodeInstances, defaultDistances, STRIDE} from './foliage-field.js';
+
+export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
+  const fields = [], loader = new GLTFLoader(), lods = new Map();
+  let bias = 1, enabled = true, token = 0;
+  try { bias = Math.max(0.25, Math.min(4, +localStorage.getItem('rta-plant-detail') || 1)); } catch { /* storage off */ }
+  // The panel: what the plants cost now, a detail slider and an on/off switch to compare.
+  const panel = document.createElement('section');
+  panel.className = 'panel'; panel.id = 'plantsPanel'; panel.hidden = true;
+  panel.innerHTML = `<div class="panel-h">Plants <span data-count></span></div><div class="panel-b">
+    <p class="note" data-stats></p>
+    <label class="note">Detail distance <input type="range" data-bias min="0.25" max="3" step="0.05" value="${bias}" aria-label="Detail distance: how far plants keep their full detail"> <span data-biasv>×${bias.toFixed(2)}</span></label>
+    <label class="note"><input type="checkbox" data-on checked> Levels of detail, impostors and culling</label>
+    <p class="note">Optimise a plant in the Generate tab (Foliage, Optimise) to give it levels of detail. Plants placed on an imported scene's plan appear here, set on the surface below them.</p></div>`;
+  host?.append(panel);
+  const q = s => panel.querySelector(s);
+  q('[data-bias]').oninput = e => {
+    bias = +e.target.value; q('[data-biasv]').textContent = '×' + bias.toFixed(2);
+    try { localStorage.setItem('rta-plant-detail', String(bias)); } catch { /* storage off */ }
+    for (const f of fields) f.field.setBias(bias);
+  };
+  q('[data-on]').onchange = e => { enabled = e.target.checked; for (const f of fields) f.field.setEnabled(enabled); };
+
+  async function objectList() {
+    const r = await fetch('/api/objects'), d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not read the objects.');
+    return new Map(d.objects.map(o => [o.id, o]));
+  }
+  async function lodModel(o) {
+    // the plant's LOD file, or its source model as a single level (an object never optimised)
+    const key = o.id + ':' + (o.lod ? o.lod.revision : 'src:' + (o.content_revision || '0'));
+    if (!lods.has(key)) lods.set(key, loader.loadAsync(o.lod ? `/api/objects/${o.id}/foliage-lod.glb?v=${o.lod.revision}` : `/api/objects/${o.id}/foliage/source.glb?v=${o.content_revision || '0'}`).then(g => {
+      if (!o.lod) g.scene.traverse(n => { if (n.isMesh && /^part_\d+/.test(n.name)) n.name = 'LOD0_' + n.name; });
+      return g.scene;
+    }));
+    return lods.get(key);
+  }
+  function info(o, instances) {
+    const height = o.lod?.height || o.height_m || 1;
+    return {object_id: o.id, name: o.name, height, radius: o.lod?.radius || height,
+            distances: o.lod?.distances || defaultDistances(height, 1, false),
+            impostor: o.lod?.impostor || null, instances: encodeInstances(instances), count: instances.length / STRIDE};
+  }
+  function add(parent, template) {
+    const field = createFoliageField(THREE, {template: templateFrom(template), instances: decodeInstances(template.userData.rta_foliage.instances), name: template.userData.rta_foliage.name, bias});
+    field.setEnabled(enabled);
+    template.userData.rtaFieldBuilt = true;
+    template.add(field.group); parent.add(template);
+    fields.push({field, template});
+    return field;
+  }
+  function clear() {
+    // the templates' meshes, materials and textures go with them; the loaded LOD files too
+    // (a replaced world disposes what it holds, so nothing is reused after it)
+    token++;
+    for (const f of fields) { f.field.dispose(); f.template.removeFromParent(); release(f.template); }
+    fields.length = 0; lods.clear(); refresh();
+  }
+  function release(root) {
+    const materials = new Set();
+    root.traverse(n => { n.geometry?.dispose(); for (const m of [].concat(n.material || [])) materials.add(m); });
+    for (const m of materials) { for (const v of Object.values(m)) if (v?.isTexture) v.dispose(); m.dispose(); }
+  }
+  function refresh() {
+    panel.hidden = !fields.length;
+    if (!fields.length) return;
+    const copies = fields.reduce((n, f) => n + f.field.count, 0);
+    q('[data-count]').textContent = copies.toLocaleString('en-US');
+  }
+  let shown = 0;
+  function stats() {
+    const now = performance.now();
+    if (panel.hidden || now - shown < 500) return;
+    shown = now;
+    let tris = 0, calls = 0, near = 0, far = 0, copies = 0;
+    for (const {field} of fields) {
+      const s = field.stats(); tris += s.triangles; calls += s.drawCalls; copies += s.copies;
+      s.drawn.forEach((c, i) => { if (s.levels[i].impostor) far += c; else near += c; });
+    }
+    q('[data-stats]').textContent = `${copies.toLocaleString('en-US')} copies of ${fields.length} plant${fields.length === 1 ? '' : 's'}: ${near.toLocaleString('en-US')} as meshes, ${far.toLocaleString('en-US')} as impostors, ${(copies - near - far).toLocaleString('en-US')} out of view · ${calls} draw calls · ${Math.round(tris).toLocaleString('en-US')} triangles.`;
+  }
+
+  // A generated scene: optimised plants' copies become their field.
+  async function optimiseWorld(world) {
+    const mine = ++token, objects = await objectList();
+    if (mine !== token) return 0;
+    const copies = new Map();
+    world.updateWorldMatrix(true, true);
+    const inverse = new THREE.Matrix4().copy(world.matrixWorld).invert(), m = new THREE.Matrix4(), p = new THREE.Vector3(), r = new THREE.Quaternion(), s = new THREE.Vector3();
+    world.traverse(node => {
+      const id = node.userData?.road_object?.object_id, o = id && objects.get(id);
+      if (!o || !o.foliage || !o.lod || node.userData.rta_foliage) return;
+      if (!copies.has(id)) copies.set(id, []);
+      copies.get(id).push(node);
+    });
+    let made = 0;
+    for (const [id, nodes] of copies) {
+      const o = objects.get(id), model = await lodModel(o);
+      if (mine !== token) return made;
+      const values = new Float32Array(nodes.length * STRIDE);
+      nodes.forEach((node, i) => {
+        m.multiplyMatrices(inverse, node.matrixWorld).decompose(p, r, s);
+        values.set([p.x, p.y, p.z, 2 * Math.atan2(r.y, r.w), s.x], i * STRIDE);
+      });
+      const geometries = new Set();
+      for (const node of nodes) { node.traverse(n => { if (n.geometry) geometries.add(n.geometry); }); node.removeFromParent(); }
+      geometries.forEach(g => g.dispose());
+      add(world, assembleTemplate(THREE, model.clone(), info(o, values)));
+      made += nodes.length;
+    }
+    refresh(); onChange();
+    return made;
+  }
+
+  // An imported scene: its plan's placements, set on the surface below each copy.
+  async function importedScene(world, sceneId) {
+    const mine = ++token;
+    const r = await fetch(`/api/imported-scenes/${sceneId}/plants`), d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Could not read the scene\'s plants.');
+    if (mine !== token || !d.objects?.length) { refresh(); return 0; }
+    const objects = await objectList();
+    const surface = await surfaceOf(world);
+    let made = 0;
+    for (const entry of d.objects) {
+      const o = objects.get(entry.id) || {...entry};
+      const model = await lodModel(o);
+      if (mine !== token) return made;
+      const n = entry.instances.length / 4, values = new Float32Array(n * STRIDE);
+      for (let i = 0; i < n; i++) {
+        const x = entry.instances[i * 4], z = entry.instances[i * 4 + 1];
+        values.set([x, surface(x, z), z, entry.instances[i * 4 + 2], entry.instances[i * 4 + 3]], i * STRIDE);
+      }
+      add(world, assembleTemplate(THREE, model.clone(), info(o, values)));
+      made += n;
+    }
+    refresh(); onChange();
+    return made;
+  }
+  // The height of the first surface below a point, from above the scene (BVH-indexed rays).
+  async function surfaceOf(world) {
+    const bvh = await import('three-mesh-bvh'), meshes = [], box = new THREE.Box3();
+    world.updateWorldMatrix(true, true);
+    world.traverse(n => {
+      if (!n.isMesh || n.isInstancedMesh || !n.visible || hiddenAbove(n, world) || !n.geometry?.attributes?.position) return;
+      if (!n.geometry.boundsTree) { n.geometry.computeBoundsTree = bvh.computeBoundsTree; n.geometry.computeBoundsTree(); n.raycast = bvh.acceleratedRaycast; }
+      meshes.push(n); box.expandByObject(n);
+    });
+    const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+    const top = box.isEmpty() ? 100 : box.max.y + 5, floor = box.isEmpty() ? 0 : box.min.y;
+    return (x, z) => {
+      ray.set(new THREE.Vector3(x, top, z), new THREE.Vector3(0, -1, 0));
+      const hit = ray.intersectObjects(meshes, false)[0];
+      return hit ? hit.point.y : floor;
+    };
+  }
+  const hiddenAbove = (n, root) => { for (let p = n; p && p !== root; p = p.parent) if (!p.visible || p.userData?.rta_foliage) return true; return false; };
+
+  return {
+    optimiseWorld, importedScene, clear,
+    update(camera) {
+      // a field whose world was replaced (another scene opened) goes with it
+      for (let i = fields.length - 1; i >= 0; i--) {
+        let p = fields[i].template; while (p && p !== scene) p = p.parent;
+        if (!p) { fields[i].field.dispose(); fields.splice(i, 1); lods.clear(); refresh(); }
+      }
+      for (const f of fields) f.field.update(camera);
+      stats();
+    },
+    get fields() { return fields.map(f => f.field); },
+    get count() { return fields.reduce((n, f) => n + f.field.count, 0); },
+  };
+}

@@ -37,6 +37,16 @@ def _part(pos, faces, uv=None, image=None, colour=None, name="part"):
             "name": name}
 
 
+def _colour_image(img, keep_alpha=False):
+    """A base colour texture as RGB, or as RGBA when keep_alpha and its alpha cuts anything out
+    (leaf cards: the alpha is the leaf's outline)."""
+    if keep_alpha and ("A" in img.getbands() or img.mode == "P"):
+        rgba = img.convert("RGBA")
+        if rgba.getchannel("A").getextrema()[0] < 250:
+            return rgba
+    return img if img.mode == "RGB" else img.convert("RGB")
+
+
 # ----------------------------------------------------------------- the object's own axes
 def _heading(right, front):
     """
@@ -63,7 +73,7 @@ def _main_note(name, count):
             "the axes of its main part '%s' (%d separate objects in the file)" % (name, count))
 
 
-def _from_trimesh(path, preserve_scene=False):
+def _from_trimesh(path, preserve_scene=False, keep_alpha=False):
     import trimesh
     scene = trimesh.load(path, force="scene", process=False)
     turn, frame = (np.eye(3), "source scene axes") if preserve_scene else _gltf_own_axes(scene)
@@ -90,7 +100,7 @@ def _from_trimesh(path, preserve_scene=False):
                 if img is not None:
                     key = id(img)
                     if key not in images:
-                        images[key] = img if img.mode == "RGB" else img.convert("RGB")
+                        images[key] = _colour_image(img, keep_alpha)
                     image = images[key]
             fac = getattr(mat, "baseColorFactor", None)
             if fac is not None:
@@ -244,7 +254,7 @@ def _euler_xyz(deg):
     return Rz @ Ry @ Rx
 
 
-def _from_fbx(path, preserve_scene=False):
+def _from_fbx(path, preserve_scene=False, keep_alpha=False):
     f = _FBX(open(path, "rb").read())
     top = {n[0]: n for n in f.nodes}
     gs = _props70(top.get("GlobalSettings"))
@@ -387,7 +397,7 @@ def _from_fbx(path, preserve_scene=False):
                             raw = _kid(v, "Content")[1][0]
                             if isinstance(raw, (bytes, bytearray)) and len(raw) > 16:
                                 try:
-                                    image = Image.open(io.BytesIO(raw)).convert("RGB")
+                                    image = _colour_image(Image.open(io.BytesIO(raw)), keep_alpha)
                                 except Exception:
                                     image = None
         U = np.array(U, float)
@@ -402,13 +412,14 @@ def _from_fbx(path, preserve_scene=False):
 
 
 # ----------------------------------------------------------------- normalise and store
-def load(path):
-    """Read an object file and bring it to metres, Y up, footprint centred, base at 0."""
+def load(path, keep_alpha=False):
+    """Read an object file and bring it to metres, Y up, footprint centred, base at 0.
+    keep_alpha (plants): base colour textures keep their alpha, drawn as a cut-out."""
     ext = str(path).lower().rsplit(".", 1)[-1]
     if ext == "fbx":
-        parts = _from_fbx(path)
+        parts = _from_fbx(path, keep_alpha=keep_alpha)
     elif ext in ("glb", "gltf", "obj"):
-        parts = _from_trimesh(path)
+        parts = _from_trimesh(path, keep_alpha=keep_alpha)
     else:
         raise ValueError("unsupported format .%s: use GLB, OBJ or FBX" % ext)
     if not parts:
@@ -472,6 +483,7 @@ def save(parts, folder):
                 p["image"].save(folder / saved_images[key])
             img=saved_images[key]
         entry={"colour": list(p["colour"]), "image": img, "name": p["name"]}
+        if p["image"] is not None and p["image"].mode == "RGBA":entry["alpha_cutout"]=True
         entry.update({key:p[key] for key in ('material_id','roughness','metallic','surface_id','style_slot') if key in p})
         if p.get("normal_image") is not None:
             entry["normal_image"]="normal_%d.png" % i;p["normal_image"].save(folder/entry["normal_image"])
@@ -499,7 +511,7 @@ def load_saved(folder):
         img=None
         if m.get('image'):
             if m['image'] not in images:
-                with Image.open(folder/m['image']) as source:images[m['image']]=source.convert('RGB')
+                with Image.open(folder/m['image']) as source:images[m['image']]=source.convert('RGBA' if m.get('alpha_cutout') else 'RGB')
             img=images[m['image']]
         parts.append(_part(z["pos_%d" % i], z["faces_%d" % i],
                            z["uv_%d" % i] if ("uv_%d" % i) in z.files else None, img,

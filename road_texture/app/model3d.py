@@ -2366,6 +2366,9 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
                 mat = {"name": "%s_%s" % (o["meta"]["name"], part["name"]), "doubleSided": True,
                        "pbrMetallicRoughness": {"baseColorTexture": {"index": image_index},
                                                 "metallicFactor": 0.0, "roughnessFactor": float(part.get("roughness",0.8))}}
+                if part["image"].mode == "RGBA":
+                    # a plant's leaf card: its texture's alpha is the leaf's outline (objects.py keep_alpha)
+                    mat["alphaMode"], mat["alphaCutoff"] = "MASK", 0.5
             else:
                 col = [float(x) for x in part["colour"]][:4]
                 col += [1.0] * (4 - len(col))

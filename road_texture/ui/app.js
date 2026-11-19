@@ -840,8 +840,9 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       drawInto($('.thumb', genRow), rec.img);
       $('.imgrow-s', genRow).textContent = `${rec.name}, ${rec.width} × ${rec.height}`;
       drawInto($('#genMaskPrev'), rec.img);
-      genVp.show(rec.img, `Mask, ${rec.width} × ${rec.height}`);
-      log(`Loaded street mask ${rec.name} (${rec.width} × ${rec.height}, ${fmt(rec.road_px)} road pixels).`);
+      genVp.show(rec.img, rec.plan ? `Imported scene from above, ${(rec.width * rec.plan.mpp).toFixed(0)} × ${(rec.height * rec.plan.mpp).toFixed(0)} m` : `Mask, ${rec.width} × ${rec.height}`);
+      log(rec.plan ? `Imported scene "${rec.name}" from above as the map: ${(rec.width * rec.plan.mpp).toFixed(0)} × ${(rec.height * rec.plan.mpp).toFixed(0)} m, ${rec.plan.mpp.toFixed(2)} m a pixel. Place plants and objects on it; the 3D tab sets each on the surface below.`
+                   : `Loaded street mask ${rec.name} (${rec.width} × ${rec.height}, ${fmt(rec.road_px)} road pixels).`);
       $('#btnAddBridge').disabled = false;
       try{
         const saved = await api('/api/bridges?mask=' + rec.id);
@@ -859,7 +860,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         drawBridges();
       }catch(_){}
       status('Ready.'); updateGen(); renderInfo(); renderMemory();
-      if(window.LargeRoadAreas)await window.LargeRoadAreas.maskChanged(rec,+$('#scale').value);
+      if(window.LargeRoadAreas && !rec.plan)await window.LargeRoadAreas.maskChanged(rec,+$('#scale').value);
   }
   $('.load', genRow).addEventListener('click', e => { e.stopPropagation(); loadGen(); });
 
@@ -1399,10 +1400,10 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   $('#genMaskPrev').addEventListener('click', () => { if(S.gen.mask) genVp.show(S.gen.mask.img, 'Mask'); });
 
   function updateGen(){
-    const ok = !!S.gen.mask;
+    const ok = !!S.gen.mask && !S.gen.mask.plan;
     $('#btnGenerate').disabled = !ok;
     $('#btnGenJunctions').disabled = !ok;
-    $('#genNote').textContent = ok ? 'Ready.' : 'Load a street mask.';
+    $('#genNote').textContent = S.gen.mask?.plan ? 'An imported scene\'s plan: place plants and objects on it (no road texture). Load a street mask to make roads.' : ok ? 'Ready.' : 'Load a street mask.';
     renderParea();
   }
   $('#btnGenJunctions').addEventListener('click', async () => {
@@ -1470,7 +1471,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   window.updateTexture2D=updateTexture2D;
 
   $('#btnGenerate').addEventListener('click', async () => {
-    if(!S.gen.mask) return;
+    if(!S.gen.mask || S.gen.mask.plan) return;
     $('#btnGenerate').disabled = true; status('Generating…');
     log('Generating: junctions first, then material, wear and markings.');
     try{
@@ -2066,7 +2067,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   const SVGNS = 'http://www.w3.org/2000/svg';
   const layer = $('#bridgeLayer');
   const shown = () => S.gen.mask ? genVp.canvas.width / S.gen.mask.width : 1;   // display pixels per mask pixel
-  const mppMask = () => (+$('#scale').value || 1.1);
+  // metres a mask pixel: the Scale setting, or an imported scene plan's own scale
+  const mppMask = () => S.gen.mask?.plan ? S.gen.mask.plan.mpp : (+$('#scale').value || 1.1);
 
   function el(name, attrs, parent){
     const e = document.createElementNS(SVGNS, name);
@@ -2095,6 +2097,26 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   let linkedPlanFrame=null,linkedPlanShown=false,linkedMapVisible=true;
   const htmlMapPanel=document.createElement('section');htmlMapPanel.className='panel';htmlMapPanel.innerHTML='<div class="panel-h">HTML scene objects <span data-count>0</span></div><div class="panel-b"><label><input type="checkbox" data-visible checked> Show HTML objects on the map</label><p class="note">Top-down object bounds from the merged 3D scene. World X/Z positions are aligned with the map centre using its metre scale.</p><button class="btn secondary" data-show>Show object plan</button></div>';htmlMapPanel.hidden=true;$('#pane-generate > aside').append(htmlMapPanel);
   htmlMapPanel.querySelector('[data-visible]').onchange=e=>{linkedMapVisible=e.target.checked;scheduleOverlay();};
+  // An imported 3D scene (3D tab) as the map: the scene from straight above, for placing plants
+  // and objects on it with the usual tools (app/scene_plants.py). The 3D tab draws them there.
+  const scenePlanPanel=document.createElement('section');scenePlanPanel.className='panel';scenePlanPanel.id='scenePlanPanel';scenePlanPanel.hidden=true;
+  scenePlanPanel.innerHTML='<div class="panel-h">Imported 3D scene</div><div class="panel-b"><p class="note" data-scene></p><button type="button" class="btn" data-use>Show it as the map for placing</button><p class="note">The scene seen from straight above becomes the map. Place plants (Foliage) and objects on it with the usual tools: rectangles, curves, random turn and scale. They appear on the scene in the 3D tab, each set on the surface below it (ground or roof), and go out with its HTML export.</p><p class="note" data-status role="status"></p></div>';
+  $('#pane-generate > aside').prepend(scenePlanPanel);
+  let openScene=null;
+  addEventListener('imported-scene-open',e=>{openScene=e.detail;scenePlanPanel.hidden=!openScene;if(openScene)scenePlanPanel.querySelector('[data-scene]').textContent=`${openScene.name||'Imported scene'} · ${openScene.objects} object${openScene.objects===1?'':'s'}, open in the 3D tab.`;});
+  scenePlanPanel.querySelector('[data-use]').onclick=async()=>{
+    const button=scenePlanPanel.querySelector('[data-use]'),say=t=>scenePlanPanel.querySelector('[data-status]').textContent=t;
+    if(!openScene||!window.importedScenePlan)return;
+    button.disabled=true;say('Photographing the scene from above…');
+    try{
+      const plan=await window.importedScenePlan(),fd=new FormData();
+      fd.append('scene',plan.scene.id);fd.append('frame',JSON.stringify(plan.frame));fd.append('name',plan.scene.name);fd.append('picture',plan.blob,'plan.jpg');
+      const rec=await api('/api/scene-plans',{method:'POST',body:fd});rec.img=await loadImage(API+rec.picture_url);
+      await useGenMask(rec);
+      say(`Shown: ${(plan.frame.width*plan.frame.mpp).toFixed(0)} × ${(plan.frame.height*plan.frame.mpp).toFixed(0)} m. Select a plant in Foliage and press Place on the map.`);
+    }catch(error){say('Could not show the scene: '+error.message);log('Imported scene map: '+error.message,'bad');}
+    button.disabled=false;
+  };
   function showLinkedPlan(){
     const objects=window.linkedSceneMap?.objects||[];if(!objects.length)return;
     if(S.gen.mask){linkedPlanShown=false;genVp.show(S.gen.mask.img,'Map + HTML objects');drawBridges();return;}
@@ -4442,7 +4464,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 
   function roadAt(x, y){
     // the mask itself: white is road. Read once per mask
-    if(!S.gen.mask || !S.gen.mask.img) return false;
+    if(!S.gen.mask || !S.gen.mask.img || S.gen.mask.plan) return false;      // a scene plan has no road
     if(!maskPixels || maskPixels.src !== S.gen.mask.id){
       const c = document.createElement('canvas'); c.width = S.gen.mask.width; c.height = S.gen.mask.height;
       const cx = c.getContext('2d'); cx.drawImage(S.gen.mask.img, 0, 0);
@@ -4949,8 +4971,11 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     S.gen.placements.forEach(p=>ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages));
     drawBridges();
     if(!S.gen.mask) return;
-    const payload=JSON.stringify({mask:S.gen.mask.id,placements:S.gen.placements});
-    scatterSaveTail=scatterSaveTail.catch(()=>{}).then(()=>api('/api/scatter',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).catch(error=>{log('Placements could not be saved: '+error.message,'bad');return false;});
+    const payload=JSON.stringify({mask:S.gen.mask.id,placements:S.gen.placements}),plan=S.gen.mask.plan;
+    scatterSaveTail=scatterSaveTail.catch(()=>{}).then(()=>api('/api/scatter',{method:'POST',headers:{'Content-Type':'application/json'},body:payload})).then(r=>{
+      // placements on an imported scene's plan: the 3D tab draws them on that scene
+      if(plan)window.dispatchEvent(new CustomEvent('scene-plan-changed',{detail:{scene:plan.scene}}));return r;
+    }).catch(error=>{log('Placements could not be saved: '+error.message,'bad');return false;});
     return scatterSaveTail;
   }
 
@@ -5687,6 +5712,13 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         const properties=document.createElement('button');properties.type='button';properties.className='btn secondary';properties.textContent='Building properties';
         properties.addEventListener('click',ev=>{ev.stopPropagation();openSourceProperties(o);});row.append(properties);
         const materials=document.createElement('button');materials.type='button';materials.className='btn secondary';materials.textContent='Materials…';materials.onclick=ev=>{ev.stopPropagation();window.openObjectMaterials(o,{onChange:async()=>{await loadObjects();window.dispatchEvent(new Event('scene-objects-changed'));}});};row.append(materials);
+      } else {
+        // a plant's levels of detail and impostor (ui/foliage-optimizer.js)
+        const lod = o.lod, optimise = document.createElement('button');
+        optimise.type = 'button'; optimise.className = 'btn secondary'; optimise.textContent = lod ? 'Optimised ✓ · edit…' : 'Optimise (LOD)…';
+        optimise.title = lod ? `${lod.levels.length} levels + impostor: ${lod.levels.map(l => l.triangles.toLocaleString('en-US')).join(' / ')} triangles` : 'Build levels of detail and an impostor so thousands of copies stay fast';
+        optimise.onclick = ev => { ev.stopPropagation(); optimisePlant(o); };
+        row.append(optimise);
       }
       list.appendChild(row);
     });
@@ -5914,6 +5946,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         if(!r.ok) throw new Error(res.detail || 'import failed');
         S.gen.objects.push(res); S.gen[K.sel] = res.id;
         log(`Imported ${res.name}: ${res.width_m} × ${res.depth_m} × ${res.height_m} m, ${res.triangles.toLocaleString()} triangles.${frontNote(res, front)}`, 'ok');
+        if(K.foliage) setTimeout(() => optimisePlant(res, true));
         if(res.frame) log(`  Kept ${res.frame}: the arrow on the map points to its +Y.`);
         if(Math.max(res.width_m, res.depth_m, res.height_m) > 60)
           log('  That is very large for an object: the file\'s units were probably off. Set its scale (for example 0.01).', 'bad');
@@ -5923,6 +5956,17 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     });
     inp.click();
   }));
+
+  // The plant optimiser pop-up: levels of detail, impostor and a forest test; saved with the plant
+  function optimisePlant(o, afterImport = false){
+    if(!window.openFoliageOptimizer){ log('The plant optimiser is still loading; try again in a moment.', 'bad'); return; }
+    window.openFoliageOptimizer(o, { afterImport, onSaved: res => {
+      const at = S.gen.objects.find(x => x.id === o.id);
+      if(at){ if(!res.lod) delete at.lod; Object.assign(at, res); }
+      log(res.lod ? `${o.name}: optimised, ${res.lod.levels.map(l => l.triangles.toLocaleString('en-US')).join(' / ')} triangles by level, then an impostor from ${Math.round(res.lod.distances.at(-2))} m.` : `${o.name}: optimisation removed.`, 'ok');
+      renderObjList(); window.dispatchEvent(new CustomEvent('plants-changed', { detail: { object: o.id } }));
+    } });
+  }
 
   [['#btnAddObj', KIND.objects], ['#btnAddFol', KIND.foliage]].forEach(([id, K]) => $(id).addEventListener('click', () => {
     const oid = S.gen[K.sel];
@@ -6107,7 +6151,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   });
 
   /* ------------------------------------------------ info panel */
-  const mpp = () => (+$('#scale').value || 1.1);
+  const mpp = mppMask;
   function renderInfo(){
     if(S.tab === 'train'){
       $('#infoTitle').textContent = 'Training info';
