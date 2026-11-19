@@ -37,7 +37,17 @@ export function replaceViewerRuntime(html,parts){
 }
 export function upgradeParts(){return upgradePartsPromise??=(async()=>{const libs=await loadWebLibraries(),template=buildWebHTML({format:'road-agent-web',scene:{object:{children:[]}}},libs);return {runtime:template.match(runtimePattern)[0],libraries:template.match(scriptPattern('road-libraries'))[0]};})().catch(e=>{upgradePartsPromise=null;throw e;});}
 export async function upgradeHTML(html){return replaceViewerRuntime(html,await upgradeParts());}
+// One file window: when Road Agent runs on this computer, its desktop window picks the file and
+// Road Agent reads and updates it by its path (a folder export's ui and objects folders too).
+// The browser's own picker never tells Road Agent where the file is, so it is only the fallback.
+let nativePicker;
+async function desktopPicker(){try{return (nativePicker??=request('/api/html-projects/native-picker').then(r=>!!r.available,()=>false));}catch{return false;}}
 export async function selectOriginalHTML(onStatus=()=>{}){
+ if(await desktopPicker()){
+  onStatus('Choose the original HTML in the file window (it may open behind this browser window).');
+  const selected=await post('/api/html-projects/pick-original',{});
+  return selected.cancelled?null:selected;
+ }
  if(window.showOpenFilePicker){
   try{
    const [handle]=await window.showOpenFilePicker({multiple:false,types:[{description:'Road Agent web scene',accept:{'text/html':['.html']}}]});
@@ -60,6 +70,7 @@ export async function linkOriginal(onStatus=()=>{},onReady=async()=>{}){
  if(selected.html&&isFolderExport(selected.html)){
   // The browser can only open that one file: the desktop window lets Road Agent read and
   // update the whole folder (road-scene.html with its ui and objects folders).
+  // only reached when the desktop window is not available on this computer
   onStatus('This is a folder export. Choose the same road-scene.html in the desktop file window, so its ui and objects folders can be read and updated.');
   selected=await post('/api/html-projects/pick-original',{});if(selected.cancelled)return null;
  }

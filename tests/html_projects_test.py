@@ -174,6 +174,27 @@ class ProjectApiTests(unittest.TestCase):
         for path in files:
             self.assertTrue(path.with_name(path.stem + '.before-link.html').exists(), 'every linked original gets its own backup')
 
+    def test_the_desktop_window_is_offered_only_to_a_browser_on_this_computer(self):
+        with patch('app.native_dialogs.available', return_value=True):
+            self.assertFalse(self.ok(self.client.get('/api/html-projects/native-picker'))['available'], 'a browser elsewhere could not see the window')
+            from fastapi.testclient import TestClient
+            local = TestClient(self.client.app, client=('127.0.0.1', 50123))
+            self.assertTrue(self.ok(local.get('/api/html-projects/native-picker'))['available'])
+        with patch('app.native_dialogs.available', return_value=False):
+            local = TestClient(self.client.app, client=('127.0.0.1', 50123))
+            self.assertFalse(self.ok(local.get('/api/html-projects/native-picker'))['available'])
+
+    def test_one_desktop_pick_links_and_updates_the_original_file(self):
+        path = Path(self.temp.name) / 'one-pick.html'
+        path.write_text(export_html('one'), encoding='utf-8')
+        with patch('app.native_dialogs.choose_html_file', return_value=str(path)):
+            selected = self.ok(self.client.post('/api/html-projects/pick-original'))
+        p = self.ok(self.client.post('/api/html-projects', json={**selected, 'kind': 'original', 'summary': True}))
+        full = self.ok(self.client.get('/api/html-projects/' + p['id']))
+        value = {'id': 'info', 'kind': 'panel', 'style': 'glass', 'css': {'left': '12px', 'top': '34px'}}
+        self.ok(self.client.post('/api/html-projects/' + p['id'], json={'revision': full['revision'], 'ui': {'info': value}}))
+        self.assertIn('12px', path.read_text(encoding='utf-8'), 'the server wrote the edit into the file it was given by the one pick')
+
     def test_live_editing_is_never_saved_into_the_file(self):
         p = self.link(export_html('live'), 'live.html')
         full = self.ok(self.client.get('/api/html-projects/' + p['id']))
