@@ -2128,12 +2128,25 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     <div class="btn-row"><button type="button" class="btn secondary" data-find>Find its islands</button><button type="button" class="btn secondary" data-pick aria-pressed="false" disabled>Choose on the map</button></div>
     <div class="btn-row"><button type="button" class="btn secondary" data-all disabled>All islands</button><button type="button" class="btn secondary" data-none disabled>None</button></div>
     <p class="note" data-isl role="status"></p>
+    <label class="note">Plant to scatter<select data-plant style="width:100%" aria-label="Plant to scatter"></select></label>
     <div class="field"><label for="surfSpacing">Spacing (m)</label><input type="number" id="surfSpacing" value="4" min="0.2" step="0.1"></div>
     <div class="field"><label for="surfScale">Random scale</label><span style="display:flex;gap:4px"><input type="number" id="surfScale0" value="0.85" min="0.05" step="0.05" aria-label="Smallest scale"><input type="number" id="surfScale1" value="1.15" min="0.05" step="0.05" aria-label="Largest scale"></span></div>
     <div class="field"><label for="surfTurn">Random turn (°)</label><span style="display:flex;gap:4px"><input type="number" id="surfTurn" value="0" step="5" aria-label="Turn from"><input type="number" id="surfTurn1" value="360" step="5" aria-label="Turn to"></span></div>
     <div class="btn-row"><button type="button" class="btn" data-scatter disabled>Scatter the selected plant</button><button type="button" class="btn secondary" data-reseed disabled>New random</button></div>`;
   scenePlanPanel.querySelector('.panel-b').append(surfBox);
   const sq=s=>surfBox.querySelector(s),islSay=t=>sq('[data-isl]').textContent=t;
+  // what to scatter: any imported plant (Foliage), plant package, or object; the Foliage selection first
+  function surfPlants(){
+    const select=sq('[data-plant]'),old=select.value,plants=S.gen.objects.filter(o=>o.foliage&&!o.package),things=S.gen.objects.filter(o=>!o.foliage&&!o.package),pkgs=S.gen.packages||[];
+    const group=(label,list)=>{const g=document.createElement('optgroup');g.label=label;g.append(...list);return list.length?[g]:[];};
+    select.replaceChildren(...group('Plants',plants.map(o=>new Option(o.name+(o.lod?' · optimised':''),'o:'+o.id))),...group('Plant packages',pkgs.filter(k=>k.foliage).map(k=>new Option(k.name,'p:'+k.id))),
+      ...group('Objects',things.map(o=>new Option(o.name,'o:'+o.id))),...group('Object packages',pkgs.filter(k=>!k.foliage).map(k=>new Option(k.name,'p:'+k.id))));
+    const want=[old,S.gen.folSel&&'o:'+S.gen.folSel,S.gen.objSel&&'o:'+S.gen.objSel].find(v=>v&&[...select.options].some(o=>o.value===v));
+    if(want)select.value=want;
+    if(!select.options.length)select.append(new Option('Import a plant in Foliage first',''));
+  }
+  surfBox.addEventListener('pointerdown',e=>{if(e.target.matches('[data-plant]'))surfPlants();});
+  sq('[data-plant]')?.addEventListener('focus',surfPlants);
   function surfReset(){SURF.islands=null;SURF.canvas=null;SURF.chosen.clear();SURF.picking=false;sq('[data-pick]').setAttribute('aria-pressed','false');surfButtons();scheduleOverlay();}
   function surfButtons(){const has=!!SURF.islands;sq('[data-pick]').disabled=sq('[data-all]').disabled=sq('[data-none]').disabled=!has;sq('[data-scatter]').disabled=sq('[data-reseed]').disabled=!has||!SURF.chosen.size;}
   function surfSlots(){
@@ -2142,7 +2155,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const old=sq('[data-slot]').value;
     sq('[data-slot]').replaceChildren(...slots.map(s=>new Option(`${s.name}${s.objects?.length?' · '+(s.objects.length>2?s.objects.slice(0,2).join(', ')+' +'+(s.objects.length-2):s.objects.join(', ')):''} · ${s.area_m2.toLocaleString('en-US')} m²`,s.key)));
     if(slots.some(s=>s.key===old))sq('[data-slot]').value=old;
-    sq('[data-find]').disabled=!slots.length;if(!slots.length&&!sq('[data-isl]').textContent)islSay('Open this scene in the 3D tab to list its material slots.');
+    surfPlants();sq('[data-find]').disabled=!slots.length;if(!slots.length&&!sq('[data-isl]').textContent)islSay('Open this scene in the 3D tab to list its material slots.');
   }
   // the islands as a picture over the map: chosen ones green, the others blue
   function surfPaint(){
@@ -2186,10 +2199,11 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   async function surfScatter(reseed){
     const plan=S.gen.mask?.plan,I=SURF.islands;if(!plan||!I||!SURF.chosen.size)return;
     const current=S.gen.placements[S.gen.plSel],again=current?.surface&&current.surface.slot===SURF.slot.key?current:null;
-    const oid=again?.object||S.gen.folSel||S.gen.objSel,pk=again?.package?pkgById(again.package):null,o=objById(oid);
-    if(!o&&!pk){islSay('Select a plant in Foliage (or an object) first.');return;}
+    const choice=sq('[data-plant]').value||'',pk=choice.startsWith('p:')?pkgById(choice.slice(2)):null,o=choice.startsWith('o:')?objById(choice.slice(2)):null;
+    if(!o&&!pk){islSay('Choose a plant to scatter (import one in Foliage first).');return;}
+    const same=again&&(pk?again.package===pk.id:again.object===o.id)?again:null;
     const spacing=Math.max(.2,+$('#surfSpacing').value||4),s0=Math.max(.05,+$('#surfScale0').value||1),s1=Math.max(s0,+$('#surfScale1').value||s0),t0=+$('#surfTurn').value||0,t1=+$('#surfTurn1').value||0;
-    const seed=reseed||!again?(Math.random()*4294967296)>>>0:again.surface.seed;
+    const seed=reseed||!same?(Math.random()*4294967296)>>>0:same.surface.seed;
     const {scatter}=await import('./scene-islands.js');
     const points=scatter(I,[...SURF.chosen],{spacing:spacing/plan.mpp,seed,max:20000});
     let r=seed||1;const rnd=()=>{r=(r*1664525+1013904223)>>>0;return r/4294967296;};
@@ -2199,9 +2213,9 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const cx=items.length?items.reduce((t,i)=>t+i.x,0)/items.length:S.gen.mask.width/2,cy=items.length?items.reduce((t,i)=>t+i.y,0)/items.length:S.gen.mask.height/2;
     const surface={slot:SURF.slot.key,slot_name:SURF.slot.name,islands:[...SURF.chosen],spacing_m:spacing,seed,scale:[s0,s1],rotate:[t0,t1]};
     const plant=pk?!!pk.foliage:!!o.foliage;
-    const p=again||{...(pk?{package:pk.id,seed,length:0}:{object:o.id}),angle:0,nx:1,ny:1,gap_x:0,gap_y:0,...(plant?{foliage:true}:{})};
+    const p=same||{...(pk?{package:pk.id,seed,length:0}:{object:o.id}),angle:0,nx:1,ny:1,gap_x:0,gap_y:0,...(plant?{foliage:true}:{})};
     Object.assign(p,{cx,cy,surface,items});
-    if(!again){S.gen.placements.push(p);S.gen.plSel=S.gen.placements.length-1;}
+    if(!same){S.gen.placements.push(p);S.gen.plSel=S.gen.placements.length-1;}
     log(`Scattered ${items.length.toLocaleString('en-US')} ${pk?pk.name:o.name} on ${SURF.chosen.size} island${SURF.chosen.size===1?'':'s'} of ${SURF.slot.name}, ${spacing} m apart.${items.length>=20000?' (the most one scatter lays: 20,000)':''}`,'ok');
     renderObjList();drawBridges();scheduleOverlay();saveScatter();
   }
