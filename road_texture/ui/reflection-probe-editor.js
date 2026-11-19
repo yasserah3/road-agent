@@ -51,7 +51,7 @@ export function createReflectionProbeEditor({THREE,scene,camera,renderer,control
   const n=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);return n.y>.3?hit.point.y:null;}
  function recapture(p){if(p.source!=='capture')return;let lifted=null;const top=surfaceBelow(p);
   if(top!==null&&top>p.position[1]+.05){lifted=top+LIFT-p.position[1];p.position=[p.position[0],top+LIFT,p.position[2]];helpers.children.find(h=>h.userData.probeId===p.id)?.position.fromArray(p.position);engine.move(p.id,p.position);}
-  p.sky='capture:'+p.id;assets[p.sky]=capture(p);
+  p.sky='capture:'+p.id;assets[p.sky]=capture(p);p.captured_at=[...p.position];  // the photo's own centre: the reflection bends round it, wherever the probe is moved
   if(lifted!==null)setTimeout(()=>status(`${p.name} was ${(lifted-LIFT).toFixed(1)} m below the surface there, where it could only see the scene's underside: raised to ${LIFT} m above it and captured.`),0);}
  // How much a probe can show: the materials inside it, and how many are glossy enough for a clear reflection.
  function glossyNote(){const p=current(),out=$('[data-glossy]');if(!p||!world()){out.textContent='';return;}
