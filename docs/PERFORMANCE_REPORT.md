@@ -174,7 +174,7 @@ budget, about two-thirds would ship uncompressed. The cache helps from the secon
 | Step | Work | Risk | Gain |
 |---|---|---|---|
 | 1 | FFT blur in training; faster lossless PNG level for training tiles; revalidated (304) scene and patch models | None: identical output | **Done**: training 31.0 s → 9.5 s; re-opening a scene's model: 128 MB → 0 bytes |
-| 2 | 16-bit indices and mesh compression for imported-scene models | Low | Scene opens: 4× less data |
+| 2 | 16-bit indices for scene and generated models (done); quantised or meshopt geometry (open: lossy, needs your decision) | Low | **Done**: 300-villa model 128.5 MB → 95.2 MB, lossless |
 | 3 | Vectorise `synth_layer`; cache layers for Update 2D | Medium: a seed gives a new texture once | Generation −40 %, updates −70 % |
 | 4 | 3D patch geometry: local unions, vectorised UV and normal maths | Medium: needs mesh-comparison tests | 3D build about −50 % |
 | 5 | HTML export: typed-array serialisation, worker pool, parallel texture encoding | Medium | Export about −60 % |
@@ -193,3 +193,14 @@ scratchpad).
 | Re-loading a 3D map patch | full file | 0 bytes when unchanged | Same, for `/api/patches/file/...` |
 
 The `.npz` intermediates were left compressed: switching them to uncompressed would multiply their size on disk.
+
+## Done: step 2, part 1 (lossless)
+
+| Model | Before | After | How |
+|---|---|---|---|
+| 300-villa imported scene | 128.5 MB | **95.2 MB** (−26 %) | Triangle lists stored as 16-bit when every index is under 65,535: the same triangles. Meshes with more vertices keep 32-bit. |
+| Generated models (roads, objects, plants) | 32-bit triangle lists | 16-bit where they fit | Same rule in `model3d.write_glb_scene` |
+
+Not done, waiting for a decision: quantised positions or meshopt compression would cut the rest
+by another 2–3×. Positions would be rounded to about 0.1 mm (lossless for viewing, but every tool
+that reads geometry back must be checked first).

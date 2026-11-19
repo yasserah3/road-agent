@@ -160,8 +160,9 @@ def merge(entries,path):
    d['scenes']=[{'nodes':list(range(len(selected_nodes)))}];d['scene']=0;d.pop('animations',None);d.pop('skins',None)
    from app.object_materials import stamp_origins
    if info.get('_material_source') and Path(source).name!='material-derived.glb':stamp_origins(d,info['_material_source'])
-   from app.gltf_subset import compact
+   from app.gltf_subset import compact,narrow_indices
    d,b=compact(d,b)
+   d,b=narrow_indices(d,b)   # 16-bit triangle lists where they fit: lossless, a smaller scene model
    shared={}
    for i,im in enumerate(d.get('images',[])):
     if 'bufferView' not in im:continue
