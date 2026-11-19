@@ -35,3 +35,10 @@ test('a captured probe is parallax-corrected on its sphere; captures render with
  f.engine.suspend(true);assert.equal(shader.uniforms.rpRadius0.value,0);f.engine.suspend(false);assert.equal(shader.uniforms.rpRadius0.value,10);
  f.engine.set([probe],{sky:asset});assert.equal(shader.uniforms.rpParallax0.value,0,'an HDRI is infinitely far: no parallax');
 });
+test('a captured reflection bends round where it was captured, not where the probe was moved since',()=>{
+ const f=fixture();f.engine.set([{...probe,source:'capture',sky:'capture:one',captured_at:[5,2,5]}],{'capture:one':asset});
+ const shader={uniforms:{},vertexShader:'#include <project_vertex>',fragmentShader:'#include <envmap_physical_pars_fragment>'};f.material.onBeforeCompile(shader);
+ assert.deepEqual(shader.uniforms.rpOrigin0.value.toArray(),[5,2,5]);assert.deepEqual(shader.uniforms.rpCenter0.value.toArray(),[0,1,0]);
+ f.engine.move('one',[9,1,9]);assert.deepEqual(shader.uniforms.rpOrigin0.value.toArray(),[5,2,5],'moving does not move the photo');
+ assert.match(shader.fragmentShader,/rpWorld-rpOrigin0/);
+});

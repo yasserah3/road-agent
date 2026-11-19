@@ -2,7 +2,7 @@
 export function createReflectionProbes(THREE,{scene,renderer}){
  let count=0;const maximum=4,records=[],maps=new Map(),materials=new Map(),pmrem=new THREE.PMREMGenerator(renderer);
  const uniforms={};
- for(let i=0;i<maximum;i++)for(const [name,value] of Object.entries({Map:null,Center:new THREE.Vector3(),Radius:0,Strength:1,Width:1,Height:1,Mip:1,Rotation:0,Parallax:0}))uniforms['rp'+name+i]={value};
+ for(let i=0;i<maximum;i++)for(const [name,value] of Object.entries({Map:null,Center:new THREE.Vector3(),Origin:new THREE.Vector3(),Radius:0,Strength:1,Width:1,Height:1,Mip:1,Rotation:0,Parallax:0}))uniforms['rp'+name+i]={value};
  let cube=THREE.ShaderChunk.cube_uv_reflection_fragment;
  const functions=[...cube.matchAll(/(?:float|vec[234])\s+(\w+)\s*\(/g)].map(m=>m[1]);
  for(const name of functions)cube=cube.replace(new RegExp('\\b'+name+'\\b','g'),'rp_'+name);
@@ -14,8 +14,8 @@ export function createReflectionProbes(THREE,{scene,renderer}){
  // Only the probes in use are compiled in (RP_COUNT): every probe texture takes one of the 16
  // texture units a shader may use, and a material with many maps plus the sky, the shadow
  // cascades and the baked light would otherwise go past it, fail to link and vanish.
- const declarations=Array.from({length:maximum},(_,i)=>`#if RP_COUNT > ${i}\nuniform sampler2D rpMap${i};uniform vec3 rpCenter${i};uniform float rpRadius${i},rpStrength${i},rpWidth${i},rpHeight${i},rpMip${i},rpRotation${i},rpParallax${i};\n#endif`).join('\n');
- const samples=Array.from({length:maximum},(_,i)=>`\n#if RP_COUNT > ${i}\nif(rpRadius${i}>0.0){float w=1.0-smoothstep(rpRadius${i}*.8,rpRadius${i},distance(rpWorld,rpCenter${i}));vec3 s=direction;if(rpParallax${i}>.5){vec3 p=rpWorld-rpCenter${i};float b=dot(p,direction),c=dot(p,p)-rpRadius${i}*rpRadius${i};s=normalize(p+(-b+sqrt(max(b*b-c,0.0)))*direction);}float a=rpRotation${i};vec3 d=vec3(cos(a)*s.x+sin(a)*s.z,s.y,-sin(a)*s.x+cos(a)*s.z);sum+=rp_textureCubeUV(rpMap${i},d,roughness,rpWidth${i},rpHeight${i},rpMip${i}).rgb*rpStrength${i}*w;weight+=w;}\n#endif\n`).join('\n');
+ const declarations=Array.from({length:maximum},(_,i)=>`#if RP_COUNT > ${i}\nuniform sampler2D rpMap${i};uniform vec3 rpCenter${i};uniform vec3 rpOrigin${i};uniform float rpRadius${i},rpStrength${i},rpWidth${i},rpHeight${i},rpMip${i},rpRotation${i},rpParallax${i};\n#endif`).join('\n');
+ const samples=Array.from({length:maximum},(_,i)=>`\n#if RP_COUNT > ${i}\nif(rpRadius${i}>0.0){float w=1.0-smoothstep(rpRadius${i}*.5,rpRadius${i},distance(rpWorld,rpCenter${i}));vec3 s=direction;if(rpParallax${i}>.5){vec3 p=rpWorld-rpOrigin${i};float b=dot(p,direction),c=dot(p,p)-rpRadius${i}*rpRadius${i};s=normalize(p+(-b+sqrt(max(b*b-c,0.0)))*direction);}float a=rpRotation${i};vec3 d=vec3(cos(a)*s.x+sin(a)*s.z,s.y,-sin(a)*s.x+cos(a)*s.z);sum+=rp_textureCubeUV(rpMap${i},d,roughness,rpWidth${i},rpHeight${i},rpMip${i}).rgb*rpStrength${i}*w;weight+=w;}\n#endif\n`).join('\n');
  const fragment=`varying vec3 rpWorld;\n${declarations}\n${cube}\nvec3 rpRadiance(vec3 direction,float roughness,vec3 original){\n#ifdef ENVMAP_TYPE_CUBE_UV\nvec3 sum=vec3(0.0);float weight=0.0;\n${samples}\nreturn mix(original,sum/max(weight,.00001),min(weight,1.0));\n#else\nreturn original;\n#endif\n}`;
  function shader(material){if(materials.has(material)||!material.isMeshStandardMaterial)return;
   const previous=material.onBeforeCompile,key=material.customProgramCacheKey.bind(material);materials.set(material,{previous,key:material.customProgramCacheKey});material.rtaProbeHooks={previous,key:material.customProgramCacheKey};
@@ -36,7 +36,7 @@ export function createReflectionProbes(THREE,{scene,renderer}){
    if(asset&&!entry){const bytes=Uint8Array.from(atob(asset.pixels),c=>c.charCodeAt(0)),t=new THREE.DataTexture(new globalThis[asset.array](bytes.buffer),asset.width,asset.height,THREE.RGBAFormat,asset.type);t.mapping=THREE.EquirectangularReflectionMapping;t.colorSpace=THREE.LinearSRGBColorSpace;t.needsUpdate=true;const target=pmrem.fromEquirectangular(t);t.dispose();entry={target};maps.set(asset,entry);}
    uniforms['rpRadius'+i].value=p&&p.enabled!==false&&entry?p.radius:0;
    if(!entry)uniforms['rpMap'+i].value=null;
-   if(entry){const texture=entry.target.texture;uniforms['rpMap'+i].value=texture;uniforms['rpCenter'+i].value.fromArray(p.position);uniforms['rpStrength'+i].value=p.strength??1;uniforms['rpRotation'+i].value=(p.rotation||0)*Math.PI/180;uniforms['rpParallax'+i].value=p.source==='capture'?1:0;uniforms['rpWidth'+i].value=1/texture.image.width;uniforms['rpHeight'+i].value=1/texture.image.height;uniforms['rpMip'+i].value=Math.log2(texture.image.height)-2;}
+   if(entry){const texture=entry.target.texture;uniforms['rpMap'+i].value=texture;uniforms['rpCenter'+i].value.fromArray(p.position);uniforms['rpStrength'+i].value=p.strength??1;uniforms['rpRotation'+i].value=(p.rotation||0)*Math.PI/180;uniforms['rpParallax'+i].value=p.source==='capture'?1:0;uniforms['rpOrigin'+i].value.fromArray(Array.isArray(p.captured_at)&&p.captured_at.length===3?p.captured_at:p.position);uniforms['rpWidth'+i].value=1/texture.image.width;uniforms['rpHeight'+i].value=1/texture.image.height;uniforms['rpMip'+i].value=Math.log2(texture.image.height)-2;}
   }
   for(const [asset,entry] of maps)if(!records.some(p=>textures[p.sky]===asset)){entry.target.dispose();maps.delete(asset);}
   // the shaders hold as many probe textures as the last probe in use: recompile when that changes

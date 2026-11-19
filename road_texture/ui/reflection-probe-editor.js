@@ -29,7 +29,9 @@ export function createReflectionProbeEditor({THREE,scene,camera,renderer,control
   const cube=new THREE.WebGLCubeRenderTarget(256,{type:THREE.HalfFloatType}),camera=new THREE.CubeCamera(.1,5000,cube),W=512,H=256;
   const target=new THREE.WebGLRenderTarget(W,H,{type:THREE.FloatType}),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:{cube:{value:cube.texture}},depthTest:false,depthWrite:false,toneMapped:false,
    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
-   fragmentShader:'uniform samplerCube cube;varying vec2 vUv;void main(){float phi=(vUv.x-.5)*6.28318530718,theta=(vUv.y-.5)*3.14159265359;vec3 d=vec3(cos(theta)*cos(phi),sin(theta),cos(theta)*sin(phi));gl_FragColor=vec4(textureCube(cube,d).rgb,1.);}'}));
+   fragmentShader:'uniform samplerCube cube;varying vec2 vUv;void main(){float phi=(vUv.x-.5)*6.28318530718,theta=(vUv.y-.5)*3.14159265359;vec3 d=vec3(cos(theta)*cos(phi),sin(theta),cos(theta)*sin(phi));vec3 c=textureCube(cube,d).rgb;float l=max(max(c.r,c.g),c.b);if(l>16.)c*=16./l;gl_FragColor=vec4(c,1.);}'}));
+  // (the sun disc is capped: the sun light already makes its own highlight; captured, it would
+  // add hard white glints on every glossy surface facing it)
   const flat=new THREE.Scene(),ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);flat.add(quad);
   // editor helpers (wireframes, handles, selection boxes) never appear in the reflection
   const hidden=[];scene.traverse(n=>{if(n.visible&&(n.userData.reflectionProbeHelper||n.userData.editorToolkitHelper||n.userData.webSelectionOverlay))hidden.push(n);});hidden.forEach(n=>n.visible=false);const previous=renderer.getRenderTarget();engine.suspend(true);
@@ -49,7 +51,7 @@ export function createReflectionProbeEditor({THREE,scene,camera,renderer,control
   const n=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);return n.y>.3?hit.point.y:null;}
  function recapture(p){if(p.source!=='capture')return;let lifted=null;const top=surfaceBelow(p);
   if(top!==null&&top>p.position[1]+.05){lifted=top+LIFT-p.position[1];p.position=[p.position[0],top+LIFT,p.position[2]];helpers.children.find(h=>h.userData.probeId===p.id)?.position.fromArray(p.position);engine.move(p.id,p.position);}
-  p.sky='capture:'+p.id;assets[p.sky]=capture(p);
+  p.sky='capture:'+p.id;assets[p.sky]=capture(p);p.captured_at=[...p.position];  // the photo's own centre: the reflection bends round it, wherever the probe is moved
   if(lifted!==null)setTimeout(()=>status(`${p.name} was ${(lifted-LIFT).toFixed(1)} m below the surface there, where it could only see the scene's underside: raised to ${LIFT} m above it and captured.`),0);}
  // How much a probe can show: the materials inside it, and how many are glossy enough for a clear reflection.
  function glossyNote(){const p=current(),out=$('[data-glossy]');if(!p||!world()){out.textContent='';return;}
