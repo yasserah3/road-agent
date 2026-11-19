@@ -89,11 +89,16 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   snapshot.fog = scene.fog && scene.fog.clone();
   // Never serialize editor-only helpers, GPU render targets or material userData caches.
   const materials = new Map(), packedSources = new Map();
+  // Plants' instanced fields are rebuilt by the viewer from their templates (ui/foliage-field.js).
+  const runtime = [];
+  snapshot.traverse(o => { if (o.userData?.rta_runtime) runtime.push(o); });
+  runtime.forEach(o => o.removeFromParent());
   snapshot.traverse(o => {
+    const plant = o.userData?.rta_foliage ? {...o.userData.rta_foliage} : null;
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
     // A material UDIM remap record is kept so a later edit recovers the original UVs.
     const udim = Array.isArray(o.userData?.rta_udim) ? o.userData.rta_udim.filter(r => [r.start, r.count, r.columns, r.rows].every(Number.isFinite)).map(({start, count, columns, rows}) => ({start, count, columns, rows})) : null;
-    o.userData = {...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {})};
+    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {})};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
@@ -179,13 +184,13 @@ export async function packWebMeshes(state, progress = () => {}) {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -332,6 +337,19 @@ async function viewerRuntime() {
     };
     await setupTraffic(data);
     let shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
+    // Plants: instanced fields with levels of detail and impostors, built from their templates
+    // once their meshes are all there (a folder export loads them in patches).
+    let plantFields = null;
+    const setupPlants = async () => {
+      if (!libs.foliage) return;
+      try {
+        const {createFoliageFields} = await import(moduleURL(libs.foliage));
+        plantFields?.dispose(); plantFields = createFoliageFields(THREE, scene);
+        if (plantFields.fields.length) shadows?.invalidate();
+      } catch (error) { console.warn('Plants not optimised:', error); }
+    };
+    if (!data.progressivePackage) await setupPlants();
+    window.addEventListener('road-package-ready', setupPlants);
     window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
     const mode = document.getElementById('mode');
@@ -395,7 +413,7 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});present();return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();plantFields?.update(camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});present();return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       if (free) {
@@ -410,6 +428,7 @@ async function viewerRuntime() {
         if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
       } else if(controls.enabled)controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
+      plantFields?.update(camera);
       depth.update();
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
@@ -443,7 +462,7 @@ async function viewerRuntime() {
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
       await setupTraffic(data);
-      shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
+      shadows=createWebShadowController(THREE,scene,renderer,camera,controls);await setupPlants();
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});

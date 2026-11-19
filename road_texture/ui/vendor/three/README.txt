@@ -8,6 +8,8 @@ these in its import map.
 
 Also bundled, each with its own MIT licence:
   ../three-mesh-bvh/index.module.js        three-mesh-bvh 0.9.15 (build/)
+  ../meshoptimizer/meshopt_simplifier.js   meshoptimizer 1.3.0 (npm, unchanged): the plants'
+                                           LOD levels (ui/foliage-lod.js)
   ../three-gpu-pathtracer/index.module.js  three-gpu-pathtracer 0.0.26 (build/), with a light
                                            tree added for the photo render (LightTreeUniform and
                                            the GLSL marked "light tree"; see its header)
