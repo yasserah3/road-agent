@@ -9,6 +9,7 @@ import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
 import {physicalSkyPose} from './physical-sky-controls.js';
 import {createScenePlants} from './plants-3d.js';
+import {surfaceSlots,slotIslands} from './scene-islands.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -3744,6 +3745,11 @@ window.importedScenePlan=async()=>{
   const blob=await new Promise((res,rej)=>canvas.toBlob(b=>b?res(b):rej(new Error('The plan picture could not be made.')),'image/jpeg',.9));
   return {scene:{id:importedScene.id,name:importedScene.name||'Imported scene'},frame,blob};
 };
+// The imported scene's material slots and, for one slot, its islands on the plan (scattering by
+// island in the Generate tab; ui/scene-islands.js). Plants and editor helpers are not surfaces.
+const notSurface=n=>!!(n.userData?.rta_foliage||n.userData?.rta_runtime||n.userData?.editorToolkitHelper);
+window.importedSceneSlots=sceneId=>{if(!world||!importedScene?.id||importedScene.id!==sceneId)throw new Error('Open this imported scene in the 3D tab first.');return surfaceSlots(THREE,world,notSurface);};
+window.importedSceneIslands=(sceneId,key,frame)=>{if(!world||!importedScene?.id||importedScene.id!==sceneId)throw new Error('Open this imported scene in the 3D tab first.');return slotIslands(THREE,world,key,frame,{skip:notSurface,minPixels:Math.max(4,Math.round(1/(frame.mpp*frame.mpp)))});};
 let plantsRefresh=0;
 function refreshPlants(){clearTimeout(plantsRefresh);plantsRefresh=setTimeout(()=>{
   if(!world||!plants)return;

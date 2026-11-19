@@ -2298,7 +2298,7 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
         spots, _ = PL.copies_of(p, scatter["objects"], scatter.get("packages", {}), mpp_mask)
         # an automatic placement's objects are on their islands by its rule, set back from the
         # kerb: kept, even where the model's kerb line runs a pixel from the islands' outline
-        laid_by_rule = isinstance(p.get("auto"), dict) or isinstance(p.get("layout"), dict)
+        laid_by_rule = isinstance(p.get("auto"), dict) or isinstance(p.get("layout"), dict) or isinstance(p.get("surface"), dict)
         for oid, cc, a, cid, sc in spots:
             k, turn, w, d = sized(oid)
             if isinstance(sc, (tuple, list)):

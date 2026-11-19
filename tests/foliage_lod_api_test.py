@@ -170,6 +170,18 @@ class ScenePlanAPITests(RestoredBaseline):
         self.assertNotEqual(grown['id'], plan['id'])
         moved = self.client.get(f'/api/imported-scenes/{sid}/plants').json()
         np.testing.assert_allclose(np.array(moved['objects'][0]['instances']).reshape(-1, 4), values, atol=1e-3)
+        # copies scattered on islands of a material slot: kept as laid, each with its own turn and scale
+        surface = {'object': plant['id'], 'cx': 100, 'cy': 50, 'angle': 0, 'nx': 1, 'ny': 1, 'gap_x': 0, 'gap_y': 0, 'foliage': True,
+                   'surface': {'slot': 'abc', 'slot_name': 'Grass', 'islands': [1], 'spacing_m': 3, 'seed': 4, 'scale': [.9, 1.1], 'rotate': [0, 360]},
+                   'items': [{'id': '1-1', 'object': plant['id'], 'x': 20, 'y': 30, 'a': 90, 's': 1.5}, {'id': '1-2', 'object': plant['id'], 'x': 40, 'y': 30, 'a': 0, 's': .5}]}
+        saved = self.client.post('/api/scatter', json={'mask': grown['id'], 'placements': [surface]}).json()
+        self.assertEqual(saved['count'], 1)
+        kept = self.client.get('/api/scatter?mask=' + grown['id']).json()['placements'][0]
+        self.assertEqual((kept['surface']['slot_name'], len(kept['items'])), ('Grass', 2))
+        scattered = np.array(self.client.get(f'/api/imported-scenes/{sid}/plants').json()['objects'][0]['instances']).reshape(-1, 4)
+        np.testing.assert_allclose(scattered[:, :2], [[-60 + 20 * .5, -25 + 30 * .5], [-60 + 40 * .5, -25 + 30 * .5]])
+        np.testing.assert_allclose(scattered[:, 2], [-math.pi / 2, 0], atol=1e-4)
+        np.testing.assert_allclose(scattered[:, 3], [1.5, .5])
         bad = self.client.post('/api/scene-plans', data={'scene': sid, 'frame': json.dumps({**frame, 'mpp': 0})},
                                files={'picture': ('plan.jpg', picture.getvalue(), 'image/jpeg')})
         self.assertEqual(bad.status_code, 400)

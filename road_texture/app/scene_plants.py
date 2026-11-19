@@ -174,3 +174,32 @@ def register(app, work, mem, meta_for, scatter_for):
                             "height_m": meta.get("height_m"), "content_revision": meta.get("content_revision"),
                             "instances": [round(v, 4) for v in values]})
         return {"plan": record["mask"], "objects": objects, "copies": sum(len(o["instances"]) // 4 for o in objects), "problems": problems}
+
+
+# ----------------------------------------------------------------- scattering on surface islands
+# A "surface" placement: copies scattered inside chosen islands of one material slot of the
+# imported scene, seen from above (ui/scene-islands.js finds the islands and scatters; the
+# copies are kept as laid, like an automatic placement's).
+def surface_settings(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    def rng(key, lo, hi, default):
+        v = raw.get(key, default)
+        a, b = (float(v[0]), float(v[1])) if isinstance(v, (list, tuple)) and len(v) == 2 else default
+        a, b = max(lo, min(hi, a)), max(lo, min(hi, b))
+        return [min(a, b), max(a, b)]
+    return {"slot": str(raw.get("slot", ""))[:80], "slot_name": str(raw.get("slot_name", ""))[:160],
+            "islands": [int(i) for i in (raw.get("islands") or [])][:5000],
+            "spacing_m": max(0.05, min(500.0, float(raw.get("spacing_m", 4.0)))),
+            "seed": int(raw.get("seed", 1)) & 0xFFFFFFFF,
+            "scale": rng("scale", 0.05, 20.0, (0.85, 1.15)), "rotate": rng("rotate", -360.0, 360.0, (0.0, 360.0))}
+
+
+def surface_items(raw, limit=60000):
+    out = []
+    for it in (raw or [])[:limit]:
+        try:
+            out.append({"id": str(it["id"])[:24], "object": str(it["object"])[:12], "x": float(it["x"]), "y": float(it["y"]),
+                        "a": float(it.get("a", 0.0)), "s": max(0.01, min(50.0, float(it.get("s", 1.0))))})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
