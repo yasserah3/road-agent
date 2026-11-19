@@ -28,3 +28,10 @@ test('portable export embeds probe effects while editor helpers stay out of the 
  state.reflectionProbes={probes:[probe],assets:{sky:asset}};assert(!JSON.stringify(state.scene).includes('reflectionProbeHelper'));
  const html=buildWebHTML(state,{});assert(html.includes('createReflectionProbes'));assert(!html.includes('CREATE_REFLECTION_PROBES'));assert(html.includes('"reflectionProbes"'));
 });
+test('a captured probe is parallax-corrected on its sphere; captures render without any probe',()=>{
+ const f=fixture();f.engine.set([{...probe,source:'capture',sky:'capture:one'}],{'capture:one':asset});
+ const shader={uniforms:{},vertexShader:'#include <project_vertex>',fragmentShader:'#include <envmap_physical_pars_fragment>'};f.material.onBeforeCompile(shader);
+ assert.equal(shader.uniforms.rpParallax0.value,1);assert.match(shader.fragmentShader,/rpParallax0>\.5/);
+ f.engine.suspend(true);assert.equal(shader.uniforms.rpRadius0.value,0);f.engine.suspend(false);assert.equal(shader.uniforms.rpRadius0.value,10);
+ f.engine.set([probe],{sky:asset});assert.equal(shader.uniforms.rpParallax0.value,0,'an HDRI is infinitely far: no parallax');
+});

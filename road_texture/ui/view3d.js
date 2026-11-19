@@ -3650,7 +3650,7 @@ window.view3dState = () => renderer ? { children: scene.children.length, width: 
   denoised: photo && photo.on && photo.clean ? { at: photo.clean.at, ms: Math.round(photo.clean.ms || 0), ...photo.clean.info } : null,
   bake: { busy: BAKE.busy, on: BAKE.on, shown: !!BAKE.shown, list: BAKE.list.map(b => ({ time: b.time, area: b.area, w: b.map.width, h: b.map.height,
           mpp: b.mpp, samples: b.samples, seconds: b.seconds })) } } : null;
-window.view3dControl = { setTime: n => setTime(n), tune: (n, patch) => { Object.assign(TIMES[n], patch); if(patch.candela) LAMP.candela = patch.candela; setTime(n); }, view: (pos, tgt) => { camera.position.set(...pos); controls.target.set(...tgt); controls.update(); poolAt = null; },
+window.view3dControl = { world: () => world, setTime: n => setTime(n), tune: (n, patch) => { Object.assign(TIMES[n], patch); if(patch.candela) LAMP.candela = patch.candela; setTime(n); }, view: (pos, tgt) => { camera.position.set(...pos); controls.target.set(...tgt); controls.update(); poolAt = null; },
   photo: startPhoto, stop: stopPhoto,
   bake: (area, samples, walls) => {
     if(area) $('#bakeArea').value = area;
