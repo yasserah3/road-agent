@@ -2068,10 +2068,19 @@ def _kerb_line_sidewalks(mesh, shape, scale, straightness=0.7, window=None):
     # smoothed kerb runs just outside a strip. The road then always reaches the
     # kerb. The fill starts a little under the strips so no seam can open
     V = mesh.v
-    built = []
-    for q in mesh.quads:
-        pg = Polygon([(V[i][0] / scale, V[i][1] / scale) for i in q])
-        built.append(pg if pg.is_valid else pg.buffer(0))
+    if mesh.quads and all(len(q) == 4 for q in mesh.quads):
+        # all at once: the same corners (the same divisions), the same polygons, the
+        # invalid ones mended one by one as before
+        import shapely
+        pgs = shapely.polygons(np.asarray(V, dtype=float)[np.asarray(mesh.quads)] / scale)
+        built = list(pgs)
+        for i in np.flatnonzero(~shapely.is_valid(pgs)):
+            built[i] = built[i].buffer(0)
+    else:
+        built = []
+        for q in mesh.quads:
+            pg = Polygon([(V[i][0] / scale, V[i][1] / scale) for i in q])
+            built.append(pg if pg.is_valid else pg.buffer(0))
     built = unary_union([b for b in built if not b.is_empty])
     prog.part(0.6)
     # only what is actually uncovered, then widened a little so it tucks under
@@ -2372,26 +2381,41 @@ def _kerb_apron(mesh, road, scale, mpp, depth_m=1.0):
         fx0, fy0, fx1, fy1 = shapely.total_bounds(front)
         T = 256.0
         rows_t = np.arange(math.floor(fy0 / T) * T, fy1, T)
+        tiles = []                                  # (row, tile's corner, its front strips)
         for n_t, ty in enumerate(rows_t):
-            prog.part(n_t / max(1, len(rows_t)))
             for tx in np.arange(math.floor(fx0 / T) * T, fx1, T):
                 tb = box(tx, ty, tx + T, ty + T)
                 fi = ft.query(tb)
-                if not len(fi):
-                    continue
-                m = unary_union([front[i] for i in fi]).intersection(tb)
-                if m.is_empty:
-                    continue
-                # the road cut down to this tile first (a quick clip), not the whole city's
-                rt = shapely.clip_by_rect(road, tx - 1, ty - 1, tx + T + 1, ty + T + 1)
-                try:
-                    m = m.difference(rt if rt.is_valid else road)
-                except Exception:
-                    m = m.difference(road)
-                if wt is not None and not m.is_empty:
+                if len(fi):
+                    tiles.append((n_t, tx, ty, tb, fi))
+        import threading
+        query_lock = threading.Lock()
+
+        def tile_front(tile):
+            _, tx, ty, tb, fi = tile
+            m = unary_union([front[i] for i in fi]).intersection(tb)
+            if m.is_empty:
+                return m
+            # the road cut down to this tile first (a quick clip), not the whole city's
+            rt = shapely.clip_by_rect(road, tx - 1, ty - 1, tx + T + 1, ty + T + 1)
+            try:
+                m = m.difference(rt if rt.is_valid else road)
+            except Exception:
+                m = m.difference(road)
+            if wt is not None and not m.is_empty:
+                with query_lock:
                     wi = wt.query(m)
-                    if len(wi):
-                        m = m.difference(unary_union([walk[i] for i in wi]))
+                if len(wi):
+                    m = m.difference(unary_union([walk[i] for i in wi]))
+            return m
+
+        # each tile on its own, so the tiles are worked out side by side on the processor's
+        # cores: the same shapes, kept in the tiles' order
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as ex:
+            for tile, m in zip(tiles, ex.map(tile_front, tiles)):
+                prog.part(tile[0] / max(1, len(rows_t)))
                 if not m.is_empty:
                     found.append(m)
     miss = unary_union(found) if found else Polygon()

@@ -31,7 +31,7 @@ Measured on 2026-11-19 against `main` at 907f9db.
 | Generate | Page load: `/api/projectareas` | 0.48–0.79 s **once per mask per server start**, then 12 ms | Island detection, already cached |
 | Generate | Load a mask | 0.8 s | Same island detection |
 | Generate | Generate texture (1.3 km) | **17.9 s** | `synth_layer` **9.2 s**, dashes 2.3 s, junction marks 2.2 s, `.npz` saving 1.2 s |
-| Generate | Update 2D texture | **14.3 s** | The full generation again (12.8 s) |
+| Generate | Update 2D texture | 3.0 s when only markings, lanes or decals change; 11.8 s for a new seed (re-checked: layers are already kept) | A new seed rebuilds every layer, as it must |
 | 3D | Point cloud preview | 0.8 s | — |
 | 3D | Build 3D scene (4 patches of 1.3 km) | **67 s of work** (30.7 + 15.7 + 16.5 + 3.9 s, on parallel workers) | One patch alone: **29 s** (below) |
 | 3D | Open imported scene, 5 buildings | 1.6 s cold, 10 ms warm | — |
@@ -175,7 +175,7 @@ budget, about two-thirds would ship uncompressed. The cache helps from the secon
 |---|---|---|---|
 | 1 | FFT blur in training; faster lossless PNG level for training tiles; revalidated (304) scene and patch models | None: identical output | **Done**: training 31.0 s → 9.5 s; re-opening a scene's model: 128 MB → 0 bytes |
 | 2 | 16-bit indices for scene and generated models (done); quantised or meshopt geometry (open: lossy, needs your decision) | Low | **Done**: 300-villa model 128.5 MB → 95.2 MB, lossless |
-| 3 | Vectorise `synth_layer`; cache layers for Update 2D | Medium: a seed gives a new texture once | Generation −40 %, updates −70 % |
+| 3 | Batch the random draws of `synth_layer` exactly (same texture for the same seed) | None: pixel-identical | **Done**: generation 12.7 s → 9.0 s; Update 2D already kept its layers |
 | 4 | 3D patch geometry: local unions, vectorised UV and normal maths | Medium: needs mesh-comparison tests | 3D build about −50 % |
 | 5 | HTML export: typed-array serialisation, worker pool, parallel texture encoding | Medium | Export about −60 % |
 
@@ -204,3 +204,99 @@ The `.npz` intermediates were left compressed: switching them to uncompressed wo
 Not done, waiting for a decision: quantised positions or meshopt compression would cut the rest
 by another 2–3×. Positions would be rounded to about 0.1 mm (lossless for viewing, but every tool
 that reads geometry back must be checked first).
+
+## Done: step 3 (identical textures)
+
+The same seed must give exactly the same texture, so updates and earlier generations never shift.
+
+- **Random numbers.** Texture patches still get their random numbers in the same order. They are
+  now computed in one batch that reproduces numpy's one-at-a-time draws exactly
+  (`generation._same_draws`), including the generator's state afterwards. If a draw can't be
+  reproduced exactly, the original loop runs instead.
+- **Additions.** Unchanged, in the same order (floating-point sums depend on order).
+- **Update 2D.** It already keeps the material and wear layers when only markings, lanes or
+  decals change (3.0 s), so it needed no change.
+
+| Process | Before | After | Output |
+|---|---|---|---|
+| Generate texture (1.3 km) | 12.7 s | **9.0 s** | Every image pixel-identical (result, material, wear, markings) |
+| Update 2D, new seed | 11.8 s | **8.0 s** | Pixel-identical |
+| Update 2D, markings only | 3.05 s | 3.09 s | Pixel-identical |
+
+Checked:
+- The batch draws equal numpy's one-at-a-time draws on 5 million values, with the full
+  generator state identical.
+- The four real layers of a generation are bit-identical to the old code.
+- `tests/speed_optimizations_test.py` keeps all of this checked.
+
+## Done: step 4 (identical 3D scenes)
+
+Every change keeps the scene byte-for-byte the same: same vertices, triangles, UVs, colours and
+materials.
+
+- **Street layouts worked out once.** Each street's texture layout (variant, offset, turn, flip)
+  was meant to be cached, but `setdefault(owner, layout(owner))` built a new random generator for
+  every vertex, about 88,000 times per patch. It is now computed once per street. Each street's
+  generator is seeded the same way, so it gives the same layout.
+- **Kerb faces.** The cross product of two 3-vectors is computed with the same multiplications
+  and subtractions numpy uses (`model3d._cross3`), without numpy's overhead on three numbers.
+- **Road quads as polygons.** All quads are made at once (`shapely.polygons`) with the same corner
+  coordinates. Invalid ones are mended one at a time, as before.
+- **Blocks and the kerb apron on several cores.** Each block's cut against its nearby sidewalk,
+  and each 256 px tile of the kerb apron, is independent. They now run side by side on up to 4
+  threads (the geometry library releases Python while it works). The results are collected in
+  the original order, so they are joined in the same order as before.
+
+| Build (synthetic 1.3 km map) | Before | After | Output |
+|---|---|---|---|
+| Patch 0_0 (the heaviest) | 23.7 s | **16.2 s** | Byte-identical GLB |
+| Patches 1_0 / 0_1 / 1_1 | 7.8 / 8.0 / 3.4 s | **5.5 / 5.6 / 2.6 s** | Byte-identical GLB |
+| Whole map in one piece | 45.8 s | **33.7 s** | Byte-identical GLB |
+| Whole map, other settings (seed 4242, optimised, 0.8 m/px, wider sidewalks) | 28.4 s | **22.9 s** | Byte-identical GLB |
+
+Tried and dropped: reusing the joined sidewalk between blocks that see the same pieces. On a
+real map no two blocks see the same pieces, so it saved nothing.
+
+Not done, because they would change the result: joining the sidewalk once for the whole map
+instead of per block, or merging the per-tile unions. GEOS would give the same shapes up to the
+last decimal, but in a different vertex order, so the files would differ.
+
+What remains is mostly the geometry library's own work: unions, buffers and differences, about
+9 s of the heaviest patch.
+
+Note: patches of a large map already build in parallel worker processes. The new threads
+matter most for a scene built in one piece, and for the last patch building alone.
+
+## Done: step 5 (HTML export, the same package)
+
+**First, a correction.** The 50–104 s measured for the HTML export was mostly not the export.
+Timers inside the export show the click handler starts about 88 s after the click, because the
+test machine draws the 300-villa scene with a software GPU (SwiftShader). In a profile of that
+wait, 48 of 50 s are native GPU work (draws and shader compiles). On a real graphics card those
+frames take milliseconds. The export itself took **15.3 s**.
+
+| Phase (300-villa imported scene, folder export) | Before | After |
+|---|---|---|
+| Snapshot of the scene | 0.2 s | 0.2 s |
+| Mesh compression (300 meshes) | 8.6 s | **4.0 s** |
+| Floors and texture step | 0.9 s | 0.9 s |
+| Packaging and archive | 5.7 s | **3.9 s** |
+| **Export total** | **15.3 s** | **9.0 s** |
+
+- **Mesh compression on several cores.** A pool of up to 4 workers (cores − 1) instead of one.
+  Each mesh is packed the same way whichever worker takes it, and the results are stored in the
+  original order.
+- **Base64.** The browser's own `Uint8Array.toBase64` where it exists, otherwise `btoa` over
+  4 KB pieces, instead of spreading 32,768 arguments into `String.fromCharCode`. The text is the
+  same (checked in Chromium on random data of every length).
+- **No re-escaping.** Base64 has no character JSON escapes, so the payload is written as
+  `"…"` directly instead of passing through `JSON.stringify`.
+- **ZIP CRC.** An indexed loop instead of a byte iterator. Same CRC.
+
+Checked: the package from the new code was compared with the old one, file by file, with each
+resource decoded. All 1,243 files are identical. Only the random IDs differ, which each export
+already gets fresh, and the export's own timing note (4 ms vs 5 ms). The ZIP file order is the
+same. `tests/export-speed.test.mjs` covers the base64 and CRC.
+
+Tried and dropped: compressing several package resources at once. The time is main-thread
+JavaScript, so it gained nothing.

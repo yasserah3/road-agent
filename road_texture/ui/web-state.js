@@ -54,6 +54,15 @@ export function* stateRecords(state,observe=()=>{}) {
  yield* walk(state, []);
 }
 
+// Standard base64 with padding, as btoa gives: the browser's own encoder where it has one,
+// else btoa of the bytes as a binary string (built in pieces, not 32,768 arguments at once).
+function base64(bytes) {
+ if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+ let text = '';
+ for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+ return btoa(text);
+}
+
 export async function encodeWebState(state, progress = () => {}) {
  const compression = new CompressionStream('gzip'), writer = compression.writable.getWriter();
  const blocks = [];let bytes = 0,gzipBytes=0,reusedStrings=0;const serializedCharsByCategory={};
@@ -66,7 +75,7 @@ export async function encodeWebState(state, progress = () => {}) {
    // Each base64 piece is independently encoded and decoded; no giant btoa input.
    for (let i = 0; i < value.length; i += 32768) {
     const part = value.subarray(i, i + 32768);
-    blocks.push('<script id="road-payload-' + blocks.length + '" type="application/octet-stream">' + btoa(String.fromCharCode(...part)) + '</script>\n');
+    blocks.push('<script id="road-payload-' + blocks.length + '" type="application/octet-stream">' + base64(part) + '</script>\n');
    }
   }
  })();

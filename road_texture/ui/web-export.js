@@ -7,9 +7,10 @@ import {sanitizeObjectInfo,indexSceneObjects} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
 import {packable, unpackMeshes} from './mesh-pack.js';
-import {packExportGeometry} from './mesh-pack-client.js';
+import {packExportGeometry, PACK_WORKERS} from './mesh-pack-client.js';
 import {encodeWebState,readWebState} from './web-state.js';
 import {preserveExportTextures} from './export-textures.js';
+import {MOBILE_CSS} from './web-mobile.js';
 export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -172,25 +173,31 @@ export async function packWebMeshes(state, progress = () => {}) {
   const pending = state.pendingMeshes;
   if (!pending?.size) return state;
   const meshes = state.scene.rtaMeshes = state.scene.rtaMeshes || {};
-  let done = 0;
-  for (const [key, {geometry, worldScale, reorder}] of pending) {
-    progress(done++, pending.size, geometry.attributes.position.count);
-    const packed = await packExportGeometry(geometry, worldScale, {reorder});
-    if (!packed) throw new Error('A large mesh could not be packed for the HTML file.');
-    meshes[key] = packed;
-  }
+  // packed a few at a time (one per worker), kept in the meshes' order: the same file
+  const list = [...pending], packed = new Array(list.length);
+  let next = 0, done = 0;
+  const run = async () => {
+    while (next < list.length) {
+      const i = next++, [, {geometry, worldScale, reorder}] = list[i];
+      progress(done++, list.length, geometry.attributes.position.count);
+      packed[i] = await packExportGeometry(geometry, worldScale, {reorder});
+      if (!packed[i]) throw new Error('A large mesh could not be packed for the HTML file.');
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(PACK_WORKERS, list.length)}, run));
+  list.forEach(([key], i) => { meshes[key] = packed[i]; });
   pending.clear();
   return state;
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -255,6 +262,8 @@ export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
 // This function is embedded verbatim. Keep it independent of the editor and module scope.
 async function viewerRuntime() {
   const status = document.getElementById('status');
+  // road-scene-mobile.html sets this: the phone and tablet version (libs.mobile, web-mobile.js)
+  const MOBILE = !!window.__roadMobile;
   try {
     const {data,libs} = await READ_CACHED_WEB_STATE(document, async doc => {
       const data = await READ_WEB_STATE(doc);
@@ -268,6 +277,9 @@ async function viewerRuntime() {
     document.head.appendChild(map);
     const THREE = await import('three');
     const {OrbitControls} = await import('road-controls');
+    const mobileModule = MOBILE && libs.mobile ? await import(moduleURL(libs.mobile)) : null;
+    const mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
+    const shadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize} : {off: true}) : {};
     const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
@@ -281,17 +293,17 @@ async function viewerRuntime() {
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     // Match the source renderer. Forcing reversed depth changes polygon-offset
     // layering (especially the offset units) on otherwise identical road meshes.
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobileQ ? mobileQ.dpr : 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = data.exposure;
     // The look exported from the 3D tab (film, grade, LUT): applied after every frame and
     // independent of the lighting, so changing the sun, sky or exposure keeps it.
     let grade = null;
-    const setLook = async look => {grade?.dispose(); grade = null; if (!look || !libs.look) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look);} catch (error) {console.warn('Look not applied:', error);}};
+    const setLook = async look => {grade?.dispose(); grade = null; if (!look || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look);} catch (error) {console.warn('Look not applied:', error);}};
     await setLook(data.look);
     const present = () => grade ? grade.render(scene, camera) : renderer.render(scene, camera);
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.enabled = !mobileQ || mobileQ.shadows > 0; renderer.shadowMap.type = THREE.PCFShadowMap;
     document.getElementById('viewport').appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -336,7 +348,7 @@ async function viewerRuntime() {
       sync();
     };
     await setupTraffic(data);
-    let shadows=createWebShadowController(THREE,scene,renderer,camera,controls);
+    let shadows=createWebShadowController(THREE,scene,renderer,camera,controls,shadowOptions);
     // Plants: instanced fields with levels of detail and impostors, built from their templates
     // once their meshes are all there (a folder export loads them in patches).
     let plantFields = null;
@@ -344,7 +356,7 @@ async function viewerRuntime() {
       if (!libs.foliage) return;
       try {
         const {createFoliageFields} = await import(moduleURL(libs.foliage));
-        plantFields?.dispose(); plantFields = createFoliageFields(THREE, scene);
+        plantFields?.dispose(); plantFields = createFoliageFields(THREE, scene); if (mobileQ) plantFields.setBias(mobileQ.plants);
         if (plantFields.fields.length) shadows?.invalidate();
       } catch (error) { console.warn('Plants not optimised:', error); }
     };
@@ -357,8 +369,10 @@ async function viewerRuntime() {
     const setFree = value => {
       if(floors?.isLocked||floors?.handlesCamera||heroMoving)return;free = value; clearKeys(); controls.enabled = !free;
       document.getElementById('speed').disabled = !free;
-      mode.setAttribute('aria-pressed', String(free)); mode.textContent = free ? 'Orbit view' : 'Free camera';
-      status.textContent = free ? 'Drag to look · WASD move · Q/E down/up · Click a building for info' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
+      mode.setAttribute('aria-pressed', String(free)); mode.textContent = MOBILE ? (free ? 'Orbit' : 'Walk') : free ? 'Orbit view' : 'Free camera';
+      if (MOBILE) mode.dataset.icon = free ? '🧭' : '🚶';
+      status.textContent = MOBILE ? (free ? 'Drag to look · Joystick to walk · ▲ ▼ up and down · Tap a building' : 'Drag to orbit · Pinch to zoom · Two fingers to pan · Tap a building')
+        : free ? 'Drag to look · WASD move · Q/E down/up · Click a building for info' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
@@ -408,8 +422,11 @@ async function viewerRuntime() {
     let before = performance.now();
     document.addEventListener('visibilitychange',()=>{before=performance.now();clearKeys();});
     const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
+    let mobileKit = null;
     renderer.setAnimationLoop(now => {
       if(document.hidden){before=now;return;}
+      // phones: no redrawing while nothing moves (battery, heat)
+      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen,animated:waterTextures.size>0})){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
@@ -433,15 +450,17 @@ async function viewerRuntime() {
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
       present();
+      mobileKit?.frame(now);
     });
     setFree(false);
+    if(mobileModule)mobileKit=mobileModule.setupMobileViewer({THREE,renderer,camera,controls,navigation,isFree:()=>free,setFree,quality:mobileLevel});
     const {setupWebSelection}=await import(moduleURL(libs.selection));
     const {setupBuildingSearch,frameBuilding}=await import(moduleURL(libs.search));
     const {animateFloorCamera}=await import(moduleURL(libs.floors));
     const focusBuilding=async bounds=>{
       heroAbort?.abort();heroMoving=false;setFree(false);heroMoving=true;controls.enabled=false;renderer.domElement.style.pointerEvents='none';
       const controller=new AbortController();heroAbort=controller;
-      const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3()),radius=Math.max(size.length()/2,2),aspect=Math.max(.4,(innerWidth-350)/innerHeight),angle=Math.min(THREE.MathUtils.degToRad(camera.fov)/2,Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*aspect));
+      const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3()),radius=Math.max(size.length()/2,2),aspect=Math.max(.4,MOBILE?innerWidth/(innerHeight*.55):(innerWidth-350)/innerHeight),angle=Math.min(THREE.MathUtils.degToRad(camera.fov)/2,Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*aspect));
       const position=center.clone().addScaledVector(new THREE.Vector3(1,.65,1).normalize(),radius/Math.sin(angle)*1.12);
       const done=await animateFloorCamera({camera,controls,position,target:center,duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:1400,signal:controller.signal});
       if(heroAbort===controller){heroMoving=false;controls.enabled=true;renderer.domElement.style.pointerEvents='';if(done)navigation.constrain();}
@@ -462,7 +481,7 @@ async function viewerRuntime() {
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
       await setupTraffic(data);
-      shadows=createWebShadowController(THREE,scene,renderer,camera,controls);await setupPlants();
+      shadows=createWebShadowController(THREE,scene,renderer,camera,controls,shadowOptions);await setupPlants();
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
@@ -490,6 +509,17 @@ async function viewerRuntime() {
     status.textContent = 'Use a current browser with WebGL enabled.';
     console.error(error);
   }
+}
+
+// The phone and tablet page from a desktop page (either export format): the same scene and viewer,
+// with the mobile flag, the phone layout and a viewport that does not zoom or scroll.
+export function mobileWebHTML(html) {
+  const viewport = '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#15212c">';
+  if (!html.includes('<meta name="viewport" content="width=device-width,initial-scale=1">') || !html.includes('<body>')) throw new Error('Unexpected viewer page: the mobile version could not be made.');
+  return html.replace('<meta name="viewport" content="width=device-width,initial-scale=1">', viewport)
+    .replace('<title>Road Agent · Web scene</title>', '<title>Road Agent · Web scene (mobile)</title>')
+    .replace('</head>', '<style id="rta-mobile-css">' + MOBILE_CSS + '</style></head>')
+    .replace('<body>', '<body class="rta-mobile"><script>window.__roadMobile=true;</script>');
 }
 
 export function buildWebHTML(state, libraries) {
@@ -542,12 +572,14 @@ body #buildingInfoPanel{left:18px;right:auto;top:88px;width:320px;max-height:cal
 </body></html>`;
 }
 
-export async function buildWebHTMLBlob(state,libraries,progress=()=>{}) {
+// options.mobile: also the phone and tablet page (blob.mobile), from the same encoded scene
+export async function buildWebHTMLBlob(state,libraries,progress=()=>{},options={}) {
   if(state.pendingMeshes?.size)throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const {header,blocks,report}=await encodeWebState(state,progress);
   const template=buildWebHTML(header,libraries),at=template.indexOf('<script id="road-libraries"');
   const blob=new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
+  if(options.mobile){const phone=mobileWebHTML(template),cut=phone.indexOf('<script id="road-libraries"');blob.mobile=new Blob([phone.slice(0,cut),...blocks,phone.slice(cut)],{type:'text/html;charset=utf-8'});}
   blob.exportReport={...report,htmlBytes:blob.size,templateBytes:new Blob([template]).size,selectableObjects:state.exportStats?.selectableObjects??null,textureCompression:state.textureCompression||null,packedMeshes:Object.keys(state.scene.rtaMeshes||{}).length,geometryRecords:state.scene.geometries?.length||0,generatedAt:new Date().toISOString(),note:'Category counts are serialized characters before gzip, not individual on-disk asset sizes.'};
   return blob;
 }
