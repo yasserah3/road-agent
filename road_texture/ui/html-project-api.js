@@ -53,15 +53,23 @@ export async function selectOriginalHTML(onStatus=()=>{}){
  const selected=await post('/api/html-projects/pick-original',{});
  return selected.cancelled?null:selected;
 }
+// A folder export's road-scene.html only starts the viewer; its scene lives in ui/ and objects/.
+export const isFolderExport=html=>/<script\s+src=["']ui\/package\.js["']/i.test(html||'');
 export async function linkOriginal(onStatus=()=>{},onReady=async()=>{}){
- const selected=await selectOriginalHTML(onStatus);if(!selected)return null;
+ let selected=await selectOriginalHTML(onStatus);if(!selected)return null;
+ if(selected.html&&isFolderExport(selected.html)){
+  // The browser can only open that one file: the desktop window lets Road Agent read and
+  // update the whole folder (road-scene.html with its ui and objects folders).
+  onStatus('This is a folder export. Choose the same road-scene.html in the desktop file window, so its ui and objects folders can be read and updated.');
+  selected=await post('/api/html-projects/pick-original',{});if(selected.cancelled)return null;
+ }
  const {html:original,name,handle,selection}=selected;
  onStatus('Preparing the viewer runtime…');const upgrade=await upgradeParts();
  onStatus('Registering '+name+' and saving its live connection. Large scenes can take time…');
  const payload={name,selection,kind:'original',summary:true,...(selection?{upgrade}:{html:replaceViewerRuntime(original,upgrade)})};
  const project=await post('/api/html-projects',payload);return finishOriginalLink(project,handle,onStatus,onReady);
 }
-export async function importHTMLCopy(file,onStatus=()=>{}){onStatus('Reading '+file.name+'…');const html=await file.text();onStatus('Preparing and registering the HTML scene…');return post('/api/html-projects',{name:file.name,kind:'copy',html:await upgradeHTML(html),summary:true});}
+export async function importHTMLCopy(file,onStatus=()=>{}){onStatus('Reading '+file.name+'…');const html=await file.text();if(isFolderExport(html))throw new Error('This is the start file of a folder export: its scene is in the ui and objects folders beside it. Use Link original HTML and choose this road-scene.html instead.');onStatus('Preparing and registering the HTML scene…');return post('/api/html-projects',{name:file.name,kind:'copy',html:await upgradeHTML(html),summary:true});}
 
 // ---- the saved project list, shared by the UI Toolkit and the 3D tab
 const KIND_LABEL={original:'Linked original',copy:'Working copy',unknown:'Earlier link'};

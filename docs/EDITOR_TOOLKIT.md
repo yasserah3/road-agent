@@ -11,3 +11,18 @@ Drafts reach the embedded preview immediately and other linked viewers through B
 **Update · commit changes** writes the snapshot and original file when linked, using the existing original-file permission flow. Working copies save to the workspace. Committed transforms/maps are part of the portable scene and survive closing the app. **Discard changes** restores the committed appearance. Drafts expire when the editor closes; the app server must run for cross-window live synchronization. Before the first live edit of an older export, relink it to install the current live bridge and reopen any already-open copy once.
 
 Changes made in another scene editor are detected through the scene revision. Reopen to avoid overwriting another editor's committed scene. UI Toolkit changes can be committed independently of scene drafts. Commit requests do not upload all geometry again, but rewriting a very large HTML document can still take time.
+
+## Folder exports (road-scene.html with ui and objects)
+
+A folder export can be linked as the original. Extract the ZIP first, then choose its `road-scene.html`.
+
+- **Picking the file:** the browser's file picker can only open that one file, so the toolkit then asks for the same `road-scene.html` in the desktop file window. That lets Road Agent read and update the whole folder.
+- **Linking:** reads the complete scene from `ui/package.js` and the `objects` files. Editing, live preview and commits work as for single-file exports.
+- **Committing:** writes a folder again, so the export keeps loading progressively:
+  - new object files and a new manifest;
+  - the current viewer and libraries;
+  - the live connection in `road-scene.html`.
+- **Backups:** the first commit keeps the original package as `ui/package.before-link.js` and `road-scene.before-link.html`, with its object files. Later commits remove only the files of earlier commits.
+- **Working copies:** importing a folder's `road-scene.html` as a working copy is refused, because the file alone has no scene.
+
+Code: `app/html_package.py`.

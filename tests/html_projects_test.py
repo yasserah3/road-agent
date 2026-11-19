@@ -271,6 +271,41 @@ class ProjectApiTests(unittest.TestCase):
         stale = self.client.post('/api/html-projects/'+p['id']+'/scene-preview', json={'base_scene_revision': p['scene_revision'], 'edits': patch})
         self.assertEqual(stale.status_code, 400)
 
+    def test_folder_export_links_edits_and_commits_back_as_a_folder(self):
+        from app import html_package as PK
+        folder = Path(self.temp.name) / 'folder-export'
+        FolderExportTests().make_package(folder)
+        shell = folder / 'road-scene.html'
+        before = {f.name for f in (folder / 'objects').glob('*.js')}
+        self.store.selections['folder-original'] = shell
+        p = self.ok(self.client.post('/api/html-projects', json={'name': 'road-scene.html', 'selection': 'folder-original', 'kind': 'original', 'summary': True}))
+        p = self.ok(self.client.get('/api/html-projects/' + p['id'] + '?summary=true'))
+        # The toolkit gets the whole scene, as for a single-file export.
+        _, linked = HP.block(self.document(p['id']), 'road-scene')
+        self.assertEqual([c['uuid'] for c in linked['scene']['object']['children'][0]['children']], ['villa0', 'villa1', 'villa2'])
+        self.assertTrue(PK.is_package(shell.read_text(encoding='utf-8')), 'linking keeps it a folder export')
+        patch = {'objects': {'villa1': {'position': [7, 8, 9], 'rotation': [0, 0, 0], 'scale': [1, 1, 1]}}, 'materials': {'paint': {'values': {'roughness': .2}}}}
+        self.ok(self.client.post('/api/html-projects/' + p['id'], json={'revision': p['revision'], 'base_scene_revision': p['scene_revision'], 'scene_edits': patch, 'summary': True}))
+        # Committed as a folder: the start file still loads ui/ and objects/, now with the edit.
+        text = shell.read_text(encoding='utf-8')
+        self.assertTrue(PK.is_package(text)); self.assertIn('road-project-data', text)
+        _, after = HP.block(PK.read_package(shell)[0], 'road-scene')
+        villa = next(c for c in after['scene']['object']['children'][0]['children'] if c['uuid'] == 'villa1')
+        self.assertEqual(villa['matrix'][12:15], [7, 8, 9])
+        self.assertEqual(after['scene']['materials'][0]['roughness'], .2)
+        self.assertEqual(after['propertyImages'], {'villa0': 'data:image/jpeg;base64,AAAA'})
+        # The original package is kept as a backup that still works.
+        self.assertTrue((folder / 'ui/package.before-link.js').exists()); self.assertTrue((folder / 'road-scene.before-link.html').exists())
+        now = {f.name for f in (folder / 'objects').glob('*.js')}
+        self.assertTrue(before <= now, 'the backup package keeps its object files')
+        # A second commit replaces the first commit's files, not the backup's.
+        p = self.ok(self.client.get('/api/html-projects/' + p['id'] + '?summary=true'))
+        self.ok(self.client.post('/api/html-projects/' + p['id'], json={'revision': p['revision'], 'base_scene_revision': p['scene_revision'], 'scene_edits': {'objects': {'villa2': {'position': [1, 2, 3], 'rotation': [0, 0, 0], 'scale': [1, 1, 1]}}, 'materials': {}}, 'summary': True}))
+        latest = {f.name for f in (folder / 'objects').glob('*.js')}
+        self.assertTrue(before <= latest); self.assertFalse((now - before) & latest, 'files of the first commit are removed')
+        _, again = HP.block(PK.read_package(shell)[0], 'road-scene')
+        self.assertEqual(next(c for c in again['scene']['object']['children'][0]['children'] if c['uuid'] == 'villa1')['matrix'][12:15], [7, 8, 9])
+
     def test_compressed_snapshot_always_receives_a_portable_offline_decoder(self):
         html = export_html('compressed')
         _, state = HP.block(html, 'road-scene')
@@ -297,3 +332,54 @@ class ProjectApiTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class FolderExportTests(unittest.TestCase):
+    """Folder exports (road-scene.html + ui/ + objects/) link, edit and commit as folders."""
+
+    def make_package(self, folder):
+        from app import html_package as PK
+        state = {'format': 'road-agent-web', 'version': 1, 'exposure': 1,
+                 'camera': {'position': [10, 10, 10], 'target': [0, 0, 0], 'fov': 45, 'near': .1, 'far': 1000},
+                 'scene': {'metadata': {'version': 4.6, 'type': 'Object'},
+                           'object': {'uuid': 'scene', 'type': 'Scene', 'children': [
+                               {'uuid': 'world', 'type': 'Group', 'children': [
+                                   {'uuid': f'villa{i}', 'type': 'Mesh', 'geometry': f'geo{i}', 'material': 'paint', 'matrix': [1,0,0,0,0,1,0,0,0,0,1,0,i*10,0,0,1]} for i in range(3)]}]},
+                           'geometries': [{'uuid': f'geo{i}', 'type': 'BufferGeometry', 'data': {'attributes': {'position': {'itemSize': 3, 'type': 'Float32Array', 'array': [0,0,0, 1,0,0, 0,1,0], 'normalized': False}}}} for i in range(3)],
+                           'materials': [{'uuid': 'paint', 'type': 'MeshStandardMaterial', 'roughness': .8}], 'textures': [], 'images': []},
+                 'propertyImages': {'villa0': 'data:image/jpeg;base64,AAAA'}}
+        runtime = '(async function viewerRuntime() {\n  const status = 1;\n})();'
+        shell = ('<!doctype html><html><head><title>Road Agent · Web scene</title><link rel="stylesheet" href="ui/styles.css"></head><body>'
+                 '<aside id="info"><h2>Info</h2></aside><footer>Footer</footer>'
+                 '<script id="road-scene" type="application/json">{"format":"road-agent-web","scene":{"object":{"children":[]}}}</script>'
+                 '<script id="road-libraries" type="application/json"></script>'
+                 '<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>')
+        (folder / 'ui').mkdir(parents=True)
+        (folder / 'road-scene.html').write_text(shell, encoding='utf-8')
+        (folder / 'ui/styles.css').write_text('body{margin:0}', encoding='utf-8')
+        (folder / 'ui/libraries.js').write_text('window.__roadLibraries={"core":"// three"};', encoding='utf-8')
+        (folder / 'ui/viewer.js').write_text(PK.VIEWER_PREFIX + runtime, encoding='utf-8')
+        (folder / 'ui/package.js').write_text('window.__roadPackage={"selectableObjects":3};(function load(){})();', encoding='utf-8')
+        template = shell.replace('<link rel="stylesheet" href="ui/styles.css">', '<style>body{margin:0}</style>').replace(
+            '<script src="ui/libraries.js"></script><script src="ui/package.js"></script>', '<script>' + runtime + '</script>').replace(
+            '<script id="road-libraries" type="application/json"></script>', '<script id="road-libraries" type="application/json">{"core":"// three"}</script>')
+        PK.write_package(folder / 'road-scene.html', state, template, shell, backup=False)
+        return state
+
+    def test_folder_export_reads_back_whole_scene(self):
+        from app import html_package as PK
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / 'export'
+            state = self.make_package(folder)
+            self.assertTrue(PK.is_package((folder / 'road-scene.html').read_text(encoding='utf-8')))
+            self.assertGreater(len(list((folder / 'objects').glob('*.js'))), 4, 'one file per resource, patch and detail')
+            single, info = PK.read_package(folder / 'road-scene.html')
+            _, read = HP.block(single, 'road-scene')
+            world = read['scene']['object']['children'][0]
+            self.assertEqual([c['uuid'] for c in world['children']], ['villa0', 'villa1', 'villa2'])
+            self.assertEqual(sorted(g['uuid'] for g in read['scene']['geometries']), ['geo0', 'geo1', 'geo2'])
+            self.assertEqual(read['propertyImages'], state['propertyImages'])
+            self.assertNotIn('progressivePackage', read)
+            self.assertIn('viewerRuntime', single); self.assertIn('<style>body{margin:0}</style>', single)
+            self.assertEqual(HP.block(single, 'road-libraries')[1], {'core': '// three'})
+            self.assertEqual(info['selectableObjects'], 3)
