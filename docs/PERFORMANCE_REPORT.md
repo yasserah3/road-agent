@@ -37,7 +37,7 @@ Measured on 2026-11-19 against `main` at 907f9db.
 | 3D | Open imported scene, 5 buildings | 1.6 s cold, 10 ms warm | — |
 | 3D | Open imported scene, 300 buildings | 1.6 s cold, 0.3 s warm | Merges 271 per-building files |
 | 3D | Download that scene's model | 1.7 s (localhost) | **128.5 MB** model, re-downloaded every open |
-| 3D | HTML export, 300 buildings (folder) | **50 s** | 33 s before packaging starts, 10 s mesh compression, 5 s floor plans, 1 s archive |
+| 3D | HTML export, 300 buildings (folder) | **50–104 s** (varies with the software renderer competing for the CPU; 104 s in three later runs, with and without the 16-bit change) | 33–78 s before packaging starts, 10 s mesh compression, 5 s floor plans, 1 s archive |
 | Foliage | Import a 24k-triangle plant | 0.5 s | — |
 | Foliage | Plant LOD source model | 0.09 s | — |
 | Toolkit | Link a 60 MB HTML | **4.5 s** | Repeated regex passes over the whole 60 MB text |
