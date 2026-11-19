@@ -210,7 +210,7 @@ def render_native(root,objects,doc,meta_for):
 
 
 def register(app,work,objects,lock,meta_for):
-    from fastapi import UploadFile,File,Form,HTTPException
+    from fastapi import UploadFile,File,Form,HTTPException,Request
     from fastapi.responses import FileResponse
     root=Path(work)/'imported-scenes';root.mkdir(exist_ok=True)
     def load(sid):
@@ -450,10 +450,11 @@ def register(app,work,objects,lock,meta_for):
         except (ValueError,TypeError,KeyError,FileNotFoundError) as e:fail(e)
 
     @app.get('/api/imported-scenes/{sid}/models/{filename}')
-    def model(sid:str,filename:str):
+    def model(sid:str,filename:str,request:Request):
         try:
             if not re.fullmatch(r'scene_[0-9a-f]{20}\.glb',filename):raise ValueError('Unknown scene model.')
             path=root/safe(sid)/filename
             if not path.exists():raise ValueError('Scene model not found.')
-            return FileResponse(path,media_type='model/gltf-binary')
+            from app.http_cache import cached_file
+            return cached_file(request,path,'model/gltf-binary')
         except ValueError as e:fail(e)

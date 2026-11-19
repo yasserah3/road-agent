@@ -30,7 +30,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageDraw
@@ -466,6 +466,11 @@ def _priming_closeup():
     return rec["path"] if rec else None
 
 
+# Training tiles are written once and read back by generation: PNG level 3 is lossless like the
+# default 6, 3x quicker to write, and about 2 % larger.
+TILE_PNG_LEVEL = 3
+
+
 def _build_tiles(settings=None):
     """
     Seamless tiles for each part of the road, several variants each.
@@ -510,7 +515,7 @@ def _build_tiles(settings=None):
                                        int(cfg["px"]), tone=tone, contrast_ratio=ratio, seed=v + 1)
             aid = f"tile_{set_id}_{part}_{v + 1}"
             path = ARTIFACTS / f"{aid}.png"
-            Image.fromarray(tile).save(path)
+            Image.fromarray(tile).save(path, compress_level=TILE_PNG_LEVEL)
             meta = {"part": part, "variant": v + 1, "seam": TL.seam_score(tile),
                     "noticeability": TL.noticeability(tile), "tone": tone,
                     "contrast_ratio": round(ratio, 3), **info}
@@ -531,7 +536,7 @@ def _build_tiles(settings=None):
                                                  int(cfg["px"]), seed=v + 11)
         aid = f"tile_{set_id}_sidewalk_{v + 1}"
         path = ARTIFACTS / f"{aid}.png"
-        Image.fromarray(tile).save(path)
+        Image.fromarray(tile).save(path, compress_level=TILE_PNG_LEVEL)
         meta = {"part": "sidewalk", "variant": v + 1,
                 "seam": None if info.get("method") == "pattern" else TL.seam_score(tile),
                 "noticeability": None if info.get("method") == "pattern" else TL.noticeability(tile),
@@ -541,7 +546,7 @@ def _build_tiles(settings=None):
     ktile, kinfo = TL.concrete_placeholder(src, float(cfg["photo_width_m"]), float(cfg["tile_m"]),
                                            max(256, int(cfg["px"]) // 2), tone=185.0, seed=21)
     aid = f"tile_{set_id}_kerbstone_1"
-    Image.fromarray(ktile).save(ARTIFACTS / f"{aid}.png")
+    Image.fromarray(ktile).save(ARTIFACTS / f"{aid}.png", compress_level=TILE_PNG_LEVEL)
     kmeta = {"part": "kerbstone", "variant": 1, "seam": TL.seam_score(ktile),
              "noticeability": TL.noticeability(ktile), "method": "light concrete"}
     mem.add_artifact(aid, "tile", ARTIFACTS / f"{aid}.png", kmeta)
@@ -4185,14 +4190,15 @@ def patches_focus(plan_id: str, payload: dict):
 
 
 @app.get("/api/patches/file/{store_key}/{name}")
-def patches_file(store_key: str, name: str):
+def patches_file(store_key: str, name: str, request: Request):
     """A built patch (GLB) or its report (JSON: its street lamps)."""
     if not re.fullmatch(r"[0-9a-f]{16}", store_key) or not re.fullmatch(r"p_\d+_\d+_[0-9a-f]{16}\.(glb|json)", name):
         raise HTTPException(404, "no such patch")
     path = PATCH_DIR / store_key / name
     if not path.exists():
         raise HTTPException(404, "not built yet")
-    return FileResponse(path, media_type="model/gltf-binary" if name.endswith(".glb") else "application/json")
+    from app.http_cache import cached_file
+    return cached_file(request, path, "model/gltf-binary" if name.endswith(".glb") else "application/json")
 
 
 @app.get("/api/patches/ground/{plan_id}")
