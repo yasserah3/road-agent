@@ -94,32 +94,164 @@ export function shadowBias(texel,depthRange){
  return {normalBias:Math.min(1.5,Math.max(.02,texel*1.5)),bias:-Math.max(.002,texel*.6)/Math.max(1e-6,depthRange)};
 }
 
+// Cascaded sun shadows. The scene's sun keeps lighting the scene; CASCADES extra directional
+// lights (zero brightness) each render a shadow map for one slice of the view: sharp near the
+// camera, wider further away, out to the farthest visible object. Every shadow-receiving
+// material reads the sun's shadow from the slice the pixel is in (with a short blend at the
+// edges). A material that is not patched simply shows the sun without a shadow.
+const CASCADES=3;
+export function cascadeSplits(near,far,count=CASCADES,lambda=.95){
+ const out=[];for(let i=1;i<=count;i++){const f=i/count;out.push(lambda*near*Math.pow(far/near,f)+(1-lambda)*(near+(far-near)*f));}
+ out[count-1]=far;return out;
+}
+export function cascadeChunk(THREE,count=CASCADES){
+ const chunk=THREE.ShaderChunk.lights_fragment_begin;
+ const loopStart='#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
+ const info='getDirectionalLightInfo( directionalLight, directLight );';
+ const own='#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )';
+ if(!chunk.includes(loopStart)||!chunk.includes(info)||!chunk.includes(own))return null;
+ const pick=`
+#if defined( SUN_CASCADES ) && defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS >= ${count} )
+float sunCascadeShadow = 1.0;
+{
+	float sunDepth = vViewPosition.z, sunPrevFar = 0.0, sunBlend = -1.0, sunHere;
+	DirectionalLightShadow sunCascade;
+	#pragma unroll_loop_start
+	for ( int i = 0; i < ${count}; i ++ ) {
+		if ( sunBlend < 0.0 && sunDepth <= sunCascadeFar[ i ] ) {
+			sunCascade = directionalLightShadows[ i ];
+			sunCascadeShadow = getShadow( directionalShadowMap[ i ], sunCascade.shadowMapSize, sunCascade.shadowIntensity, sunCascade.shadowBias, sunCascade.shadowRadius, vDirectionalShadowCoord[ i ] );
+			float sunEdge = sunCascadeFar[ i ] - ( sunCascadeFar[ i ] - sunPrevFar ) * 0.12;
+			sunBlend = ( UNROLLED_LOOP_INDEX < ${count - 1} ) ? clamp( ( sunDepth - sunEdge ) / max( sunCascadeFar[ i ] - sunEdge, 1e-3 ), 0.0, 1.0 ) : 0.0;
+		} else if ( sunBlend > 0.0 ) {
+			sunCascade = directionalLightShadows[ i ];
+			sunHere = getShadow( directionalShadowMap[ i ], sunCascade.shadowMapSize, sunCascade.shadowIntensity, sunCascade.shadowBias, sunCascade.shadowRadius, vDirectionalShadowCoord[ i ] );
+			sunCascadeShadow = mix( sunCascadeShadow, sunHere, sunBlend );
+			sunBlend = 0.0;
+		}
+		sunPrevFar = sunCascadeFar[ i ];
+	}
+	#pragma unroll_loop_end
+}
+#endif
+`;
+ return chunk.replace(loopStart,pick+loopStart)
+  .replace(info,info+`
+		#if defined( SUN_CASCADES ) && defined( USE_SHADOWMAP ) && ( NUM_DIR_LIGHT_SHADOWS >= ${count} ) && ( UNROLLED_LOOP_INDEX >= ${count} )
+		if ( dot( directionalLight.direction, directionalLights[ 0 ].direction ) > 0.9999 ) directLight.color *= receiveShadow ? sunCascadeShadow : 1.0;
+		#endif`)
+  .replace(own,own.replace('< NUM_DIR_LIGHT_SHADOWS )','< NUM_DIR_LIGHT_SHADOWS ) && !defined( SUN_CASCADES )'));
+}
+export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADES}){
+ const chunk=cascadeChunk(THREE,count);if(!chunk)return null;
+ const big=(renderer.capabilities?.maxTextureSize||2048)>=8192;
+ const sizes=Array.from({length:count},(_,i)=>i===count-1&&big?4096:2048);
+ const group=new THREE.Group();group.name='Sun shadow cascades';scene.add(group);
+ const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
+ const far=new Float32Array(count),uniform={value:far},patched=new WeakSet();
+ const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
+ const last=lights.map(()=>'');let lastSun='';
+ function patch(material){
+  if(!material||patched.has(material)||!(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return;
+  patched.add(material);
+  const before=material.onBeforeCompile,key=material.customProgramCacheKey;
+  material.onBeforeCompile=function(shader,renderer){
+   before?.call(this,shader,renderer);
+   shader.uniforms.sunCascadeFar=uniform;shader.defines=shader.defines||{};shader.defines.SUN_CASCADES=count;
+   shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',chunk).replace('#include <common>','#include <common>\nuniform float sunCascadeFar[ '+count+' ];');
+  };
+  material.customProgramCacheKey=function(){return (key?key.call(this):'')+'|sun-cascades-'+count;};
+  material.needsUpdate=true;
+ }
+ // Slope-scaled depth offset in the shadow render: surfaces the sun hits at a shallow angle are
+ // pushed back in proportion to their slope, so they never shadow themselves in stripes.
+ // Front faces still cast, so open and single-sided objects keep their shadows; cut-outs keep
+ // working (three copies alpha, maps and side onto it per object).
+ const slope=new THREE.MeshDepthMaterial({polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2});
+ function patchScene(){scene.traverse(n=>{if(!n.isMesh)return;if(n.castShadow&&!n.customDepthMaterial){n.customDepthMaterial=slope;n.userData.slopeShadow=true;}for(const m of [].concat(n.material||[]))patch(m);});}
+ function setBounds(){
+  bounds.makeEmpty();casters.makeEmpty();scene.updateWorldMatrix(true,true);
+  scene.traverseVisible(n=>{if(!n.isMesh||n.userData.webSelectionOverlay||(n.name==='ground'&&n.geometry?.type==='CircleGeometry'))return;bounds.expandByObject(n);if(n.castShadow)casters.expandByObject(n);});
+ }
+ sun.castShadow=false;sun.userData.sunCascades=true;
+ patchScene();setBounds();
+ return {lights,group,
+  refresh(){patchScene();setBounds();last.fill('');},
+  // Fit each cascade to its slice of the view; returns whether a shadow map must be redrawn.
+  update(){
+   if(bounds.isEmpty())return false;
+   f.copy(sun.target.position).sub(sun.position).normalize();
+   // Where shadows can fall: the casters, plus their shadows' length on the ground (height over
+   // the tangent of the sun's height, up to 10 heights). A huge ground plane does not count.
+   if(casters.isEmpty())reach.copy(bounds);else{
+    const height=Math.max(casters.max.y-Math.min(casters.min.y,bounds.min.y),.1),rise=Math.max(-f.y,1e-3),run=Math.hypot(f.x,f.z)||1e-3;
+    const length=Math.min(height*10,height*run/rise);
+    reach.copy(casters);reach.min.y=Math.min(casters.min.y,bounds.min.y);reach.expandByVector(corner.set(length,0,length));
+    reach.intersect(bounds);if(reach.isEmpty())reach.copy(casters);
+   }
+   if(Math.abs(f.y)>.9999)f.x+=1e-4;
+   r.crossVectors(up,f.clone().negate()).normalize();u.crossVectors(f.clone().negate(),r);
+   const sunKey=f.toArray().map(v=>v.toFixed(5)).join();
+   // The scene's extent across the light, and the casters' nearest depth (towards the sun): a
+   // caster outside a slice still casts into it. Each slice's depth ends at what it shows, so
+   // a huge ground plane does not stretch the depth range (coarse depth makes walls stripe).
+   let czmin=Infinity,bx0=Infinity,bx1=-Infinity,by0=Infinity,by1=-Infinity;
+   for(let i=0;i<8;i++){corner.set(i&1?reach.max.x:reach.min.x,i&2?reach.max.y:reach.min.y,i&4?reach.max.z:reach.min.z);const x=corner.dot(r),y=corner.dot(u);bx0=Math.min(bx0,x);bx1=Math.max(bx1,x);by0=Math.min(by0,y);by1=Math.max(by1,y);}
+   const shadowing=casters.isEmpty()?bounds:casters;
+   for(let i=0;i<8;i++){corner.set(i&1?shadowing.max.x:shadowing.min.x,i&2?shadowing.max.y:shadowing.min.y,i&4?shadowing.max.z:shadowing.min.z);czmin=Math.min(czmin,corner.dot(f));}
+   camera.updateMatrixWorld();
+   let farthest=0;for(let i=0;i<8;i++){corner.set(i&1?reach.max.x:reach.min.x,i&2?reach.max.y:reach.min.y,i&4?reach.max.z:reach.min.z);farthest=Math.max(farthest,corner.distanceTo(camera.position));}
+   const near=Math.max(camera.near,.05),shadowFar=Math.max(near*2,Math.min(camera.far,farthest));
+   const splits=cascadeSplits(near,shadowFar,count),tan=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+   let redraw=false,from=near;
+   lights.forEach((light,i)=>{
+    const to=splits[i];far[i]=to;
+    let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,sz0=Infinity,sz1=-Infinity;
+    for(const d of [from,to])for(const sx of [-1,1])for(const sy of [-1,1]){
+     corner.set(sx*d*tan*camera.aspect,sy*d*tan,-d).applyMatrix4(camera.matrixWorld);
+     const x=corner.dot(r),y=corner.dot(u),z=corner.dot(f);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);sz0=Math.min(sz0,z);sz1=Math.max(sz1,z);
+    }
+    // Clip the slice's depth to the scene: nothing to shadow beyond it.
+    let bz0=Infinity,bz1=-Infinity;for(let k=0;k<8;k++){corner.set(k&1?reach.max.x:reach.min.x,k&2?reach.max.y:reach.min.y,k&4?reach.max.z:reach.min.z);const z=corner.dot(f);bz0=Math.min(bz0,z);bz1=Math.max(bz1,z);}
+    const zmin=Math.min(czmin,Math.max(sz0,bz0)),zmax=Math.max(zmin+1,Math.min(sz1,bz1));
+    // Only where there is something: the slice clipped to the scene.
+    x0=Math.max(x0,bx0);x1=Math.min(x1,bx1);y0=Math.max(y0,by0);y1=Math.min(y1,by1);
+    if(x1<=x0||y1<=y0){x0=bx0;x1=bx0+1;y0=by0;y1=by0+1;}
+    const size=light.shadow.mapSize.x,half=Math.max(x1-x0,y1-y0)/2*1.02+1,step=Math.max(half/32,.01),h=Math.ceil(half/step)*step,texel=2*h/size;
+    const cx=Math.round((x0+x1)/2/texel)*texel,cy=Math.round((y0+y1)/2/texel)*texel;
+    const key=[cx,cy,h,zmin.toFixed(1),zmax.toFixed(1),sunKey].join();
+    if(key!==last[i]){
+     last[i]=key;redraw=true;
+     light.position.copy(r).multiplyScalar(cx).addScaledVector(u,cy).addScaledVector(f,zmin-2);
+     light.target.position.copy(light.position).add(f);light.target.updateMatrixWorld();light.updateMatrixWorld();
+     const c=light.shadow.camera;c.left=-h;c.right=h;c.top=h;c.bottom=-h;c.near=0;c.far=zmax-zmin+4;c.updateProjectionMatrix();
+     const bias=shadowBias(texel,c.far-c.near);light.shadow.normalBias=bias.normalBias;light.shadow.bias=bias.bias;
+     light.shadow.needsUpdate=true;
+    }
+    from=to;
+   });
+   if(sunKey!==lastSun){lastSun=sunKey;redraw=true;}
+   return redraw;
+  },
+  redrawAll(){for(const l of lights)l.shadow.needsUpdate=true;},
+  dispose(){for(const l of lights){l.shadow.map?.dispose();}scene.traverse(n=>{if(n.userData.slopeShadow){delete n.customDepthMaterial;delete n.userData.slopeShadow;}});slope.dispose();scene.remove(group);sun.castShadow=true;delete sun.userData.sunCascades;}};
+}
+
 export function createWebShadowController(THREE,scene,renderer,camera,controls) {
- const sun=scene.children.find(o=>o.isDirectionalLight && o.castShadow);
+ const sun=scene.children.find(o=>o.isDirectionalLight&&(o.castShadow||o.userData.sunCascades));
  if(!sun)return {tick(){return false;},invalidate(){}};
- const size=Math.min(4096,renderer.capabilities?.maxTextureSize||2048);
- sun.shadow.mapSize.set(size,size);
- if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
- sun.shadow.autoUpdate=false;
  scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});
  flatGroundCastsNoShadow(THREE,scene);
- const direction=new THREE.Vector3(),target=new THREE.Vector3(),lastDirection=new THREE.Vector3(),lastTarget=new THREE.Vector3();
- let lastRadius=-1,wasDynamic=false;
+ if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
+ scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
+ const cascades=createSunCascades(THREE,{scene,camera,sun,renderer});
+ if(!cascades)return {tick(){return false;},invalidate(){}};
+ let wasDynamic=false;
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
- return {invalidate(){flatGroundCastsNoShadow(THREE,scene);sun.shadow.needsUpdate=true;},tick({dynamic=false}={}){
-  direction.copy(sun.position).sub(sun.target.position).normalize();
-  const radius=THREE.MathUtils.clamp(camera.position.distanceTo(controls.target)*.9,12,1500);
-  const texel=2*radius/size;target.copy(controls.target);
-  target.x=Math.round(target.x/texel)*texel;target.z=Math.round(target.z/texel)*texel;
-  const changed=dynamic!==wasDynamic || !sun.shadow.map || Math.abs(lastRadius-radius)>1e-4 || lastDirection.distanceToSquared(direction)>1e-12 || lastTarget.distanceToSquared(target)>1e-8;
-  if(changed){
-   sun.target.position.copy(target);sun.target.updateMatrixWorld();sun.position.copy(target).addScaledVector(direction,radius*3);
-   const c=sun.shadow.camera;c.left=c.bottom=-radius;c.right=c.top=radius;c.near=.5;c.far=radius*6;c.updateProjectionMatrix();
-   const bias=shadowBias(texel,c.far-c.near);sun.shadow.normalBias=bias.normalBias;sun.shadow.bias=bias.bias;
-   lastRadius=radius;lastDirection.copy(direction);lastTarget.copy(target);
-  }
-  if(changed||dynamic)sun.shadow.needsUpdate=true;
-  wasDynamic=dynamic;return sun.shadow.needsUpdate;
+ return {cascades,invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();},tick({dynamic=false}={}){
+  const changed=cascades.update();
+  if(dynamic||dynamic!==wasDynamic)cascades.redrawAll();
+  wasDynamic=dynamic;return changed||dynamic;
  }};
 }
 

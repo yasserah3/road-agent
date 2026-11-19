@@ -36,101 +36,14 @@ export const PRESETS = [
 ];
 
 // ----------------------------------------------------------------- the pass
-const VERT = `
-precision highp float;
-uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix;
-in vec3 position; in vec2 uv;
-out vec2 vUv;
-void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+import { LOOK_VERT as VERT, LOOK_FRAG as FRAG, lookUniforms, applyLookSettings, lookDefines, lutTexture } from './web-look.js';
 
-const FRAG = `
-precision highp float;
-precision highp sampler3D;
-uniform sampler2D tDiffuse;
-uniform vec2 texel;
-uniform vec3 wb;
-uniform float sharpen, contrast, brightness, highlights, shadows, saturation, split, fade, vignette, grain, seed, aspect;
-uniform vec3 splitShadows, splitHighlights;
-#ifdef USE_LUT
-uniform sampler3D tLut; uniform float lutSize, lutMix; uniform vec3 lutMin, lutMax;
-#endif
-#include <tonemapping_pars_fragment>
-#include <colorspace_pars_fragment>
-in vec2 vUv;
-out vec4 outColor;
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
-// the scene's light (linear) to the picture's tones (sRGB, 0..1): white balance,
-// exposure (in toneMappingExposure) and the film response
-vec3 film(vec3 c){
-  c = max(c * wb, 0.0);
-  #if defined(LOOK_AGX)
-    c = AgXToneMapping(c);
-  #elif defined(LOOK_NEUTRAL)
-    c = NeutralToneMapping(c);
-  #else
-    c = ACESFilmicToneMapping(c);
-  #endif
-  return clamp(sRGBTransferOETF(vec4(c, 1.0)).rgb, 0.0, 1.0);
-}
-// the scene's light at a point: anything not a number (a stray, too bright sample) as black
-vec3 src(vec2 at){
-  vec3 c = texture(tDiffuse, at).rgb;
-  if(any(isnan(c)) || any(isinf(c)) || !all(lessThan(abs(c), vec3(1.0e30)))) c = vec3(0.0);
-  return clamp(c, 0.0, 6.0e4);
-}
-float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-
-void main(){
-  vec3 c = film(src(vUv));
-  if(sharpen > 0.0){
-    vec3 n = film(src(vUv + vec2(texel.x, 0.0))) + film(src(vUv - vec2(texel.x, 0.0)))
-           + film(src(vUv + vec2(0.0, texel.y))) + film(src(vUv - vec2(0.0, texel.y)));
-    c = clamp(c + sharpen * (c - 0.25 * n), 0.0, 1.0);
-  }
-  #ifdef USE_LUT
-    vec3 at = clamp((c - lutMin) / (lutMax - lutMin), 0.0, 1.0);
-    c = mix(c, clamp(texture(tLut, at * ((lutSize - 1.0) / lutSize) + 0.5 / lutSize).rgb, 0.0, 1.0), lutMix);
-  #endif
-  // shadows and highlights: lifted or lowered, the ends (black, white) kept
-  vec3 sh = c * (1.0 - c) * (1.0 - c) * 6.75, hi = c * c * (1.0 - c) * 6.75;
-  c = clamp(c + 0.14 * shadows * sh + 0.14 * highlights * hi, 0.0, 1.0);
-  // contrast: an S round the middle grey (or its reverse), black and white kept
-  float k = exp2(contrast);
-  c = mix(0.5 * pow(2.0 * c, vec3(k)), 1.0 - 0.5 * pow(2.0 - 2.0 * c, vec3(k)), step(0.5, c));
-  // brightness: the middle tones brighter or darker
-  c = pow(c, vec3(exp2(-brightness)));
-  // saturation, then split toning: a colour in the shadows, another in the highlights
-  float l = dot(c, LUMA);
-  c = max(mix(vec3(l), c, saturation), 0.0);
-  l = dot(c, LUMA);
-  c += split * ((1.0 - l) * (1.0 - l) * (splitShadows - dot(splitShadows, LUMA))
-              + l * l * (splitHighlights - dot(splitHighlights, LUMA)));
-  // fade: black lifted to grey, as on old prints
-  c = fade + clamp(c, 0.0, 1.0) * (1.0 - fade);
-  // vignette: darker towards the corners
-  vec2 d = (vUv - 0.5) * vec2(aspect, 1.0) / (0.5 * sqrt(aspect * aspect + 1.0));
-  c *= 1.0 - vignette * pow(smoothstep(0.25, 1.0, length(d)), 1.6);
-  // film grain (most in the middle tones), and a touch of dither against banding in the sky
-  vec2 p = gl_FragCoord.xy;
-  float t = hash(p + seed * vec2(37.1, 17.3)) + hash(p * 1.37 + seed * vec2(11.7, 59.2)) - 1.0;
-  l = dot(c, LUMA);
-  c += t * (grain * 0.16 * (0.25 + 3.0 * l * (1.0 - l)) + 0.6 / 255.0);
-  outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
-}`;
-
-const hex = h => new THREE.Color().setStyle(h, THREE.SRGBColorSpace).getRGB(new THREE.Color(), THREE.SRGBColorSpace);
 
 export class GradePass extends Pass {
   constructor(){
     super();
-    this.uniforms = {
-      tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, texel: { value: new THREE.Vector2() }, wb: { value: new THREE.Vector3(1, 1, 1) },
-      sharpen: { value: 0 }, contrast: { value: 0 }, brightness: { value: 0 }, highlights: { value: 0 }, shadows: { value: 0 },
-      saturation: { value: 1 }, split: { value: 0 }, splitShadows: { value: new THREE.Vector3() }, splitHighlights: { value: new THREE.Vector3() },
-      fade: { value: 0 }, vignette: { value: 0 }, grain: { value: 0 }, seed: { value: 0 }, aspect: { value: 1 },
-      tLut: { value: null }, lutSize: { value: 2 }, lutMix: { value: 1 }, lutMin: { value: new THREE.Vector3(0, 0, 0) }, lutMax: { value: new THREE.Vector3(1, 1, 1) },
-    };
+    this.uniforms = lookUniforms();
     this.material = new THREE.RawShaderMaterial({ name: 'LookShader', uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
                                                   glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false });
     this.quad = new FullScreenQuad(this.material);
@@ -143,26 +56,7 @@ export class GradePass extends Pass {
 
   // the look's settings (any not given: neutral)
   set(s){
-    const L = this.settings = { ...NEUTRAL, ...s };
-    const u = this.uniforms;
-    // white balance: warmer (more red, less blue) or cooler; tint: magenta or green;
-    // kept at the same brightness
-    const w = L.warmth * 0.22, t = L.tint * 0.16;
-    const g = [1 + w, 1 - t, 1 - w];
-    const y = 0.2126 * g[0] + 0.7152 * g[1] + 0.0722 * g[2];
-    u.wb.value.set(g[0] / y, g[1] / y, g[2] / y);
-    u.sharpen.value = Math.max(0, L.sharpen) * 1.2;
-    u.contrast.value = L.contrast * 0.8;
-    u.brightness.value = L.brightness * 0.6;
-    u.highlights.value = L.highlights; u.shadows.value = L.shadows;
-    u.saturation.value = Math.max(0, L.saturation);
-    u.split.value = Math.max(0, L.split) * 0.35;
-    const a = hex(L.split_shadows), b = hex(L.split_highlights);
-    u.splitShadows.value.set(a.r, a.g, a.b); u.splitHighlights.value.set(b.r, b.g, b.b);
-    u.fade.value = Math.max(0, L.fade) * 0.22;
-    u.vignette.value = Math.min(1, Math.max(0, L.vignette)) * 0.85;
-    u.grain.value = Math.max(0, L.grain);
-    u.lutMix.value = Math.min(1, Math.max(0, L.lut_mix));
+    this.settings = applyLookSettings(this.uniforms, s);
     this._defines();
   }
 
@@ -176,12 +70,10 @@ export class GradePass extends Pass {
   }
 
   _defines(){
-    const film = { agx: 'LOOK_AGX', neutral: 'LOOK_NEUTRAL', aces: 'LOOK_ACES' }[this.settings.film] || 'LOOK_AGX';
-    const key = film + (this.lut ? '+lut' : '');
+    const key = this.settings.film + (this.lut ? '+lut' : '');
     if(key === this._key) return;
     this._key = key;
-    this.material.defines = { [film]: '' };
-    if(this.lut) this.material.defines.USE_LUT = '';
+    this.material.defines = lookDefines(this.settings.film, !!this.lut);
     this.material.needsUpdate = true;
   }
 
@@ -305,12 +197,7 @@ export function parseCube(text){
   // half floats: smooth (filtered) on every WebGL2 device, unlike full floats
   const half = new Uint16Array(data.length);
   for(let i = 0; i < data.length; i++) half[i] = THREE.DataUtils.toHalfFloat(data[i]);
-  const texture = new THREE.Data3DTexture(half, size, size, size);
-  texture.format = THREE.RGBAFormat; texture.type = THREE.HalfFloatType;
-  texture.minFilter = texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = texture.wrapT = texture.wrapR = THREE.ClampToEdgeWrapping;
-  texture.unpackAlignment = 1; texture.needsUpdate = true;
-  return { texture, size, min, max };
+  return { texture: lutTexture(half, size), size, min, max };
 }
 
 // ----------------------------------------------------------------- the panel

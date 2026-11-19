@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
-import {createWebShadowController} from '../road_texture/ui/web-lighting.js';
+import {createWebShadowController,cascadeSplits} from '../road_texture/ui/web-lighting.js';
 import {physicalSkyPose} from '../road_texture/ui/physical-sky-controls.js';
 
 test('physical sky rotates sun and sky consistently and EV strength changes actual illumination',()=>{
@@ -10,30 +10,62 @@ test('physical sky rotates sun and sky consistently and EV strength changes actu
  assert.equal(physicalSkyPose({azim:300},{rotation:90,strength:0}).azimuth,210);
 });
 
-test('exported shadows follow close-up views with bounded world-space bias and preserve sun direction',()=>{
- const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;sun.position.set(300,500,-200);scene.add(sun,sun.target);
- const material=new THREE.MeshStandardMaterial({side:THREE.DoubleSide});const wall=new THREE.Mesh(new THREE.BoxGeometry(8,6,.2),material);scene.add(wall);
- const camera=new THREE.PerspectiveCamera();camera.position.set(0,40,50);const controls={target:new THREE.Vector3()};const dir=sun.position.clone().sub(sun.target.position).normalize();
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,controls);shadows.tick();const wide=sun.shadow.camera.right;
- camera.position.set(10,6,8);controls.target.set(10,2,0);shadows.tick();assert(sun.shadow.camera.right<wide);assert(sun.shadow.camera.far<wide*6);assert.equal(material.shadowSide,THREE.FrontSide);
- assert(sun.shadow.normalBias>=.015&&sun.shadow.normalBias<=.15);assert(Math.abs(sun.shadow.bias)<.0002);assert(sun.position.clone().sub(sun.target.position).normalize().distanceTo(dir)<1e-12);assert(sun.target.position.distanceTo(controls.target)<.03);
+// A city of boxes, 1.6 km across, for the cascade tests.
+function city(){
+ const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;sun.position.set(-500,400,-300);scene.add(sun,sun.target);
+ const material=new THREE.MeshStandardMaterial({side:THREE.DoubleSide});
+ for(let i=0;i<5;i++)for(let j=0;j<5;j++){const b=new THREE.Mesh(new THREE.BoxGeometry(14,12,10),material);b.position.set(-800+i*400,6,-800+j*400);b.castShadow=b.receiveShadow=true;scene.add(b);}
+ const camera=new THREE.PerspectiveCamera(45,1.6,.5,6000);return {scene,sun,material,camera};
+}
+const lightSpace=(light,p)=>p.clone().applyMatrix4(light.shadow.camera.matrixWorldInverse);
+const covers=(light,p)=>{light.shadow.updateMatrices(light);const q=lightSpace(light,p),c=light.shadow.camera;return q.x>=c.left-1e-6&&q.x<=c.right+1e-6&&q.y>=c.bottom-1e-6&&q.y<=c.top+1e-6&&-q.z>=c.near-1e-6&&-q.z<=c.far+1e-6;};
+
+test('cascaded shadows cover the whole view: sharp near the camera, out to the farthest building',()=>{
+ const {scene,sun,material,camera}=city();
+ // Street level, orbit point a few metres ahead, looking down the city.
+ camera.position.set(-830,6,-790);camera.lookAt(800,0,800);camera.updateMatrixWorld();
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:8192}},camera,{target:new THREE.Vector3(-815,3,-780)});
+ shadows.tick();const lights=shadows.cascades.lights;
+ assert.equal(lights.length,3);assert.equal(sun.castShadow,false,'the sun lights; the cascades cast');assert(lights.every(l=>l.intensity===0&&l.castShadow));
+ assert.equal(material.shadowSide,THREE.FrontSide);
+ const sizes=lights.map(l=>l.shadow.camera.right-l.shadow.camera.left);
+ assert(sizes[0]<sizes[1]&&sizes[1]<sizes[2],'each cascade covers more ground: '+sizes.map(v=>v.toFixed(0)));
+ assert(sizes[0]/lights[0].shadow.mapSize.x<.1,'the near cascade is sharp (under 10 cm per texel)');
+ // The far building is inside the last cascade, and its whole height casts (no cut shadows).
+ const far=new THREE.Vector3(800,12,800),base=new THREE.Vector3(800,0,800);
+ assert(covers(lights[2],far)&&covers(lights[2],base),'the farthest building is shadowed');
+ for(const l of lights)assert(l.shadow.normalBias>=.02&&l.shadow.normalBias<=1.5&&l.shadow.bias<0);
 });
 
-test('exported shadows adapt after the light bearing changes',()=>{
- const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;sun.position.set(0,10,10);scene.add(sun,sun.target);const camera=new THREE.PerspectiveCamera();camera.position.set(3,6,9);const controls={target:new THREE.Vector3()};const shadow=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:2048}},camera,controls);
- shadow.tick();sun.position.copy(sun.target.position).add(new THREE.Vector3(10,20,0));const direction=sun.position.clone().sub(sun.target.position).normalize();shadow.tick();assert(sun.position.clone().sub(sun.target.position).normalize().distanceTo(direction)<1e-12);assert.equal(sun.shadow.mapSize.x,2048);
+test('cascades follow the sun direction and every lit material reads them',()=>{
+ const {scene,sun,material,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:2048}},camera,{target:new THREE.Vector3()});shadows.tick();
+ const dir=()=>shadows.cascades.lights[0].target.position.clone().sub(shadows.cascades.lights[0].position).normalize();
+ assert(dir().distanceTo(sun.target.position.clone().sub(sun.position).normalize())<1e-9);
+ sun.position.set(400,300,0);assert.equal(shadows.tick(),true,'a new sun direction redraws');
+ assert(dir().distanceTo(sun.target.position.clone().sub(sun.position).normalize())<1e-9);
+ assert.equal(shadows.cascades.lights[2].shadow.mapSize.x,2048,'no 4096 map without large texture support');
+ // The material's shader gets the cascade selection; its own earlier hook still runs.
+ const shader={uniforms:{},defines:{},fragmentShader:'#include <common>\n#include <lights_fragment_begin>',vertexShader:''};
+ let own=0;const second=new THREE.MeshStandardMaterial();second.onBeforeCompile=()=>{own++;};scene.add(new THREE.Mesh(new THREE.BoxGeometry(),second));shadows.invalidate();
+ second.onBeforeCompile(shader);assert.equal(own,1);assert.ok(shader.uniforms.sunCascadeFar);assert.match(shader.fragmentShader,/sunCascadeShadow/);assert.equal(shader.defines.SUN_CASCADES,3);
+ material.onBeforeCompile({uniforms:{},defines:{},fragmentShader:'',vertexShader:''});
+ assert.match(material.customProgramCacheKey(),/sun-cascades-3/);
 });
 
-test('static city shadows are reused while camera, lighting and moving actors still invalidate them',()=>{
- const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;sun.position.set(0,100,100);scene.add(sun,sun.target);
- const camera=new THREE.PerspectiveCamera();camera.position.set(0,50,80);const controls={target:new THREE.Vector3()};
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,controls);
- assert.equal(sun.shadow.autoUpdate,false);assert.equal(shadows.tick(),true);
- sun.shadow.map={dispose(){}};sun.shadow.needsUpdate=false;
- assert.equal(shadows.tick(),false);assert.equal(sun.shadow.needsUpdate,false);
- assert.equal(shadows.tick({dynamic:true}),true);assert.equal(sun.shadow.needsUpdate,true);
- sun.shadow.needsUpdate=false;camera.position.x=10;assert.equal(shadows.tick(),true);
- sun.shadow.needsUpdate=false;sun.position.x+=10;assert.equal(shadows.tick(),true);
+test('static city shadows are reused; camera moves, lighting and moving actors redraw them',()=>{
+ const {scene,sun,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()});
+ const lights=shadows.cascades.lights;assert(lights.every(l=>l.shadow.autoUpdate===false));
+ assert.equal(shadows.tick(),true);for(const l of lights)l.shadow.needsUpdate=false;
+ assert.equal(shadows.tick(),false,'nothing changed: no redraw');assert(lights.every(l=>!l.shadow.needsUpdate));
+ assert.equal(shadows.tick({dynamic:true}),true);assert(lights.every(l=>l.shadow.needsUpdate));
+ for(const l of lights)l.shadow.needsUpdate=false;camera.position.x+=40;camera.updateMatrixWorld();assert.equal(shadows.tick(),true);
+ for(const l of lights)l.shadow.needsUpdate=false;sun.position.x+=50;assert.equal(shadows.tick(),true);
+});
+
+test('cascade splits run from the camera to the farthest object, closer together near the camera',()=>{
+ const s=cascadeSplits(.5,1500);assert.equal(s.length,3);assert.equal(s[2],1500);assert(s[0]<s[1]-s[0]&&s[1]-s[0]<s[2]-s[1]);
 });
 
 test('flat ground layers receive but do not cast shadows; shadow offsets follow the texel', async () => {
@@ -54,4 +86,21 @@ test('flat ground layers receive but do not cast shadows; shadow offsets follow 
   const texel = 3000 / 4096, b = shadowBias(texel, 9000);
   assert.ok(b.normalBias >= texel && b.normalBias <= 1.5); assert.ok(b.bias < 0);
   assert.ok(shadowBias(.01, 100).normalBias >= .02, 'close views keep a minimum offset');
+});
+
+test('a huge ground plane does not stretch the cascades, and casters get a slope-scaled shadow offset',()=>{
+ const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;scene.add(sun,sun.target);
+ // Dawn: the sun 4° above the horizon.
+ const el=4*Math.PI/180;sun.position.set(Math.cos(el)*100,Math.sin(el)*100,0);
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(12000,12000),new THREE.MeshStandardMaterial());ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+ const house=new THREE.Mesh(new THREE.BoxGeometry(8,24,8),new THREE.MeshStandardMaterial());house.position.set(0,12,0);house.castShadow=house.receiveShadow=true;scene.add(house);
+ const camera=new THREE.PerspectiveCamera(45,1.6,1,9000);camera.position.set(60,30,40);camera.lookAt(0,10,0);camera.updateMatrixWorld();
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:8192}},camera,{target:new THREE.Vector3()});shadows.tick();
+ const widths=shadows.cascades.lights.map(l=>l.shadow.camera.right-l.shadow.camera.left);
+ // The house's shadow is at most 10 heights long, so nothing needs to reach kilometres away.
+ assert(widths[2]<700,'the far cascade covers the shadows, not the 12 km ground: '+widths.map(v=>v.toFixed(0)));
+ assert(widths[1]/2048<.1,'the middle cascade stays sharp: '+(widths[1]/2048).toFixed(3)+' m per texel');
+ assert.equal(ground.castShadow,false,'the flat ground does not cast');
+ assert.ok(house.customDepthMaterial?.polygonOffset&&house.customDepthMaterial.polygonOffsetFactor>0,'casters render with a slope-scaled offset');
+ assert.equal(ground.customDepthMaterial,undefined);
 });
