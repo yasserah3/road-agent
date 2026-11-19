@@ -228,3 +228,41 @@ Checked:
   generator state identical.
 - The four real layers of a generation are bit-identical to the old code.
 - `tests/speed_optimizations_test.py` keeps all of this checked.
+
+## Done: step 4 (identical 3D scenes)
+
+Every change keeps the scene byte-for-byte the same: same vertices, triangles, UVs, colours and
+materials.
+
+- **Street layouts worked out once.** Each street's texture layout (variant, offset, turn, flip)
+  was meant to be cached, but `setdefault(owner, layout(owner))` built a new random generator for
+  every vertex, about 88,000 times per patch. It is now computed once per street. Each street's
+  generator is seeded the same way, so it gives the same layout.
+- **Kerb faces.** The cross product of two 3-vectors is computed with the same multiplications
+  and subtractions numpy uses (`model3d._cross3`), without numpy's overhead on three numbers.
+- **Road quads as polygons.** All quads are made at once (`shapely.polygons`) with the same corner
+  coordinates. Invalid ones are mended one at a time, as before.
+- **Blocks and the kerb apron on several cores.** Each block's cut against its nearby sidewalk,
+  and each 256 px tile of the kerb apron, is independent. They now run side by side on up to 4
+  threads (the geometry library releases Python while it works). The results are collected in
+  the original order, so they are joined in the same order as before.
+
+| Build (synthetic 1.3 km map) | Before | After | Output |
+|---|---|---|---|
+| Patch 0_0 (the heaviest) | 23.7 s | **16.2 s** | Byte-identical GLB |
+| Patches 1_0 / 0_1 / 1_1 | 7.8 / 8.0 / 3.4 s | **5.5 / 5.6 / 2.6 s** | Byte-identical GLB |
+| Whole map in one piece | 45.8 s | **33.7 s** | Byte-identical GLB |
+| Whole map, other settings (seed 4242, optimised, 0.8 m/px, wider sidewalks) | 28.4 s | **22.9 s** | Byte-identical GLB |
+
+Tried and dropped: reusing the joined sidewalk between blocks that see the same pieces. On a
+real map no two blocks see the same pieces, so it saved nothing.
+
+Not done, because they would change the result: joining the sidewalk once for the whole map
+instead of per block, or merging the per-tile unions. GEOS would give the same shapes up to the
+last decimal, but in a different vertex order, so the files would differ.
+
+What remains is mostly the geometry library's own work: unions, buffers and differences, about
+9 s of the heaviest patch.
+
+Note: patches of a large map already build in parallel worker processes. The new threads
+matter most for a scene built in one piece, and for the last patch building alone.

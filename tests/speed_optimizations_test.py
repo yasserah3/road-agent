@@ -123,3 +123,50 @@ class SameTextureTests(unittest.TestCase):
                 slow = G.synth_layer((90, 120), patches, b, .25, 1.0, **kwargs)
             np.testing.assert_array_equal(fast, slow)
             self.assertEqual(a.bit_generator.state, b.bit_generator.state)
+
+
+class SceneBuildSpeedTests(unittest.TestCase):
+    """Step 4: the 3D scene built faster, the same scene (byte for byte, checked on whole maps)."""
+
+    def test_the_plain_cross_product_is_numpys(self):
+        from app.model3d import _cross3
+        r = np.random.default_rng(2)
+        for _ in range(20000):
+            u, v = r.normal(size=3) * r.uniform(0, 1e4), r.normal(size=3)
+            u = u.astype(np.float32).astype(np.float64)              # as the kerb faces' corners are
+            np.testing.assert_array_equal(_cross3(u, v), np.cross(u, v))
+
+    def test_quads_made_all_at_once_are_the_same_polygons(self):
+        import shapely
+        from shapely.geometry import Polygon
+        r = np.random.default_rng(3)
+        V = [(float(x), float(y)) for x, y in r.uniform(0, 500, (400, 2))]
+        Q = [tuple(int(i) for i in r.choice(400, 4, replace=False)) for _ in range(300)]
+        bulk = shapely.polygons(np.asarray(V, dtype=float)[np.asarray(Q)] / 1.7)
+        for g, q in zip(bulk, Q):
+            one = Polygon([(V[i][0] / 1.7, V[i][1] / 1.7) for i in q])
+            self.assertEqual(shapely.to_wkb(g), shapely.to_wkb(one))
+            self.assertEqual(g.is_valid, one.is_valid)
+
+    def test_the_kerb_apron_is_the_same_on_one_core_or_several(self):
+        from unittest import mock
+        import shapely
+        from app import quadmesh as QM
+        from app.model3d import prepare_mask
+        m = np.zeros((320, 320), np.uint8)
+        for c in (60, 160, 260):
+            m[c - 7:c + 7, :] = 255
+            m[:, c - 7:c + 7] = 255
+        yy, xx = np.mgrid[:320, :320]
+        m[(yy - 110) ** 2 + (xx - 210) ** 2 < 30 ** 2] = 255
+        sw = {'share': 0.3, 'min_m': 1.5, 'max_m': 2.5, 'height_m': 0.1, 'max_road_m': 20.0}
+
+        def build(cores):
+            m1, c1 = prepare_mask(m, 1)
+            with mock.patch('os.cpu_count', return_value=cores):
+                return QM.build(m1, 1.0, 0.5, coverage=c1, kerb_band=True, dashes={}, sidewalk=sw)[0]
+        a, b = build(1), build(4)
+        self.assertGreater(len(a.sw_quads), 100)
+        self.assertGreater(a.apron_m2, 0)
+        self.assertEqual(a.apron_m2, b.apron_m2)
+        self.assertEqual([shapely.to_wkb(g) for g in a.fill_polys], [shapely.to_wkb(g) for g in b.fill_polys])

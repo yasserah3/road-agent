@@ -739,7 +739,7 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
     layouts = {}
 
     def uv_for(vi, owner, part):
-        L = layouts.setdefault(owner, layout(owner))
+        L = layouts.get(owner) or layouts.setdefault(owner, layout(owner))   # worked out once per owner
         if part == "junction" or mesh.st[vi] is None or owner <= 0 or owner >= 1_000_000:
             a, b = world[vi, 0], world[vi, 2]              # junctions and crossings: flat layout
         else:
@@ -902,7 +902,7 @@ def export_road_tiled_glb(mask_path, result_path, markings_path, tileset, metres
         groups = {}
         for qi, q in enumerate(mesh.quads):
             part, owner = mesh.part[qi], mesh.owner[qi]
-            L = layouts.setdefault(owner, layout(owner))
+            L = layouts.get(owner) or layouts.setdefault(owner, layout(owner))   # worked out once per owner
             tile_part = "junction" if part == "junction" and tiles.get("junction") else "open"
             wc = mark_class(owner) if part != "junction" else None
             if wc is not None and wc in marked and in_dashed_run(q, owner):
@@ -1572,7 +1572,7 @@ def _sidewalk_meshes(mesh, world, vfac, tiles, tile_m, seed, images, materials, 
     lay = {}
 
     def uv(vi, owner):
-        L = lay.setdefault(owner, layout(owner))
+        L = lay.get(owner) or lay.setdefault(owner, layout(owner))   # worked out once per owner
         st = mesh.st[vi]
         # a quad must use one kind of coordinate for all its corners: streets
         # measure along the street, corners (owned by a junction) use flat map
@@ -1679,7 +1679,7 @@ def _sidewalk_meshes(mesh, world, vfac, tiles, tile_m, seed, images, materials, 
     for q, facing in zip(mesh.kerb_quads, mesh.kerb_facing):
         b0, b1, t1, t0 = q
         P = p32[[b0, b1, t1, t0]]
-        n = np.cross(P[1] - P[0], P[2] - P[0])
+        n = _cross3(P[1] - P[0], P[2] - P[0])
         if np.linalg.norm(n) < 1e-9:
             continue
         f3 = np.array([facing[0], 0.0, facing[1]])
@@ -1976,6 +1976,14 @@ def marked_texture(tile_path, tile_m, cycle_m, share, across_m, width_m, paint_r
 
 
 
+def _cross3(u, v):
+    """
+    np.cross of two 3-vectors, the same multiplications and subtractions in the
+    same order, without numpy's overhead on three numbers (called for every kerb face).
+    """
+    (a0, a1, a2), (b0, b1, b2) = u.tolist(), v.tolist()
+    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
+
 def _split_quad(up, a, b, c, d, eps):
     """
     Two triangles for a quad, facing up. Split along a-c, or along b-d if the
@@ -2025,11 +2033,14 @@ def _block_meshes(mesh, shape_mask, scale, mpp_out, W, H, fac, tiles, tile_m, im
             grown = list(shapely.buffer(np.array(parts, object), 0.001, quad_segs=16))   # as geometry.buffer()
             tree = shapely.STRtree(grown)
             cut = []
-            for n_g, g in enumerate(polys):
-                prog.part(0.5 * n_g / len(polys))
-                # the sidewalk near this block, joined and shrunk back
+            # the sidewalk near each block (looked up here, one block after another)
+            nears = []
+            for g in polys:
                 x0, y0, x1, y1 = g.bounds
-                near = tree.query(shapely.box(x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01))
+                nears.append(tree.query(shapely.box(x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01)))
+
+            def block_cut(g, near):
+                # the sidewalk near this block, joined and shrunk back
                 r = g.difference(unary_union([grown[i] for i in near]).buffer(-0.001)) if len(near) else g
                 # hairline slivers left between the kerb line and the sidewalk's kerb (where its
                 # rows cut a bend as straight lines) taken off: they stood in front of the kerb
@@ -2038,9 +2049,20 @@ def _block_meshes(mesh, shape_mask, scale, mpp_out, W, H, fac, tiles, tile_m, im
                 if len(near) and not r.is_empty:
                     e = SLIVER_M / 2 / mpp_out
                     r = r.buffer(-e, join_style=2).buffer(e, join_style=2).intersection(r)
-                for part in (r.geoms if hasattr(r, "geoms") else [r]):
-                    if part.geom_type == "Polygon" and part.area * (mpp_out ** 2) > 1.0:
-                        cut.append(part)
+                return r
+
+            # each block is cut on its own, so the blocks are cut side by side on the
+            # processor's cores (the geometry library lets go of Python while it works):
+            # the same cuts of the same shapes, kept in the blocks' order
+            import os
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as ex:
+                done = ex.map(block_cut, polys, nears)
+                for n_g, r in enumerate(done):
+                    prog.part(0.5 * n_g / len(polys))
+                    for part in (r.geoms if hasattr(r, "geoms") else [r]):
+                        if part.geom_type == "Polygon" and part.area * (mpp_out ** 2) > 1.0:
+                            cut.append(part)
             overlap_cut = sum(g.area for g in polys) - sum(g.area for g in cut)
             polys = cut
     if not polys:
