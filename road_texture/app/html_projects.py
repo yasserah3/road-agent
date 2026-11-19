@@ -603,6 +603,14 @@ def register(app, work, ui):
     def listing():
         return {'projects': store.listing()}
 
+    @app.get('/api/html-projects/native-picker')
+    def native_picker(request: Request):
+        # The desktop window opens on the computer running Road Agent: offered only to a
+        # browser on that same computer, where it can see and answer it.
+        from app.native_dialogs import available
+        local = (request.client.host if request.client else '') in ('127.0.0.1', '::1', 'localhost')
+        return {'available': bool(local and available())}
+
     @app.post('/api/html-projects/pick-original')
     def pick_original():
         try:

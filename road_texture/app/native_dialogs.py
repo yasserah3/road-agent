@@ -21,6 +21,19 @@ class OpenFileNameW(ctypes.Structure):
     ]
 
 
+def available():
+    """Whether this computer can show the desktop file window (Windows, or a desktop session)."""
+    if os.name == 'nt':
+        return True
+    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')) and not os.uname().sysname == 'Darwin':
+        return False
+    try:
+        import tkinter  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def choose_html_file():
     if os.name != 'nt':
         import tkinter as tk
@@ -44,6 +57,11 @@ def choose_html_file():
     filename = ctypes.create_unicode_buffer(32768)
     options = OpenFileNameW()
     options.lStructSize = ctypes.sizeof(options)
+    # owned by the window in front (the browser): the file window opens on top of it, not behind
+    try:
+        options.hwndOwner = ctypes.windll.user32.GetForegroundWindow()
+    except (AttributeError, OSError):
+        pass
     options.lpstrFilter = 'Road Agent HTML (*.html)\0*.html\0\0'
     options.nFilterIndex = 1
     options.lpstrFile = ctypes.cast(filename, wintypes.LPWSTR)
