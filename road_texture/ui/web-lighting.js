@@ -161,6 +161,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
   const before=material.onBeforeCompile,key=material.customProgramCacheKey;
   const hook=function(shader,renderer){
    before?.call(this,shader,renderer);
+   if(shader.fragmentShader.includes('sunCascadeFar'))return;   // already wrapped once (another hook was chained in between)
    let f=shader.fragmentShader;
    f=f.includes('#include <lights_fragment_begin>')?f.replace('#include <lights_fragment_begin>',chunk):cascadeTransform(f,count);
    if(!f)return;   // unknown lighting code: the sun lights it without a shadow
