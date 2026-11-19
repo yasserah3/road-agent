@@ -29,7 +29,9 @@ export function createReflectionProbeEditor({THREE,scene,camera,renderer,control
   const cube=new THREE.WebGLCubeRenderTarget(256,{type:THREE.HalfFloatType}),camera=new THREE.CubeCamera(.1,5000,cube),W=512,H=256;
   const target=new THREE.WebGLRenderTarget(W,H,{type:THREE.FloatType}),quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:{cube:{value:cube.texture}},depthTest:false,depthWrite:false,toneMapped:false,
    vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
-   fragmentShader:'uniform samplerCube cube;varying vec2 vUv;void main(){float phi=(vUv.x-.5)*6.28318530718,theta=(vUv.y-.5)*3.14159265359;vec3 d=vec3(cos(theta)*cos(phi),sin(theta),cos(theta)*sin(phi));gl_FragColor=vec4(textureCube(cube,d).rgb,1.);}'}));
+   fragmentShader:'uniform samplerCube cube;varying vec2 vUv;void main(){float phi=(vUv.x-.5)*6.28318530718,theta=(vUv.y-.5)*3.14159265359;vec3 d=vec3(cos(theta)*cos(phi),sin(theta),cos(theta)*sin(phi));vec3 c=textureCube(cube,d).rgb;float l=max(max(c.r,c.g),c.b);if(l>16.)c*=16./l;gl_FragColor=vec4(c,1.);}'}));
+  // (the sun disc is capped: the sun light already makes its own highlight; captured, it would
+  // add hard white glints on every glossy surface facing it)
   const flat=new THREE.Scene(),ortho=new THREE.OrthographicCamera(-1,1,1,-1,0,1);flat.add(quad);
   // editor helpers (wireframes, handles, selection boxes) never appear in the reflection
   const hidden=[];scene.traverse(n=>{if(n.visible&&(n.userData.reflectionProbeHelper||n.userData.editorToolkitHelper||n.userData.webSelectionOverlay))hidden.push(n);});hidden.forEach(n=>n.visible=false);const previous=renderer.getRenderTarget();engine.suspend(true);
