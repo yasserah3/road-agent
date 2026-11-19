@@ -1,7 +1,7 @@
 // Classic worker: expensive image decoding/encoding never runs on the UI thread.
 importScripts('./vendor/basis/basis_encoder.js');
 const ready=BASIS({locateFile:name=>new URL('./vendor/basis/'+name,self.location.href).href,print:()=>{},printErr:()=>{}}).then(module=>{module.initializeBasis();return module;});
-self.onmessage=async({data})=>{const {id,url,mode='etc1s',maxSize=2048,flipY=false,normal=false}=data;let encoder,bitmap;
+self.onmessage=async({data})=>{const {id,url,mode='etc1s',maxSize=2048,flipY=false,normal=false}=data,srgb=data.srgb??mode==='etc1s';let encoder,bitmap;
  try{
   const start=performance.now();bitmap=data.bitmap;
   if(!bitmap){const blob=await(await fetch(url)).blob();
@@ -14,9 +14,11 @@ self.onmessage=async({data})=>{const {id,url,mode='etc1s',maxSize=2048,flipY=fal
   const width=Math.max(4,Math.ceil(bitmap.width*factor/4)*4),height=Math.max(4,Math.ceil(bitmap.height*factor/4)*4);
   const canvas=new OffscreenCanvas(width,height),context=canvas.getContext('2d',{willReadFrequently:true});if(flipY){context.translate(0,height);context.scale(1,-1);}context.drawImage(bitmap,0,0,width,height);bitmap.close();bitmap=null;
   const pixels=context.getImageData(0,0,width,height).data,module=await ready;
-  encoder=new module.BasisEncoder();encoder.setCreateKTX2File(true);encoder.setKTX2UASTCSupercompression(true);encoder.setKTX2SRGBTransferFunc(mode==='etc1s');
+  encoder=new module.BasisEncoder();encoder.setCreateKTX2File(true);encoder.setKTX2UASTCSupercompression(true);encoder.setKTX2SRGBTransferFunc(srgb);
   encoder.setFormatMode(mode==='uastc'?module.basis_tex_format.cUASTC4x4.value:module.basis_tex_format.cETC1S.value);
-  encoder.setPerceptual(mode==='etc1s');encoder.setMipSRGB(mode==='etc1s');encoder.setQualityLevel(128);encoder.setCompressionLevel(0);encoder.setPackUASTCFlags(0);encoder.setRDOUASTC(false);encoder.setMipGen(true);encoder.setDebug(false);encoder.setComputeStats(false);
+  // colour (sRGB) images: perceptual error and sRGB mipmaps; ETC1S at full quality with a
+  // thorough search (its blocks hold few colours, so the fastest setting bands smooth surfaces)
+  encoder.setPerceptual(srgb);encoder.setMipSRGB(srgb);encoder.setQualityLevel(mode==='etc1s'?255:128);encoder.setCompressionLevel(mode==='etc1s'?2:0);encoder.setPackUASTCFlags(0);encoder.setRDOUASTC(false);encoder.setMipGen(true);encoder.setDebug(false);encoder.setComputeStats(false);
   if(normal)encoder.setNormalMap();
   encoder.setSliceSourceImage(0,new Uint8Array(pixels.buffer),width,height,module.ldr_image_type.cRGBA32.value);
   const output=new Uint8Array(width*height*4+65536),size=encoder.encode(output);if(!size)throw new Error('Basis could not encode the image.');const bytes=output.slice(0,size);

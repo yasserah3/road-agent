@@ -27,3 +27,11 @@ test('an in-flight encode cannot extend the export deadline or mutate the return
   await new Promise(resolve=>setTimeout(resolve,80));assert.equal(state.scene.images[0].url,before);const next=fixture(before),warm=await bounded(next,{minSavings:0});assert.equal(warm.cacheHits,1);assert.equal(warm.compressed,1);
  }finally{globalThis.Worker=originalWorker;}
 });
+test('colour textures keep near-original quality by default; the smallest setting uses ETC1S',()=>{
+ const state=fixture(url('F'));
+ const high=textureCompressionPlan(state)[0],small=textureCompressionPlan(state,{quality:'small'})[0];
+ assert.equal(high.mode,'uastc');assert.equal(high.srgb,true,'colour stays sRGB in UASTC');
+ assert.equal(small.mode,'etc1s');assert.equal(small.srgb,true);
+ state.scene.materials[0].roughnessMap='texture';const data=textureCompressionPlan(state,{quality:'small'})[0];
+ assert.equal(data.mode,'uastc');assert.equal(data.srgb,false,'data maps stay linear');
+});

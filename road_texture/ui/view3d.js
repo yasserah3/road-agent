@@ -3312,7 +3312,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
     state.floorsIncluded=$('#webExportFloors').checked;
     if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
     const skipCompression=$('#btnSkipTextureCompression');let skipTextures=false;skipCompression.hidden=false;skipCompression.onclick=()=>{skipTextures=true;skipCompression.disabled=true;};
-    let textureReport;try{textureReport=await compressStateTextures(state,{enabled:$('#webTextureCompression').value==='on',sources:exportTextureSources(exportWorld),maxSize:Number($('#webTextureSize').value),budgetMs:30000,progress:message=>{status.textContent=message;},cancelled:()=>skipTextures});}finally{skipCompression.hidden=true;skipCompression.disabled=false;}
+    let textureReport;try{textureReport=await compressStateTextures(state,{enabled:$('#webTextureCompression').value!=='off',quality:$('#webTextureCompression').value==='small'?'small':'high',sources:exportTextureSources(exportWorld),maxSize:Number($('#webTextureSize').value),budgetMs:30000,progress:message=>{status.textContent=message;},cancelled:()=>skipTextures});}finally{skipCompression.hidden=true;skipCompression.disabled=false;}
     const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
     if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
