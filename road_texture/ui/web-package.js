@@ -1,8 +1,10 @@
 // Progressive offline folder: one compressed record per resource; no city-sized JSON string.
 import {encodeWebState,readWebState} from './web-state.js';
-import {buildWebHTML,unpackImages,unpackMeshes} from './web-export.js';
+import {buildWebHTML,mobileWebHTML,unpackImages,unpackMeshes} from './web-export.js';
 import {createHTMLFileCache} from './html-file-cache.js';
 import {packageResourceCache} from './package-resource-cache.js';
+
+const MOBILE_README='\r\n\r\nPhones and tablets: open road-scene-mobile.html. Phones cannot open a page and its folders straight from a ZIP, so serve the extracted folder over the web:\r\n- On your computer, in the extracted folder, run: python -m http.server 8000\r\n- On the phone (same Wi-Fi), open http://<your computer\'s IP address>:8000/road-scene-mobile.html\r\n- Or upload the extracted folder to any static web host and open road-scene-mobile.html there.\r\nQuality (the gear button) sets resolution, shadows and plant detail; the phone remembers it.';
 
 export function planWebPackage(state){
  const resources=[],lookup=new Map();
@@ -95,7 +97,8 @@ export async function zipWebFiles(files,progress=()=>{}){
  return new Blob([...parts,...central,end],{type:'application/zip'});
 }
 
-export async function buildWebPackage(state,libraries,progress=()=>{}){
+// options.mobile: road-scene-mobile.html beside road-scene.html, on the same files
+export async function buildWebPackage(state,libraries,progress=()=>{},options={}){
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
@@ -117,7 +120,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{}){
  const styles=[];html=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>{styles.push(css);return '';});put('ui/styles.css',styles.join('\n'));html=html.replace('</head>','<link rel="stylesheet" href="ui/styles.css"></head>');
  const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+','+createHTMLFileCache.toString()+','+packageResourceCache.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
- put('road-scene.html',html);put('README.txt','Extract the entire ZIP into one folder, then open road-scene.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.');
+ put('road-scene.html',html);if(options.mobile)put('road-scene-mobile.html',mobileWebHTML(html));
+ put('README.txt','Extract the entire ZIP into one folder, then open road-scene.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.'+(options.mobile?MOBILE_README:''));
  progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;
 }
 

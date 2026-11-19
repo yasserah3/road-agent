@@ -3317,12 +3317,14 @@ $('#btnExportWeb').addEventListener('click', async () => {
     if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
     const folder=$('#webExportMode').value==='folder';
-    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    const mobile=!!$('#webExportMobile')?.checked;
+    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobile});
     downloadWebHTML(html,folder?'road-scene.zip':'road-scene.html');
+    if(!folder&&html.mobile)setTimeout(()=>downloadWebHTML(html.mobile,'road-scene-mobile.html'),800);   // the browser may ask once to allow a second download
     const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
     reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='road-scene-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
     status.after(reportButton);
-    status.textContent = `${textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:''}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'} Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `${textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:''}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'}${mobile?(folder?' Phones: road-scene-mobile.html in the same ZIP (see README.txt for opening it on a phone).':' Phones: road-scene-mobile.html (a second download).'):''} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = 'Could not export the web scene: ' + error.message;
     console.error('Web export:', error);

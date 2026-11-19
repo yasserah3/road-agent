@@ -144,10 +144,10 @@ float sunCascadeShadow = 1.0;
 		#endif`)
   .replace(own,own.replace('< NUM_DIR_LIGHT_SHADOWS )','< NUM_DIR_LIGHT_SHADOWS ) && !defined( SUN_CASCADES )'));
 }
-export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADES}){
+export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADES,mapSize=0}){
  const chunk=cascadeChunk(THREE,count);if(!chunk)return null;
  const big=(renderer.capabilities?.maxTextureSize||2048)>=8192;
- const sizes=Array.from({length:count},(_,i)=>i===count-1&&big?4096:2048);
+ const sizes=Array.from({length:count},(_,i)=>mapSize||(i===count-1&&big?4096:2048));
  const group=new THREE.Group();group.name='Sun shadow cascades';scene.add(group);
  const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
  const far=new Float32Array(count),uniform={value:far},patched=new WeakSet();
@@ -250,14 +250,15 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
   dispose(){for(const l of lights){l.shadow.map?.dispose();}scene.traverse(n=>{if(n.userData.slopeShadow){delete n.customDepthMaterial;delete n.userData.slopeShadow;}});slope.dispose();scene.remove(group);sun.castShadow=true;delete sun.userData.sunCascades;}};
 }
 
-export function createWebShadowController(THREE,scene,renderer,camera,controls) {
+// options (phones): {count, mapSize} fewer and smaller cascades, {off:true} no sun shadows.
+export function createWebShadowController(THREE,scene,renderer,camera,controls,options={}) {
  const sun=scene.children.find(o=>o.isDirectionalLight&&(o.castShadow||o.userData.sunCascades));
- if(!sun)return {tick(){return false;},invalidate(){}};
+ if(!sun||options.off)return {tick(){return false;},invalidate(){}};
  scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});
  flatGroundCastsNoShadow(THREE,scene);
  if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
- const cascades=createSunCascades(THREE,{scene,camera,sun,renderer});
+ const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{})});
  if(!cascades)return {tick(){return false;},invalidate(){}};
  let wasDynamic=false;
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
