@@ -375,14 +375,24 @@ class ProjectStore:
             # The path was acquired only from the native picker, never an arbitrary API argument.
             if not path.exists():
                 raise ValueError('The linked original HTML moved. Relink it before updating.')
-            if p.get('backed_up') != str(path):
-                backup = path.with_name(path.stem + '.before-link' + path.suffix)
-                if not backup.exists():
-                    backup.write_bytes(path.read_bytes())
+            if p.get('package'):
+                # A folder export stays a folder export: object files, manifest, viewer and
+                # libraries are rewritten; the shell keeps loading them progressively.
+                from app.html_package import write_package
+                shell = path.read_text(encoding='utf-8-sig')
+                shell = re.sub(r'<script\b[^>]*id=["\']road-project-(?:data|client)["\'][^>]*>.*?</script\s*>', '', shell, flags=re.S | re.I)
+                client = ''.join(re.findall(r'<script\b[^>]*id=["\']road-project-(?:data|client)["\'][^>]*>.*?</script\s*>', html, flags=re.S | re.I))
+                write_package(path, p['state'], html, shell.replace('</body>', client + '</body>'), p.get('backed_up') != str(path))
                 p['backed_up'] = str(path)
-            temp = path.with_name(path.name + '.road-update.tmp')
-            temp.write_text(html, encoding='utf-8')
-            temp.replace(path)
+            else:
+                if p.get('backed_up') != str(path):
+                    backup = path.with_name(path.stem + '.before-link' + path.suffix)
+                    if not backup.exists():
+                        backup.write_bytes(path.read_bytes())
+                    p['backed_up'] = str(path)
+                temp = path.with_name(path.name + '.road-update.tmp')
+                temp.write_text(html, encoding='utf-8')
+                temp.replace(path)
         p['updated'] = time.time()
         self.save(p, state_changed)
         return html
@@ -431,7 +441,7 @@ class ProjectStore:
                 return info['id']
         return None
 
-    def create(self, html, name, base, selection=None, kind='original'):
+    def create(self, html, name, base, selection=None, kind='original', package=False):
         if selection and selection not in self.selections:
             raise ValueError('The original-file selection expired. Select the file again.')
         match, state = block(html, 'road-scene')
@@ -482,6 +492,7 @@ class ProjectStore:
                  'token': secrets.token_urlsafe(32), 'base': base.rstrip('/'), 'original_path': str(original) if original else None,
                  'source_sha1': source_sha1, 'state': state, 'ui': committed_ui(embedded.get('ui')), 'inventory': inventory}
         p['packed_state'] = packed_state
+        p['package'] = bool(package and p.get('original_path'))
         (self.path(p) / 'template.html').write_text(template, encoding='utf-8')
         reused = p.pop('reused', False)
         self.persist(p, state_changed)
@@ -632,6 +643,14 @@ def register(app, work, ui):
                     if not selected:
                         raise ValueError('Choose the original HTML file again.')
                     html = selected.read_text(encoding='utf-8-sig')
+                    # A folder export (road-scene.html with ui/ and objects/): read the whole
+                    # scene from its files; commits write a folder package back.
+                    from app.html_package import is_package, read_package
+                    package = is_package(html)
+                    if package:
+                        html, _ = read_package(selected)
+                else:
+                    package = False
                 upgrade = payload.get('upgrade')
                 if upgrade:
                     runtime = r'<script\b[^>]*>\s*\(async function viewerRuntime\(\)[\s\S]*?</script>'
@@ -648,7 +667,7 @@ def register(app, work, ui):
                 kind = payload.get('kind') or ('original' if payload.get('selection') else 'copy')
                 if kind not in ('original', 'copy'):
                     raise ValueError('Unknown HTML project kind.')
-                p = store.create(html, str(payload.get('name', 'Linked scene')), str(request.base_url), payload.get('selection'), kind)
+                p = store.create(html, str(payload.get('name', 'Linked scene')), str(request.base_url), payload.get('selection'), kind, package=package)
             if payload.get('summary'):
                 return {k: p[k] for k in ('id', 'name', 'revision', 'reused')}
             return store.public(p)
