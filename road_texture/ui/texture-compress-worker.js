@@ -1,7 +1,7 @@
 // Classic worker: expensive image decoding/encoding never runs on the UI thread.
 importScripts('./vendor/basis/basis_encoder.js');
 const ready=BASIS({locateFile:name=>new URL('./vendor/basis/'+name,self.location.href).href,print:()=>{},printErr:()=>{}}).then(module=>{module.initializeBasis();return module;});
-self.onmessage=async({data})=>{const {id,url,mode='etc1s',maxSize=2048,flipY=false,normal=false}=data,srgb=data.srgb??mode==='etc1s';let encoder,bitmap;
+self.onmessage=async({data})=>{const {id,url,mode='etc1s',maxSize=2048,flipY=false,normal=false}=data,srgb=data.srgb??mode==='etc1s',rdo=Math.max(0,Number(data.rdo)||0);let encoder,bitmap;
  try{
   const start=performance.now();bitmap=data.bitmap;
   if(!bitmap){const blob=await(await fetch(url)).blob();
@@ -18,7 +18,7 @@ self.onmessage=async({data})=>{const {id,url,mode='etc1s',maxSize=2048,flipY=fal
   encoder.setFormatMode(mode==='uastc'?module.basis_tex_format.cUASTC4x4.value:module.basis_tex_format.cETC1S.value);
   // colour (sRGB) images: perceptual error and sRGB mipmaps; ETC1S at full quality with a
   // thorough search (its blocks hold few colours, so the fastest setting bands smooth surfaces)
-  encoder.setPerceptual(srgb);encoder.setMipSRGB(srgb);encoder.setQualityLevel(mode==='etc1s'?255:128);encoder.setCompressionLevel(mode==='etc1s'?2:0);encoder.setPackUASTCFlags(0);encoder.setRDOUASTC(false);encoder.setMipGen(true);encoder.setDebug(false);encoder.setComputeStats(false);
+  encoder.setPerceptual(srgb);encoder.setMipSRGB(srgb);encoder.setQualityLevel(mode==='etc1s'?255:128);encoder.setCompressionLevel(mode==='etc1s'?2:0);encoder.setPackUASTCFlags(0);encoder.setRDOUASTC(mode==='uastc'&&rdo>0);if(mode==='uastc'&&rdo>0)encoder.setRDOUASTCQualityScalar(rdo);encoder.setMipGen(true);encoder.setDebug(false);encoder.setComputeStats(false);
   if(normal)encoder.setNormalMap();
   encoder.setSliceSourceImage(0,new Uint8Array(pixels.buffer),width,height,module.ldr_image_type.cRGBA32.value);
   const output=new Uint8Array(width*height*4+65536),size=encoder.encode(output);if(!size)throw new Error('Basis could not encode the image.');const bytes=output.slice(0,size);

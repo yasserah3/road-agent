@@ -13,7 +13,7 @@ test('worker output is cached, UV transforms survive, and originals remain when 
  globalThis.Worker=class{postMessage({id}){calls++;setTimeout(()=>this.onmessage({data:{id,bytes:new Uint8Array(100),width:512,height:512,elapsed:1}}),0);}terminate(){}};
  try{const a=fixture(url('C')),b=fixture(url('C')),original=a.scene.images[0].url;
   const cold=await compressStateTextures(a,{minSavings:0}),warm=await compressStateTextures(b,{minSavings:0});assert.equal(calls,1);assert.equal(cold.compressed,1);assert.equal(warm.cacheHits,1);assert(a.scene.images[0].url.startsWith('data:image/ktx2;'));assert.equal(a.scene.textures[0].flipY,false);assert.deepEqual(a.scene.textures[0].repeat,[3,4]);assert.deepEqual(a.scene.textures[0].offset,[.1,.2]);
-  const small=fixture(original);const report=await compressStateTextures(small);assert.equal(report.compressed,0);assert.equal(small.scene.images[0].url,original);assert.equal(small.scene.textures[0].flipY,true);
+  const small=fixture(original);const report=await compressStateTextures(small,{quality:'small'});assert.equal(report.compressed,0);assert.equal(small.scene.images[0].url,original);assert.equal(small.scene.textures[0].flipY,true);
  }finally{globalThis.Worker=originalWorker;}
 });
 test('zero time budget and user skip do not start encoding or break an export',async()=>{
@@ -34,4 +34,11 @@ test('colour textures keep near-original quality by default; the smallest settin
  assert.equal(small.mode,'etc1s');assert.equal(small.srgb,true);
  state.scene.materials[0].roughnessMap='texture';const data=textureCompressionPlan(state,{quality:'small'})[0];
  assert.equal(data.mode,'uastc');assert.equal(data.srgb,false,'data maps stay linear');
+});
+test('high quality compresses every texture, even when its JPEG is smaller; smallest keeps the smaller original',async()=>{
+ const originalWorker=globalThis.Worker;globalThis.Worker=class{postMessage({id,rdo}){setTimeout(()=>this.onmessage({data:{id,bytes:new Uint8Array(400000),width:512,height:512,elapsed:1,rdo}}),0);}terminate(){}};
+ try{const {compressStateTextures:fresh}=await import('../road_texture/ui/texture-compression.js?high-test'),high=fixture(url('G')),report=await fresh(high);assert.equal(report.quality,'high');assert.equal(report.compressed,1);assert(high.scene.images[0].url.startsWith('data:image/ktx2;'));assert(report.afterBytes>report.beforeBytes,'larger on disk, kept compressed');
+  const small=fixture(url('H')),before=small.scene.images[0].url,r2=await fresh(small,{quality:'small'});assert.equal(r2.compressed,0);assert.equal(small.scene.images[0].url,before);
+  assert.equal(textureCompressionPlan(fixture(url('I')))[0].rdo,.5);assert.equal(textureCompressionPlan(fixture(url('I')),{quality:'small'})[0].rdo,0);
+ }finally{globalThis.Worker=originalWorker;}
 });
