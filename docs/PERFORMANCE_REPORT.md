@@ -28,7 +28,7 @@ Measured on 2026-11-19 against `main` at 907f9db.
 | Train | Upload an image | 10–20 ms | — |
 | Train | Priming (3 images) | **1.5 s** | — |
 | Train | Training (1 pair, 1,024 px) | **33.3 s** | `tiles._calm` **22.0 s**, PNG saving 4.2 s |
-| Generate | Page load: `/api/projectareas` | **0.79 s** | Island detection on every load |
+| Generate | Page load: `/api/projectareas` | 0.48–0.79 s **once per mask per server start**, then 12 ms | Island detection, already cached |
 | Generate | Load a mask | 0.8 s | Same island detection |
 | Generate | Generate texture (1.3 km) | **17.9 s** | `synth_layer` **9.2 s**, dashes 2.3 s, junction marks 2.2 s, `.npz` saving 1.2 s |
 | Generate | Update 2D texture | **14.3 s** | The full generation again (12.8 s) |
@@ -163,7 +163,7 @@ budget, about two-thirds would ship uncompressed. The cache helps from the secon
 
 | Item | Now | Fix | Gain |
 |---|---|---|---|
-| `/api/projectareas` on page load and mask load | 0.79 s each time | Cache the island detection per mask (key: mask id and scale) | About 0.8 s off every page load and mask switch |
+| `/api/projectareas` on page load and mask load | 0.5–0.8 s once per mask per server start, then 12 ms | None needed: it's already cached on disk and in memory (re-checked) | — |
 | PNG saving of training tiles and generated layers | 4.2 s (training), 0.4–0.7 s (generate) | `compress_level=1` for intermediate files (final outputs unchanged) | About 3 s off training |
 | `.npz` intermediates (`savez_compressed`) | 1.0–1.2 s per generation | Uncompressed `np.save` for caches the app re-reads itself | About 1 s per generation and update |
 | Linking a 60 MB HTML | 4.5 s | One pass to find all `<script id=…>` blocks instead of a regex per block | About 2 s |
@@ -173,7 +173,7 @@ budget, about two-thirds would ship uncompressed. The cache helps from the secon
 
 | Step | Work | Risk | Gain |
 |---|---|---|---|
-| 1 | FFT blur in training; PNG/NPZ levels; `projectareas` cache; cache headers on content-addressed models | None: identical output | Training −60 %, generation −1 s, re-opening scenes instant |
+| 1 | FFT blur in training; faster lossless PNG level for training tiles; revalidated (304) scene and patch models | None: identical output | **Done**: training 31.0 s → 9.5 s; re-opening a scene's model: 128 MB → 0 bytes |
 | 2 | 16-bit indices and mesh compression for imported-scene models | Low | Scene opens: 4× less data |
 | 3 | Vectorise `synth_layer`; cache layers for Update 2D | Medium: a seed gives a new texture once | Generation −40 %, updates −70 % |
 | 4 | 3D patch geometry: local unions, vectorised UV and normal maths | Medium: needs mesh-comparison tests | 3D build about −50 % |
@@ -182,3 +182,14 @@ budget, about two-thirds would ship uncompressed. The cache helps from the secon
 Step 1 is a small, safe change I can make in one PR. Steps 2–5 each deserve their own PR with
 before/after measurements on the same test data (the profiling scripts are kept in the session
 scratchpad).
+
+## Done: step 1 (measured after the change, on the same data, unprofiled)
+
+| Process | Before | After | How |
+|---|---|---|---|
+| Training (1 pair, 1,024 px) | 31.0 s | **9.5 s** | `_calm`'s wrap-round blur done by FFT: the same blur (within 0.0008 of a grey level); 25 of 3.1 million tile values differ by 1 grey level from rounding |
+| Writing each training tile | 0.43 s | 0.13 s | PNG level 3 instead of 6: lossless, same pixels, 2 % larger |
+| Re-opening a 300-villa scene's model | 128.5 MB, 0.4–1.7 s | **0 bytes, 2 ms** (304 Not Modified) | `Cache-Control: no-cache` + ETag: the browser always asks first, so a changed model is always sent again |
+| Re-loading a 3D map patch | full file | 0 bytes when unchanged | Same, for `/api/patches/file/...` |
+
+The `.npz` intermediates were left compressed: switching them to uncompressed would multiply their size on disk.
