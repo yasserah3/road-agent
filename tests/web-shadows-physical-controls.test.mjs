@@ -104,3 +104,35 @@ test('a huge ground plane does not stretch the cascades, and casters get a slope
  assert.ok(house.customDepthMaterial?.polygonOffset&&house.customDepthMaterial.polygonOffsetFactor>0,'casters render with a slope-scaled offset');
  assert.equal(ground.customDepthMaterial,undefined);
 });
+
+test('cascades also patch shaders whose lighting step another hook already expanded (the road relief)',async()=>{
+ const {cascadeTransform,createSunCascades}=await import('../road_texture/ui/web-lighting.js');
+ // As the 3D tab's road material does: the chunk expanded, with its own line after the light info.
+ const road=THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );','getDirectionalLightInfo( directionalLight, directLight );\n\t\tdirectLight.color *= pomShadow( directionalLight.direction );');
+ const out=cascadeTransform('#include <common>\nvoid main(){\n'+road+'\n}');
+ assert.ok(out&&out.includes('sunCascadeShadow')&&out.includes('pomShadow'),'both the relief shadow and the cascades');
+ assert.equal(cascadeTransform('void main(){}'),null,'unknown lighting code is left alone');
+ // A material whose hook expands the chunk first still receives the cascades.
+ const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;scene.add(sun,sun.target);
+ const material=new THREE.MeshStandardMaterial();material.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',road);};
+ scene.add(new THREE.Mesh(new THREE.BoxGeometry(),material));
+ const cascades=createSunCascades(THREE,{scene,camera:new THREE.PerspectiveCamera(),sun,renderer:{capabilities:{maxTextureSize:4096}}});
+ const shader={uniforms:{},defines:{},fragmentShader:'#include <common>\nvoid main(){\n#include <lights_fragment_begin>\n}',vertexShader:''};
+ material.onBeforeCompile(shader);assert.match(shader.fragmentShader,/sunCascadeShadow/);assert.match(shader.fragmentShader,/pomShadow/);
+ // The app replaces the hook later: the next scan patches it again.
+ material.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',road);};
+ cascades.patchScene();const again={uniforms:{},defines:{},fragmentShader:'#include <common>\nvoid main(){\n#include <lights_fragment_begin>\n}',vertexShader:''};
+ material.onBeforeCompile(again);assert.match(again.fragmentShader,/sunCascadeShadow/);
+});
+
+test('a long low-sun shadow over the 3D tab ground disc (outside the scene bounds) is not cut',()=>{
+ const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;scene.add(sun,sun.target);
+ const el=4*Math.PI/180;sun.position.set(Math.cos(el)*100,Math.sin(el)*100,0);   // dawn: sun in the east
+ const ground=new THREE.Mesh(new THREE.CircleGeometry(3000,64).rotateX(-Math.PI/2),new THREE.MeshStandardMaterial());ground.name='ground';ground.receiveShadow=true;scene.add(ground);
+ const house=new THREE.Mesh(new THREE.BoxGeometry(8,12,8),new THREE.MeshStandardMaterial());house.position.set(0,6,0);house.castShadow=house.receiveShadow=true;scene.add(house);
+ const camera=new THREE.PerspectiveCamera(45,1.6,1,9000);camera.position.set(-60,40,90);camera.lookAt(-60,0,0);camera.updateMatrixWorld();
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3(-60,0,0)});shadows.tick();
+ // The shadow runs west about 14 heights; 100 m west of the house is still in it.
+ const ground100=new THREE.Vector3(-100,0,0);
+ assert.ok(shadows.cascades.lights.some(l=>covers(l,ground100)&&covers(l,new THREE.Vector3(0,12,0))),'the shadow 100 m away and its caster are in one cascade');
+});

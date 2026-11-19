@@ -3,7 +3,7 @@ import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import {createSceneDepthController} from './web-navigation.js';
-import {shadowBias,flatGroundCastsNoShadow} from './web-lighting.js';
+import {shadowBias,flatGroundCastsNoShadow,createSunCascades} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
@@ -90,7 +90,7 @@ let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
 let reflectionProbeEditor=null;
-let sceneDepth=null,depthRoot=null;
+let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
 // adjustments), for the live view and the photo alike
@@ -152,6 +152,9 @@ function init(){
   sun.shadow.bias = -0.0002;
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
+  // Cascaded shadows, as in the exported viewer: sharp near the camera, out to the farthest
+  // shadow caster; the sun keeps lighting the scene.
+  sunCascades = createSunCascades(THREE, {scene, camera, sun, renderer});
   hemi = new THREE.HemisphereLight(0xbcd2ff, 0x40382c, 0.0);           // a touch of fill at night only
   scene.add(hemi);
   // the land round the place, fading into the haze at the horizon
@@ -590,6 +593,13 @@ function fitShadow(){
   sc.updateProjectionMatrix();
   // Offsets follow the shadow texel, so ground surfaces do not shadow themselves (shadow acne).
   const bias = shadowBias(texel, sc.far - sc.near); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
+  if(sunCascades){
+    // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
+    if(++cascadeFrame % 30 === 0) sunCascades.patchScene();
+    sunCascades.update();
+    // Moving cars and people: their shadows move every frame.
+    if(trafficPanel?.traffic?.settings?.enabled) sunCascades.redrawAll();
+  }
 }
 
 // ----------------------------------------------------------------- HDRI skies
@@ -2083,7 +2093,7 @@ function draw(){
     return;
   }
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
-  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);}
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();}
   sceneDepth.update();clipReadout();
   fitShadow();
   assignPool();
@@ -3684,7 +3694,7 @@ function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.
 function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
 function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
 function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));}
-function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');
