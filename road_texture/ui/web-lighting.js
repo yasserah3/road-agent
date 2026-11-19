@@ -104,8 +104,10 @@ export function cascadeSplits(near,far,count=CASCADES,lambda=.95){
  const out=[];for(let i=1;i<=count;i++){const f=i/count;out.push(lambda*near*Math.pow(far/near,f)+(1-lambda)*(near+(far-near)*f));}
  out[count-1]=far;return out;
 }
-export function cascadeChunk(THREE,count=CASCADES){
- const chunk=THREE.ShaderChunk.lights_fragment_begin;
+export function cascadeChunk(THREE,count=CASCADES){return cascadeTransform(THREE.ShaderChunk.lights_fragment_begin,count);}
+// The cascade selection added to the lighting step: to three's chunk, or to a shader where another
+// hook (the 3D tab's road relief) has already expanded that chunk. Null when the markers are missing.
+export function cascadeTransform(chunk,count=CASCADES){
  const loopStart='#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
  const info='getDirectionalLightInfo( directionalLight, directLight );';
  const own='#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )';
@@ -152,15 +154,21 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
  const last=lights.map(()=>'');let lastSun='';
  function patch(material){
-  if(!material||patched.has(material)||!(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return;
+  if(!material||!(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return;
+  // Already patched, unless the app replaced the material's shader hook since.
+  if(patched.has(material)&&material.onBeforeCompile===material.userData.sunCascadeHook)return;
   patched.add(material);
   const before=material.onBeforeCompile,key=material.customProgramCacheKey;
-  material.onBeforeCompile=function(shader,renderer){
+  const hook=function(shader,renderer){
    before?.call(this,shader,renderer);
+   let f=shader.fragmentShader;
+   f=f.includes('#include <lights_fragment_begin>')?f.replace('#include <lights_fragment_begin>',chunk):cascadeTransform(f,count);
+   if(!f)return;   // unknown lighting code: the sun lights it without a shadow
    shader.uniforms.sunCascadeFar=uniform;shader.defines=shader.defines||{};shader.defines.SUN_CASCADES=count;
-   shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',chunk).replace('#include <common>','#include <common>\nuniform float sunCascadeFar[ '+count+' ];');
+   shader.fragmentShader=f.replace('#include <common>','#include <common>\nuniform float sunCascadeFar[ '+count+' ];');
   };
-  material.customProgramCacheKey=function(){return (key?key.call(this):'')+'|sun-cascades-'+count;};
+  material.onBeforeCompile=hook;material.userData.sunCascadeHook=hook;
+  if(!String(key?.call?.(material)||'').includes('|sun-cascades-'))material.customProgramCacheKey=function(){return (key?key.call(this):'')+'|sun-cascades-'+count;};
   material.needsUpdate=true;
  }
  // Slope-scaled depth offset in the shadow render: surfaces the sun hits at a shallow angle are
@@ -168,14 +176,17 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  // Front faces still cast, so open and single-sided objects keep their shadows; cut-outs keep
  // working (three copies alpha, maps and side onto it per object).
  const slope=new THREE.MeshDepthMaterial({polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2});
- function patchScene(){scene.traverse(n=>{if(!n.isMesh)return;if(n.castShadow&&!n.customDepthMaterial){n.customDepthMaterial=slope;n.userData.slopeShadow=true;}for(const m of [].concat(n.material||[]))patch(m);});}
+ let meshCount=-1;
+ // Patches new materials and casters; objects added or removed since: the bounds are measured again.
+ function patchScene(){let count=0;scene.traverse(n=>{if(!n.isMesh)return;count++;if(n.castShadow&&!n.customDepthMaterial){n.customDepthMaterial=slope;n.userData.slopeShadow=true;}for(const m of [].concat(n.material||[]))patch(m);});
+  if(count!==meshCount){meshCount=count;if(typeof setBounds==='function'){setBounds();last.fill('');}}}
  function setBounds(){
   bounds.makeEmpty();casters.makeEmpty();scene.updateWorldMatrix(true,true);
   scene.traverseVisible(n=>{if(!n.isMesh||n.userData.webSelectionOverlay||(n.name==='ground'&&n.geometry?.type==='CircleGeometry'))return;bounds.expandByObject(n);if(n.castShadow)casters.expandByObject(n);});
  }
  sun.castShadow=false;sun.userData.sunCascades=true;
  patchScene();setBounds();
- return {lights,group,
+ return {lights,group,patchScene,
   refresh(){patchScene();setBounds();last.fill('');},
   // Fit each cascade to its slice of the view; returns whether a shadow map must be redrawn.
   update(){
@@ -187,7 +198,8 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
     const height=Math.max(casters.max.y-Math.min(casters.min.y,bounds.min.y),.1),rise=Math.max(-f.y,1e-3),run=Math.hypot(f.x,f.z)||1e-3;
     const length=Math.min(height*10,height*run/rise);
     reach.copy(casters);reach.min.y=Math.min(casters.min.y,bounds.min.y);reach.expandByVector(corner.set(length,0,length));
-    reach.intersect(bounds);if(reach.isEmpty())reach.copy(casters);
+    // Not clipped to the scene's other bounds: a long shadow can fall on ground that is not a
+    // mesh of the scene (the 3D tab's ground disc is left out of the bounds).
    }
    if(Math.abs(f.y)>.9999)f.x+=1e-4;
    r.crossVectors(up,f.clone().negate()).normalize();u.crossVectors(f.clone().negate(),r);

@@ -60,6 +60,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
   add(world);
   for (const object of extra) if (object && object.visible) add(object);
   for (const object of scene.children) if (object.isLight || scene.children.some(l => l.isLight && l.target === object)) add(object);
+  // The 3D tab's sun casts through its cascades there; the exported sun casts as before.
+  for (const [original, copy] of copies) if (original.userData?.sunCascades) { copy.castShadow = true; delete copy.userData.sunCascades; }
   for (const [original, copy] of copies) if (original.isLight && original.target) {
     if (!copies.has(original.target)) add(original.target);
     copy.target = copies.get(original.target);

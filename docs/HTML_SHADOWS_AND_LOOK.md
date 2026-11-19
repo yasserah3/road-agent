@@ -19,6 +19,14 @@ Each cascade is fitted to its slice of the view. Each pixel takes the sun's shad
 
 Code: `ui/web-lighting.js` (`createSunCascades`, `createWebShadowController`).
 
+**The 3D tab uses the same cascades** (`ui/view3d.js`):
+
+- They update every frame as the camera moves; shadow maps are redrawn only when a cascade moves or the sun changes, and every frame while traffic runs.
+- Objects added to the scene are picked up a few times a second.
+- The road materials' relief shader keeps its own shadow term and gets the cascades too.
+- Exported scenes still get a normally casting sun.
+- A shadow can reach up to 10 times its caster's height, also over the 3D tab's ground disc.
+
 ## Look (film, grade, LUT)
 
 The export carries the 3D tab's look: the film response, exposure, white balance, contrast, colour grading and the LUT data itself.
