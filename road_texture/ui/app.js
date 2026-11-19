@@ -2140,7 +2140,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const plan=S.gen.mask?.plan;surfBox.hidden=!plan;if(!plan)return;
     let slots=[];try{slots=window.importedSceneSlots?window.importedSceneSlots(plan.scene):[];}catch(error){islSay(error.message);}
     const old=sq('[data-slot]').value;
-    sq('[data-slot]').replaceChildren(...slots.map(s=>new Option(`${s.name} · ${s.area_m2.toLocaleString('en-US')} m² seen from above`,s.key)));
+    sq('[data-slot]').replaceChildren(...slots.map(s=>new Option(`${s.name}${s.objects?.length?' · '+(s.objects.length>2?s.objects.slice(0,2).join(', ')+' +'+(s.objects.length-2):s.objects.join(', ')):''} · ${s.area_m2.toLocaleString('en-US')} m²`,s.key)));
     if(slots.some(s=>s.key===old))sq('[data-slot]').value=old;
     sq('[data-find]').disabled=!slots.length;if(!slots.length&&!sq('[data-isl]').textContent)islSay('Open this scene in the 3D tab to list its material slots.');
   }
