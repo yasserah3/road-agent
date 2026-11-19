@@ -46,3 +46,44 @@ class RevalidatedFileTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NarrowIndexTests(unittest.TestCase):
+    def glb(self, faces, verts):
+        import tempfile, json, struct
+        from app import model3d as M3
+        pos = np.random.default_rng(1).random((verts, 3))
+        meshes = [{'name': 'm', 'primitives': [{'positions': pos, 'normals': np.tile([0, 1.0, 0], (verts, 1)), 'indices': faces, 'material': 0}]}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'm.glb'
+            M3.write_glb_scene(path, meshes, [{'name': 'x', 'pbrMetallicRoughness': {}}], [])
+            raw = path.read_bytes()
+        n = struct.unpack_from('<I', raw, 12)[0]
+        return json.loads(raw[20:20 + n]), raw[20 + n + 8:]
+
+    def triangles(self, d, b):
+        a = d['accessors'][d['meshes'][0]['primitives'][0]['indices']]; v = d['bufferViews'][a['bufferView']]
+        dtype = {5123: '<u2', 5125: '<u4'}[a['componentType']]
+        return a['componentType'], np.frombuffer(b, dtype, a['count'], v.get('byteOffset', 0) + a.get('byteOffset', 0)).astype(np.int64)
+
+    def test_written_models_use_16_bit_triangle_lists_when_they_fit_and_32_bit_otherwise(self):
+        small = np.random.default_rng(2).integers(0, 1000, (500, 3))
+        kind, values = self.triangles(*self.glb(small, 1000)); self.assertEqual(kind, 5123); np.testing.assert_array_equal(values, small.reshape(-1))
+        big = np.random.default_rng(3).integers(0, 70000, (500, 3))
+        kind, values = self.triangles(*self.glb(big, 70000)); self.assertEqual(kind, 5125); np.testing.assert_array_equal(values, big.reshape(-1))
+
+    def test_a_merged_scene_narrows_32_bit_lists_without_changing_a_triangle(self):
+        from app.gltf_subset import narrow_indices
+        faces = np.random.default_rng(4).integers(0, 900, (300, 3))
+        flat = faces.reshape(-1).astype('<u4')
+        pos = np.zeros((900, 3), '<f4')
+        binary = pos.tobytes() + flat.tobytes()
+        d = {'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'mesh': 0}],
+             'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1}]}],
+             'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 900, 'type': 'VEC3'}, {'bufferView': 1, 'componentType': 5125, 'count': flat.size, 'type': 'SCALAR'}],
+             'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': len(pos.tobytes())}, {'buffer': 0, 'byteOffset': len(pos.tobytes()), 'byteLength': len(flat.tobytes())}],
+             'buffers': [{'byteLength': len(binary)}]}
+        out, b = narrow_indices(d, binary)
+        kind, values = self.triangles(out, b)
+        self.assertEqual(kind, 5123); np.testing.assert_array_equal(values, flat)
+        self.assertLess(len(b), len(binary)); self.assertEqual(d['accessors'][1]['componentType'], 5125, 'the input is not changed')

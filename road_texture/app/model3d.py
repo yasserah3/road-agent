@@ -529,7 +529,10 @@ def write_glb_scene(path, meshes, materials, images):
                 # the normal map's frame, stored so every viewer reads it the same way
                 tan = _tangents(p["positions"], p["normals"], p["uv0"], p["indices"])
                 attrs["TANGENT"] = add_acc(tan.astype(np.float32), 5126, "VEC4", 34962)
-            idx = add_acc(p["indices"].astype(np.uint32).reshape(-1), 5125, "SCALAR", 34963)
+            flat = np.asarray(p["indices"]).reshape(-1)
+            # 16-bit where every index fits (lossless, half the bytes), 32-bit otherwise
+            idx = (add_acc(flat.astype(np.uint16), 5123, "SCALAR", 34963) if flat.size and int(flat.max()) < 65535
+                   else add_acc(flat.astype(np.uint32), 5125, "SCALAR", 34963))
             prims.append({"attributes": attrs, "indices": idx, "material": p["material"]})
         gl_meshes.append({"name": m["name"], "primitives": prims})
         if m.get("instances"):

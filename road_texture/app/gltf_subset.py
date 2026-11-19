@@ -85,3 +85,46 @@ def compact(document,binary):
             node['extensions']['EXT_mesh_gpu_instancing']['attributes']={key:maps['accessors'][value] for key,value in attributes.items()}
     d['buffers']=[{'byteLength':len(blob)}]
     return d,bytes(blob)
+
+
+def narrow_indices(document, binary):
+    """
+    Triangle lists stored as 32-bit numbers rewritten as 16-bit wherever every index is under
+    65,535: lossless (the same triangles), about a quarter smaller on most building and object
+    meshes. Shared, strided, sparse or compressed index data is left as it is.
+    """
+    import numpy as np
+    d = copy.deepcopy(document)
+    views = {}
+    for a in d.get('accessors', []):
+        if 'bufferView' in a:
+            views[a['bufferView']] = views.get(a['bufferView'], 0) + 1
+    tail, done, changed = bytearray(binary), set(), False
+    for mesh in d.get('meshes', []):
+        for p in mesh['primitives']:
+            i = p.get('indices')
+            if i is None or i in done or p.get('extensions', {}).get('KHR_draco_mesh_compression'):
+                continue
+            done.add(i)
+            a = d['accessors'][i]
+            if a.get('componentType') != 5125 or a.get('type') != 'SCALAR' or a.get('sparse') or 'bufferView' not in a or not a.get('count'):
+                continue
+            v = d['bufferViews'][a['bufferView']]
+            if v.get('byteStride') or views.get(a['bufferView'], 0) != 1:
+                continue
+            start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            if start + 4 * a['count'] > len(binary):
+                continue
+            values = np.frombuffer(binary, dtype='<u4', count=a['count'], offset=start)
+            if int(values.max()) >= 65535:
+                continue
+            tail.extend(b'\0' * ((-len(tail)) % 4))
+            v['byteOffset'], v['byteLength'] = len(tail), 2 * a['count']
+            tail.extend(values.astype('<u2').tobytes())
+            a.pop('byteOffset', None)
+            a['componentType'] = 5123
+            changed = True
+    if not changed:
+        return document, binary
+    d['buffers'] = [{'byteLength': len(tail)}]
+    return compact(d, bytes(tail))       # drops the 32-bit copies no view points at any more
