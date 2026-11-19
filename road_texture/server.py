@@ -1834,6 +1834,11 @@ def _placement_list(raw):
             if isinstance(p.get("auto"), dict):
                 q["auto"] = AP.settings(p["auto"])
                 q["items"] = AP.item_list(p.get("items"))
+            # copies scattered on islands of a material slot of an imported scene (app/scene_plants.py)
+            if isinstance(p.get("surface"), dict):
+                from app import scene_plants as SPL
+                q["surface"] = SPL.surface_settings(p["surface"])
+                q["items"] = SPL.surface_items(p.get("items"))
             # a layout (app/layout.py): an object on every building of a coordinates area, as laid
             if isinstance(p.get("layout"), dict):
                 from app import layout as LY

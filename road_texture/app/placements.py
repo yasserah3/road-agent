@@ -90,6 +90,14 @@ def copies_of(p, objects, packages, mpp_mask):
             a = float(it["a"]) - 90.0 * (int(meta.get("turn", 0)) % 4) + float(turns.get(it["id"], 0.0))
             out.append((oid, np.array([it["x"], it["y"]], float) * mpp_mask, math.radians(a), it["id"], (sw, sd)))
         return out, {"ids": [it["id"] for it in p.get("items") or []]}
+    if isinstance(p.get("surface"), dict):
+        # scattered on islands of a material slot (app/scene_plants.py): as laid, each copy with
+        # its own turn and scale
+        quarter = lambda oid: 90.0 * (int(objects[oid]["meta"].get("turn", 0)) % 4)
+        items = p.get("items") or []
+        out = [(it["object"], np.array([it["x"], it["y"]], float) * mpp_mask, math.radians(float(it.get("a", 0.0)) - quarter(it["object"])),
+                it["id"], float(it.get("s", 1.0))) for it in items if it["object"] in objects]
+        return out, {"ids": [it["id"] for it in items]}
     if isinstance(p.get("auto"), dict):
         # an automatic placement (app/autoplace.py): its objects as laid on the islands, each
         # with its X along its side and its front to the street, with its own extra turn; empties

@@ -830,6 +830,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   // a street mask to generate from: a loaded alpha map, or an area's alpha from its coordinates
   async function useGenMask(rec){
       const otherMask = !S.gen.mask || S.gen.mask.id !== rec.id;
+      if(otherMask) window.dispatchEvent(new Event('gen-mask-changed'));
       S.gen.mask = rec; S.gen.junctions = null;
       $('#satTexBox').hidden = !(rec.coords && rec.coords.key);
       // another mask: the speed-up files of other masks' textures go (app/caches.py)
@@ -2103,7 +2104,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   scenePlanPanel.innerHTML='<div class="panel-h">Imported 3D scene</div><div class="panel-b"><p class="note" data-scene></p><button type="button" class="btn" data-use>Show it as the map for placing</button><p class="note">The scene seen from straight above becomes the map. Place plants (Foliage) and objects on it with the usual tools: rectangles, curves, random turn and scale. They appear on the scene in the 3D tab, each set on the surface below it (ground or roof), and go out with its HTML export.</p><p class="note" data-status role="status"></p></div>';
   $('#pane-generate > aside').prepend(scenePlanPanel);
   let openScene=null;
-  addEventListener('imported-scene-open',e=>{openScene=e.detail;scenePlanPanel.hidden=!openScene;if(openScene)scenePlanPanel.querySelector('[data-scene]').textContent=`${openScene.name||'Imported scene'} · ${openScene.objects} object${openScene.objects===1?'':'s'}, open in the 3D tab.`;});
+  addEventListener('imported-scene-open',e=>{openScene=e.detail;setTimeout(()=>{if(S.gen.mask?.plan)surfSlots();});scenePlanPanel.hidden=!openScene;if(openScene)scenePlanPanel.querySelector('[data-scene]').textContent=`${openScene.name||'Imported scene'} · ${openScene.objects} object${openScene.objects===1?'':'s'}, open in the 3D tab.`;});
   scenePlanPanel.querySelector('[data-use]').onclick=async()=>{
     const button=scenePlanPanel.querySelector('[data-use]'),say=t=>scenePlanPanel.querySelector('[data-status]').textContent=t;
     if(!openScene||!window.importedScenePlan)return;
@@ -2112,11 +2113,99 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       const plan=await window.importedScenePlan(),fd=new FormData();
       fd.append('scene',plan.scene.id);fd.append('frame',JSON.stringify(plan.frame));fd.append('name',plan.scene.name);fd.append('picture',plan.blob,'plan.jpg');
       const rec=await api('/api/scene-plans',{method:'POST',body:fd});rec.img=await loadImage(API+rec.picture_url);
-      await useGenMask(rec);
+      await useGenMask(rec);surfReset();surfSlots();
       say(`Shown: ${(plan.frame.width*plan.frame.mpp).toFixed(0)} × ${(plan.frame.height*plan.frame.mpp).toFixed(0)} m. Select a plant in Foliage and press Place on the map.`);
     }catch(error){say('Could not show the scene: '+error.message);log('Imported scene map: '+error.message,'bad');}
     button.disabled=false;
   };
+  // Scatter on material islands: a material slot of the scene, its separate patches seen from
+  // above (ui/scene-islands.js, measured in the 3D tab), the ones you choose on the map filled
+  // with copies of the selected plant, a spacing apart, each turned and scaled at random.
+  const SURF={islands:null,slot:null,chosen:new Set(),canvas:null,picking:false};
+  const surfBox=document.createElement('div');surfBox.hidden=true;surfBox.innerHTML=`<div style="font-weight:600;margin:10px 0 4px">Scatter on material islands</div>
+    <p class="note">Choose a material slot of the scene and find its islands: each separate patch of that material seen from above. Click islands on the map to choose them, then scatter the selected plant on them.</p>
+    <label class="note">Material slot<select data-slot style="width:100%" aria-label="Material slot"></select></label>
+    <div class="btn-row"><button type="button" class="btn secondary" data-find>Find its islands</button><button type="button" class="btn secondary" data-pick aria-pressed="false" disabled>Choose on the map</button></div>
+    <div class="btn-row"><button type="button" class="btn secondary" data-all disabled>All islands</button><button type="button" class="btn secondary" data-none disabled>None</button></div>
+    <p class="note" data-isl role="status"></p>
+    <div class="field"><label for="surfSpacing">Spacing (m)</label><input type="number" id="surfSpacing" value="4" min="0.2" step="0.1"></div>
+    <div class="field"><label for="surfScale">Random scale</label><span style="display:flex;gap:4px"><input type="number" id="surfScale0" value="0.85" min="0.05" step="0.05" aria-label="Smallest scale"><input type="number" id="surfScale1" value="1.15" min="0.05" step="0.05" aria-label="Largest scale"></span></div>
+    <div class="field"><label for="surfTurn">Random turn (°)</label><span style="display:flex;gap:4px"><input type="number" id="surfTurn" value="0" step="5" aria-label="Turn from"><input type="number" id="surfTurn1" value="360" step="5" aria-label="Turn to"></span></div>
+    <div class="btn-row"><button type="button" class="btn" data-scatter disabled>Scatter the selected plant</button><button type="button" class="btn secondary" data-reseed disabled>New random</button></div>`;
+  scenePlanPanel.querySelector('.panel-b').append(surfBox);
+  const sq=s=>surfBox.querySelector(s),islSay=t=>sq('[data-isl]').textContent=t;
+  function surfReset(){SURF.islands=null;SURF.canvas=null;SURF.chosen.clear();SURF.picking=false;sq('[data-pick]').setAttribute('aria-pressed','false');surfButtons();scheduleOverlay();}
+  function surfButtons(){const has=!!SURF.islands;sq('[data-pick]').disabled=sq('[data-all]').disabled=sq('[data-none]').disabled=!has;sq('[data-scatter]').disabled=sq('[data-reseed]').disabled=!has||!SURF.chosen.size;}
+  function surfSlots(){
+    const plan=S.gen.mask?.plan;surfBox.hidden=!plan;if(!plan)return;
+    let slots=[];try{slots=window.importedSceneSlots?window.importedSceneSlots(plan.scene):[];}catch(error){islSay(error.message);}
+    const old=sq('[data-slot]').value;
+    sq('[data-slot]').replaceChildren(...slots.map(s=>new Option(`${s.name} · ${s.area_m2.toLocaleString('en-US')} m² seen from above`,s.key)));
+    if(slots.some(s=>s.key===old))sq('[data-slot]').value=old;
+    sq('[data-find]').disabled=!slots.length;if(!slots.length&&!sq('[data-isl]').textContent)islSay('Open this scene in the 3D tab to list its material slots.');
+  }
+  // the islands as a picture over the map: chosen ones green, the others blue
+  function surfPaint(){
+    const I=SURF.islands;if(!I){SURF.canvas=null;return;}
+    const c=document.createElement('canvas');c.width=I.width;c.height=I.height;const ctx=c.getContext('2d'),img=ctx.createImageData(I.width,I.height);
+    for(let i=0;i<I.labels.length;i++){const id=I.labels[i];if(!id)continue;const on=SURF.chosen.has(id);img.data[i*4]=on?70:60;img.data[i*4+1]=on?220:150;img.data[i*4+2]=on?110:255;img.data[i*4+3]=on?140:90;}
+    ctx.putImageData(img,0,0);SURF.canvas=c;
+  }
+  function drawSurfaceIslands(ctx,v){
+    if(!SURF.canvas||!S.gen.mask?.plan)return;
+    ctx.save();ctx.imageSmoothingEnabled=false;ctx.drawImage(SURF.canvas,v.ox,v.oy,SURF.canvas.width*v.k,SURF.canvas.height*v.k);ctx.restore();
+    const labels=[];for(const i of SURF.islands.islands){const w=(i.box[2]-i.box[0])*v.k;if(w<18*v.dpr)continue;labels.push([i.cx*v.k+v.ox,i.cy*v.k+v.oy,Math.max(9*v.dpr,Math.min(14*v.dpr,w/6)),String(i.id),SURF.chosen.has(i.id)?'#d7ffe2':'#e3f2ff']);}
+    overlayLabels(ctx,labels,.25);
+  }
+  addEventListener('gen-mask-changed',()=>{surfReset();setTimeout(surfSlots);});
+  function surfInfo(){
+    const I=SURF.islands;if(!I)return;
+    const area=I.islands.filter(i=>SURF.chosen.has(i.id)).reduce((t,i)=>t+i.area_m2,0);
+    islSay(`${I.islands.length} island${I.islands.length===1?'':'s'} of ${SURF.slot.name}; ${SURF.chosen.size} chosen (${Math.round(area).toLocaleString('en-US')} m²).${SURF.picking?' Click islands on the map to choose or drop them.':''}`);
+    surfButtons();
+  }
+  sq('[data-find]').onclick=()=>{
+    const plan=S.gen.mask?.plan,key=sq('[data-slot]').value;if(!plan||!key)return;
+    islSay('Finding the islands…');
+    setTimeout(()=>{try{
+      SURF.islands=window.importedSceneIslands(plan.scene,key,{x0:plan.x0,z0:plan.z0,mpp:plan.mpp,width:S.gen.mask.width,height:S.gen.mask.height});
+      SURF.slot={key,name:sq('[data-slot]').selectedOptions[0].textContent.split(' · ')[0]};SURF.chosen.clear();
+      SURF.picking=true;sq('[data-pick]').setAttribute('aria-pressed','true');surfPaint();surfInfo();scheduleOverlay();
+      if(!SURF.islands.islands.length)islSay('No surface of this material faces up: nothing to scatter on.');
+    }catch(error){islSay(error.message);}},20);
+  };
+  sq('[data-pick]').onclick=()=>{SURF.picking=!SURF.picking;sq('[data-pick]').setAttribute('aria-pressed',String(SURF.picking));surfInfo();};
+  sq('[data-all]').onclick=()=>{SURF.islands.islands.forEach(i=>SURF.chosen.add(i.id));surfPaint();surfInfo();scheduleOverlay();};
+  sq('[data-none]').onclick=()=>{SURF.chosen.clear();surfPaint();surfInfo();scheduleOverlay();};
+  genVp.canvas.addEventListener('click',e=>{
+    if(!SURF.picking||!SURF.islands||!S.gen.mask?.plan||(genVp.wasDrag&&genVp.wasDrag()))return;
+    const r=genVp.canvas.getBoundingClientRect(),f=shown(),x=Math.floor((e.clientX-r.left)/r.width*genVp.canvas.width/f),y=Math.floor((e.clientY-r.top)/r.height*genVp.canvas.height/f);
+    const I=SURF.islands;if(x<0||y<0||x>=I.width||y>=I.height)return;const id=I.labels[y*I.width+x];if(!id)return;
+    e.stopImmediatePropagation();if(SURF.chosen.has(id))SURF.chosen.delete(id);else SURF.chosen.add(id);surfPaint();surfInfo();scheduleOverlay();
+  },true);
+  async function surfScatter(reseed){
+    const plan=S.gen.mask?.plan,I=SURF.islands;if(!plan||!I||!SURF.chosen.size)return;
+    const current=S.gen.placements[S.gen.plSel],again=current?.surface&&current.surface.slot===SURF.slot.key?current:null;
+    const oid=again?.object||S.gen.folSel||S.gen.objSel,pk=again?.package?pkgById(again.package):null,o=objById(oid);
+    if(!o&&!pk){islSay('Select a plant in Foliage (or an object) first.');return;}
+    const spacing=Math.max(.2,+$('#surfSpacing').value||4),s0=Math.max(.05,+$('#surfScale0').value||1),s1=Math.max(s0,+$('#surfScale1').value||s0),t0=+$('#surfTurn').value||0,t1=+$('#surfTurn1').value||0;
+    const seed=reseed||!again?(Math.random()*4294967296)>>>0:again.surface.seed;
+    const {scatter}=await import('./scene-islands.js');
+    const points=scatter(I,[...SURF.chosen],{spacing:spacing/plan.mpp,seed,max:20000});
+    let r=seed||1;const rnd=()=>{r=(r*1664525+1013904223)>>>0;return r/4294967296;};
+    const slots=pk?pk.slots.filter(sl=>objById(sl.object)):null,total=slots?slots.reduce((t,sl)=>t+(sl.weight||1),0):0;
+    const pickObject=()=>{if(!slots)return o.id;let u=rnd()*total;for(const sl of slots){u-=sl.weight||1;if(u<=0)return sl.object;}return slots.at(-1).object;};
+    const items=points.map(q=>({id:q.id,object:pickObject(),x:q.x,y:q.y,a:t0+rnd()*(t1-t0),s:s0+rnd()*(s1-s0)}));
+    const cx=items.length?items.reduce((t,i)=>t+i.x,0)/items.length:S.gen.mask.width/2,cy=items.length?items.reduce((t,i)=>t+i.y,0)/items.length:S.gen.mask.height/2;
+    const surface={slot:SURF.slot.key,slot_name:SURF.slot.name,islands:[...SURF.chosen],spacing_m:spacing,seed,scale:[s0,s1],rotate:[t0,t1]};
+    const plant=pk?!!pk.foliage:!!o.foliage;
+    const p=again||{...(pk?{package:pk.id,seed,length:0}:{object:o.id}),angle:0,nx:1,ny:1,gap_x:0,gap_y:0,...(plant?{foliage:true}:{})};
+    Object.assign(p,{cx,cy,surface,items});
+    if(!again){S.gen.placements.push(p);S.gen.plSel=S.gen.placements.length-1;}
+    log(`Scattered ${items.length.toLocaleString('en-US')} ${pk?pk.name:o.name} on ${SURF.chosen.size} island${SURF.chosen.size===1?'':'s'} of ${SURF.slot.name}, ${spacing} m apart.${items.length>=20000?' (the most one scatter lays: 20,000)':''}`,'ok');
+    renderObjList();drawBridges();scheduleOverlay();saveScatter();
+  }
+  sq('[data-scatter]').onclick=()=>surfScatter(false);sq('[data-reseed]').onclick=()=>surfScatter(true);
   function showLinkedPlan(){
     const objects=window.linkedSceneMap?.objects||[];if(!objects.length)return;
     if(S.gen.mask){linkedPlanShown=false;genVp.show(S.gen.mask.img,'Map + HTML objects');drawBridges();return;}
@@ -2134,7 +2223,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const labels=[];for(const object of data.objects){const b=object.bounds,p=data.projectPoint([b[0],b[1]],frame),q=data.projectPoint([b[2],b[3]],frame);if(!inView(v,[...p,...q]))continue;const x=p[0]*v.k+v.ox,y=p[1]*v.k+v.oy,w=(q[0]-p[0])*v.k,h=(q[1]-p[1])*v.k;ctx.fillStyle='rgba(67,191,235,.23)';ctx.strokeStyle='#63d3ff';ctx.lineWidth=Math.max(1,v.dpr);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);if(w>35*v.dpr&&h>16*v.dpr)labels.push([x+w/2,y+h/2,Math.max(9*v.dpr,Math.min(13*v.dpr,w/8)),object.name,'#e8f9ff']);}overlayLabels(ctx,labels,.2);
   }
   function drawOverlay(){
-    const want = linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
+    const want = !!(SURF.canvas && S.gen.mask?.plan) || linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
                                   || (PAREA.data && (PAREA.on || PAREA.sel.size > 0)) || layShown());
     ovl.hidden = !want;
     if(!want) return;
@@ -2159,6 +2248,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     drawLanesOn(ctx, v);
     drawHighwayGroups(ctx, v);
     drawHTMLObjects(ctx,v);
+    drawSurfaceIslands(ctx,v);
   }
   // a line (mask pixels) as a path on the overlay, its points closer than half a pixel there left out
   function tracePath(ctx, v, pts, close){
@@ -4568,6 +4658,18 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       });
       return { auto: true, layout: true, slots: Object.values(slots), copies };
     }
+    if(p.surface){
+      // scattered on islands of a material slot of an imported scene: as laid, each with its own
+      // turn and scale (app/placements.py)
+      const slots = p.package ? pkgSlots(pkgById(p.package)) : null, copies = [];
+      (p.items || []).forEach(it => {
+        const o = objById(it.object); if(!o) return;
+        const [w, d] = objSize(o), s = it.s || 1, slot = slots ? slots.find(sl => sl.o.id === it.object) || null : null;
+        const c = copyAt(it.x, it.y, (it.a - 90 * ((o.turn || 0) % 4)) * DEG, w * s, d * s, slot, it.id);
+        c.onRoad = false; copies.push(c);
+      });
+      return { auto: true, pkg: !!p.package, slots, copies };
+    }
     if(p.auto){
       // an automatic placement: the objects it laid on the islands, as the 3D export takes them
       // (app/placements.py). "a" is where the front (+Y) faces: a quarter-turned object's frame
@@ -5068,6 +5170,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       + (p.package ? (pk ? `package ${pk.name}` : 'missing package') : (o ? o.name : 'missing object')) + (curve ? ', curved' : '');
     $('#btnShuffle').hidden = !p.package;
     if(p.layout){ renderLayoutBox(p, g0); return; }
+    if(p.surface){
+      $('#plTitle').textContent = `${p.foliage ? 'Foliage placement' : 'Placement'} ${S.gen.plSel + 1}: scattered on ${p.surface.slot_name || 'a material'}`;
+      $('#plCurveBox').hidden = true; $('#btnCurve').hidden = true; $('#btnShuffle').hidden = true;
+      $('#plInfo').textContent = `${(p.items || []).length} copies on ${p.surface.islands.length} island${p.surface.islands.length === 1 ? '' : 's'} of ${p.surface.slot_name || 'the slot'}, ${p.surface.spacing_m} m apart. Use Imported 3D scene → Scatter on material islands to scatter again.`;
+      return;
+    }
     if(p.auto){ renderAutoBox(p, g0, o, pk, onRoad); return; }
     $('#gapXLabel').textContent = curve ? 'Gap along the line (m)' : 'Gap along X (m)';
     $('#gapYLabel').textContent = curve ? 'Gap between rows (m)' : 'Gap along Y (m)';
@@ -5422,7 +5530,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   // only what is in view: a city takes thousands of them
   const AUTO_DEFAULT = { weight: 1, islands: 'all', setback: 3, gap: 2 };
   // a placement laid copy by copy: an automatic one (on the islands) or a layout (on the buildings)
-  function laid(p){ return !!(p && (p.auto || p.layout)); }
+  function laid(p){ return !!(p && (p.auto || p.layout || p.surface)); }
   const autoOf = p => ({ ...AUTO_DEFAULT, ...(p.auto || {}) });
   const autoAsk = new WeakMap(), autoNote = new WeakMap(), autoTimer = new WeakMap(), autoLaidFor = new WeakMap(), autoKey = new WeakMap();
   const AUTO_BIG = 200;                 // islands from which the console follows the laying (a city: a few seconds)

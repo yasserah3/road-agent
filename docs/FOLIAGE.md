@@ -66,6 +66,28 @@ count depends on how many trees are near the camera.
 A scene keeps one plan and its scale. If the scene grows, the plan grows round it, and the
 saved placements move by the same number of pixels, so they stay where they were drawn.
 
+## Scattering on material islands
+
+With an imported scene's plan shown in the Generate tab, the **Imported 3D scene** panel has a
+section called **Scatter on material islands**:
+
+1. **Material slot** lists the scene's materials that face up, largest first, with their area
+   seen from above.
+2. **Find its islands.** The 3D tab draws that material's upward-facing triangles into the
+   plan. Walls and steep faces are left out. Each separate patch is an island, numbered from
+   the largest (`ui/scene-islands.js`).
+3. The islands show on the map: chosen ones in green, the others in blue. **Choose on the map**
+   is on, so a click on an island chooses it or drops it. You can also use **All islands** or
+   **None**.
+4. Set the **Spacing** (metres between copies), the **Random scale** and the **Random turn**.
+   Then press **Scatter the selected plant**. It uses the plant selected in Foliage, or an
+   object, or a plant package, whose plants are then mixed by weight. The chosen islands are
+   filled by dart throwing: copies land at random spots inside them, never closer than the
+   spacing. **New random** scatters again with a new seed.
+5. The result is one placement that keeps its copies as laid (`"surface"`, with `items`).
+   Scattering again while it is selected replaces its copies. In the 3D tab each copy is set on
+   the surface below it.
+
 ## The 3D tab and the HTML export
 
 - **Generated scenes.** The copies of every optimised plant are taken out of the model and
