@@ -266,3 +266,37 @@ What remains is mostly the geometry library's own work: unions, buffers and diff
 
 Note: patches of a large map already build in parallel worker processes. The new threads
 matter most for a scene built in one piece, and for the last patch building alone.
+
+## Done: step 5 (HTML export, the same package)
+
+**First, a correction.** The 50–104 s measured for the HTML export was mostly not the export.
+Timers inside the export show the click handler starts about 88 s after the click, because the
+test machine draws the 300-villa scene with a software GPU (SwiftShader). In a profile of that
+wait, 48 of 50 s are native GPU work (draws and shader compiles). On a real graphics card those
+frames take milliseconds. The export itself took **15.3 s**.
+
+| Phase (300-villa imported scene, folder export) | Before | After |
+|---|---|---|
+| Snapshot of the scene | 0.2 s | 0.2 s |
+| Mesh compression (300 meshes) | 8.6 s | **4.0 s** |
+| Floors and texture step | 0.9 s | 0.9 s |
+| Packaging and archive | 5.7 s | **3.9 s** |
+| **Export total** | **15.3 s** | **9.0 s** |
+
+- **Mesh compression on several cores.** A pool of up to 4 workers (cores − 1) instead of one.
+  Each mesh is packed the same way whichever worker takes it, and the results are stored in the
+  original order.
+- **Base64.** The browser's own `Uint8Array.toBase64` where it exists, otherwise `btoa` over
+  4 KB pieces, instead of spreading 32,768 arguments into `String.fromCharCode`. The text is the
+  same (checked in Chromium on random data of every length).
+- **No re-escaping.** Base64 has no character JSON escapes, so the payload is written as
+  `"…"` directly instead of passing through `JSON.stringify`.
+- **ZIP CRC.** An indexed loop instead of a byte iterator. Same CRC.
+
+Checked: the package from the new code was compared with the old one, file by file, with each
+resource decoded. All 1,243 files are identical. Only the random IDs differ, which each export
+already gets fresh, and the export's own timing note (4 ms vs 5 ms). The ZIP file order is the
+same. `tests/export-speed.test.mjs` covers the base64 and CRC.
+
+Tried and dropped: compressing several package resources at once. The time is main-thread
+JavaScript, so it gained nothing.

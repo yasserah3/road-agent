@@ -86,7 +86,7 @@ export async function zipWebFiles(files,progress=()=>{}){
  let fileIndex=0;for(const [path,blob] of files){
   progress(`Archiving file ${++fileIndex} / ${files.size}…`);
   if(blob.size>0xffffffff)throw new Error('A package asset exceeds the ZIP size limit.');
-  let crc=0xffffffff;for await(const bytes of blob.stream())for(const byte of bytes)crc=table[(crc^byte)&255]^(crc>>>8);crc=(crc^0xffffffff)>>>0;
+  let crc=0xffffffff;for await(const bytes of blob.stream())for(let i=0,n=bytes.length;i<n;i++)crc=table[(crc^bytes[i])&255]^(crc>>>8);crc=(crc^0xffffffff)>>>0;
   const name=new TextEncoder().encode(path),local=header(30,0x04034b50),v=new DataView(local.buffer);v.setUint16(4,20,true);v.setUint32(14,crc,true);v.setUint32(18,blob.size,true);v.setUint32(22,blob.size,true);v.setUint16(26,name.length,true);
   parts.push(local,name,blob);const directory=header(46,0x02014b50),d=new DataView(directory.buffer);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint32(16,crc,true);d.setUint32(20,blob.size,true);d.setUint32(24,blob.size,true);d.setUint16(28,name.length,true);d.setUint32(42,offset,true);central.push(directory,name);offset+=30+name.length+blob.size;
  }
@@ -99,7 +99,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{}){
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
- const resource=async value=>{const path='objects/resource-'+serial+++'.js';const {header,blocks}=await encodeWebState({format:'road-resource',value});files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',':''),JSON.stringify(block.slice(block.indexOf('>')+1,block.indexOf('</script>')))]),']};'],{type:'text/javascript'}));return path;};
+ const resource=async value=>{const path='objects/resource-'+serial+++'.js';const {header,blocks}=await encodeWebState({format:'road-resource',value});files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',"':'"'),block.slice(block.indexOf('>')+1,block.indexOf('</script>')),'"']),']};'],{type:'text/javascript'}));return path;};
  const manifest={cacheKey:crypto.randomUUID(),sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
  for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh]);manifest.resources[entry.id]=record;}
  for(const patch of plan.patches)manifest.patches.push(await resource(patch));

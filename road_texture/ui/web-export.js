@@ -7,7 +7,7 @@ import {sanitizeObjectInfo,indexSceneObjects} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
 import {packable, unpackMeshes} from './mesh-pack.js';
-import {packExportGeometry} from './mesh-pack-client.js';
+import {packExportGeometry, PACK_WORKERS} from './mesh-pack-client.js';
 import {encodeWebState,readWebState} from './web-state.js';
 import {preserveExportTextures} from './export-textures.js';
 export {unpackMeshes};
@@ -172,13 +172,19 @@ export async function packWebMeshes(state, progress = () => {}) {
   const pending = state.pendingMeshes;
   if (!pending?.size) return state;
   const meshes = state.scene.rtaMeshes = state.scene.rtaMeshes || {};
-  let done = 0;
-  for (const [key, {geometry, worldScale, reorder}] of pending) {
-    progress(done++, pending.size, geometry.attributes.position.count);
-    const packed = await packExportGeometry(geometry, worldScale, {reorder});
-    if (!packed) throw new Error('A large mesh could not be packed for the HTML file.');
-    meshes[key] = packed;
-  }
+  // packed a few at a time (one per worker), kept in the meshes' order: the same file
+  const list = [...pending], packed = new Array(list.length);
+  let next = 0, done = 0;
+  const run = async () => {
+    while (next < list.length) {
+      const i = next++, [, {geometry, worldScale, reorder}] = list[i];
+      progress(done++, list.length, geometry.attributes.position.count);
+      packed[i] = await packExportGeometry(geometry, worldScale, {reorder});
+      if (!packed[i]) throw new Error('A large mesh could not be packed for the HTML file.');
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(PACK_WORKERS, list.length)}, run));
+  list.forEach(([key], i) => { meshes[key] = packed[i]; });
   pending.clear();
   return state;
 }
