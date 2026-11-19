@@ -31,7 +31,7 @@ Measured on 2026-11-19 against `main` at 907f9db.
 | Generate | Page load: `/api/projectareas` | 0.48–0.79 s **once per mask per server start**, then 12 ms | Island detection, already cached |
 | Generate | Load a mask | 0.8 s | Same island detection |
 | Generate | Generate texture (1.3 km) | **17.9 s** | `synth_layer` **9.2 s**, dashes 2.3 s, junction marks 2.2 s, `.npz` saving 1.2 s |
-| Generate | Update 2D texture | **14.3 s** | The full generation again (12.8 s) |
+| Generate | Update 2D texture | 3.0 s when only markings, lanes or decals change; 11.8 s for a new seed (re-checked: layers are already kept) | A new seed rebuilds every layer, as it must |
 | 3D | Point cloud preview | 0.8 s | — |
 | 3D | Build 3D scene (4 patches of 1.3 km) | **67 s of work** (30.7 + 15.7 + 16.5 + 3.9 s, on parallel workers) | One patch alone: **29 s** (below) |
 | 3D | Open imported scene, 5 buildings | 1.6 s cold, 10 ms warm | — |
@@ -175,7 +175,7 @@ budget, about two-thirds would ship uncompressed. The cache helps from the secon
 |---|---|---|---|
 | 1 | FFT blur in training; faster lossless PNG level for training tiles; revalidated (304) scene and patch models | None: identical output | **Done**: training 31.0 s → 9.5 s; re-opening a scene's model: 128 MB → 0 bytes |
 | 2 | 16-bit indices for scene and generated models (done); quantised or meshopt geometry (open: lossy, needs your decision) | Low | **Done**: 300-villa model 128.5 MB → 95.2 MB, lossless |
-| 3 | Vectorise `synth_layer`; cache layers for Update 2D | Medium: a seed gives a new texture once | Generation −40 %, updates −70 % |
+| 3 | Batch the random draws of `synth_layer` exactly (same texture for the same seed) | None: pixel-identical | **Done**: generation 12.7 s → 9.0 s; Update 2D already kept its layers |
 | 4 | 3D patch geometry: local unions, vectorised UV and normal maths | Medium: needs mesh-comparison tests | 3D build about −50 % |
 | 5 | HTML export: typed-array serialisation, worker pool, parallel texture encoding | Medium | Export about −60 % |
 
@@ -204,3 +204,27 @@ The `.npz` intermediates were left compressed: switching them to uncompressed wo
 Not done, waiting for a decision: quantised positions or meshopt compression would cut the rest
 by another 2–3×. Positions would be rounded to about 0.1 mm (lossless for viewing, but every tool
 that reads geometry back must be checked first).
+
+## Done: step 3 (identical textures)
+
+The same seed must give exactly the same texture, so updates and earlier generations never shift.
+
+- **Random numbers.** Texture patches still get their random numbers in the same order. They are
+  now computed in one batch that reproduces numpy's one-at-a-time draws exactly
+  (`generation._same_draws`), including the generator's state afterwards. If a draw can't be
+  reproduced exactly, the original loop runs instead.
+- **Additions.** Unchanged, in the same order (floating-point sums depend on order).
+- **Update 2D.** It already keeps the material and wear layers when only markings, lanes or
+  decals change (3.0 s), so it needed no change.
+
+| Process | Before | After | Output |
+|---|---|---|---|
+| Generate texture (1.3 km) | 12.7 s | **9.0 s** | Every image pixel-identical (result, material, wear, markings) |
+| Update 2D, new seed | 11.8 s | **8.0 s** | Pixel-identical |
+| Update 2D, markings only | 3.05 s | 3.09 s | Pixel-identical |
+
+Checked:
+- The batch draws equal numpy's one-at-a-time draws on 5 million values, with the full
+  generator state identical.
+- The four real layers of a generation are bit-identical to the old code.
+- `tests/speed_optimizations_test.py` keeps all of this checked.

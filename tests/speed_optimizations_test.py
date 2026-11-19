@@ -87,3 +87,39 @@ class NarrowIndexTests(unittest.TestCase):
         kind, values = self.triangles(out, b)
         self.assertEqual(kind, 5123); np.testing.assert_array_equal(values, flat)
         self.assertLess(len(b), len(binary)); self.assertEqual(d['accessors'][1]['componentType'], 5125, 'the input is not changed')
+
+
+class SameTextureTests(unittest.TestCase):
+    """Texture generation's batch draws must give exactly the one-at-a-time numbers: the same
+    seed, the same texture, and the generator left in the same state."""
+
+    def test_batch_draws_equal_one_at_a_time_draws_and_leave_the_same_state(self):
+        from app.generation import _same_draws
+        for seed in range(40):
+            start = np.random.default_rng(seed)
+            for _ in range(seed % 3):
+                start.integers(0, 5)                      # sometimes a half-word is held
+            n = 1 + seed * 37
+            lows, highs = np.tile([-2, -2, 0, 0, 0], n), np.tile([3, 3, 1 + seed % 9, 4, 2], n)
+            a, b = np.random.default_rng(), np.random.default_rng()
+            a.bit_generator.state = b.bit_generator.state = start.bit_generator.state
+            ref = np.array([a.integers(l, h) for l, h in zip(lows, highs)])
+            got = _same_draws(b, lows, highs)
+            np.testing.assert_array_equal(got, ref)
+            self.assertEqual(a.bit_generator.state, b.bit_generator.state)
+            self.assertEqual(a.integers(0, 1 << 30), b.integers(0, 1 << 30))
+
+    def test_a_layer_is_bit_identical_to_the_one_at_a_time_loop(self):
+        from unittest.mock import patch
+        from app import generation as G
+        rng = np.random.default_rng(3)
+        patches = rng.integers(0, 255, (9, 6, 6, 3)).astype(np.uint8)
+        masks = (rng.random((9, 6, 6)) > .2).astype(np.float32)
+        need = np.zeros((90, 120), bool); need[20:70, 10:100] = True
+        for kwargs in ({}, {'masks': masks}, {'need': need}):
+            a, b = np.random.default_rng(11), np.random.default_rng(11)
+            fast = G.synth_layer((90, 120), patches, a, .25, 1.0, **kwargs)
+            with patch.object(G, '_same_draws', return_value=None):
+                slow = G.synth_layer((90, 120), patches, b, .25, 1.0, **kwargs)
+            np.testing.assert_array_equal(fast, slow)
+            self.assertEqual(a.bit_generator.state, b.bit_generator.state)
