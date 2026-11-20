@@ -42,6 +42,7 @@ import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
 import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
+import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
@@ -3249,14 +3250,20 @@ $('#btnScene3d').addEventListener('click', () => generate(false));
 // the current camera, ground and lights. Large maps include every built patch.
 $('#webTextureCompression').addEventListener('change',()=>queueTextureWarmup(world));
 $('#webTextureSize').addEventListener('change',()=>queueTextureWarmup(world));
-$('#btnExportWeb').addEventListener('click', async () => {
-  const button = $('#btnExportWeb'), status = $('#webExportNote');
+// target 'desktop': the Desktop version section (folder ZIP or single HTML, with the mobile page when
+// ticked); 'mobile': the Mobile version section (one HTML file, downloaded or saved to the network folder).
+async function exportWebScene(target) {
+  const forMobile = target === 'mobile';
+  const button = forMobile ? $('#btnExportMobile') : $('#btnExportWeb'), status = forMobile ? $('#mobileExportNote') : $('#webExportNote');
   if (!world || !renderer) { status.textContent = 'Generate a 3D scene before exporting.'; return; }
+  let projectName;
+  try { projectName = webPublish.name(); } catch (error) { status.textContent = error.message; $('#webProjectName').focus(); return; }
+  if (forMobile) { webPublish.clear(); if (webPublish.wantsURL()) { const problem = await webPublish.ready(); if (problem) { status.textContent = problem; return; } } }
   if (busy || BAKE.busy || (photo && photo.on)) { status.textContent = 'Finish the current build or photo render before exporting.'; return; }
   if (PATCHES && (!PATCHES.finished || [...PATCHES.items.values()].some(it => it.state !== 'ready' || !it.url))) {
     status.textContent = 'Wait until every map patch has finished building successfully before exporting.'; return;
   }
-  busy = true; webExporting = true; button.disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
+  busy = true; webExporting = true; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
   document.getElementById('webExportSizeReport')?.remove();document.getElementById('webExportMobileDownload')?.remove();
   try {
@@ -3305,7 +3312,7 @@ $('#btnExportWeb').addEventListener('click', async () => {
       try{packed=await buildHdri(entry,1024,false);state.skies.push(captureWebSky(THREE,renderer,packed,entry));}
       finally{dropHdri(packed);}
     }
-    if($('#webExportMode').value==='folder')splitWebPackageMeshes(THREE,state);
+    if(!forMobile&&$('#webExportMode').value==='folder')splitWebPackageMeshes(THREE,state);
     await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
@@ -3316,18 +3323,27 @@ $('#btnExportWeb').addEventListener('click', async () => {
     const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
     if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
+    const textureNote=textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'';
+    if(forMobile){
+      const phone=(await buildWebHTMLBlob(state,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobile:true})).mobile,file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
+      if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path.`;}
+      else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network.`;}
+      return;
+    }
     const folder=$('#webExportMode').value==='folder';
     const mobile=!!$('#webExportMobile')?.checked;
-    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobile});
-    downloadWebHTML(html,folder?'road-scene.zip':'road-scene.html');
-    // single file: the mobile page by a click of its own (browsers block a second download nobody clicked)
-    if(!folder&&html.mobile){const phone=document.createElement('button');phone.id='webExportMobileDownload';phone.className='btn';phone.textContent=`Download mobile version · road-scene-mobile.html (${(html.mobile.size/1048576).toFixed(1)} MB)`;phone.onclick=()=>downloadWebHTML(html.mobile,'road-scene-mobile.html');status.after(phone);}
+    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobile});
+    const desktopFile=projectName+'.html',mobileFile=projectName+'-mobile.html';
+    downloadWebHTML(html,folder?projectName+'.zip':desktopFile);
+    // single file: the mobile page as a second download; browsers may block a second download nobody
+    // clicked (Chrome asks once), so a button to download it stays as well
+    if(!folder&&html.mobile){setTimeout(()=>downloadWebHTML(html.mobile,mobileFile),1200);const phone=document.createElement('button');phone.id='webExportMobileDownload';phone.className='btn secondary';phone.textContent=`Mobile file not downloaded? Download ${mobileFile} (${(html.mobile.size/1048576).toFixed(1)} MB)`;phone.onclick=()=>downloadWebHTML(html.mobile,mobileFile);status.after(phone);}
     const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
-    reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='road-scene-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
+    reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=projectName+'-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
     status.after(reportButton);
-    status.textContent = `${textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:''}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?'Extract road-scene.zip, then open road-scene.html. Objects load progressively.':'Open road-scene.html in your browser.'}${mobile?(folder?' Phones: road-scene-mobile.html in the same ZIP (see README.txt for opening it on a phone).':' Phones: press Download mobile version below for road-scene-mobile.html (one file with everything in it).'):''} Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?`Extract ${projectName}.zip, then open ${desktopFile}. Objects load progressively.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.`):''} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
-    status.textContent = 'Could not export the web scene: ' + error.message;
+    status.textContent = (forMobile ? 'Could not export the mobile version: ' : 'Could not export the web scene: ') + error.message;
     console.error('Web export:', error);
   } finally {
     const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -3336,9 +3352,12 @@ $('#btnExportWeb').addEventListener('click', async () => {
       for (const m of [].concat(o.material || [])) { materials.add(m); for (const v of Object.values(m)) if (v && v.isTexture) textures.add(v); }
     });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
-    busy = false; webExporting = false; trafficAt = 0; button.disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+    busy = false; webExporting = false; trafficAt = 0; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
   }
-});
+}
+const webPublish = setupWebPublishPanel();
+$('#btnExportWeb').addEventListener('click', () => exportWebScene('desktop'));
+$('#btnExportMobile').addEventListener('click', () => exportWebScene('mobile'));
 
 function webExportLampGeometry(list) {
   if (!list.length) return null;

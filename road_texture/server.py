@@ -4920,6 +4920,8 @@ from app import foliage_lod as FL
 FL.register(app,OBJECTS,_object_meta,lambda oid,meta:_write_json(OBJECTS/oid/'meta.json',meta),_safe_id,_building_lock)
 from app import scene_plants as SP
 SP.register(app,WORK,mem,_object_meta,lambda raw:_scatter_for_export(raw,parts=False))
+from app import web_publish as WP
+WP.register(app,WORK)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

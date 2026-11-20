@@ -4,7 +4,7 @@ import {buildWebHTML,mobileWebHTML,unpackImages,unpackMeshes} from './web-export
 import {createHTMLFileCache} from './html-file-cache.js';
 import {packageResourceCache} from './package-resource-cache.js';
 
-const MOBILE_README="\r\n\r\nPHONES AND TABLETS: road-scene-mobile.html\r\nA phone cannot open a page together with its folders straight from a ZIP. Any of these works, also when the phone is on another network:\r\n1. Easiest, no server: export again with 'Single portable HTML' and send the road-scene-mobile.html it downloads to the phone (USB cable, Google Drive, OneDrive, e-mail, or as a document in a chat app). On Android, open it with Chrome (Files app > the file > Open with Chrome).\r\n2. A free web link, any phone including iPhone: open https://app.netlify.com/drop on the computer, drag this extracted folder onto the page, then open the link it gives you + /road-scene-mobile.html on the phone.\r\n3. A temporary link from this computer: in this folder run  python -m http.server 8000  and, in a second window,  cloudflared tunnel --url http://localhost:8000  then open the https://....trycloudflare.com address it prints + /road-scene-mobile.html on the phone. Closing the windows ends the link.\r\nPhone and computer on the same Wi-Fi: python -m http.server 8000 here, then http://<this computer's IP address>:8000/road-scene-mobile.html on the phone.\r\nQuality (the gear button) sets resolution, shadows and plant detail; the phone remembers it.";
+const mobileReadme=name=>"\r\n\r\nPHONES AND TABLETS: "+name+"-mobile.html\r\nIt needs the ui and objects folders beside it, which a phone cannot load from its own storage. Open it from a web address (a web server, or a folder a web server publishes).\r\nTo put the scene on a phone as one file, use the 3D tab's Mobile version section: it makes a single HTML file with everything inside, which opens on the phone with no network.\r\nQuality (the gear button) sets resolution, shadows and plant detail; the phone remembers it.";
 
 export function planWebPackage(state){
  const resources=[],lookup=new Map();
@@ -97,8 +97,9 @@ export async function zipWebFiles(files,progress=()=>{}){
  return new Blob([...parts,...central,end],{type:'application/zip'});
 }
 
-// options.mobile: road-scene-mobile.html beside road-scene.html, on the same files
+// options.mobile: <name>-mobile.html beside <name>.html, on the same files; options.name: the project name
 export async function buildWebPackage(state,libraries,progress=()=>{},options={}){
+ const name=options.name||'road-scene';
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
@@ -120,8 +121,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  const styles=[];html=html.replace(/<style>([\s\S]*?)<\/style>/g,(_,css)=>{styles.push(css);return '';});put('ui/styles.css',styles.join('\n'));html=html.replace('</head>','<link rel="stylesheet" href="ui/styles.css"></head>');
  const boot='window.__roadPackage='+JSON.stringify(manifest)+';('+runWebPackage.toString()+')('+readWebState.toString()+','+unpackImages.toString()+','+unpackMeshes.toString()+','+createHTMLFileCache.toString()+','+packageResourceCache.toString()+').catch(error=>{document.getElementById("loading").textContent=error.message;console.error(error);});';put('ui/package.js',boot);
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
- put('road-scene.html',html);if(options.mobile)put('road-scene-mobile.html',mobileWebHTML(html));
- put('README.txt','Extract the entire ZIP into one folder, then open road-scene.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.'+(options.mobile?MOBILE_README:''));
+ put(name+'.html',html);if(options.mobile)put(name+'-mobile.html',mobileWebHTML(html));
+ put('README.txt','Extract the entire ZIP into one folder, then open '+name+'.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.'+(options.mobile?mobileReadme(name):''));
  progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;
 }
 

@@ -30,16 +30,12 @@ test('a single-file export can make both pages from one encoding', async () => {
  assert(!(await buildWebHTMLBlob(basic(), {})).mobile);
 });
 
-test('the folder export puts the mobile page beside the desktop one, on the same files', async () => {
- const zip = new Uint8Array(await (await buildWebPackage(basic(), {}, () => {}, {mobile: true})).arrayBuffer());
- const text = new TextDecoder('latin1').decode(zip);
- assert(text.includes('road-scene-mobile.html') && text.includes('road-scene.html'));
- assert(text.includes('python -m http.server'));
+test('the folder export names its pages after the project and puts the mobile page beside the desktop one', async () => {
+ const zip = new TextDecoder('latin1').decode(new Uint8Array(await (await buildWebPackage(basic(), {}, () => {}, {mobile: true, name: 'building'})).arrayBuffer()));
+ assert(zip.includes('building.html') && zip.includes('building-mobile.html') && !zip.includes('road-scene.html'));
+ assert(zip.includes('Mobile version section'));                            // the README points phones to the single file
  const plain = new TextDecoder('latin1').decode(new Uint8Array(await (await buildWebPackage(basic(), {})).arrayBuffer()));
- const count = (t, w) => t.split(w).length - 1;
- assert(count(text, 'road-scene-mobile.html') - count(plain, 'road-scene-mobile.html') >= 3);   // its two ZIP entries and the README
- assert(text.includes('app.netlify.com/drop') && text.includes('Single portable HTML'));     // ways that work from another network
- assert(!plain.includes('python -m http.server'));
+ assert(plain.includes('road-scene.html') && !plain.includes('PHONES AND TABLETS') && !plain.includes('road-scene-mobile.htmlPK'));
 });
 
 test('the viewer libraries include the mobile module', async () => {
