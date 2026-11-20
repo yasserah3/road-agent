@@ -110,6 +110,19 @@ def copies_of(p, objects, packages, mpp_mask):
                 math.radians(float(it["a"]) - quarter(it["object"]) + float(turns.get(it["id"], 0.0))), it["id"], 1.0)
                for it in items if it["object"] in objects and it["id"] not in empty]
         return out, {"ids": [it["id"] for it in items]}
+    if isinstance(p.get("free"), dict) and not p.get("path"):
+        # a set number of copies (ui/free-placement.js): each where it was laid in the placement's
+        # frame (metres from its centre, turned with it), with its own turn and scale
+        a = math.radians(float(p.get("angle", 0.0)))
+        u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+        c, out, ids = np.array([p["cx"], p["cy"]], float) * mpp_mask, [], []
+        for it in p["free"].get("items") or []:
+            oid = it.get("object") or p.get("object")
+            ids.append(it["id"])
+            if oid not in objects or it["id"] in set(p.get("empty") or []):
+                continue
+            out.append((oid, c + u * float(it["x"]) + v * float(it["y"]), a + math.radians(float(it.get("a", 0.0))), it["id"], float(it.get("s", 1.0))))
+        return out, {"ids": ids}
     layout, spaces, align, jitter = {}, spaces_of(p), p.get("align"), p.get("jitter")
     if "package" in p:
         pk = packages[p["package"]]

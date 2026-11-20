@@ -133,10 +133,17 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
       const o = objects.get(entry.id) || {...entry};
       const model = await lodModel(o);
       if (mine !== token) return made;
-      const n = entry.instances.length / 4, values = new Float32Array(n * STRIDE);
-      for (let i = 0; i < n; i++) {
-        const x = entry.instances[i * 4], z = entry.instances[i * 4 + 1];
-        values.set([x, surface(x, z), z, entry.instances[i * 4 + 2], entry.instances[i * 4 + 3]], i * STRIDE);
+      let n, values;
+      if (entry.stride === 5) {
+        // imported from a file: exactly where it stood there (x, y, z, turn, scale)
+        n = entry.instances.length / 5; values = new Float32Array(n * STRIDE);
+        for (let i = 0; i < n; i++) values.set(entry.instances.slice(i * 5, i * 5 + 5), i * STRIDE);
+      } else {
+        n = entry.instances.length / 4; values = new Float32Array(n * STRIDE);
+        for (let i = 0; i < n; i++) {
+          const x = entry.instances[i * 4], z = entry.instances[i * 4 + 1];
+          values.set([x, surface(x, z), z, entry.instances[i * 4 + 2], entry.instances[i * 4 + 3]], i * STRIDE);
+        }
       }
       add(world, assembleTemplate(THREE, model.clone(), info(o, values)));
       made += n;

@@ -1749,7 +1749,7 @@ def _object_dependencies(raw):
 
 
 # a copy's id: "row-column" (an automatic placement's "island-number"), or a layout's "b" and its building
-COPY_ID = r"\d{1,6}-\d{1,4}|b\d{1,7}"
+COPY_ID = r"\d{1,6}-\d{1,4}|b\d{1,7}|f\d{1,6}"            # f: a copy of a placement with a set number (free)
 
 
 def _placement_list(raw):
@@ -1791,6 +1791,24 @@ def _placement_list(raw):
             empty = sorted({str(k) for k in (p.get("empty") or []) if re.fullmatch(COPY_ID, str(k))})
             if empty:
                 q["empty"] = empty[:100000]
+            # a set number of copies at their own spots in the placement's box (ui/free-placement.js),
+            # each in the placement's frame, metres from its centre, with its own turn and scale
+            fr = p.get("free")
+            if isinstance(fr, dict) and not p.get("path"):
+                items = []
+                for it in (fr.get("items") or [])[:5000]:
+                    iid = str(it.get("id", ""))
+                    x, y, a, s = (float(it.get(k, dv)) for k, dv in (("x", 0), ("y", 0), ("a", 0), ("s", 1)))
+                    if not re.fullmatch(r"f\d{1,6}", iid) or not all(math.isfinite(v) for v in (x, y, a, s)):
+                        continue
+                    one = {"id": iid, "x": x, "y": y, "a": a % 360.0, "s": min(100.0, max(0.01, s))}
+                    if it.get("object"):
+                        one["object"] = str(it["object"])
+                    items.append(one)
+                b = [float(v) for v in (fr.get("bounds") or [0, 0, 0, 0])][:4]
+                q["free"] = {"count": max(0, min(5000, int(fr.get("count", len(items))))), "seed": int(fr.get("seed", 1)) & 0xFFFFFFFF,
+                             "next": max(1, int(fr.get("next", len(items) + 1))), "items": items,
+                             "bounds": b if len(b) == 4 and all(math.isfinite(v) for v in b) else [0, 0, 0, 0]}
             # foliage: a placement of plants, each with its own random scale, turn (degrees)
             # and offset (metres) between a min and a max, and whether plants may overlap
             if p.get("foliage"):

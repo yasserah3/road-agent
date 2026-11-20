@@ -221,7 +221,15 @@ def register(app,work,objects,lock,meta_for):
         return doc
     def check_revision(doc,payload):
         if payload.get('revision')!=doc['revision']:raise HTTPException(409,'This scene changed. Reopen it before editing.')
-    def response(doc):return render_scene(root/doc['id'],objects,doc,meta_for)
+    def response(doc):
+        # imported plants are drawn by their instanced fields, not baked into the scene model: the model
+        # (and its cache) never depend on them, and the reply lists the groups without every copy's place
+        # (plant edits count in foliage_edits: the model is keyed on the other edits only)
+        plain={k:v for k,v in doc.items() if k not in ('foliage','removed_foliage','foliage_edits')}
+        plain['revision']=doc['revision']-int(doc.get('foliage_edits',0))
+        out=render_scene(root/doc['id'],objects,plain,meta_for);out['revision']=doc['revision']
+        out['foliage']=[{**{k:v for k,v in g.items() if k!='instances'},'count':len(g['instances'])} for g in doc.get('foliage') or []]
+        return out
     def fail(error):
         from app.storage import is_full,message,StorageFullError
         detail=error.strerror if isinstance(error,StorageFullError) else message(work) if is_full(error) else str(error)
@@ -297,6 +305,33 @@ def register(app,work,objects,lock,meta_for):
 
     import_jobs={}
 
+    def import_plants(sid,upload_id,scale):
+        """Foliage: every plant of the file where it stands, one library plant per kind (app/scene_foliage.py)."""
+        from app import model_uploads as uploads,scene_foliage as SF
+        filename=uploads.info(work,upload_id)['name'];suffix=Path(filename).suffix.lower()
+        if suffix not in ('.glb','.obj','.fbx'):raise ValueError('Choose a GLB, OBJ or FBX file.')
+        iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix);uploads.consume(work,upload_id,source)
+        doc=load(sid);origin=doc['origin'] if doc['origin'] is not None else [0,0,0]
+        groups,plants=SF.import_foliage(source,suffix,scale,origin,objects,sid,Path(filename).name,folder)
+        with lock:
+            doc=load(sid);doc.setdefault('foliage',[]).extend(groups);doc.update(origin=origin,revision=doc['revision']+1,foliage_edits=int(doc.get('foliage_edits',0))+1);write(root/sid/'scene.json',doc)
+        return {'foliage':True,'scene':response(doc),'plants':plants,'groups':[{k:v for k,v in g.items() if k!='instances'}|{'count':len(g['instances'])} for g in groups]}
+
+    @app.post('/api/imported-scenes/{sid}/foliage/{fid}')
+    def update_foliage(sid:str,fid:str,payload:dict):
+        """Show or hide, rename, or remove ({remove:true}) a group of plants imported into the scene."""
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload);groups=doc.get('foliage') or []
+                group=next((g for g in groups if g['id']==fid),None)
+                if group is None:raise ValueError('Plant group not found.')
+                if payload.get('remove'):doc.setdefault('removed_foliage',[]).append(group);doc['foliage']=[g for g in groups if g['id']!=fid]
+                else:
+                    if 'visible' in payload:group['visible']=bool(payload['visible'])
+                    if payload.get('name'):group['name']=str(payload['name']).strip()[:160] or group['name']
+                doc['revision']+=1;doc['foliage_edits']=int(doc.get('foliage_edits',0))+1;write(root/sid/'scene.json',doc);return response(doc)
+        except ValueError as e:fail(e)
+
     @app.post('/api/imported-scenes/{sid}/imports/start')
     def start_import(sid:str,upload_id:str=Form(...),role:str=Form('building'),scale:float=Form(1)):
         """Long FBX conversion runs independently of browser/proxy request timeouts."""
@@ -305,16 +340,16 @@ def register(app,work,objects,lock,meta_for):
         try:
             load(sid);meta=uploads.info(work,upload_id)
             if meta['offset']!=meta['size']:raise ValueError('Finish uploading the model before importing it.')
-            if role not in ROLES or not math.isfinite(scale) or not .0001<=scale<=10000:raise ValueError('Choose an object type and valid scale.')
+            if (role not in ROLES and role!='foliage') or not math.isfinite(scale) or not .0001<=scale<=10000:raise ValueError('Choose an object type and valid scale.')
             # Keep this registry bounded. Completed imports themselves remain on disk.
             if len(import_jobs)>128:
                 for key,value in list(import_jobs.items()):
                     if value['state']!='running':import_jobs.pop(key,None)
-            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':'Converting FBX in Blender and reading groups…' if meta['name'].lower().endswith('.fbx') else 'Reading geometry and object groups…'}
+            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':('Converting FBX in Blender and finding the plants…' if role=='foliage' else 'Converting FBX in Blender and reading groups…') if meta['name'].lower().endswith('.fbx') else 'Finding the plants and their places…' if role=='foliage' else 'Reading geometry and object groups…'}
             import_jobs[identity]=job
             def run():
                 try:
-                    result=asyncio.run(stage(sid,file=None,upload_id=upload_id,role=role,scale=scale,front='+y'))
+                    result=import_plants(sid,upload_id,scale) if role=='foliage' else asyncio.run(stage(sid,file=None,upload_id=upload_id,role=role,scale=scale,front='+y'))
                     job.update(state='ready',result=result,message='Ready to review.')
                 except Exception as error:
                     job.update(state='error',message=str(getattr(error,'detail',error)))
