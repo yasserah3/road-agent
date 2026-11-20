@@ -5,9 +5,10 @@ on by default. It adds `road-scene-mobile.html` beside `road-scene.html`.
 
 - **Folder ZIP:** the mobile page is in the same ZIP. It uses the same `ui/` and `objects/` files
   as the desktop page, so the ZIP grows by only one small HTML file.
-- **Single portable HTML:** a second download, `road-scene-mobile.html`. It is made from the same
-  encoded scene, so it costs no extra export time. The browser may ask once to allow the second
-  download.
+- **Single portable HTML:** after the export, press **Download mobile version** under the export
+  note to save `road-scene-mobile.html`. It is a separate button because browsers block a second
+  download the user didn't click. The file is complete on its own, with the same compressed
+  textures and meshes. It is made from the same encoded scene, so it costs no extra export time.
 
 The mobile page is the same scene and viewer as the desktop page. It adds a flag
 (`window.__roadMobile`), a phone stylesheet, and the module `ui/web-mobile.js`, which is embedded
