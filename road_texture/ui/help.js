@@ -1,0 +1,184 @@
+// Help without clutter (loaded last; touches no element's id, handlers or state).
+//  * Tooltips: hovering (or focusing) a control with a description shows its first sentence in a
+//    small tooltip with a "!" button. The control's own title is lent to the tooltip while it
+//    shows and given back after, so code that reads or sets titles keeps working.
+//  * "!" opens a pop-up with the full description and, where there is one, a picture of what it
+//    does (help/catalog.json: element id -> {img, caption, text}).
+//  * Panels: their long explanatory notes are folded into one "!" on the panel's header (the
+//    pop-up shows the notes of what is on screen). Only plain text notes fold: anything with an
+//    id, data attributes, a role, a live region or a control in it stays, and a folded note whose
+//    text changes later (a status written by the code) comes back by itself.
+(function(){
+  'use strict';
+  const doc = document;
+  let catalog = {};
+  fetch(new URL('help/catalog.json', doc.baseURI)).then(r => r.ok ? r.json() : {}).then(c => { catalog = c || {}; }).catch(() => {});
+
+  // ------------------------------------------------------------------ the pop-up
+  const sheet = doc.createElement('div');
+  sheet.className = 'rta-help'; sheet.hidden = true;
+  sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); sheet.setAttribute('aria-labelledby', 'rtaHelpTitle');
+  sheet.innerHTML = '<div class="rta-help-card"><button type="button" class="rta-help-x" aria-label="Close help">×</button><h2 id="rtaHelpTitle"></h2><figure hidden><img alt=""><figcaption></figcaption></figure><div class="rta-help-body"></div></div>';
+  let opener = null;
+  const closeHelp = () => { sheet.hidden = true; if (opener && opener.isConnected) opener.focus({preventScroll: true}); opener = null; };
+  sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest('.rta-help-x')) closeHelp(); });
+  doc.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) { e.stopPropagation(); closeHelp(); } }, true);
+  const mount = () => { if (!sheet.isConnected) doc.body.append(sheet); };
+
+  function showHelp(title, paragraphs, entry, from) {
+    mount(); opener = from || doc.activeElement;
+    sheet.querySelector('h2').textContent = title || 'Help';
+    const fig = sheet.querySelector('figure'), img = fig.querySelector('img');
+    if (entry && entry.img) {
+      img.src = new URL('help/' + entry.img, doc.baseURI).href; img.alt = entry.caption || title || '';
+      fig.querySelector('figcaption').textContent = entry.caption || ''; fig.hidden = false;
+    } else fig.hidden = true;
+    const body = sheet.querySelector('.rta-help-body'); body.replaceChildren();
+    const texts = [...(entry && entry.text ? [entry.text] : []), ...paragraphs].filter((t, i, a) => t && a.indexOf(t) === i);
+    for (const t of texts.length ? texts : ['No further description.']) { const p = doc.createElement('p'); p.textContent = t; body.append(p); }
+    sheet.hidden = false;
+    sheet.querySelector('.rta-help-x').focus({preventScroll: true});
+  }
+
+  // ------------------------------------------------------------------ tooltips
+  const tip = doc.createElement('div');
+  tip.className = 'rta-tip'; tip.setAttribute('role', 'tooltip'); tip.id = 'rtaTip';
+  tip.innerHTML = '<span></span><button type="button" class="rta-bang" aria-label="More about this">!</button>';
+  let target = null, lent = null, showTimer = 0, hideTimer = 0;
+  const firstSentence = text => {
+    const t = text.replace(/\s+/g, ' ').trim(), m = t.match(/^(.{12,}?[.!?:;])(\s|$)/);
+    let s = m ? m[1] : t;
+    if (s.endsWith(':') || s.endsWith(';')) s = s.slice(0, -1) + '.';
+    return s.length > 110 ? s.slice(0, 106).replace(/\s+\S*$/, '') + '…' : s;
+  };
+  const nameOf = el => (el.getAttribute('aria-label') || el.textContent || el.value || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 70)
+    || (el.labels && el.labels[0] ? el.labels[0].textContent.trim() : '');
+  const keyOf = el => el.id || (el.dataset && el.dataset.tab ? 'tab:' + el.dataset.tab : '');
+  const helpOf = el => {
+    const own = el.getAttribute('title') || (el === target ? lent : null) || '';
+    const entry = catalog[keyOf(el)] || null;
+    const text = own || (entry && entry.text) || '';
+    return text ? {text, entry} : null;
+  };
+  function giveBack() {
+    if (target && lent != null && !target.hasAttribute('title')) target.setAttribute('title', lent);
+    if (target) target.removeAttribute('aria-describedby');
+    lent = null;
+  }
+  function hideTip(now) {
+    clearTimeout(showTimer); clearTimeout(hideTimer);
+    const go = () => { tip.classList.remove('show'); giveBack(); target = null; };
+    if (now) go(); else hideTimer = setTimeout(go, 180);
+  }
+  function placeTip(el) {
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 8;
+    let x = r.left + r.width / 2 - t.width / 2, y = r.top - t.height - 8;
+    if (y < pad) y = r.bottom + 8;
+    x = Math.max(pad, Math.min(innerWidth - t.width - pad, x));
+    y = Math.max(pad, Math.min(innerHeight - t.height - pad, y));
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+  function showTip(el) {
+    const h = helpOf(el); if (!h) return;
+    if (target && target !== el) { tip.classList.remove('show'); giveBack(); }
+    target = el;
+    // the browser's own tooltip would show too: lend the title to ours while it shows
+    if (el.hasAttribute('title')) { lent = el.getAttribute('title'); el.removeAttribute('title'); }
+    if (!tip.isConnected) doc.body.append(tip);
+    tip.querySelector('span').textContent = firstSentence(h.text);
+    const more = h.text.replace(/\s+/g, ' ').trim().length > firstSentence(h.text).replace(/…$/, '').length + 2 || (h.entry && h.entry.img);
+    tip.querySelector('.rta-bang').hidden = !more;
+    el.setAttribute('aria-describedby', 'rtaTip');
+    tip.style.left = '-9999px'; tip.style.top = '0px'; tip.classList.add('show');
+    placeTip(el);
+  }
+  const helpTarget = n => n && n.closest && n.closest('button[title],input[title],select[title],label[title],a[title],[role="button"][title],.btn[title],.tab[title],[data-help-id]')
+    || (n && n.closest && (() => { const b = n.closest('button,input,select'); return b && catalog[keyOf(b)] ? b : null; })());
+  doc.addEventListener('pointerover', e => {
+    if (e.pointerType === 'touch' || tip.contains(e.target)) { clearTimeout(hideTimer); return; }
+    const el = helpTarget(e.target);
+    if (!el || el.closest('.rta-help')) { if (target && !tip.matches(':hover')) hideTip(); return; }
+    if (el === target) { clearTimeout(hideTimer); return; }
+    clearTimeout(showTimer); clearTimeout(hideTimer);
+    showTimer = setTimeout(() => showTip(el), target ? 60 : 380);
+  });
+  doc.addEventListener('pointerout', e => {
+    if (!target) { clearTimeout(showTimer); return; }
+    const to = e.relatedTarget;
+    if (to && (tip.contains(to) || target.contains(to))) return;
+    hideTip();
+  });
+  tip.addEventListener('pointerleave', () => hideTip());
+  doc.addEventListener('focusin', e => { const el = helpTarget(e.target); if (el && e.target.matches(':focus-visible')) { clearTimeout(showTimer); showTip(el); } });
+  doc.addEventListener('focusout', e => { if (target && e.target === target && !tip.contains(e.relatedTarget)) hideTip(true); });
+  doc.addEventListener('pointerdown', e => { if (target && !tip.contains(e.target)) hideTip(true); }, true);
+  addEventListener('scroll', () => { if (target) hideTip(true); }, true);
+  doc.addEventListener('keydown', e => {
+    if (!target) return;
+    if (e.key === 'Escape') hideTip(true);
+    if ((e.key === 'F1' || (e.key === '?' && e.shiftKey)) && !e.target.matches('input[type=text],input[type=search],textarea,[contenteditable]')) { e.preventDefault(); tip.querySelector('.rta-bang').click(); }
+  });
+  tip.querySelector('.rta-bang').addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();
+    const el = target; if (!el) return;
+    const h = helpOf(el) || {text: '', entry: null};
+    const parts = h.text.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s+(?=[A-Z0-9“"(])/);
+    hideTip(true);
+    showHelp(nameOf(el), [parts.join(' ')], h.entry, el);
+  });
+
+  // ------------------------------------------------------------------ folding panel notes
+  const plain = n => !n.id && !n.getAttribute('role') && !n.hasAttribute('aria-live') && ![...n.attributes].some(a => a.name.startsWith('data-'))
+    && !n.querySelector('input,select,textarea,button,a,canvas,svg,img,[id]') && (n.textContent || '').trim().length > 0;
+  const watched = new WeakMap();
+  const keepWatch = new MutationObserver(list => {
+    for (const m of list) {
+      const n = m.target.nodeType === 1 ? m.target.closest('.rta-folded') : m.target.parentElement && m.target.parentElement.closest('.rta-folded');
+      if (n && watched.get(n) !== n.textContent) { n.classList.remove('rta-folded'); n.dataset.rtaKeep = '1'; refreshPanel(n.closest('.panel')); }
+    }
+  });
+  function panelTitle(panel) {
+    const h = panel.querySelector(':scope > .panel-h');
+    if (!h) return 'About this panel';
+    const c = h.cloneNode(true); c.querySelectorAll('small,button,.rta-bang').forEach(x => x.remove());
+    return c.textContent.replace(/\s+/g, ' ').trim() || 'About this panel';
+  }
+  function refreshPanel(panel) {
+    if (!panel) return;
+    const folded = [...panel.querySelectorAll('.rta-folded')];
+    let bang = panel.querySelector(':scope > .panel-h > .rta-bang, :scope > .rta-bang.inline');
+    if (!folded.length) { if (bang) bang.remove(); return; }
+    if (bang) return;
+    bang = doc.createElement('button'); bang.type = 'button'; bang.className = 'rta-bang'; bang.textContent = '!';
+    bang.setAttribute('aria-label', 'About ' + panelTitle(panel));
+    bang.addEventListener('click', e => {
+      e.stopPropagation();
+      // the notes of what is on screen now (a hidden section's notes are not about it)
+      const shown = [...panel.querySelectorAll('.rta-folded')].filter(n => n.parentElement && n.parentElement.getClientRects().length)
+        .map(n => n.textContent.replace(/\s+/g, ' ').trim());
+      const subtitle = panel.querySelector(':scope > .panel-h small.rta-folded');
+      showHelp(panelTitle(panel) + (subtitle ? ' · ' + subtitle.textContent.trim() : ''), shown, panel.id && catalog['panel:' + panel.id] || null, bang);
+    });
+    const h = panel.querySelector(':scope > .panel-h');
+    if (h) {
+      // beside the title: after its first piece of text
+      const first = [...h.childNodes].find(n => !(n.nodeType === 1 && n.classList.contains('rta-bang')) && (n.textContent || '').trim());
+      h.insertBefore(bang, first ? first.nextSibling : null);
+    } else { bang.classList.add('inline'); panel.prepend(bang); }
+  }
+  function fold(root) {
+    const panels = new Set();
+    root.querySelectorAll('.panel .note, .panel .panel-h > small').forEach(n => {
+      if (n.classList.contains('rta-folded') || n.dataset.rtaKeep || !plain(n) || n.closest('.rta-help,.rta-tip,dialog')) return;
+      n.classList.add('rta-folded'); watched.set(n, n.textContent);
+      keepWatch.observe(n, {childList: true, characterData: true, subtree: true});
+      panels.add(n.closest('.panel'));
+    });
+    panels.forEach(refreshPanel);
+  }
+  let pending = 0;
+  const later = () => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; fold(doc); }); };
+  const start = () => { fold(doc); new MutationObserver(later).observe(doc.body, {childList: true, subtree: true}); };
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else start();
+  window.roadHelp = {show: showHelp, fold: () => fold(doc)};
+})();
