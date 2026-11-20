@@ -4590,7 +4590,60 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     return all.length > 1 ? all : all[0];
   }
 
+  // A placement with a set number of copies (ui/free-placement.js): the box of its grid, and its
+  // copies where they were laid in it. Without one, the grid of rows and gaps.
+  const FP = () => window.FreePlacement;
+  const freeOn = p => !!(p && p.free && !isCurve(p) && !laid(p) && FP());
   function placementGeom(p){
+    if(!freeOn(p)) return gridGeom(p);
+    const base = gridGeom({ ...p, free: undefined, jitter: undefined, turns: undefined, empty: undefined });
+    return base ? freeGeom(p, base) : null;
+  }
+  function freeSizer(p){
+    // a copy's footprint in metres: its own object (a package's) at its own scale
+    return it => { const o = objById(it.object || p.object); return o ? objSize(o).slice(0, 2) : null; };
+  }
+  function freeOptions(p){
+    // plants: turned and scaled within the random transform's ranges; a package: its mix by weight
+    const jt = p.foliage ? jitterSet(p) : null, slots = p.package ? pkgSlots(pkgById(p.package), p) : null;
+    const total = slots ? slots.reduce((t, s) => t + (+s.weight || 0), 0) : 0;
+    const pick = slots && slots.length ? rnd => { let x = rnd() * (total || slots.length); for(const s of slots){ x -= total ? (+s.weight || 0) : 1; if(x <= 0) return s.o.id; } return slots[slots.length - 1].o.id; } : () => null;
+    return { turn: jt ? jt.rotate : [0, 0], scale: jt ? jt.scale : [1, 1], pick };
+  }
+  function freeBounds(p){
+    const base = gridGeom({ ...p, free: undefined, jitter: undefined, turns: undefined, empty: undefined });
+    return base ? FP().boundsOf(base.outer, p.cx, p.cy, p.angle * DEG, mppMask()) : null;
+  }
+  function freeGeom(p, base){
+    const F = FP(), m = mppMask(), a = p.angle * DEG, fr = p.free, sizeOf = freeSizer(p);
+    const b = F.boundsOf(base.outer, p.cx, p.cy, a, m), ob = fr.bounds;
+    if(!ob || ob.some((v, k) => Math.abs(v - b[k]) > 1e-6)){
+      // the box changed size (a corner dragged): the copies keep their place in it; those that no longer fit move, or go
+      if(ob && ob[2] > ob[0] && ob[3] > ob[1] && fr.items.length) fr.items = F.refit(fr.items, ob, b, sizeOf, { seed: fr.seed, ...freeOptions(p) });
+      fr.bounds = b; fr.count = fr.items.length;
+    }
+    const u = [Math.cos(a), Math.sin(a)], v = [-u[1], u[0]], slots = base.slots || null;
+    const copies = fr.items.map(it => {
+      const size = sizeOf(it); if(!size) return null;
+      const s = it.s || 1, cx = p.cx + (u[0]*it.x + v[0]*it.y) / m, cy = p.cy + (u[1]*it.x + v[1]*it.y) / m;
+      const ca = a + (it.a || 0) * DEG, cu = [Math.cos(ca), Math.sin(ca)], cv = [-cu[1], cu[0]], hw = size[0]*s/m/2, hd = size[1]*s/m/2;
+      const pts = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([sx, sy]) => [cx + cu[0]*sx*hw + cv[0]*sy*hd, cy + cu[1]*sx*hw + cv[1]*sy*hd]);
+      return { cx, cy, a: ca, u: cu, v: cv, pts, onRoad: pts.concat([[cx, cy]]).some(q => roadAt(q[0], q[1])), w: 2*hw, d: 2*hd,
+               slot: slots ? slots.find(sl => sl.o.id === it.object) || null : null, id: it.id, empty: false };
+    }).filter(Boolean);
+    return { ...base, copies, free: true, layout: undefined, counts: undefined };
+  }
+  // set the number of copies: keep the ones laid, add or take away; none: the grid again
+  function setFreeCount(p, n){
+    if(!FP()) return;
+    if(!n){ delete p.free; if(S.gen.edit && S.gen.edit.kind === 'free') S.gen.edit = null; log('Back to the grid of rows and gaps.'); return; }
+    if(!p.free) p.free = { count: 0, seed: (Math.random() * 4294967296) >>> 0, next: 1, items: [], bounds: null };
+    const b = freeBounds(p); if(!b) return;
+    const r = FP().scatter(n, b, freeSizer(p), { seed: (p.free.seed + p.free.next) >>> 0, keep: p.free.items.slice(0, n), next: p.free.next, ...freeOptions(p) });
+    Object.assign(p.free, { items: r.items, next: r.next, count: r.placed, bounds: b });
+    if(r.placed < n) log(`Only ${r.placed} of ${n} fit in this placement without overlapping: drag a corner to make it bigger, or ask for fewer.`, 'bad');
+  }
+  function gridGeom(p){
     ROAD_BUILDINGS.captureSpacing(p,S.gen.objects,S.gen.packages);
     const m = mppMask();
     // one copy: its footprint in mask pixels (w, d in metres), turned so its X points along a
@@ -4840,6 +4893,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       const area = el('polygon', { points: g0.outer.map(P).join(' '), class: ed ? '' : 'grab',
         fill:'rgba(70,130,220,.35)', stroke:'#4682DC', 'stroke-width': sel ? hr*0.6 : hr*0.35 }, g);
       if(!ed) area.addEventListener('pointerdown', e => startScatterDrag(e, i, 'move'));
+      else if(ed === 'free') area.addEventListener('pointerdown', e => freeAddAt(e, i));      // an empty spot: one more there
       if(ed === 'streets') drawCells(g, p, g0, f, hr, P);
       g0.copies.forEach(c => {
         // a package's copies in their slot's colour, so the mix shows
@@ -4856,11 +4910,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           }
           return;
         }
-        const picked = ed === 'objects' && S.gen.edit.sel.has(c.id);
+        const picked = (ed === 'objects' || ed === 'free') && S.gen.edit.sel.has(c.id), live = ed === 'objects' || ed === 'free';
         const poly = el('polygon', { points: c.pts.map(P).join(' '), fill: c.onRoad ? 'rgba(120,120,120,.55)' : `rgba(${col},.6)`,
           stroke: picked ? '#FFD23F' : c.onRoad ? '#999' : `rgb(${col})`, 'stroke-width': picked ? hr*0.7 : hr*0.25,
-          'pointer-events': ed === 'objects' ? 'all' : 'none', class: ed === 'objects' ? 'pt' : '' }, g);
+          'pointer-events': live ? 'all' : 'none', class: live ? (ed === 'free' ? 'grab' : 'pt') : '' }, g);
         if(ed === 'objects') poly.addEventListener('pointerdown', e => pickObject(e, c.id));
+        if(ed === 'free') poly.addEventListener('pointerdown', e => freeGrab(e, i, c.id));
         if(c.onRoad){
           el('line', { x1:c.pts[0][0]*f, y1:c.pts[0][1]*f, x2:c.pts[2][0]*f, y2:c.pts[2][1]*f, stroke:'#ddd', 'stroke-width': hr*0.25, 'pointer-events':'none' }, g);
           el('line', { x1:c.pts[1][0]*f, y1:c.pts[1][1]*f, x2:c.pts[3][0]*f, y2:c.pts[3][1]*f, stroke:'#ddd', 'stroke-width': hr*0.25, 'pointer-events':'none' }, g);
@@ -5115,7 +5170,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     // streets, single turns or alignment, and objects have no random transform
     if(box.parentElement !== $(kindOf(p).host)) $(kindOf(p).host).appendChild(box);
     $$('[data-only]', box).forEach(e => { e.hidden = e.dataset.only !== (p.foliage ? 'foliage' : 'objects'); });
-    if(p.foliage) S.gen.edit = null;
+    if(p.foliage && !(S.gen.edit && S.gen.edit.kind === 'free')) S.gen.edit = null;
     // the edit modes belong to the selected placement
     if(S.gen.edit && S.gen.edit.i !== S.gen.plSel) S.gen.edit = null;
     const ed = S.gen.edit ? S.gen.edit.kind : null;
@@ -5183,6 +5238,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     $('#plTitle').textContent = `${p.foliage ? 'Foliage placement' : 'Placement'} ${S.gen.plSel + 1}: `
       + (p.package ? (pk ? `package ${pk.name}` : 'missing package') : (o ? o.name : 'missing object')) + (curve ? ', curved' : '');
     $('#btnShuffle').hidden = !p.package;
+    renderFreeBox(p, curve);
     if(p.layout){ renderLayoutBox(p, g0); return; }
     if(p.surface){
       $('#plTitle').textContent = `${p.foliage ? 'Foliage placement' : 'Placement'} ${S.gen.plSel + 1}: scattered on ${p.surface.slot_name || 'a material'}`;
@@ -5215,6 +5271,13 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const lineNote = !curve || !g0 ? '' : nLines > 1
       ? `, lines ${Math.min(...g0.lengths_m).toFixed(1)}–${Math.max(...g0.lengths_m).toFixed(1)} m, ${p.path.length} points each`
       : `, line ${g0.length_m.toFixed(1)} m, ${p.path.length} points`;
+    if(freeOn(p)){
+      const n = p.free.items.length, kinds = {};
+      if(p.package) p.free.items.forEach(it => { const o = objById(it.object); if(o) kinds[o.name] = (kinds[o.name] || 0) + 1; });
+      $('#plInfo').textContent = `${n} ${p.foliage ? 'plant' : 'cop'}${p.foliage ? (n === 1 ? '' : 's') : (n === 1 ? 'y' : 'ies')} at their own spots${p.package ? ': ' + Object.entries(kinds).map(([k, v]) => `${v} ${k}`).join(', ') : ''}`
+        + (g0 ? `, area ${(g0.Lx * mppMask()).toFixed(1)} × ${(g0.Ly * mppMask()).toFixed(1)} m` : '') + (onRoad ? `, ${onRoad} on the road (left out)` : '') + '.';
+      return;
+    }
     const nEmptied = g0 ? g0.copies.filter(c => c.empty).length : 0;
     const road = (onRoad ? `, ${onRoad} on the road (left out)` : '') + (nEmptied ? `, ${nEmptied} empty spot${nEmptied > 1 ? 's' : ''} (Draw spaced)` : '');
     if(p.package){
@@ -5326,6 +5389,107 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     else { S.gen.edit = { kind: 'objects', i, sel: new Set() }; log('Turn single objects: click one to pick it, Shift-click to pick more.'); }
     drawBridges();
   });
+  // ---- a set number of copies: the count, new random spots, and moving them by hand
+  const GRID_ONLY = ['#btnCurve', '#btnDrawStreets', '#btnSpaceObjs', '#btnEditObjs', '#btnRandSpaces', '#btnAlignRows', '#btnAlignLast', '#btnAlignCols', '#btnShuffle'];
+  function renderFreeBox(p, curve){
+    const on = freeOn(p), ed = S.gen.edit && S.gen.edit.kind === 'free' && S.gen.edit.i === S.gen.plSel;
+    $('#plCountLabel').textContent = p.foliage ? 'Number of plants' : 'Number of objects';
+    if(document.activeElement !== $('#plCount')) $('#plCount').value = on ? p.free.items.length : '';
+    $('#plCount').disabled = curve || !FP();
+    $('#plCount').title = curve ? 'Make the placement straight again to set a number of copies'
+      : 'Type how many copies this placement holds: that many at random spots inside its box, none overlapping. Empty: the grid of rows and gaps again';
+    $('#freeBox').hidden = !on;
+    // rows, curves, streets, spaces and single turns belong to the grid: off while a number is set
+    GRID_ONLY.forEach(id => { const b = $(id); if(!b) return;
+      if(on){ if(!b.dataset.freeOff){ b.dataset.freeOff = '1'; b.disabled = true; b.dataset.freeTitle = b.title; b.title = 'Not with a set number of copies: clear Number of objects for the grid'; } }
+      else if(b.dataset.freeOff){ b.disabled = false; b.title = b.dataset.freeTitle || b.title; delete b.dataset.freeOff; delete b.dataset.freeTitle; } });
+    if(!on) return;
+    $('#btnFreeMove').setAttribute('aria-pressed', ed ? 'true' : 'false');
+    $('#btnFreeMove').textContent = ed ? 'Done moving' : 'Move objects';
+    $('#freeEditRow').hidden = !ed;
+    const picked = ed ? [...S.gen.edit.sel][0] : null;
+    ['#btnFreeRotL', '#btnFreeRotR', '#btnFreeDel'].forEach(id => { $(id).disabled = !picked; });
+    $('#freeInfo').textContent = ed
+      ? (picked ? `Picked ${picked}. Drag it anywhere inside the placement (it stops at the edge and at other copies); R / Shift+R turns it 15°, Delete removes it. ` : 'Drag a copy to move it, click one to pick it, click an empty spot inside the placement to add one there. ')
+        + 'Esc or Done moving when finished.'
+      : `${p.free.items.length} at random spots inside the box, none overlapping. Drag a corner to change the box: the copies keep their place in it.`;
+  }
+  const freeLocal = (p, q) => {
+    const m = mppMask(), a = p.angle * DEG, dx = q[0] - p.cx, dy = q[1] - p.cy;
+    return [(dx*Math.cos(a) + dy*Math.sin(a)) * m, (-dx*Math.sin(a) + dy*Math.cos(a)) * m];
+  };
+  const freeChanged = p => { p.free.count = p.free.items.length; drawBridges(); renderPlacementBox(); };
+  let fdrag = null;
+  function freeGrab(e, i, id){
+    e.stopPropagation(); e.preventDefault();
+    const p = S.gen.placements[i], it = p.free.items.find(x => x.id === id); if(!it) return;
+    S.gen.edit.sel = new Set([id]);
+    const [x, y] = freeLocal(p, toMask(e));
+    fdrag = { i, id, off: [x - it.x, y - it.y], moved: false };
+    drawBridges(); renderPlacementBox();
+  }
+  function freeAddAt(e, i){
+    e.stopPropagation(); e.preventDefault();
+    const p = S.gen.placements[i]; if(!freeOn(p)) return;
+    const F = FP(), [x, y] = freeLocal(p, toMask(e)), opt = freeOptions(p), rnd = F.random((p.free.seed + p.free.next * 7919) >>> 0);
+    const it = { id: 'f' + p.free.next, x, y, a: (opt.turn[0] + (opt.turn[1] - opt.turn[0]) * rnd()) % 360, s: opt.scale[0] + (opt.scale[1] - opt.scale[0]) * rnd() };
+    const object = opt.pick(rnd); if(object) it.object = object;
+    if(!F.free(it, p.free.items, freeSizer(p), p.free.bounds || freeBounds(p))){ log('No room there: it would overlap another copy or reach outside the placement.', 'bad'); return; }
+    p.free.items.push(it); p.free.next++; S.gen.edit.sel = new Set([it.id]);
+    log(`Added ${it.id}.`); freeChanged(p); saveScatter();
+  }
+  addEventListener('pointermove', e => {
+    if(!fdrag) return;
+    const p = S.gen.placements[fdrag.i]; if(!freeOn(p)) { fdrag = null; return; }
+    const [x, y] = freeLocal(p, toMask(e));
+    if(FP().moveTo(p.free.items, fdrag.id, x - fdrag.off[0], y - fdrag.off[1], freeSizer(p), p.free.bounds || freeBounds(p))){ fdrag.moved = true; drawBridges(); }
+  });
+  addEventListener('pointerup', () => { if(fdrag){ const moved = fdrag.moved; fdrag = null; if(moved) saveScatter(); } });
+  const freePicked = () => { const p = S.gen.placements[S.gen.plSel]; return freeOn(p) && S.gen.edit && S.gen.edit.kind === 'free' ? [p, [...S.gen.edit.sel][0]] : [null, null]; };
+  function freeTurn(deg){
+    const [p, id] = freePicked(); if(!p || !id) return;
+    if(FP().turnBy(p.free.items, id, deg, freeSizer(p), p.free.bounds || freeBounds(p))){ freeChanged(p); saveScatter(); }
+    else log('No room to turn it there: move it away from the edge or the others first.', 'bad');
+  }
+  function freeDelete(){
+    const [p, id] = freePicked(); if(!p || !id) return;
+    p.free.items = p.free.items.filter(x => x.id !== id); S.gen.edit.sel = new Set();
+    if(!p.free.items.length){ setFreeCount(p, 0); drawBridges(); renderPlacementBox(); saveScatter(); return; }
+    log(`Removed ${id}.`); freeChanged(p); saveScatter();
+  }
+  $('#plCount').addEventListener('change', () => {
+    const p = S.gen.placements[S.gen.plSel]; if(!p || laid(p) || isCurve(p)) return;
+    const raw = $('#plCount').value.trim(), n = raw === '' ? 0 : Math.max(0, Math.min(5000, Math.round(+raw) || 0));
+    setFreeCount(p, n);
+    if(n && freeOn(p)) log(`${p.free.items.length} ${p.foliage ? 'plants' : 'objects'} at random spots in the placement. Move objects to place them by hand.`);
+    drawBridges(); renderPlacementBox(); saveScatter();
+  });
+  $('#btnFreeShuffle').addEventListener('click', () => {
+    const p = S.gen.placements[S.gen.plSel]; if(!freeOn(p)) return;
+    const n = p.free.items.length || p.free.count;
+    Object.assign(p.free, { seed: (Math.random() * 4294967296) >>> 0, items: [], next: 1 });
+    setFreeCount(p, n); log('New random positions.'); drawBridges(); renderPlacementBox(); saveScatter();
+  });
+  $('#btnFreeMove').addEventListener('click', () => {
+    const i = S.gen.plSel, p = S.gen.placements[i]; if(!freeOn(p)) return;
+    if(S.gen.edit && S.gen.edit.kind === 'free') S.gen.edit = null;
+    else { S.gen.edit = { kind: 'free', i, sel: new Set() }; log('Move objects: drag a copy, click an empty spot in the placement to add one, R to turn the picked one, Delete to remove it.'); }
+    drawBridges(); renderPlacementBox();
+  });
+  $('#btnFreeRotL').addEventListener('click', () => freeTurn(-15));
+  $('#btnFreeRotR').addEventListener('click', () => freeTurn(15));
+  $('#btnFreeDel').addEventListener('click', freeDelete);
+  $('#btnFreeAdd').addEventListener('click', () => {
+    const p = S.gen.placements[S.gen.plSel]; if(!freeOn(p)) return;
+    const before = p.free.items.length; setFreeCount(p, before + 1);
+    if(p.free.items.length > before){ if(S.gen.edit && S.gen.edit.kind === 'free') S.gen.edit.sel = new Set([p.free.items.at(-1).id]); log(`Added ${p.free.items.at(-1).id}.`); }
+    drawBridges(); renderPlacementBox(); saveScatter();
+  });
+  addEventListener('keydown', e => {
+    if(!(S.gen.edit && S.gen.edit.kind === 'free') || e.target.closest?.('input,textarea,select,[contenteditable]')) return;
+    if(e.key === 'r' || e.key === 'R'){ e.preventDefault(); freeTurn(e.shiftKey ? -15 : 15); }
+    else if(e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); freeDelete(); }
+  });
   // a single object's own rotation, in degrees clockwise on the map, kept by its id
   function setTurn(p, id, deg){
     deg = ((deg % 360) + 360) % 360;
@@ -5362,6 +5526,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   });
   $('#btnJitter').addEventListener('click', () => {
     const p = S.gen.placements[S.gen.plSel]; if(!p || !p.foliage) return;
+    if(freeOn(p)){ $('#btnFreeShuffle').click(); return; }      // a set number: new spots, turns and scales
     p.jitter = { ...jitterSet(p), seed: (Math.random() * 4294967296) >>> 0 }; log('New random set.'); saveScatter();
   });
   // Objects alignment: on/off switches kept with the placement (app/curves.py)
