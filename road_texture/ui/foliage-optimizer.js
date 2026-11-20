@@ -43,13 +43,14 @@ const css = `
 `;
 
 let open = null;
-export async function openFoliageOptimizer(object, {onSaved = () => {}, afterImport = false} = {}) {
+// note: a line under the title (e.g. which plant of an import); onClosed: when the window closes
+export async function openFoliageOptimizer(object, {onSaved = () => {}, afterImport = false, note = '', onClosed = () => {}} = {}) {
   if (open) open.close();
   if (!document.getElementById('foliageOptCss')) { const s = document.createElement('style'); s.id = 'foliageOptCss'; s.textContent = css; document.head.append(s); }
   const root = document.createElement('div');
   root.id = 'foliageOpt'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-labelledby', 'foTitle');
   root.innerHTML = `<div class="fo-card">
-  <header><b id="foTitle">Optimise plant · ${esc(object.name)}</b><button type="button" class="fo-x" data-close title="Close (Esc)">×</button></header>
+  <header><b id="foTitle">Optimise plant · ${esc(object.name)}${note ? `<small style="display:block;font-weight:normal;color:var(--muted,#9aa3ab);margin-top:2px">${esc(note)}</small>` : ''}</b><button type="button" class="fo-x" data-close title="Close (Esc)">×</button></header>
   <div class="fo-view"><canvas></canvas><div class="fo-labels"></div><div class="fo-hud">Preparing…</div>
     <div class="fo-modes" role="group" aria-label="Preview">
       <button type="button" class="btn secondary" data-mode="levels" aria-pressed="true">Levels side by side</button>
@@ -92,6 +93,7 @@ export async function openFoliageOptimizer(object, {onSaved = () => {}, afterImp
   const close = () => {
     if (closed) return; closed = true; cancelAnimationFrame(raf); clearScene();
     impTexture?.dispose(); tintMaterials.forEach(m => m.dispose()); renderer.dispose(); controls.dispose(); root.remove(); removeEventListener('keydown', key); open = null;
+    try { onClosed(); } catch (error) { console.error(error); }
   };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
   addEventListener('keydown', key);

@@ -154,26 +154,46 @@ def register(app, work, mem, meta_for, scatter_for):
             raise HTTPException(404, "This plan has no picture.")
         return FileResponse(path, media_type="image/jpeg")
 
+    def imported_plants(sid):
+        # plants imported from a file into the scene (3D tab, Import, Foliage: app/scene_foliage.py):
+        # where they stand in the file, exactly ([x, y, z, turn, scale] each, stride 5)
+        path = work / "imported-scenes" / safe(sid) / "scene.json"
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return []
+        out = []
+        for g in doc.get("foliage") or []:
+            meta = meta_for(g["object_id"]) or {}
+            if not g.get("visible", True) or not meta or not g.get("instances"):
+                continue
+            out.append({"id": g["object_id"], "group": g["id"], "name": g.get("name") or meta.get("name", "plant"), "foliage": True,
+                        "lod": meta.get("lod"), "height_m": meta.get("height_m"), "content_revision": meta.get("content_revision"),
+                        "stride": 5, "instances": [v for row in g["instances"] for v in row]})
+        return out
+
     @app.get("/api/imported-scenes/{sid}/plants")
     def plants(sid: str):
+        imported = imported_plants(sid)
+        counted = sum(len(o["instances"]) // 5 for o in imported)
         record = record_of(sid)
         if not record or not mem.image(record["mask"]):
-            return {"objects": [], "copies": 0}
+            return {"objects": imported, "copies": counted}
         saved = mem.artifact("scatter_" + record["mask"])
         if not saved:
-            return {"objects": [], "copies": 0, "plan": record["mask"]}
+            return {"objects": imported, "copies": counted, "plan": record["mask"]}
         from pathlib import Path
         scatter = scatter_for(json.loads(Path(saved["path"]).read_text()))
         if not scatter:
-            return {"objects": [], "copies": 0, "plan": record["mask"]}
+            return {"objects": imported, "copies": counted, "plan": record["mask"]}
         found, problems = copies(scatter, record["frame"])
-        objects = []
+        objects = list(imported)
         for oid, values in found.items():
             meta = meta_for(oid) or {}
             objects.append({"id": oid, "name": meta.get("name", "object"), "foliage": bool(meta.get("foliage")), "lod": meta.get("lod"),
                             "height_m": meta.get("height_m"), "content_revision": meta.get("content_revision"),
                             "instances": [round(v, 4) for v in values]})
-        return {"plan": record["mask"], "objects": objects, "copies": sum(len(o["instances"]) // 4 for o in objects), "problems": problems}
+        return {"plan": record["mask"], "objects": objects, "copies": sum(len(o["instances"]) // o.get("stride", 4) for o in objects), "problems": problems}
 
 
 # ----------------------------------------------------------------- scattering on surface islands
