@@ -199,3 +199,11 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
 
 /* ---------- empty viewers: a quiet invitation */
 .vp-empty,.view-empty,[class*="placeholder"]{ color:#7c89a6; }
+
+/* ---------- every dropdown and text field in a panel matches (some modules build their own) */
+.panel select:not([multiple]),.panel input[type=text],.panel input[type=search],.panel input[type=number],.panel input:not([type]),.panel textarea{
+  background-color:rgba(12,20,39,.92); color:var(--ink); border:1px solid var(--line); border-radius:var(--r-sm);
+  color-scheme:dark; transition:border-color var(--t) var(--ease),box-shadow var(--t) var(--ease);
+}
+.panel select:not([multiple]):focus,.panel input:focus,.panel textarea:focus{ outline:none; border-color:#818cf8; box-shadow:0 0 0 3px rgba(99,102,241,.25); }
+.panel select option{ background:#0f172a; color:var(--ink); }
