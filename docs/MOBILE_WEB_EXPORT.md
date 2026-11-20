@@ -1,30 +1,60 @@
 # Mobile version of the HTML export
 
-3D tab → **Export web scene**. The option **Also export a mobile version (phones and tablets)** is
-on by default. It adds `road-scene-mobile.html` beside `road-scene.html`.
+The 3D tab's **Web export** has a **Project name** field, which is required. It names every file:
+`<name>.html`, `<name>.zip`, `<name>-mobile.html`. Skies, texture compression and floors apply
+to both versions. Below that are two sections.
 
-- **Folder ZIP:** the mobile page is in the same ZIP. It uses the same `ui/` and `objects/` files
-  as the desktop page, so the ZIP grows by only one small HTML file.
-- **Single portable HTML:** a second download, `road-scene-mobile.html`. It is made from the same
-  encoded scene, so it costs no extra export time. The browser may ask once to allow the second
-  download.
+## Desktop version
+
+The export as before: **Folder ZIP** or **Single portable HTML**. With **Also export a mobile
+version with it** ticked:
+- **Single portable HTML:** two files download, `<name>.html` and `<name>-mobile.html`. Browsers
+  may ask once to allow the second download. If it was blocked, a
+  **Mobile file not downloaded? Download …** button saves it.
+- **Folder ZIP:** `<name>-mobile.html` is inside the ZIP, using the same `ui/` and `objects/`
+  files as the desktop page. A phone can't load those folders from its own storage, so this page
+  only works when the folder is opened from a web address. To put the scene on a phone, use the
+  Mobile version section.
+
+## Mobile version
+
+- **Generate type:** Single HTML file. Everything is in one file: no other files, server or
+  internet needed.
+- **URL:**
+  - **No:** `<name>.html` downloads to your Downloads folder. Send it to the phone (USB, Drive,
+    e-mail, a chat app) and open it in Chrome on Android. It works with Wi-Fi and data off. The
+    iPhone Files preview does not run the 3D viewer.
+  - **Yes:** the app saves `<name>.html` into the **network folder**, replacing a page of the
+    same name, and shows:
+    ```
+    URL : file://fileserver/projects/network/file/building.html
+    Path : S:\network\file\building.html
+    ```
+    Both have a **Copy** button. Paste the URL in a browser on any computer on the network.
+
+**Network folder** (shown when URL is Yes) sets where pages are saved:
+- **Folder on the network:** a mapped drive (`S:\network\file`) or a network path
+  (`\\server\share\file`). It is saved in the workspace (`web_publish.json`).
+- **URL base** (optional): leave it empty for `file://` links. A mapped drive is turned into its
+  `\\server\share` form for the link (Windows `WNetGetConnection`). That way the link opens on
+  every computer on the network, whatever drive letter each one uses for the share. If a web
+  server publishes the folder, enter its address (e.g. `http://192.168.1.20/file`) to get
+  `http://` links instead.
+
+Saving to the network folder is offered only to the browser on the computer running Road Agent.
+The file is written as `<name>.html.part` first and then renamed, so nobody opens a half-written
+page.
+
+Note: browsers open `file://` links to network shares on computers that can reach the share,
+such as Windows PCs on the LAN. A phone on another network can't reach the share, so it needs the
+file itself (URL: No) or a web server's address (URL base).
+
+## How it works
 
 The mobile page is the same scene and viewer as the desktop page. It adds a flag
 (`window.__roadMobile`), a phone stylesheet, and the module `ui/web-mobile.js`, which is embedded
-in the export like the other viewer modules.
-
-## Opening it on a phone
-
-Phones can't open a page together with its folders straight from a ZIP. Serve the extracted
-folder over the web instead:
-
-1. On your computer, in the extracted folder, run `python -m http.server 8000`.
-2. On the phone, on the same Wi-Fi, open
-   `http://<your computer's IP address>:8000/road-scene-mobile.html`.
-
-You can also upload the extracted folder to any static web host. A single-file export can be
-opened from the phone's browser after copying it over, if the browser allows local files. Serving
-it the same way always works.
+in the export like the other viewer modules. The mobile file is made from the same encoded scene
+as the desktop file, so it costs no extra export time.
 
 ## Touch controls
 
@@ -84,5 +114,8 @@ The first time, the level is guessed from the device: Low with 3 GB of memory or
 - `road_texture/ui/web-export.js`: `mobileWebHTML(html)`, the mobile switches in the viewer, and
   `buildWebHTMLBlob(…, {mobile})`.
 - `road_texture/ui/web-package.js`: `buildWebPackage(…, {mobile})` and the README text.
+- `road_texture/app/web_publish.py`: the network folder setting, saving the page there, the URL
+  and the path. `road_texture/ui/web-publish-ui.js`: the project name and the Mobile version
+  section's folder, URL and path.
 - `road_texture/ui/web-lighting.js`: `createWebShadowController(…, {count, mapSize} | {off})`.
-- Tests: `tests/web-mobile.test.mjs`.
+- Tests: `tests/web-mobile.test.mjs`, `tests/web-publish-ui.test.mjs`, `tests/web_publish_test.py`.
