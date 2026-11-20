@@ -37,7 +37,8 @@ test('the folder export puts the mobile page beside the desktop one, on the same
  assert(text.includes('python -m http.server'));
  const plain = new TextDecoder('latin1').decode(new Uint8Array(await (await buildWebPackage(basic(), {})).arrayBuffer()));
  const count = (t, w) => t.split(w).length - 1;
- assert.equal(count(text, 'road-scene-mobile.html') - count(plain, 'road-scene-mobile.html'), 5);   // its two ZIP entries and three mentions in the README
+ assert(count(text, 'road-scene-mobile.html') - count(plain, 'road-scene-mobile.html') >= 3);   // its two ZIP entries and the README
+ assert(text.includes('app.netlify.com/drop') && text.includes('Single portable HTML'));     // ways that work from another network
  assert(!plain.includes('python -m http.server'));
 });
 

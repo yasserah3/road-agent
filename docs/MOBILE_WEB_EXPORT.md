@@ -15,16 +15,29 @@ in the export like the other viewer modules.
 
 ## Opening it on a phone
 
-Phones can't open a page together with its folders straight from a ZIP. Serve the extracted
-folder over the web instead:
+A phone can't open a page together with its folders straight from a ZIP. These ways work even
+when the phone is on a different network from the computer:
 
-1. On your computer, in the extracted folder, run `python -m http.server 8000`.
-2. On the phone, on the same Wi-Fi, open
-   `http://<your computer's IP address>:8000/road-scene-mobile.html`.
+1. **Easiest, no server: the single file.** Export with **Single portable HTML**. Send the
+   `road-scene-mobile.html` it downloads to the phone by USB cable, Google Drive, OneDrive,
+   e-mail, or as a document in a chat app. On Android, open it in Chrome (Files app → the file
+   → Open with Chrome). Everything is inside the one file, so no server or internet is needed.
+   On an iPhone, the Files preview does not run the 3D viewer, so use way 2.
+2. **A free web link (any phone, iPhone included).** On the computer, open
+   https://app.netlify.com/drop and drag the extracted folder onto the page. Then open the link
+   it gives you, with `/road-scene-mobile.html` added, on the phone. Without a Netlify account
+   the link expires after about an hour; with a free account it stays. The scene is then on a
+   public link.
+3. **A temporary link from your computer.** In the extracted folder, run
+   `python -m http.server 8000`. In a second window, run
+   `cloudflared tunnel --url http://localhost:8000` (Cloudflare's free `cloudflared` tool, no
+   account needed). Open the `https://….trycloudflare.com` address it prints, with
+   `/road-scene-mobile.html` added, on the phone. Closing the two windows ends the link.
 
-You can also upload the extracted folder to any static web host. A single-file export can be
-opened from the phone's browser after copying it over, if the browser allows local files. Serving
-it the same way always works.
+If the phone and the computer are on the same Wi-Fi, `python -m http.server 8000` alone is
+enough. Then open `http://<computer's IP address>:8000/road-scene-mobile.html` on the phone.
+
+`README.txt` in the ZIP lists the same steps.
 
 ## Touch controls
 
