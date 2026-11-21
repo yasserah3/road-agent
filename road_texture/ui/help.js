@@ -11,8 +11,14 @@
 (function(){
   'use strict';
   const doc = document;
-  let catalog = {};
-  fetch(new URL('help/catalog.json', doc.baseURI)).then(r => r.ok ? r.json() : {}).then(c => { catalog = c || {}; }).catch(() => {});
+  let catalog = {}, bySelector = [];
+  // entries keyed by element id, by 'tab:<name>', or by 'sel:<css selector>' for controls with no id
+  fetch(new URL('help/catalog.json', doc.baseURI)).then(r => r.ok ? r.json() : {}).then(c => {
+    catalog = c || {};
+    bySelector = Object.keys(catalog).filter(k => k.startsWith('sel:')).map(k => [k.slice(4), catalog[k]])
+      .filter(([sel]) => { try { doc.querySelector(sel); return true; } catch (_) { return false; } });
+  }).catch(() => {});
+  const entryOf = el => catalog[keyOf(el)] || (bySelector.find(([sel]) => el.matches(sel)) || [])[1] || null;
 
   // ------------------------------------------------------------------ the pop-up
   const sheet = doc.createElement('div');
@@ -54,11 +60,29 @@
   const nameOf = el => (el.getAttribute('aria-label') || el.textContent || el.value || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 70)
     || (el.labels && el.labels[0] ? el.labels[0].textContent.trim() : '');
   const keyOf = el => el.id || (el.dataset && el.dataset.tab ? 'tab:' + el.dataset.tab : '');
+  // why a button is off: the status its panel shows ('#id') or a fixed reason; only while nothing runs
+  const WHY = {
+    btnGenerate: '#genNote', btnGenJunctions: '#genNote', btnUpdate2d: '#genNote', btn3d: '#genNote',
+    btnAccept: '#reviewNote', btnFlag: '#reviewNote', btnNext: '#reviewNote',
+    btnPrime: '#primeNote', btnTrain: '#trainNote',
+    btnScene3dUpdate: 'Build a scene first: Generate 3D scene.',
+    btnExportWeb: 'Show a scene in the 3D view first.', btnPhoto: 'Show a scene in the 3D view first.',
+    btnSaveImg: 'Show a scene in the 3D view first.', btnBake: 'Show a scene in the 3D view first.',
+    btnPlaceDecals: 'Generate texture first, with at least one decal.',
+    btnIslandsTex: 'Generate texture first: it finds the islands.',
+  };
+  const whyOff = el => {
+    if (!el || !el.disabled || !WHY[el.id] || el.classList.contains('rta-busy') || doc.body.classList.contains('rta-working')) return '';
+    const w = WHY[el.id];
+    if (w[0] !== '#') return w;
+    const n = doc.querySelector(w), t = n ? n.textContent.replace(/\s+/g, ' ').trim() : '';
+    return t && t.length <= 160 ? t : '';
+  };
   const helpOf = el => {
     const own = el.getAttribute('title') || (el === target ? lent : null) || '';
-    const entry = catalog[keyOf(el)] || null;
-    const text = own || (entry && entry.text) || '';
-    return text ? {text, entry} : null;
+    const entry = entryOf(el);
+    const text = own || (entry && entry.text) || '', why = whyOff(el);
+    return text || why ? {text: text || why, entry, why} : null;
   };
   function giveBack() {
     if (target && lent != null && !target.hasAttribute('title')) target.setAttribute('title', lent);
@@ -74,6 +98,14 @@
     const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), pad = 8;
     let x = r.left + r.width / 2 - t.width / 2, y = r.top - t.height - 8;
     if (y < pad) y = r.bottom + 8;
+    // in a side column: beside the column, over the viewer, so it hides no neighbouring control
+    const col = el.closest('.left,.right');
+    if (col) {
+      const c = col.getBoundingClientRect();
+      y = r.top + r.height / 2 - t.height / 2;
+      x = col.matches('.left') ? c.right + 10 : c.left - t.width - 10;
+      if (x < pad || x + t.width > innerWidth - pad) { x = r.left + r.width / 2 - t.width / 2; y = r.top - t.height - 8; if (y < pad) y = r.bottom + 8; }
+    }
     x = Math.max(pad, Math.min(innerWidth - t.width - pad, x));
     y = Math.max(pad, Math.min(innerHeight - t.height - pad, y));
     tip.style.left = x + 'px'; tip.style.top = y + 'px';
@@ -85,7 +117,9 @@
     // the browser's own tooltip would show too: lend the title to ours while it shows
     if (el.hasAttribute('title')) { lent = el.getAttribute('title'); el.removeAttribute('title'); }
     if (!tip.isConnected) doc.body.append(tip);
-    tip.querySelector('span').textContent = firstSentence(h.text);
+    const line = tip.querySelector('span');
+    line.textContent = h.why && h.text !== h.why ? firstSentence(h.text) : (h.why ? '' : firstSentence(h.text));
+    if (h.why) { const w = doc.createElement('em'); w.className = 'rta-why'; w.textContent = h.why; line.prepend(w); }
     const more = h.text.replace(/\s+/g, ' ').trim().length > firstSentence(h.text).replace(/…$/, '').length + 2 || (h.entry && h.entry.img);
     tip.querySelector('.rta-bang').hidden = !more;
     el.setAttribute('aria-describedby', 'rtaTip');
@@ -93,16 +127,20 @@
     placeTip(el);
   }
   const helpTarget = n => n && n.closest && n.closest('button[title],input[title],select[title],label[title],a[title],[role="button"][title],.btn[title],.tab[title],[data-help-id]')
-    || (n && n.closest && (() => { const b = n.closest('button,input,select'); return b && catalog[keyOf(b)] ? b : null; })());
+    || (n && n.closest && (() => { const b = n.closest('button,input,select'); return b && (entryOf(b) || whyOff(b)) ? b : null; })());
+  // a control just pressed shows no tooltip until the pointer leaves it (a click is not a question)
+  let quiet = null;
   doc.addEventListener('pointerover', e => {
     if (e.pointerType === 'touch' || tip.contains(e.target)) { clearTimeout(hideTimer); return; }
     const el = helpTarget(e.target);
+    if (el && el === quiet) return;
     if (!el || el.closest('.rta-help')) { if (target && !tip.matches(':hover')) hideTip(); return; }
     if (el === target) { clearTimeout(hideTimer); return; }
     clearTimeout(showTimer); clearTimeout(hideTimer);
     showTimer = setTimeout(() => showTip(el), target ? 60 : 380);
   });
   doc.addEventListener('pointerout', e => {
+    if (quiet && !(e.relatedTarget && quiet.contains(e.relatedTarget))) quiet = null;
     if (!target) { clearTimeout(showTimer); return; }
     const to = e.relatedTarget;
     if (to && (tip.contains(to) || target.contains(to))) return;
@@ -111,7 +149,11 @@
   tip.addEventListener('pointerleave', () => hideTip());
   doc.addEventListener('focusin', e => { const el = helpTarget(e.target); if (el && e.target.matches(':focus-visible')) { clearTimeout(showTimer); showTip(el); } });
   doc.addEventListener('focusout', e => { if (target && e.target === target && !tip.contains(e.relatedTarget)) hideTip(true); });
-  doc.addEventListener('pointerdown', e => { if (target && !tip.contains(e.target)) hideTip(true); }, true);
+  doc.addEventListener('pointerdown', e => {
+    if (tip.contains(e.target)) return;
+    clearTimeout(showTimer); quiet = helpTarget(e.target) || null;
+    if (target) hideTip(true);
+  }, true);
   addEventListener('scroll', () => { if (target) hideTip(true); }, true);
   doc.addEventListener('keydown', e => {
     if (!target) return;
@@ -169,7 +211,7 @@
   function fold(root) {
     const panels = new Set();
     root.querySelectorAll('.panel .note, .panel .panel-h > small').forEach(n => {
-      if (n.classList.contains('rta-folded') || n.dataset.rtaKeep || !plain(n) || n.closest('.rta-help,.rta-tip,dialog')) return;
+      if (n.classList.contains('rta-folded') || n.dataset.rtaKeep || !plain(n) || n.closest('.rta-help,.rta-tip,dialog,label')) return;
       n.classList.add('rta-folded'); watched.set(n, n.textContent);
       keepWatch.observe(n, {childList: true, characterData: true, subtree: true});
       panels.add(n.closest('.panel'));

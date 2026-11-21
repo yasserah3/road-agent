@@ -232,5 +232,419 @@
  },
  "btnFenceAdd": {
   "text": "Add a fence run along the plot."
+ },
+ "trainScale": {
+  "text": "Metres per pixel of the training photos, so the learned material has its real size."
+ },
+ "overlayOpacity": {
+  "text": "How strongly the mask is drawn over the photo, to check that the two line up."
+ },
+ "sel:#pane-train .load": {
+  "text": "Load this reference image from a file."
+ },
+ "sel:[data-mode=\"alpha\"]": {
+  "text": "Start from an alpha map (the street mask): a picture where white is road. Same thing as the street mask."
+ },
+ "sel:[data-mode=\"coords\"]": {
+  "text": "Start from coordinates: the app downloads the area and makes the alpha (street mask) itself."
+ },
+ "sel:#pane-generate .load": {
+  "text": "Load the street mask (alpha map): white is road, black is everything else."
+ },
+ "coLeft": {
+  "text": "West edge of the area, in decimal degrees (as in the OSM tool)."
+ },
+ "coRight": {
+  "text": "East edge of the area, in decimal degrees."
+ },
+ "coTop": {
+  "text": "North edge of the area, in decimal degrees."
+ },
+ "coBottom": {
+  "text": "South edge of the area, in decimal degrees."
+ },
+ "coZoom": {
+  "text": "Map zoom to download. Higher is sharper and slower: zoom 20 is about 0.14 m a pixel in Riyadh."
+ },
+ "coStreets": {
+  "text": "Which street map the road widths come from."
+ },
+ "coDownloader": {
+  "text": "Full path of Universal Maps Downloader's downloader.exe (combiner.exe beside it). In Explorer: Shift + right-click, Copy as path."
+ },
+ "coPbf": {
+  "text": "Full path of the Saudi Arabia OSM file (.osm.pbf) the street names and types come from."
+ },
+ "coBldMap": {
+  "text": "Universal Maps Downloader map type for the buildings map; 0 reads it from the street map."
+ },
+ "largeActive": {
+  "text": "Active Areas: the pinned rectangles are generated in full detail; outside them, lightweight textured ground."
+ },
+ "largeManage": {
+  "text": "Open the patches and Active Areas of this large road area."
+ },
+ "satThr": {
+  "text": "Below this tile confidence, the rules place the markings instead of the satellite."
+ },
+ "satFill": {
+  "text": "Also place markings by the rules where the satellite saw none."
+ },
+ "gapX": {
+  "text": "Extra space between copies along the rows (X), in metres."
+ },
+ "gapY": {
+  "text": "Extra space between rows (Y), in metres."
+ },
+ "jScMin": {
+  "text": "Smallest random scale of a copy (1 is its own size)."
+ },
+ "jScMax": {
+  "text": "Largest random scale of a copy."
+ },
+ "jRotMin": {
+  "text": "Smallest random turn of a copy, in degrees."
+ },
+ "jRotMax": {
+  "text": "Largest random turn of a copy, in degrees."
+ },
+ "jOffMin": {
+  "text": "Smallest random shift of a copy from its spot, in metres."
+ },
+ "jOffMax": {
+  "text": "Largest random shift of a copy from its spot, in metres."
+ },
+ "spXmin": {
+  "text": "Smallest random space between copies along a row, in metres."
+ },
+ "spXmax": {
+  "text": "Largest random space between copies along a row, in metres."
+ },
+ "spYmin": {
+  "text": "Smallest random space between rows, in metres."
+ },
+ "spYmax": {
+  "text": "Largest random space between rows, in metres."
+ },
+ "plRows": {
+  "text": "How many rows the placement has."
+ },
+ "objTurn": {
+  "text": "Turn the whole placement clockwise, in degrees."
+ },
+ "stCorner": {
+  "text": "Round the placement's corners: the radius in metres."
+ },
+ "auIslands": {
+  "text": "Which islands get objects: all of them, the ones you pick, or those of one material slot."
+ },
+ "auSlot": {
+  "text": "The material slot whose islands get objects."
+ },
+ "roadAssetChoice": {
+  "text": "An asset made in Dynamic creation, to drop on the map."
+ },
+ "btnDropCreatedAsset": {
+  "text": "Drop the chosen Dynamic creation asset on the map."
+ },
+ "layShow": {
+  "text": "Show the layout's buildings on the map."
+ },
+ "sel:[data-use]": {
+  "text": "Use the imported scene, seen from straight above, as the map to place plants and objects on."
+ },
+ "sel:[data-find]": {
+  "text": "Find the islands of the chosen material slot: each separate patch of it seen from above."
+ },
+ "sel:[data-pick]": {
+  "text": "Click islands on the map to choose them."
+ },
+ "sel:[data-all]": {
+  "text": "Choose every island of the slot."
+ },
+ "sel:[data-none]": {
+  "text": "Clear the chosen islands."
+ },
+ "sel:[data-slot]": {
+  "text": "The scene's material slot whose islands get plants."
+ },
+ "sel:[data-plant]": {
+  "text": "The plant scattered on the chosen islands."
+ },
+ "sel:[data-scatter]": {
+  "text": "Fill the chosen islands with the selected plant, a spacing apart, each turned and scaled at random."
+ },
+ "sel:[data-reseed]": {
+  "text": "Scatter again with new random positions, turns and scales."
+ },
+ "surfSpacing": {
+  "text": "Distance between scattered plants, in metres."
+ },
+ "surfScale0": {
+  "text": "Smallest random scale of a scattered plant."
+ },
+ "surfScale1": {
+  "text": "Largest random scale of a scattered plant."
+ },
+ "surfTurn": {
+  "text": "Random turn of a scattered plant: from this angle…"
+ },
+ "surfTurn1": {
+  "text": "…to this angle, in degrees."
+ },
+ "scale": {
+  "text": "Metres per pixel of the street mask: it sets the real size of lanes, markings and the 3D model."
+ },
+ "grainAmt": {
+  "text": "Surface grain: 0 clean, 50 as learned, 100 dirty."
+ },
+ "noiseAmt": {
+  "text": "How much wear (stains, patches, cracks) the asphalt gets."
+ },
+ "matchMat": {
+  "text": "Match the colour of your own material."
+ },
+ "seed": {
+  "text": "A number for the random variation. The same seed gives the same texture; change it for another look."
+ },
+ "satTone": {
+  "text": "0: one asphalt tone everywhere. Higher: each street lighter or darker, as the satellite shows it."
+ },
+ "groupsOn": {
+  "text": "Use the selected highway groups for the centre lines."
+ },
+ "sel:#rmBox .seg-b": {
+  "text": "Which side traffic drives on: it decides where centre lines, edge lines and arrows go."
+ },
+ "quality": {
+  "text": "Generation quality, from 1 to 3."
+ },
+ "outScale": {
+  "text": "Size of the texture against the mask: 2× is about 4 times slower, 4× about 16 times."
+ },
+ "softEdges": {
+  "text": "Smooth the edges of the roads."
+ },
+ "sel:.isl-pick": {
+  "text": "Click islands on the map to give them this slot's material."
+ },
+ "meshMode": {
+  "text": "How the 3D road is built. Tiled: the material repeats, sharp up close. Quads: the generated image baked on. Traced: a triangulated outline."
+ },
+ "meshDetail": {
+  "text": "Full: a row every 2 m. Optimised: rows only where the road bends (lighter model)."
+ },
+ "straight": {
+  "text": "Straighten the road edges: 0 follows the mask, 100 gives each street one constant width."
+ },
+ "rowSpacing": {
+  "text": "Distance between the 3D road's rows, in metres: smaller follows curves more closely."
+ },
+ "variation": {
+  "text": "Lighter and darker areas across the city, which hide the tile repeating."
+ },
+ "markMode": {
+  "text": "Markings in the 3D model: separate strips on the road, or painted into the road texture."
+ },
+ "swOn": {
+  "text": "Build raised sidewalks along the roads in the 3D model."
+ },
+ "swHeight": {
+  "text": "Sidewalk height above the road, in centimetres."
+ },
+ "swShare": {
+  "text": "Sidewalk width as a share of the road's width."
+ },
+ "swMin": {
+  "text": "Narrowest sidewalk, in metres."
+ },
+ "swMax": {
+  "text": "Widest sidewalk, in metres. Never more than half the space to the next road."
+ },
+ "blocksOn": {
+  "text": "Fill the areas between roads as flat blocks at sidewalk height, with the sidewalk paving."
+ },
+ "swSkip": {
+  "text": "No sidewalks along interchanges and roads wider than 20 m."
+ },
+ "btnAddPreset": {
+  "text": "Add the chosen road marking preset as a decal layer."
+ },
+ "rmPreset": {
+  "text": "Road markings drawn to the guide's measurements: crossings, stop and give way lines, lane arrows."
+ },
+ "brHeight": {
+  "text": "How high the bridge deck is above the road it crosses, in metres."
+ },
+ "brRamp": {
+  "text": "Length of each ramp up and down, in metres."
+ },
+ "brDeck": {
+  "text": "Thickness of the bridge deck, in metres."
+ },
+ "problem": {
+  "text": "Choose what is wrong, then Apply and generate again."
+ },
+ "sel:.layer[data-layer=\"material\"]": {
+  "text": "Show or hide the learned material layer."
+ },
+ "sel:.layer[data-layer=\"noise\"]": {
+  "text": "Show or hide the wear layer."
+ },
+ "sel:.layer[data-layer=\"markings\"]": {
+  "text": "Show or hide the road markings layer."
+ },
+ "mapPatchSelect": {
+  "text": "Choose a generated patch of the map to look at."
+ },
+ "importedSceneName": {
+  "text": "The name of this imported scene."
+ },
+ "importedSceneChoice": {
+  "text": "Your saved imported scenes."
+ },
+ "newImportedScene": {
+  "text": "Start a new, empty imported scene."
+ },
+ "renameImportedScene": {
+  "text": "Save the name above for this scene."
+ },
+ "openImportedScene": {
+  "text": "Open the scene chosen in the list."
+ },
+ "openSceneLayers": {
+  "text": "Open the scene's layers window."
+ },
+ "btnReflectionProbes": {
+  "text": "Open the reflection probes settings."
+ },
+ "lookName": {
+  "text": "A name to save this look under."
+ },
+ "webProjectName": {
+  "text": "Required. Names the exported files: <name>.html and <name>-mobile.html."
+ },
+ "webExportFloors": {
+  "text": "Include the buildings' floors and plans in the export."
+ },
+ "webExportMode": {
+  "text": "Folder ZIP: loads progressively, best for big scenes. Single HTML: one portable file."
+ },
+ "webTextureCompression": {
+  "text": "KTX2 UASTC: near the original. KTX2 ETC1S: smallest files, blocky on smooth surfaces. Original: no compression."
+ },
+ "webTextureSize": {
+  "text": "Largest texture size in the export: smaller loads faster, larger shows more detail."
+ },
+ "webExportMobile": {
+  "text": "Also make <name>-mobile.html for phones and tablets: touch controls and lighter rendering."
+ },
+ "mobileExportType": {
+  "text": "The mobile version is one HTML file with everything in it."
+ },
+ "mobileNetFolder": {
+  "text": "The network folder mobile pages are saved to, e.g. S:\\network\\file or \\\\server\\share\\file."
+ },
+ "mobileNetUrlBase": {
+  "text": "Optional: a web server address that publishes this folder. Empty gives a file:// link."
+ },
+ "mobileCopyUrl": {
+  "text": "Copy the mobile page's URL."
+ },
+ "mobileCopyPath": {
+  "text": "Copy the mobile page's file path."
+ },
+ "trafficOn": {
+  "text": "Run the traffic: cars drive the lanes and people walk the sidewalks."
+ },
+ "trafficLanes": {
+  "text": "Show the lane system as glowing arrows."
+ },
+ "trafficCars": {
+  "text": "How many cars drive."
+ },
+ "trafficPeople": {
+  "text": "How many people walk."
+ },
+ "trafficSpeed": {
+  "text": "Speed limit for the cars."
+ },
+ "trafficSim": {
+  "text": "How fast the simulation runs."
+ },
+ "trafficLights": {
+  "text": "Where there are traffic lights: every junction, only main roads (12 m and wider), or none."
+ },
+ "trafficPlan": {
+  "text": "Which roads get green together: each road in turn, or opposite roads together."
+ },
+ "trafficTiming": {
+  "text": "Smart: green follows the traffic. Fixed: the same every time."
+ },
+ "trafficMinGreen": {
+  "text": "Shortest green with smart timing, in seconds."
+ },
+ "trafficMaxGreen": {
+  "text": "Longest green with smart timing, in seconds."
+ },
+ "trafficGreen": {
+  "text": "Green time with fixed timing, in seconds."
+ },
+ "trafficAutoClear": {
+  "text": "Set yellow and all-red automatically. Untick to set them yourself."
+ },
+ "trafficYellow": {
+  "text": "Yellow time, in seconds."
+ },
+ "trafficAllRed": {
+  "text": "All-red time between greens, in seconds."
+ },
+ "trafficRightOnRed": {
+  "text": "A car turning right may go on red after stopping, when the way is clear."
+ },
+ "trafficJunction": {
+  "text": "Choose one junction to set its lights on their own."
+ },
+ "trafficMode": {
+  "text": "The lights of the chosen junction."
+ },
+ "trafficFrameJunction": {
+  "text": "Move the camera to the chosen junction."
+ },
+ "trafficAllAuto": {
+  "text": "Every junction back to the normal lights."
+ },
+ "trafficCarType": {
+  "text": "The kind of car to place by hand."
+ },
+ "trafficPersonType": {
+  "text": "The kind of person to place by hand."
+ },
+ "trafficPlaceCar": {
+  "text": "Place a car by hand: press, then click in the scene."
+ },
+ "trafficPlacePerson": {
+  "text": "Place a person by hand: press, then click in the scene."
+ },
+ "trafficClearPlaced": {
+  "text": "Remove the cars and people placed by hand."
+ },
+ "trafficDrawLanes": {
+  "text": "How many lanes the drawn road has, and whether it is one way."
+ },
+ "trafficDrawWidth": {
+  "text": "Width of the drawn road, in metres."
+ },
+ "trafficDraw": {
+  "text": "Draw a road lane: click along the middle of a road, double-click or Enter to finish, Esc to cancel."
+ },
+ "trafficDrawUndo": {
+  "text": "Remove the last drawn road."
+ },
+ "sel:[data-web-sky]": {
+  "text": "Embed this sky in the export, so viewers can switch to it. Each extra sky makes the file bigger."
+ },
+ "sel:[data-tree]": {
+  "text": "Show what the memory holds for this part."
  }
 }

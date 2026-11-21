@@ -5,12 +5,16 @@
    motion 150–300 ms ease-out, reduced motion respected, visible focus. */
 :root{
   --app:#0B1120; --panel:#111a2e; --panel-2:#18223a; --field:#0c1427;
-  --line:#243049; --ink:#e2e8f0; --muted:#94a3b8; --faint:#64748b;
+  --line:#243049; --ink:#e2e8f0; --muted:#94a3b8; --faint:#8a96b2;
   --view:#141d33; --view-2:#0f172a;
   --blue:#6366f1; --blue-ink:#a5b4fc; --red:#f87171; --green:#34d399; --amber:#fbbf24;
   --accent:#22d3ee;
   --grad:linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%);
   --grad-soft:linear-gradient(135deg,rgba(99,102,241,.16),rgba(34,211,238,.10));
+  /* the main action's fill: the same indigo → cyan, deep enough for white text (4.5:1 or more) */
+  --grad-btn:linear-gradient(135deg,#4f46e5 0%,#2563eb 55%,#0e7490 100%);
+  /* selected: one look for every pressed toggle, segment, card and row */
+  --sel-bg:rgba(129,140,248,.20); --sel-line:#a5b4fc;
   --glow:0 6px 22px -8px rgba(99,102,241,.65);
   --shadow:0 10px 30px -14px rgba(2,6,23,.9),0 1px 0 rgba(255,255,255,.03) inset;
   --r-sm:8px; --r-md:12px; --r-lg:16px;
@@ -40,7 +44,7 @@ body{
 .tab{ position:relative; border-bottom:0; transition:color var(--t) var(--ease); }
 .tab::after{
   content:""; position:absolute; left:14px; right:14px; bottom:6px; height:2px; border-radius:2px;
-  background:var(--grad); transform:scaleX(0); transform-origin:50% 50%; opacity:.0;
+  background:#818cf8; transform:scaleX(0); transform-origin:50% 50%; opacity:.0;
   transition:transform var(--t-slow) var(--ease),opacity var(--t) var(--ease);
 }
 .tab:hover::after{ transform:scaleX(.35); opacity:.6; }
@@ -62,27 +66,33 @@ body{
 .panel-h{ padding:12px 14px 8px; letter-spacing:.01em; gap:8px; }
 .panel-b{ padding:0 14px 14px; }
 
-/* ---------- buttons */
+/* ---------- buttons: three tiers. The main action of each tab (one per tab, by id)
+   carries the gradient; other actions are indigo-tinted glass; secondary ones are dark glass */
 .btn{
   border-radius:var(--r-sm); padding:9px 12px; font-weight:550; letter-spacing:.01em;
-  background:var(--grad); background-size:140% 140%; background-position:0% 50%;
-  box-shadow:var(--glow);
+  background:rgba(99,102,241,.16); border:1px solid rgba(129,140,248,.5); color:#e0e7ff; box-shadow:none;
   transition:transform var(--t-fast) var(--ease),box-shadow var(--t) var(--ease),background-position var(--t-slow) var(--ease),
-             border-color var(--t) var(--ease),color var(--t) var(--ease),opacity var(--t) var(--ease);
+             background-color var(--t) var(--ease),border-color var(--t) var(--ease),color var(--t) var(--ease),opacity var(--t) var(--ease);
 }
-.btn:hover:not(:disabled){ transform:translateY(-1px); background-position:100% 50%; box-shadow:0 10px 26px -10px rgba(99,102,241,.8); }
+.btn:hover:not(:disabled){ transform:translateY(-1px); background-color:rgba(99,102,241,.26); border-color:#818cf8; }
 .btn:active:not(:disabled){ transform:translateY(0) scale(.98); transition-duration:80ms; }
+.btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc){
+  background:var(--grad-btn); background-size:140% 140%; background-position:0% 50%; border-color:transparent; color:#fff;
+  box-shadow:var(--glow);
+}
+.btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc):hover:not(:disabled){ background-position:100% 50%; box-shadow:0 10px 26px -10px rgba(99,102,241,.8); }
 .btn:disabled{ background:var(--panel-2); box-shadow:none; opacity:.55; }
 .btn.secondary{
   background:rgba(24,34,58,.85); border:1px solid var(--line); color:var(--ink); box-shadow:none;
 }
 .btn.secondary:hover:not(:disabled){ border-color:rgba(129,140,248,.7); background:linear-gradient(135deg,rgba(99,102,241,.22),rgba(34,211,238,.12)); }
 .btn.secondary:disabled{ background:rgba(24,34,58,.5); }
-.btn.red:not(:disabled){ background:linear-gradient(135deg,#ef4444,#f97316); box-shadow:0 6px 20px -10px rgba(239,68,68,.7); }
-.btn.green:not(:disabled){ background:linear-gradient(135deg,#10b981,#22d3ee); box-shadow:0 6px 20px -10px rgba(16,185,129,.7); }
-/* pressed toggles light up */
+/* colour only where it means something: red takes away, green confirms */
+.btn.red:not(:disabled){ background:linear-gradient(135deg,#b91c1c,#c2410c); border-color:transparent; color:#fff; box-shadow:0 6px 20px -10px rgba(239,68,68,.7); }
+.btn.green:not(:disabled){ background:linear-gradient(135deg,#047857,#0e7490); border-color:transparent; color:#fff; box-shadow:0 6px 20px -10px rgba(16,185,129,.7); }
+/* pressed toggles: the one selected look */
 .btn[aria-pressed="true"],.btn.toggle[aria-pressed="true"]{
-  background:var(--grad); color:#fff; border-color:transparent; box-shadow:var(--glow);
+  background:var(--sel-bg); color:#fff; border-color:var(--sel-line); box-shadow:inset 0 0 0 1px var(--sel-line);
 }
 /* rows of buttons: even tiles that wrap instead of squeezing */
 .btn-row{ grid-template-columns:repeat(auto-fit,minmax(118px,1fr)); gap:8px; }
@@ -106,13 +116,14 @@ input[type=checkbox],input[type=radio]{ accent-color:#6366f1; }
 /* ---------- lists, segmented controls, rows */
 .imgrow,.bd-item,.bd-lv,.bd-preset,.seg-b,.dc-mode,.pslot .thumb{ transition:background var(--t) var(--ease),border-color var(--t) var(--ease),box-shadow var(--t) var(--ease),color var(--t) var(--ease); }
 .imgrow{ border-radius:var(--r-sm); }
-.imgrow.sel{ background:var(--grad-soft); box-shadow:inset 3px 0 0 #818cf8; }
+.imgrow.sel{ background:var(--sel-bg); box-shadow:inset 0 0 0 1px var(--sel-line); }
 .thumb{ border-radius:6px; }
 .seg{ border-radius:10px; }
-.seg-b[aria-pressed="true"]{ background:var(--grad); color:#fff; }
+.seg-b[aria-pressed="true"]{ background:var(--sel-bg); color:#fff; box-shadow:inset 0 0 0 1px var(--sel-line); }
 .dc-modes{ border-radius:12px; backdrop-filter:blur(10px); }
-.dc-mode[aria-pressed="true"]{ background:var(--grad); }
-.bd-preset[aria-pressed="true"]{ border-color:#818cf8; box-shadow:0 0 0 1px #818cf8 inset,var(--glow); }
+.dc-mode[aria-pressed="true"]{ background:var(--sel-bg); color:#fff; box-shadow:inset 0 0 0 1px var(--sel-line); }
+.bd-preset[aria-pressed="true"]{ background:var(--sel-bg); border-color:var(--sel-line); box-shadow:inset 0 0 0 1px var(--sel-line); }
+.sky-card[aria-pressed="true"],.layer[aria-pressed="true"]{ background:var(--sel-bg); border-color:var(--sel-line); box-shadow:inset 0 0 0 1px var(--sel-line); }
 .pair{ border-radius:10px; }
 
 /* ---------- notes and small print: quieter */
@@ -142,14 +153,14 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
 .rta-tip.show{ opacity:1; transform:none; pointer-events:auto; transition:opacity var(--t) var(--ease),transform var(--t) var(--ease); }
 .rta-tip span{ flex:1; }
 .rta-bang{
-  flex:0 0 auto; width:22px; height:22px; border-radius:50%; border:none; cursor:pointer; padding:0;
-  display:inline-grid; place-items:center; font:700 13px/1 system-ui,sans-serif; color:#fff;
-  background:var(--grad); box-shadow:0 4px 12px -4px rgba(99,102,241,.8);
-  transition:transform var(--t-fast) var(--ease),box-shadow var(--t) var(--ease);
+  flex:0 0 auto; width:22px; height:22px; border-radius:50%; cursor:pointer; padding:0;
+  display:inline-grid; place-items:center; font:700 13px/1 system-ui,sans-serif; color:#c7d2fe;
+  background:transparent; border:1.5px solid rgba(129,140,248,.7); box-shadow:none;
+  transition:transform var(--t-fast) var(--ease),background-color var(--t) var(--ease),border-color var(--t) var(--ease),color var(--t) var(--ease);
 }
-.rta-bang:hover{ transform:scale(1.1); box-shadow:0 6px 16px -4px rgba(34,211,238,.8); }
+.rta-bang:hover{ transform:scale(1.1); background:var(--grad-btn); border-color:transparent; color:#fff; }
 .rta-bang:active{ transform:scale(.95); }
-.panel-h .rta-bang{ width:20px; height:20px; font-size:12px; }
+.panel-h .rta-bang{ width:24px; height:24px; font-size:12px; }
 .rta-bang.inline{ margin:6px 0 2px; }
 .rta-folded{ display:none !important; }
 
@@ -164,8 +175,8 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
   animation:rta-pop var(--t-slow) var(--ease) both;
 }
 .rta-help-card h2{ margin:0 36px 12px 0; font-size:17px; font-weight:600; display:flex; align-items:center; gap:10px; }
-.rta-help-card h2::before{ content:"!"; flex:0 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center;
-  background:var(--grad); color:#fff; font:700 14px/1 system-ui,sans-serif; box-shadow:var(--glow); }
+.rta-help-card h2::before{ content:"!"; flex:0 0 auto; width:26px; height:26px; border-radius:50%; display:grid; place-items:center; box-sizing:border-box;
+  border:1.5px solid rgba(129,140,248,.7); color:#c7d2fe; font:700 14px/1 system-ui,sans-serif; }
 .rta-help-card figure{ margin:0 0 14px; }
 .rta-help-card img{ display:block; width:100%; border-radius:10px; border:1px solid var(--line); background:#0b1120; }
 .rta-help-card figcaption{ color:var(--faint); font-size:11.5px; margin-top:6px; }
@@ -191,11 +202,13 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
 
 /* ---------- panel titles: a soft gradient mark */
 .panel-h{ position:relative; }
-.panel > .panel-h{ background:linear-gradient(180deg,#818cf8,#22d3ee) no-repeat 9px 50% / 3px 14px; padding-left:20px; }
+.panel > .panel-h{ background:linear-gradient(#818cf8,#818cf8) no-repeat 9px 50% / 3px 14px; padding-left:20px; }
 .panel > .panel-h > .rta-bang{ margin:0 auto 0 8px; }      /* beside the title; anything after it stays on the right */
 
 /* ---------- disabled: calm but readable */
 .btn:disabled,.btn.secondary:disabled{ opacity:1; color:#56627b; background:rgba(20,29,51,.7); border:1px dashed #263250; box-shadow:none; }
+/* the main action, not ready yet: still clearly the main one, waiting */
+.btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc):disabled{ color:#8b95b8; background:rgba(79,70,229,.10); border:1px dashed rgba(129,140,248,.55); box-shadow:none; }
 
 /* ---------- empty viewers: a quiet invitation */
 .vp-empty,.view-empty,[class*="placeholder"]{ color:#7c89a6; }
@@ -292,3 +305,68 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
   body.rta-working #status::before{ animation:none; }
   .btn.rta-busy::after{ animation-duration:2.4s !important; }
 }
+
+/* =================================================================== round 3: ranking, access, states */
+/* ---------- the main action stays in reach: Generate texture rides the bottom of its column
+   while its panel is on screen; Export web scene spans its row, the toolkits below it */
+#btnGenerate{ position:sticky; bottom:10px; z-index:4; }
+/* a soft fade above it, so what passes under it reads as underneath */
+#btnGenerate.btn{ box-shadow:0 -16px 14px -6px rgba(18,27,49,.96); }
+#btnGenerate.btn:not(:disabled){ box-shadow:var(--glow),0 -16px 14px -6px rgba(18,27,49,.96); }
+#btnGenerate.btn:disabled{ box-shadow:0 -16px 14px -6px rgba(18,27,49,.96); }
+#btnGenerate.btn:disabled{ background:#151b36; }   /* opaque: it rides over the panel's content */
+#btnExportWeb{ grid-column:1 / -1; }
+.btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc).rta-busy:disabled{ background:linear-gradient(135deg,#262c6e,#163a55); border:1px solid rgba(129,140,248,.4); }
+/* "Apply and generate again" redoes, it does not take away: an ordinary action, not red */
+#btnNext.btn.red:not(:disabled){ background:rgba(99,102,241,.16); border:1px solid rgba(129,140,248,.5); color:#e0e7ff; box-shadow:none; }
+#btnNext.btn.red:hover:not(:disabled){ background-color:rgba(99,102,241,.26); border-color:#818cf8; }
+
+/* ---------- subsections inside long panels: the heading folds what follows it */
+.rta-sub-off{ display:none !important; }
+.rta-subhead{ font-size:13px !important; font-weight:600 !important; color:var(--ink); letter-spacing:.01em; }
+.rta-sub-h{ position:relative; cursor:pointer; user-select:none; padding:6px 24px 6px 0 !important; border-radius:6px; transition:color var(--t) var(--ease),background-color var(--t) var(--ease); }
+.rta-sub-h:hover{ color:#c7d2fe; background-color:rgba(99,102,241,.06); }
+.rta-sub-h::after{ content:""; position:absolute; right:8px; top:50%; width:6px; height:6px; margin-top:-4px;
+  border-right:1.5px solid #94a3b8; border-bottom:1.5px solid #94a3b8; transform:rotate(45deg); transition:transform var(--t-slow) var(--ease); }
+.rta-sub-h.rta-sub-folded::after{ transform:rotate(-45deg); margin-top:-3px; }
+.rta-sub-h.rta-sub-folded{ color:var(--muted); }
+#rmBox > .rm-h.rta-sub-h{ padding:2px 24px 2px 0 !important; }
+/* the web export: a block of its own inside the 3D scene panel */
+.web-export-head.rta-sub-h{ margin-top:16px !important; padding:12px 24px 8px 12px !important; font-size:14px !important;
+  border-top:1px solid var(--line) !important; background:linear-gradient(#818cf8,#818cf8) no-repeat 0 calc(50% + 2px) / 3px 14px; border-radius:0; }
+.web-export-section.rta-sub-h{ font-size:13px; }
+
+/* ---------- folded panels: nothing inside takes keyboard focus once it has slid shut */
+.panel > :not(.panel-h){ transition:height var(--t-slow) var(--ease),opacity var(--t) var(--ease),padding var(--t-slow) var(--ease),margin var(--t-slow) var(--ease),visibility 0s linear 0s; }
+.panel.rta-folded-panel > :not(.panel-h){ visibility:hidden; transition:height var(--t-slow) var(--ease),opacity var(--t) var(--ease),padding var(--t-slow) var(--ease),margin var(--t-slow) var(--ease),visibility 0s linear var(--t-slow); }
+
+/* ---------- readable small print: nothing under 11px, the faint colour readable (see --faint) */
+.rm-kn small,.rm-in span,.rm-in small,.dc-mode small,.seg-b small{ font-size:11px; }
+.rm-in span{ white-space:normal; line-height:1.25; }
+.matChip .mc-c{ color:#a5b4fc; }
+.rta-group .rta-group-count{ color:#94a3b8; }
+/* checkboxes: a bigger box to hit (their label takes the click too) */
+.panel input[type=checkbox]{ width:16px; height:16px; }
+
+/* ---------- fields with a list: the label above, the list the full width (no cut-off choices) */
+.left .field:has(> select),.right .field:has(> select){ grid-template-columns:1fr; gap:4px; }
+/* three-up rows fit a side column on one line */
+.btn-row.three{ grid-template-columns:repeat(auto-fit,minmax(72px,1fr)); }
+
+/* ---------- quieter top bar: the build tag shows when you point at the name */
+#uiVersion{ opacity:0; transition:opacity var(--t) var(--ease); }
+.app-name:hover #uiVersion,.app-name:focus-within #uiVersion{ opacity:1; }
+
+/* ---------- empty states: no stray box before a picture is drawn; a line in the empty 3D view */
+.stage canvas:not([width]){ visibility:hidden; }
+.rta-empty{ position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; z-index:1;
+  color:#94a3b8; font-size:13px; text-align:center; animation:rta-fade var(--t-slow) var(--ease) both; }
+.rta-empty[hidden]{ display:none !important; }
+.rta-empty b{ display:block; color:var(--ink); font-weight:600; font-size:14px; margin-bottom:4px; }
+/* why a button is off: the first line of its tooltip */
+.rta-tip .rta-why{ display:block; font-style:normal; color:#fcd34d; }
+.rta-tip .rta-why + *,.rta-tip .rta-why:not(:last-child){ margin-bottom:2px; }
+/* targets at least 24 px high: sliders, group headings, fold-outs */
+.panel input[type=range]{ height:24px; }
+.rta-group{ min-height:24px; }
+.panel details > summary{ padding-block:3px; cursor:pointer; }

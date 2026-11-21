@@ -26,7 +26,7 @@
   };
   // folded the first time (rarely needed); afterwards each panel remembers how it was left
   const FOLDED = [/^Project Area/, /^Layout$/, /^Large road areas/, /^Decals/, /^Bridges/, /^HTML scene objects/, /^Priming results/, /^Junctions/,
-                  /^Photo render/, /^Baked light/, /^Look/, /^Ground plane/, /^Linked HTML/, /^Layout surfaces/];
+                  /^Photo render/, /^Baked light/, /^Look/, /^Ground plane/, /^Linked HTML/, /^Layout surfaces/, /^Traffic/];
 
   const titleOf = panel => {
     const h = panel.querySelector(':scope > .panel-h'); if (!h) return '';
@@ -110,8 +110,88 @@
     });
   }
 
+  // ---- subsections: inside a long panel, each subheading folds what follows it, up to the next
+  // subheading (a class on those elements; none is moved). The panel's actions and status lines
+  // stay in view whatever is folded, and a folded subsection opens when the app shows something
+  // new inside it. Remembered like the panels.
+  const SUB_KEY = 'rta.sub.v1';
+  let subSaved = {};
+  try { subSaved = JSON.parse(localStorage.getItem(SUB_KEY) || '{}') || {}; } catch (_) { subSaved = {}; }
+  const subStore = () => { try { localStorage.setItem(SUB_KEY, JSON.stringify(subSaved)); } catch (_) {} };
+  // [container, which children are subheadings, subheadings folded the first time]
+  const SUBS = [
+    ['#btnGenerate', '.panel-b', el => isSubhead(el), [/^Lanes/, /^Markings area/, /^3D model/]],
+    ['#rmBox', '#rmBox', el => el.matches('.rm-h'), [/^Road markings/]],
+    ['#btnScene3d', '.panel-b', el => el.matches('.web-export-head,.web-export-section'), []],
+  ];
+  const PINNED = '#btnGenJunctions,#btnUpdate2d,#textureLogs,#btnGenerate,#btn3d,#genNote,#scene3dStale,#btnExportWeb,#webExportNote,#btnExportMobile,#mobileExportNote,#mobileExportResult,#scene3dNote';
+  // a subheading written in the page: a short div of text in a heavier weight (a count in <small> allowed)
+  function isSubhead(el) {
+    if (el.tagName !== 'DIV' || el.id || !/font-weight:\s*6\d\d/.test(el.getAttribute('style') || '')) return false;
+    return [...el.children].every(c => c.tagName === 'SMALL') && el.textContent.trim().length > 0 && el.textContent.trim().length < 48;
+  }
+  const subTitle = h => { const c = h.cloneNode(true); c.querySelectorAll('small,button,input,select').forEach(x => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+  function subBody(h, isHead) {
+    const out = [];
+    for (let n = h.nextElementSibling; n && !isHead(n); n = n.nextElementSibling) out.push(n);
+    return out;
+  }
+  function setSub(h, isHead, folded, remember) {
+    h.classList.toggle('rta-sub-folded', folded); h.setAttribute('aria-expanded', String(!folded));
+    for (const n of subBody(h, isHead)) {
+      const pinned = n.matches(PINNED) || !!n.querySelector(PINNED);
+      const off = folded && !pinned;
+      if (n.classList.contains('rta-sub-off') !== off) n.classList.toggle('rta-sub-off', off);
+    }
+    if (remember) { subSaved[h.dataset.rtaSub] = folded; subStore(); }
+  }
+  function subsIn(box, isHead, defaults) {
+    const pane = box.closest('.tabpane')?.id || '';
+    for (const h of [...box.children].filter(isHead)) {
+      const title = subTitle(h); if (!title) continue;
+      if (!h.dataset.rtaSub) {
+        h.dataset.rtaSub = pane + '|' + (box.id || box.closest('.panel')?.id || '') + '|' + title;
+        h.classList.add('rta-sub-h'); h.setAttribute('role', 'button'); h.tabIndex = 0;
+        const toggle = e => {
+          if (e.target.closest('a,button:not(.rta-sub-h),input,select,label')) return;
+          e.preventDefault(); setSub(h, isHead, !h.classList.contains('rta-sub-folded'), true);
+        };
+        h.addEventListener('click', toggle);
+        h.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === h) toggle(e); });
+      }
+      const k = h.dataset.rtaSub, folded = k in subSaved ? subSaved[k] : defaults.some(r => r.test(title));
+      setSub(h, isHead, h.classList.contains('rta-sub-folded') || (!h.dataset.rtaSubSeen && folded), false);
+      h.dataset.rtaSubSeen = '1';
+    }
+  }
+  const subWatched = new WeakSet();
+  function subsections() {
+    for (const [anchor, boxSel, isHead, defaults] of SUBS) {
+      const a = doc.querySelector(anchor); if (!a) continue;
+      const box = anchor === boxSel ? a : a.closest(boxSel); if (!box) continue;
+      subsIn(box, isHead, defaults);
+      if (subWatched.has(box)) continue;
+      subWatched.add(box);
+      // rebuilt content (the marking guide redraws itself): fold it again; something revealed: open
+      new MutationObserver(list => {
+        if (list.some(m => m.type === 'childList' && m.target === box)) { subsIn(box, isHead, defaults); return; }
+        for (const m of list) {
+          if (m.type !== 'attributes' || m.target.hidden) continue;
+          const off = m.target.closest('.rta-sub-off'); if (!off || !box.contains(off)) continue;
+          let h = off.previousElementSibling; while (h && !isHead(h)) h = h.previousElementSibling;
+          if (h) setSub(h, isHead, false, true);
+        }
+      }).observe(box, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
+    }
+    // every written subheading reads the same (size and weight), folding or not
+    doc.querySelectorAll('.tabpane .panel-b > div[style*="font-weight"], .tabpane .panel-b > * > div[style*="font-weight"]').forEach(el => {
+      if (isSubhead(el) && !el.classList.contains('rta-subhead')) el.classList.add('rta-subhead');
+    });
+  }
+
   function run() {
     doc.querySelectorAll('.tabpane .panel').forEach(adopt);
+    subsections();
     for (const [pane, cols] of Object.entries(GROUPS)) {
       const root = doc.getElementById(pane); if (!root) continue;
       for (const [cls, groups] of Object.entries(cols)) {
