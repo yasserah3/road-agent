@@ -21,9 +21,11 @@ focus is always visible, and reduced motion is respected.
   - **Main action:** one per tab carries the gradient (Generate texture, Export web scene, Train on
     pairs, Generate surface, Recalculate). It is deep enough for white text (5:1 or more). On
     hover it lifts 1 px, glows and shifts the gradient; on press it shrinks to 98 %.
-    - Not ready yet, it shows a dashed indigo outline.
-    - Generate texture rides the bottom of its column while the Settings panel is on screen.
-    - Export web scene spans its row, with the toolkits below it.
+    - Not ready yet, it shows a dashed indigo outline. Export web scene shows it too while it
+      could be pressed but there is nothing to export (no scene shown, or no project name),
+      and its tooltip says which.
+    - Generate texture sits on a solid band while it rides the column, so nothing shows through.
+    - Export web scene spans its row.
   - **Action:** every other ordinary button is indigo-tinted glass.
   - **Secondary:** dark glass, with a soft tint on hover.
   - **Selected:** pressed toggles, segments, sky cards, layers and rows share one look: an indigo
@@ -92,17 +94,23 @@ focus is always visible, and reduced motion is respected.
   | Train | **Teach**; **Check** → **Results** |
 
   - A group's heading folds or opens all its panels and shows how many are open.
-  - Panels are ordered with CSS `order`; none is moved in the page.
+  - Panels are ordered with CSS `order` and placed in that order in the page too, each group
+    heading just before its first panel, so the keyboard goes down a column as it is seen. Ids,
+    handlers and contents stay the same; only their place among their siblings changes.
 - **Subsections.** Inside the long panels, each subheading folds what follows it. Click it, or use
   Enter or Space.
   - Settings (Generate) has Lanes, Markings area, Materials and 3D model. The first time, all but
     Materials start folded.
   - The Road markings box starts folded too.
-  - 3D scene has Web export, Desktop version and Mobile version, all open.
+  - The Export panel has Desktop version and Mobile version (open) and More (the UI and Editor
+    toolkits, folded).
   - The panel's actions and status lines stay in view whatever is folded: Detect junctions,
     Update 2D texture, Generate texture, Download 3D model, the export buttons and their notes.
   - A folded subsection opens when the app shows something new in it.
   - It is remembered in `rta.sub.v1`. Every subheading reads at one size.
+- **Long lists.** The Objects and Plants lists get a heading with their count ("Plants · 8").
+  Once a list is longer than three, it starts folded the first time: folded, it shows only the
+  selected row (objects mark theirs). Remembered in `rta.lists.v1`.
 
 ## `ui/motion.js`: work in progress
 
@@ -121,7 +129,15 @@ It reads what the app already shows and changes nothing:
 
 ## `ui/polish.js`: finishing touches
 
-- **The empty 3D view.** It shows "No scene yet · Generate 3D scene builds your last texture."
-  while nothing is loaded and nothing is being built.
+- **The empty 3D view.** It shows "No scene yet · Open a saved scene, or Generate 3D scene from
+  your last texture." while nothing is loaded and nothing is being built.
 - **Names.** It gives a name to a control the page left without one (the sidewalk width maximum).
 - **Tab keys.** Arrow keys, Home and End move between the tabs.
+- **The Export panel.** The web export's existing elements (Project name to the mobile result)
+  are moved, unchanged, into a panel of their own, the last of the 3D column, in its own
+  "Export" group. The UI and Editor toolkits go under a folded "More" at its end.
+- **Not ready.** Export web scene shows the waiting look while no scene is shown or the project
+  has no name; it can still be pressed, and the app answers as before.
+- **Saved scenes.** Scenes with the same name show a short id after it in the list ("Imported
+  scene · 02dd6b"); the values stay the scene ids.
+- **Names.** The scale field of each object and plant row is named "Scale of <name>".

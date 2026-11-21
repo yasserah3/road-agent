@@ -243,10 +243,10 @@
   "text": "Load this reference image from a file."
  },
  "sel:[data-mode=\"alpha\"]": {
-  "text": "Start from an alpha map (the street mask): a picture where white is road. Same thing as the street mask."
+  "text": "Load a street mask (alpha map) where white is road. The street mask and the alpha map are the same thing."
  },
  "sel:[data-mode=\"coords\"]": {
-  "text": "Start from coordinates: the app downloads the area and makes the alpha (street mask) itself."
+  "text": "Download the area at these coordinates and make the street mask (alpha map) from it."
  },
  "sel:#pane-generate .load": {
   "text": "Load the street mask (alpha map): white is road, black is everything else."
@@ -537,7 +537,7 @@
   "text": "Largest texture size in the export: smaller loads faster, larger shows more detail."
  },
  "webExportMobile": {
-  "text": "Also make <name>-mobile.html for phones and tablets: touch controls and lighter rendering."
+  "text": "Export web scene also makes <name>-mobile.html for phones. Export for mobile, below, makes only the mobile file."
  },
  "mobileExportType": {
   "text": "The mobile version is one HTML file with everything in it."

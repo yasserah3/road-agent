@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-21T09:06:29+00:00",
+  "generatedAt": "2026-11-21T13:11:01+00:00",
   "title": "Design System: Road Texture Agent",
   "extensions": {
     "colorMeta": {
@@ -456,7 +456,8 @@
       "Do put new explanations in a tooltip or a \"!\" pop-up (`ui/help/catalog.json`), not as paragraphs on a panel.",
       "Do use the shared motion variables: 150ms fast, 220ms default, 320ms slow, all on `cubic-bezier(.22,.8,.24,1)`. Under `prefers-reduced-motion`, remove movement.",
       "Do keep hover lift at 1px and press at 98%: soft and responsive.",
-      "Do make every new panel foldable and give it a place in its tab's groups.",
+      "Do make every new panel foldable and give it a place in its tab's groups; the last step of a tab (Export on 3D) is its last group.",
+      "Do keep the page order the same as the order on screen, so the keyboard follows the eye.",
       "Do keep a visible focus ring (2px Focus Indigo with a 2px offset) on everything that takes focus, and nothing focusable inside a folded panel.",
       "Do keep text at 4.5:1 or more, nothing under 11px, and click targets at least 24px high.",
       "Do give every control a tooltip entry; a disabled one says why it is off."

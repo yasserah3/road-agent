@@ -72,6 +72,7 @@
     btnIslandsTex: 'Generate texture first: it finds the islands.',
   };
   const whyOff = el => {
+    if (el && !el.disabled && el.dataset && el.dataset.rtaWhy) return el.dataset.rtaWhy;     // a main action not ready yet (polish.js)
     if (!el || !el.disabled || !WHY[el.id] || el.classList.contains('rta-busy') || doc.body.classList.contains('rta-working')) return '';
     const w = WHY[el.id];
     if (w[0] !== '#') return w;
