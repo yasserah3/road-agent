@@ -1,0 +1,236 @@
+{
+ "tab:train": {
+  "text": "Teach the app your asphalt. Load photos of real roads with their masks; the app learns the material, wear and line paint from them and builds tiles that generate new textures."
+ },
+ "tab:generate": {
+  "text": "Turn a road mask into a finished texture. Load a mask, set markings, lanes, bridges and decals, place objects and plants on the map, then generate or update the 2D texture.",
+  "img": "generate.webp",
+  "caption": "A road mask and the texture generated from it."
+ },
+ "tab:view3d": {
+  "text": "Build and explore the scene in 3D. Generate the roads, sidewalks, blocks and objects of the last texture, or open an imported scene; light it, bake it, place plants and export it as a web page.",
+  "img": "plants-3d.webp",
+  "caption": "An imported scene with optimised plants in the 3D tab."
+ },
+ "tab:create": {
+  "text": "Design buildings room by room. Draw walls and footprints, add floors, doors, windows, stairs, decks and fences, style them, and preview them in the road scene."
+ },
+ "tab:layout": {
+  "text": "Bake an image or a high-detail model into a light surface. Import geometry, generate one textured surface and add it to the 3D scene."
+ },
+ "tab:memory": {
+  "text": "What the app has learned and done. The pairs it trained on, the tiles it built and the history of each step, so you can rebuild or check them."
+ },
+ "btnPrime": {
+  "text": "Read the three reference images: the material (tone, grain, pattern), the line (dash pattern, width, paint) and the noise. Training then starts from your material."
+ },
+ "btnAddPair": {
+  "text": "Add a training pair. A pair is a road photo with its mask; add several for a better learned material."
+ },
+ "btnTrain": {
+  "text": "Learn from the pairs. Builds the asphalt, edge and junction tiles that every generated texture is made of.",
+  "img": "layers.webp",
+  "caption": "The learned material and markings as layers of a texture."
+ },
+ "btnJunctions": {
+  "text": "Find the junctions in the selected pair’s mask, so crossings get their own tiles."
+ },
+ "btnCoords": {
+  "text": "Download the area at these coordinates and make its alpha (the road mask) from it."
+ },
+ "btnCoordsStop": {
+  "text": "Stop the download. The parts already downloaded are kept."
+ },
+ "btnImportObj": {
+  "text": "Import an object (GLB, OBJ or FBX). It is brought to metres with its base at 0; you are asked which way its front faces."
+ },
+ "btnAddObj": {
+  "text": "Place the selected object on the map. Drag its corners to add rows and columns, or set a number of copies."
+ },
+ "btnCreatePkg": {
+  "text": "Make a package: a mix of objects placed together. Each spot gets a random object, by weight."
+ },
+ "btnStraight": {
+  "text": "Turn a curved placement back into a straight rectangle."
+ },
+ "btnCopyProperties": {
+  "text": "Edit the properties of the picked building copy: its name, floors, units and pictures for the web viewer."
+ },
+ "btnTurnReset": {
+  "text": "Undo the single turns of the picked objects."
+ },
+ "btnSpaceReset": {
+  "text": "Bring back every object that Draw spaced left out."
+ },
+ "btnReflowBuilding": {
+  "text": "Lay the placement out again with the buildings' current sizes."
+ },
+ "btnRemovePl": {
+  "text": "Remove this placement from the map. Its objects stay in the library."
+ },
+ "btnImportFol": {
+  "text": "Import a plant (GLB, OBJ or FBX). Leaves keep their cut-out, and the Optimise plant window opens to give it levels of detail.",
+  "img": "plant-optimise.webp",
+  "caption": "Optimise plant: levels of detail and an impostor."
+ },
+ "btnAddFol": {
+  "text": "Place the selected plant on the map. Drag the corners for rows and columns, set a random transform, or set a number of plants.",
+  "img": "scene-plan.webp",
+  "caption": "Plants placed on an imported scene's plan."
+ },
+ "btnCreateFolPkg": {
+  "text": "Make a plant package: several plants mixed in one placement, each spot a random plant by weight."
+ },
+ "btnImportDecal": {
+  "text": "Import a decal (PNG with transparency): a manhole, a patch, a painted sign, laid on the road."
+ },
+ "btnFitAllDecals": {
+  "text": "Fit every decal to its road: each one follows the road's direction and width."
+ },
+ "btnFixedAllDecals": {
+  "text": "Turn off relative fitting: decals keep their own size and angle."
+ },
+ "btnAddBridge": {
+  "text": "Add a bridge: a stretch of road lifted over another, with ramps."
+ },
+ "btnLanes": {
+  "text": "Set the lanes on the map: how many lanes each road has and which way they run."
+ },
+ "btnGenJunctions": {
+  "text": "Detect the junctions of this mask so crossings get their own tiles and markings."
+ },
+ "btnUpdate2d": {
+  "text": "Update the 2D texture with the changes since the last generation. The same seed gives the same texture."
+ },
+ "btnGenerate": {
+  "text": "Generate the texture from the mask with the learned material, markings, lanes, decals and placements.",
+  "img": "generate.webp",
+  "caption": "A road mask and the texture generated from it."
+ },
+ "btnNext": {
+  "text": "Send what is wrong (chosen above) and generate again with that feedback."
+ },
+ "btnAccept": {
+  "text": "Tell the app this result looks right: it remembers what worked."
+ },
+ "btnFlag": {
+  "text": "Flag this result as a problem: it is kept for review."
+ },
+ "btnSatPlaced": {
+  "text": "Show where the decals were placed: green where the satellite saw them, amber where the rules put them."
+ },
+ "importLayoutGeometry": {
+  "text": "Import the geometry (a high-detail model or a plane) to bake into a surface."
+ },
+ "buildLayoutSurface": {
+  "text": "Bake the imported geometry into one light textured surface."
+ },
+ "openLayoutSurface": {
+  "text": "Preview the baked surface before adding it."
+ },
+ "addLayoutToScene": {
+  "text": "Add the baked surface to the 3D scene."
+ },
+ "btnRecalc": {
+  "text": "Rebuild the learned libraries from the stored training pairs. Use it after removing or changing pairs."
+ },
+ "btnTiles": {
+  "text": "Rebuild the tiles from the trained pairs."
+ },
+ "webSkiesAll": {
+  "text": "Embed every sky in the export (bigger file)."
+ },
+ "webSkiesNone": {
+  "text": "Embed only the physical sky (smallest file)."
+ },
+ "btnSkipTextureCompression": {
+  "text": "Skip the rest of the texture compression: the remaining textures stay original."
+ },
+ "btnUIToolkit": {
+  "text": "Open the UI Toolkit: edit the exported viewer's panels and buttons, and enhance its look."
+ },
+ "btnEditorToolkit": {
+  "text": "Open the Editor Toolkit: move, turn and scale objects with a gizmo, and see each object's material slots with their textures.",
+  "img": "editor-toolkit.webp",
+  "caption": "The Editor Toolkit with its gizmo and material slots."
+ },
+ "btnExportWeb": {
+  "img": "plants-3d.webp",
+  "caption": "The scene as exported: free camera, sun and sky, selectable buildings."
+ },
+ "btnExportMobile": {
+  "img": "mobile.webp",
+  "caption": "The mobile version: touch controls and a phone layout."
+ },
+ "mobileNetSave": {
+  "text": "Save the network folder where mobile pages are published."
+ },
+ "mobileExportUrl": {
+  "text": "No: the mobile page downloads to your Downloads folder. Yes: it is saved in the network folder and you get its URL and path.",
+  "img": "mobile-walk.webp",
+  "caption": "The mobile page: walking with the joystick."
+ },
+ "btnView3dReset": {
+  "text": "Put the camera back to frame the whole scene."
+ },
+ "btnGndReset": {
+  "text": "Reset the ground to its default size and look."
+ },
+ "importSceneObjects": {
+  "text": "Import a model into the open scene: Buildings (reviewed as separate buildings), Foliage (plants kept where they stand, optimised per kind) or Whole layout.",
+  "img": "foliage-import.webp",
+  "caption": "A foliage import: the Optimise plant window opens for each kind."
+ },
+ "plCount": {
+  "img": "free-count.webp",
+  "caption": "Three plants at random spots inside the placement."
+ },
+ "btnFreeMove": {
+  "img": "free-move.webp",
+  "caption": "Move objects: the picked copy is outlined in yellow."
+ },
+ "btnFreeShuffle": {
+  "img": "free-count.webp",
+  "caption": "The same number at new random spots."
+ },
+ "btnScene3d": {
+  "img": "plants-3d.webp",
+  "caption": "A scene built in the 3D tab."
+ },
+ "dcAddGround": {
+  "text": "Add the ground floor of the building."
+ },
+ "dcAddFloor": {
+  "text": "Add a new floor above the current one."
+ },
+ "dcAddRoof": {
+  "text": "Add a roof on top of the building."
+ },
+ "btnWallStart": {
+  "text": "Start drawing walls: click to place corners, close a loop to make a room."
+ },
+ "btnWallDone": {
+  "text": "Finish drawing walls."
+ },
+ "btnJoinRoom": {
+  "text": "Add a room joined to the selected one."
+ },
+ "btnSharedDoor": {
+  "text": "Add a door between two rooms that share a wall."
+ },
+ "btnRoomDelete": {
+  "text": "Delete the selected room."
+ },
+ "btnStoreyCopy": {
+  "text": "Copy this storey as a new storey above it."
+ },
+ "btnBuildingRoadPreview": {
+  "text": "See the building standing in the road scene."
+ },
+ "btnDeckAdd": {
+  "text": "Draw a deck outline around the building."
+ },
+ "btnFenceAdd": {
+  "text": "Add a fence run along the plot."
+ }
+}
