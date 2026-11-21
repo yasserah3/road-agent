@@ -66,6 +66,19 @@ class SiteAssets(RestoredBaseline):
         self.assertAlmostEqual(out[1][1][0], 10.0)          # 20 px at 0.5 m a pixel
         self.assertAlmostEqual(out[1][4], 1.1)
 
+    def test_park_export_takes_every_object_it_laid(self):
+        # the ground object and every plant kind of a park reach the 3D build, not only its first object
+        import server
+        ground = self.client.post("/api/site-assets/park", json={"outline": [[-10, -10], [10, -10], [10, 10], [-10, 10]]}).json()
+        lot = self.client.post("/api/site-assets/parking", json={"width_m": 20, "depth_m": 20}).json()
+        raw = [{"object": lot["id"], "cx": 50, "cy": 50, "angle": 0, "nx": 1, "ny": 1, "foliage": True,
+                "park": {"outline": [[0, 0], [100, 0], [100, 100], [0, 100]], "ground": ground["id"]},
+                "items": [{"id": "g1", "object": ground["id"], "x": 50, "y": 50, "a": 0, "s": 1},
+                          {"id": "t1", "object": lot["id"], "x": 20, "y": 20, "a": 0, "s": 1}]}]
+        sc = server._scatter_for_export(raw, parts=False)
+        self.assertIn(ground["id"], sc["objects"])
+        self.assertIn(lot["id"], sc["objects"])
+
 
 if __name__ == "__main__":
     unittest.main()

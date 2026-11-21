@@ -1728,8 +1728,8 @@ def _scatter_for_export(raw, parts=True):
                     objs[oid]["parts"] = OB.load_saved(OBJECTS / oid)
         return oid in objs
     for p in pl:
-        if isinstance(p.get("layout"), dict):
-            # a layout: every object its buildings took
+        if isinstance(p.get("layout"), dict) or isinstance(p.get("park"), dict):
+            # a layout: every object its buildings took; a park: its ground and every plant it laid
             if [have(o) for o in {it["object"] for it in p.get("items") or []}].count(True):
                 keep.append(p)
         elif "package" in p:
