@@ -12,20 +12,23 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
   // ---- job lines in the console
+  // classes changed only when they differ: setting one that is there already is still a change to
+  // an observer, which would call this again and again
+  const cls = (el, name, on) => { if (el.classList.contains(name) !== on) el.classList.toggle(name, on); };
   function readJob(li) {
     const m = li.textContent.match(/·\s*(\d{1,3})%/);
-    if (m) { li.style.setProperty('--rta-p', Math.min(100, +m[1]) + '%'); li.classList.remove('rta-indet'); }
-    else li.classList.add('rta-indet');
+    if (m) { const p = Math.min(100, +m[1]) + '%'; if (li.style.getPropertyValue('--rta-p') !== p) li.style.setProperty('--rta-p', p); cls(li, 'rta-indet', false); }
+    else cls(li, 'rta-indet', true);
   }
   const jobs = new Set();
   function watchLog(log) {
     const seen = new WeakSet();
     const scan = () => {
       for (const li of log.querySelectorAll('li')) {
-        if (li.classList.contains('job')) { li.classList.add('rta-job'); readJob(li); jobs.add(li); seen.add(li); }
+        if (li.classList.contains('job')) { cls(li, 'rta-job', true); readJob(li); jobs.add(li); seen.add(li); }
         else if (seen.has(li) && jobs.has(li)) {
-          jobs.delete(li); li.classList.remove('rta-job', 'rta-indet');
-          li.classList.add(li.classList.contains('bad') ? 'rta-stopped' : 'rta-finished');
+          jobs.delete(li); cls(li, 'rta-job', false); cls(li, 'rta-indet', false);
+          cls(li, li.classList.contains('bad') ? 'rta-stopped' : 'rta-finished', true);
           setTimeout(() => li.classList.remove('rta-finished', 'rta-stopped'), 1600);
           jobEnded(li);
         }
@@ -40,7 +43,7 @@
   let statusBusy = false;
   function working() {
     const on = jobs.size > 0 || statusBusy || busyButtons.size > 0;
-    body().classList.toggle('rta-working', on);
+    cls(body(), 'rta-working', on);
   }
   function watchStatus(el) {
     const read = () => { statusBusy = /…\s*$|\.\.\.\s*$/.test(el.textContent || ''); working(); };
