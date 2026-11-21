@@ -197,9 +197,11 @@
     const objects = (doc.getElementById('importedSceneLayerCount')?.textContent.match(/(\d[\d,]*)\s+objects?/) || [])[1];
     const plantsPanel = doc.getElementById('plantsPanel'), stats = plantsPanel && !plantsPanel.hidden && plantsPanel.querySelector('[data-stats]')?.textContent || '';
     const bake = doc.getElementById('bakeOn');
+    // on the road scene the imported objects ride on top of it (polish keeps the two apart)
+    const onRoad = window.roadObjects?.kind?.() === 'road', extra = onRoad ? window.roadObjects.doc?.() : null;
     const rows = [
-      ['Scene', shown ? (opt && opt.value ? (opt.dataset.rtaName || opt.textContent) : 'shown') : 'none yet'],
-      ['Objects', shown && objects ? objects : '—'],
+      ['Scene', !shown ? 'none yet' : onRoad ? 'road scene' : (opt && opt.value ? (opt.dataset.rtaName || opt.textContent) : 'shown')],
+      ['Objects', !shown ? '—' : onRoad ? (extra && extra.objects ? `${extra.objects} imported on the road` : 'from the road build') : objects || '—'],
       ['Plants', shown && stats ? stats.split(':')[0] : '—'],
       ['Baked light', !bake || bake.disabled ? 'none' : bake.checked ? 'on' : 'off'],
       ['Export', exportWhy ? exportWhy.replace(/ first.*$/, '').replace(/^Open or generate a scene$/, 'needs a scene').replace(/^Name the project$/, 'needs a project name') : 'ready'],

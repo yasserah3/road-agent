@@ -12,6 +12,30 @@ The review window suggests groups from authoring labels and overlapping footprin
 
 Every applied group has its own immutable object identity and source geometry. Visible layers alone enter the rendered/exported scene. Only explicit building layers enter the HTML building directory and floor interaction system; streets, layout and assets remain context. Scene-only sources are excluded from the road scattering library.
 
+## Import into: a new scene, the open scene, or the road
+
+The import window starts with **Import into**: where the file's objects go.
+
+- **New scene** starts a separate saved scene with only these objects, named after the file. The
+  3D view shows it in place of the current scene, which stays saved.
+- **Current scene** (offered while an imported scene is open) adds the objects to that scene, next
+  to what it already has.
+- **This road scene** (offered while the 3D view shows a generated road scene) adds the objects on
+  top of the road, where they stand in the file.
+  - They are kept as one saved scene, "Road objects", marked `attach: road` on the server. Every
+    later import into the road adds to the same scene.
+  - They go back on the road after every rebuild (Generate 3D scene, Update view, a building's road
+    preview) and after a reload, and they go out with the web export.
+  - An imported scene opened on its own never shows them.
+  - Scene layers edits them as usual. Deleting "Road objects" takes them off the road (Undo delete
+    scene brings them back).
+  - Foliage keeps to a scene of its own: plants on the road come from the Generate tab's Foliage
+    panel, which draws them with levels of detail. The window says so when Foliage is chosen.
+  - Download 3D model (Generate tab) builds the road on the server and does not include them.
+
+Each choice has a tooltip. The units and file-size notes are folded under "Units, positions and
+file size".
+
 ## Floors and roof
 
 Open a building layer and choose Floors & roof. Detection still offers reviewable horizontal-surface/name hints. Start a manual ground-to-roof stack creates an explicit ground volume. Edit its exterior outline using top-view corner handles, a new polygon, or X/Z coordinates. Set its elevation and height, then Add floor; each new floor copies the outline below. Outlines remain independently editable. The blue volume shows the selected height band in 3D. Move higher levels when height changes keeps an authored stack connected. Add roof creates a final roof band that is distinct from occupied floors. The Apply action saves the reviewed setup to that building. Unit assignments and galleries remain available through Building properties / units.

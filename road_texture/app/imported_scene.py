@@ -240,13 +240,16 @@ def register(app,work,objects,lock,meta_for):
         scenes=[]
         for path in sorted(root.glob('*/scene.json')):
             doc=json.loads(path.read_text())
-            if not doc.get('deleted'):scenes.append({'id':path.parent.name,'name':doc.get('name','Imported scene')})
+            if not doc.get('deleted'):scenes.append({'id':path.parent.name,'name':doc.get('name','Imported scene'),**({'attach':doc['attach']} if doc.get('attach') else {})})
         return {'scenes':scenes}
 
     @app.post('/api/imported-scenes')
     def create(payload:dict):
         with lock:
-            sid=uid();folder=root/sid;folder.mkdir();doc={'id':sid,'name':str(payload.get('name') or 'Imported scene')[:160],'revision':1,'origin':None,'items':[]};write(folder/'scene.json',doc)
+            sid=uid();folder=root/sid;folder.mkdir();doc={'id':sid,'name':str(payload.get('name') or 'Imported scene')[:160],'revision':1,'origin':None,'items':[]}
+            # 'attach':'road': the objects drawn on top of the generated road scene (the 3D tab), not a scene of their own
+            if payload.get('attach')=='road':doc['attach']='road'
+            write(folder/'scene.json',doc)
             return response(doc)
 
     @app.get('/api/imported-scenes/{sid}')

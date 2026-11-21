@@ -177,7 +177,7 @@
   "text": "Reset the ground to its default size and look."
  },
  "importSceneObjects": {
-  "text": "Import a model into the open scene: Buildings (reviewed as separate buildings), Foliage (plants kept where they stand, optimised per kind) or Whole layout.",
+  "text": "Import a model (GLB, OBJ or FBX). Choose where it goes in the window: a new scene of its own, the open scene, or on top of the generated road scene (kept as “Road objects”). Buildings are reviewed as separate buildings, Foliage plants are kept where they stand with levels of detail, Whole layout detects buildings and streets.",
   "img": "foliage-import.webp",
   "caption": "A foliage import: the Optimise plant window opens for each kind."
  },

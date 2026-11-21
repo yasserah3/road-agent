@@ -3289,7 +3289,7 @@ async function exportWebScene(target) {
       lampItems = allLamps.map(([x,y,z,dx,dz]) => ({head:[x+dx*(LAMP.arm-0.15),y+LAMP.height-0.2,z+dz*(LAMP.arm-0.15)],foot:[x,y,z],dir:[dx,0,dz]}));
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
-    if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])exportWorld.add(root.clone(true));
+    if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values(),...(roadObjects.root&&roadObjects.root.parent===world?[roadObjects.root]:[])])exportWorld.add(root.clone(true));
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
@@ -3716,14 +3716,47 @@ window.view3dControl = { world: () => world, setTime: n => setTime(n), tune: (n,
              scale: hdri ? hdri.scale : null, exposure: renderer.toneMappingExposure, skies: skyList.map(e => e.id) };
   } };
 
-const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const bounds=new THREE.Box3();world.traverse(n=>{if(n.userData.road_object?.copy_id===id)bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
+const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,road:{kind:()=>sceneKind(),show:d=>showRoadObjects(d),doc:()=>roadObjects.doc},onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const bounds=new THREE.Box3();world.traverse(n=>{if(n.userData.road_object?.copy_id===id)bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
 
 const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new WeakMap();let htmlAssets={};
 function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.traverse(n=>{if(n.userData.road_object?.floor_pose&&!htmlPoseBase.has(n))htmlPoseBase.set(n,n.matrixWorld.clone());});}}
-function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();}
-function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);publishHTMLMap();}
+function detachHTMLImports(){for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])root.removeFromParent();roadObjects.root?.removeFromParent();}
+function restoreHTMLImports(){if(world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values()])if(root.parent!==world)world.add(root);attachRoadObjects();publishHTMLMap();}
 function publishHTMLMap(){const objects=sceneMapObjects(THREE,[...htmlImports.values(),...layoutSurfaceImports.values()]);window.linkedSceneMap={objects,projectPoint:mapHTMLPoint};window.dispatchEvent(new CustomEvent('html-scene-map',{detail:window.linkedSceneMap}));
   window.dispatchEvent(new CustomEvent('imported-scene-open',{detail:importedScene?.id?{id:importedScene.id,name:importedScene.name,objects:importedScene.objects||0}:null}));}
+
+// ----------------------------------------------------------------- objects on top of the road scene
+// Objects imported "into this road scene" (the import window's Import into) live in an imported
+// scene marked attach=road on the server. Its model rides on top of the generated road scene: it
+// goes back on after every rebuild and goes out with the web export; an opened imported scene of
+// its own never shows it.
+const roadObjects={root:null,doc:null,checked:false};
+const roadShown=()=>!!world&&!importedScene&&(!!builtFrom||world.name==='large-road-project');
+const sceneKind=()=>importedScene?'imported':roadShown()?'road':'none';
+function attachRoadObjects(){
+  const root=roadObjects.root;
+  if(roadShown()){
+    if(root&&root.parent!==world)world.add(root);
+    if(!roadObjects.checked){roadObjects.checked=true;findRoadObjects().catch(e=>note('Road objects not added: '+e.message,true));}
+  }else root?.removeFromParent();
+}
+async function findRoadObjects(){
+  const list=await (await fetch('/api/imported-scenes')).json(),hit=(list.scenes||[]).filter(s=>s.attach==='road').at(-1);
+  if(!hit||roadObjects.doc)return;
+  const r=await fetch('/api/imported-scenes/'+hit.id);if(r.ok)await showRoadObjects(await r.json());
+}
+async function showRoadObjects(doc){
+  // the scene's model, as it is now, on the road; null takes it away
+  if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
+  const old=roadObjects.root;roadObjects.doc=doc||null;roadObjects.checked=true;
+  let root=null;
+  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);}
+  if(old){old.removeFromParent();disposeAreaModel(old);}
+  roadObjects.root=root;attachRoadObjects();
+  if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);
+  return doc;
+}
+window.roadObjects={kind:sceneKind,show:showRoadObjects,doc:()=>roadObjects.doc};
 
 // ----------------------------------------------------------------- the imported scene's plan
 // The imported scene photographed from straight above: the Generate tab shows it as the map to

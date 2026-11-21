@@ -425,3 +425,38 @@ body.rta-scene-opening #status::after{ content:"Opening the scene…"; font-size
 /* ---------- read by screen readers only */
 .rta-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
 .rta-scene > .panel-h{ background:linear-gradient(#818cf8,#818cf8) no-repeat 9px 50% / 3px 14px; padding-left:20px; }
+
+/* =================================================================== the 3D import window */
+dialog.rta-import{ width:min(480px,94vw); padding:20px 22px 18px; color:var(--ink); border:1px solid rgba(129,140,248,.3);
+  background:linear-gradient(180deg,#16213b,#0f172a); box-shadow:0 30px 80px -24px rgba(2,6,23,1),var(--glow); font:13.5px/1.45 'IBM Plex Sans',Inter,system-ui,sans-serif; }
+dialog.rta-import::backdrop{ background:rgba(2,6,23,.62); backdrop-filter:blur(4px); }
+dialog.rta-import h2{ margin:0 0 2px; font-size:17px; font-weight:600; }
+.rta-import-file{ margin:0 0 14px; color:var(--muted); font:12.5px 'IBM Plex Mono',monospace; overflow-wrap:anywhere; }
+/* where it goes: two cards, the selected one in the one selected look */
+.rta-into{ margin:0 0 4px; padding:0; border:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; }
+.rta-into legend{ padding:0; margin-bottom:6px; color:var(--muted); font-size:12px; }
+.rta-into-opt{ position:relative; display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-sm);
+  background:rgba(24,34,58,.85); cursor:pointer; transition:border-color var(--t) var(--ease),background-color var(--t) var(--ease),box-shadow var(--t) var(--ease); }
+.rta-into-opt:hover{ border-color:rgba(129,140,248,.7); }
+.rta-into-opt:has(input:checked){ background:var(--sel-bg); border-color:var(--sel-line); box-shadow:inset 0 0 0 1px var(--sel-line); }
+.rta-into-opt:has(input:focus-visible){ outline:2px solid #818cf8; outline-offset:2px; }
+.rta-into-opt input{ margin:2px 0 0; accent-color:#6366f1; width:16px; height:16px; flex:0 0 auto; }
+.rta-into-opt span{ display:flex; flex-direction:column; min-width:0; }
+.rta-into-opt b{ font-weight:600; }
+.rta-into-opt small{ color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rta-into-opt.off{ cursor:not-allowed; opacity:1; border-style:dashed; background:rgba(20,29,51,.7); }
+.rta-into-opt.off b,.rta-into-opt.off small{ color:#7c88a3; }
+.rta-into-why{ margin:6px 0 0; color:#fcd34d; font-size:12px; }
+.rta-import-grid{ display:grid; grid-template-columns:1fr 96px; gap:10px; margin-top:14px; }
+dialog.rta-import label{ display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:12px; }
+dialog.rta-import select,dialog.rta-import input[type=number]{ font:13.5px 'IBM Plex Sans',Inter,system-ui,sans-serif; color:var(--ink); background:rgba(12,20,39,.92);
+  border:1px solid var(--line); border-radius:var(--r-sm); padding:7px 9px; color-scheme:dark; transition:border-color var(--t) var(--ease),box-shadow var(--t) var(--ease); }
+dialog.rta-import select:focus,dialog.rta-import input[type=number]:focus{ outline:none; border-color:#818cf8; box-shadow:0 0 0 3px rgba(99,102,241,.25); }
+.rta-import-hint{ margin:10px 0 0; }
+.rta-import-more{ margin-top:10px; color:var(--muted); font-size:12px; }
+.rta-import-more summary{ cursor:pointer; padding-block:3px; color:var(--faint); }
+.rta-import-more summary:hover{ color:#c7d2fe; }
+.rta-import-more p{ margin:6px 0 0; line-height:1.55; }
+dialog.rta-import .btn-row{ margin-top:16px; }
+dialog.rta-import .btn-row > .btn{ margin-top:0; }
+dialog.rta-import .rta-into-opt{ flex-direction:row; align-items:flex-start; gap:10px; color:var(--ink); font-size:13.5px; }
