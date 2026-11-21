@@ -307,15 +307,8 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
 }
 
 /* =================================================================== round 3: ranking, access, states */
-/* ---------- the main action stays in reach: Generate texture rides the bottom of its column
-   while its panel is on screen; Export web scene spans its row, the toolkits below it */
-#btnGenerate{ position:sticky; bottom:10px; z-index:4; }
-/* a soft fade above it, so what passes under it reads as underneath */
-#btnGenerate.btn{ box-shadow:0 -16px 14px -6px rgba(18,27,49,.96); }
-#btnGenerate.btn:not(:disabled){ box-shadow:var(--glow),0 -16px 14px -6px rgba(18,27,49,.96); }
-#btnGenerate.btn:disabled{ box-shadow:0 -16px 14px -6px rgba(18,27,49,.96); }
-#btnGenerate.btn:disabled{ background:#151b36; }   /* opaque: it rides over the panel's content */
-#btnExportWeb{ grid-column:1 / -1; }
+/* ---------- the main action's busy look (its footer is styled under round 5) */
+
 .btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc).rta-busy:disabled{ background:linear-gradient(135deg,#262c6e,#163a55); border:1px solid rgba(129,140,248,.4); }
 /* "Apply and generate again" redoes, it does not take away: an ordinary action, not red */
 #btnNext.btn.red:not(:disabled){ background:rgba(99,102,241,.16); border:1px solid rgba(129,140,248,.5); color:#e0e7ff; box-shadow:none; }
@@ -377,11 +370,6 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
   color:#a5b4fc; background:rgba(79,70,229,.10); border:1px dashed rgba(129,140,248,.6); box-shadow:none;
 }
 .btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc).rta-notready:hover{ background:rgba(79,70,229,.18); border-color:#818cf8; }
-/* ---------- the sticky Generate texture sits on a solid band of the panel's colour: nothing shows
-   through or beside it while it rides the column */
-#btnGenerate.btn,#btnGenerate.btn:disabled{ box-shadow:0 0 0 12px #131c33,0 -13px 0 0 var(--line); }
-#btnGenerate.btn:not(:disabled){ box-shadow:var(--glow),0 0 0 12px #131c33,0 -13px 0 0 var(--line); }
-#btnGenerate.btn:disabled{ background:#151b36; }
 /* ---------- the Export panel: its own title replaces the old "Web export" heading */
 #rtaExportPanel .web-export-head{ display:none !important; }
 #rtaExportPanel .web-export-section.rta-sub-h:first-of-type{ margin-top:2px !important; }
@@ -411,3 +399,29 @@ body:has(#pane-view3d:not([hidden])) #infoTitle::after{ content:" · 2D texture"
    pairs stays above the fold on a 720 px screen */
 #primeList .imgrow-s{ display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; line-clamp:1; overflow:hidden; }
 #primeList .imgrow:hover .imgrow-s,#primeList .imgrow:focus-within .imgrow-s{ -webkit-line-clamp:unset; line-clamp:unset; }
+
+/* =================================================================== round 5 */
+/* ---------- each tab's main action in a footer pinned to the foot of its column: always in reach,
+   on a solid bar of its own; the column's content ends above it */
+.rta-dock{ position:sticky; bottom:0; z-index:5; order:99999; flex-shrink:0; margin-top:auto;
+  padding:10px 2px 2px; background:linear-gradient(180deg,rgba(11,17,32,0),var(--app) 10px); }
+.rta-dock::before{ content:""; position:absolute; left:0; right:0; top:4px; height:1px; background:linear-gradient(90deg,transparent,rgba(129,140,248,.45),transparent); }
+.rta-dock > .btn{ display:block; width:100%; margin:0; padding:11px 12px; font-size:14px; }
+.rta-dock > .btn:disabled{ background:#151b36; }
+.btn-row:empty{ display:none; }
+/* ---------- the 3D tab's bottom card: the scene's own summary (the 2D one stays for Generate) */
+.panel.info > .rta-scene{ display:none; }
+body:has(#pane-view3d:not([hidden])) .panel.info > :not(.rta-scene){ display:none !important; }
+body:has(#pane-view3d:not([hidden])) .panel.info > .rta-scene{ display:block; }
+.rta-scene .kv{ display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0; font-family:'IBM Plex Mono',monospace; font-size:12.5px; }
+.rta-scene .kv dt{ color:var(--muted); }
+.rta-scene .kv dd{ margin:0; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* ---------- the status bar's hint on the 3D tab: its own gestures */
+body:has(#pane-view3d:not([hidden])) .statusbar > span:last-child{ font-size:0; }
+body:has(#pane-view3d:not([hidden])) .statusbar > span:last-child::after{ content:"Drag: orbit  |  Right-drag: pan  |  Wheel: zoom"; font-size:12px; white-space:pre; }
+/* ---------- opening a scene: the status says so */
+body.rta-scene-opening #status{ font-size:0; }
+body.rta-scene-opening #status::after{ content:"Opening the scene…"; font-size:12px; }
+/* ---------- read by screen readers only */
+.rta-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+.rta-scene > .panel-h{ background:linear-gradient(#818cf8,#818cf8) no-repeat 9px 50% / 3px 14px; padding-left:20px; }

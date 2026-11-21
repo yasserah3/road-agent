@@ -102,8 +102,10 @@
     });
     // the page order follows the order on screen, so the keyboard goes down the column as it is seen
     // (panels keep their ids, handlers and contents; only their place among their siblings changes)
-    const items = [...col.querySelectorAll(':scope > .panel, :scope > .rta-group')];
-    const sorted = [...items].sort((a, b) => (+a.style.order || 0) - (+b.style.order || 0));
+    // the main-action footer (polish.js) stays the last child: last on screen, last for the keyboard
+    const items = [...col.querySelectorAll(':scope > .panel, :scope > .rta-group, :scope > .rta-dock')];
+    const rank = n => n.classList.contains('rta-dock') ? 1e9 : (+n.style.order || 0);
+    const sorted = [...items].sort((a, b) => rank(a) - rank(b));
     if (sorted.some((n, i) => n !== items[i])) {
       const focused = doc.activeElement && col.contains(doc.activeElement) ? doc.activeElement : null;
       col.append(...sorted);

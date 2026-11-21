@@ -24,7 +24,9 @@ focus is always visible, and reduced motion is respected.
     - Not ready yet, it shows a dashed indigo outline. Export web scene shows it too while it
       could be pressed but there is nothing to export (no scene shown, or no project name),
       and its tooltip says which.
-    - Generate texture sits on a solid band while it rides the column, so nothing shows through.
+    - Generate texture and Export web scene sit in a footer pinned to the foot of their column,
+      in view the whole time the tab is open (the real buttons, moved there: same ids and
+      handlers). The column's content ends above the footer.
     - Export web scene spans its row.
   - **Action:** every other ordinary button is indigo-tinted glass.
   - **Secondary:** dark glass, with a soft tint on hover.
@@ -41,6 +43,8 @@ focus is always visible, and reduced motion is respected.
 - **Fields.** Rounded, with an indigo focus ring.
 - **Notes.** The app's status notes show two quiet lines; the full text appears on hover or
   focus. Warnings and errors always show in full.
+- **Export choices.** The export lists show short choices (e.g. "KTX2 · high quality (UASTC)");
+  the full wording is in each list's tooltip. Values are unchanged.
 - **Readable.**
   - Text is at 4.5:1 or more, and nothing is under 11 px.
   - Sliders, "!" badges and group headings are at least 24 px high.
@@ -59,6 +63,8 @@ focus is always visible, and reduced motion is respected.
   - In a side column the tooltip opens beside the column, over the viewer, so it hides no
     neighbouring control.
   - A control you just clicked shows no tooltip until the pointer leaves it.
+  - The first line is a whole sentence; a long one ends at a clause, never mid-phrase.
+  - The tooltip's own "!" takes keyboard focus only while the tooltip shows.
 - **Why it's off.** A disabled button's tooltip starts, in amber, with why it is off, e.g.
   Generate texture: "Load a street mask." The reason comes from its panel's status line.
 - **"!" in a tooltip.** It opens a pop-up with the full description and, for the main features,
@@ -70,6 +76,9 @@ focus is always visible, and reduced motion is respected.
     control or link in it, stays where it is. Text inside a label (a "required" mark, a unit)
     never folds.
   - If the app later writes into a folded note (a status), the note comes back by itself.
+  - In the pop-up each note leads with what it is about, in bold: the field, subheading or
+    button just before it (e.g. "Surface grain · 0 clean, 50 as learned, 100 dirty"); a note
+    inside the road marking guide or the island materials box is about that box.
 - **The catalog** (`ui/help/catalog.json`) gives a description to controls that had none: `{text,
   img, caption}`.
   - Entries are keyed by element id, the top tabs by `tab:<name>`, and controls without an id by
@@ -136,8 +145,17 @@ It reads what the app already shows and changes nothing:
 - **The Export panel.** The web export's existing elements (Project name to the mobile result)
   are moved, unchanged, into a panel of their own, the last of the 3D column, in its own
   "Export" group. The UI and Editor toolkits go under a folded "More" at its end.
-- **Not ready.** Export web scene shows the waiting look while no scene is shown or the project
-  has no name; it can still be pressed, and the app answers as before.
+- **Not ready.** Export web scene and Export for mobile show the waiting look while no scene is
+  shown or the project has no name; they can still be pressed, and the app answers as before.
+- **Footers.** Generate texture and Export web scene are moved into a footer pinned to the foot
+  of their column (`.rta-dock`), the column's last child.
+- **Opening a scene.** From pressing Open selected scene until the scene is shown, the page
+  shows its work: the strip, the viewer shimmer, a busy Open button, "Opening the scene…" in the
+  status bar, and "Opening the scene…" / "Scene shown." for screen readers.
+- **The 3D bottom card.** On the 3D tab it shows the scene's own summary: the scene, its objects
+  and plants, baked light, and whether Export is ready. The 2D texture card stays on Generate.
+- **The 3D hint.** The status bar's hint reads "Drag: orbit | Right-drag: pan | Wheel: zoom" on
+  the 3D tab.
 - **Saved scenes.** Scenes with the same name show a short id after it in the list ("Imported
   scene · 02dd6b"); the values stay the scene ids.
 - **Names.** The scale field of each object and plant row is named "Scale of <name>".

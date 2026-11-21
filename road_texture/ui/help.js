@@ -40,8 +40,13 @@
       fig.querySelector('figcaption').textContent = entry.caption || ''; fig.hidden = false;
     } else fig.hidden = true;
     const body = sheet.querySelector('.rta-help-body'); body.replaceChildren();
-    const texts = [...(entry && entry.text ? [entry.text] : []), ...paragraphs].filter((t, i, a) => t && a.indexOf(t) === i);
-    for (const t of texts.length ? texts : ['No further description.']) { const p = doc.createElement('p'); p.textContent = t; body.append(p); }
+    const key = t => Array.isArray(t) ? t.join('|') : t;
+    const texts = [...(entry && entry.text ? [entry.text] : []), ...paragraphs].filter((t, i, a) => t && a.findIndex(x => key(x) === key(t)) === i);
+    for (const t of texts.length ? texts : ['No further description.']) {
+      const p = doc.createElement('p');
+      if (Array.isArray(t)) { const b = doc.createElement('b'); b.textContent = t[0]; p.append(b, ' · ' + t[1]); } else p.textContent = t;
+      body.append(p);
+    }
     sheet.hidden = false;
     sheet.querySelector('.rta-help-x').focus({preventScroll: true});
   }
@@ -49,13 +54,15 @@
   // ------------------------------------------------------------------ tooltips
   const tip = doc.createElement('div');
   tip.className = 'rta-tip'; tip.setAttribute('role', 'tooltip'); tip.id = 'rtaTip';
-  tip.innerHTML = '<span></span><button type="button" class="rta-bang" aria-label="More about this">!</button>';
+  tip.innerHTML = '<span></span><button type="button" class="rta-bang" aria-label="More about this" tabindex="-1">!</button>';
   let target = null, lent = null, showTimer = 0, hideTimer = 0;
   const firstSentence = text => {
     const t = text.replace(/\s+/g, ' ').trim(), m = t.match(/^(.{12,}?[.!?:;])(\s|$)/);
     let s = m ? m[1] : t;
     if (s.endsWith(':') || s.endsWith(';')) s = s.slice(0, -1) + '.';
-    return s.length > 110 ? s.slice(0, 106).replace(/\s+\S*$/, '') + '…' : s;
+    if (s.length <= 170) return s;
+    const cut = s.slice(0, 168), at = Math.max(cut.lastIndexOf(', '), cut.lastIndexOf('; '), cut.lastIndexOf(' ('));
+    return (at > 60 ? cut.slice(0, at) : cut.replace(/\s+\S*$/, '')).replace(/[\s,;:(]+$/, '') + '…';
   };
   const nameOf = el => (el.getAttribute('aria-label') || el.textContent || el.value || el.id || '').replace(/\s+/g, ' ').trim().slice(0, 70)
     || (el.labels && el.labels[0] ? el.labels[0].textContent.trim() : '');
@@ -92,7 +99,7 @@
   }
   function hideTip(now) {
     clearTimeout(showTimer); clearTimeout(hideTimer);
-    const go = () => { tip.classList.remove('show'); giveBack(); target = null; };
+    const go = () => { tip.classList.remove('show'); tip.querySelector('.rta-bang').tabIndex = -1; giveBack(); target = null; };
     if (now) go(); else hideTimer = setTimeout(go, 180);
   }
   function placeTip(el) {
@@ -122,7 +129,7 @@
     line.textContent = h.why && h.text !== h.why ? firstSentence(h.text) : (h.why ? '' : firstSentence(h.text));
     if (h.why) { const w = doc.createElement('em'); w.className = 'rta-why'; w.textContent = h.why; line.prepend(w); }
     const more = h.text.replace(/\s+/g, ' ').trim().length > firstSentence(h.text).replace(/…$/, '').length + 2 || (h.entry && h.entry.img);
-    tip.querySelector('.rta-bang').hidden = !more;
+    tip.querySelector('.rta-bang').hidden = !more; tip.querySelector('.rta-bang').tabIndex = 0;
     el.setAttribute('aria-describedby', 'rtaTip');
     tip.style.left = '-9999px'; tip.style.top = '0px'; tip.classList.add('show');
     placeTip(el);
@@ -186,6 +193,27 @@
     const c = h.cloneNode(true); c.querySelectorAll('small,button,.rta-bang').forEach(x => x.remove());
     return c.textContent.replace(/\s+/g, ' ').trim() || 'About this panel';
   }
+  // what a folded note is about: the field, subheading or button just before it (or before its box)
+  const clean = el => { const c = el.cloneNode(true); c.querySelectorAll('input,select,textarea,.mono,small,.rta-bang,[id$="Val"]').forEach(x => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+  function subjectOf(note) {
+    if (note.matches('.panel-h > small')) return '';
+    // a note inside a titled box (the road marking guide, island materials) is about the box
+    const box = note.closest('.rm-box,.isl-box');
+    if (box) { const h = box.querySelector('.rm-h,.isl-h'); const t = h && (h.firstElementChild || h).firstChild?.textContent?.trim(); if (t) return t; }
+    for (let el = note, up = 0; el && up < 3; el = el.parentElement, up++) {
+      for (let p = el.previousElementSibling, i = 0; p && i < 3; p = p.previousElementSibling, i++) {
+        if (p.classList.contains('rta-folded') || p.matches('input[type=hidden]')) continue;
+        if (p.matches('.field')) { const l = p.querySelector('label'); const t = l ? clean(l) : ''; if (t) return t; }
+        if (p.matches('.rta-subhead,.rta-sub-h,.isl-h,.web-export-section,.rm-h,.rta-list-h')) { const t = clean(p); if (t) return t; }
+        if (p.matches('button.btn,a.btn')) { const t = clean(p); if (t && t.length < 40) return t; }
+        if (p.matches('.btn-row,.rm-row,.lanes-bar')) { const f = p.querySelector('button'); const t = f ? clean(f) : ''; if (t && t.length < 40) return t; }
+        if (p.matches('label')) { const t = clean(p); if (t && t.length < 40) return t; }
+        if (p.matches('.panel-h,.panel-b')) break;
+      }
+      if (el.parentElement && el.parentElement.matches('.panel-b,.panel')) break;
+    }
+    return '';
+  }
   function refreshPanel(panel) {
     if (!panel) return;
     const folded = [...panel.querySelectorAll('.rta-folded')];
@@ -198,7 +226,7 @@
       e.stopPropagation();
       // the notes of what is on screen now (a hidden section's notes are not about it)
       const shown = [...panel.querySelectorAll('.rta-folded')].filter(n => n.parentElement && n.parentElement.getClientRects().length)
-        .map(n => n.textContent.replace(/\s+/g, ' ').trim());
+        .map(n => { const t = n.textContent.replace(/\s+/g, ' ').trim(), s = subjectOf(n); return s ? [s, t] : t; });
       const subtitle = panel.querySelector(':scope > .panel-h small.rta-folded');
       showHelp(panelTitle(panel) + (subtitle ? ' · ' + subtitle.textContent.trim() : ''), shown, panel.id && catalog['panel:' + panel.id] || null, bang);
     });
