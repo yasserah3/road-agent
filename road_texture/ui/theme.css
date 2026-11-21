@@ -460,3 +460,15 @@ dialog.rta-import select:focus,dialog.rta-import input[type=number]:focus{ outli
 dialog.rta-import .btn-row{ margin-top:16px; }
 dialog.rta-import .btn-row > .btn{ margin-top:0; }
 dialog.rta-import .rta-into-opt{ flex-direction:row; align-items:flex-start; gap:10px; color:var(--ink); font-size:13.5px; }
+
+/* =================================================================== site tools: parking lot, park or garden */
+.rta-site{ margin-top:12px; border-top:1px solid var(--line); padding-top:10px; display:grid; gap:8px; }
+.rta-site > .btn{ margin:0; width:100%; }
+.rta-site .btn-row{ margin:0; }
+.rta-site .btn-row > .btn{ margin-top:0; }
+.rta-site .field{ padding:0; }
+.rta-site .note:empty{ display:none; }
+/* a drawing tool on: the map takes clicks for points, not for dragging the view */
+#genVp.rta-drawing,#genVp.rta-drawing canvas{ cursor:crosshair; }
+#view3d.rta-drawing,#view3d.rta-drawing canvas{ cursor:crosshair; }
+.rta-park-map .grab{ cursor:pointer; }

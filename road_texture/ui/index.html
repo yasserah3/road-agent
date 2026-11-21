@@ -820,6 +820,18 @@
             <button class="btn secondary" id="btnDupFol" disabled title="A copy of the selected foliage placement, just behind it, with all its settings">Duplicate placement</button>
             <button class="btn secondary" id="btnMirrorFol" disabled title="The mirror image of the selected foliage placement, left to right along its rows: the order reverses, a curve bends the other way">Flip placement</button>
           </div>
+          <div class="rta-site" id="parkBox">
+            <div style="font-size:12.5px;font-weight:600">Park or garden</div>
+            <div class="btn-row three" role="group" aria-label="Park or garden style">
+              <button type="button" class="btn secondary toggle" data-park-style="park" aria-pressed="true" title="Natural: a loop path and a path across, trees along the edge with gaps, groves with open lawns between them, shrubs in clumps by the paths">Park</button>
+              <button type="button" class="btn secondary toggle" data-park-style="garden" aria-pressed="false" title="Formal: two straight axes and a walk round the edge, an avenue of trees, hedges along the axes, shrub beds in the four quarters">Garden</button>
+              <button type="button" class="btn secondary toggle" data-park-style="woodland" aria-pressed="false" title="Dense: one winding path, trees close together everywhere else, shrubs at the edges">Woodland</button>
+            </div>
+            <div class="field"><label for="parkPlants">Plants</label><select id="parkPlants"></select></div>
+            <div class="field"><label for="parkDensity">Density</label><input type="range" id="parkDensity" min="0" max="100" value="55"></div>
+            <button type="button" class="btn" id="btnDrawPark" aria-pressed="false">Draw park or garden</button>
+            <div class="note" id="parkNote" role="status"></div>
+          </div>
           <div style="margin-top:12px;border-top:1px solid var(--line);padding-top:8px">
             <div style="font-size:12.5px;font-weight:600">Plant packages <small id="folPkgCount" style="color:var(--muted);font-weight:400"></small></div>
             <div class="note" style="margin-top:2px">A package mixes several plants in one placement: import plants into its slots; each spot gets a random one (the weight sets how often), never the same twice in a row.</div>

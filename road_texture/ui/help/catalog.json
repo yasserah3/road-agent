@@ -646,5 +646,17 @@
  },
  "sel:[data-tree]": {
   "text": "Show what the memory holds for this part."
+ },
+ "btnDrawPark": {
+  "text": "Draw a park or garden: click its outline point by point on the map, then click the first point, double-click or press Enter. Its paths, beds and plants are laid out in the chosen style, with a lawn and paths as its ground."
+ },
+ "parkPlants": {
+  "text": "The plants it uses: all your plants mixed (the tallest along the edges and in groves, the smallest by the paths and in beds), one plant, or a plant package."
+ },
+ "parkDensity": {
+  "text": "How full it is: fewer plants and wider lawns to the left, more plants and denser groves to the right."
+ },
+ "sel:[data-park-style]": {
+  "text": "The layout: Park (natural, groves and open lawns), Garden (formal axes, avenue and beds) or Woodland (dense trees, one winding path)."
  }
 }

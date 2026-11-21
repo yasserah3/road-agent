@@ -2325,6 +2325,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     });
     renderBridgeList();
     drawScatter(f, hr);
+    drawSiteTools(f);
   }
 
   function toMask(e){
@@ -4725,6 +4726,18 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       });
       return { auto: true, layout: true, slots: Object.values(slots), copies };
     }
+    if(p.park){
+      // a park or garden: its plants as laid (its ground object, the lawn and paths, is drawn as
+      // its outline instead, drawSiteTools)
+      const copies = [];
+      (p.items || []).forEach(it => {
+        const o = objById(it.object); if(!o || o.ground) return;
+        const [w, d] = objSize(o), s = it.s || 1;
+        const c = copyAt(it.x, it.y, (it.a - 90 * ((o.turn || 0) % 4)) * DEG, w * s, d * s, null, it.id);
+        c.onRoad = false; copies.push(c);
+      });
+      return { auto: true, pkg: false, slots: null, copies };
+    }
     if(p.surface){
       // scattered on islands of a material slot of an imported scene: as laid, each with its own
       // turn and scale (app/placements.py)
@@ -4916,6 +4929,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
           'pointer-events': live ? 'all' : 'none', class: live ? (ed === 'free' ? 'grab' : 'pt') : '' }, g);
         if(ed === 'objects') poly.addEventListener('pointerdown', e => pickObject(e, c.id));
         if(ed === 'free') poly.addEventListener('pointerdown', e => freeGrab(e, i, c.id));
+        const site = !p.package && objById(p.object); if(site && site.site_asset === 'parking') drawParkingPlan(c, site, g, f);
         if(c.onRoad){
           el('line', { x1:c.pts[0][0]*f, y1:c.pts[0][1]*f, x2:c.pts[2][0]*f, y2:c.pts[2][1]*f, stroke:'#ddd', 'stroke-width': hr*0.25, 'pointer-events':'none' }, g);
           el('line', { x1:c.pts[1][0]*f, y1:c.pts[1][1]*f, x2:c.pts[3][0]*f, y2:c.pts[3][1]*f, stroke:'#ddd', 'stroke-width': hr*0.25, 'pointer-events':'none' }, g);
@@ -5240,6 +5254,23 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     $('#btnShuffle').hidden = !p.package;
     renderFreeBox(p, curve);
     if(p.layout){ renderLayoutBox(p, g0); return; }
+    if(p.park){
+      const names = {}; (p.items || []).forEach(it => { const o = objById(it.object); if(o && !o.ground) names[o.name] = (names[o.name] || 0) + 1; });
+      const kind = p.park.style === 'garden' ? 'Garden' : p.park.style === 'woodland' ? 'Woodland' : 'Park';
+      $('#plTitle').textContent = `${kind} ${S.gen.plSel + 1}`;
+      $('#plCurveBox').hidden = true; $('#btnCurve').hidden = true; $('#btnShuffle').hidden = true;
+      $('#plInfo').textContent = `${Object.values(names).reduce((t, n) => t + n, 0).toLocaleString('en-US')} plants: ${Object.entries(names).map(([n, k]) => `${k} ${n}`).join(', ')}. Its lawn, paths${(p.park.beds || []).length ? ' and beds' : ''} are one ground object.`;
+      let box = $('#parkPlBox');
+      if(!box){
+        box = document.createElement('div'); box.id = 'parkPlBox'; box.className = 'btn-row';
+        box.innerHTML = '<button type="button" class="btn secondary" data-relay="seed" title="New spots for the plants, the same outline, style and paths">New layout</button><button type="button" class="btn secondary" data-relay="fresh" title="Lay it out again with the style, plants and density set under Park or garden">Use the settings above</button>';
+        $('#plInfo').after(box);
+        box.addEventListener('click', e => { const b = e.target.closest('[data-relay]'), q = S.gen.placements[S.gen.plSel]; if(b && q && q.park) relayPark(q, b.dataset.relay === 'fresh'); });
+      }
+      box.hidden = false;
+      return;
+    }
+    if($('#parkPlBox')) $('#parkPlBox').hidden = true;
     if(p.surface){
       $('#plTitle').textContent = `${p.foliage ? 'Foliage placement' : 'Placement'} ${S.gen.plSel + 1}: scattered on ${p.surface.slot_name || 'a material'}`;
       $('#plCurveBox').hidden = true; $('#btnCurve').hidden = true; $('#btnShuffle').hidden = true;
@@ -5709,7 +5740,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   // only what is in view: a city takes thousands of them
   const AUTO_DEFAULT = { weight: 1, islands: 'all', setback: 3, gap: 2 };
   // a placement laid copy by copy: an automatic one (on the islands) or a layout (on the buildings)
-  function laid(p){ return !!(p && (p.auto || p.layout || p.surface)); }
+  function laid(p){ return !!(p && (p.auto || p.layout || p.surface || p.park)); }
   const autoOf = p => ({ ...AUTO_DEFAULT, ...(p.auto || {}) });
   const autoAsk = new WeakMap(), autoNote = new WeakMap(), autoTimer = new WeakMap(), autoLaidFor = new WeakMap(), autoKey = new WeakMap();
   const AUTO_BIG = 200;                 // islands from which the console follows the laying (a city: a few seconds)
@@ -5934,20 +5965,193 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   $('#objList').closest('.panel').before(assetPanel);
   $('#btnDropCreatedAsset').onclick=()=>{const id=$('#roadAssetChoice').value;if(!id)return;const object=objById(id),K=kindOf(object);S.gen[K.sel]=id;$(K.add).disabled=!S.gen.mask;$(K.add).click();};
   function renderAssetChoices(){const select=$('#roadAssetChoice'),old=select.value;select.replaceChildren(new Option('Choose a created asset',''),...S.gen.objects.filter(o=>o.asset_kind).map(o=>new Option(o.name,o.id)));if(S.gen.objects.some(o=>o.id===old))select.value=old;$('#btnDropCreatedAsset').disabled=!S.gen.mask;}
+
+  /* ------------------------------------------------ site tools: a parking lot (rectangle), a park or garden (outline) */
+  // Parking lot (Assets): drag a rectangle on the map; the server makes a parking lot object to it
+  // (app/site_assets.py) and it is placed there as one copy, moved and turned like any placement.
+  // Park or garden (Foliage): click its outline point by point; the paths, beds and every plant's
+  // spot are laid out the way parks and gardens are (ui/site-layouts.js), its lawn, paths and beds
+  // become one ground object, and the plants and the ground go on the map as one placement.
+  const SITE = {tool: null, pts: [], hover: null, start: null, style: 'park', busy: false};
+  const parkingBox = document.createElement('div'); parkingBox.className = 'rta-site'; parkingBox.id = 'parkingBox';
+  parkingBox.innerHTML = '<div style="font-size:12.5px;font-weight:600">Parking lot</div><button type="button" class="btn" id="btnDrawParking" aria-pressed="false" title="Drag a rectangle on the map: a parking lot made to it, bays in rows along its long side, drive aisles open at both ends, planted islands. Then move and turn it like any placement">Draw parking lot</button><div class="note" id="parkingNote" role="status"></div>';
+  assetPanel.querySelector('.panel-b').append(parkingBox);
+  const siteSay = (id, text) => { const n = $(id); if(n) n.textContent = text || ''; };
+  function siteTool(tool){
+    // one drawing tool at a time; pressing the same button again stops it
+    SITE.tool = SITE.tool === tool ? null : tool; SITE.pts = []; SITE.hover = null; SITE.start = null;
+    $('#btnDrawPark').setAttribute('aria-pressed', String(SITE.tool === 'park'));
+    $('#btnDrawParking').setAttribute('aria-pressed', String(SITE.tool === 'parking'));
+    $('#genVp').classList.toggle('rta-drawing', !!SITE.tool);
+    siteSay('#parkNote', SITE.tool === 'park' ? 'Click the outline point by point. Click the first point, double-click or press Enter to finish; Backspace takes the last point back, Esc stops.' : '');
+    siteSay('#parkingNote', SITE.tool === 'parking' ? 'Drag a rectangle on the map. Esc stops.' : '');
+    drawBridges();
+  }
+  $('#btnDrawPark').onclick = () => { if(!S.gen.mask){ siteSay('#parkNote', 'Load a street mask (or an imported scene as the map) first.'); return; } siteTool('park'); };
+  $('#btnDrawParking').onclick = () => { if(!S.gen.mask){ siteSay('#parkingNote', 'Load a street mask (or an imported scene as the map) first.'); return; } siteTool('parking'); };
+  document.querySelectorAll('[data-park-style]').forEach(b => b.onclick = () => {
+    SITE.style = b.dataset.parkStyle;
+    document.querySelectorAll('[data-park-style]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  });
+  // the plants a park uses: all the plants of the library mixed, one plant, or a plant package's
+  function renderParkPlants(){
+    const sel = $('#parkPlants'); if(!sel) return;
+    const old = sel.value, plants = S.gen.objects.filter(o => o.foliage && !o.package && !o.ground), pkgs = (S.gen.packages || []).filter(pk => pk.foliage);
+    sel.replaceChildren(new Option(plants.length ? `All my plants (${plants.length})` : 'Import a plant first', 'all'),
+      ...plants.map(o => new Option(o.name, 'o:' + o.id)), ...pkgs.map(pk => new Option('Package · ' + pk.name, 'p:' + pk.id)));
+    if([...sel.options].some(o => o.value === old)) sel.value = old;
+    $('#btnDrawPark').disabled = !plants.length && !pkgs.length;
+  }
+  function parkPlants(choice){
+    const size = o => { const [w, d, h] = objSize(o); return {id: o.id, w, d, h: h || Math.max(w, d)}; };
+    if(choice && choice.startsWith('o:')){ const o = objById(choice.slice(2)); return o ? [size(o)] : []; }
+    if(choice && choice.startsWith('p:')){ const pk = pkgById(choice.slice(2)); return pk ? pk.slots.map(sl => objById(sl.object)).filter(Boolean).map(size) : []; }
+    return S.gen.objects.filter(o => o.foliage && !o.package && !o.ground).map(size);
+  }
+  const post = (path, body) => api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  // lay out a park (a new one, or one laid before with its own outline) and make its ground
+  async function layPark(outlinePx, {style, density, choice, seed, place}){
+    const SL = await import('./site-layouts.js'), m = mppMask(), plants = parkPlants(choice);
+    if(!plants.length) throw new Error('Import a plant in Foliage first.');
+    const outline = outlinePx.map(q => [q[0] * m, q[1] * m]), path = 2.5;
+    const rt = Math.max(...plants.map(pl => Math.max(pl.w, pl.d) / 2));
+    const plan = SL.parkPlan(outline, {style, path, seed, edge: 2 * rt + 1.2});
+    const laidOut = SL.parkLayout(outline, plants, {style, density, seed, path, ...plan});
+    const b = SL.bounds(outline), c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], rel = q => [q[0] - c[0], q[1] - c[1]], px = q => [q[0] / m, q[1] / m];
+    const ground = await post('/api/site-assets/park', {outline: outline.map(rel), paths: plan.paths.map(l => l.map(rel)), beds: plan.beds.map(bd => bd.map(rel)), style, path_m: path});
+    await loadObjects();
+    const cx = c[0] / m, cy = c[1] / m;
+    const items = [{id: 'g1', object: ground.id, x: cx, y: cy, a: 0, s: 1},
+                   ...laidOut.map((it, k) => ({id: 't' + (k + 1), object: it.object, x: it.x / m, y: it.y / m, a: it.a, s: it.s}))];
+    const park = {outline: outlinePx, paths: plan.paths.map(l => l.map(px)), beds: plan.beds.map(bd => bd.map(px)), style, density, seed, ground: ground.id, path_m: path, plants: choice || 'all'};
+    const p = place || {object: plants[0].id, foliage: true, angle: 0, nx: 1, ny: 1, gap_x: 0, gap_y: 0};
+    Object.assign(p, {cx, cy, park, items});
+    return {p, count: laidOut.length, area: Math.abs(SL.area(outline))};
+  }
+  async function finishPark(){
+    const pts = SITE.pts.slice(); siteTool(null);
+    if(pts.length < 3){ siteSay('#parkNote', 'A park needs at least three points.'); return; }
+    const style = SITE.style, density = (+$('#parkDensity').value || 0) / 100, choice = $('#parkPlants').value;
+    siteSay('#parkNote', `Laying out the ${style}…`);
+    try{
+      const {p, count, area} = await layPark(pts, {style, density, choice, seed: (Math.random() * 4294967296) >>> 0});
+      S.gen.placements.push(p); S.gen.plSel = S.gen.placements.length - 1;
+      const name = style === 'garden' ? 'Garden' : style === 'woodland' ? 'Woodland' : 'Park';
+      siteSay('#parkNote', `${name}: ${count.toLocaleString('en-US')} plants on ${Math.round(area).toLocaleString('en-US')} m², with its lawn and paths.`);
+      log(`${name} laid out: ${count} plants, ${Math.round(area)} m², its lawn, paths${p.park.beds.length ? ' and beds' : ''} as one ground object.`, 'ok');
+      renderObjList(); drawBridges(); scheduleOverlay(); saveScatter();
+    }catch(e){ siteSay('#parkNote', 'Could not lay it out: ' + e.message); log('Park: ' + e.message, 'bad'); }
+  }
+  // a parking lot to a rectangle (mask pixels): made on the server, placed as one copy
+  async function addParking(x0, y0, x1, y1){
+    const m = mppMask(), w = Math.abs(x1 - x0) * m, d = Math.abs(y1 - y0) * m;
+    if(w < 8 || d < 8) throw new Error(`Too small (${w.toFixed(1)} × ${d.toFixed(1)} m): at least 8 × 8 m.`);
+    const o = await post('/api/site-assets/parking', {width_m: w, depth_m: d});
+    await loadObjects();
+    S.gen.placements.push({object: o.id, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, angle: 0, nx: 1, ny: 1, gap_x: 0, gap_y: 0});
+    S.gen.plSel = S.gen.placements.length - 1;
+    renderObjList(); drawBridges(); saveScatter();
+    return o;
+  }
+  async function finishParking(a, b){
+    siteTool(null); siteSay('#parkingNote', 'Making the parking lot…');
+    try{
+      const o = await addParking(a[0], a[1], b[0], b[1]);
+      siteSay('#parkingNote', `${o.name}: ${o.bays} bays.`); log(`${o.name} placed: ${o.bays} bays. Move it or turn it from its handle.`, 'ok');
+    }catch(e){ siteSay('#parkingNote', e.message); }
+  }
+  // the 3D tab draws a parking lot on its ground and hands the rectangle here (in mask pixels)
+  window.roadAssets = {
+    map: () => S.gen.mask ? {width: S.gen.mask.width, height: S.gen.mask.height, mpp: mppMask(), plan: S.gen.mask.plan || null} : null,
+    addParking: async (x0, y0, x1, y1) => { const o = await addParking(x0, y0, x1, y1); log(`${o.name} placed from the 3D tab: ${o.bays} bays.`, 'ok'); return o; },
+  };
+  // drawing on the map: the viewer's own dragging and clicking wait while a tool is on
+  const genVpEl = $('#genVp');
+  genVpEl.addEventListener('pointerdown', e => {
+    if(!SITE.tool || e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    const q = toMask(e);
+    if(SITE.tool === 'parking'){ SITE.start = q; SITE.hover = q; genVpEl.setPointerCapture?.(e.pointerId); drawBridges(); return; }
+    const f = shown(), first = SITE.pts[0];
+    if(first && SITE.pts.length >= 3 && Math.hypot((q[0] - first[0]) * f, (q[1] - first[1]) * f) < 12){ finishPark(); return; }
+    SITE.pts.push(q); drawBridges();
+  }, true);
+  genVpEl.addEventListener('pointermove', e => {
+    if(!SITE.tool) return;
+    SITE.hover = toMask(e); drawBridges();
+  }, true);
+  genVpEl.addEventListener('pointerup', e => {
+    if(SITE.tool !== 'parking' || !SITE.start) return;
+    e.stopPropagation(); const a = SITE.start, b = toMask(e); SITE.start = null;
+    finishParking(a, b);
+  }, true);
+  genVpEl.addEventListener('dblclick', e => { if(SITE.tool === 'park'){ e.stopPropagation(); e.preventDefault(); if(SITE.pts.length > 3) SITE.pts.pop(); finishPark(); } }, true);
+  genVpEl.addEventListener('click', e => { if(SITE.tool) e.stopPropagation(); }, true);
+  document.addEventListener('keydown', e => {
+    if(!SITE.tool || e.target.matches('input,textarea,select')) return;
+    if(e.key === 'Escape'){ siteTool(null); e.preventDefault(); }
+    else if(e.key === 'Enter' && SITE.tool === 'park'){ finishPark(); e.preventDefault(); }
+    else if(e.key === 'Backspace' && SITE.tool === 'park'){ SITE.pts.pop(); drawBridges(); e.preventDefault(); }
+  }, true);
+  // on the map: each park's outline, lawn and paths; the outline being drawn; the rectangle being dragged
+  function drawSiteTools(f){
+    const P = q => `${q[0] * f},${q[1] * f}`, hr = Math.max(4, genVp.canvas.width / 260);
+    S.gen.placements.forEach((p, i) => {
+      if(!p.park) return;
+      const g = el('g', {class: 'rta-park-map'}, layer), sel = i === S.gen.plSel;
+      const shape = el('polygon', {points: p.park.outline.map(P).join(' '), fill: 'rgba(76,140,62,.30)', stroke: sel ? '#a5b4fc' : '#7fbf6a', 'stroke-width': sel ? hr * 0.6 : hr * 0.35, class: 'grab'}, g);
+      shape.addEventListener('pointerdown', e => { if(SITE.tool) return; e.stopPropagation(); S.gen.plSel = i; renderObjList(); drawBridges(); });
+      (p.park.beds || []).forEach(bd => el('polygon', {points: bd.map(P).join(' '), fill: 'rgba(110,78,48,.45)', stroke: 'none'}, g));
+      (p.park.paths || []).forEach(l => el('polyline', {points: l.map(P).join(' '), fill: 'none', stroke: 'rgba(222,208,180,.85)', 'stroke-width': Math.max(1.5, (p.park.path_m || 2.5) / mppMask() * f), 'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, g));
+    });
+    if(SITE.tool === 'park' && SITE.pts.length){
+      const pts = SITE.hover ? [...SITE.pts, SITE.hover] : SITE.pts;
+      if(pts.length >= 3) el('polygon', {points: pts.map(P).join(' '), fill: 'rgba(76,140,62,.20)', stroke: 'none'}, layer);
+      el('polyline', {points: pts.map(P).join(' '), fill: 'none', stroke: '#9fe07f', 'stroke-width': hr * 0.5, 'stroke-dasharray': `${hr * 2} ${hr}`}, layer);
+      SITE.pts.forEach((q, k) => el('circle', {cx: q[0] * f, cy: q[1] * f, r: k ? hr * 0.8 : hr * 1.4, fill: k ? '#9fe07f' : '#ffffff', stroke: '#1f3a17', 'stroke-width': hr * 0.25}, layer));
+    }
+    if(SITE.tool === 'parking' && SITE.start && SITE.hover){
+      const [a, b] = [SITE.start, SITE.hover], m = mppMask();
+      el('rect', {x: Math.min(a[0], b[0]) * f, y: Math.min(a[1], b[1]) * f, width: Math.abs(b[0] - a[0]) * f, height: Math.abs(b[1] - a[1]) * f, fill: 'rgba(120,130,150,.35)', stroke: '#e5e7eb', 'stroke-width': hr * 0.4, 'stroke-dasharray': `${hr * 2} ${hr}`}, layer);
+      const t = el('text', {x: (a[0] + b[0]) / 2 * f, y: (a[1] + b[1]) / 2 * f, fill: '#fff', 'font-size': hr * 3, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'paint-order': 'stroke', stroke: 'rgba(0,0,0,.7)', 'stroke-width': hr * 0.6}, layer);
+      t.textContent = `${(Math.abs(b[0] - a[0]) * m).toFixed(0)} × ${(Math.abs(b[1] - a[1]) * m).toFixed(0)} m`;
+    }
+  }
+  // a parking lot's bays on the map (its plan, ui/site-layouts.js), in its copy's frame
+  let SLmod = null; import('./site-layouts.js').then(m => { SLmod = m; drawBridges(); }).catch(() => {});
+  function drawParkingPlan(c, o, g, f){
+    if(!SLmod) return;
+    const m = mppMask(), sc = c.w * m / (o.width_m || 1), plan = SLmod.parkingPlan(o.width_m, o.depth_m);
+    const at = (x, z) => [(c.cx + (c.u[0] * x * sc + c.v[0] * z * sc) / m) * f, (c.cy + (c.u[1] * x * sc + c.v[1] * z * sc) / m) * f];
+    const quad = r => [at(r[0], r[2]), at(r[1], r[2]), at(r[1], r[3]), at(r[0], r[3])].map(q => q.join(',')).join(' ');
+    el('polygon', {points: c.pts.map(q => `${q[0] * f},${q[1] * f}`).join(' '), fill: '#2a2d33', stroke: '#b7b4ad', 'stroke-width': Math.max(1, 0.3 / m * f), 'pointer-events': 'none'}, g);
+    plan.islands.forEach(r => el('polygon', {points: quad(r), fill: '#3f6a2b', 'pointer-events': 'none'}, g));
+    plan.lines.forEach(r => el('polygon', {points: quad(r), fill: '#eeeee6', 'pointer-events': 'none'}, g));
+  }
+  // the selected park: lay it out again (new spots, or the style, plants and density set above)
+  async function relayPark(p, fresh){
+    const st = fresh ? SITE.style : p.park.style, density = fresh ? (+$('#parkDensity').value || 0) / 100 : p.park.density, choice = fresh ? $('#parkPlants').value : p.park.plants;
+    try{
+      const {count} = await layPark(p.park.outline, {style: st, density, choice, seed: (Math.random() * 4294967296) >>> 0, place: p});
+      log(`Laid out again: ${count} plants.`, 'ok'); renderObjList(); drawBridges(); scheduleOverlay(); saveScatter();
+    }catch(e){ log('Park: ' + e.message, 'bad'); }
+  }
   function renderObjList(){
     renderAssetChoices();
     renderLayers(KIND.objects); renderLayers(KIND.foliage); renderPkgList();
+    renderParkPlants();
+    const pb = $('#parkPlBox'); if(pb) pb.hidden = !S.gen.placements[S.gen.plSel]?.park;
   }
   function renderLayers(K){
     // objects (or plants) in a package show in its slots
-    const layers = S.gen.objects.filter(o => !o.package && !!o.foliage === K.foliage);
+    const layers = S.gen.objects.filter(o => !o.package && !o.ground && !!o.foliage === K.foliage);
     $(K.count).textContent = layers.length ? `${layers.length}` : '';
     const list = $(K.list); list.innerHTML = '';
     layers.forEach(o => {
       const [w, d, hgt] = objSize(o);
       const big = Math.max(w, d, hgt) > 60;
       const row = document.createElement('div');
-      row.className = 'bridge-item' + (o.id === S.gen.objSel ? ' sel' : '');
+      row.className = 'bridge-item' + (o.id === S.gen[K.sel] ? ' sel' : '');
       row.style.flexWrap = 'wrap';
       row.innerHTML = `<span style="flex:1">${o.name} <span style="color:var(--muted)">· ${w.toFixed(2)} × ${d.toFixed(2)} × ${hgt.toFixed(2)} m</span>
           ${big ? '<span style="color:var(--amber)"> · very large: check the scale</span>' : ''}</span>
