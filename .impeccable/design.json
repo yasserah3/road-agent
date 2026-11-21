@@ -1,0 +1,449 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-21T08:25:38+00:00",
+  "title": "Design System: Road Texture Agent",
+  "extensions": {
+    "colorMeta": {
+      "night-slate": {
+        "role": "neutral",
+        "displayName": "Night Slate",
+        "canonical": "#0B1120",
+        "tonalRamp": [
+          "#1b2231",
+          "#2b3859",
+          "#374e85",
+          "#4061b5",
+          "#6983c4",
+          "#96a6cf",
+          "#c3cbdf",
+          "#e9ebf1"
+        ]
+      },
+      "panel-slate": {
+        "role": "neutral",
+        "displayName": "Panel Slate",
+        "canonical": "#111a2e",
+        "tonalRamp": [
+          "#1c2230",
+          "#2d3a58",
+          "#3a5083",
+          "#4366b1",
+          "#6c86c1",
+          "#98a8cd",
+          "#c4ccde",
+          "#e9ecf1"
+        ]
+      },
+      "raised-slate": {
+        "role": "neutral",
+        "displayName": "Raised Slate",
+        "canonical": "#18223a",
+        "tonalRamp": [
+          "#1d222f",
+          "#2f3a56",
+          "#3d517f",
+          "#4966ac",
+          "#7087bd",
+          "#9aa9cb",
+          "#c5ccdd",
+          "#eaecf1"
+        ]
+      },
+      "well-slate": {
+        "role": "neutral",
+        "displayName": "Well Slate",
+        "canonical": "#0c1427",
+        "tonalRamp": [
+          "#1b2132",
+          "#29385b",
+          "#344d89",
+          "#3b61ba",
+          "#6582c8",
+          "#94a6d1",
+          "#c2cbe0",
+          "#e9ebf2"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#243049",
+        "tonalRamp": [
+          "#1f242e",
+          "#323d52",
+          "#435579",
+          "#526ca3",
+          "#778bb6",
+          "#9facc6",
+          "#c8cedb",
+          "#eaecf0"
+        ]
+      },
+      "moonlight-ink": {
+        "role": "neutral",
+        "displayName": "Moonlight Ink",
+        "canonical": "#e2e8f0",
+        "tonalRamp": [
+          "#1f252d",
+          "#334051",
+          "#455b78",
+          "#5475a0",
+          "#7992b4",
+          "#a0b0c5",
+          "#c8d0da",
+          "#eaedf0"
+        ]
+      },
+      "muted-slate": {
+        "role": "neutral",
+        "displayName": "Muted Slate",
+        "canonical": "#94a3b8",
+        "tonalRamp": [
+          "#22262b",
+          "#39414c",
+          "#4e5c6e",
+          "#627693",
+          "#8493a9",
+          "#a7b1be",
+          "#cbd0d7",
+          "#ebedef"
+        ]
+      },
+      "faint-slate": {
+        "role": "neutral",
+        "displayName": "Faint Slate",
+        "canonical": "#64748b",
+        "tonalRamp": [
+          "#23262a",
+          "#3b414a",
+          "#515c6b",
+          "#67778e",
+          "#8794a6",
+          "#a9b1bc",
+          "#ccd0d6",
+          "#ecedef"
+        ]
+      },
+      "survey-indigo": {
+        "role": "primary",
+        "displayName": "Survey Indigo",
+        "canonical": "#6366f1",
+        "tonalRamp": [
+          "#141539",
+          "#1b1d6a",
+          "#1c1fa1",
+          "#171bde",
+          "#494ce4",
+          "#8284e3",
+          "#b9bae9",
+          "#e6e6f4"
+        ]
+      },
+      "indigo-ink": {
+        "role": "primary",
+        "displayName": "Indigo Ink",
+        "canonical": "#a5b4fc",
+        "tonalRamp": [
+          "#11193b",
+          "#16256e",
+          "#142ea9",
+          "#0b31ea",
+          "#3f5dee",
+          "#7c8fe9",
+          "#b7c0ec",
+          "#e5e8f5"
+        ]
+      },
+      "focus-indigo": {
+        "role": "primary",
+        "displayName": "Focus Indigo",
+        "canonical": "#818cf8",
+        "tonalRamp": [
+          "#12163a",
+          "#18206d",
+          "#1724a6",
+          "#1023e5",
+          "#4352ea",
+          "#7e88e7",
+          "#b8bcea",
+          "#e5e7f5"
+        ]
+      },
+      "signal-cyan": {
+        "role": "secondary",
+        "displayName": "Signal Cyan",
+        "canonical": "#22d3ee",
+        "tonalRamp": [
+          "#133439",
+          "#1a606b",
+          "#1a91a3",
+          "#14c6e1",
+          "#47d1e6",
+          "#81d7e4",
+          "#b9e3e9",
+          "#e6f3f5"
+        ]
+      },
+      "alert-coral": {
+        "role": "tertiary",
+        "displayName": "Alert Coral",
+        "canonical": "#f87171",
+        "tonalRamp": [
+          "#3a1212",
+          "#6d1818",
+          "#a61616",
+          "#e70e0e",
+          "#eb4242",
+          "#e77e7e",
+          "#ebb7b7",
+          "#f5e5e5"
+        ]
+      },
+      "done-mint": {
+        "role": "tertiary",
+        "displayName": "Done Mint",
+        "canonical": "#34d399",
+        "tonalRamp": [
+          "#18352a",
+          "#24614b",
+          "#2b926c",
+          "#2dc78f",
+          "#5ad2a7",
+          "#8dd8bd",
+          "#bfe3d6",
+          "#e8f3ef"
+        ]
+      },
+      "caution-amber": {
+        "role": "tertiary",
+        "displayName": "Caution Amber",
+        "canonical": "#fbbf24",
+        "tonalRamp": [
+          "#3c3011",
+          "#705615",
+          "#ab8012",
+          "#eead07",
+          "#f0be3d",
+          "#ebcb7a",
+          "#ecddb6",
+          "#f5f1e5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Help pop-up titles; the largest text in the tool."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel titles."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Controls, labels and values; buttons at 550."
+      },
+      "note": {
+        "displayName": "Note",
+        "purpose": "Status notes, two lines until hover."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase group headings."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Console log and data readouts."
+      }
+    },
+    "shadows": [
+      {
+        "name": "panel",
+        "value": "0 10px 30px -14px rgba(2,6,23,.9), 0 1px 0 rgba(255,255,255,.03) inset",
+        "purpose": "Every panel at rest."
+      },
+      {
+        "name": "glow",
+        "value": "0 6px 22px -8px rgba(99,102,241,.65)",
+        "purpose": "Primary buttons, pressed toggles, '!' badges."
+      },
+      {
+        "name": "glow-hover",
+        "value": "0 10px 26px -10px rgba(99,102,241,.8)",
+        "purpose": "A primary button under the pointer."
+      },
+      {
+        "name": "popup",
+        "value": "0 30px 80px -24px rgba(2,6,23,1)",
+        "purpose": "Help cards, with the glow."
+      },
+      {
+        "name": "focus-ring",
+        "value": "0 0 0 3px rgba(99,102,241,.25)",
+        "purpose": "Focused fields, with a Focus Indigo border."
+      }
+    ],
+    "gradients": [
+      {
+        "name": "grad",
+        "value": "linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%)",
+        "purpose": "The signature: only on what acts or reports."
+      },
+      {
+        "name": "grad-soft",
+        "value": "linear-gradient(135deg,rgba(99,102,241,.16),rgba(34,211,238,.10))",
+        "purpose": "Hover and selected tints."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.22,.8,.24,1)",
+        "purpose": "Every transition and entrance."
+      },
+      {
+        "name": "ease-in",
+        "value": "cubic-bezier(.5,0,.75,0)",
+        "purpose": "Exits (tooltip hide)."
+      },
+      {
+        "name": "t-fast",
+        "value": "150ms",
+        "purpose": "Press, hover lift, badge scale."
+      },
+      {
+        "name": "t",
+        "value": "220ms",
+        "purpose": "Colour and border changes."
+      },
+      {
+        "name": "t-slow",
+        "value": "320ms",
+        "purpose": "Fold, tab underline, pop-up and page entrance."
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action in a panel: the gradient, a soft lift on hover, a small press.",
+      "html": "<button class=\"ds-btn\">Generate</button>",
+      "css": ".ds-btn{font:550 13.5px/1.2 'IBM Plex Sans',Inter,system-ui,sans-serif;letter-spacing:.01em;color:#fff;border:0;border-radius:8px;padding:9px 12px;cursor:pointer;background:var(--grad,linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%));background-size:140% 140%;background-position:0% 50%;box-shadow:0 6px 22px -8px rgba(99,102,241,.65);transition:transform 150ms var(--ease,cubic-bezier(.22,.8,.24,1)),box-shadow 220ms var(--ease,cubic-bezier(.22,.8,.24,1)),background-position 320ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-btn:hover{transform:translateY(-1px);background-position:100% 50%;box-shadow:0 10px 26px -10px rgba(99,102,241,.8)}.ds-btn:active{transform:scale(.98);transition-duration:80ms}.ds-btn:focus-visible{outline:2px solid #818cf8;outline-offset:2px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Every other action: dark glass that takes an indigo tint on hover.",
+      "html": "<button class=\"ds-btn-2\">Load image</button>",
+      "css": ".ds-btn-2{font:550 13.5px/1.2 'IBM Plex Sans',Inter,system-ui,sans-serif;color:#e2e8f0;background:rgba(24,34,58,.85);border:1px solid #243049;border-radius:8px;padding:9px 12px;cursor:pointer;transition:transform 150ms var(--ease,cubic-bezier(.22,.8,.24,1)),border-color 220ms var(--ease,cubic-bezier(.22,.8,.24,1)),background 220ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-btn-2:hover{transform:translateY(-1px);border-color:rgba(129,140,248,.7);background:linear-gradient(135deg,rgba(99,102,241,.22),rgba(34,211,238,.12))}.ds-btn-2:active{transform:scale(.98)}.ds-btn-2:focus-visible{outline:2px solid #818cf8;outline-offset:2px}"
+    },
+    {
+      "name": "Disabled Button",
+      "kind": "button",
+      "refersTo": "button-disabled",
+      "description": "Not available yet: calm, dashed, never broken-looking.",
+      "html": "<button class=\"ds-btn-off\" disabled>Update view</button>",
+      "css": ".ds-btn-off{font:550 13.5px/1.2 'IBM Plex Sans',Inter,system-ui,sans-serif;color:#56627b;background:rgba(20,29,51,.7);border:1px dashed #263250;border-radius:8px;padding:9px 12px;cursor:not-allowed}"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "A sunken well with an indigo focus ring.",
+      "html": "<label class=\"ds-field\"><span>Tile size</span><input type=\"number\" value=\"512\"></label>",
+      "css": ".ds-field{display:flex;align-items:center;justify-content:space-between;gap:12px;font:400 13.5px/1.45 'IBM Plex Sans',Inter,system-ui,sans-serif;color:#94a3b8;width:260px}.ds-field input{width:90px;font:inherit;color:#e2e8f0;background:rgba(12,20,39,.92);border:1px solid #243049;border-radius:8px;padding:5px 8px;color-scheme:dark;transition:border-color 220ms var(--ease,cubic-bezier(.22,.8,.24,1)),box-shadow 220ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-field input:hover{border-color:#334166}.ds-field input:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(99,102,241,.25)}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A glass panel with a gradient-marked title, a '!' badge and a fold chevron.",
+      "html": "<section class=\"ds-panel\"><div class=\"ds-panel-h\">Settings <button class=\"ds-bang\" aria-label=\"Help\">!</button></div><div class=\"ds-panel-b\">Panel content</div></section>",
+      "css": ".ds-panel{width:270px;background:linear-gradient(180deg,rgba(23,33,58,.86),rgba(15,23,42,.88));border:1px solid #243049;border-radius:12px;box-shadow:0 10px 30px -14px rgba(2,6,23,.9),0 1px 0 rgba(255,255,255,.03) inset;color:#e2e8f0;font:400 13.5px/1.45 'IBM Plex Sans',Inter,system-ui,sans-serif}.ds-panel-h{position:relative;display:flex;align-items:center;gap:8px;padding:12px 34px 8px 20px;font-weight:600;font-size:14px;letter-spacing:.01em;cursor:pointer;border-radius:12px;background:linear-gradient(180deg,#818cf8,#22d3ee) no-repeat 9px 50%/3px 14px;transition:background-color 220ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-panel-h:hover{background-color:rgba(99,102,241,.07)}.ds-panel-h::after{content:'';position:absolute;right:14px;top:50%;width:7px;height:7px;margin-top:-5px;border-right:2px solid #94a3b8;border-bottom:2px solid #94a3b8;transform:rotate(45deg)}.ds-panel-b{padding:0 14px 14px;color:#94a3b8;font-size:12px}.ds-bang{width:20px;height:20px;border-radius:50%;border:0;padding:0;display:inline-grid;place-items:center;font:700 12px/1 system-ui,sans-serif;color:#fff;background:var(--grad,linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%));box-shadow:0 4px 12px -4px rgba(99,102,241,.8);cursor:pointer;transition:transform 150ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-bang:hover{transform:scale(1.1)}"
+    },
+    {
+      "name": "Tabs",
+      "kind": "nav",
+      "refersTo": "tabs",
+      "description": "Top-bar tabs with a gradient underline that grows from the middle.",
+      "html": "<nav class=\"ds-tabs\"><button class=\"ds-tab\">Train</button><button class=\"ds-tab\" aria-selected=\"true\">Generate</button><button class=\"ds-tab\">3D</button></nav>",
+      "css": ".ds-tabs{display:flex;gap:2px;height:46px;padding:0 16px;background:linear-gradient(180deg,rgba(17,26,46,.92),rgba(13,20,38,.86))}.ds-tab{position:relative;background:none;border:0;padding:0 16px;color:#94a3b8;font:500 13.5px 'IBM Plex Sans',Inter,system-ui,sans-serif;cursor:pointer;transition:color 220ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-tab::after{content:'';position:absolute;left:14px;right:14px;bottom:6px;height:2px;border-radius:2px;background:var(--grad,linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%));transform:scaleX(0);opacity:0;transition:transform 320ms var(--ease,cubic-bezier(.22,.8,.24,1)),opacity 220ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-tab:hover{color:#e2e8f0}.ds-tab:hover::after{transform:scaleX(.35);opacity:.6}.ds-tab[aria-selected=true]{color:#fff}.ds-tab[aria-selected=true]::after{transform:scaleX(1);opacity:1}.ds-tab:focus-visible{outline:2px solid #818cf8;outline-offset:-2px}"
+    },
+    {
+      "name": "Tooltip",
+      "kind": "custom",
+      "refersTo": "tooltip",
+      "description": "First sentence of a control's help, with the '!' that opens the full pop-up.",
+      "html": "<div class=\"ds-tip\"><span>Builds the road texture for the project area.</span><button class=\"ds-tip-bang\" aria-label=\"More help\">!</button></div>",
+      "css": ".ds-tip{display:flex;align-items:flex-start;gap:10px;max-width:300px;padding:8px 10px 8px 12px;background:linear-gradient(135deg,rgba(30,41,74,.97),rgba(17,26,46,.97));color:#e2e8f0;font:400 12.5px/1.4 'IBM Plex Sans',Inter,system-ui,sans-serif;border:1px solid rgba(129,140,248,.35);border-radius:10px;box-shadow:0 16px 40px -14px rgba(2,6,23,.95)}.ds-tip span{flex:1}.ds-tip-bang{flex:0 0 auto;width:22px;height:22px;border-radius:50%;border:0;padding:0;display:inline-grid;place-items:center;font:700 13px/1 system-ui,sans-serif;color:#fff;background:var(--grad,linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%));box-shadow:0 4px 12px -4px rgba(99,102,241,.8);cursor:pointer;transition:transform 150ms var(--ease,cubic-bezier(.22,.8,.24,1))}.ds-tip-bang:hover{transform:scale(1.1)}"
+    },
+    {
+      "name": "Job Progress",
+      "kind": "custom",
+      "refersTo": "job-progress",
+      "description": "A console job line with its flowing gradient bar.",
+      "html": "<ul class=\"ds-log\"><li>Generating: blending tiles · 42% · 18 s left</li></ul>",
+      "css": ".ds-log{list-style:none;margin:0;padding:8px 12px;width:360px;background:#0f172a;border-radius:12px;font:400 12.5px/1.45 'IBM Plex Mono',ui-monospace,monospace;color:#e2e8f0}.ds-log li{position:relative;padding-bottom:7px}.ds-log li::before{content:'';position:absolute;left:0;right:0;bottom:1px;height:3px;border-radius:3px;background:rgba(99,102,241,.14)}.ds-log li::after{content:'';position:absolute;left:0;bottom:1px;height:3px;width:42%;border-radius:3px;background:linear-gradient(90deg,#6366f1,#22d3ee,#6366f1);background-size:200% 100%;box-shadow:0 0 10px rgba(34,211,238,.45);animation:ds-flow 1.6s linear infinite}@keyframes ds-flow{to{background-position:-200% 0}}@media (prefers-reduced-motion:reduce){.ds-log li::after{animation:none}}"
+    },
+    {
+      "name": "Group Heading",
+      "kind": "custom",
+      "refersTo": "group-heading",
+      "description": "Folds or opens a whole group of panels; shows how many are open.",
+      "html": "<button class=\"ds-group\">Roads &amp; generate <span>3/3</span></button>",
+      "css": ".ds-group{display:flex;align-items:center;gap:8px;width:270px;padding:4px;border:0;background:none;cursor:pointer;color:#7d8bb0;font:600 11px/1.2 'IBM Plex Sans',Inter,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;text-align:left;transition:color 220ms cubic-bezier(.22,.8,.24,1)}.ds-group::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(129,140,248,.45),transparent)}.ds-group span{order:2;font-weight:500;letter-spacing:.02em;text-transform:none;color:#64748b}.ds-group:hover{color:#c7d2fe}.ds-group:focus-visible{outline:2px solid #818cf8;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Night Survey Desk",
+    "overview": "Road Texture Agent looks like a mapping workstation at night. The scene in the viewer is the bright thing. The tools around it sit in deep slate and glow only where they matter: the action to take, the job that is running, the help that is one \"!\" away. The room is dark so the work can be seen.\n\nIt is a dense tool for daily use. Three columns (tools, viewer, tools) sit over a console. The panels stand in named groups in workflow order and fold away when they are not needed. Text is kept to a minimum: labels are short, and explanations live in tooltips and \"!\" pop-ups with pictures. Motion is soft and responsive, never showy. It confirms a press, shows progress and settles a new page. It respects reduced motion.",
+    "keyCharacteristics": [
+      "A deep night-slate base with faint indigo and cyan glows in opposite corners.",
+      "One indigo→cyan gradient as the signature, used only on what acts or reports.",
+      "Rounded glass panels with a hairline border and a soft shadow.",
+      "Little visible text; help comes from tooltips and the \"!\" badge.",
+      "Soft, quick motion (150–320 ms) on one ease-out curve."
+    ],
+    "rules": [
+      {
+        "name": "The Light Means Action Rule",
+        "body": "The indigo→cyan gradient goes only on things that act or report: primary buttons, pressed toggles, the selected tab's underline, \"!\" badges, progress bars and the work strip. It never goes on static text, panel bodies or decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The App Variables Rule",
+        "body": "Colours are set by redefining the app's own variables (`--app`, `--panel`, `--line`, `--blue`, …) in `theme.css`, so every module follows. Never hard-code a new palette inside a module.",
+        "section": "colors"
+      },
+      {
+        "name": "The Small Print Rule",
+        "body": "Sizes stay between 11px and 17px. Rank comes from weight, colour and case, not from large type. The scene is the only big thing on screen.",
+        "section": "typography"
+      },
+      {
+        "name": "The Glow Is Feedback Rule",
+        "body": "Coloured glow appears only on interactive elements, and grows only in response to hover, press or a running state. Static surfaces get only the neutral shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep the night base (`night-slate`) and let the viewer be the brightest area on screen.",
+      "Do put new explanations in a tooltip or a \"!\" pop-up (`ui/help/catalog.json`), not as paragraphs on a panel.",
+      "Do use the shared motion variables: 150ms fast, 220ms default, 320ms slow, all on `cubic-bezier(.22,.8,.24,1)`. Under `prefers-reduced-motion`, remove movement.",
+      "Do keep hover lift at 1px and press at 98%: soft and responsive.",
+      "Do make every new panel foldable and give it a place in its tab's groups.",
+      "Do keep a visible focus ring (2px Focus Indigo with a 2px offset) on everything that takes focus."
+    ],
+    "donts": [
+      "Don't put the gradient on static text, panel bodies or decoration (The Light Means Action Rule).",
+      "Don't add type larger than 17px, or more colours outside this palette.",
+      "Don't change element ids, handlers or layout that the app's code relies on to restyle something. Styling is additive, and loads last.",
+      "Don't add glow to surfaces that don't respond to the user.",
+      "Don't let a disabled button look broken. Use the calm dashed style, never opacity alone."
+    ]
+  }
+}
