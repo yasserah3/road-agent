@@ -3759,6 +3759,55 @@ async function showRoadObjects(doc){
 }
 window.roadObjects={kind:sceneKind,show:showRoadObjects,doc:()=>roadObjects.doc,onRoad:()=>!!(roadObjects.root&&roadObjects.root.parent&&roadObjects.root.parent===world)};
 
+// ----------------------------------------------------------------- Assets: a parking lot drawn on the ground
+// Drag a rectangle on the ground of the road scene (or of an imported scene shown as the map for
+// placing in the Generate tab): it becomes the same placement as one drawn on the Generate map
+// (window.roadAssets, ui/app.js), and the view is built again with it.
+const assets3d=document.createElement('section');assets3d.className='panel';assets3d.id='assets3dPanel';
+assets3d.innerHTML='<div class="panel-h">Assets</div><div class="panel-b rta-site" style="margin-top:0;border-top:0;padding-top:0"><button type="button" class="btn" id="btnParking3d" aria-pressed="false" title="Drag a rectangle on the ground: a parking lot made to it, bays in rows along its long side, drive aisles open at both ends, planted islands. It is placed on the Generate map too, where it can be moved and turned">Draw parking lot</button><div class="note" id="parking3dNote" role="status"></div></div>';
+document.querySelector('#pane-view3d .left')?.append(assets3d);
+const P3={on:false,start:null,line:null};
+const p3say=t=>{const n=$('#parking3dNote');if(n)n.textContent=t||'';};
+function p3map(){
+  // world (x, z) to the Generate map's pixels, for the scene shown now; null when it has no map here
+  const m=window.roadAssets?.map();if(!m)return null;
+  if(sceneKind()==='road'&&!m.plan)return (x,z)=>[x/m.mpp+m.width/2,z/m.mpp+m.height/2];
+  if(sceneKind()==='imported'&&m.plan&&importedScene?.id&&m.plan.scene===importedScene.id)return (x,z)=>[(x-m.plan.x0)/m.mpp,(z-m.plan.z0)/m.mpp];
+  return null;
+}
+function p3ground(e){
+  const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);
+  const hit=world?ray.intersectObject(world,true).find(h=>h.object.isMesh&&h.object.visible):null;
+  if(hit)return hit.point.clone();
+  const q=new THREE.Vector3();return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),q)?q:null;
+}
+function p3draw(a,b){
+  if(!P3.line){P3.line=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffffff,depthTest:false,transparent:true}));P3.line.renderOrder=20;scene.add(P3.line);}
+  const y=Math.max(a.y,b.y)+0.4;
+  P3.line.geometry.setFromPoints([new THREE.Vector3(a.x,y,a.z),new THREE.Vector3(b.x,y,a.z),new THREE.Vector3(b.x,y,b.z),new THREE.Vector3(a.x,y,b.z)]);
+  p3say(`${Math.abs(b.x-a.x).toFixed(0)} × ${Math.abs(b.z-a.z).toFixed(0)} m`);
+}
+function p3stop(){P3.on=false;P3.start=null;if(P3.line){scene.remove(P3.line);P3.line.geometry.dispose();P3.line=null;}if(controls)controls.enabled=true;$('#btnParking3d')?.setAttribute('aria-pressed','false');host.classList.remove('rta-drawing');}
+$('#btnParking3d')?.addEventListener('click',()=>{
+  if(P3.on){p3stop();p3say('');return;}
+  if(!renderer&&!init())return;
+  if(!p3map()){p3say(sceneKind()==='imported'?'Show this scene as the map for placing first (Generate tab, Imported 3D scene), then draw here.':'Generate the road (or open a scene) first: a parking lot goes on its map.');return;}
+  P3.on=true;$('#btnParking3d').setAttribute('aria-pressed','true');host.classList.add('rta-drawing');p3say('Drag a rectangle on the ground. Esc stops.');
+});
+host.addEventListener('pointerdown',e=>{if(!P3.on||e.button!==0)return;const q=p3ground(e);if(!q)return;e.stopPropagation();e.preventDefault();P3.start=q;if(controls)controls.enabled=false;host.setPointerCapture?.(e.pointerId);},true);
+host.addEventListener('pointermove',e=>{if(!P3.on||!P3.start)return;const q=p3ground(e);if(q)p3draw(P3.start,q);},true);
+host.addEventListener('pointerup',async e=>{
+  if(!P3.on||!P3.start)return;e.stopPropagation();
+  const a=P3.start,b=p3ground(e)||a,toMap=p3map();p3stop();
+  if(!toMap){p3say('This scene has no map for placing.');return;}
+  const [x0,y0]=toMap(Math.min(a.x,b.x),Math.min(a.z,b.z)),[x1,y1]=toMap(Math.max(a.x,b.x),Math.max(a.z,b.z));
+  p3say('Making the parking lot…');
+  try{const o=await window.roadAssets.addParking(x0,y0,x1,y1);p3say(`${o.name}: ${o.bays} bays. Building the view…`);const up=$('#btnScene3dUpdate');if(up&&!up.disabled)up.click();}
+  catch(err){p3say(err.message);}
+},true);
+addEventListener('keydown',e=>{if(P3.on&&e.key==='Escape'){p3stop();p3say('');}});
+
 // ----------------------------------------------------------------- the imported scene's plan
 // The imported scene photographed from straight above: the Generate tab shows it as the map to
 // place plants and objects on (app/scene_plants.py). X to the right, Z down, mpp metres a pixel.

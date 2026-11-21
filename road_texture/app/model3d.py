@@ -2323,7 +2323,8 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
         spots, _ = PL.copies_of(p, scatter["objects"], scatter.get("packages", {}), mpp_mask)
         # an automatic placement's objects are on their islands by its rule, set back from the
         # kerb: kept, even where the model's kerb line runs a pixel from the islands' outline
-        laid_by_rule = isinstance(p.get("auto"), dict) or isinstance(p.get("layout"), dict) or isinstance(p.get("surface"), dict)
+        laid_by_rule = (isinstance(p.get("auto"), dict) or isinstance(p.get("layout"), dict) or isinstance(p.get("surface"), dict)
+                        or isinstance(p.get("park"), dict))
         for oid, cc, a, cid, sc in spots:
             k, turn, w, d = sized(oid)
             if isinstance(sc, (tuple, list)):
@@ -2334,7 +2335,9 @@ def _object_meshes(mesh, scatter, mpp_mask, scale, mpp_out, W, H, stand_m, image
             else:
                 k, w, d = k * sc, w * sc, d * sc              # a plant's random scale (1 otherwise)
             fp = Polygon([(x / mpp_out, y / mpp_out) for x, y in PL.footprint(cc, a, w, d)])
-            if not laid_by_rule and road.intersects(fp) and road.intersection(fp).area > 0.02 * fp.area:
+            # a site object drawn on purpose (a parking lot, a park's ground: app/site_assets.py) stays where drawn
+            drawn = bool(scatter["objects"][oid]["meta"].get("site_asset"))
+            if not laid_by_rule and not drawn and road.intersects(fp) and road.intersection(fp).area > 0.02 * fp.area:
                 skipped += 1
                 continue
             # image x right, image y down = world +X, +Z; rotation about the up axis

@@ -1857,6 +1857,12 @@ def _placement_list(raw):
             if isinstance(p.get("auto"), dict):
                 q["auto"] = AP.settings(p["auto"])
                 q["items"] = AP.item_list(p.get("items"))
+            # a park or garden drawn as an outline (app/site_assets.py, ui/site-layouts.js): its ground
+            # object and its plants, as laid
+            if isinstance(p.get("park"), dict):
+                from app import scene_plants as SPL
+                q["park"] = SITE.park_settings(p["park"])
+                q["items"] = SPL.surface_items(p.get("items"), limit=20000)
             # copies scattered on islands of a material slot of an imported scene (app/scene_plants.py)
             if isinstance(p.get("surface"), dict):
                 from app import scene_plants as SPL
@@ -4938,6 +4944,8 @@ from app import foliage_lod as FL
 FL.register(app,OBJECTS,_object_meta,lambda oid,meta:_write_json(OBJECTS/oid/'meta.json',meta),_safe_id,_building_lock)
 from app import scene_plants as SP
 SP.register(app,WORK,mem,_object_meta,lambda raw:_scatter_for_export(raw,parts=False))
+from app import site_assets as SITE
+SITE.register(app, OBJECTS, mem)
 from app import web_publish as WP
 WP.register(app,WORK)
 
