@@ -46,3 +46,37 @@ focus is always visible, and reduced motion is respected.
   - If the app later writes into a folded note (a status), the note comes back by itself.
 - **The catalog** (`ui/help/catalog.json`) gives a description to buttons that had none, keyed
   by element id (the top tabs by `tab:<name>`), plus the pictures: `{text, img, caption}`.
+
+## `ui/sections.js`: grouped, foldable panels
+
+- **Folding.** Every side panel folds open and closed from its title. Click it, or use Enter or
+  Space. It slides smoothly and a chevron turns. Each panel remembers how you left it.
+  - Rarely needed panels start folded the first time: Large road areas, Project Area, Layout,
+    Decals, Bridges, HTML scene objects, Priming results, Junctions, Photo render, Baked light,
+    Look, Ground plane, Linked HTML, and Layout surfaces.
+  - A folded panel opens by itself when the app shows something new inside it.
+- **Groups.** Panels stand in named groups in workflow order:
+
+  | Tab | Groups |
+  |---|---|
+  | Generate | **Map** (Imported 3D scene, Input, Large road areas, Project Area, Layout) → **Objects & plants** → **Roads & generate** (Settings, Decals, Bridges) → **Review** |
+  | 3D | **Scene** → **Light & sky** → **View & render** |
+  | Train | **Teach**; **Check** → **Results** |
+
+  - A group's heading folds or opens all its panels and shows how many are open.
+  - Panels are ordered with CSS `order`; none is moved in the page.
+
+## `ui/motion.js`: work in progress
+
+It reads what the app already shows and changes nothing:
+
+- **Job lines in the console.** A job such as "Training: stage · 42% · …" gets an animated
+  gradient bar filled to its percentage, or a moving shimmer while the share is not known. When
+  the job ends, the line flashes green (done) or red (stopped).
+- **The page is working.** A thin gradient strip runs under the top bar and a pulsing dot shows in
+  the status bar while anything runs: a job, or a status ending in "…".
+- **Busy buttons.** The button that started the work shows a spinner until it is enabled again or
+  its job ends, then flashes once. It spins only while something says it is working, so a button
+  that is disabled for another reason never spins.
+- **Viewers.** The viewer being filled (the Generate, Train or 3D view) shows a soft shimmer
+  meanwhile.

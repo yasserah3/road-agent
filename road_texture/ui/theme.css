@@ -207,3 +207,88 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
 }
 .panel select:not([multiple]):focus,.panel input:focus,.panel textarea:focus{ outline:none; border-color:#818cf8; box-shadow:0 0 0 3px rgba(99,102,241,.25); }
 .panel select option{ background:#0f172a; color:var(--ink); }
+
+/* =================================================================== round 2: sections and motion */
+/* ---------- foldable panels: a chevron on the title, a smooth slide */
+.panel{ interpolate-size:allow-keywords; }
+.panel > .panel-h.rta-foldable{ cursor:pointer; padding-right:34px; user-select:none; border-radius:var(--r-md); transition:background var(--t) var(--ease); }
+.panel > .panel-h.rta-foldable:hover{ background-color:rgba(99,102,241,.07); }
+.panel > .panel-h.rta-foldable::after{
+  content:""; position:absolute; right:14px; top:50%; width:7px; height:7px; margin-top:-5px;
+  border-right:2px solid #94a3b8; border-bottom:2px solid #94a3b8; transform:rotate(45deg);
+  transition:transform var(--t-slow) var(--ease),border-color var(--t) var(--ease);
+}
+.panel > .panel-h.rta-foldable:hover::after{ border-color:#a5b4fc; }
+.panel.rta-folded-panel > .panel-h.rta-foldable::after{ transform:rotate(-45deg); margin-top:-4px; }
+.panel > :not(.panel-h){
+  transition:height var(--t-slow) var(--ease),opacity var(--t) var(--ease),padding var(--t-slow) var(--ease),margin var(--t-slow) var(--ease);
+}
+.panel.rta-folded-panel > :not(.panel-h){ height:0 !important; min-height:0 !important; opacity:0; overflow:hidden; padding-top:0 !important; padding-bottom:0 !important; margin-top:0 !important; margin-bottom:0 !important; pointer-events:none; }
+.panel.rta-folded-panel{ box-shadow:none; }
+.panel.rta-folded-panel > .panel-h{ padding-bottom:12px; }
+
+/* ---------- group headings in a column */
+.rta-group{
+  display:flex; align-items:center; gap:8px; width:100%; margin:6px 0 -2px; padding:4px 4px 2px; border:none; background:none; cursor:pointer;
+  color:#7d8bb0; font:600 11px/1.2 'IBM Plex Sans',system-ui,sans-serif; letter-spacing:.12em; text-transform:uppercase; text-align:left;
+  transition:color var(--t) var(--ease);
+}
+.rta-group::after{ content:""; flex:1; height:1px; background:linear-gradient(90deg,rgba(129,140,248,.45),transparent); }
+.rta-group:hover{ color:#c7d2fe; }
+.rta-group .rta-group-count{ order:2; font-weight:500; letter-spacing:.02em; text-transform:none; color:#64748b; font-size:11px; }
+.rta-group.all-folded{ color:#5b6787; }
+.left > .rta-group:first-child,.right > .rta-group:first-child{ margin-top:0; }
+
+/* ---------- jobs in the console: an animated bar under the line */
+#log li.rta-job{ position:relative; padding-bottom:7px; }
+#log li.rta-job::after{
+  content:""; position:absolute; left:0; bottom:1px; height:3px; border-radius:3px; width:var(--rta-p,0%);
+  background:linear-gradient(90deg,#6366f1,#22d3ee,#6366f1); background-size:200% 100%;
+  box-shadow:0 0 10px rgba(34,211,238,.45); animation:rta-flow 1.6s linear infinite;
+  transition:width .5s var(--ease);
+}
+#log li.rta-job.rta-indet::after{ width:34%; animation:rta-sweep 1.4s var(--ease) infinite; }
+#log li.rta-job::before{ content:""; position:absolute; left:0; right:0; bottom:1px; height:3px; border-radius:3px; background:rgba(99,102,241,.14); }
+#log li.rta-finished{ animation:rta-flash-ok 1.4s var(--ease); }
+#log li.rta-stopped{ animation:rta-flash-bad 1.4s var(--ease); }
+@keyframes rta-flow{ from{ background-position:0% 0; } to{ background-position:-200% 0; } }
+@keyframes rta-sweep{ 0%{ left:-34%; } 100%{ left:100%; } }
+@keyframes rta-flash-ok{ 0%{ background:rgba(52,211,153,.22); } 100%{ background:transparent; } }
+@keyframes rta-flash-bad{ 0%{ background:rgba(248,113,113,.22); } 100%{ background:transparent; } }
+
+/* ---------- the page is working: a strip under the top bar, a pulsing dot in the status bar */
+.rta-strip{ position:fixed; left:0; right:0; top:46px; height:2px; z-index:60; pointer-events:none; overflow:hidden; opacity:0; transition:opacity var(--t) var(--ease); }
+.rta-strip::before{ content:""; position:absolute; top:0; bottom:0; width:40%; left:-40%;
+  background:linear-gradient(90deg,transparent,#6366f1,#22d3ee,transparent); animation:rta-strip 1.3s var(--ease) infinite; }
+body.rta-working .rta-strip{ opacity:1; }
+@keyframes rta-strip{ to{ left:100%; } }
+#status{ position:relative; transition:color var(--t) var(--ease); }
+body.rta-working #status{ padding-left:14px; color:#c7d2fe; }
+body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%; width:7px; height:7px; margin-top:-3.5px; border-radius:50%;
+  background:#22d3ee; box-shadow:0 0 0 0 rgba(34,211,238,.6); animation:rta-pulse 1.4s var(--ease) infinite; }
+@keyframes rta-pulse{ 0%{ box-shadow:0 0 0 0 rgba(34,211,238,.55); } 70%{ box-shadow:0 0 0 7px rgba(34,211,238,0); } 100%{ box-shadow:0 0 0 0 rgba(34,211,238,0); } }
+
+/* ---------- busy buttons: a spinner while their work runs, a check when it is done */
+.btn.rta-busy{ position:relative; color:transparent !important; cursor:progress; }
+.btn.rta-busy::after{ content:""; position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
+  border:2px solid rgba(165,180,252,.25); border-top-color:#a5b4fc; border-right-color:#22d3ee; animation:rta-spin .8s linear infinite; }
+.btn.rta-busy:disabled{ background:linear-gradient(135deg,rgba(99,102,241,.35),rgba(34,211,238,.22)); border-style:solid; border-color:rgba(129,140,248,.4); }
+@keyframes rta-spin{ to{ transform:rotate(360deg); } }
+.btn.rta-done{ animation:rta-done .9s var(--ease); }
+@keyframes rta-done{ 0%{ box-shadow:0 0 0 0 rgba(52,211,153,.7); } 40%{ box-shadow:0 0 0 6px rgba(52,211,153,.18); } 100%{ box-shadow:0 0 0 0 rgba(52,211,153,0); } }
+
+/* ---------- a viewer being filled: a soft shimmer over it */
+.rta-loading{ position:relative; }
+.rta-loading::after{ content:""; position:absolute; inset:0; pointer-events:none; z-index:3; border-radius:inherit;
+  background:linear-gradient(105deg,transparent 30%,rgba(129,140,248,.10) 45%,rgba(34,211,238,.12) 50%,rgba(129,140,248,.10) 55%,transparent 70%);
+  background-size:250% 100%; animation:rta-shimmer 1.8s var(--ease) infinite; }
+@keyframes rta-shimmer{ from{ background-position:120% 0; } to{ background-position:-120% 0; } }
+
+/* ---------- pictures fade in as they load (help pop-up) */
+.rta-help-card img{ animation:rta-fade var(--t-slow) var(--ease) both; }
+
+@media (prefers-reduced-motion: reduce){
+  .rta-strip::before,#log li.rta-job::after,.rta-loading::after{ animation:none !important; }
+  body.rta-working #status::before{ animation:none; }
+  .btn.rta-busy::after{ animation-duration:2.4s !important; }
+}
