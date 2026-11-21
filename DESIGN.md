@@ -250,7 +250,8 @@ in response to hover, press or a running state. Static surfaces get only the neu
   → `#2563eb` → `#0e7490`, 5:1 or more), with the indigo glow. On hover it lifts 1px, the
   gradient drifts and the glow grows; on press it shrinks to 98% for 80ms. Not ready yet: a
   dashed indigo outline on a faint tint, so it still reads as the main one, waiting. Generate
-  texture rides the bottom of its column, on a solid band, while its panel is on screen. A main
+  texture and Export web scene sit in a footer pinned to the foot of their column, in view the
+  whole time the tab is open (the column's content ends above it). A main
   action that can be pressed but has nothing to work on yet (Export web scene with no scene or
   no project name) shows the same waiting look, and its tooltip says why.
 - **Action:** an indigo-tinted glass fill with a half-strength indigo border and pale indigo text.
@@ -309,6 +310,14 @@ in response to hover, press or a running state. Static surfaces get only the neu
 - A viewer with nothing in it says what to do first in one centred line, e.g. the 3D view: "No
   scene yet · Open a saved scene, or Generate 3D scene from your last texture." No stray boxes
   before a picture is drawn.
+
+### Main-action footer
+- A slim bar pinned to the foot of a side column, on the page colour with a hairline glow at its
+  top, holding the tab's one main action at full width. Nothing scrolls under it at rest.
+
+### Scene card
+- On the 3D tab the bottom-right card summarises the scene (scene, objects, plants, baked light,
+  export readiness) in the mono key/value style of the info card.
 
 ### Long lists
 - A list of more than three (objects, plants) gets a counted heading ("Plants · 8") and starts

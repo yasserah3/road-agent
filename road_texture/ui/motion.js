@@ -42,7 +42,7 @@
   // ---- the page is working
   let statusBusy = false;
   // an imported scene opening or saving: its panel locks every button meanwhile
-  const sceneBusy = () => { const b = doc.getElementById('newImportedScene'); return !!(b && b.disabled); };
+  const sceneBusy = () => { const b = doc.getElementById('newImportedScene'); return !!(b && b.disabled) || doc.body.classList.contains('rta-scene-opening'); };
   function working() {
     const on = jobs.size > 0 || statusBusy || busyButtons.size > 0 || sceneBusy();
     cls(body(), 'rta-working', on);
@@ -66,13 +66,14 @@
     obs.observe(b, {attributes: true, attributeFilter: ['disabled']});
     setTimeout(() => obs.disconnect(), 30000);    // some work disables its button only after a first step
   }, true);
-  function setBusy(b, on) {
+  // hold: optional test that keeps the button busy while it is true (work the page cannot see)
+  function setBusy(b, on, hold) {
     if (on) {
-      if (busyButtons.has(b)) return;
-      busyButtons.set(b, {since: performance.now()});
+      if (busyButtons.has(b)) { if (hold) busyButtons.get(b).hold = hold; working(); return; }
+      busyButtons.set(b, {since: performance.now(), hold});
       b.classList.add('rta-busy'); b.setAttribute('aria-busy', 'true');
       const v = VIEW[b.id] && doc.getElementById(VIEW[b.id]); if (v) v.classList.add('rta-loading');
-      const off = new MutationObserver(() => { if (!b.disabled && !busyButtons.get(b)?.job) { off.disconnect(); setBusy(b, false); } });
+      const off = new MutationObserver(() => { const st = busyButtons.get(b); if (!b.disabled && !st?.job && !st?.hold?.()) { off.disconnect(); setBusy(b, false); } });
       off.observe(b, {attributes: true, attributeFilter: ['disabled']});
       busyButtons.get(b).off = off;
       setTimeout(() => { if (busyButtons.has(b)) setBusy(b, false); }, 30 * 60 * 1000);       // never stuck
@@ -94,7 +95,7 @@
   };
   setInterval(() => {
     for (const [b, st] of busyButtons) {
-      if (st.job || jobs.size || statusBusy || panelWorking(b)) { st.quiet = 0; continue; }
+      if (st.job || jobs.size || statusBusy || panelWorking(b) || st.hold?.()) { st.quiet = 0; continue; }
       st.quiet = (st.quiet || 0) + 1;
       if (st.quiet >= 3 || !b.isConnected) setBusy(b, false);
     }

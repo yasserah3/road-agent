@@ -6,7 +6,11 @@
 //  * the web export gets a panel of its own at the end of the 3D column: its existing elements
 //    are moved there unchanged (same ids, same handlers), the toolkits under a folded "More";
 //  * the main action looks "not ready" (and its tooltip says why) while there is nothing to export;
-//  * saved scenes with the same name are told apart in the list (the option values stay).
+//  * saved scenes with the same name are told apart in the list (the option values stay);
+//  * each tab's main action rides a footer pinned to the foot of its column (the real button,
+//    moved there: same id, same handler), so it is in reach whatever is scrolled;
+//  * opening a saved scene shows its work until the scene is shown, and says so to screen readers;
+//  * on the 3D tab the bottom card shows the scene's own summary instead of the 2D texture's.
 (function(){
   'use strict';
   const doc = document;
@@ -79,17 +83,22 @@
   }
 
   // ---- the main action, not ready yet: no scene shown, or no project name
+  let exportWhy = '';
   function readiness() {
-    const btn = doc.getElementById('btnExportWeb'), loaded = doc.getElementById('btnPhoto'), name = doc.getElementById('webProjectName');
-    if (!btn) return;
+    const btns = ['btnExportWeb', 'btnExportMobile'].map(id => doc.getElementById(id)).filter(Boolean);
+    const loaded = doc.getElementById('btnPhoto'), name = doc.getElementById('webProjectName');
+    if (!btns.length) return;
     const update = () => {
-      const why = loaded && loaded.disabled ? 'Open or generate a scene first.' : name && !name.value.trim() ? 'Name the project first (Project name).' : '';
-      const off = !!why && !btn.disabled;
-      if (btn.classList.contains('rta-notready') !== off) btn.classList.toggle('rta-notready', off);
-      if (off) btn.dataset.rtaWhy = why; else delete btn.dataset.rtaWhy;
+      const why = exportWhy = loaded && loaded.disabled ? 'Open or generate a scene first.' : name && !name.value.trim() ? 'Name the project first (Project name).' : '';
+      for (const btn of btns) {
+        const off = !!why && !btn.disabled;
+        if (btn.classList.contains('rta-notready') !== off) btn.classList.toggle('rta-notready', off);
+        if (off) btn.dataset.rtaWhy = why; else delete btn.dataset.rtaWhy;
+      }
+      sceneCard();
     };
     if (loaded) new MutationObserver(update).observe(loaded, {attributes: true, attributeFilter: ['disabled']});
-    new MutationObserver(update).observe(btn, {attributes: true, attributeFilter: ['disabled']});
+    for (const btn of btns) new MutationObserver(update).observe(btn, {attributes: true, attributeFilter: ['disabled']});
     if (name) { name.addEventListener('input', update); name.addEventListener('change', update); }
     update();
   }
@@ -125,8 +134,85 @@
     }
   }
 
+  // ---- the main action of a tab in a footer pinned to the foot of its column
+  function docks() {
+    for (const [pane, id] of [['pane-generate', 'btnGenerate'], ['pane-view3d', 'btnExportWeb']]) {
+      const col = doc.querySelector('#' + pane + ' > .left'), btn = doc.getElementById(id);
+      if (!col || !btn || btn.closest('.rta-dock')) continue;
+      const dock = doc.createElement('div'); dock.className = 'rta-dock'; dock.dataset.for = id;
+      dock.append(btn); col.append(dock);
+    }
+  }
+
+  // ---- a screen reader hears what the page is doing (quietly)
+  const live = doc.createElement('div'); live.className = 'rta-sr'; live.setAttribute('role', 'status'); live.setAttribute('aria-live', 'polite');
+  const say = text => { if (!live.isConnected) doc.body.append(live); live.textContent = text; };
+
+  // ---- opening a saved scene: working until the scene is shown (Render photo comes on), it fails,
+  // or two minutes pass
+  function sceneOpening() {
+    const open = doc.getElementById('openImportedScene'), loaded = doc.getElementById('btnPhoto'), status = doc.getElementById('importedSceneStatus');
+    const view = doc.getElementById('view3d');
+    if (!open || !loaded) return false;
+    let timer = 0, watch = null;
+    const end = shown => {
+      if (!doc.body.classList.contains('rta-scene-opening')) return;
+      doc.body.classList.remove('rta-scene-opening'); view?.classList.remove('rta-loading');
+      clearTimeout(timer); watch?.disconnect(); window.roadMotion?.busy(open, false);
+      say(shown ? 'Scene shown.' : 'The scene did not open.');
+    };
+    open.addEventListener('click', () => {
+      const choice = doc.getElementById('importedSceneChoice');
+      if (!choice || !choice.value) return;
+      doc.body.classList.add('rta-scene-opening'); view?.classList.add('rta-loading');
+      window.roadMotion?.busy(open, true, () => doc.body.classList.contains('rta-scene-opening'));
+      say('Opening the scene…');
+      const was = loaded.disabled;
+      watch = new MutationObserver(() => { if (!loaded.disabled) end(true); });
+      watch.observe(loaded, {attributes: true, attributeFilter: ['disabled']});
+      if (!was) setTimeout(() => end(true), 1500);       // a scene was shown already: Render photo stays on
+      if (status) new MutationObserver((_, o) => { if (/could not|failed|error/i.test(status.textContent)) { o.disconnect(); end(false); } }).observe(status, {childList: true, characterData: true, subtree: true});
+      timer = setTimeout(() => end(true), 120000);
+    }, true);
+    return true;
+  }
+
+  // ---- the 3D tab's bottom card: the scene's own summary
+  let card = null;
+  function sceneCard() {
+    const info = doc.querySelector('.bottom .panel.info'); if (!info) return;
+    if (!card) {
+      card = doc.createElement('div'); card.className = 'rta-scene';
+      card.innerHTML = '<div class="panel-h">Scene</div><div class="panel-b"><dl class="kv"></dl></div>';
+      info.append(card);
+      const again = () => sceneCard();
+      for (const id of ['importedSceneLayerCount', 'importedSceneChoice', 'bakeOn', 'bakeNote']) {
+        const el = doc.getElementById(id); if (el) new MutationObserver(again).observe(el, {childList: true, characterData: true, subtree: true, attributes: true});
+      }
+      const plants = doc.getElementById('plantsPanel'); if (plants) new MutationObserver(again).observe(plants, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
+      doc.getElementById('bakeOn')?.addEventListener('change', again);
+    }
+    const loaded = doc.getElementById('btnPhoto'), shown = !!(loaded && !loaded.disabled);
+    const choice = doc.getElementById('importedSceneChoice'), opt = choice && choice.selectedOptions[0];
+    const objects = (doc.getElementById('importedSceneLayerCount')?.textContent.match(/(\d[\d,]*)\s+objects?/) || [])[1];
+    const plantsPanel = doc.getElementById('plantsPanel'), stats = plantsPanel && !plantsPanel.hidden && plantsPanel.querySelector('[data-stats]')?.textContent || '';
+    const bake = doc.getElementById('bakeOn');
+    // on the road scene the imported objects ride on top of it (polish keeps the two apart)
+    const onRoad = window.roadObjects?.kind?.() === 'road', extra = onRoad ? window.roadObjects.doc?.() : null;
+    const rows = [
+      ['Scene', !shown ? 'none yet' : onRoad ? 'road scene' : (opt && opt.value ? (opt.dataset.rtaName || opt.textContent) : 'shown')],
+      ['Objects', !shown ? '—' : onRoad ? (extra && extra.objects ? `${extra.objects} imported on the road` : 'from the road build') : objects || '—'],
+      ['Plants', shown && stats ? stats.split(':')[0] : '—'],
+      ['Baked light', !bake || bake.disabled ? 'none' : bake.checked ? 'on' : 'off'],
+      ['Export', exportWhy ? exportWhy.replace(/ first.*$/, '').replace(/^Open or generate a scene$/, 'needs a scene').replace(/^Name the project$/, 'needs a project name') : 'ready'],
+    ];
+    const dl = card.querySelector('dl'); dl.replaceChildren();
+    for (const [k, v] of rows) { const dt = doc.createElement('dt'); dt.textContent = k; const dd = doc.createElement('dd'); dd.textContent = v; dl.append(dt, dd); }
+  }
+
   const start = () => {
-    exportPanel(); emptyView(); names(); tabKeys(); readiness(); listNames();
+    docks(); exportPanel(); emptyView(); names(); tabKeys(); readiness(); listNames();
+    whenReady(sceneOpening);
     whenReady(sceneNames);
     window.roadSections?.refresh();
   };

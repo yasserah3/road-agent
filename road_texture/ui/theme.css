@@ -307,15 +307,8 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
 }
 
 /* =================================================================== round 3: ranking, access, states */
-/* ---------- the main action stays in reach: Generate texture rides the bottom of its column
-   while its panel is on screen; Export web scene spans its row, the toolkits below it */
-#btnGenerate{ position:sticky; bottom:10px; z-index:4; }
-/* a soft fade above it, so what passes under it reads as underneath */
-#btnGenerate.btn{ box-shadow:0 -16px 14px -6px rgba(18,27,49,.96); }
-#btnGenerate.btn:not(:disabled){ box-shadow:var(--glow),0 -16px 14px -6px rgba(18,27,49,.96); }
-#btnGenerate.btn:disabled{ box-shadow:0 -16px 14px -6px rgba(18,27,49,.96); }
-#btnGenerate.btn:disabled{ background:#151b36; }   /* opaque: it rides over the panel's content */
-#btnExportWeb{ grid-column:1 / -1; }
+/* ---------- the main action's busy look (its footer is styled under round 5) */
+
 .btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc).rta-busy:disabled{ background:linear-gradient(135deg,#262c6e,#163a55); border:1px solid rgba(129,140,248,.4); }
 /* "Apply and generate again" redoes, it does not take away: an ordinary action, not red */
 #btnNext.btn.red:not(:disabled){ background:rgba(99,102,241,.16); border:1px solid rgba(129,140,248,.5); color:#e0e7ff; box-shadow:none; }
@@ -377,11 +370,6 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
   color:#a5b4fc; background:rgba(79,70,229,.10); border:1px dashed rgba(129,140,248,.6); box-shadow:none;
 }
 .btn:is(#btnGenerate,#btnExportWeb,#btnTrain,#buildLayoutSurface,#btnRecalc).rta-notready:hover{ background:rgba(79,70,229,.18); border-color:#818cf8; }
-/* ---------- the sticky Generate texture sits on a solid band of the panel's colour: nothing shows
-   through or beside it while it rides the column */
-#btnGenerate.btn,#btnGenerate.btn:disabled{ box-shadow:0 0 0 12px #131c33,0 -13px 0 0 var(--line); }
-#btnGenerate.btn:not(:disabled){ box-shadow:var(--glow),0 0 0 12px #131c33,0 -13px 0 0 var(--line); }
-#btnGenerate.btn:disabled{ background:#151b36; }
 /* ---------- the Export panel: its own title replaces the old "Web export" heading */
 #rtaExportPanel .web-export-head{ display:none !important; }
 #rtaExportPanel .web-export-section.rta-sub-h:first-of-type{ margin-top:2px !important; }
@@ -411,3 +399,64 @@ body:has(#pane-view3d:not([hidden])) #infoTitle::after{ content:" · 2D texture"
    pairs stays above the fold on a 720 px screen */
 #primeList .imgrow-s{ display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; line-clamp:1; overflow:hidden; }
 #primeList .imgrow:hover .imgrow-s,#primeList .imgrow:focus-within .imgrow-s{ -webkit-line-clamp:unset; line-clamp:unset; }
+
+/* =================================================================== round 5 */
+/* ---------- each tab's main action in a footer pinned to the foot of its column: always in reach,
+   on a solid bar of its own; the column's content ends above it */
+.rta-dock{ position:sticky; bottom:0; z-index:5; order:99999; flex-shrink:0; margin-top:auto;
+  padding:10px 2px 2px; background:linear-gradient(180deg,rgba(11,17,32,0),var(--app) 10px); }
+.rta-dock::before{ content:""; position:absolute; left:0; right:0; top:4px; height:1px; background:linear-gradient(90deg,transparent,rgba(129,140,248,.45),transparent); }
+.rta-dock > .btn{ display:block; width:100%; margin:0; padding:11px 12px; font-size:14px; }
+.rta-dock > .btn:disabled{ background:#151b36; }
+.btn-row:empty{ display:none; }
+/* ---------- the 3D tab's bottom card: the scene's own summary (the 2D one stays for Generate) */
+.panel.info > .rta-scene{ display:none; }
+body:has(#pane-view3d:not([hidden])) .panel.info > :not(.rta-scene){ display:none !important; }
+body:has(#pane-view3d:not([hidden])) .panel.info > .rta-scene{ display:block; }
+.rta-scene .kv{ display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0; font-family:'IBM Plex Mono',monospace; font-size:12.5px; }
+.rta-scene .kv dt{ color:var(--muted); }
+.rta-scene .kv dd{ margin:0; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* ---------- the status bar's hint on the 3D tab: its own gestures */
+body:has(#pane-view3d:not([hidden])) .statusbar > span:last-child{ font-size:0; }
+body:has(#pane-view3d:not([hidden])) .statusbar > span:last-child::after{ content:"Drag: orbit  |  Right-drag: pan  |  Wheel: zoom"; font-size:12px; white-space:pre; }
+/* ---------- opening a scene: the status says so */
+body.rta-scene-opening #status{ font-size:0; }
+body.rta-scene-opening #status::after{ content:"Opening the scene…"; font-size:12px; }
+/* ---------- read by screen readers only */
+.rta-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+.rta-scene > .panel-h{ background:linear-gradient(#818cf8,#818cf8) no-repeat 9px 50% / 3px 14px; padding-left:20px; }
+
+/* =================================================================== the 3D import window */
+dialog.rta-import{ width:min(480px,94vw); padding:20px 22px 18px; color:var(--ink); border:1px solid rgba(129,140,248,.3);
+  background:linear-gradient(180deg,#16213b,#0f172a); box-shadow:0 30px 80px -24px rgba(2,6,23,1),var(--glow); font:13.5px/1.45 'IBM Plex Sans',Inter,system-ui,sans-serif; }
+dialog.rta-import::backdrop{ background:rgba(2,6,23,.62); backdrop-filter:blur(4px); }
+dialog.rta-import h2{ margin:0 0 2px; font-size:17px; font-weight:600; }
+.rta-import-file{ margin:0 0 14px; color:var(--muted); font:12.5px 'IBM Plex Mono',monospace; overflow-wrap:anywhere; }
+/* where it goes: two cards, the selected one in the one selected look */
+.rta-into{ margin:0 0 4px; padding:0; border:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:8px; }
+.rta-into legend{ padding:0; margin-bottom:6px; color:var(--muted); font-size:12px; }
+.rta-into-opt{ position:relative; display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-sm);
+  background:rgba(24,34,58,.85); cursor:pointer; transition:border-color var(--t) var(--ease),background-color var(--t) var(--ease),box-shadow var(--t) var(--ease); }
+.rta-into-opt:hover{ border-color:rgba(129,140,248,.7); }
+.rta-into-opt:has(input:checked){ background:var(--sel-bg); border-color:var(--sel-line); box-shadow:inset 0 0 0 1px var(--sel-line); }
+.rta-into-opt:has(input:focus-visible){ outline:2px solid #818cf8; outline-offset:2px; }
+.rta-into-opt input{ margin:2px 0 0; accent-color:#6366f1; width:16px; height:16px; flex:0 0 auto; }
+.rta-into-opt span{ display:flex; flex-direction:column; min-width:0; }
+.rta-into-opt b{ font-weight:600; }
+.rta-into-opt small{ color:var(--muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rta-into-opt.off{ cursor:not-allowed; opacity:1; border-style:dashed; background:rgba(20,29,51,.7); }
+.rta-into-opt.off b,.rta-into-opt.off small{ color:#7c88a3; }
+.rta-into-why{ margin:6px 0 0; color:#fcd34d; font-size:12px; }
+.rta-import-grid{ display:grid; grid-template-columns:1fr 96px; gap:10px; margin-top:14px; }
+dialog.rta-import label{ display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:12px; }
+dialog.rta-import select,dialog.rta-import input[type=number]{ font:13.5px 'IBM Plex Sans',Inter,system-ui,sans-serif; color:var(--ink); background:rgba(12,20,39,.92);
+  border:1px solid var(--line); border-radius:var(--r-sm); padding:7px 9px; color-scheme:dark; transition:border-color var(--t) var(--ease),box-shadow var(--t) var(--ease); }
+dialog.rta-import select:focus,dialog.rta-import input[type=number]:focus{ outline:none; border-color:#818cf8; box-shadow:0 0 0 3px rgba(99,102,241,.25); }
+.rta-import-hint{ margin:10px 0 0; }
+.rta-import-more{ margin-top:10px; color:var(--muted); font-size:12px; }
+.rta-import-more summary{ cursor:pointer; padding-block:3px; color:var(--faint); }
+.rta-import-more summary:hover{ color:#c7d2fe; }
+.rta-import-more p{ margin:6px 0 0; line-height:1.55; }
+dialog.rta-import .btn-row{ margin-top:16px; }
+dialog.rta-import .btn-row > .btn{ margin-top:0; }
+dialog.rta-import .rta-into-opt{ flex-direction:row; align-items:flex-start; gap:10px; color:var(--ink); font-size:13.5px; }

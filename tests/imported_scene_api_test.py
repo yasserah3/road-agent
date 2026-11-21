@@ -17,6 +17,14 @@ class ImportedSceneAPI(RestoredBaseline):
  def import_city(self):
   scene=self.client.post('/api/imported-scenes',json={'name':'Independent city'});self.assertEqual(scene.status_code,200,scene.text);sid=scene.json()['id']
   stage=self.client.post('/api/imported-scenes/'+sid+'/imports',data={'role':'layout'},files={'file':('city.glb',self.city(),'model/gltf-binary')});self.assertEqual(stage.status_code,200,stage.text);return sid,stage.json()
+ def test_road_objects_scene_is_marked_and_listed(self):
+  # objects imported on top of the generated road scene live in a scene marked attach=road
+  road=self.client.post('/api/imported-scenes',json={'name':'Road objects','attach':'road'});self.assertEqual(road.status_code,200,road.text);rid=road.json()['id'];self.assertEqual(road.json().get('attach'),'road')
+  plain=self.client.post('/api/imported-scenes',json={'name':'Plain','attach':'anything else'});self.assertNotIn('attach',plain.json())
+  listed={s['id']:s for s in self.client.get('/api/imported-scenes').json()['scenes']};self.assertEqual(listed[rid].get('attach'),'road');self.assertNotIn('attach',listed[plain.json()['id']])
+  self.assertEqual(self.client.get('/api/imported-scenes/'+rid).json().get('attach'),'road')
+  stage=self.client.post('/api/imported-scenes/'+rid+'/imports',data={'role':'building'},files={'file':('city.glb',self.city(),'model/gltf-binary')});self.assertEqual(stage.status_code,200,stage.text);st=stage.json()
+  applied=self.client.post(f"/api/imported-scenes/{rid}/imports/{st['id']}/apply",json={'revision':st['revision'],'groups':st['groups']});self.assertEqual(applied.status_code,200,applied.text);self.assertEqual(applied.json().get('attach'),'road');self.assertGreater(applied.json()['objects'],0)
  def test_group_review_preserves_multiple_buildings_roles_and_source_positions(self):
   sid,stage=self.import_city();buildings=[g for g in stage['groups'] if g['role']=='building'];self.assertEqual(len(buildings),2,stage['groups']);self.assertTrue(any(g['role']=='street' for g in stage['groups']))
   preview=self.client.get(stage['model_url']);self.assertEqual(preview.content[:4],b'glTF')

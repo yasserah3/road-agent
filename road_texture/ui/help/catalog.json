@@ -177,7 +177,7 @@
   "text": "Reset the ground to its default size and look."
  },
  "importSceneObjects": {
-  "text": "Import a model into the open scene: Buildings (reviewed as separate buildings), Foliage (plants kept where they stand, optimised per kind) or Whole layout.",
+  "text": "Import a model (GLB, OBJ or FBX). Choose where it goes in the window: a new scene of its own, the open scene, or on top of the generated road scene (kept as “Road objects”). Buildings are reviewed as separate buildings, Foliage plants are kept where they stand with levels of detail, Whole layout detects buildings and streets.",
   "img": "foliage-import.webp",
   "caption": "A foliage import: the Optimise plant window opens for each kind."
  },
@@ -528,10 +528,10 @@
   "text": "Include the buildings' floors and plans in the export."
  },
  "webExportMode": {
-  "text": "Folder ZIP: loads progressively, best for big scenes. Single HTML: one portable file."
+  "text": "Folder ZIP: progressive loading, best for big scenes. Single HTML: one portable file."
  },
  "webTextureCompression": {
-  "text": "KTX2 UASTC: near the original. KTX2 ETC1S: smallest files, blocky on smooth surfaces. Original: no compression."
+  "text": "KTX2 high quality (UASTC): every texture near the original. KTX2 smallest (ETC1S): smallest files, blocky on smooth surfaces. Original images: no compression."
  },
  "webTextureSize": {
   "text": "Largest texture size in the export: smaller loads faster, larger shows more detail."
@@ -540,7 +540,7 @@
   "text": "Export web scene also makes <name>-mobile.html for phones. Export for mobile, below, makes only the mobile file."
  },
  "mobileExportType": {
-  "text": "The mobile version is one HTML file with everything in it."
+  "text": "Single HTML file: the mobile version is one file with everything in it, no other files needed."
  },
  "mobileNetFolder": {
   "text": "The network folder mobile pages are saved to, e.g. S:\\network\\file or \\\\server\\share\\file."
