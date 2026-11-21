@@ -1689,6 +1689,7 @@ async function swapParts(res, job){
 // a scene built from other settings (materials, the 3D model settings, a newer
 // texture) than the current ones: Update view says so
 function staleCheck(){
+  attachRoadObjects();                                               // a build has just been recorded: the road's own objects go on it
   const b = $('#btnScene3dUpdate');
   if(!b) return;
   const stale = !!(world && builtFrom && !LARGE_ROAD_SCENE && buildKey() !== builtFrom);
@@ -3756,7 +3757,7 @@ async function showRoadObjects(doc){
   if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);
   return doc;
 }
-window.roadObjects={kind:sceneKind,show:showRoadObjects,doc:()=>roadObjects.doc};
+window.roadObjects={kind:sceneKind,show:showRoadObjects,doc:()=>roadObjects.doc,onRoad:()=>!!(roadObjects.root&&roadObjects.root.parent&&roadObjects.root.parent===world)};
 
 // ----------------------------------------------------------------- the imported scene's plan
 // The imported scene photographed from straight above: the Generate tab shows it as the map to
