@@ -6151,7 +6151,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       const [w, d, hgt] = objSize(o);
       const big = Math.max(w, d, hgt) > 60;
       const row = document.createElement('div');
-      row.className = 'bridge-item' + (o.id === S.gen.objSel ? ' sel' : '');
+      row.className = 'bridge-item' + (o.id === S.gen[K.sel] ? ' sel' : '');
       row.style.flexWrap = 'wrap';
       row.innerHTML = `<span style="flex:1">${o.name} <span style="color:var(--muted)">· ${w.toFixed(2)} × ${d.toFixed(2)} × ${hgt.toFixed(2)} m</span>
           ${big ? '<span style="color:var(--amber)"> · very large: check the scale</span>' : ''}</span>
