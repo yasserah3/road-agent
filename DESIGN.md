@@ -250,7 +250,9 @@ in response to hover, press or a running state. Static surfaces get only the neu
   → `#2563eb` → `#0e7490`, 5:1 or more), with the indigo glow. On hover it lifts 1px, the
   gradient drifts and the glow grows; on press it shrinks to 98% for 80ms. Not ready yet: a
   dashed indigo outline on a faint tint, so it still reads as the main one, waiting. Generate
-  texture rides the bottom of its column while its panel is on screen.
+  texture rides the bottom of its column, on a solid band, while its panel is on screen. A main
+  action that can be pressed but has nothing to work on yet (Export web scene with no scene or
+  no project name) shows the same waiting look, and its tooltip says why.
 - **Action:** an indigo-tinted glass fill with a half-strength indigo border and pale indigo text.
   Hover deepens the tint and lifts 1px.
 - **Secondary:** dark glass (Raised Slate) with a hairline border and Moonlight Ink text. On hover
@@ -305,8 +307,12 @@ in response to hover, press or a running state. Static surfaces get only the neu
 
 ### Empty states
 - A viewer with nothing in it says what to do first in one centred line, e.g. the 3D view: "No
-  scene yet · Generate 3D scene builds your last texture." No stray boxes before a picture is
-  drawn.
+  scene yet · Open a saved scene, or Generate 3D scene from your last texture." No stray boxes
+  before a picture is drawn.
+
+### Long lists
+- A list of more than three (objects, plants) gets a counted heading ("Plants · 8") and starts
+  folded, showing only the selected row. The heading folds and opens it.
 
 ### Group heading
 - Uppercase 11px/600 labels with wide tracking and a fading indigo rule. Clicking one folds or
@@ -321,7 +327,9 @@ in response to hover, press or a running state. Static surfaces get only the neu
 - **Do** use the shared motion variables: 150ms fast, 220ms default, 320ms slow, all on
   `cubic-bezier(.22,.8,.24,1)`. Under `prefers-reduced-motion`, remove movement.
 - **Do** keep hover lift at 1px and press at 98%: soft and responsive.
-- **Do** make every new panel foldable and give it a place in its tab's groups.
+- **Do** make every new panel foldable and give it a place in its tab's groups; the last step
+  of a tab (Export on 3D) is its last group.
+- **Do** keep the page order the same as the order on screen, so the keyboard follows the eye.
 - **Do** keep a visible focus ring (2px Focus Indigo with a 2px offset) on everything that
   takes focus, and nothing focusable inside a folded panel.
 - **Do** keep text at 4.5:1 or more, nothing under 11px, and click targets at least 24px high.

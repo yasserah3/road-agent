@@ -41,8 +41,10 @@
 
   // ---- the page is working
   let statusBusy = false;
+  // an imported scene opening or saving: its panel locks every button meanwhile
+  const sceneBusy = () => { const b = doc.getElementById('newImportedScene'); return !!(b && b.disabled); };
   function working() {
-    const on = jobs.size > 0 || statusBusy || busyButtons.size > 0;
+    const on = jobs.size > 0 || statusBusy || busyButtons.size > 0 || sceneBusy();
     cls(body(), 'rta-working', on);
   }
   function watchStatus(el) {
@@ -116,6 +118,10 @@
   const start = () => {
     const log = doc.getElementById('log'); if (log) { ownJobs(log); watchLog(log); }
     const status = doc.getElementById('status'); if (status) watchStatus(status);
+    // the imported-scene panel is made a moment after the page: watch its lock when it is there
+    const sceneWatch = (tries = 40) => { const b = doc.getElementById('newImportedScene');
+      if (b) new MutationObserver(working).observe(b, {attributes: true, attributeFilter: ['disabled']}); else if (tries) setTimeout(() => sceneWatch(tries - 1), 250); };
+    sceneWatch();
     const strip = doc.createElement('div'); strip.className = 'rta-strip'; strip.setAttribute('aria-hidden', 'true'); body().append(strip);
   };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else start();

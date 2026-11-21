@@ -1,7 +1,8 @@
 // Sections: every side panel folds open and closed from its title (a smooth slide, remembered),
 // and the panels of a column stand in named groups in workflow order. Only looks: panels are
-// ordered with CSS `order` (none is moved in the page), nothing an element's code relies on
-// changes, and a folded panel opens by itself when the app shows something new inside it.
+// ordered with CSS `order` and placed in the same order in the page (so the keyboard follows the
+// screen; ids, handlers and contents unchanged), and a folded panel opens by itself when the app
+// shows something new inside it.
 (function(){
   'use strict';
   const doc = document, KEY = 'rta.sections.v1';
@@ -21,7 +22,8 @@
     'pane-view3d': {left: [
       ['Scene', [/^Independent imported scene/, /^3D scene/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Traffic/]],
       ['Light & sky', [/^Sky/, /^Time of day/, /^Light/, /^Baked light/, /^Reflection/, /^Look/]],
-      ['View & render', [/^View/, /^Ground plane/, /^Photo render/]]]},
+      ['View & render', [/^View/, /^Ground plane/, /^Photo render/]],
+      ['Export', [/^Export$/]]]},
     'pane-memory': {left: [['Memory', [/^Libraries/, /^Memory/]]]},
   };
   // folded the first time (rarely needed); afterwards each panel remembers how it was left
@@ -98,6 +100,15 @@
       }
       hd.hidden = false; hd.style.order = String((gi + 1) * 100 - 1);
     });
+    // the page order follows the order on screen, so the keyboard goes down the column as it is seen
+    // (panels keep their ids, handlers and contents; only their place among their siblings changes)
+    const items = [...col.querySelectorAll(':scope > .panel, :scope > .rta-group')];
+    const sorted = [...items].sort((a, b) => (+a.style.order || 0) - (+b.style.order || 0));
+    if (sorted.some((n, i) => n !== items[i])) {
+      const focused = doc.activeElement && col.contains(doc.activeElement) ? doc.activeElement : null;
+      col.append(...sorted);
+      if (focused && focused.isConnected) focused.focus({preventScroll: true});
+    }
     groupCounts();
   }
   function groupCounts() {
@@ -122,7 +133,7 @@
   const SUBS = [
     ['#btnGenerate', '.panel-b', el => isSubhead(el), [/^Lanes/, /^Markings area/, /^3D model/]],
     ['#rmBox', '#rmBox', el => el.matches('.rm-h'), [/^Road markings/]],
-    ['#btnScene3d', '.panel-b', el => el.matches('.web-export-head,.web-export-section'), []],
+    ['#btnExportWeb', '.panel-b', el => el.matches('.web-export-section'), [/^More$/]],
   ];
   const PINNED = '#btnGenJunctions,#btnUpdate2d,#textureLogs,#btnGenerate,#btn3d,#genNote,#scene3dStale,#btnExportWeb,#webExportNote,#btnExportMobile,#mobileExportNote,#mobileExportResult,#scene3dNote';
   // a subheading written in the page: a short div of text in a heavier weight (a count in <small> allowed)
@@ -189,9 +200,44 @@
     });
   }
 
+  const LISTS = [['#objList', 'Objects'], ['#folList', 'Plants']];
+  const LIST_KEY = 'rta.lists.v1';
+  let listSaved = {};
+  try { listSaved = JSON.parse(localStorage.getItem(LIST_KEY) || '{}') || {}; } catch (_) { listSaved = {}; }
+  function lists() {
+    for (const [sel, word] of LISTS) {
+      const list = doc.querySelector(sel); if (!list || list.dataset.rtaList) continue;
+      list.dataset.rtaList = '1';
+      const h = doc.createElement('button'); h.type = 'button'; h.className = 'rta-list-h';
+      h.innerHTML = '<span class="rta-list-name"></span><span class="rta-list-sel"></span>';
+      list.before(h);
+      const rows = () => [...list.children].filter(r => r.classList.contains('bridge-item'));
+      const paint = () => {
+        const n = rows().length, folded = list.classList.contains('rta-list-folded'), sel = list.querySelector(':scope > .bridge-item.sel');
+        h.hidden = n < 2;
+        if (n < 2 && folded) list.classList.remove('rta-list-folded');
+        h.querySelector('.rta-list-name').textContent = `${word} · ${n}`;
+        const name = sel ? (sel.querySelector('span')?.firstChild?.textContent || '').trim() : '';
+        h.querySelector('.rta-list-sel').textContent = folded && name ? 'showing the selected one' : '';
+        h.setAttribute('aria-expanded', String(!list.classList.contains('rta-list-folded')));
+        h.title = (list.classList.contains('rta-list-folded') ? 'Show all ' : 'Show only the selected one of the ') + word.toLowerCase();
+      };
+      const set = (folded, remember) => {
+        if (list.classList.contains('rta-list-folded') !== folded) list.classList.toggle('rta-list-folded', folded);
+        if (remember) { listSaved[sel] = folded; try { localStorage.setItem(LIST_KEY, JSON.stringify(listSaved)); } catch (_) {} }
+        paint();
+      };
+      h.addEventListener('click', () => set(!list.classList.contains('rta-list-folded'), true));
+      // folded the first time once it is long; a list you opened stays open
+      new MutationObserver(() => { if (!(sel in listSaved) && rows().length > 3 && !list.dataset.rtaListSeen) { list.dataset.rtaListSeen = '1'; set(true, false); } else paint(); })
+        .observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+      if (sel in listSaved) set(listSaved[sel], false); else if (rows().length > 3) { list.dataset.rtaListSeen = '1'; set(true, false); } else paint();
+    }
+  }
+
   function run() {
     doc.querySelectorAll('.tabpane .panel').forEach(adopt);
-    subsections();
+    subsections(); lists();
     for (const [pane, cols] of Object.entries(GROUPS)) {
       const root = doc.getElementById(pane); if (!root) continue;
       for (const [cls, groups] of Object.entries(cols)) {
