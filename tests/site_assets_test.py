@@ -46,8 +46,8 @@ class SiteAssets(RestoredBaseline):
         self.assertEqual(self.client.post("/api/site-assets/park", json={"outline": [[0, 0], [1, 1]]}).status_code, 400)
 
     def test_park_placement_kept_and_laid_as_drawn(self):
-        import server
         from app import placements as PL
+        server = self.server
         raw = [{"object": "abc", "cx": 50, "cy": 60, "angle": 0, "nx": 1, "ny": 1, "foliage": True,
                 "park": {"outline": [[10, 10], [90, 12], [88, 80], [12, 78]], "paths": [[[10, 45], [90, 45]]],
                          "style": "park", "density": 0.7, "seed": 5, "ground": "g0"},
@@ -68,7 +68,7 @@ class SiteAssets(RestoredBaseline):
 
     def test_park_export_takes_every_object_it_laid(self):
         # the ground object and every plant kind of a park reach the 3D build, not only its first object
-        import server
+        server = self.server
         ground = self.client.post("/api/site-assets/park", json={"outline": [[-10, -10], [10, -10], [10, 10], [-10, 10]]}).json()
         lot = self.client.post("/api/site-assets/parking", json={"width_m": 20, "depth_m": 20}).json()
         raw = [{"object": lot["id"], "cx": 50, "cy": 50, "angle": 0, "nx": 1, "ny": 1, "foliage": True,
