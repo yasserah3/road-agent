@@ -62,7 +62,7 @@
     // a button that disables itself right away is working: busy until it is enabled again
     const obs = new MutationObserver(() => { if (b.disabled) { obs.disconnect(); setBusy(b, true); } });
     obs.observe(b, {attributes: true, attributeFilter: ['disabled']});
-    setTimeout(() => obs.disconnect(), 450);
+    setTimeout(() => obs.disconnect(), 30000);    // some work disables its button only after a first step
   }, true);
   function setBusy(b, on) {
     if (on) {
@@ -119,4 +119,5 @@
     const strip = doc.createElement('div'); strip.className = 'rta-strip'; strip.setAttribute('aria-hidden', 'true'); body().append(strip);
   };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else start();
+  window.roadMotion = {busy: setBusy};          // for a look at the busy state by hand (screenshots, checks)
 })();
