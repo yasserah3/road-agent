@@ -93,6 +93,14 @@ test('Apply changes mobile quality in-place and never reloads the Android conten
 });
 
 
+test('mobile HTML colour grading avoids a multisampled HDR intermediate', async () => {
+ const fs = await import('node:fs/promises');
+ const look = await fs.readFile(new URL('../road_texture/ui/web-look.js', import.meta.url), 'utf8');
+ const viewer = await fs.readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+ assert.match(look, /samples: mobile \? 0 : 4/);
+ assert.match(viewer, /createWebLook\(THREE, renderer, look, \{mobile: !!mobileQ\}\)/);
+});
+
 test('mobile UI avoids backdrop-filter layers over the animated WebGL canvas', () => {
  assert.match(MOBILE_CSS, /\\.glass\\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
  assert.match(MOBILE_CSS, /#rtaStick\\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
