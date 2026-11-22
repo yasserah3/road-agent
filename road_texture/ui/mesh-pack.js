@@ -185,13 +185,16 @@ export async function packGeometry(geometry, worldScale = 1, {reorder=true} = {}
 
 // Swaps the packed geometries of an ObjectLoader JSON scene back to plain geometry data.
 // Embedded verbatim in the HTML viewer: keep it self-contained.
-export async function unpackMeshes(json) {
+// progress (optional) is told the share of the packed meshes decoded, 0 to 1. options.release:
+// drop each packed mesh's text once decoded (it is removed from the scene at the end anyway).
+export async function unpackMeshes(json, progress = null, options = {}) {
   const packed = json && json.rtaMeshes;
   if (!packed) return json;
   const decoded = new Map();
   const decode = async p => {
-    const binary = atob(p.data), raw = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) raw[i] = binary.charCodeAt(i);
+    let raw;
+    if (typeof Uint8Array.fromBase64 === 'function') raw = Uint8Array.fromBase64(p.data);
+    else {const binary = atob(p.data);raw = new Uint8Array(binary.length);for (let i = 0; i < binary.length; i++) raw[i] = binary.charCodeAt(i);}
     const bytes = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
     let at = 0;
     const stream = length => {
@@ -229,11 +232,15 @@ export async function unpackMeshes(json) {
     }
     return {attributes, index: {type: big ? 'Uint32Array' : 'Uint16Array', array: index}, groups: p.groups || []};
   };
+  const total = Object.keys(packed).length || 1;
   for (const g of json.geometries || []) {
     const key = g.userData && g.userData.rtaMesh;
     if (!key) continue;
-    if (!packed[key]) throw new Error('A packed mesh is missing from this scene.');
-    if (!decoded.has(key)) decoded.set(key, await decode(packed[key]));
+    if (!decoded.has(key)) {
+      if (!packed[key]) throw new Error('A packed mesh is missing from this scene.');
+      decoded.set(key, await decode(packed[key]));if (options && options.release) packed[key] = null;
+      if (progress && decoded.size % 8 === 0) progress(decoded.size / total);
+    }
     g.data = decoded.get(key);
     delete g.userData.rtaMesh;
   }

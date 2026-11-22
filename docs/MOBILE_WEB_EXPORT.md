@@ -51,10 +51,64 @@ file itself (URL: No) or a web server's address (URL base).
 
 ## How it works
 
-The mobile page is the same scene and viewer as the desktop page. It adds a flag
+The mobile page uses the same viewer as the desktop page. It adds a flag
 (`window.__roadMobile`), a phone stylesheet, and the module `ui/web-mobile.js`, which is embedded
-in the export like the other viewer modules. The mobile file is made from the same encoded scene
-as the desktop file, so it costs no extra export time.
+in the export like the other viewer modules.
+
+## A lighter scene for phones
+
+A phone gives a browser page roughly 1 to 1.5 GB, and less on older phones. The single mobile file
+(**Mobile version** section, or **Single portable HTML** with **Also export a mobile version**)
+is therefore made from a lighter copy of the scene. The desktop file is built exactly as before,
+and the live scene is not touched. `ui/web-mobile-lite.js` does this:
+
+- **Meshes.** Meshes of 4,000 vertices or more are simplified with meshoptimizer, only as far as
+  no surface moves more than 3 mm. Outlines are locked, so neighbouring pieces still meet. Plants
+  and road layers are kept as they are. Flat or finely divided surfaces lose most of their
+  triangles; curved detail is kept.
+- **Images.** JPEGs and opaque PNGs larger than 1024 px are made 1024 px, building images included.
+  PNGs with transparency are kept, because they may hold packed height data. GPU-compressed (KTX2)
+  images are kept too, because they are already small in memory.
+- **Plants.** Each plant leaves out its full-detail level, and its next level is shown up close.
+  Its distances for the levels after that stay the same.
+
+After the export, the note says what was made lighter and about how much memory a phone needs to
+open the file (about 200 MB plus 7 times the file size). Above 900 MB, it suggests hiding layers or plants the phone version does not need.
+Making the phone copy adds a little export time (35 to 50 s for a 6-million-triangle scene).
+
+The **Folder ZIP** keeps one shared copy of the scene for both pages, so its mobile page is not made
+lighter. Use the Mobile version section to put a scene on a phone.
+
+## Opening on a phone
+
+- **Progress.** "Opening your scene…" shows a percentage while the file is read.
+- **Faster decoding.** The file's embedded data is decoded with the browser's built-in base64
+  decoder (a plain loop where there is none).
+- **No file fingerprint.** The whole-file fingerprint for the desktop HTML cache is made only when
+  a cache folder is in use.
+- **Copies freed.** A phone frees each embedded part as soon as it is read, and each packed
+  mesh's text as soon as it is unpacked. Once three.js has built the scene, it also frees the
+  unpacked mesh arrays (three.js keeps its own copy). The desktop page keeps them, because its HTML
+  cache button reads the file again.
+- **Picking built on demand.** A phone builds a mesh's picking index (used for taps, the orbit
+  point under the finger and walking) the first time a touch reaches that mesh, not for every
+  mesh at load. The hits are the same.
+
+Measured on a 6-million-triangle scene, opened from the file on an emulated Pixel 7 with the
+processor slowed 4× to phone speed:
+
+| | Before | After |
+|---|---|---|
+| File | 56.9 MB | 47.4 MB |
+| Time to the scene | 49 s | 17 s |
+| Page memory, peak (phone speed) | 604 MB | 403 MB |
+| Page memory, peak (full speed) | 605 MB | 451 MB |
+| Page memory, once open | 570 MB | 338 MB |
+
+The desktop file of the same scene is unchanged. Its scene data matches an export made with the
+previous version, apart from which textures the time-limited texture compression reached. It keeps
+its HTML cache button and builds every picking index at load, as before. Its only visible change is
+the percentage while it opens.
 
 ## Touch controls
 
@@ -112,10 +166,16 @@ The first time, the level is guessed from the device: Low with 3 GB of memory or
 - `road_texture/ui/web-mobile.js`: stylesheet, quality levels, gestures, joystick, quality
   sheet, idle throttle and adaptive resolution.
 - `road_texture/ui/web-export.js`: `mobileWebHTML(html)`, the mobile switches in the viewer, and
-  `buildWebHTMLBlob(…, {mobile})`.
+  `buildWebHTMLBlob(…, {mobile} | {mobileOnly})`.
 - `road_texture/ui/web-package.js`: `buildWebPackage(…, {mobile})` and the README text.
 - `road_texture/app/web_publish.py`: the network folder setting, saving the page there, the URL
   and the path. `road_texture/ui/web-publish-ui.js`: the project name and the Mobile version
   section's folder, URL and path.
 - `road_texture/ui/web-lighting.js`: `createWebShadowController(…, {count, mapSize} | {off})`.
-- Tests: `tests/web-mobile.test.mjs`, `tests/web-publish-ui.test.mjs`, `tests/web_publish_test.py`.
+- `road_texture/ui/web-mobile-lite.js`: the lighter phone scene (`packPhoneMeshes`,
+  `lightenForPhone`) and the phone memory estimate.
+- `road_texture/ui/web-picking.js`: `accelerateWebPicking(…, {lazy})`, which builds picking indexes
+  on demand.
+- `road_texture/ui/web-state.js`, `road_texture/ui/mesh-pack.js`: faster decoding and progress.
+- Tests: `tests/web-mobile.test.mjs`, `tests/web-mobile-lite.test.mjs`, `tests/web-publish-ui.test.mjs`,
+  `tests/web_publish_test.py`.
