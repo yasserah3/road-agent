@@ -658,5 +658,17 @@
  },
  "sel:[data-park-style]": {
   "text": "The layout: Park (natural, groves and open lawns), Garden (formal axes, avenue and beds) or Woodland (dense trees, one winding path)."
+ },
+ "btnPhoneBake": {
+  "text": "Works out the sky's light once, on this computer: the soft shadows in corners, under eaves and under trees, and the light bounced off nearby walls. It is stored in light maps for the phone file. The sun stays live on the phone: you can still turn it and move it, and its shadow is drawn again only when it changes, so the phone stays smooth. Bake again after changing the scene or the sky."
+ },
+ "phoneBakeSize": {
+  "text": "How much light map the phone gets. Larger is sharper soft shadows and more memory: Small 16 MB, Medium 32 MB, Large 64 MB. A ground reaching far past the scene gets a page of its own over the scene."
+ },
+ "phoneBakeQuality": {
+  "text": "Rays per texel. More is smoother light and a longer bake: Draft for a quick look, Good for most scenes, Best for a final file."
+ },
+ "btnPhoneBakeClear": {
+  "text": "Forgets the phone bake. The mobile export then uses live light and shadows again."
  }
 }

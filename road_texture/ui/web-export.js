@@ -105,6 +105,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       if (materials.has(m)) return materials.get(m);
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
       const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
+      // a phone bake's light map (phone-bake.js): the viewer lights these from it
+      if(m.userData?.rta_phone_bake)c.userData.rta_phone_bake=true;
       // A library replacement stays recognisable, so the Materials editor can restore the slot later.
       const om=m.userData?.object_material;if(om&&typeof om.id==='string'&&/^([a-f0-9]{12}|plain)$/.test(om.id))c.userData.object_material={id:om.id,kind:['standard','udim','plain'].includes(om.kind)?om.kind:'standard',...(Number.isFinite(om.columns)&&Number.isFinite(om.rows)?{columns:om.columns,rows:om.rows}:{})};
       if(m.userData?.original_material?.key)c.userData.original_material={key:String(m.userData.original_material.key)};
@@ -164,7 +166,7 @@ function prepareMeshPacking(THREE,root,scaleFactor=1) {
     const reorder=list.every(o=>[].concat(o.material||[]).every(m=>!m.transparent));
     // plants (they have their own levels) and road layers (kept exactly) are never simplified
     // for the phone file (web-mobile-lite.js); the desktop file is unaffected by this mark
-    const keep=list.some(o=>{for(let n=o;n;n=n.parent)if(n.userData?.rta_foliage||n.userData?.rta_system_road)return true;return false;});
+    const keep=!!geometry.userData?.rta_phone_ready||list.some(o=>{for(let n=o;n;n=n.parent)if(n.userData?.rta_foliage||n.userData?.rta_system_road)return true;return false;});
     pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder,keep});
   }
   return pending;
@@ -289,7 +291,11 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     const mobileModule = MOBILE && libs.mobile ? await import(moduleURL(libs.mobile)) : null;
     const mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
-    const shadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize} : {off: true}) : {};
+    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize} : {off: true}) : {};
+    // a phone bake (sky light in its light maps, the sun live): the sun's shadow is one map over the
+    // whole scene, drawn again only when the sun or the scene changes, at every quality level
+    const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
+    const shadowOptions = data.phoneBake && !data.phoneBake.withSun ? {static: {mapSize: staticSize}} : data.phoneBake ? {off: true} : liveShadowOptions;
     const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
@@ -316,7 +322,7 @@ async function viewerRuntime() {
     const setLook = async look => {grade?.dispose(); grade = null; if (!look || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look);} catch (error) {console.warn('Look not applied:', error);}};
     await setLook(data.look);
     const present = () => grade ? grade.render(scene, camera) : renderer.render(scene, camera);
-    renderer.shadowMap.enabled = !mobileQ || mobileQ.shadows > 0; renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = THREE.PCFShadowMap;
     document.getElementById('viewport').appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -362,6 +368,7 @@ async function viewerRuntime() {
     };
     await setupTraffic(data);
     let shadows=createWebShadowController(THREE,scene,renderer,camera,controls,shadowOptions);
+
     // Plants: instanced fields with levels of detail and impostors, built from their templates
     // once their meshes are all there (a folder export loads them in patches).
     let plantFields = null;

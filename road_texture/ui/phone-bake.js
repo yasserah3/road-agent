@@ -1,0 +1,501 @@
+// Bake for mobile: the sky's light (with the soft darkening in corners, under eaves and under trees,
+// and the light bounced off nearby surfaces) worked out once on this computer and stored in light
+// maps. None of it depends on where the sun is, so the sun stays live on the phone: it can be
+// turned and moved, and its shadows come from one shadow map drawn only when the sun changes.
+// Only the phone file uses it; the live scene and the desktop export are not changed.
+//
+//  1. Layout: each mesh's triangles are grouped into nearly flat pieces ("charts"), each laid flat
+//     and packed into a block; every copy of a mesh gets its own block, and the blocks are packed
+//     into 1024 px pages. The meshes get a second set of UVs (uv1) for this.
+//  2. Bake: per page, the position and normal of every texel are drawn into a G-buffer, and a
+//     shader traces rays through a BVH of the whole scene (plants included): rays to the sky for
+//     its light and occlusion, and one bounce off the surfaces they hit. Samples are added up over
+//     many passes. (withSun also bakes the sun's light and shadow, for a fixed-sun bake.)
+//  3. Finish: empty texels round each chart are filled from their neighbours (so filtering never
+//     reads black), a light blur removes noise, and the pages are written as sRGB PNG.
+import {MeshoptSimplifier} from './vendor/meshoptimizer/meshopt_simplifier.js';
+import {simplifiedForPhone} from './web-mobile-lite.js';
+import {decodeInstances, STRIDE} from './foliage-field.js';
+
+export const PAGE = 1024, PAD = 2;
+// light map size: pages of 1024 x 1024 (4 MB each on the phone)
+export const BUDGETS = {small: 4, medium: 8, large: 16};
+
+// ------------------------------------------------------------------ what is baked
+// Receivers: ordinary opaque meshes with standard materials. Plants (instanced), transparent
+// glass and water keep live light; every opaque mesh and every plant still casts shadows.
+const standard = m => m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial);
+export function isReceiver(mesh) {
+  if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || !mesh.geometry?.attributes?.position) return false;
+  const materials = [].concat(mesh.material || []);
+  if (!materials.length || !materials.every(standard)) return false;
+  if (materials.some(m => m.transparent || m.userData?.water_surface || m.alphaTest > 0)) return false;
+  if (Object.keys(mesh.geometry.morphAttributes || {}).length) return false;
+  const n = mesh.geometry.index ? mesh.geometry.index.count : mesh.geometry.attributes.position.count;
+  return n >= 3;
+}
+function visibleInTree(o) { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; }
+function inPlant(o) { for (let n = o; n; n = n.parent) if (n.userData?.rta_foliage || n.userData?.rta_runtime) return true; return false; }
+export function bakeTargets(roots) {
+  const receivers = [], occluders = [], plants = [];
+  for (const root of roots) {
+    if (!root) continue;
+    root.updateMatrixWorld(true);
+    root.traverse(o => {
+      if (o.userData?.rta_foliage && !o.userData.rta_runtime) { plants.push(o); return; }
+      if (!o.isMesh || inPlant(o) || !visibleInTree(o)) return;
+      if (isReceiver(o)) receivers.push(o);
+      if (!o.isInstancedMesh && !o.isSkinnedMesh && ![].concat(o.material || []).some(m => m?.transparent)) occluders.push(o);
+    });
+  }
+  return {receivers, occluders, plants};
+}
+
+// ------------------------------------------------------------------ 1. layout
+function scaleOf(mesh) { const e = mesh.matrixWorld.elements; return [Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10])]; }
+
+// Charts of a geometry, independent of texel density: for each triangle its chart, and for each
+// chart its vertices laid flat (metres, the mesh's scale applied).
+export function chartGeometry(geometry, scale = [1, 1, 1], {angle = 0.72} = {}) {
+  const pa = geometry.attributes.position, n = pa.count;
+  const index = geometry.index ? geometry.index.array.subarray(0, geometry.index.count) : null;
+  const corners = index ? index.length : n, T = corners / 3;
+  const P = new Float64Array(n * 3);
+  for (let i = 0; i < n; i++) { P[i * 3] = pa.getX(i) * scale[0]; P[i * 3 + 1] = pa.getY(i) * scale[1]; P[i * 3 + 2] = pa.getZ(i) * scale[2]; }
+  const vi = k => index ? index[k] : k;
+  // vertices at the same place share edges (glTF meshes split them at UV and normal seams)
+  let size = 1; while (size < n * 2) size <<= 1;
+  const table = new Int32Array(size).fill(-1), weld = new Int32Array(n);
+  const q = i => [Math.round(P[i * 3] * 1e4), Math.round(P[i * 3 + 1] * 1e4), Math.round(P[i * 3 + 2] * 1e4)];
+  for (let i = 0; i < n; i++) {
+    const [a, b, c] = q(i); let slot = ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & (size - 1);
+    for (;;) { const j = table[slot]; if (j < 0) { table[slot] = i; weld[i] = i; break; } const [x, y, z] = q(j); if (x === a && y === b && z === c) { weld[i] = weld[j]; break; } slot = (slot + 1) & (size - 1); }
+  }
+  // triangle normals and areas
+  const N = new Float32Array(T * 3), A = new Float32Array(T);
+  for (let t = 0; t < T; t++) {
+    const a = vi(t * 3) * 3, b = vi(t * 3 + 1) * 3, c = vi(t * 3 + 2) * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz);
+    A[t] = l / 2; if (l > 0) { N[t * 3] = nx / l; N[t * 3 + 1] = ny / l; N[t * 3 + 2] = nz / l; }
+  }
+  // neighbours across shared edges
+  const edges = new Map(), adj = new Int32Array(T * 3).fill(-1);
+  for (let t = 0; t < T; t++) for (let e = 0; e < 3; e++) {
+    const a = weld[vi(t * 3 + e)], b = weld[vi(t * 3 + (e + 1) % 3)]; if (a === b) continue;
+    const key = a < b ? a * n + b : b * n + a, other = edges.get(key);
+    if (other === undefined) edges.set(key, t * 3 + e);
+    else if (other >= 0) { adj[t * 3 + e] = Math.floor(other / 3); adj[other] = t; edges.set(key, -1); }
+  }
+  // charts: grown from a seed across edges while the surface stays within the angle of the seed
+  const chartOf = new Int32Array(T).fill(-1), charts = [], stack = [];
+  for (let s = 0; s < T; s++) {
+    if (chartOf[s] >= 0) continue;
+    const c = charts.length, sx = N[s * 3], sy = N[s * 3 + 1], sz = N[s * 3 + 2], tris = [];
+    chartOf[s] = c; stack.push(s);
+    while (stack.length) {
+      const t = stack.pop(); tris.push(t);
+      if (!A[t]) continue;
+      for (let e = 0; e < 3; e++) { const u = adj[t * 3 + e]; if (u < 0 || chartOf[u] >= 0 || !A[u]) continue;
+        if (N[u * 3] * sx + N[u * 3 + 1] * sy + N[u * 3 + 2] * sz < angle) continue; chartOf[u] = c; stack.push(u); }
+    }
+    charts.push({tris, normal: [sx, sy, sz]});
+  }
+  // each chart laid flat: its own copy of every vertex it uses (vertices on chart edges split)
+  const stamp = new Int32Array(n).fill(-1), local = new Int32Array(n), orig = [], flat = [], chartOfVertex = [];
+  const newIndex = new Uint32Array(corners);
+  for (let c = 0; c < charts.length; c++) {
+    const ch = charts[c]; let [nx, ny, nz] = ch.normal; if (!nx && !ny && !nz) ny = 1;
+    // axes in the chart's plane
+    let ux, uy, uz; if (Math.abs(ny) < 0.99) { ux = nz; uy = 0; uz = -nx; } else { ux = 1; uy = 0; uz = 0; }
+    let l = Math.hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
+    const wx = ny * uz - nz * uy, wy = nz * ux - nx * uz, wz = nx * uy - ny * ux;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const first = orig.length;
+    for (const t of ch.tris) for (let e = 0; e < 3; e++) {
+      const k = t * 3 + e, v = vi(k);
+      if (stamp[v] !== c) { stamp[v] = c; local[v] = orig.length; orig.push(v); chartOfVertex.push(c);
+        const x = P[v * 3] * ux + P[v * 3 + 1] * uy + P[v * 3 + 2] * uz, y = P[v * 3] * wx + P[v * 3 + 1] * wy + P[v * 3 + 2] * wz;
+        flat.push(x, y); if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+      newIndex[k] = local[v];
+    }
+    ch.first = first; ch.count = orig.length - first; ch.min = [minX, minY]; ch.size = [maxX - minX, maxY - minY];
+    ch.area = ch.tris.reduce((s, t) => s + A[t], 0);
+  }
+  return {charts: charts.map(({first, count, min, size, area}) => ({first, count, min, size, area})), orig: Uint32Array.from(orig), flat: Float64Array.from(flat),
+    chartOfVertex: Uint32Array.from(chartOfVertex), index: newIndex, groups: geometry.groups.map(g => ({...g})), area: A.reduce((s, a) => s + a, 0)};
+}
+
+// Shelf packing, tallest first: [{w, h}] -> positions, and the width and height used.
+export function shelfPack(items, width) {
+  const order = items.map((it, i) => i).sort((a, b) => items[b].h - items[a].h || items[b].w - items[a].w);
+  const at = new Array(items.length); let x = 0, y = 0, row = 0, used = 0;
+  for (const i of order) {
+    const {w, h} = items[i];
+    if (x + w > width && x > 0) { y += row; x = 0; row = 0; }
+    at[i] = [x, y]; x += w; row = Math.max(row, h); used = Math.max(used, x);
+  }
+  return {at, width: used, height: y + row};
+}
+
+// A chart layout packed at a density (texels per metre) into one block: each vertex's texel
+// position in the block, and the block's size. Shrinks the density until the block fits a page.
+export function packCharts(layout, density, limit = PAGE - 2) {
+  for (let d = density, tries = 0; tries < 16; tries++) {
+    const items = layout.charts.map(c => ({w: Math.max(1, Math.ceil(c.size[0] * d)) + 1 + PAD * 2, h: Math.max(1, Math.ceil(c.size[1] * d)) + 1 + PAD * 2}));
+    const area = items.reduce((s, it) => s + it.w * it.h, 0), widest = Math.max(...items.map(it => it.w));
+    const packed = shelfPack(items, Math.max(widest, Math.ceil(Math.sqrt(area) * 1.08)));
+    // too big for a page: straight to the density that fits (the gaps round charts do not shrink)
+    if (packed.width > limit || packed.height > limit) { d *= Math.min(0.9, 0.97 * limit / Math.max(packed.width, packed.height)); continue; }
+    const uv = new Float32Array(layout.orig.length * 2);
+    layout.charts.forEach((c, k) => { const [ox, oy] = packed.at[k];
+      for (let i = c.first; i < c.first + c.count; i++) { uv[i * 2] = ox + PAD + 0.5 + (layout.flat[i * 2] - c.min[0]) * d; uv[i * 2 + 1] = oy + PAD + 0.5 + (layout.flat[i * 2 + 1] - c.min[1]) * d; } });
+    return {uv, width: packed.width, height: packed.height, density: d};
+  }
+  return null;
+}
+
+// The geometry the phone draws: the original attributes for the vertices the charts use, a light
+// map UV set (uv1, 0 to 1 over the block) and the triangles in their original order.
+export function bakedGeometry(THREE, geometry, layout, block) {
+  const out = new THREE.BufferGeometry(); out.name = geometry.name;
+  const m = layout.orig.length;
+  for (const [name, a] of Object.entries(geometry.attributes)) {
+    if (name === 'uv1') continue;
+    const Type = (a.isInterleavedBufferAttribute ? a.data.array : a.array).constructor, arr = new Type(m * a.itemSize);
+    for (let i = 0; i < m; i++) for (let c = 0; c < a.itemSize; c++) arr[i * a.itemSize + c] = a.getComponent(layout.orig[i], c);
+    out.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize, a.normalized));
+  }
+  const uv1 = new Float32Array(m * 2);
+  for (let i = 0; i < m; i++) { uv1[i * 2] = block.uv[i * 2] / block.width; uv1[i * 2 + 1] = block.uv[i * 2 + 1] / block.height; }
+  out.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
+  out.setIndex(new THREE.BufferAttribute(m > 65535 ? layout.index : Uint16Array.from(layout.index), 1));
+  for (const g of layout.groups) out.addGroup(g.start, g.count, g.materialIndex);
+  out.userData = {...geometry.userData, rta_phone_ready: true};
+  return out;
+}
+
+// A ground that reaches far past the scene (the land for kilometres round): flat and much larger
+// than everything else. It gets a page of its own seen from above over the scene and a margin;
+// past that the page's edge (open ground) carries on.
+function worldBox(THREE, mesh) { if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox(); return mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld); }
+export function groundRegions(THREE, receivers) {
+  const boxes = receivers.map(m => worldBox(THREE, m)), flatBig = new Array(receivers.length).fill(false);
+  const core = new THREE.Box3();
+  boxes.forEach((b, i) => { const s = b.getSize(new THREE.Vector3()); if (!(s.y < 0.05 * Math.max(s.x, s.z) && s.x * s.z > 250000)) core.union(b); });
+  if (core.isEmpty()) return {flatBig, box: null};
+  const size = core.getSize(new THREE.Vector3()), margin = Math.max(20, 0.15 * Math.max(size.x, size.z));
+  const box = core.clone().expandByVector(new THREE.Vector3(margin, 0, margin)), area = (box.max.x - box.min.x) * (box.max.z - box.min.z);
+  boxes.forEach((b, i) => { const s = b.getSize(new THREE.Vector3()); flatBig[i] = s.y < 0.05 * Math.max(s.x, s.z) && s.x * s.z > 4 * area; });
+  // a square over the scene, so texels are square
+  const c = box.getCenter(new THREE.Vector3()), half = Math.max(box.max.x - box.min.x, box.max.z - box.min.z) / 2;
+  return {flatBig, box: {minX: c.x - half, minZ: c.z - half, size: half * 2}};
+}
+function regionGeometry(THREE, mesh, region) {
+  const g = mesh.geometry, pa = g.attributes.position, uv1 = new Float32Array(pa.count * 2), v = new THREE.Vector3();
+  for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(mesh.matrixWorld); uv1[i * 2] = (v.x - region.minX) / region.size; uv1[i * 2 + 1] = 1 - (v.z - region.minZ) / region.size; }
+  const out = new THREE.BufferGeometry(); out.name = g.name;
+  for (const [name, a] of Object.entries(g.attributes)) if (name !== 'uv1') out.setAttribute(name, a);
+  out.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2)); if (g.index) out.setIndex(g.index);
+  for (const gr of g.groups) out.addGroup(gr.start, gr.count, gr.materialIndex);
+  out.userData = {...g.userData, rta_phone_ready: true};
+  return out;
+}
+
+// Every receiver laid out and placed on pages, within the page budget.
+export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, progress = () => {}, simplify = true} = {}) {
+  if (simplify) await MeshoptSimplifier.ready;
+  const kinds = new Map(), entries = [], grounds = [];
+  const regions = groundRegions(THREE, receivers);
+  let area = 0;
+  for (let i = 0; i < receivers.length; i++) {
+    if (regions.flatBig[i]) { grounds.push(receivers[i]); continue; }
+    const mesh = receivers[i], s = scaleOf(mesh), key = mesh.geometry.uuid + '|' + s.map(v => v.toFixed(3)).join(',');
+    if (i % 20 === 0) { progress(`Laying out light maps: mesh ${i + 1} of ${receivers.length}…`); await new Promise(r => setTimeout(r, 0)); }
+    let kind = kinds.get(key);
+    if (!kind) {
+      let source = mesh.geometry;
+      if (simplify) { try { source = simplifiedForPhone(THREE, mesh.geometry, Math.max(...s)) || mesh.geometry; } catch (_) { source = mesh.geometry; } }
+      kind = {source, original: mesh.geometry, layout: chartGeometry(source, s)}; kinds.set(key, kind);
+    }
+    entries.push({mesh, kind}); area += kind.layout.area;
+  }
+  // the density that fills the pages, with room for the gaps round charts; lowered until it fits.
+  // A mesh too big for one page at that density (a ground for kilometres round) is capped at a
+  // page, so it does not take the detail from everything else.
+  if (grounds.length >= pages) throw new Error('The scene is too large for this light map size. Choose a larger size or hide layers.');
+  const budget = (pages - grounds.length) * PAGE * PAGE * 0.5, pageArea = (PAGE * 0.9) ** 2;
+  const used = d => entries.reduce((t, e) => t + Math.min(e.kind.layout.area * d * d, pageArea), 0);
+  let lo = 0.05, hi = 12;
+  if (used(hi) <= budget) lo = hi;
+  else for (let k = 0; k < 40; k++) { const mid = Math.sqrt(lo * hi); if (used(mid) > budget) hi = mid; else lo = mid; }
+  let density = lo;
+  for (let attempt = 0; attempt < 14; attempt++, density *= 0.85) {
+    progress(`Packing light maps (${density.toFixed(2)} texels a metre)…`); await new Promise(r => setTimeout(r, 0));
+    for (const kind of kinds.values()) kind.block = packCharts(kind.layout, density);
+    if ([...kinds.values()].some(k => !k.block)) continue;
+    const blocks = entries.map(e => ({w: e.kind.block.width, h: e.kind.block.height}));
+    // pages filled one after another with shelves
+    const placed = placeOnPages(blocks);
+    if (placed.pages + grounds.length > pages) continue;
+    for (const kind of kinds.values()) kind.geometry = bakedGeometry(THREE, kind.source, kind.layout, kind.block);
+    entries.forEach((e, i) => { e.page = placed.at[i][0]; e.rect = [placed.at[i][1], placed.at[i][2], blocks[i].w, blocks[i].h]; });
+    // grounds: a page each, after the others
+    grounds.forEach((mesh, k) => entries.push({mesh, kind: {geometry: regionGeometry(THREE, mesh, regions.box), region: true}, page: placed.pages + k, rect: [0, 0, PAGE, PAGE]}));
+    return {entries, kinds, pages: placed.pages + grounds.length, density, area, groundDensity: regions.box ? PAGE / regions.box.size : 0};
+  }
+  throw new Error('The scene is too large for this light map size. Choose a larger size or hide layers.');
+}
+function placeOnPages(blocks) {
+  const order = blocks.map((b, i) => i).sort((a, b) => blocks[b].h - blocks[a].h || blocks[b].w - blocks[a].w);
+  const at = new Array(blocks.length); let page = 0, x = 0, y = 0, row = 0;
+  for (const i of order) {
+    const {w, h} = blocks[i];
+    if (x + w > PAGE) { y += row; x = 0; row = 0; }
+    if (y + h > PAGE) { page++; x = 0; y = 0; row = 0; }
+    at[i] = [page, x, y]; x += w; row = Math.max(row, h);
+  }
+  return {at, pages: blocks.length ? page + 1 : 0};
+}
+
+// ------------------------------------------------------------------ 2. bake
+// One world-space mesh of everything that casts shadows: opaque meshes and every plant copy
+// (its simplest level).
+export function occluderGeometry(THREE, occluders, plants) {
+  const parts = [];
+  const m = new THREE.Matrix4(), inst = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+  const add = (geometry, matrix) => { const pa = geometry.attributes.position; if (!pa) return; parts.push({geometry, matrix: matrix.clone(), n: pa.count, idx: geometry.index ? geometry.index.count : pa.count}); };
+  for (const o of occluders) add(o.geometry, o.matrixWorld);
+  for (const node of plants) {
+    const info = node.userData.rta_foliage, levels = node.children.filter(c => /^LOD\d+$/.test(c.name || '')).sort((a, b) => +b.name.slice(3) - +a.name.slice(3));
+    const level = levels[0]; if (!level) continue;
+    const meshes = []; level.updateMatrixWorld(true); level.traverse(c => { if (c.isMesh && c.geometry?.attributes?.position) meshes.push(c); });
+    const values = decodeInstances(info.instances), count = Math.floor(values.length / STRIDE);
+    for (let i = 0; i < count; i++) {
+      const o = i * STRIDE; p.set(values[o], values[o + 1], values[o + 2]); q.setFromAxisAngle(up, values[o + 3]); s.setScalar(values[o + 4] || 1);
+      inst.compose(p, q, s).premultiply(node.matrixWorld);   // copies sit in the template's own space
+      for (const mesh of meshes) { m.copy(inst).multiply(mesh.matrixWorld.clone().premultiply(new THREE.Matrix4().copy(level.matrixWorld).invert())); add(mesh.geometry, m); }
+    }
+  }
+  const vertices = parts.reduce((t, x) => t + x.n, 0), indices = parts.reduce((t, x) => t + x.idx, 0);
+  const pos = new Float32Array(vertices * 3), index = new Uint32Array(indices), v = new THREE.Vector3();
+  let vo = 0, io = 0;
+  for (const part of parts) {
+    const pa = part.geometry.attributes.position, e = part.matrix;
+    for (let i = 0; i < part.n; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(e); pos[(vo + i) * 3] = v.x; pos[(vo + i) * 3 + 1] = v.y; pos[(vo + i) * 3 + 2] = v.z; }
+    if (part.geometry.index) { const a = part.geometry.index.array; for (let i = 0; i < part.idx; i++) index[io + i] = a[i] + vo; }
+    else for (let i = 0; i < part.idx; i++) index[io + i] = vo + i;
+    vo += part.n; io += part.idx;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(index, 1));
+  return g;
+}
+
+const GBUFFER_VERT = `precision highp float;
+in vec3 position; in vec3 normal; in vec2 uv1;
+uniform mat4 modelMatrix; uniform mat3 normalWorld; uniform vec4 rect;
+out vec3 vPos; out vec3 vNor;
+void main(){ vPos = (modelMatrix * vec4(position, 1.0)).xyz; vNor = normalize(normalWorld * normal);
+  gl_Position = vec4((rect.xy + uv1 * rect.zw) * 2.0 - 1.0, 0.0, 1.0); }`;
+const GBUFFER_FRAG = `precision highp float;
+in vec3 vPos; in vec3 vNor;
+layout(location = 0) out vec4 oPos; layout(location = 1) out vec4 oNor;
+void main(){ oPos = vec4(vPos, 1.0); oNor = vec4(normalize(vNor), 1.0); }`;
+const QUAD_VERT = `precision highp float; in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+function traceFragment(THREE, bvh, envSize) {
+  const cube = envSize ? `#define ENVMAP_TYPE_CUBE_UV\n#define CUBEUV_TEXEL_WIDTH ${envSize.texelWidth}\n#define CUBEUV_TEXEL_HEIGHT ${envSize.texelHeight}\n#define CUBEUV_MAX_MIP ${envSize.maxMip}.0\n` : '';
+  return `precision highp float; precision highp int; precision highp sampler2D; precision highp usampler2D; precision highp isampler2D;
+${cube}#define texture2D texture
+${THREE.ShaderChunk.common}
+${cube ? THREE.ShaderChunk.cube_uv_reflection_fragment : ''}
+${bvh.BVHShaderGLSL.common_functions}
+${bvh.BVHShaderGLSL.bvh_struct_definitions}
+${bvh.BVHShaderGLSL.bvh_ray_functions}
+in vec2 vUv; out vec4 outColor;
+uniform BVH scene; uniform sampler2D gPos, gNor, previous; uniform sampler2D envMap;
+uniform vec3 sunDir, sunColor; uniform float withSun, sunCos, envIntensity, albedo, frame, eps; uniform mat3 envRotation; uniform vec3 skyFlat; uniform int hasEnv;
+uint seed;
+uint pcg(){ seed = seed * 747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u; return (w >> 22u) ^ w; }
+float rnd(){ return float(pcg()) / 4294967295.0; }
+vec3 sky(vec3 d){
+  ${cube ? 'if (hasEnv == 1) return textureCubeUV(envMap, envRotation * d, 0.35).rgb * envIntensity;' : ''}
+  return skyFlat;
+}
+void basis(vec3 n, out vec3 t, out vec3 b){ vec3 a = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0); t = normalize(cross(a, n)); b = cross(n, t); }
+vec3 cosine(vec3 n){ float r1 = rnd(), r2 = rnd(), r = sqrt(r1), ph = 6.28318530718 * r2; vec3 t, b; basis(n, t, b); return normalize(t * (r * cos(ph)) + b * (r * sin(ph)) + n * sqrt(max(0.0, 1.0 - r1))); }
+vec3 towardSun(){ float c = mix(sunCos, 1.0, rnd()), s = sqrt(max(0.0, 1.0 - c * c)), ph = 6.28318530718 * rnd(); vec3 t, b; basis(sunDir, t, b); return normalize(t * (s * cos(ph)) + b * (s * sin(ph)) + sunDir * c); }
+bool blocked(vec3 o, vec3 d){ uvec4 fi; vec3 fn, bc; float side, dist; return bvhIntersectFirstHit(scene, o, d, fi, fn, bc, side, dist); }
+vec3 sunAt(vec3 p, vec3 n){ if (dot(sunColor, sunColor) <= 0.0) return vec3(0.0); vec3 d = towardSun(); float l = dot(n, d); if (l <= 0.0) return vec3(0.0); return blocked(p + n * eps, d) ? vec3(0.0) : sunColor * l; }
+void main(){
+  vec4 gp = texture(gPos, vUv), prev = texture(previous, vUv);
+  if (gp.w < 0.5) { outColor = prev; return; }
+  vec3 p = gp.xyz, n = normalize(texture(gNor, vUv).xyz);
+  seed = uint(gl_FragCoord.x) * 1973u + uint(gl_FragCoord.y) * 9277u + uint(frame) * 26699u; pcg();
+  vec3 e = withSun * sunAt(p, n);                               // the sun, with its shadow (fixed-sun bakes only)
+  vec3 d = cosine(n);                                            // the sky, or what hides it
+  uvec4 fi; vec3 fn, bc; float side, dist;
+  if (!bvhIntersectFirstHit(scene, p + n * eps, d, fi, fn, bc, side, dist)) e += PI * sky(d);
+  else { vec3 h = p + n * eps + d * dist, hn = normalize(fn); if (dot(hn, d) > 0.0) hn = -hn;
+    e += albedo * (withSun * sunAt(h, hn) + PI * sky(hn) * 0.5); }   // one bounce off what was hit
+  outColor = prev + vec4(e, 1.0);
+}`;
+}
+
+// Size defines three uses for a PMREM sky (cube UV), from the texture's height.
+function cubeUVSize(texture) {
+  const h = texture?.image?.height; if (!h) return null;
+  const maxMip = Math.log2(h) - 2, texelHeight = 1 / h, texelWidth = 1 / (3 * Math.max(Math.pow(2, maxMip), 7 * 16));
+  return {texelWidth, texelHeight, maxMip};
+}
+
+// The light: from the scene's sun and environment. Returns the baked pages and their layout.
+// sun: {direction (to the sun), color (linear, intensity applied)}; environment: PMREM texture.
+export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occluders, plants, sun = null, withSun = false, environment = null, envIntensity = 1, envRotation = null, skyFlat = [0.4, 0.5, 0.7],
+  pages = BUDGETS.medium, samples = 128, progress = () => {}, cancelled = () => false} = {}) {
+  if (!renderer.capabilities.isWebGL2) throw new Error('Baking needs WebGL 2.');
+  const layout = await layoutScene(THREE, receivers, {pages, progress});
+  progress('Building the ray-tracing structure of the scene…'); await new Promise(r => setTimeout(r, 0));
+  const occ = occluderGeometry(THREE, occluders, plants);
+  const tree = new bvhModule.MeshBVH(occ, {maxLeafSize: 4});
+  const struct = new bvhModule.MeshBVHUniformStruct(); struct.updateFrom(tree);
+  const envSize = environment && environment.mapping === THREE.CubeUVReflectionMapping ? cubeUVSize(environment) : null;
+  const target = () => new THREE.WebGLRenderTarget(PAGE, PAGE, {type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false});
+  const gbuffer = new THREE.WebGLRenderTarget(PAGE, PAGE, {count: 2, type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false});
+  const gmat = new THREE.RawShaderMaterial({glslVersion: THREE.GLSL3, vertexShader: GBUFFER_VERT, fragmentShader: GBUFFER_FRAG, side: THREE.DoubleSide, depthTest: false, depthWrite: false,
+    uniforms: {normalWorld: {value: new THREE.Matrix3()}, rect: {value: new THREE.Vector4()}}});
+  const rotation = new THREE.Matrix3();
+  if (envRotation) { const e = envRotation.clone(); e.x *= -1; e.y *= -1; e.z *= -1; rotation.setFromMatrix4(new THREE.Matrix4().makeRotationFromEuler(e)); }
+  const tmat = new THREE.RawShaderMaterial({glslVersion: THREE.GLSL3, vertexShader: QUAD_VERT, fragmentShader: traceFragment(THREE, bvhModule, envSize), depthTest: false, depthWrite: false,
+    uniforms: {scene: {value: struct}, gPos: {value: gbuffer.textures[0]}, gNor: {value: gbuffer.textures[1]}, previous: {value: null}, envMap: {value: envSize ? environment : null}, hasEnv: {value: envSize ? 1 : 0},
+      sunDir: {value: sun ? sun.direction.clone().normalize() : new THREE.Vector3(0, 1, 0)}, sunColor: {value: sun ? sun.color.clone() : new THREE.Vector3()}, withSun: {value: withSun && sun ? 1 : 0}, sunCos: {value: Math.cos(THREE.MathUtils.degToRad(0.8))}, envIntensity: {value: envIntensity},
+      envRotation: {value: rotation}, skyFlat: {value: new THREE.Vector3(...skyFlat)}, albedo: {value: 0.35}, frame: {value: 0}, eps: {value: 0.03}}});
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tmat), quadScene = new THREE.Scene(), quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  quad.frustumCulled = false; quadScene.add(quad);
+  const before = {target: renderer.getRenderTarget(), clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), auto: renderer.autoClear, xr: renderer.xr.enabled};
+  const out = [];
+  // between batches the app draws its own frames: give it back its target and clear settings
+  const pause = async () => { renderer.setRenderTarget(before.target); renderer.setClearColor(before.clear, before.alpha); renderer.autoClear = before.auto;
+    await new Promise(r => typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 0)); };
+  try {
+    for (let pageIndex = 0; pageIndex < layout.pages; pageIndex++) {
+      if (cancelled()) throw new Error('Baking stopped.');
+      // G-buffer: every mesh on this page drawn into its block
+      const gscene = new THREE.Scene(), list = layout.entries.filter(e => e.page === pageIndex);
+      for (const e of list) {
+        const g = e.kind.geometry; if (!g.attributes.normal) g.computeVertexNormals();
+        const mesh = new THREE.Mesh(g, gmat); mesh.matrixAutoUpdate = false; mesh.matrix.copy(e.mesh.matrixWorld); mesh.matrixWorld.copy(e.mesh.matrixWorld); mesh.frustumCulled = false;
+        const [x, y, w, h] = e.rect, normalWorld = new THREE.Matrix3().getNormalMatrix(e.mesh.matrixWorld), rect = new THREE.Vector4(x / PAGE, y / PAGE, w / PAGE, h / PAGE);
+        mesh.onBeforeRender = () => { gmat.uniforms.normalWorld.value.copy(normalWorld); gmat.uniforms.rect.value.copy(rect); gmat.uniformsNeedUpdate = true; };
+        gscene.add(mesh);
+      }
+      renderer.setRenderTarget(gbuffer); renderer.setClearColor(0x000000, 0); renderer.autoClear = true; renderer.clear(); renderer.render(gscene, quadCam);
+      // samples, added up
+      let a = target(), b = target();
+      renderer.setRenderTarget(a); renderer.clear(); renderer.setRenderTarget(b); renderer.clear();
+      for (let s = 0; s < samples; s++) {
+        if (cancelled()) { a.dispose(); b.dispose(); throw new Error('Baking stopped.'); }
+        tmat.uniforms.previous.value = a.texture; tmat.uniforms.frame.value = s + pageIndex * 7919;
+        renderer.setRenderTarget(b); renderer.render(quadScene, quadCam); [a, b] = [b, a];
+        if (s % 4 === 3 || s === samples - 1) { progress(`Baking light: page ${pageIndex + 1} of ${layout.pages}, ${s + 1} of ${samples} samples…`); await pause(); }
+      }
+      const sum = new Float32Array(PAGE * PAGE * 4), pos = new Float32Array(PAGE * PAGE * 4), nor = new Float32Array(PAGE * PAGE * 4);
+      renderer.readRenderTargetPixels(a, 0, 0, PAGE, PAGE, sum);
+      renderer.readRenderTargetPixels(gbuffer, 0, 0, PAGE, PAGE, pos, undefined, 0);
+      renderer.readRenderTargetPixels(gbuffer, 0, 0, PAGE, PAGE, nor, undefined, 1);
+      a.dispose(); b.dispose();
+      out.push(finishPage(sum, pos, nor));
+    }
+  } finally {
+    renderer.setRenderTarget(before.target); renderer.setClearColor(before.clear, before.alpha); renderer.autoClear = before.auto;
+    gbuffer.dispose(); gmat.dispose(); tmat.dispose(); quad.geometry.dispose(); occ.dispose(); struct.index?.dispose?.(); struct.position?.dispose?.(); struct.bvhBounds?.dispose?.(); struct.bvhContents?.dispose?.();
+  }
+  // one brightness scale for every page
+  const scale = brightnessScale(out);
+  const canvases = out.map(page => encodePage(page, scale));
+  return {layout, canvases, scale, samples, pages: layout.pages, density: layout.density, withSun: !!(withSun && sun), envIntensity};
+}
+
+// ------------------------------------------------------------------ 3. finish
+// Average, a light blur among similar neighbours, then empty texels filled from their neighbours.
+export function finishPage(sum, pos, nor, size = PAGE) {
+  const n = size * size, light = new Float32Array(n * 3), valid = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (pos[i * 4 + 3] > 0.5 && sum[i * 4 + 3] > 0) { valid[i] = 1; const k = sum[i * 4 + 3]; light[i * 3] = sum[i * 4] / k; light[i * 3 + 1] = sum[i * 4 + 1] / k; light[i * 3 + 2] = sum[i * 4 + 2] / k; }
+  const blurred = new Float32Array(light);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x; if (!valid[i]) continue;
+    let r = 0, g = 0, b = 0, w = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue; const j = yy * size + xx; if (!valid[j]) continue;
+      const dn = nor[i * 4] * nor[j * 4] + nor[i * 4 + 1] * nor[j * 4 + 1] + nor[i * 4 + 2] * nor[j * 4 + 2];
+      const dp = Math.hypot(pos[i * 4] - pos[j * 4], pos[i * 4 + 1] - pos[j * 4 + 1], pos[i * 4 + 2] - pos[j * 4 + 2]);
+      if (dn < 0.9 || dp > 1.5) continue; const k = dx || dy ? 0.6 : 1;
+      r += light[j * 3] * k; g += light[j * 3 + 1] * k; b += light[j * 3 + 2] * k; w += k;
+    }
+    blurred[i * 3] = r / w; blurred[i * 3 + 1] = g / w; blurred[i * 3 + 2] = b / w;
+  }
+  // fill the gaps round charts, a ring at a time
+  let filled = valid.slice();
+  for (let pass = 0; pass < PAD * 2 + 2; pass++) {
+    const next = filled.slice();
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const i = y * size + x; if (filled[i]) continue;
+      let r = 0, g = 0, b = 0, w = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue; const j = yy * size + xx; if (!filled[j]) continue; r += blurred[j * 3]; g += blurred[j * 3 + 1]; b += blurred[j * 3 + 2]; w++; }
+      if (w) { blurred[i * 3] = r / w; blurred[i * 3 + 1] = g / w; blurred[i * 3 + 2] = b / w; next[i] = 1; }
+    }
+    filled = next;
+  }
+  return {light: blurred, valid, size};
+}
+export function brightnessScale(pages) {
+  const values = [];
+  for (const p of pages) for (let i = 0; i < p.valid.length; i += 7) if (p.valid[i]) values.push(Math.max(p.light[i * 3], p.light[i * 3 + 1], p.light[i * 3 + 2]));
+  if (!values.length) return 1;
+  values.sort((a, b) => a - b);
+  return Math.max(1e-4, values[Math.min(values.length - 1, Math.floor(values.length * 0.997))]);
+}
+const toSRGB = v => v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+// sRGB 8-bit, as the phone reads it (the GPU turns it back to linear light)
+export function encodePage(page, scale) {
+  const {size, light} = page, canvas = (typeof OffscreenCanvas === 'function' && typeof document === 'undefined') ? new OffscreenCanvas(size, size) : document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d'), image = ctx.createImageData(size, size);
+  // the render target's first row is the bottom one; the canvas's is the top
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = y * size + x, o = ((size - 1 - y) * size + x) * 4;
+    for (let c = 0; c < 3; c++) image.data[o + c] = Math.round(255 * Math.min(1, Math.max(0, toSRGB(light[i * 3 + c] / scale))));
+    image.data[o + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+// ------------------------------------------------------------------ the phone scene
+// A copy of the scene for the phone export: the baked meshes with their light map geometry and
+// materials (shared textures, the light map on uv1); everything else shared with the live scene.
+export function bakedCopy(THREE, root, bake) {
+  const copy = root.clone(true), byMesh = new Map(bake.layout.entries.map(e => [e.mesh, e]));
+  const textures = bake.canvases.map(canvas => { const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.channel = 1;
+    t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.name = 'Phone light map'; return t; });
+  const sources = [], copies = []; root.traverse(o => sources.push(o)); copy.traverse(o => copies.push(o));
+  let baked = 0;
+  sources.forEach((o, i) => {
+    const e = byMesh.get(o); if (!e) return;
+    const c = copies[i], [x, y, w, h] = e.rect, map = textures[e.page].clone();
+    map.offset.set(x / PAGE, y / PAGE); map.repeat.set(w / PAGE, h / PAGE); map.updateMatrix();
+    const one = m => { const n = m.clone(); n.lightMap = map; n.lightMapIntensity = bake.scale; n.userData = {...m.userData, rta_phone_bake: true}; return n; };
+    c.geometry = e.kind.geometry; c.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); baked++;
+  });
+  copy.userData = {...copy.userData};
+  return {root: copy, baked, textures};
+}
+
+// What the bake was made for: the meshes, where they are and the light. A different answer means
+// the bake no longer matches the scene.
+export function sceneFingerprint(roots, light) {
+  let h = 2166136261; const mix = v => { h ^= Math.round(v * 1000) | 0; h = Math.imul(h, 16777619); };
+  for (const root of roots) { if (!root) continue; root.updateMatrixWorld(true);
+    root.traverse(o => { if (!o.isMesh || !visibleInTree(o)) return; for (const c of o.uuid) mix(c.charCodeAt(0)); for (const v of o.matrixWorld.elements) mix(v); mix(o.geometry?.attributes?.position?.count || 0); }); }
+  return (h >>> 0).toString(16) + '|' + light;
+}

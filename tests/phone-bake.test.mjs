@@ -1,0 +1,86 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {registerHooks} from 'node:module';
+import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
+registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:new URL('../road_texture/ui/vendor/three/three.module.min.js',import.meta.url).href,shortCircuit:true};return next(specifier,context);}});
+const {chartGeometry,packCharts,shelfPack,layoutScene,bakedGeometry,groundRegions,finishPage,brightnessScale,bakeTargets,sceneFingerprint,PAGE,PAD}=await import('../road_texture/ui/phone-bake.js');
+
+const mesh=(g,x=0,z=0)=>{const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial());m.position.set(x,0,z);m.updateMatrixWorld(true);return m;};
+
+test('a box is six flat charts with its whole area; a sphere a few curved ones',()=>{
+ const box=chartGeometry(new THREE.BoxGeometry(10,20,8));assert.equal(box.charts.length,6);assert(Math.abs(box.area-2*(10*20+10*8+20*8))<1e-6);
+ const sphere=chartGeometry(new THREE.SphereGeometry(5,48,32));assert(sphere.charts.length>6&&sphere.charts.length<60,String(sphere.charts.length));
+ // every triangle keeps its corners at the same places, in the same order
+ const g=new THREE.BoxGeometry(2,3,4),l=chartGeometry(g),p=g.attributes.position;
+ for(let k=0;k<g.index.count;k++){const a=g.index.getX(k),b=l.orig[l.index[k]];assert.equal(p.getX(a),p.getX(b));assert.equal(p.getY(a),p.getY(b));assert.equal(p.getZ(a),p.getZ(b));}
+});
+
+test('charts pack into a block without overlapping, with a gap round each',()=>{
+ const l=chartGeometry(new THREE.SphereGeometry(5,32,24)),b=packCharts(l,6);
+ assert(b.width<=PAGE&&b.height<=PAGE);
+ const rect=c=>{let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(let i=c.first;i<c.first+c.count;i++){x0=Math.min(x0,b.uv[i*2]);x1=Math.max(x1,b.uv[i*2]);y0=Math.min(y0,b.uv[i*2+1]);y1=Math.max(y1,b.uv[i*2+1]);}return [x0,y0,x1,y1];};
+ const rects=l.charts.map(rect);
+ for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){const [a,c,e,f]=rects[i],[g,h,k,m]=rects[j];assert(!(a<k+PAD&&g<e+PAD&&c<m+PAD&&h<f+PAD),`charts ${i} and ${j} overlap`);}
+ assert(rects.every(([x0,y0,x1,y1])=>x0>=PAD&&y0>=PAD&&x1<=b.width-PAD+1&&y1<=b.height-PAD+1));
+});
+
+test('a block too big for a page is made to fit',()=>{
+ const l=chartGeometry(new THREE.PlaneGeometry(5000,5000,4,4)),b=packCharts(l,12);
+ assert(b&&b.width<=PAGE-2&&b.height<=PAGE-2&&b.density<1);
+});
+
+test('shelf packing places every item inside its width',()=>{
+ const items=Array.from({length:40},(_,i)=>({w:10+(i*7)%30,h:5+(i*11)%25})),p=shelfPack(items,100);
+ items.forEach((it,i)=>{const [x,y]=p.at[i];assert(x>=0&&x+it.w<=100&&y>=0);});
+});
+
+test('the phone geometry keeps triangles, groups and attributes, with uv1 inside its block',()=>{
+ const g=new THREE.BoxGeometry(4,4,4);g.clearGroups();g.addGroup(0,18,0);g.addGroup(18,18,1);
+ const l=chartGeometry(g),b=packCharts(l,8),out=bakedGeometry(THREE,g,l,b);
+ assert.equal(out.index.count,g.index.count);assert.deepEqual(out.groups.map(x=>[x.start,x.count,x.materialIndex]),[[0,18,0],[18,18,1]]);
+ assert.deepEqual(Object.keys(out.attributes).sort(),['normal','position','uv','uv1']);
+ const uv1=out.attributes.uv1.array;assert(uv1.every(v=>v>0&&v<1));assert(out.userData.rta_phone_ready);
+});
+
+test('the scene is laid out on its pages; a ground for kilometres round gets its own page over the scene',async()=>{
+ const houses=Array.from({length:30},(_,i)=>mesh(new THREE.BoxGeometry(8,10,8),(i%6)*20,Math.floor(i/6)*20));
+ const ground=mesh(new THREE.PlaneGeometry(20000,20000).rotateX(-Math.PI/2));
+ const regions=groundRegions(THREE,[...houses,ground]);assert.deepEqual(regions.flatBig,[...houses.map(()=>false),true]);
+ assert(regions.box.size<400,`region ${regions.box.size}`);
+ const lay=await layoutScene(THREE,[...houses,ground],{pages:4,simplify:false});
+ assert(lay.pages<=4);const g=lay.entries.find(e=>e.mesh===ground);assert(g.kind.region);assert.deepEqual(g.rect,[0,0,PAGE,PAGE]);
+ assert(lay.entries.filter(e=>e.page===g.page).length===1,'the ground has its page to itself');
+ // houses get real detail, not the ground's
+ assert(lay.density>1,`density ${lay.density}`);
+ const rects=lay.entries.filter(e=>!e.kind.region).map(e=>[e.page,...e.rect]);
+ for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){const [p,x,y,w,h]=rects[i],[q,a,c,W,H]=rects[j];assert(!(p===q&&x<a+W&&a<x+w&&y<c+H&&c<y+h),'blocks overlap');}
+ // the ground's uv1 covers the scene inside 0 to 1
+ const uv=g.kind.geometry.attributes.uv1;assert(uv.count===ground.geometry.attributes.position.count);
+});
+
+test('copies of a mesh share one phone geometry and get their own blocks',async()=>{
+ const g=new THREE.BoxGeometry(6,6,6),a=mesh(g,0,0),b=mesh(g,30,0);
+ const lay=await layoutScene(THREE,[a,b],{pages:2,simplify:false});
+ assert.equal(lay.kinds.size,1);const [ea,eb]=lay.entries;assert.equal(ea.kind.geometry,eb.kind.geometry);assert.notDeepEqual([ea.page,...ea.rect],[eb.page,...eb.rect]);
+});
+
+test('finishing a page averages, keeps edges and fills the gaps round charts',()=>{
+ const n=8,sum=new Float32Array(n*n*4),pos=new Float32Array(n*n*4),nor=new Float32Array(n*n*4);
+ for(let y=2;y<6;y++)for(let x=2;x<6;x++){const i=y*n+x;sum.set([4,8,12,4],i*4);pos.set([x,0,y,1],i*4);nor.set([0,1,0,1],i*4);}
+ const page=finishPage(sum,pos,nor,n);
+ assert.deepEqual([...page.light.slice((3*n+3)*3,(3*n+3)*3+3)],[1,2,3]);
+ assert.deepEqual([...page.light.slice(0,3)].map(v=>+v.toFixed(3)),[1,2,3],'filled from the chart');
+ assert.equal(brightnessScale([page]),3);
+});
+
+test('what is baked: opaque standard meshes; plants, glass and water keep live light',()=>{
+ const root=new THREE.Group(),glass=new THREE.MeshStandardMaterial({transparent:true}),water=new THREE.MeshStandardMaterial();water.userData.water_surface=true;
+ const wall=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial()),win=new THREE.Mesh(new THREE.BoxGeometry(),glass),pond=new THREE.Mesh(new THREE.PlaneGeometry(),water),basic=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial());
+ const plant=new THREE.Group();plant.userData.rta_foliage={instances:''};plant.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial()));
+ root.add(wall,win,pond,basic,plant);
+ const t=bakeTargets([root]);assert.deepEqual(t.receivers,[wall]);assert(t.occluders.includes(wall)&&t.occluders.includes(pond)&&!t.occluders.includes(win));assert.deepEqual(t.plants,[plant]);
+});
+
+test('the fingerprint changes when a mesh moves or the sky changes',()=>{
+ const root=new THREE.Group(),m=mesh(new THREE.BoxGeometry());root.add(m);
+ const a=sceneFingerprint([root],'sky');m.position.x=1;m.updateMatrixWorld(true);
+ assert.notEqual(sceneFingerprint([root],'sky'),a);assert.notEqual(sceneFingerprint([root],'other'),sceneFingerprint([root],'sky'));
+});

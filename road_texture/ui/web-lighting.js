@@ -250,10 +250,48 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
   dispose(){for(const l of lights){l.shadow.map?.dispose();}scene.traverse(n=>{if(n.userData.slopeShadow){delete n.customDepthMaterial;delete n.userData.slopeShadow;}});slope.dispose();scene.remove(group);sun.castShadow=true;delete sun.userData.sunCascades;}};
 }
 
-// options (phones): {count, mapSize} fewer and smaller cascades, {off:true} no sun shadows.
+// A still scene's sun shadow (phone bakes): one shadow map over the whole scene, drawn again only
+// when the sun moves, the shown objects change, the camera has come to rest (plants near the camera
+// change level and come into view) or, with traffic, at most four times a second. The sun keeps
+// its place and direction; only its shadow box is fitted round what casts shadows.
+function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048}={}){
+ scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
+ const size=Math.min(mapSize,renderer.capabilities.maxTextureSize||mapSize);
+ sun.castShadow=true;delete sun.userData.sunCascades;sun.shadow.map?.dispose();sun.shadow.map=null;
+ sun.shadow.mapSize.set(size,size);sun.shadow.autoUpdate=false;sun.shadow.needsUpdate=true;
+ const box=new THREE.Box3(),corner=new THREE.Vector3(),view=new THREE.Matrix4(),lastDir=new THREE.Vector3(),lastCam=new THREE.Matrix4();
+ let lastIntensity=-1,lastDraw=0,stillSince=0,pending=true;
+ const casters=()=>{box.makeEmpty();scene.traverseVisible(o=>{if(!o.isMesh||!o.castShadow||!o.geometry)return;
+   if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();const b=o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld),s=b.getSize(corner);
+   if(o.isInstancedMesh&&o.count===0)return;if(s.y<0.05*Math.max(s.x,s.z)&&s.x*s.z>250000)return;box.union(b);});};
+ const fit=()=>{
+  if(box.isEmpty())return;sun.updateMatrixWorld();sun.target.updateMatrixWorld();
+  view.lookAt(sun.position,sun.target.position,new THREE.Vector3(0,1,0)).setPosition(sun.position).invert();
+  let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+  for(let i=0;i<8;i++){corner.set(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z).applyMatrix4(view);
+   x0=Math.min(x0,corner.x);x1=Math.max(x1,corner.x);y0=Math.min(y0,corner.y);y1=Math.max(y1,corner.y);z0=Math.min(z0,corner.z);z1=Math.max(z1,corner.z);}
+  const c=sun.shadow.camera,m=Math.max(x1-x0,y1-y0)*0.02+1;c.left=x0-m;c.right=x1+m;c.bottom=y0-m;c.top=y1+m;c.near=-z1-50;c.far=-z0+50;c.updateProjectionMatrix();
+  const texel=Math.max(x1-x0,y1-y0)/size;sun.shadow.bias=-Math.max(0.0004,texel*0.002/Math.max(1,(c.far-c.near)/1000));sun.shadow.normalBias=Math.min(1.5,Math.max(0.03,texel*1.2));
+  sun.shadow.needsUpdate=true;lastDraw=performance.now();pending=false;
+ };
+ casters();
+ return {static:true,invalidate(){casters();pending=true;},tick({dynamic=false}={}){
+  const now=performance.now(),dir=corner.subVectors(sun.position,sun.target.position).normalize().clone(),moved=!lastCam.equals(camera.matrixWorld);
+  if(moved){lastCam.copy(camera.matrixWorld);stillSince=now;}
+  if(dir.distanceToSquared(lastDir)>1e-8||Math.abs(sun.intensity-lastIntensity)>1e-6){lastDir.copy(dir);lastIntensity=sun.intensity;pending=true;}
+  if(!moved&&stillSince&&now-stillSince>300){stillSince=0;pending=true;}
+  if(dynamic&&now-lastDraw>250)pending=true;
+  if(pending){fit();return true;}
+  return false;
+ },dispose(){sun.shadow.map?.dispose();sun.shadow.autoUpdate=true;}};
+}
+
+// options (phones): {count, mapSize} fewer and smaller cascades, {off:true} no sun shadows,
+// {static:{mapSize}} one shadow map over the whole scene, drawn again only when needed.
 export function createWebShadowController(THREE,scene,renderer,camera,controls,options={}) {
  const sun=scene.children.find(o=>o.isDirectionalLight&&(o.castShadow||o.userData.sunCascades));
  if(!sun||options.off)return {tick(){return false;},invalidate(){}};
+ if(options.static){scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});flatGroundCastsNoShadow(THREE,scene);return createStaticSunShadow(THREE,scene,renderer,camera,sun,options.static);}
  scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});
  flatGroundCastsNoShadow(THREE,scene);
  if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
@@ -289,6 +327,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   }
   let poolAt = null;
   const tick = () => {
+    phone?.update();
     if (!definitions.length || (poolAt && poolAt.distanceToSquared(camera.position) < 16)) return;
     poolAt = camera.position.clone();
     const nearest = definitions.map(d => ({d, distance: new THREE.Vector3().fromArray(d.foot).distanceToSquared(camera.position)})).sort((a,b) => a.distance - b.distance);
@@ -314,11 +353,36 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     $('skyPreset').value=id;const entry=skyEntries.get(id);$('skyPreview').hidden=!entry;
     if(entry)$('skyPreview').src=entry.thumb;
   };
+  const baked = !!data.bake;
   const setBake = on => {
     if (uniforms) uniforms.bakeOn.value = on ? 1 : 0;
-    $('bakedLight').checked = !!on; $('bakedLight').disabled = !data.bake || lightDirty;
-    $('lightingStatus').textContent = on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (data.bake ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live lighting. Bake light in Road Agent before exporting to include a saved bake.');
+    $('bakedLight').checked = !!on; $('bakedLight').disabled = !baked || lightDirty;
+    $('lightingStatus').textContent = on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (baked ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live lighting. Bake light in Road Agent before exporting to include a saved bake.');
   };
+  // Phone bake (phone-bake.js): the sky's light, with its occlusion and bounce, comes from the
+  // light map instead of the live sky, scaled with the sky's strength now; the sun stays live
+  // (with the static shadow of web-export's viewer), so it can still be turned and moved.
+  let phone = null;
+  if (data.phoneBake) {
+    const base = data.phoneBake.envIntensity || 1, withSun = !!data.phoneBake.withSun;
+    phone = {rtaSkyScale: {value: 1}, update() { this.rtaSkyScale.value = withSun ? 1 : Math.min(4, Math.max(0, (scene.environmentIntensity ?? base) / base)); }};
+    const maps = THREE.ShaderChunk.lights_fragment_maps
+      .replace('irradiance += lightMapIrradiance;', 'irradiance += lightMapIrradiance * rtaSkyScale;')
+      .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '/* the sky\'s diffuse light is in the light map */');
+    const materials = new Set(); scene.traverse(o => { for (const m of [].concat(o.material || [])) if (m.userData?.rta_phone_bake && m.lightMap) materials.add(m); });
+    for (const material of materials) {
+      const previous = material.onBeforeCompile, cacheKey = material.customProgramCacheKey();
+      material.onBeforeCompile = (shader, r) => {
+        previous.call(material, shader, r);
+        shader.uniforms.rtaSkyScale = phone.rtaSkyScale;
+        let fragment = 'uniform float rtaSkyScale;\n' + shader.fragmentShader.replace('#include <lights_fragment_maps>', maps);
+        // a fixed-sun bake holds the sun as well: the live sun then adds nothing to these surfaces
+        if (withSun) fragment = fragment.replace('#include <aomap_fragment>', 'reflectedLight.directDiffuse *= 0.0;\nreflectedLight.directSpecular *= 0.0;\n#include <aomap_fragment>');
+        shader.fragmentShader = fragment;
+      };
+      material.customProgramCacheKey = () => cacheKey + (withSun ? 'rta-phone-bake-sun-v1' : 'rta-phone-bake-sky-v1'); material.needsUpdate = true;
+    }
+  }
   if (data.bake) {
     const texture = decodeMap;
     const bake = data.bake, walls = bake.walls;
@@ -427,7 +491,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     fills.forEach((o,i) => o.intensity = savedFills[i]);
     if (stars) stars.visible = starsVisible;
     lamps.forEach(({o, visible, intensity, emissive, opacity}) => {o.visible = visible; if (intensity !== undefined) o.intensity = intensity; if (emissive !== undefined) o.material.emissiveIntensity = emissive; if (opacity !== undefined) o.material.opacity = opacity;});
-    skyLabel(data.skyCurrent || 'physical');setBake(!!data.bake); sync();
+    skyLabel(data.skyCurrent || 'physical');setBake(baked); sync();
   };
   const selectSky = async id => {
     if(id !== 'physical' && !skyEntries.has(id))throw new Error('That HDRI was not included in this export.');
@@ -491,5 +555,5 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     generated=null;restore();
   }
   const dispose=()=>{revision++;clearTimeout(timer);scheduler?.dispose();uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
-  return {settings, restore, tick, selectSky,dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: !!data.bake};
+  return {settings, restore, tick, selectSky,dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: baked};
 }

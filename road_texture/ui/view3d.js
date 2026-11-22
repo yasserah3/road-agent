@@ -45,6 +45,7 @@ import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
+import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, BUDGETS as PHONE_BAKE_BUDGETS } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3255,6 +3256,54 @@ $('#webTextureSize').addEventListener('change',()=>queueTextureWarmup(world));
 // target 'desktop': the Desktop version section (folder ZIP or single HTML, with the mobile page when
 // ticked); 'mobile': the Mobile version section (one HTML file, downloaded or saved to the network folder).
 // One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
+// ---------------------------------------------------------------- bake for mobile (phone-bake.js)
+// The light of the scene as it is now (sun and sky, with shadows) baked into light maps for the
+// phone file only. It stays valid while the meshes and the light are unchanged.
+let phoneBake = null, phoneBakeBusy = false, phoneBakeStop = false;
+// the sky's light does not depend on the sun: the bake stays valid while the sun is turned or moved
+const phoneBakeKey = () => sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time === 'night']));
+function phoneBakeNote(text){ const n = $('#phoneBakeNote'); if(n) n.textContent = text; }
+function phoneBakeState(){
+  if(phoneBakeBusy) return;
+  const clear = $('#btnPhoneBakeClear'); if(clear) clear.hidden = !phoneBake;
+  if(!phoneBake){ phoneBakeNote(PATCHES ? 'Baking for the phone works on scenes opened whole; this map is built in patches.' : 'Not baked: the phone draws live light and shadows.'); return; }
+  const r = phoneBake.result, current = world && phoneBake.key === phoneBakeKey();
+  phoneBakeNote(current ? `Baked: ${r.layout.entries.length.toLocaleString()} meshes on ${r.pages} light map pages (${r.density.toFixed(1)} texels a metre), ${r.samples} samples. The sun stays live on the phone. Export mobile version uses it.`
+    : 'The scene or the sky changed since the bake: bake again, or Export mobile version uses live light.');
+}
+async function bakeForPhone(){
+  if(phoneBakeBusy){ phoneBakeStop = true; return; }
+  if(!world || !renderer){ phoneBakeNote('Generate or open a 3D scene first.'); return; }
+  if(PATCHES){ phoneBakeNote('Baking for the phone works on scenes opened whole; this map is built in patches.'); return; }
+  if(busy || BAKE.busy || webExporting || (photo && photo.on)){ phoneBakeNote('Finish the current build, bake, export or photo render first.'); return; }
+  phoneBakeBusy = true; phoneBakeStop = false;
+  const button = $('#btnPhoneBake'), started = performance.now(), job = window.trackJob ? window.trackJob('Baking light for the phone') : null;
+  button.textContent = 'Stop baking'; $('#btnExportMobile').disabled = true;
+  try{
+    if(!bvhLib) bvhLib = await import('three-mesh-bvh');
+    const {receivers, occluders, plants} = bakeTargets([world, ground]);
+    if(!receivers.length) throw new Error('Nothing in this scene can take a light map.');
+    const result = await bakePhoneLight(THREE, renderer, bvhLib, {receivers, occluders, plants,
+      environment: scene.environment, envIntensity: scene.environmentIntensity ?? 1, envRotation: scene.environmentRotation,
+      pages: PHONE_BAKE_BUDGETS[$('#phoneBakeSize').value] || PHONE_BAKE_BUDGETS.medium, samples: Math.max(8, +$('#phoneBakeQuality').value || 128),
+      progress: text => { phoneBakeNote(text); job?.set?.(text); }, cancelled: () => phoneBakeStop});
+    phoneBake = {key: phoneBakeKey(), result, seconds: Math.round((performance.now() - started) / 1000)};
+    phoneBakeBusy = false; phoneBakeState();
+    phoneBakeNote($('#phoneBakeNote').textContent + ` (${phoneBake.seconds} s)`); job?.done?.(true);
+  }catch(error){
+    phoneBakeBusy = false; phoneBakeNote(error.message === 'Baking stopped.' ? 'Baking stopped. ' + (phoneBake ? 'The earlier bake is kept.' : '') : 'Could not bake: ' + error.message);
+    console.error('Phone bake:', error); job?.done?.(false);
+  }finally{
+    phoneBakeBusy = false; button.textContent = 'Bake light for the phone'; $('#btnExportMobile').disabled = false;
+    const clear = $('#btnPhoneBakeClear'); if(clear) clear.hidden = !phoneBake;
+  }
+}
+$('#btnPhoneBake')?.addEventListener('click', bakeForPhone);
+$('#btnPhoneBakeClear')?.addEventListener('click', () => { phoneBake = null; phoneBakeState(); });
+// keep the note true while the scene or the light changes (cheap: only with a bake to check)
+setInterval(() => { if(phoneBake && !phoneBakeBusy && document.visibilityState === 'visible') phoneBakeState(); }, 4000);
+setTimeout(phoneBakeState, 0);
+// One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
 function phoneSummary(lite,bytes){
   const p=lite.phone||{},mb=phoneMemoryMB(bytes),parts=[];
   if(p.simplifiedMeshes)parts.push(`${p.simplifiedMeshes} meshes simplified (${p.trianglesBefore.toLocaleString()} → ${p.trianglesAfter.toLocaleString()} triangles)`);
@@ -3300,9 +3349,13 @@ async function exportWebScene(target) {
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
     if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values(),...(roadObjects.root&&roadObjects.root.parent===world?[roadObjects.root]:[])])exportWorld.add(root.clone(true));
+    // the phone file with a current phone bake: the baked copy of the scene (light maps on uv1)
+    const usePhoneBake = forMobile && !!phoneBake && !PATCHES && exportWorld === world && phoneBake.key === phoneBakeKey();
+    let exportGround = ground;
+    if(usePhoneBake){ exportWorld = bakedCopy(THREE, world, phoneBake.result).root; exportGround = bakedCopy(THREE, ground, phoneBake.result).root; }
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
-      extra: [ground, exportLamps, stars && stars.parent === scene ? stars : null]});
+      extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
     state.look = captureLook(look.settings, look.lut);
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
     if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
@@ -3313,7 +3366,8 @@ async function exportWebScene(target) {
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
     state.traffic = trafficPanel?.exportState() || null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
-    state.bake = includeCurrentSky ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    state.bake = includeCurrentSky && !usePhoneBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    if(usePhoneBake) state.phoneBake = {pages: phoneBake.result.pages, density: phoneBake.result.density, samples: phoneBake.result.samples, envIntensity: phoneBake.result.envIntensity, withSun: phoneBake.result.withSun};
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
     if(includeCurrentSky && sourceSky !== 'physical')state.initialHDRI={id:sourceSky,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};
     for(let i=0;i<exportEntries.length;i++){
