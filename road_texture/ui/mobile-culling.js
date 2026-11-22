@@ -32,7 +32,7 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     bounds.setFromObject(root); if (bounds.isEmpty()) continue;
     const center = bounds.getCenter(new THREE.Vector3()), key = Math.floor(center.x / cellSize) + ':' + Math.floor(center.z / cellSize);
     let cell = cells.get(key); if (!cell) cells.set(key, cell = {entries: [], bounds: new THREE.Box3()});
-    cell.entries.push({root, originalVisible: root.visible}); cell.bounds.union(bounds); entries.add(root);
+    const entry = {root, originalVisible: root.visible}; cell.entries.push(entry); cell.bounds.union(bounds); entries.add(entry);
   }
   const groups = [...cells.values()].map(cell => { const expanded = cell.bounds.clone(); expanded.min.addScalar(-padding); expanded.max.addScalar(padding); return {entries: cell.entries, sphere: expanded.getBoundingSphere(new THREE.Sphere())}; });
   function update(now = 0, camera) {
@@ -49,5 +49,5 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     return true;
   }
   return {update, setMaxDistance(value) { const next = Math.max(100, Number(value) || maxDistance); if (next !== maxDistance) { maxDistance = next; dirty = true; } }, get stats() { return {objects: entries.size, cells: groups.length, maxDistance}; },
-    dispose() { if (disposed) return; disposed = true; for (const entry of entries) { if (typeof entry === 'string') selection.setCulled(entry, false); else entry.visible = true; } entries.clear(); cells.clear(); groups.length = 0; }};
+    dispose() { if (disposed) return; disposed = true; for (const entry of entries) { if (typeof entry === 'string') selection.setCulled(entry, false); else entry.root.visible = entry.originalVisible; } entries.clear(); cells.clear(); groups.length = 0; }};
 }
