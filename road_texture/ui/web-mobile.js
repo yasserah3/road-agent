@@ -213,8 +213,7 @@ export function setupMobileViewer({THREE, renderer, camera, controls, navigation
       await onQualityChange(chosen, MOBILE_QUALITY[chosen]);
       currentQuality = chosen; Q = MOBILE_QUALITY[chosen];
       maxDpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
-      dpr = Math.min(dpr, maxDpr);
-      if (dpr < Math.min(globalThis.devicePixelRatio || 1, Q.minDpr)) dpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
+      dpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
       renderer.setPixelRatio(dpr); renderer.setSize(innerWidth, innerHeight);
       try { store()?.setItem(KEY, chosen); } catch (_) {}
       for (const radio of sheet.querySelectorAll('input[name=rtaQuality]')) radio.checked = radio.value === chosen;
@@ -223,12 +222,12 @@ export function setupMobileViewer({THREE, renderer, camera, controls, navigation
     finally { apply.disabled = false; apply.textContent = 'Apply'; }
   };
 
-  // ---- graphics memory ran out: say so, offer Low
+  // ---- graphics memory ran out: explain recovery without trying to reopen an Android content:// URL
   listen(canvas, 'webglcontextlost', e => {
     e.preventDefault();
     const box = $('loading'); box.hidden = false;
-    box.innerHTML = 'The phone ran out of graphics memory for this scene. <button id="rtaReloadLow" style="display:block;margin:12px auto 0;background:#1688ba">Reload at Low quality</button>';
-    $('rtaReloadLow').onclick = () => { try { store()?.setItem(KEY, 'low'); } catch (_) {} reloadAt('low'); };
+    box.textContent = 'The phone ran out of graphics memory. Close this tab and reopen the exported HTML from Files, then choose Low quality before loading a large scene.';
+    try { store()?.setItem(KEY, 'low'); } catch (_) {}
   });
 
   // ---- the status line fades a few seconds after it changes
