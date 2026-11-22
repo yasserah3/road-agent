@@ -300,7 +300,7 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  if(!cascades)return {tick(){return false;},invalidate(){}};
  let wasDynamic=false;
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
- return {cascades,invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();},tick({dynamic=false}={}){
+ return {cascades,dispose(){cascades.dispose();},invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();},tick({dynamic=false}={}){
   const changed=cascades.update();
   if(dynamic||dynamic!==wasDynamic)cascades.redrawAll();
   wasDynamic=dynamic;return changed||dynamic;
