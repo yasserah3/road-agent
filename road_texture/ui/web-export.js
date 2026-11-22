@@ -494,7 +494,6 @@ async function viewerRuntime() {
     };
     window.addEventListener('road-building-cleared',()=>{heroAbort?.abort();heroMoving=false;renderer.domElement.style.pointerEvents='';});
     let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
-      await setupMobileCulling();
     const setupMobileCulling=async()=>{mobileCuller?.dispose();mobileCuller=null;if(!MOBILE||!libs.culling)return;try{const {createMobileSceneCuller}=await import(moduleURL(libs.culling));mobileCuller=createMobileSceneCuller(THREE,selection,{maxDistance:mobileQ?.cullDistance||1400});}catch(error){console.warn('Mobile visibility optimisation unavailable:',error);}};
     await setupMobileCulling();
     let search=setupBuildingSearch({selection,onFocus:()=>{}});
