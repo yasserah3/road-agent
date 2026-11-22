@@ -286,7 +286,13 @@ function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048}={}
  },dispose(){sun.shadow.map?.dispose();sun.shadow.autoUpdate=true;}};
 }
 
-// options (phones): {count, mapSize} fewer and smaller cascades, {off:true} no sun shadows,
+// Limit camera-dependent cascade fitting on phones; rebuilding the maps every animation frame is costly.
+export function createShadowUpdateThrottle(interval = 0) {
+ const ms = Math.max(0, Number(interval) || 0); let last = -Infinity;
+ return now => { if (ms && now - last < ms) return false; last = now; return true; };
+}
+
+// options (phones): {count, mapSize, updateInterval} throttles camera-dependent cascade fitting, {off:true} no sun shadows,
 // {static:{mapSize}} one shadow map over the whole scene, drawn again only when needed.
 export function createWebShadowController(THREE,scene,renderer,camera,controls,options={}) {
  const sun=scene.children.find(o=>o.isDirectionalLight&&(o.castShadow||o.userData.sunCascades));
@@ -299,12 +305,13 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{})});
  if(!cascades)return {tick(){return false;},invalidate(){}};
  let wasDynamic=false,lastDynamicDraw=0;
+ const cascadeUpdateDue=createShadowUpdateThrottle(options.updateInterval);
  // Mobile GPUs cannot sustain a full cascaded-shadow redraw on every animation frame.
  // A caller may set dynamicInterval (ms); desktop keeps its original every-frame behavior.
  const dynamicInterval=Math.max(0,Number(options.dynamicInterval)||0);
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
  return {cascades,dispose(){cascades.dispose();},invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();lastDynamicDraw=performance.now();},tick({dynamic=false}={}){
-  const changed=cascades.update(),now=performance.now();
+  const now=performance.now(),changed=cascadeUpdateDue(now)?cascades.update():false;
   const dynamicDue=dynamic&&(!dynamicInterval||now-lastDynamicDraw>=dynamicInterval);
   if(dynamicDue||dynamic!==wasDynamic){cascades.redrawAll();lastDynamicDraw=now;}
   wasDynamic=dynamic;return changed||dynamicDue;
@@ -345,6 +352,8 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   const ids = {azimuth: 'sunAzimuth', elevation: 'sunElevation', rotation: 'skyRotate', sun: 'sunPower', sky: 'skyPower', lamps: 'lampPower'};
   let uniforms = null, activeSky = null, generated = null, timer = null, revision = 0, lightDirty = false, scheduler=skyScheduler;
   const physicalCache=new Map();
+  // Preserve the initial HDRI source and controls when Restore returns to the exported lighting.
+  let savedHDRIControls=null;
   const trimPhysicalCache=()=>{for(const [key,value] of physicalCache){if(physicalCache.size<=8)break;if(value.bg===scene.background||value.bg===saved.background)continue;value.bg.dispose();if(value.env!==value.bg)value.env.dispose();physicalCache.delete(key);}};
   const decodeMap = map => {
     const bytes = Uint8Array.from(atob(map.pixels), c => c.charCodeAt(0));
@@ -537,7 +546,13 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   for (const [key, id] of Object.entries(ids)) $(id).oninput = () => {
     settings[key] = Number($(id).value);
     lightDirty = true;
-    if ((key === 'azimuth' || key === 'elevation') && settings.mode === 'saved') settings.mode = 'day';
+    if ((key === 'azimuth' || key === 'elevation') && settings.mode === 'saved') {
+      if (savedHDRIControls) {
+        settings.mode = 'hdri'; activeSky = {...savedHDRIControls.activeSky};
+        settings.rotation = savedHDRIControls.rotation; settings.sun = savedHDRIControls.sun;
+        settings.sky = savedHDRIControls.sky; settings.lamps = savedHDRIControls.lamps;
+      } else settings.mode = 'day';
+    }
     // Any lighting edit invalidates the saved bake, including rotation and strength.
     setBake(false); $('bakedLight').disabled = true; applyStrength();
     if ((key === 'elevation'||key === 'azimuth'&&!activeSky?.physical) && !['hdri','night'].includes(settings.mode)) {clearTimeout(timer); const token = ++revision; timer = setTimeout(() => rebuildSky(token), 120);}
@@ -547,7 +562,9 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   if(data.initialPhysical || data.initialHDRI){
     const initial=data.initialHDRI;
     await selectSky(initial ? initial.id : 'physical');
-    if(initial){settings.rotation=initial.rotation;settings.sky=initial.strength;settings.sun=initial.sun;settings.lamps=initial.lamps;applyStrength();}
+    if(initial){settings.rotation=initial.rotation;settings.sky=initial.strength;settings.sun=initial.sun;settings.lamps=initial.lamps;applyStrength();
+      savedHDRIControls={activeSky:{...activeSky},rotation:settings.rotation,sky:settings.sky,sun:settings.sun,lamps:settings.lamps};
+    }
     Object.assign(saved,{background:scene.background,environment:scene.environment,bg:scene.backgroundIntensity,env:scene.environmentIntensity,
       br:scene.backgroundRotation.clone(),er:scene.environmentRotation.clone(),exposure:renderer.toneMappingExposure,fog:scene.fog&&scene.fog.clone(),
       sun:sun.intensity,color:sun.color.clone(),position:sun.position.clone(),target:sun.target.position.clone()});

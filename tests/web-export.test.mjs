@@ -95,6 +95,7 @@ await test('HDRI packing embeds background, environment, preview and attribution
     assert(!JSON.stringify(packedSkyFixture).includes('/api/'));assert.deepEqual(packedSkyFixture.attribution.authors,['Test author']);
   }finally{globalThis.document=before;}
 });
+
 let bakedFixture;
 await test('baked HDR maps keep their exact GPU values, height data and projection', async () => {
   const bake = {time:'day', map:{width:8,height:8,texture:{type:THREE.HalfFloatType}}, matrix:new THREE.Matrix4().set(1/70,0,0,0.5, 0,0,1/24,0.5, 0,1,0,0, 0,0,0,1), tol:[0.04,0.08], base:0, walls:null};
@@ -157,4 +158,31 @@ await test('portable HTML safely embeds scene, dependencies, license and extensi
   const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory, {recursive: true});
   await writeFile(new URL('road-scene.html', directory), html);
 });
+await test('mobile shadow update throttle limits camera-dependent cascade fitting', async () => {
+  const {createShadowUpdateThrottle}=await import('../road_texture/ui/web-lighting.js');
+  const due=createShadowUpdateThrottle(200);
+  assert.equal(due(1000),true); assert.equal(due(1050),false); assert.equal(due(1199),false);
+  assert.equal(due(1200),true); assert.equal(due(1250),false); assert.equal(due(1400),true);
+  const desktop=createShadowUpdateThrottle(0); assert.equal(desktop(0),true); assert.equal(desktop(1),true);
+});
+
+await test('an initially saved HDRI stays HDRI when sun direction or height is edited', async () => {
+  const nodes=new Map(),node=id=>{if(!nodes.has(id))nodes.set(id,{value:'',textContent:'',disabled:false,checked:false,hidden:false,setAttribute(){},appendChild(){}});return nodes.get(id);};
+  const before=globalThis.document;globalThis.document={getElementById:node,querySelectorAll:()=>[],createElement:()=>({})};
+  try{
+    const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(state.scene)));
+    const initialHDRI={id:'custom',rotation:45,strength:0.5,sun:80,lamps:50};
+    const data={...state,skies:[packedSkyFixture],skyCurrent:'custom',initialHDRI};
+    const lighting=await setupWebLighting({THREE,scene:restored,renderer:{toneMappingExposure:1},camera,controls:{target},data,libs:libraries,moduleURL:()=>{throw new Error('A saved HDRI sun edit must not generate a physical sky');}});
+    assert.equal(lighting.settings.mode,'saved'); assert.equal(node('skyPreset').value,'custom');
+    const bg=restored.background,env=restored.environment;
+    node('sunAzimuth').value='220';node('sunAzimuth').oninput();
+    assert.equal(lighting.settings.mode,'hdri');assert.equal(lighting.settings.rotation,45);assert.equal(lighting.settings.sky,0.5);assert.equal(lighting.settings.sun,80);assert.equal(lighting.settings.lamps,50);
+    assert.equal(restored.background,bg);assert.equal(restored.environment,env);assert.equal(node('skyPreset').value,'custom');
+    node('sunElevation').value='35';node('sunElevation').oninput();
+    assert.equal(lighting.settings.mode,'hdri');assert.equal(restored.background,bg);assert.equal(restored.environment,env);
+    lighting.dispose();
+  }finally{globalThis.document=before;}
+});
+
 console.log(`${count} web export tests passed`);
