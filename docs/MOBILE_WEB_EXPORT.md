@@ -66,6 +66,15 @@ and the live scene is not touched. `ui/web-mobile-lite.js` does this:
   no surface moves more than 3 mm. Outlines are locked, so neighbouring pieces still meet. Plants
   and road layers are kept as they are. Flat or finely divided surfaces lose most of their
   triangles; curved detail is kept.
+- **Selectable building LOD pairs.** Where a selectable object has one unambiguous object root and
+  at least one simplified mesh, the mobile file keeps its original full-detail subtree and adds a
+  low-detail sibling that reuses the same materials and textures. The viewer renders full detail
+  inside the existing visibility scope, keeps the low proxy in a 3 m frustum/distance grace shell,
+  and hides both beyond it. The logical building remains one selectable/searchable object. Objects
+  with nested selectable roots or without a usable simplified mesh retain the existing export path.
+  This is paired geometry, not streaming: both representations are embedded and decoded at open.
+  It can increase file size and memory use; measure the generated file and Android memory before
+  using it on very large scenes.
 - **Images.** JPEGs and opaque PNGs larger than 1024 px are made 1024 px, building images included.
   PNGs with transparency are kept, because they may hold packed height data. GPU-compressed (KTX2)
   images are kept too, because they are already small in memory.

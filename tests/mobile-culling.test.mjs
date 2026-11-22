@@ -45,3 +45,20 @@ test('culler applies large scenes in bounded batches and accepts a new quality d
  c.setMaxDistance(700);assert.equal(c.stats.maxDistance,700);assert.equal(c.pending,true);
  assert.equal(c.update(200,f.camera),true);c.dispose();
 });
+
+test('paired building LOD keeps full detail in scope, a low proxy in the 3 m edge shell, then hides both',()=>{
+ const stateAt=x=>{
+  const scene=new THREE.Scene(),wrapper=new THREE.Group();wrapper.userData.road_object={id:'lod-building'};wrapper.position.set(x,0,-20);
+  const full=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial());full.name='full';
+  const low=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial());low.name='low';low.visible=false;
+  wrapper.add(full,low);wrapper.userData.rta_lod_pair={full:full.uuid,low:low.uuid};scene.add(wrapper);scene.updateMatrixWorld(true);
+  const selection={list:()=>[{id:'lod-building'}],roots:()=>[wrapper],setCulled:(id,hidden)=>{wrapper.visible=!hidden;}};
+  const camera=new THREE.PerspectiveCamera(60,1,.1,5000);camera.position.set(0,0,0);camera.lookAt(0,0,-1);camera.updateMatrixWorld();
+  const c=createMobileSceneCuller(THREE,selection,{scene,maxDistance:900,updateInterval:50,settleDelay:0,lodGrace:3});
+  assert.equal(c.stats.lodPairs,1);assert.equal(c.update(100,camera),false);assert.equal(c.update(150,camera),true);
+  const result={full:full.visible,low:low.visible};c.dispose();return result;
+ };
+ assert.deepEqual(stateAt(0),{full:true,low:false});
+ assert.deepEqual(stateAt(14),{full:false,low:true});
+ assert.deepEqual(stateAt(20),{full:false,low:false});
+});

@@ -1,16 +1,17 @@
 // Mobile-only coarse visibility culling for exported city/building scenes.
-// Camera movement never triggers a full visibility sweep: work is deferred until the view
-// settles, then applied in small batches so orbiting cannot hitch the render loop.
+// This changes draw visibility; it deliberately does not fetch or unload assets.
 export function createMobileSceneCuller(THREE, selection, options = {}) {
   let maxDistance = Math.max(100, Number(options.maxDistance) || 1400);
   const cellSize = Math.max(24, Number(options.cellSize) || 96);
-  const updateInterval = Math.max(16, Number(options.updateInterval) || 50);
+  const updateInterval = Math.max(50, Number(options.updateInterval) || 120);
   const padding = Math.max(0, Number(options.padding) || 24);
   const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
   const transitionDistance = Math.max(0, Number(options.transitionDistance ?? 3));
   const settleDelay = Math.max(0, Number(options.settleDelay ?? 180));
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || 96));
-  const cells = new Map(), entries = new Set();
+  const lodGrace = Number.isFinite(+options.lodGrace) ? Math.max(0, +options.lodGrace) : 3;
+  const lodHysteresis = Number.isFinite(+options.lodHysteresis) ? Math.max(0, +options.lodHysteresis) : 0.35;
+  const cells = new Map(), entries = new Set(), lodPairs = [], lodPairsById = new Map();
   const bounds = new THREE.Box3(), frustum = new THREE.Frustum();
   const cameraPosition = new THREE.Vector3(), viewProjection = new THREE.Matrix4();
   const lastCamera = new THREE.Matrix4(), lastProjection = new THREE.Matrix4();
@@ -23,6 +24,26 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     const topRoots = roots.filter(root => { for (let p = root.parent; p; p = p.parent) if (rootSet.has(p)) return false; return true; });
     bounds.makeEmpty(); for (const root of topRoots) bounds.union(new THREE.Box3().setFromObject(root));
     if (bounds.isEmpty()) continue;
+    // A paired export root owns one full and one low-detail child. Keep the pair's
+    // bounds and switch only child visibility; selection/search still sees one object.
+    for (const top of topRoots) top.traverse(node => {
+      const pair = node.userData?.rta_lod_pair;
+      if (!pair || typeof pair !== 'object') return;
+      const full = node.children?.find(child => child.uuid === pair.full);
+      const low = node.children?.find(child => child.uuid === pair.low);
+      if (!full || !low) return;
+      const box = new THREE.Box3().setFromObject(node);
+      if (box.isEmpty()) return;
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const makeSphere = radius => new THREE.Sphere(sphere.center.clone(), Math.max(0, radius));
+      const pairEntry = {root: node, full, low, sphere,
+        enterSphere: makeSphere(sphere.radius + lodHysteresis),
+        exitSphere: makeSphere(Math.max(0, sphere.radius - lodHysteresis)),
+        graceSphere: makeSphere(sphere.radius + lodGrace), state: 'full'};
+      lodPairs.push(pairEntry);
+      if (!lodPairsById.has(info.id)) lodPairsById.set(info.id, []);
+      lodPairsById.get(info.id).push(pairEntry);
+    });
     const center = bounds.getCenter(new THREE.Vector3()), key = Math.floor(center.x / cellSize) + ':' + Math.floor(center.z / cellSize);
     let cell = cells.get(key); if (!cell) cells.set(key, cell = {entries: [], bounds: new THREE.Box3()});
     cell.entries.push({id: info.id}); cell.bounds.union(bounds); entries.add(info.id);
@@ -40,10 +61,18 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     let cell = cells.get(key); if (!cell) cells.set(key, cell = {entries: [], bounds: new THREE.Box3()});
     const entry = {root, originalVisible: root.visible}; cell.entries.push(entry); cell.bounds.union(bounds); entries.add(entry);
   }
-  const groups = [...cells.values()].map(cell => {
-    const expanded = cell.bounds.clone(); expanded.min.addScalar(-padding); expanded.max.addScalar(padding);
-    return {entries: cell.entries, sphere: expanded.getBoundingSphere(new THREE.Sphere())};
-  });
+  const groups = [...cells.values()].map(cell => { const expanded = cell.bounds.clone(); expanded.min.addScalar(-padding); expanded.max.addScalar(padding); return {entries: cell.entries, sphere: expanded.getBoundingSphere(new THREE.Sphere())}; });
+  function updateLodPair(pair) {
+    const distance = cameraPosition.distanceTo(pair.sphere.center) - pair.sphere.radius;
+    if (distance > maxDistance + lodGrace) pair.state = 'hidden';
+    else if (distance > maxDistance) pair.state = 'low';
+    else if (frustum.intersectsSphere(pair.state === 'full' ? pair.exitSphere : pair.enterSphere)) pair.state = 'full';
+    else if (frustum.intersectsSphere(pair.graceSphere)) pair.state = 'low';
+    else pair.state = 'hidden';
+    const active = pair.root.visible;
+    pair.full.visible = active && pair.state === 'full';
+    pair.low.visible = active && pair.state === 'low';
+  }
   function update(now = 0, camera) {
     if (disposed || !camera) return false;
     camera.updateMatrixWorld();
@@ -67,14 +96,14 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     const end = Math.min(groups.length, pendingIndex + batchSize);
     for (; pendingIndex < end; pendingIndex++) {
       const group = groups[pendingIndex], distance = cameraPosition.distanceTo(group.sphere.center);
-      // The extra 3 m is a soft edge around the view: objects just beyond the frustum
-      // stay resident instead of popping out exactly at the screen boundary.
       const radius = group.sphere.radius + transitionDistance;
       const hidden = distance - group.sphere.radius > maxDistance ||
         (distance - radius > nearKeep && !frustum.intersectsSphere({...group.sphere, radius}));
       for (const entry of group.entries) {
-        if (entry.id !== undefined) selection.setCulled(entry.id, hidden);
-        else entry.root.visible = entry.originalVisible && !hidden;
+        if (entry.id !== undefined) {
+          selection.setCulled(entry.id, hidden);
+          for (const pair of lodPairsById.get(entry.id) || []) updateLodPair(pair);
+        } else entry.root.visible = entry.originalVisible && !hidden;
       }
     }
     if (pendingIndex >= groups.length) { pendingGroups = null; dirty = false; }
@@ -87,14 +116,15 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
       if (next !== maxDistance) { maxDistance = next; dirty = true; pendingGroups = null; pendingIndex = 0; motionAt = -Infinity; }
     },
     get pending() { return dirty || !!pendingGroups; },
-    get stats() { return {objects: entries.size, cells: groups.length, maxDistance, pending: dirty || !!pendingGroups}; },
+    get stats() { return {objects: entries.size, cells: groups.length, maxDistance, pending: dirty || !!pendingGroups, lodPairs: lodPairs.length, lodGrace}; },
     dispose() {
       if (disposed) return; disposed = true;
       for (const entry of entries) {
         if (typeof entry === 'string') selection.setCulled(entry, false);
         else entry.root.visible = entry.originalVisible;
       }
-      entries.clear(); cells.clear(); groups.length = 0; pendingGroups = null;
+      for (const pair of lodPairs) { pair.full.visible = true; pair.low.visible = false; }
+      entries.clear(); cells.clear(); groups.length = 0; pendingGroups = null; lodPairs.length = 0;
     }
   };
 }
