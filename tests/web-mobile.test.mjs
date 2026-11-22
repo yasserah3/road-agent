@@ -81,3 +81,13 @@ test('the resolution follows the frame rate within its limits', () => {
  assert.equal(nextPixelRatio(1.5, 12, {min: 0.6, max: 1.5}), 1.5);
  assert.equal(nextPixelRatio(1, 22, {min: 0.6, max: 1.5}), 1);
 });
+
+
+test('Apply changes mobile quality in-place and never reloads the Android content URL', async () => {
+ const fs = await import('node:fs/promises');
+ const source = await fs.readFile(new URL('../road_texture/ui/web-mobile.js', import.meta.url), 'utf8');
+ const apply = source.slice(source.indexOf("$('rtaQualityApply').onclick"), source.indexOf('// ---- graphics memory ran out'));
+ assert.match(apply, /await onQualityChange\\(chosen, MOBILE_QUALITY\\[chosen\\]\\)/);
+ assert.doesNotMatch(apply, /location\\.reload|location\\.hash|history\\.replaceState|reloadAt/);
+ assert.match(apply, /store\\(\\)\\?\\.setItem\\(KEY, chosen\\)/);
+});
