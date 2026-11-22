@@ -1,0 +1,40 @@
+// Mobile-only coarse visibility culling for exported city/building scenes.
+// This changes draw visibility; it deliberately does not fetch or unload assets.
+export function createMobileSceneCuller(THREE, selection, options = {}) {
+  let maxDistance = Math.max(100, Number(options.maxDistance) || 1400);
+  const cellSize = Math.max(24, Number(options.cellSize) || 96);
+  const updateInterval = Math.max(50, Number(options.updateInterval) || 120);
+  const padding = Math.max(0, Number(options.padding) || 24);
+  const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
+  const cells = new Map(), entries = new Map();
+  const bounds = new THREE.Box3(), frustum = new THREE.Frustum();
+  const cameraPosition = new THREE.Vector3(), viewProjection = new THREE.Matrix4(), lastCamera = new THREE.Matrix4();
+  let lastUpdate = -Infinity, disposed = false, hasCamera = false;
+  for (const info of selection.list()) {
+    const roots = selection.roots(info.id) || [];
+    if (!roots.length) continue;
+    const rootSet = new Set(roots);
+    const topRoots = roots.filter(root => { for (let p = root.parent; p; p = p.parent) if (rootSet.has(p)) return false; return true; });
+    bounds.makeEmpty(); for (const root of topRoots) bounds.union(new THREE.Box3().setFromObject(root));
+    if (bounds.isEmpty()) continue;
+    const center = bounds.getCenter(new THREE.Vector3()), key = Math.floor(center.x / cellSize) + ':' + Math.floor(center.z / cellSize);
+    let cell = cells.get(key); if (!cell) cells.set(key, cell = {entries: [], bounds: new THREE.Box3()});
+    cell.entries.push({id: info.id}); cell.bounds.union(bounds); entries.set(info.id, true);
+  }
+  const groups = [...cells.values()].map(cell => { const expanded = cell.bounds.clone(); expanded.min.addScalar(-padding); expanded.max.addScalar(padding); return {entries: cell.entries, sphere: expanded.getBoundingSphere(new THREE.Sphere())}; });
+  function update(now = 0, camera) {
+    if (disposed || !camera) return false;
+    camera.updateMatrixWorld(); if (now - lastUpdate < updateInterval) return false;
+    if (hasCamera && lastCamera.equals(camera.matrixWorld) && now - lastUpdate < updateInterval * 4) return false;
+    lastUpdate = now; hasCamera = true; lastCamera.copy(camera.matrixWorld);
+    cameraPosition.setFromMatrixPosition(camera.matrixWorld); viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(viewProjection);
+    for (const group of groups) {
+      const distance = cameraPosition.distanceTo(group.sphere.center);
+      const hidden = distance - group.sphere.radius > maxDistance || (distance - group.sphere.radius > nearKeep && !frustum.intersectsSphere(group.sphere));
+      for (const entry of group.entries) selection.setCulled(entry.id, hidden);
+    }
+    return true;
+  }
+  return {update, setMaxDistance(value) { maxDistance = Math.max(100, Number(value) || maxDistance); }, get stats() { return {objects: entries.size, cells: groups.length, maxDistance}; },
+    dispose() { if (disposed) return; disposed = true; for (const id of entries.keys()) selection.setCulled(id, false); entries.clear(); cells.clear(); groups.length = 0; }};
+}
