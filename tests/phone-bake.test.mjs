@@ -101,3 +101,14 @@ test('a mesh with hundreds of thousands of separate pieces lays out (no call sta
  const lay=await layoutScene(THREE,[mesh(g)],{pages:8,simplify:false});
  assert(lay.pages>=1&&lay.pages<=8);
 });
+
+test('every plant copy casts shadow in the bake as a 24-triangle crown and trunk of its size',async()=>{
+ const {occluderGeometry}=await import('../road_texture/ui/phone-bake.js');const {encodeInstances}=await import('../road_texture/ui/foliage-field.js');
+ const tree=new THREE.Group(),lod=new THREE.Group();lod.name='LOD0';
+ lod.add(new THREE.Mesh(new THREE.SphereGeometry(2,64,48).translate(0,6,0),new THREE.MeshStandardMaterial()));tree.add(lod);
+ const copies=[];for(let i=0;i<5000;i++)copies.push((i%100)*5,0,Math.floor(i/100)*5,i*0.3,1+(i%3)*0.2);
+ tree.userData.rta_foliage={instances:encodeInstances(copies),height:8};tree.updateMatrixWorld(true);
+ const g=occluderGeometry(THREE,[],[tree]);
+ assert.equal(g.index.count/3,5000*24);
+ g.computeBoundingBox();assert(g.boundingBox.max.y>7&&g.boundingBox.max.y<8*1.4+0.1,`top ${g.boundingBox.max.y}`);
+});
