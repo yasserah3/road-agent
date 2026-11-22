@@ -196,13 +196,13 @@ export async function packWebMeshes(state, progress = () => {}) {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17],culling:texts[18]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -371,7 +371,7 @@ async function viewerRuntime() {
 
     // Plants: instanced fields with levels of detail and impostors, built from their templates
     // once their meshes are all there (a folder export loads them in patches).
-    let plantFields = null;
+    let plantFields = null, mobileCuller = null;
     const setupPlants = async () => {
       if (!libs.foliage) return;
       try {
@@ -450,7 +450,7 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();plantFields?.update(camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});present();return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();plantFields?.update(camera);mobileCuller?.update(now,camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});present();return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       if (free) {
@@ -465,7 +465,7 @@ async function viewerRuntime() {
         if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
       } else if(controls.enabled)controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
-      plantFields?.update(camera);
+      plantFields?.update(camera);mobileCuller?.update(now,camera);
       depth.update();
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
@@ -478,7 +478,7 @@ async function viewerRuntime() {
       const nextOptions=data.phoneBake&&!data.phoneBake.withSun?{static:{mapSize:level==='high'?4096:level==='medium'?2048:1024}}:data.phoneBake?{off:true}:q.shadows?{count:q.shadows,mapSize:q.mapSize,dynamicInterval:200}:{off:true};
       renderer.shadowMap.enabled=data.phoneBake?!data.phoneBake.withSun:q.shadows>0;
       shadows?.dispose?.();shadows=createWebShadowController(THREE,scene,renderer,camera,controls,nextOptions);
-      plantFields?.setBias(q.plants);await setLook(data.look);shadows?.invalidate?.();
+      plantFields?.setBias(q.plants);mobileCuller?.setMaxDistance(q.cullDistance);await setLook(data.look);shadows?.invalidate?.();
     }});
     const {setupWebSelection}=await import(moduleURL(libs.selection));
     const {setupBuildingSearch,frameBuilding}=await import(moduleURL(libs.search));
@@ -494,6 +494,9 @@ async function viewerRuntime() {
     };
     window.addEventListener('road-building-cleared',()=>{heroAbort?.abort();heroMoving=false;renderer.domElement.style.pointerEvents='';});
     let selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
+      await setupMobileCulling();
+    const setupMobileCulling=async()=>{mobileCuller?.dispose();mobileCuller=null;if(!MOBILE||!libs.culling)return;try{const {createMobileSceneCuller}=await import(moduleURL(libs.culling));mobileCuller=createMobileSceneCuller(THREE,selection,{maxDistance:mobileQ?.cullDistance||1400});}catch(error){console.warn('Mobile visibility optimisation unavailable:',error);}};
+    await setupMobileCulling();
     let search=setupBuildingSearch({selection,onFocus:()=>{}});
     const {setupWebFloors}=await import(moduleURL(libs.floors));
     floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
@@ -509,6 +512,7 @@ async function viewerRuntime() {
       await setupTraffic(data);
       shadows=createWebShadowController(THREE,scene,renderer,camera,controls,shadowOptions);await setupPlants();
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
+      await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
@@ -519,6 +523,7 @@ async function viewerRuntime() {
       await preparePicking(scene);applyRelief(scene);scene.updateMatrixWorld(true);
       floors?.dispose?.();search?.dispose?.();selection?.dispose?.();
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
+      await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
