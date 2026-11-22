@@ -57,20 +57,22 @@ function scaleOf(mesh) { const e = mesh.matrixWorld.elements; return [Math.hypot
 // Charts of a geometry, independent of texel density: for each triangle its chart, and for each
 // chart its vertices laid flat (metres, the mesh's scale applied).
 export function chartGeometry(geometry, scale = [1, 1, 1], {angle = 0.72} = {}) {
+  // typed arrays throughout: a city mesh of millions of triangles must not cost gigabytes
   const pa = geometry.attributes.position, n = pa.count;
   const index = geometry.index ? geometry.index.array.subarray(0, geometry.index.count) : null;
   const corners = index ? index.length : n, T = corners / 3;
-  const P = new Float64Array(n * 3);
+  const P = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { P[i * 3] = pa.getX(i) * scale[0]; P[i * 3 + 1] = pa.getY(i) * scale[1]; P[i * 3 + 2] = pa.getZ(i) * scale[2]; }
   const vi = k => index ? index[k] : k;
   // vertices at the same place share edges (glTF meshes split them at UV and normal seams)
   let size = 1; while (size < n * 2) size <<= 1;
-  const table = new Int32Array(size).fill(-1), weld = new Int32Array(n);
-  const q = i => [Math.round(P[i * 3] * 1e4), Math.round(P[i * 3 + 1] * 1e4), Math.round(P[i * 3 + 2] * 1e4)];
+  let table = new Int32Array(size).fill(-1);
+  const weld = new Int32Array(n), qx = i => Math.round(P[i * 3] * 1e4), qy = i => Math.round(P[i * 3 + 1] * 1e4), qz = i => Math.round(P[i * 3 + 2] * 1e4);
   for (let i = 0; i < n; i++) {
-    const [a, b, c] = q(i); let slot = ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & (size - 1);
-    for (;;) { const j = table[slot]; if (j < 0) { table[slot] = i; weld[i] = i; break; } const [x, y, z] = q(j); if (x === a && y === b && z === c) { weld[i] = weld[j]; break; } slot = (slot + 1) & (size - 1); }
+    const a = qx(i), b = qy(i), c = qz(i); let slot = ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791)) >>> 0) & (size - 1);
+    for (;;) { const j = table[slot]; if (j < 0) { table[slot] = i; weld[i] = i; break; } if (qx(j) === a && qy(j) === b && qz(j) === c) { weld[i] = weld[j]; break; } slot = (slot + 1) & (size - 1); }
   }
+  table = null;
   // triangle normals and areas
   const N = new Float32Array(T * 3), A = new Float32Array(T);
   for (let t = 0; t < T; t++) {
@@ -79,53 +81,65 @@ export function chartGeometry(geometry, scale = [1, 1, 1], {angle = 0.72} = {}) 
     const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.hypot(nx, ny, nz);
     A[t] = l / 2; if (l > 0) { N[t * 3] = nx / l; N[t * 3 + 1] = ny / l; N[t * 3 + 2] = nz / l; }
   }
-  // neighbours across shared edges
-  const edges = new Map(), adj = new Int32Array(T * 3).fill(-1);
-  for (let t = 0; t < T; t++) for (let e = 0; e < 3; e++) {
-    const a = weld[vi(t * 3 + e)], b = weld[vi(t * 3 + (e + 1) % 3)]; if (a === b) continue;
-    const key = a < b ? a * n + b : b * n + a, other = edges.get(key);
-    if (other === undefined) edges.set(key, t * 3 + e);
-    else if (other >= 0) { adj[t * 3 + e] = Math.floor(other / 3); adj[other] = t; edges.set(key, -1); }
+  // neighbours across shared edges: an open-addressed table of triangle edges
+  const adj = new Int32Array(T * 3).fill(-1);
+  { let es = 1; while (es < T * 6) es <<= 1;
+    const slots = new Int32Array(es).fill(-1), ends = e => { const t = (e / 3) | 0, k = e - t * 3, a = weld[vi(t * 3 + k)], b = weld[vi(t * 3 + (k + 1) % 3)]; return a < b ? [a, b] : [b, a]; };
+    for (let e = 0; e < T * 3; e++) {
+      const [a, b] = ends(e); if (a === b) continue;
+      let slot = ((Math.imul(a, 73856093) ^ Math.imul(b, 19349663)) >>> 0) & (es - 1);
+      for (;;) {
+        const f = slots[slot];
+        if (f === -1) { slots[slot] = e; break; }
+        if (f >= 0) { const [c, d] = ends(f); if (c === a && d === b) { adj[e] = (f / 3) | 0; adj[f] = (e / 3) | 0; slots[slot] = -2 - f; break; } }
+        else { const g = -2 - f, [c, d] = ends(g); if (c === a && d === b) break; }   // a third triangle on this edge: not joined
+        slot = (slot + 1) & (es - 1);
+      }
+    }
   }
   // charts: grown from a seed across edges while the surface stays within the angle of the seed
-  const chartOf = new Int32Array(T).fill(-1), charts = [], stack = [];
-  for (let s = 0; s < T; s++) {
-    if (chartOf[s] >= 0) continue;
-    const c = charts.length, sx = N[s * 3], sy = N[s * 3 + 1], sz = N[s * 3 + 2], tris = [];
-    chartOf[s] = c; stack.push(s);
-    while (stack.length) {
-      const t = stack.pop(); tris.push(t);
-      if (!A[t]) continue;
+  const chartOf = new Int32Array(T).fill(-1), stack = new Int32Array(T), seeds = [];
+  for (let s0 = 0; s0 < T; s0++) {
+    if (chartOf[s0] >= 0) continue;
+    const c = seeds.length, sx = N[s0 * 3], sy = N[s0 * 3 + 1], sz = N[s0 * 3 + 2];
+    seeds.push(s0); chartOf[s0] = c; let top = 0; stack[top++] = s0;
+    while (top) {
+      const t = stack[--top]; if (!A[t]) continue;
       for (let e = 0; e < 3; e++) { const u = adj[t * 3 + e]; if (u < 0 || chartOf[u] >= 0 || !A[u]) continue;
-        if (N[u * 3] * sx + N[u * 3 + 1] * sy + N[u * 3 + 2] * sz < angle) continue; chartOf[u] = c; stack.push(u); }
+        if (N[u * 3] * sx + N[u * 3 + 1] * sy + N[u * 3 + 2] * sz < angle) continue; chartOf[u] = c; stack[top++] = u; }
     }
-    charts.push({tris, normal: [sx, sy, sz]});
   }
+  const C = seeds.length;
+  // triangles grouped by chart (counting sort)
+  const start = new Uint32Array(C + 1); for (let t = 0; t < T; t++) start[chartOf[t] + 1]++;
+  for (let c = 0; c < C; c++) start[c + 1] += start[c];
+  const order = new Uint32Array(T), fill = start.slice(0, C); for (let t = 0; t < T; t++) order[fill[chartOf[t]]++] = t;
   // each chart laid flat: its own copy of every vertex it uses (vertices on chart edges split)
-  const stamp = new Int32Array(n).fill(-1), local = new Int32Array(n), orig = [], flat = [], chartOfVertex = [];
-  const newIndex = new Uint32Array(corners);
-  for (let c = 0; c < charts.length; c++) {
-    const ch = charts[c]; let [nx, ny, nz] = ch.normal; if (!nx && !ny && !nz) ny = 1;
-    // axes in the chart's plane
+  const stamp = new Int32Array(n).fill(-1), local = new Int32Array(n);
+  let orig = new Uint32Array(Math.min(corners, n * 4) + 16), flat = new Float32Array(orig.length * 2), m = 0;
+  const grow = () => { const o = new Uint32Array(orig.length * 2); o.set(orig); orig = o; const f = new Float32Array(o.length * 2); f.set(flat); flat = f; };
+  const newIndex = new Uint32Array(corners), charts = new Array(C);
+  for (let c = 0; c < C; c++) {
+    const s0 = seeds[c]; let nx = N[s0 * 3], ny = N[s0 * 3 + 1], nz = N[s0 * 3 + 2]; if (!nx && !ny && !nz) ny = 1;
     let ux, uy, uz; if (Math.abs(ny) < 0.99) { ux = nz; uy = 0; uz = -nx; } else { ux = 1; uy = 0; uz = 0; }
-    let l = Math.hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
+    const l = Math.hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
     const wx = ny * uz - nz * uy, wy = nz * ux - nx * uz, wz = nx * uy - ny * ux;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    const first = orig.length;
-    for (const t of ch.tris) for (let e = 0; e < 3; e++) {
-      const k = t * 3 + e, v = vi(k);
-      if (stamp[v] !== c) { stamp[v] = c; local[v] = orig.length; orig.push(v); chartOfVertex.push(c);
-        const x = P[v * 3] * ux + P[v * 3 + 1] * uy + P[v * 3 + 2] * uz, y = P[v * 3] * wx + P[v * 3 + 1] * wy + P[v * 3 + 2] * wz;
-        flat.push(x, y); if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
-      newIndex[k] = local[v];
-    }
-    ch.first = first; ch.count = orig.length - first; ch.min = [minX, minY]; ch.size = [maxX - minX, maxY - minY];
-    let cx = 0, cy = 0, cz = 0; for (let i = first; i < orig.length; i++) { const v = orig[i]; cx += P[v * 3]; cy += P[v * 3 + 1]; cz += P[v * 3 + 2]; }
-    ch.center = [cx / ch.count, cy / ch.count, cz / ch.count];
-    ch.area = ch.tris.reduce((s, t) => s + A[t], 0);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, cx = 0, cy = 0, cz = 0, area = 0;
+    const first = m;
+    for (let o = start[c]; o < start[c + 1]; o++) { const t = order[o]; area += A[t];
+      for (let e = 0; e < 3; e++) {
+        const k = t * 3 + e, v = vi(k);
+        if (stamp[v] !== c) { stamp[v] = c; if (m >= orig.length) grow(); local[v] = m; orig[m] = v;
+          const x = P[v * 3] * ux + P[v * 3 + 1] * uy + P[v * 3 + 2] * uz, y = P[v * 3] * wx + P[v * 3 + 1] * wy + P[v * 3 + 2] * wz;
+          flat[m * 2] = x; flat[m * 2 + 1] = y; m++; cx += P[v * 3]; cy += P[v * 3 + 1]; cz += P[v * 3 + 2];
+          if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+        newIndex[k] = local[v];
+      } }
+    const count = m - first;
+    charts[c] = {first, count, min: [minX, minY], size: [maxX - minX, maxY - minY], area, center: [cx / count, cy / count, cz / count]};
   }
-  return {charts: charts.map(({first, count, min, size, area, center}) => ({first, count, min, size, area, center})), orig: Uint32Array.from(orig), flat: Float64Array.from(flat),
-    chartOfVertex: Uint32Array.from(chartOfVertex), index: newIndex, groups: geometry.groups.map(g => ({...g})), area: A.reduce((s, a) => s + a, 0)};
+  let total = 0; for (let t = 0; t < T; t++) total += A[t];
+  return {charts, orig: orig.slice(0, m), flat: flat.slice(0, m * 2), index: newIndex, groups: geometry.groups.map(g => ({...g})), area: total};
 }
 
 // Shelf packing, tallest first: [{w, h}] -> positions, and the width and height used.
@@ -251,7 +265,7 @@ export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, pro
   }
   if (fit) {
     const {placed, blocks} = fit;
-    for (const kind of kinds.values()) kind.geometry = bakedGeometry(THREE, kind.source, kind.layout, kind.block);
+    for (const kind of kinds.values()) { kind.geometry = bakedGeometry(THREE, kind.source, kind.layout, kind.block); kind.layout = null; kind.block = null; }   // the layout is not needed after
     entries.forEach((e, i) => { e.page = placed.at[i][0]; e.rect = [placed.at[i][1], placed.at[i][2], blocks[i].w, blocks[i].h]; });
     grounds.forEach((mesh, k) => entries.push({mesh, kind: {geometry: regionGeometry(THREE, mesh, regions.box), region: true}, page: placed.pages + k, rect: [0, 0, PAGE, PAGE]}));
     return {entries, kinds, pages: placed.pages + grounds.length, density, area, groundDensity: regions.box ? PAGE / regions.box.size : 0};
@@ -271,25 +285,36 @@ function placeOnPages(blocks) {
 }
 
 // ------------------------------------------------------------------ 2. bake
-// One world-space mesh of everything that casts shadows: opaque meshes and every plant copy
-// (its simplest level).
-export function occluderGeometry(THREE, occluders, plants) {
+// One world-space mesh of everything that casts shadows: opaque meshes (their phone versions where
+// simplified) and every plant copy as a simple crown and trunk (24 triangles) of its size: enough
+// for soft sky shadows, and a forest of thousands of trees stays small.
+export function occluderGeometry(THREE, occluders, plants, swap = new Map()) {
   const parts = [];
-  const m = new THREE.Matrix4(), inst = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
-  const add = (geometry, matrix) => { const pa = geometry.attributes.position; if (!pa) return; parts.push({geometry, matrix: matrix.clone(), n: pa.count, idx: geometry.index ? geometry.index.count : pa.count}); };
-  for (const o of occluders) add(o.geometry, o.matrixWorld);
+  const add = (geometry, matrix) => { const pa = geometry.attributes.position; if (!pa) return; parts.push({geometry, matrix, n: pa.count, idx: geometry.index ? geometry.index.count : pa.count}); };
+  for (const o of occluders) add(swap.get(o) || o.geometry, o.matrixWorld);
+  const proxies = [];
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
   for (const node of plants) {
-    const info = node.userData.rta_foliage, levels = node.children.filter(c => /^LOD\d+$/.test(c.name || '')).sort((a, b) => +b.name.slice(3) - +a.name.slice(3));
-    const level = levels[0]; if (!level) continue;
-    const meshes = []; level.updateMatrixWorld(true); level.traverse(c => { if (c.isMesh && c.geometry?.attributes?.position) meshes.push(c); });
+    const info = node.userData.rta_foliage, levels = node.children.filter(c => /^LOD\d+$/.test(c.name || ''));
+    if (!levels.length || !info.instances) continue;
+    // the plant's size in its own space, from its levels
+    const box = new THREE.Box3(), inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+    node.updateMatrixWorld(true);
+    for (const level of levels) level.traverse(c => { if (c.isMesh && c.geometry?.attributes?.position) { if (!c.geometry.boundingBox) c.geometry.computeBoundingBox(); box.union(c.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld))); } });
+    if (box.isEmpty()) continue;
+    const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const crown = new THREE.BoxGeometry(size.x * 0.8, size.y * 0.6, size.z * 0.8).translate(c.x, box.min.y + size.y * 0.65, c.z);
+    const trunk = new THREE.BoxGeometry(Math.max(0.05, size.x * 0.12), size.y * 0.4, Math.max(0.05, size.z * 0.12)).translate(c.x, box.min.y + size.y * 0.2, c.z);
+    const shape = [crown, trunk];
     const values = decodeInstances(info.instances), count = Math.floor(values.length / STRIDE);
     for (let i = 0; i < count; i++) {
       const o = i * STRIDE; p.set(values[o], values[o + 1], values[o + 2]); q.setFromAxisAngle(up, values[o + 3]); s.setScalar(values[o + 4] || 1);
-      inst.compose(p, q, s).premultiply(node.matrixWorld);   // copies sit in the template's own space
-      for (const mesh of meshes) { m.copy(inst).multiply(mesh.matrixWorld.clone().premultiply(new THREE.Matrix4().copy(level.matrixWorld).invert())); add(mesh.geometry, m); }
+      const world = m.compose(p, q, s).premultiply(node.matrixWorld).clone();   // copies sit in the template's own space
+      for (const g of shape) proxies.push({geometry: g, matrix: world, n: g.attributes.position.count, idx: g.index.count});
     }
   }
-  const vertices = parts.reduce((t, x) => t + x.n, 0), indices = parts.reduce((t, x) => t + x.idx, 0);
+  for (const x of proxies) parts.push(x);
+  let vertices = 0, indices = 0; for (const x of parts) { vertices += x.n; indices += x.idx; }
   const pos = new Float32Array(vertices * 3), index = new Uint32Array(indices), v = new THREE.Vector3();
   let vo = 0, io = 0;
   for (const part of parts) {
@@ -368,7 +393,8 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
   if (!renderer.capabilities.isWebGL2) throw new Error('Baking needs WebGL 2.');
   const layout = await layoutScene(THREE, receivers, {pages, progress});
   progress('Building the ray-tracing structure of the scene…'); await new Promise(r => setTimeout(r, 0));
-  const occ = occluderGeometry(THREE, occluders, plants);
+  const swap = new Map(); for (const e of layout.entries) if (!e.kind.region && e.kind.source && e.kind.source !== e.kind.original) swap.set(e.mesh, e.kind.source);
+  const occ = occluderGeometry(THREE, occluders, plants, swap);
   const tree = new bvhModule.MeshBVH(occ, {maxLeafSize: 4});
   const struct = new bvhModule.MeshBVHUniformStruct(); struct.updateFrom(tree);
   const envSize = environment && environment.mapping === THREE.CubeUVReflectionMapping ? cubeUVSize(environment) : null;
