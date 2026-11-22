@@ -98,9 +98,10 @@ export function nextPixelRatio(current, averageMs, {min = 0.5, max = 1.5} = {}) 
   return current;
 }
 
-export function setupMobileViewer({THREE, renderer, camera, controls, navigation, isFree, setFree, quality = 'medium', storage = null}) {
+export function setupMobileViewer({THREE, renderer, camera, controls, navigation, isFree, setFree, quality = 'medium', storage = null, onQualityChange = async () => {}}) {
   const $ = id => document.getElementById(id), body = document.body, canvas = renderer.domElement;
-  const Q = MOBILE_QUALITY[quality] || MOBILE_QUALITY.medium;
+  let currentQuality = MOBILE_QUALITY[quality] ? quality : 'medium';
+  let Q = MOBILE_QUALITY[currentQuality];
   const store = () => { try { return storage || globalThis.localStorage; } catch (_) { return null; } };
   const listeners = [];
   const listen = (target, type, fn, options) => { target.addEventListener(type, fn, options); listeners.push(() => target.removeEventListener(type, fn, options)); };
@@ -199,26 +200,28 @@ export function setupMobileViewer({THREE, renderer, camera, controls, navigation
   const sheet = document.createElement('aside'); sheet.id = 'rtaQualityPanel'; sheet.className = 'glass rta-sheet-panel'; sheet.hidden = true;
   sheet.setAttribute('aria-label', 'Display quality');
   sheet.innerHTML = '<button id="rtaQualityClose" aria-label="Close quality">×</button><h2>Display quality</h2>' +
-    Object.entries(MOBILE_QUALITY).map(([key, q]) => `<label><input type="radio" name="rtaQuality" value="${key}"${key === quality ? ' checked' : ''}><span>${q.label}<small>${q.help}</small></span></label>`).join('') +
-    '<p id="rtaQualityNow"></p><button id="rtaQualityApply">Apply (reloads the scene)</button>';
+    Object.entries(MOBILE_QUALITY).map(([key, q]) => `<label><input type="radio" name="rtaQuality" value="${key}"${key === currentQuality ? ' checked' : ''}><span>${q.label}<small>${q.help}</small></span></label>`).join('') +
+    '<p id="rtaQualityNow"></p><button id="rtaQualityApply">Apply</button>';
   body.append(sheet);
   const showSheet = open => { sheet.hidden = !open; qButton.setAttribute('aria-expanded', String(open)); };
   qButton.onclick = () => { showSheet(sheet.hidden); qButton.blur(); };
   $('rtaQualityClose').onclick = () => showSheet(false);
-  $('rtaQualityApply').onclick = () => {
-    const chosen = sheet.querySelector('input[name=rtaQuality]:checked')?.value || quality;
-    try { store()?.setItem(KEY, chosen); } catch (_) {}
-    reloadAt(chosen);
+  $('rtaQualityApply').onclick = async () => {
+    const chosen = sheet.querySelector('input[name=rtaQuality]:checked')?.value || currentQuality;
+    const apply = $('rtaQualityApply'); apply.disabled = true; apply.textContent = 'Applying…';
+    try {
+      await onQualityChange(chosen, MOBILE_QUALITY[chosen]);
+      currentQuality = chosen; Q = MOBILE_QUALITY[chosen];
+      maxDpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
+      dpr = Math.min(dpr, maxDpr);
+      if (dpr < Math.min(globalThis.devicePixelRatio || 1, Q.minDpr)) dpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
+      renderer.setPixelRatio(dpr); renderer.setSize(innerWidth, innerHeight);
+      try { store()?.setItem(KEY, chosen); } catch (_) {}
+      for (const radio of sheet.querySelectorAll('input[name=rtaQuality]')) radio.checked = radio.value === chosen;
+      $('rtaQualityNow').textContent = 'Active quality: ' + Q.label; showSheet(false); poke();
+    } catch (error) { $('rtaQualityNow').textContent = 'Could not apply quality: ' + (error?.message || error); }
+    finally { apply.disabled = false; apply.textContent = 'Apply'; }
   };
-
-  // Reload the same file at a level. Never a new address: a file opened from Android's Files or
-  // Downloads has a content:// address that cannot take ?quality=… ("your file can not be
-  // accessed"). The level goes after # (kept by the browser, not asked of the file) and is saved.
-  function reloadAt(level) {
-    try { store()?.setItem(KEY, level); } catch (_) {}
-    try { history.replaceState(null, '', '#quality=' + level); } catch (_) { try { location.hash = 'quality=' + level; } catch (_) {} }
-    location.reload();
-  }
 
   // ---- graphics memory ran out: say so, offer Low
   listen(canvas, 'webglcontextlost', e => {
@@ -237,7 +240,7 @@ export function setupMobileViewer({THREE, renderer, camera, controls, navigation
   const sheets = ['buildingSearchPanel', 'buildingInfoPanel', 'lightingPanel', 'clipPanel', 'floorExplorer', 'rtaQualityPanel'].map($).filter(Boolean);
   const unitExit = $('unitExitAction');
   let dpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr), times = [], lastFrame = 0, lastDraw = 0;
-  const maxDpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
+  let maxDpr = Math.min(globalThis.devicePixelRatio || 1, Q.dpr);
   renderer.setPixelRatio(dpr);
   const lastPose = new THREE.Matrix4(), lastTarget = new THREE.Vector3();
   let walkWas = null;
@@ -247,7 +250,7 @@ export function setupMobileViewer({THREE, renderer, camera, controls, navigation
     body.classList.toggle('rta-sheet', sheets.some(s => !s.hidden));
   };
   return {
-    quality, settings: Q,
+    get quality() { return currentQuality; }, get settings() { return Q; },
     get pixelRatio() { return dpr; },
     // whether to draw this frame: always while something moves or was touched in the last
     // 1.5 s; else a few frames a second for animated water, one a second otherwise (for
