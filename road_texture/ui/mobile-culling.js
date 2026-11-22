@@ -8,8 +8,8 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
   const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
   const cells = new Map(), entries = new Map();
   const bounds = new THREE.Box3(), frustum = new THREE.Frustum();
-  const cameraPosition = new THREE.Vector3(), viewProjection = new THREE.Matrix4(), lastCamera = new THREE.Matrix4();
-  let lastUpdate = -Infinity, disposed = false, hasCamera = false;
+  const cameraPosition = new THREE.Vector3(), viewProjection = new THREE.Matrix4(), lastCamera = new THREE.Matrix4(), lastProjection = new THREE.Matrix4();
+  let lastUpdate = -Infinity, disposed = false, hasCamera = false, dirty = true;
   for (const info of selection.list()) {
     const roots = selection.roots(info.id) || [];
     if (!roots.length) continue;
@@ -25,8 +25,8 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
   function update(now = 0, camera) {
     if (disposed || !camera) return false;
     camera.updateMatrixWorld(); if (now - lastUpdate < updateInterval) return false;
-    if (hasCamera && lastCamera.equals(camera.matrixWorld) && now - lastUpdate < updateInterval * 4) return false;
-    lastUpdate = now; hasCamera = true; lastCamera.copy(camera.matrixWorld);
+    if (hasCamera && !dirty && lastCamera.equals(camera.matrixWorld) && lastProjection.equals(camera.projectionMatrix)) return false;
+    lastUpdate = now; hasCamera = true; dirty = false; lastCamera.copy(camera.matrixWorld); lastProjection.copy(camera.projectionMatrix);
     cameraPosition.setFromMatrixPosition(camera.matrixWorld); viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(viewProjection);
     for (const group of groups) {
       const distance = cameraPosition.distanceTo(group.sphere.center);
@@ -35,6 +35,6 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     }
     return true;
   }
-  return {update, setMaxDistance(value) { maxDistance = Math.max(100, Number(value) || maxDistance); }, get stats() { return {objects: entries.size, cells: groups.length, maxDistance}; },
+  return {update, setMaxDistance(value) { const next = Math.max(100, Number(value) || maxDistance); if (next !== maxDistance) { maxDistance = next; dirty = true; } }, get stats() { return {objects: entries.size, cells: groups.length, maxDistance}; },
     dispose() { if (disposed) return; disposed = true; for (const id of entries.keys()) selection.setCulled(id, false); entries.clear(); cells.clear(); groups.length = 0; }};
 }
