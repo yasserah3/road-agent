@@ -34,8 +34,7 @@ test('culler applies large scenes in bounded batches and accepts a new quality d
  const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{updateInterval:50,settleDelay:0,batchSize:1});
  c.update(0,f.camera);assert.equal(c.update(50,f.camera),true);assert.equal(c.pending,true);
  assert.equal(c.update(100,f.camera),true);assert.equal(c.pending,true);
- assert.equal(c.update(150,f.camera),true);assert.equal(c.pending,true);
- assert.equal(c.update(200,f.camera),true);assert.equal(c.pending,false);
+ assert.equal(c.update(150,f.camera),true);assert.equal(c.pending,false);
  c.setMaxDistance(700);assert.equal(c.stats.maxDistance,700);assert.equal(c.pending,true);
- assert.equal(c.update(250,f.camera),true);c.dispose();
+ assert.equal(c.update(200,f.camera),true);c.dispose();
 });
