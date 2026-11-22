@@ -30,6 +30,13 @@ test('camera rotation cancels an in-progress sweep without changing visibility d
  assert.equal(c.update(400,f.camera),true);assert.equal(c.pending,false);
  c.dispose();
 });
+test('three metre view-edge margin keeps nearby off-screen objects resident',()=>{
+ const scene=new THREE.Scene(),root=new THREE.Group();root.userData.road_object={id:'edge'};root.position.set(60.5,0,-100);root.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial()));scene.add(root);
+ const visible=new Map([['edge',true]]),selection={list:()=>[{id:'edge'}],roots:()=>[root],setCulled(id,v){visible.set(id,!v);}};
+ const camera=new THREE.PerspectiveCamera(60,1,.1,1000);camera.position.set(0,0,0);camera.lookAt(0,0,-1);camera.updateMatrixWorld();
+ const c=createMobileSceneCuller(THREE,selection,{updateInterval:16,settleDelay:0,transitionDistance:3});
+ c.update(0,camera);c.update(16,camera);assert.equal(visible.get('edge'),true);c.dispose();
+});
 test('culler applies large scenes in bounded batches and accepts a new quality distance',()=>{
  const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{updateInterval:50,settleDelay:0,batchSize:1});
  c.update(0,f.camera);assert.equal(c.update(50,f.camera),true);assert.equal(c.pending,true);
