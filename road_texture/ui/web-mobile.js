@@ -61,9 +61,9 @@ body:not(.rta-walk) #rtaStick,body:not(.rta-walk) #rtaLift,body.rta-sheet #rtaSt
 
 // Low, Medium and High: what each costs the phone.
 export const MOBILE_QUALITY = {
-  low: {label: 'Low', dpr: 0.75, minDpr: 0.5, shadows: 0, mapSize: 0, plants: 0.45, look: false, help: 'Smoothest and coolest: no shadows, plants simplified sooner, reduced resolution.'},
-  medium: {label: 'Medium', dpr: 1.0, minDpr: 0.6, shadows: 2, mapSize: 1024, plants: 0.7, look: true, help: 'Balanced: soft shadows near you, the exported colour look.'},
-  high: {label: 'High', dpr: 1.5, minDpr: 0.75, shadows: 3, mapSize: 2048, plants: 1.0, look: true, help: 'Closest to the desktop file. For recent phones and tablets.'},
+  low: {label: 'Low', dpr: 0.75, minDpr: 0.5, shadows: 0, mapSize: 0, plants: 0.45, cullDistance: 900, look: false, help: 'Smoothest and coolest: no shadows, plants simplified sooner, reduced resolution.'},
+  medium: {label: 'Medium', dpr: 1.0, minDpr: 0.6, shadows: 2, mapSize: 1024, plants: 0.7, cullDistance: 1400, look: true, help: 'Balanced: soft shadows near you, the exported colour look.'},
+  high: {label: 'High', dpr: 1.5, minDpr: 0.75, shadows: 3, mapSize: 2048, plants: 1.0, cullDistance: 2200, look: true, help: 'Closest to the desktop file. For recent phones and tablets.'},
 };
 const KEY = 'roadAgentMobileQuality';
 
