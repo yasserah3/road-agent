@@ -3292,7 +3292,7 @@ async function bakeForPhone(){
     phoneBakeNote($('#phoneBakeNote').textContent + ` (${phoneBake.seconds} s)`); job?.done?.(true);
   }catch(error){
     phoneBakeBusy = false; phoneBakeNote(error.message === 'Baking stopped.' ? 'Baking stopped. ' + (phoneBake ? 'The earlier bake is kept.' : '') : 'Could not bake: ' + error.message);
-    console.error('Phone bake:', error); job?.done?.(false);
+    console.error('Phone bake:', error); job?.done?.(false, error.message === 'Baking stopped.' ? 'stopped by you' : error.message);
   }finally{
     phoneBakeBusy = false; button.textContent = 'Bake light for the phone'; $('#btnExportMobile').disabled = false;
     const clear = $('#btnPhoneBakeClear'); if(clear) clear.hidden = !phoneBake;

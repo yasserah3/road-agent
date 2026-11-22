@@ -17,7 +17,7 @@ import {MeshoptSimplifier} from './vendor/meshoptimizer/meshopt_simplifier.js';
 import {simplifiedForPhone} from './web-mobile-lite.js';
 import {decodeInstances, STRIDE} from './foliage-field.js';
 
-export const PAGE = 1024, PAD = 2;
+export const PAGE = 1024, PAD = 1;   // light maps use no mipmaps: one texel of gap, filled after the bake
 // light map size: pages of 1024 x 1024 (4 MB each on the phone)
 export const BUDGETS = {small: 4, medium: 8, large: 16};
 
@@ -120,9 +120,11 @@ export function chartGeometry(geometry, scale = [1, 1, 1], {angle = 0.72} = {}) 
       newIndex[k] = local[v];
     }
     ch.first = first; ch.count = orig.length - first; ch.min = [minX, minY]; ch.size = [maxX - minX, maxY - minY];
+    let cx = 0, cy = 0, cz = 0; for (let i = first; i < orig.length; i++) { const v = orig[i]; cx += P[v * 3]; cy += P[v * 3 + 1]; cz += P[v * 3 + 2]; }
+    ch.center = [cx / ch.count, cy / ch.count, cz / ch.count];
     ch.area = ch.tris.reduce((s, t) => s + A[t], 0);
   }
-  return {charts: charts.map(({first, count, min, size, area}) => ({first, count, min, size, area})), orig: Uint32Array.from(orig), flat: Float64Array.from(flat),
+  return {charts: charts.map(({first, count, min, size, area, center}) => ({first, count, min, size, area, center})), orig: Uint32Array.from(orig), flat: Float64Array.from(flat),
     chartOfVertex: Uint32Array.from(chartOfVertex), index: newIndex, groups: geometry.groups.map(g => ({...g})), area: A.reduce((s, a) => s + a, 0)};
 }
 
@@ -141,15 +143,27 @@ export function shelfPack(items, width) {
 // A chart layout packed at a density (texels per metre) into one block: each vertex's texel
 // position in the block, and the block's size. Shrinks the density until the block fits a page.
 export function packCharts(layout, density, limit = PAGE - 2) {
-  for (let d = density, tries = 0; tries < 16; tries++) {
-    const items = layout.charts.map(c => ({w: Math.max(1, Math.ceil(c.size[0] * d)) + 1 + PAD * 2, h: Math.max(1, Math.ceil(c.size[1] * d)) + 1 + PAD * 2}));
+  for (let d = density, tries = 0; tries < 24; tries++) {
+    // pieces under two texels (window frames, ledges) share one texel with tiny neighbours
+    // within two texels of them: one light value each, which is all they can show
+    const cell = 2 / d, cells = new Map(), owner = new Int32Array(layout.charts.length).fill(-1), items = [], groups = [];
+    layout.charts.forEach((c, k) => {
+      if (c.size[0] * d < 2 && c.size[1] * d < 2) {
+        const key = c.center.map(v => Math.floor(v / cell)).join(',');
+        let g = cells.get(key); if (g === undefined) { g = items.length; cells.set(key, g); items.push({w: 1 + PAD * 2, h: 1 + PAD * 2}); groups.push(null); }
+        owner[k] = g;
+      } else { owner[k] = items.length; items.push({w: Math.max(1, Math.ceil(c.size[0] * d)) + 1 + PAD * 2, h: Math.max(1, Math.ceil(c.size[1] * d)) + 1 + PAD * 2}); groups.push(k); }
+    });
     const area = items.reduce((s, it) => s + it.w * it.h, 0), widest = Math.max(...items.map(it => it.w));
     const packed = shelfPack(items, Math.max(widest, Math.ceil(Math.sqrt(area) * 1.08)));
     // too big for a page: straight to the density that fits (the gaps round charts do not shrink)
     if (packed.width > limit || packed.height > limit) { d *= Math.min(0.9, 0.97 * limit / Math.max(packed.width, packed.height)); continue; }
     const uv = new Float32Array(layout.orig.length * 2);
-    layout.charts.forEach((c, k) => { const [ox, oy] = packed.at[k];
-      for (let i = c.first; i < c.first + c.count; i++) { uv[i * 2] = ox + PAD + 0.5 + (layout.flat[i * 2] - c.min[0]) * d; uv[i * 2 + 1] = oy + PAD + 0.5 + (layout.flat[i * 2 + 1] - c.min[1]) * d; } });
+    layout.charts.forEach((c, k) => { const g = owner[k], [ox, oy] = packed.at[g];
+      for (let i = c.first; i < c.first + c.count; i++) {
+        if (groups[g] === null) { uv[i * 2] = ox + PAD + 0.5; uv[i * 2 + 1] = oy + PAD + 0.5; }
+        else { uv[i * 2] = ox + PAD + 0.5 + (layout.flat[i * 2] - c.min[0]) * d; uv[i * 2 + 1] = oy + PAD + 0.5 + (layout.flat[i * 2 + 1] - c.min[1]) * d; }
+      } });
     return {uv, width: packed.width, height: packed.height, density: d};
   }
   return null;
@@ -220,27 +234,25 @@ export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, pro
     }
     entries.push({mesh, kind}); area += kind.layout.area;
   }
-  // the density that fills the pages, with room for the gaps round charts; lowered until it fits.
-  // A mesh too big for one page at that density (a ground for kilometres round) is capped at a
-  // page, so it does not take the detail from everything else.
+  // the highest density whose real packing fits the pages (gaps round charts included). A mesh too
+  // big for one page is capped at a page by packCharts, so it does not take the detail from the rest.
   if (grounds.length >= pages) throw new Error('The scene is too large for this light map size. Choose a larger size or hide layers.');
-  const budget = (pages - grounds.length) * PAGE * PAGE * 0.5, pageArea = (PAGE * 0.9) ** 2;
-  const used = d => entries.reduce((t, e) => t + Math.min(e.kind.layout.area * d * d, pageArea), 0);
-  let lo = 0.05, hi = 12;
-  if (used(hi) <= budget) lo = hi;
-  else for (let k = 0; k < 40; k++) { const mid = Math.sqrt(lo * hi); if (used(mid) > budget) hi = mid; else lo = mid; }
-  let density = lo;
-  for (let attempt = 0; attempt < 14; attempt++, density *= 0.85) {
-    progress(`Packing light maps (${density.toFixed(2)} texels a metre)…`); await new Promise(r => setTimeout(r, 0));
-    for (const kind of kinds.values()) kind.block = packCharts(kind.layout, density);
-    if ([...kinds.values()].some(k => !k.block)) continue;
-    const blocks = entries.map(e => ({w: e.kind.block.width, h: e.kind.block.height}));
-    // pages filled one after another with shelves
-    const placed = placeOnPages(blocks);
-    if (placed.pages + grounds.length > pages) continue;
+  const free = pages - grounds.length;
+  const attempt = d => {
+    for (const kind of kinds.values()) { kind.block = packCharts(kind.layout, d); if (!kind.block) return null; }
+    const blocks = entries.map(e => ({w: e.kind.block.width, h: e.kind.block.height})), placed = placeOnPages(blocks);
+    return placed.pages <= free ? {placed, blocks} : null;
+  };
+  let lo = 0.02, hi = 12, fit = attempt(hi), density = hi;
+  if (!fit) {
+    for (let k = 0; k < 18; k++) { progress(`Packing light maps (${Math.sqrt(lo * hi).toFixed(2)} texels a metre)…`); await new Promise(r => setTimeout(r, 0));
+      const mid = Math.sqrt(lo * hi); if (attempt(mid)) lo = mid; else hi = mid; if (hi / lo < 1.04) break; }
+    density = lo; fit = attempt(lo);
+  }
+  if (fit) {
+    const {placed, blocks} = fit;
     for (const kind of kinds.values()) kind.geometry = bakedGeometry(THREE, kind.source, kind.layout, kind.block);
     entries.forEach((e, i) => { e.page = placed.at[i][0]; e.rect = [placed.at[i][1], placed.at[i][2], blocks[i].w, blocks[i].h]; });
-    // grounds: a page each, after the others
     grounds.forEach((mesh, k) => entries.push({mesh, kind: {geometry: regionGeometry(THREE, mesh, regions.box), region: true}, page: placed.pages + k, rect: [0, 0, PAGE, PAGE]}));
     return {entries, kinds, pages: placed.pages + grounds.length, density, area, groundDensity: regions.box ? PAGE / regions.box.size : 0};
   }
