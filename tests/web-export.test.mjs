@@ -185,4 +185,20 @@ await test('an initially saved HDRI stays HDRI when sun direction or height is e
   }finally{globalThis.document=before;}
 });
 
+
+await test('mobile adaptive resolution resizes the canvas before drawing the frame', async () => {
+  const fs = await import('node:fs/promises');
+  const viewer = await fs.readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+  const start = viewer.indexOf('renderer.setAnimationLoop(now => {');
+  const end = viewer.indexOf('\\n    });', start);
+  assert(start >= 0 && end > start, 'viewer animation loop exists');
+  const loop = viewer.slice(start, end);
+  const frameCalls = [...loop.matchAll(/mobileKit\\?\\.frame\\(now\\)/g)].map(m => m.index);
+  const renderCalls = [...loop.matchAll(/present\\(\\)/g)].map(m => m.index);
+  assert.equal(frameCalls.length, 2, 'both camera-animation paths apply mobile frame adaptation');
+  assert.equal(renderCalls.length, 2, 'both camera-animation paths present a frame');
+  assert(frameCalls[0] < renderCalls[0], 'hero/floor camera path resizes before drawing');
+  assert(frameCalls[1] < renderCalls[1], 'normal camera path resizes before drawing');
+});
+
 console.log(`${count} web export tests passed`);
