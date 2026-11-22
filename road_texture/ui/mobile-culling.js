@@ -3,7 +3,7 @@
 export function createMobileSceneCuller(THREE, selection, options = {}) {
   let maxDistance = Math.max(100, Number(options.maxDistance) || 1400);
   const cellSize = Math.max(24, Number(options.cellSize) || 96);
-  const updateInterval = Math.max(50, Number(options.updateInterval) || 120);
+  const updateInterval = Math.max(16, Number(options.updateInterval) || 120);
   const padding = Math.max(0, Number(options.padding) || 24);
   const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
   const transitionDistance = Math.max(0, Number(options.transitionDistance ?? 3));
