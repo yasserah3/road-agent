@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {createMobileSceneCuller} from '../road_texture/ui/mobile-culling.js';
 function fixture() {
- const scene=new THREE.Scene(),visible=new Map(),rows=[['near',[0,0,-20]],['far',[0,0,-1800]],['side',[1800,0,0]]];
+ const scene=new THREE.Scene(),visible=new Map(),rows=[['near',[0,0,-20]],['far',[0,0,-1800]],['side',[300,0,0]]];
  for(const [id,p] of rows){const root=new THREE.Group();root.userData.road_object={id};root.position.set(...p);root.add(new THREE.Mesh(new THREE.BoxGeometry(12,12,12),new THREE.MeshBasicMaterial()));scene.add(root);visible.set(id,true);}
  const selection={list:()=>rows.map(([id])=>({id})),roots:id=>[scene.children.find(r=>r.userData.road_object.id===id)],setCulled(id,v){visible.set(id,!v);}};
  const camera=new THREE.PerspectiveCamera(60,1,.1,5000);camera.position.set(0,2,0);camera.lookAt(0,2,-10);camera.updateMatrixWorld();return {scene,selection,visible,camera};
