@@ -54,7 +54,7 @@ test('the phone state leaves out plant full-detail levels and keeps the desktop 
   {uuid:'l2',type:'Group',name:'LOD2',children:[{uuid:'m2',type:'Mesh',geometry:'g2',material:'mat'},{uuid:'m2b',type:'Mesh',geometry:'shared',material:'mat'}]},
   {uuid:'imp',type:'Mesh',name:'Impostor',geometry:'gi',material:'mat'}]};
  template.children[0].children.push({uuid:'m0b',type:'Mesh',geometry:'shared',material:'mat'});
- const house={uuid:'h',type:'Mesh',name:'House',geometry:'gh',material:'mat',userData:{road_object:{id:'h1'}}};
+ const house={uuid:'h',type:'Mesh',name:'House',geometry:'gh',material:'mat',matrix:[1,0,0,0,0,1,0,0,0,0,1,0,10,0,20,1],userData:{road_object:{id:'h1'}}};
  const state={format:'road-agent-web',propertyImages:{h1:'data:image/jpeg;base64,AAAA'},scene:{object:{uuid:'root',type:'Scene',children:[template,house]},
   geometries:['g0','g1','g2','gi','gh','shared'].map(uuid=>({uuid,type:'BufferGeometry',userData:{rtaMesh:'k'+uuid}})),
   rtaMeshes:Object.fromEntries(['g0','g1','g2','gi','gh','shared'].map(u=>['k'+u,{v:1,data:'desktop-'+u}])),images:[{uuid:'i',url:'data:image/png;base64,AAAA'}]}};
@@ -64,11 +64,21 @@ test('the phone state leaves out plant full-detail levels and keeps the desktop 
  const oak=lite.scene.object.children[0];
  assert.deepEqual(oak.children.map(c=>c.name),['LOD1','LOD2','Impostor']);
  assert.deepEqual(oak.userData.rta_foliage.distances,[200,450,2500]);
- assert.deepEqual(lite.scene.geometries.map(g=>g.uuid).sort(),['g1','g2','gh','gi','shared']);
+ assert.deepEqual(lite.scene.geometries.map(g=>g.uuid).sort(),['g1','g2','gh','gh__rta_lod_low','gi','shared']);
  assert.equal(lite.scene.rtaMeshes.kg0,undefined);assert.equal(lite.scene.rtaMeshes.kshared.data,'desktop-shared');
- assert.equal(lite.scene.rtaMeshes.kgh.data,'phone-gh');assert.equal(lite.scene.rtaMeshes.kg1.data,'desktop-g1');
- assert.deepEqual(lite.phone,{simplifiedMeshes:1,trianglesBefore:100,trianglesAfter:40,imagesResized:0,plantsLighter:1,geometriesLeftOut:1});
- assert.equal(lite.scene.object.children[1].userData.road_object.id,'h1');
+ const housePair=lite.scene.object.children[1];
+ assert.equal(housePair.userData.road_object.id,'h1');
+ assert.equal(housePair.userData.rta_lod_pair.full,housePair.children[0].uuid);
+ assert.equal(housePair.userData.rta_lod_pair.low,housePair.children[1].uuid);
+ assert.deepEqual(housePair.matrix,house.matrix,'the logical object retains its world transform');
+ assert.deepEqual(housePair.children[0].matrix,[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],'the full mesh is identity-local under the wrapper');
+ assert.equal(housePair.children[0].name,'House','the original full-detail mesh name is preserved');
+ assert.equal(housePair.children[1].name,'House · Low detail');
+ assert.equal(housePair.children[1].visible,false);
+ assert.equal(lite.scene.rtaMeshes.kgh.data,'desktop-gh','full detail keeps its original packed geometry');
+ assert.equal(lite.scene.rtaMeshes.kgh__rta_lod_low.data,'phone-gh','the low proxy uses the simplified packed geometry');
+ assert.equal(lite.scene.rtaMeshes.kg1.data,'desktop-g1');
+ assert.deepEqual(lite.phone,{simplifiedMeshes:1,trianglesBefore:100,trianglesAfter:40,pairedLodObjects:1,pairedLodMeshes:1,imagesResized:0,plantsLighter:1,geometriesLeftOut:1});
 });
 
 test('a plant with one level keeps it',async()=>{
@@ -111,4 +121,14 @@ test('unpacking with release decodes the same meshes, a mesh shared by two geome
  const json=()=>({geometries:[{uuid:'a',userData:{rtaMesh:'k'}},{uuid:'b',userData:{rtaMesh:'k'}}],rtaMeshes:{k:{...packed}}});
  const plain=await unpackMeshes(json()),source=json(),progress=[],freed=await unpackMeshes(source,f=>progress.push(f),{release:true});
  assert.deepEqual(freed,plain);assert.equal(freed.geometries[1].data,freed.geometries[0].data);assert.equal(source.rtaMeshes,undefined);
+});
+
+test('paired LOD skips instanced and skinned object roots',async()=>{
+ const object={uuid:'instance',type:'InstancedMesh',name:'Repeated assets',geometry:'g',material:'m',userData:{road_object:{id:'repeated'}}};
+ const state={scene:{object:{uuid:'root',type:'Scene',children:[object]},geometries:[{uuid:'g',type:'BufferGeometry',userData:{rtaMesh:'mesh'}}],rtaMeshes:{mesh:{data:'full'}},images:[]}};
+ const lite=await lightenForPhone(state,{packs:{mesh:{data:'simplified'}},before:100,after:25});
+ assert.equal(lite.phone.pairedLodObjects,0);
+ assert.equal(lite.scene.object.children[0].type,'InstancedMesh');
+ assert.equal(lite.scene.object.children[0].userData.road_object.id,'repeated');
+ assert.equal(lite.scene.rtaMeshes.mesh.data,'simplified','unsupported roots retain the existing phone simplification path');
 });
