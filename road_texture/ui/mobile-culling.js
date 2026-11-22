@@ -6,7 +6,7 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
   const updateInterval = Math.max(50, Number(options.updateInterval) || 120);
   const padding = Math.max(0, Number(options.padding) || 24);
   const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
-  const cells = new Map(), entries = new Map();
+  const cells = new Map(), entries = new Set();
   const bounds = new THREE.Box3(), frustum = new THREE.Frustum();
   const cameraPosition = new THREE.Vector3(), viewProjection = new THREE.Matrix4(), lastCamera = new THREE.Matrix4(), lastProjection = new THREE.Matrix4();
   let lastUpdate = -Infinity, disposed = false, hasCamera = false, dirty = true;
@@ -19,7 +19,20 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     if (bounds.isEmpty()) continue;
     const center = bounds.getCenter(new THREE.Vector3()), key = Math.floor(center.x / cellSize) + ':' + Math.floor(center.z / cellSize);
     let cell = cells.get(key); if (!cell) cells.set(key, cell = {entries: [], bounds: new THREE.Box3()});
-    cell.entries.push({id: info.id}); cell.bounds.union(bounds); entries.set(info.id, true);
+    cell.entries.push({id: info.id}); cell.bounds.union(bounds); entries.add(info.id);
+  }
+  // System-generated road GLBs are separate groups and can be culled as whole chunks too.
+  const roadRoots = [];
+  if (options.scene) options.scene.traverse(node => {
+    if (!node.userData?.rta_system_road) return;
+    for (let parent = node.parent; parent; parent = parent.parent) if (parent.userData?.rta_system_road) return;
+    roadRoots.push(node);
+  });
+  for (const root of roadRoots) {
+    bounds.setFromObject(root); if (bounds.isEmpty()) continue;
+    const center = bounds.getCenter(new THREE.Vector3()), key = Math.floor(center.x / cellSize) + ':' + Math.floor(center.z / cellSize);
+    let cell = cells.get(key); if (!cell) cells.set(key, cell = {entries: [], bounds: new THREE.Box3()});
+    cell.entries.push({root, originalVisible: root.visible}); cell.bounds.union(bounds); entries.add(root);
   }
   const groups = [...cells.values()].map(cell => { const expanded = cell.bounds.clone(); expanded.min.addScalar(-padding); expanded.max.addScalar(padding); return {entries: cell.entries, sphere: expanded.getBoundingSphere(new THREE.Sphere())}; });
   function update(now = 0, camera) {
@@ -31,10 +44,10 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     for (const group of groups) {
       const distance = cameraPosition.distanceTo(group.sphere.center);
       const hidden = distance - group.sphere.radius > maxDistance || (distance - group.sphere.radius > nearKeep && !frustum.intersectsSphere(group.sphere));
-      for (const entry of group.entries) selection.setCulled(entry.id, hidden);
+      for (const entry of group.entries) { if (entry.id !== undefined) selection.setCulled(entry.id, hidden); else entry.root.visible = entry.originalVisible && !hidden; }
     }
     return true;
   }
   return {update, setMaxDistance(value) { const next = Math.max(100, Number(value) || maxDistance); if (next !== maxDistance) { maxDistance = next; dirty = true; } }, get stats() { return {objects: entries.size, cells: groups.length, maxDistance}; },
-    dispose() { if (disposed) return; disposed = true; for (const id of entries.keys()) selection.setCulled(id, false); entries.clear(); cells.clear(); groups.length = 0; }};
+    dispose() { if (disposed) return; disposed = true; for (const entry of entries) { if (typeof entry === 'string') selection.setCulled(entry, false); else entry.visible = true; } entries.clear(); cells.clear(); groups.length = 0; }};
 }
