@@ -298,12 +298,16 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
  const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{})});
  if(!cascades)return {tick(){return false;},invalidate(){}};
- let wasDynamic=false;
+ let wasDynamic=false,lastDynamicDraw=0;
+ // Mobile GPUs cannot sustain a full cascaded-shadow redraw on every animation frame.
+ // A caller may set dynamicInterval (ms); desktop keeps its original every-frame behavior.
+ const dynamicInterval=Math.max(0,Number(options.dynamicInterval)||0);
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
- return {cascades,dispose(){cascades.dispose();},invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();},tick({dynamic=false}={}){
-  const changed=cascades.update();
-  if(dynamic||dynamic!==wasDynamic)cascades.redrawAll();
-  wasDynamic=dynamic;return changed||dynamic;
+ return {cascades,dispose(){cascades.dispose();},invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();lastDynamicDraw=performance.now();},tick({dynamic=false}={}){
+  const changed=cascades.update(),now=performance.now();
+  const dynamicDue=dynamic&&(!dynamicInterval||now-lastDynamicDraw>=dynamicInterval);
+  if(dynamicDue||dynamic!==wasDynamic){cascades.redrawAll();lastDynamicDraw=now;}
+  wasDynamic=dynamic;return changed||dynamicDue;
  }};
 }
 

@@ -91,3 +91,13 @@ test('Apply changes mobile quality in-place and never reloads the Android conten
  assert.doesNotMatch(apply, /location\\.reload|location\\.hash|history\\.replaceState|reloadAt/);
  assert.match(apply, /store\\(\\)\\?\\.setItem\\(KEY, chosen\\)/);
 });
+
+
+test('mobile cascaded shadows are throttled instead of redrawn every animation frame', async () => {
+ const fs = await import('node:fs/promises');
+ const lighting = await fs.readFile(new URL('../road_texture/ui/web-lighting.js', import.meta.url), 'utf8');
+ const viewer = await fs.readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+ assert.match(lighting, /dynamicInterval=Math\.max\(0,Number\(options\.dynamicInterval\)\|\|0\)/);
+ assert.match(lighting, /now-lastDynamicDraw>=dynamicInterval/);
+ assert.match(viewer, /mapSize: mobileQ\.mapSize, dynamicInterval: 200/);
+});
