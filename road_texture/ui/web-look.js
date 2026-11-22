@@ -153,7 +153,7 @@ export function captureLook(settings, lut){
 // The exported viewer: the scene renders into a high-precision picture, then the look turns it
 // into the final picture. It reads the renderer's exposure every frame, so lighting changes
 // (time of day, sky, exposure) keep the look.
-export function createWebLook(THREE, renderer, look){
+export function createWebLook(THREE, renderer, look, {mobile = false} = {}){
   if(!look?.settings) return null;
   const uniforms = lookUniforms(), settings = applyLookSettings(uniforms, look.settings);
   let lut = null;
@@ -171,7 +171,9 @@ export function createWebLook(THREE, renderer, look){
   quad.geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
   quad.frustumCulled = false;
   const size = new THREE.Vector2();
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+  // Mobile GPUs pay a large memory/bandwidth cost for a multisampled HDR intermediate.
+  // The final full-screen pass has no geometry edges of its own, so keep MSAA on desktop only.
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: mobile ? 0 : 4 });
   let frame = 0;
   return {
     settings,
