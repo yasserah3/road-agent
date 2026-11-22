@@ -382,7 +382,7 @@ async function viewerRuntime() {
     };
     if (!data.progressivePackage) await setupPlants();
     window.addEventListener('road-package-ready', setupPlants);
-    window.addEventListener('pagehide',event=>{if(!event.persisted){lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
+    window.addEventListener('pagehide',event=>{if(!event.persisted){mobileCuller?.dispose();lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
     const mode = document.getElementById('mode');
     const clearKeys = () => keys.clear();
