@@ -450,7 +450,7 @@ async function viewerRuntime() {
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();plantFields?.update(camera);mobileCuller?.update(now,camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});present();return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();plantFields?.update(camera);mobileCuller?.update(now,camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});mobileKit?.frame(now);present();return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       if (free) {
@@ -469,8 +469,10 @@ async function viewerRuntime() {
       depth.update();
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
-      present();
+      // Adaptive DPR changes resize (and clear) the WebGL drawing buffer. Apply them before
+      // presenting this frame so the canvas is never left blank until the next animation tick.
       mobileKit?.frame(now);
+      present();
     });
     setFree(false);
     if(mobileModule)mobileKit=mobileModule.setupMobileViewer({THREE,renderer,camera,controls,navigation,isFree:()=>free,setFree,quality:mobileLevel,onQualityChange:async(level,q)=>{
