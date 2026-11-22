@@ -93,6 +93,11 @@ test('Apply changes mobile quality in-place and never reloads the Android conten
 });
 
 
+test('mobile UI avoids backdrop-filter layers over the animated WebGL canvas', () => {
+ assert.match(MOBILE_CSS, /\\.glass\\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
+ assert.match(MOBILE_CSS, /#rtaStick\\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
+});
+
 test('mobile cascaded shadows are throttled instead of redrawn every animation frame', async () => {
  const fs = await import('node:fs/promises');
  const lighting = await fs.readFile(new URL('../road_texture/ui/web-lighting.js', import.meta.url), 'utf8');
