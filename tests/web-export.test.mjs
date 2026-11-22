@@ -96,7 +96,6 @@ await test('HDRI packing embeds background, environment, preview and attribution
   }finally{globalThis.document=before;}
 });
 
-console.log(`${count} web export tests passed`);
 let bakedFixture;
 await test('baked HDR maps keep their exact GPU values, height data and projection', async () => {
   const bake = {time:'day', map:{width:8,height:8,texture:{type:THREE.HalfFloatType}}, matrix:new THREE.Matrix4().set(1/70,0,0,0.5, 0,0,1/24,0.5, 0,1,0,0, 0,0,0,1), tol:[0.04,0.08], base:0, walls:null};
@@ -185,3 +184,5 @@ await test('an initially saved HDRI stays HDRI when sun direction or height is e
     lighting.dispose();
   }finally{globalThis.document=before;}
 });
+
+console.log(`${count} web export tests passed`);
