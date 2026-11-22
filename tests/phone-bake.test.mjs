@@ -84,3 +84,11 @@ test('the fingerprint changes when a mesh moves or the sky changes',()=>{
  const a=sceneFingerprint([root],'sky');m.position.x=1;m.updateMatrixWorld(true);
  assert.notEqual(sceneFingerprint([root],'sky'),a);assert.notEqual(sceneFingerprint([root],'other'),sceneFingerprint([root],'sky'));
 });
+
+test('a city of many detailed house copies fits every light map size',async()=>{
+ const {mergeGeometries}=await import('../road_texture/ui/vendor/three/addons/utils/BufferGeometryUtils.js');
+ const parts=[new THREE.BoxGeometry(10,9,8).translate(0,4.5,0),new THREE.BoxGeometry(11,1,9).translate(0,9.5,0)];
+ for(let i=0;i<80;i++)parts.push(new THREE.BoxGeometry(0.9,1.3,0.15).translate(-4+(i%8)*1.1,1.5+Math.floor(i/8)%3*2.6,4.1*(i<40?1:-1)));
+ const house=mergeGeometries(parts.map(p=>p.toNonIndexed()),false),houses=Array.from({length:600},(_,i)=>mesh(house,(i%30)*20,Math.floor(i/30)*20));
+ for(const pages of [4,8,16]){const lay=await layoutScene(THREE,houses,{pages,simplify:false});assert(lay.pages<=pages&&lay.density>0.5,`${pages}: ${lay.pages} pages at ${lay.density}`);}
+});
