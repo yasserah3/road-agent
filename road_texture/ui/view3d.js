@@ -3394,7 +3394,7 @@ async function exportWebScene(target) {
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});
       const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
-      const phoneNote=phoneSummary(lite,phone.size);
+      const phoneNote=(usePhoneBake?'Baked light: used (the sun stays live). ':phoneBake?'Baked light: not used, the scene or the sky changed since the bake (bake again). ':'')+phoneSummary(lite,phone.size);
       if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
       else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
       return;

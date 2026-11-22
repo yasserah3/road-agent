@@ -92,3 +92,12 @@ test('a city of many detailed house copies fits every light map size',async()=>{
  const house=mergeGeometries(parts.map(p=>p.toNonIndexed()),false),houses=Array.from({length:600},(_,i)=>mesh(house,(i%30)*20,Math.floor(i/30)*20));
  for(const pages of [4,8,16]){const lay=await layoutScene(THREE,houses,{pages,simplify:false});assert(lay.pages<=pages&&lay.density>0.5,`${pages}: ${lay.pages} pages at ${lay.density}`);}
 });
+
+test('a mesh with hundreds of thousands of separate pieces lays out (no call stack overflow)',async()=>{
+ // 200,000 separate triangles facing every way: one chart each
+ const n=200000,pos=new Float32Array(n*9);
+ for(let i=0;i<n;i++){const x=(i%500)*2,z=Math.floor(i/500)*2,a=i*2.399;pos.set([x,0,z,x+Math.cos(a),1,z+Math.sin(a),x,1.3,z+0.4],i*9);}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+ const lay=await layoutScene(THREE,[mesh(g)],{pages:8,simplify:false});
+ assert(lay.pages>=1&&lay.pages<=8);
+});
