@@ -54,6 +54,9 @@ body:not(.rta-walk) #rtaStick,body:not(.rta-walk) #rtaLift,body.rta-sheet #rtaSt
 #rtaQualityClose{position:absolute;right:8px;top:8px}
 #rtaQualityPanel p{font-size:12px;color:#b3c6d8;line-height:1.5}
 #rtaQualityApply{width:100%;background:#1688ba;margin-top:6px}
+/* Android Chrome can flash the entire page when a live WebGL canvas is sampled by fixed backdrop-filter layers. Keep mobile controls on ordinary opaque compositor layers instead. */
+.glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:#15212cf2}
+#rtaStick{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background:#15212cdb}
 `;
 
 // Low, Medium and High: what each costs the phone.
