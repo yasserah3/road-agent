@@ -7,7 +7,6 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
   const padding = Math.max(0, Number(options.padding) || 24);
   const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
   const transitionDistance = Math.max(0, Number(options.transitionDistance ?? 3));
-  const settleDelay = Math.max(0, Number(options.settleDelay ?? 180));
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || 96));
   const lodGrace = Number.isFinite(+options.lodGrace) ? Math.max(0, +options.lodGrace) : 3;
   const lodHysteresis = Number.isFinite(+options.lodHysteresis) ? Math.max(0, +options.lodHysteresis) : 0.35;
@@ -15,7 +14,7 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
   const bounds = new THREE.Box3(), frustum = new THREE.Frustum();
   const cameraPosition = new THREE.Vector3(), viewProjection = new THREE.Matrix4();
   const lastCamera = new THREE.Matrix4(), lastProjection = new THREE.Matrix4();
-  let lastUpdate = -Infinity, motionAt = -Infinity, disposed = false, hasCamera = false;
+  let lastUpdate = -Infinity, disposed = false, hasCamera = false;
   let dirty = true, pendingGroups = null, pendingIndex = 0;
   for (const info of selection.list()) {
     const roots = selection.roots(info.id) || [];
@@ -77,22 +76,24 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     if (disposed || !camera) return false;
     camera.updateMatrixWorld();
     const moved = !hasCamera || !lastCamera.equals(camera.matrixWorld) || !lastProjection.equals(camera.projectionMatrix);
-    if (moved) {
-      hasCamera = true; lastCamera.copy(camera.matrixWorld); lastProjection.copy(camera.projectionMatrix);
-      motionAt = now; dirty = true; pendingGroups = null; pendingIndex = 0;
-      return false;
-    }
     if (now - lastUpdate < updateInterval) return false;
     lastUpdate = now;
-    if (!dirty && !pendingGroups) return false;
-    // Wait until orbit/pan/zoom has stopped before doing visibility work.
-    if (motionAt !== -Infinity && now - motionAt < settleDelay) return false;
-    if (!pendingGroups) {
-      cameraPosition.setFromMatrixPosition(camera.matrixWorld);
-      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      frustum.setFromProjectionMatrix(viewProjection);
-      pendingGroups = groups; pendingIndex = 0;
+    if (moved) {
+      hasCamera = true;
+      lastCamera.copy(camera.matrixWorld);
+      lastProjection.copy(camera.projectionMatrix);
+      dirty = true;
+      // Do not restart an active batch on every orbit frame. That would starve
+      // later cells while the camera is moving. The current frustum is refreshed
+      // each update and the cursor continues through the whole scene.
+      if (!pendingGroups) { pendingGroups = groups; pendingIndex = 0; }
     }
+    if (!dirty && !pendingGroups) return false;
+    // Always evaluate against the latest camera pose, including during orbit.
+    cameraPosition.setFromMatrixPosition(camera.matrixWorld);
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(viewProjection);
+    if (!pendingGroups) { pendingGroups = groups; pendingIndex = 0; }
     const end = Math.min(groups.length, pendingIndex + batchSize);
     for (; pendingIndex < end; pendingIndex++) {
       const group = groups[pendingIndex], distance = cameraPosition.distanceTo(group.sphere.center);
@@ -113,7 +114,7 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
     update,
     setMaxDistance(value) {
       const next = Math.max(100, Number(value) || maxDistance);
-      if (next !== maxDistance) { maxDistance = next; dirty = true; pendingGroups = null; pendingIndex = 0; motionAt = -Infinity; }
+      if (next !== maxDistance) { maxDistance = next; dirty = true; pendingGroups = groups; pendingIndex = 0; }
     },
     get pending() { return dirty || !!pendingGroups; },
     get stats() { return {objects: entries.size, cells: groups.length, maxDistance, pending: dirty || !!pendingGroups, lodPairs: lodPairs.length, lodGrace}; },
