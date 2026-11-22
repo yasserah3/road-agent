@@ -4,9 +4,44 @@ import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {createMobileSceneCuller} from '../road_texture/ui/mobile-culling.js';
 function fixture() {
  const scene=new THREE.Scene(),visible=new Map(),rows=[['near',[0,0,-20]],['far',[0,0,-1800]],['side',[300,0,0]]];
- for(const [id,p] of rows){const root=new THREE.Group();root.userData.road_object={id};root.position.set(...p);root.add(new THREE.Mesh(new THREE.BoxGeometry(12,12,12),new THREE.MeshBasicMaterial()));scene.add(root);visible.set(id,true);} const road=new THREE.Group();road.userData.rta_system_road=true;road.position.set(300,0,0);road.add(new THREE.Mesh(new THREE.BoxGeometry(80,1,8),new THREE.MeshBasicMaterial()));scene.add(road);visible.set('road',true);
+ for(const [id,p] of rows){const root=new THREE.Group();root.userData.road_object={id};root.position.set(...p);root.add(new THREE.Mesh(new THREE.BoxGeometry(12,12,12),new THREE.MeshBasicMaterial()));scene.add(root);visible.set(id,true);}
+ const road=new THREE.Group();road.userData.rta_system_road=true;road.position.set(300,0,0);road.add(new THREE.Mesh(new THREE.BoxGeometry(80,1,8),new THREE.MeshBasicMaterial()));scene.add(road);visible.set('road',true);
  const selection={list:()=>rows.map(([id])=>({id})),roots:id=>[scene.children.find(r=>r.userData.road_object.id===id)],setCulled(id,v){visible.set(id,!v);}};
  const camera=new THREE.PerspectiveCamera(60,1,.1,5000);camera.position.set(0,2,0);camera.lookAt(0,2,-10);camera.updateMatrixWorld();return {scene,selection,visible,camera};
 }
-test('mobile culling keeps nearby objects and hides distant or off-screen cells',()=>{const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{scene:f.scene,maxDistance:900,updateInterval:50});assert.equal(c.stats.objects,4);assert.equal(c.update(100,f.camera),true);assert.equal(f.visible.get('near'),true);assert.equal(f.visible.get('far'),false);assert.equal(f.visible.get('side'),false);assert.equal(f.scene.children.find(r=>r.userData.rta_system_road).visible,false);c.dispose();assert.equal(f.visible.get('far'),true);assert.equal(f.visible.get('side'),true);assert.equal(f.scene.children.find(r=>r.userData.rta_system_road).visible,true);});
-test('culler throttles updates and accepts a new quality distance',()=>{const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{updateInterval:120});assert.equal(c.update(100,f.camera),true);assert.equal(c.update(150,f.camera),false);c.setMaxDistance(700);assert.equal(c.stats.maxDistance,700);assert.equal(c.update(230,f.camera),true);c.dispose();});
+test('mobile culling waits for a stable camera and then hides distant or off-screen cells',()=>{
+ const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{scene:f.scene,maxDistance:900,updateInterval:50,settleDelay:180});
+ assert.equal(c.stats.objects,4);assert.equal(c.update(100,f.camera),false);assert.equal(c.pending,true);
+ assert.equal(c.update(279,f.camera),false);assert.equal(f.visible.get('far'),true);
+ assert.equal(c.update(280,f.camera),true);assert.equal(c.pending,false);
+ assert.equal(f.visible.get('near'),true);assert.equal(f.visible.get('far'),false);assert.equal(f.visible.get('side'),false);
+ assert.equal(f.scene.children.find(r=>r.userData.rta_system_road).visible,false);
+ c.dispose();assert.equal(f.visible.get('far'),true);assert.equal(f.visible.get('side'),true);assert.equal(f.scene.children.find(r=>r.userData.rta_system_road).visible,true);
+});
+test('camera rotation cancels an in-progress sweep without changing visibility during the gesture',()=>{
+ const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{scene:f.scene,updateInterval:50,settleDelay:100,batchSize:1});
+ c.update(0,f.camera);c.update(100,f.camera);assert.equal(c.pending,true);
+ c.update(150,f.camera);assert.equal(c.pending,true);
+ f.camera.lookAt(10,2,-10);f.camera.updateMatrixWorld();
+ assert.equal(c.update(200,f.camera),false);assert.equal(f.visible.get('side'),true);
+ assert.equal(c.update(250,f.camera),false);assert.equal(f.visible.get('side'),true);
+ assert.equal(c.update(300,f.camera),true);assert.equal(c.pending,true);
+ assert.equal(c.update(350,f.camera),true);assert.equal(c.pending,true);
+ assert.equal(c.update(400,f.camera),true);assert.equal(c.pending,false);
+ c.dispose();
+});
+test('three metre view-edge margin keeps nearby off-screen objects resident',()=>{
+ const scene=new THREE.Scene(),root=new THREE.Group();root.userData.road_object={id:'edge'};root.position.set(60.5,0,-100);root.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial()));scene.add(root);
+ const visible=new Map([['edge',true]]),selection={list:()=>[{id:'edge'}],roots:()=>[root],setCulled(id,v){visible.set(id,!v);}};
+ const camera=new THREE.PerspectiveCamera(60,1,.1,1000);camera.position.set(0,0,0);camera.lookAt(0,0,-1);camera.updateMatrixWorld();
+ const c=createMobileSceneCuller(THREE,selection,{updateInterval:16,settleDelay:0,transitionDistance:3});
+ c.update(0,camera);c.update(16,camera);assert.equal(visible.get('edge'),true);c.dispose();
+});
+test('culler applies large scenes in bounded batches and accepts a new quality distance',()=>{
+ const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{updateInterval:50,settleDelay:0,batchSize:1});
+ c.update(0,f.camera);assert.equal(c.update(50,f.camera),true);assert.equal(c.pending,true);
+ assert.equal(c.update(100,f.camera),true);assert.equal(c.pending,true);
+ assert.equal(c.update(150,f.camera),true);assert.equal(c.pending,false);
+ c.setMaxDistance(700);assert.equal(c.stats.maxDistance,700);assert.equal(c.pending,true);
+ assert.equal(c.update(200,f.camera),true);c.dispose();
+});

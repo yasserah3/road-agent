@@ -446,7 +446,7 @@ async function viewerRuntime() {
     renderer.setAnimationLoop(now => {
       if(document.hidden){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
-      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen,animated:waterTextures.size>0})){before=now;return;}
+      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0})){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
