@@ -158,12 +158,15 @@ await test('portable HTML safely embeds scene, dependencies, license and extensi
   const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory, {recursive: true});
   await writeFile(new URL('road-scene.html', directory), html);
 });
-await test('mobile shadow update throttle limits camera-dependent cascade fitting', async () => {
+await test('mobile shadow cascade fitting follows camera movement at responsive cadence', async () => {
   const {createShadowUpdateThrottle}=await import('../road_texture/ui/web-lighting.js');
-  const due=createShadowUpdateThrottle(200);
-  assert.equal(due(1000),true); assert.equal(due(1050),false); assert.equal(due(1199),false);
-  assert.equal(due(1200),true); assert.equal(due(1250),false); assert.equal(due(1400),true);
+  const due=createShadowUpdateThrottle(33);
+  assert.equal(due(1000),true); assert.equal(due(1016),false); assert.equal(due(1032),false);
+  assert.equal(due(1033),true); assert.equal(due(1049),false); assert.equal(due(1066),true);
   const desktop=createShadowUpdateThrottle(0); assert.equal(desktop(0),true); assert.equal(desktop(1),true);
+  const source=await readFile(new URL('../road_texture/ui/web-export.js',import.meta.url),'utf8');
+  assert.match(source,/dynamicInterval:\s*200,\s*updateInterval:\s*33/,'initial mobile shadow setup uses live camera cadence');
+  assert.match(source,/dynamicInterval:200,updateInterval:33/,'quality changes preserve live camera shadow cadence');
 });
 
 await test('an initially saved HDRI stays HDRI when sun direction or height is edited', async () => {
