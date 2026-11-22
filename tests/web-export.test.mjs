@@ -190,11 +190,11 @@ await test('mobile adaptive resolution resizes the canvas before drawing the fra
   const fs = await import('node:fs/promises');
   const viewer = await fs.readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
   const start = viewer.indexOf('renderer.setAnimationLoop(now => {');
-  const end = viewer.indexOf('\\n    });', start);
+  const end = viewer.indexOf('\n    });', start);
   assert(start >= 0 && end > start, 'viewer animation loop exists');
   const loop = viewer.slice(start, end);
-  const frameCalls = [...loop.matchAll(/mobileKit\\?\\.frame\\(now\\)/g)].map(m => m.index);
-  const renderCalls = [...loop.matchAll(/present\\(\\)/g)].map(m => m.index);
+  const frameCalls = [...loop.matchAll(/mobileKit\?\.frame\(now\)/g)].map(m => m.index);
+  const renderCalls = [...loop.matchAll(/present\(\)/g)].map(m => m.index);
   assert.equal(frameCalls.length, 2, 'both camera-animation paths apply mobile frame adaptation');
   assert.equal(renderCalls.length, 2, 'both camera-animation paths present a frame');
   assert(frameCalls[0] < renderCalls[0], 'hero/floor camera path resizes before drawing');
