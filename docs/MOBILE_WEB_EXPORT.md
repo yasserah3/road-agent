@@ -79,6 +79,12 @@ Making the phone copy adds a little export time (35 to 50 s for a 6-million-tria
 The **Folder ZIP** keeps one shared copy of the scene for both pages, so its mobile page is not made
 lighter. Use the Mobile version section to put a scene on a phone.
 
+## Baked light
+
+For smooth phones with good shadows, bake the sky's light first with **Bake light for the phone**
+(Mobile version section). The sun stays live and movable, and its shadow is drawn only when it
+changes. See `docs/PHONE_BAKE.md`.
+
 ## Opening on a phone
 
 - **Progress.** "Opening your scene…" shows a percentage while the file is read.
