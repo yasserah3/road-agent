@@ -44,6 +44,7 @@ import {createTrafficPanel} from './traffic-panel.js';
 import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
+import { packPhoneMeshes, lightenForPhone, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3253,6 +3254,14 @@ $('#webTextureCompression').addEventListener('change',()=>queueTextureWarmup(wor
 $('#webTextureSize').addEventListener('change',()=>queueTextureWarmup(world));
 // target 'desktop': the Desktop version section (folder ZIP or single HTML, with the mobile page when
 // ticked); 'mobile': the Mobile version section (one HTML file, downloaded or saved to the network folder).
+// One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
+function phoneSummary(lite,bytes){
+  const p=lite.phone||{},mb=phoneMemoryMB(bytes),parts=[];
+  if(p.simplifiedMeshes)parts.push(`${p.simplifiedMeshes} meshes simplified (${p.trianglesBefore.toLocaleString()} → ${p.trianglesAfter.toLocaleString()} triangles)`);
+  if(p.imagesResized)parts.push(`${p.imagesResized} images made 1024 px`);
+  if(p.plantsLighter)parts.push(`${p.plantsLighter} plants without their full-detail level`);
+  return `Lighter for phones: ${parts.length?parts.join(', '):'nothing needed'}. A phone needs about ${mb>=1024?(mb/1024).toFixed(1)+' GB':mb+' MB'} to open it${mb>PHONE_MEMORY.comfortableMB?': too much for many phones. Hide layers or plants the phone version does not need, then export again.':'.'}`;
+}
 async function exportWebScene(target) {
   const forMobile = target === 'mobile';
   const button = forMobile ? $('#btnExportMobile') : $('#btnExportWeb'), status = forMobile ? $('#mobileExportNote') : $('#webExportNote');
@@ -3314,6 +3323,9 @@ async function exportWebScene(target) {
       finally{dropHdri(packed);}
     }
     if(!forMobile&&$('#webExportMode').value==='folder')splitWebPackageMeshes(THREE,state);
+    // the phone file gets simplified copies of the large meshes (web-mobile-lite.js); the desktop file is packed as before
+    const wantsPhone=forMobile||(!!$('#webExportMobile')?.checked&&$('#webExportMode').value!=='folder');
+    const phoneMeshes=wantsPhone?await packPhoneMeshes(THREE,state.pendingMeshes,(i,n)=>{status.textContent=`Simplifying meshes for the phone (${i+1} of ${n})…`;}):null;
     await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
@@ -3326,14 +3338,19 @@ async function exportWebScene(target) {
     status.textContent='Packaging the HTML download…';
     const textureNote=textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'';
     if(forMobile){
-      const phone=(await buildWebHTMLBlob(state,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobile:true})).mobile,file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
-      if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path.`;}
-      else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network.`;}
+      const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});
+      const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
+      const phoneNote=phoneSummary(lite,phone.size);
+      if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
+      else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
       return;
     }
     const folder=$('#webExportMode').value==='folder';
     const mobile=!!$('#webExportMobile')?.checked;
-    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobile});
+    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    // single file: the phone page is built from its own lighter state
+    let phoneNote='';
+    if(!folder&&mobile){const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});html.mobile=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});phoneNote=' '+phoneSummary(lite,html.mobile.size);}
     const desktopFile=projectName+'.html',mobileFile=projectName+'-mobile.html';
     downloadWebHTML(html,folder?projectName+'.zip':desktopFile);
     // single file: the mobile page as a second download; browsers may block a second download nobody
@@ -3342,7 +3359,7 @@ async function exportWebScene(target) {
     const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
     reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=projectName+'-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
     status.after(reportButton);
-    status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?`Extract ${projectName}.zip, then open ${desktopFile}. Objects load progressively.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.`):''} Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?`Extract ${projectName}.zip, then open ${desktopFile}. Objects load progressively.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.${phoneNote}`):''} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
     status.textContent = (forMobile ? 'Could not export the mobile version: ' : 'Could not export the web scene: ') + error.message;
     console.error('Web export:', error);

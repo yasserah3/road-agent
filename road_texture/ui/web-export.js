@@ -162,7 +162,10 @@ function prepareMeshPacking(THREE,root,scaleFactor=1) {
       o.geometry=placeholder;
     }
     const reorder=list.every(o=>[].concat(o.material||[]).every(m=>!m.transparent));
-    pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder});
+    // plants (they have their own levels) and road layers (kept exactly) are never simplified
+    // for the phone file (web-mobile-lite.js); the desktop file is unaffected by this mark
+    const keep=list.some(o=>{for(let n=o;n;n=n.parent)if(n.userData?.rta_foliage||n.userData?.rta_system_road)return true;return false;});
+    pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder,keep});
   }
   return pending;
 }
@@ -265,11 +268,18 @@ async function viewerRuntime() {
   // road-scene-mobile.html sets this: the phone and tablet version (libs.mobile, web-mobile.js)
   const MOBILE = !!window.__roadMobile;
   try {
+    // how far opening has got, in the box shown while the scene opens (reading is most of it)
+    const loadingBox = document.getElementById('loading'), opening = loadingBox ? loadingBox.textContent : '';
+    // A phone keeps no copy of the scene text once it is read. Only the desktop HTML cache
+    // button reads it again, and it is offered only where a folder can be chosen.
+    const release = MOBILE && !window.showDirectoryPicker;
+    const share = (from, to) => f => {if (loadingBox && !loadingBox.hidden) loadingBox.textContent = opening + ' ' + Math.round((from + (to - from) * Math.min(1, f)) * 100) + ' %';};
     const {data,libs} = await READ_CACHED_WEB_STATE(document, async doc => {
-      const data = await READ_WEB_STATE(doc);
-      UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene);
+      const data = await READ_WEB_STATE(doc, share(0, .8), {release});
+      UNPACK_IMAGES(data.scene); await UNPACK_MESHES(data.scene, share(.8, .95), {release});
       return {data,libs:JSON.parse(doc.getElementById('road-libraries').textContent)};
     });
+    if (release) for (const node of document.querySelectorAll('script[id^="road-payload-"]')) node.remove();
     const urls = [];
     const moduleURL = text => { const u = URL.createObjectURL(new Blob([text], {type: 'text/javascript'})); urls.push(u); return u; };
     const map = document.createElement('script'); map.type = 'importmap';
@@ -283,11 +293,14 @@ async function viewerRuntime() {
     const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    // the loader copied every mesh's arrays: a phone drops the unpacked copies it no longer needs
+    if (release) for (const g of data.scene.geometries || []) if (g.data) g.data = null;
     let pickingModules;
     const preparePicking=async root=>{if(libs.bvh&&libs.picking){
       status.textContent='Preparing high-poly navigation and selection…';
       const [bvh,picking]=await (pickingModules??=Promise.all([import(moduleURL(libs.bvh)),import(moduleURL(libs.picking))]));
-      await picking.accelerateWebPicking(root,bvh);
+      // phones: a mesh's index is built the first time a touch reaches it, not all at load
+      await picking.accelerateWebPicking(root,bvh,MOBILE?{lazy:true}:undefined);
     }};await preparePicking(scene);
     const applyRelief=root=>root.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.surface_relief){const r=m.userData.surface_relief;APPLY_SURFACE_RELIEF(THREE,m,r.channel===3?m.map:m.roughnessMap,r.depth_m,r.channel||2);}});applyRelief(scene);
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
@@ -578,6 +591,8 @@ export async function buildWebHTMLBlob(state,libraries,progress=()=>{},options={
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const {header,blocks,report}=await encodeWebState(state,progress);
   const template=buildWebHTML(header,libraries),at=template.indexOf('<script id="road-libraries"');
+  // options.mobileOnly: only the phone page (its own, lighter state), no desktop page with it
+  if(options.mobileOnly){const phone=mobileWebHTML(template),cut=phone.indexOf('<script id="road-libraries"');const blob=new Blob([phone.slice(0,cut),...blocks,phone.slice(cut)],{type:'text/html;charset=utf-8'});blob.exportReport={...report,htmlBytes:blob.size,phone:state.phone||null,generatedAt:new Date().toISOString()};return blob;}
   const blob=new Blob([template.slice(0,at),...blocks,template.slice(at)],{type:'text/html;charset=utf-8'});
   if(options.mobile){const phone=mobileWebHTML(template),cut=phone.indexOf('<script id="road-libraries"');blob.mobile=new Blob([phone.slice(0,cut),...blocks,phone.slice(cut)],{type:'text/html;charset=utf-8'});}
   blob.exportReport={...report,htmlBytes:blob.size,templateBytes:new Blob([template]).size,selectableObjects:state.exportStats?.selectableObjects??null,textureCompression:state.textureCompression||null,packedMeshes:Object.keys(state.scene.rtaMeshes||{}).length,geometryRecords:state.scene.geometries?.length||0,generatedAt:new Date().toISOString(),note:'Category counts are serialized characters before gzip, not individual on-disk asset sizes.'};

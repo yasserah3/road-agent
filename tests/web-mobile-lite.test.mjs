@@ -1,0 +1,114 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {registerHooks} from 'node:module';
+import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
+registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:new URL('../road_texture/ui/vendor/three/three.module.min.js',import.meta.url).href,shortCircuit:true};return next(specifier,context);}});
+const {simplifiedForPhone,packPhoneMeshes,lightenForPhone,phoneMemoryMB,PHONE}=await import('../road_texture/ui/web-mobile-lite.js');
+const {accelerateWebPicking}=await import('../road_texture/ui/web-picking.js');
+const {MeshoptSimplifier}=await import('../road_texture/ui/vendor/meshoptimizer/meshopt_simplifier.js');
+const bvh=await import('../road_texture/ui/vendor/three-mesh-bvh/index.module.js');
+await MeshoptSimplifier.ready;
+
+test('a finely divided flat mesh is simplified for the phone; the original is untouched',()=>{
+ const plane=new THREE.PlaneGeometry(40,30,80,60),before=plane.index.array.slice(),positions=plane.attributes.position.array.slice();
+ const phone=simplifiedForPhone(THREE,plane,1);
+ assert(phone,'simplified');
+ assert(phone.index.count<plane.index.count*0.5,`${phone.index.count} of ${plane.index.count}`);
+ assert.deepEqual(plane.index.array,before);assert.deepEqual(plane.attributes.position.array,positions);
+ // the same vertex data, the outline kept: the same bounds
+ assert.equal(phone.attributes.position,plane.attributes.position);
+ const box=a=>{const b=new THREE.Box3();const idx=a.index.array;for(let i=0;i<a.index.count;i++)b.expandByPoint(new THREE.Vector3().fromBufferAttribute(a.attributes.position,idx[i]));return b;};
+ assert(box(phone).equals(box(plane)));
+});
+
+test('a curved mesh is changed by no more than a few millimetres, or kept',()=>{
+ const sphere=new THREE.SphereGeometry(5,96,64),phone=simplifiedForPhone(THREE,sphere,1);
+ if(!phone)return;
+ // every remaining triangle corner is an original vertex on the sphere: the surface stays within the error
+ const p=new THREE.Vector3();
+ for(let i=0;i<phone.index.count;i++){p.fromBufferAttribute(phone.attributes.position,phone.index.getX(i));assert(Math.abs(p.length()-5)<1e-4);}
+ // triangle centres stay within the error of the true surface
+ const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();let worst=0;
+ for(let t=0;t<phone.index.count;t+=3){a.fromBufferAttribute(phone.attributes.position,phone.index.getX(t));b.fromBufferAttribute(phone.attributes.position,phone.index.getX(t+1));c.fromBufferAttribute(phone.attributes.position,phone.index.getX(t+2));
+  worst=Math.max(worst,5-a.add(b).add(c).divideScalar(3).length());}
+ assert(worst<0.03,`worst ${worst}`);
+});
+
+test('material groups stay in order with their materials',()=>{
+ const g=new THREE.PlaneGeometry(20,20,80,80),n=g.index.count;g.addGroup(0,n/2,0);g.addGroup(n/2,n/2,1);
+ const phone=simplifiedForPhone(THREE,g,1);
+ assert(phone);assert.equal(phone.groups.length,2);assert.deepEqual(phone.groups.map(x=>x.materialIndex),[0,1]);
+ assert.equal(phone.groups[0].start,0);assert.equal(phone.groups[1].start,phone.groups[0].count);assert.equal(phone.groups[0].count+phone.groups[1].count,phone.index.count);
+});
+
+test('small meshes, plants and road layers are not simplified',async()=>{
+ assert.equal(simplifiedForPhone(THREE,new THREE.PlaneGeometry(4,4,10,10),1),null);
+ const big=()=>new THREE.PlaneGeometry(40,30,80,60);
+ const pending=new Map([['a',{geometry:big(),worldScale:1,reorder:true,keep:false}],['plant',{geometry:big(),worldScale:1,reorder:true,keep:true}]]);
+ const out=await packPhoneMeshes(THREE,pending);
+ assert.deepEqual(Object.keys(out.packs),['a']);assert(out.after<out.before);assert.equal(pending.size,2);
+});
+
+test('the phone state leaves out plant full-detail levels and keeps the desktop state as it was',async()=>{
+ const template={uuid:'t',type:'Group',name:'Oak',userData:{rta_foliage:{name:'Oak',height:10,distances:[80,200,450,2500],impostor:{}}},children:[
+  {uuid:'l0',type:'Group',name:'LOD0',children:[{uuid:'m0',type:'Mesh',geometry:'g0',material:'mat'}]},
+  {uuid:'l1',type:'Group',name:'LOD1',children:[{uuid:'m1',type:'Mesh',geometry:'g1',material:'mat'}]},
+  {uuid:'l2',type:'Group',name:'LOD2',children:[{uuid:'m2',type:'Mesh',geometry:'g2',material:'mat'},{uuid:'m2b',type:'Mesh',geometry:'shared',material:'mat'}]},
+  {uuid:'imp',type:'Mesh',name:'Impostor',geometry:'gi',material:'mat'}]};
+ template.children[0].children.push({uuid:'m0b',type:'Mesh',geometry:'shared',material:'mat'});
+ const house={uuid:'h',type:'Mesh',name:'House',geometry:'gh',material:'mat',userData:{road_object:{id:'h1'}}};
+ const state={format:'road-agent-web',propertyImages:{h1:'data:image/jpeg;base64,AAAA'},scene:{object:{uuid:'root',type:'Scene',children:[template,house]},
+  geometries:['g0','g1','g2','gi','gh','shared'].map(uuid=>({uuid,type:'BufferGeometry',userData:{rtaMesh:'k'+uuid}})),
+  rtaMeshes:Object.fromEntries(['g0','g1','g2','gi','gh','shared'].map(u=>['k'+u,{v:1,data:'desktop-'+u}])),images:[{uuid:'i',url:'data:image/png;base64,AAAA'}]}};
+ const desktop=JSON.stringify(state);
+ const lite=await lightenForPhone(state,{packs:{kgh:{v:1,data:'phone-gh'}},before:100,after:40});
+ assert.equal(JSON.stringify(state),desktop,'desktop state unchanged');
+ const oak=lite.scene.object.children[0];
+ assert.deepEqual(oak.children.map(c=>c.name),['LOD1','LOD2','Impostor']);
+ assert.deepEqual(oak.userData.rta_foliage.distances,[200,450,2500]);
+ assert.deepEqual(lite.scene.geometries.map(g=>g.uuid).sort(),['g1','g2','gh','gi','shared']);
+ assert.equal(lite.scene.rtaMeshes.kg0,undefined);assert.equal(lite.scene.rtaMeshes.kshared.data,'desktop-shared');
+ assert.equal(lite.scene.rtaMeshes.kgh.data,'phone-gh');assert.equal(lite.scene.rtaMeshes.kg1.data,'desktop-g1');
+ assert.deepEqual(lite.phone,{simplifiedMeshes:1,trianglesBefore:100,trianglesAfter:40,imagesResized:0,plantsLighter:1,geometriesLeftOut:1});
+ assert.equal(lite.scene.object.children[1].userData.road_object.id,'h1');
+});
+
+test('a plant with one level keeps it',async()=>{
+ const one={uuid:'t',type:'Group',userData:{rta_foliage:{height:2}},children:[{uuid:'l0',type:'Group',name:'LOD0',children:[{uuid:'m',type:'Mesh',geometry:'g0'}]}]};
+ const lite=await lightenForPhone({scene:{object:{uuid:'r',type:'Scene',children:[one]},geometries:[{uuid:'g0'}],images:[]}},null);
+ assert.deepEqual(lite.scene.object.children[0].children.map(c=>c.name),['LOD0']);assert.equal(lite.phone.plantsLighter,0);
+});
+
+test('phone memory estimate grows with the file',()=>{
+ assert(phoneMemoryMB(10*1048576)<phoneMemoryMB(100*1048576));assert(phoneMemoryMB(0)>0);
+});
+
+test('lazy picking builds a mesh index only when a ray reaches it, with the same hits',async()=>{
+ const make=x=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(10,10,64,64),new THREE.MeshBasicMaterial());m.position.x=x;m.updateMatrixWorld(true);return m;};
+ const near=make(0),far=make(100),root=new THREE.Group();root.add(near,far);root.updateMatrixWorld(true);
+ const ray=new THREE.Raycaster(new THREE.Vector3(1,2,10),new THREE.Vector3(0,0,-1));
+ const expected=ray.intersectObjects([near,far],false)[0];
+ assert.equal(await accelerateWebPicking(root,bvh,{lazy:true}),0);
+ assert(!near.geometry.boundsTree&&!far.geometry.boundsTree,'nothing built at load');
+ const actual=ray.intersectObjects([near,far],false)[0];
+ assert(actual.point.distanceTo(expected.point)<1e-9);assert.equal(actual.object,near);
+ assert(near.geometry.boundsTree,'built when reached');assert(!far.geometry.boundsTree,'never reached, never built');
+});
+
+test('reading with release gives the same scene, removes each part and reports progress',async()=>{
+ const {readWebState}=await import('../road_texture/ui/web-state.js');const {buildWebHTMLBlob}=await import('../road_texture/ui/web-export.js');
+ const state={format:'road-agent-web',version:1,scene:{object:{children:[]}},values:Array.from({length:60000},(_,i)=>i*1.5),text:'x'.repeat(200000)};
+ const html=await (await buildWebHTMLBlob(state,{})).text();
+ const page=release=>{const removed=[];const scripts=new Map([...html.matchAll(/<script\b[^>]*id="([^"]+)"[^>]*>([\s\S]*?)<\/script>/g)].map(m=>[m[1],{textContent:m[2],remove(){removed.push(m[1]);scripts.delete(m[1]);}}]));return {doc:{getElementById:id=>scripts.get(id)},removed,scripts};};
+ const plain=page(),kept=await readWebState(plain.doc);
+ const freed=page(),shares=[],read=await readWebState(freed.doc,f=>shares.push(f),{release:true});
+ assert.deepEqual(read,kept);assert.equal(plain.removed.length,0);
+ assert(freed.removed.length>0&&freed.removed.every(id=>id.startsWith('road-payload-')));assert(![...freed.scripts.keys()].some(id=>id.startsWith('road-payload-')));
+ assert.equal(shares.at(-1),1);assert(shares.every((f,i)=>!i||f>=shares[i-1]));
+});
+
+test('unpacking with release decodes the same meshes, a mesh shared by two geometries included',async()=>{
+ const {packGeometry,unpackMeshes}=await import('../road_texture/ui/mesh-pack.js');
+ const packed=await packGeometry(new THREE.PlaneGeometry(10,10,80,80));assert(packed);
+ const json=()=>({geometries:[{uuid:'a',userData:{rtaMesh:'k'}},{uuid:'b',userData:{rtaMesh:'k'}}],rtaMeshes:{k:{...packed}}});
+ const plain=await unpackMeshes(json()),source=json(),progress=[],freed=await unpackMeshes(source,f=>progress.push(f),{release:true});
+ assert.deepEqual(freed,plain);assert.equal(freed.geometries[1].data,freed.geometries[0].data);assert.equal(source.rtaMeshes,undefined);
+});

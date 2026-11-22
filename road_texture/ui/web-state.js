@@ -100,7 +100,9 @@ export async function encodeWebState(state, progress = () => {}) {
 }
 
 // Embedded verbatim into the standalone runtime: keep this function self-contained.
-export async function readWebState(doc) {
+// progress (optional) is told the share of the payload read, 0 to 1. options.release: remove each
+// payload part from the page once it is read (phones: nothing reads the scene text again).
+export async function readWebState(doc, progress = null, options = {}) {
  const header = JSON.parse(doc.getElementById('road-scene').textContent);
  if (!header.storage) return header;
  if (header.storage.encoding !== 'gzip-json-records-v1' || !Number.isSafeInteger(header.storage.parts) || header.storage.parts < 1) throw new Error('Unsupported scene payload.');
@@ -138,7 +140,14 @@ export async function readWebState(doc) {
   if (index === header.storage.parts) {controller.close();return;}
   const node = doc.getElementById('road-payload-' + index++);
   if (!node) throw new Error('The HTML scene is incomplete: a payload part is missing.');
-  const binary = atob(node.textContent.trim());controller.enqueue(Uint8Array.from(binary, c => c.charCodeAt(0)));
+  // the browser's own base64 decoder where it has one; else atob and a plain loop (the same
+  // bytes, many times faster than a callback per character on a phone)
+  const text64 = node.textContent.trim();let bytes;
+  if (typeof Uint8Array.fromBase64 === 'function') bytes = Uint8Array.fromBase64(text64);
+  else {const binary = atob(text64);bytes = new Uint8Array(binary.length);for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);}
+  controller.enqueue(bytes);
+  if (options && options.release) node.remove();
+  if (progress && (index === header.storage.parts || index % 32 === 0)) progress(index / header.storage.parts);
  }});
  const reader = source.pipeThrough(new DecompressionStream('gzip')).getReader(), decoder = new TextDecoder();let pending = '';
  while (true) {

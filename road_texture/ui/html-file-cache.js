@@ -96,8 +96,8 @@ export async function readCachedWebState(doc,decode,options={}){
   const seed=new TextEncoder().encode('rta-html-cache-v2-decoded-state-v1|'+(config.scene_revision||0)+'|'+hashes.join('|'));
   return Array.from(new Uint8Array(await env.crypto.subtle.digest('SHA-256',seed)),b=>b.toString(16).padStart(2,'0')).join('');
  }
- try{key=await fingerprint();
-  if(folder){status('Reading HTML cache…');result=await cache.read(folder,key);hit=!!result;}
+ // The fingerprint hashes the whole file: only worth it when there is a cache folder to use.
+ try{if(folder){key=await fingerprint();status('Reading HTML cache…');result=await cache.read(folder,key);hit=!!result;}
  }catch{key=null;cacheMessage='HTML cache unavailable · scene opened normally';}
  if(hit)cacheMessage='HTML cache loaded';
  if(!result){status('Opening scene…');result=await decode(doc);if(folder&&key){status('Saving HTML cache…');try{const saved=await cache.write(folder,key,result);cacheMessage=saved?.saved?'HTML cache saved · two files maximum':'Cache not saved: '+(saved?.reason||'Storage unavailable.');}catch(e){cacheMessage='Cache not saved: '+e.message;}}}
