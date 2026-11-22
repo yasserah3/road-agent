@@ -64,10 +64,10 @@ export const MOBILE_QUALITY = {
 };
 const KEY = 'roadAgentMobileQuality';
 
-// The level to start with: ?quality=… in the address, else the one chosen before, else a guess
-// from the device (memory and cores).
-export function mobileQuality(nav = globalThis.navigator, storage = null, search = globalThis.location?.search || '') {
-  const asked = new URLSearchParams(search).get('quality');
+// The level to start with: ?quality=… or #quality=… in the address, else the one chosen before,
+// else a guess from the device (memory and cores).
+export function mobileQuality(nav = globalThis.navigator, storage = null, search = globalThis.location?.search || '', hash = globalThis.location?.hash || '') {
+  const asked = new URLSearchParams(search).get('quality') || new URLSearchParams(String(hash).replace(/^#/, '')).get('quality');
   if (MOBILE_QUALITY[asked]) return asked;
   try { const saved = (storage || globalThis.localStorage)?.getItem(KEY); if (MOBILE_QUALITY[saved]) return saved; } catch (_) {}
   const memory = Number(nav?.deviceMemory) || 0, cores = Number(nav?.hardwareConcurrency) || 0;
@@ -208,15 +208,24 @@ export function setupMobileViewer({THREE, renderer, camera, controls, navigation
   $('rtaQualityApply').onclick = () => {
     const chosen = sheet.querySelector('input[name=rtaQuality]:checked')?.value || quality;
     try { store()?.setItem(KEY, chosen); } catch (_) {}
-    const url = new URL(location.href); url.searchParams.set('quality', chosen); location.replace(url.href);
+    reloadAt(chosen);
   };
+
+  // Reload the same file at a level. Never a new address: a file opened from Android's Files or
+  // Downloads has a content:// address that cannot take ?quality=… ("your file can not be
+  // accessed"). The level goes after # (kept by the browser, not asked of the file) and is saved.
+  function reloadAt(level) {
+    try { store()?.setItem(KEY, level); } catch (_) {}
+    try { history.replaceState(null, '', '#quality=' + level); } catch (_) { try { location.hash = 'quality=' + level; } catch (_) {} }
+    location.reload();
+  }
 
   // ---- graphics memory ran out: say so, offer Low
   listen(canvas, 'webglcontextlost', e => {
     e.preventDefault();
     const box = $('loading'); box.hidden = false;
     box.innerHTML = 'The phone ran out of graphics memory for this scene. <button id="rtaReloadLow" style="display:block;margin:12px auto 0;background:#1688ba">Reload at Low quality</button>';
-    $('rtaReloadLow').onclick = () => { try { store()?.setItem(KEY, 'low'); } catch (_) {} const url = new URL(location.href); url.searchParams.set('quality', 'low'); location.replace(url.href); };
+    $('rtaReloadLow').onclick = () => { try { store()?.setItem(KEY, 'low'); } catch (_) {} reloadAt('low'); };
   });
 
   // ---- the status line fades a few seconds after it changes

@@ -49,6 +49,7 @@ test('the viewer libraries include the mobile module', async () => {
 test('quality: asked in the address, else remembered, else guessed from the device', () => {
  const store = v => ({getItem: () => v});
  assert.equal(mobileQuality({}, store(null), '?quality=high'), 'high');
+ assert.equal(mobileQuality({}, store(null), '', '#quality=medium'), 'medium');
  assert.equal(mobileQuality({}, store('low'), ''), 'low');
  assert.equal(mobileQuality({deviceMemory: 2, hardwareConcurrency: 8}, store(null), ''), 'low');
  assert.equal(mobileQuality({deviceMemory: 8, hardwareConcurrency: 8}, store(null), ''), 'high');
