@@ -154,7 +154,7 @@ export function packCharts(layout, density, limit = PAGE - 2) {
         owner[k] = g;
       } else { owner[k] = items.length; items.push({w: Math.max(1, Math.ceil(c.size[0] * d)) + 1 + PAD * 2, h: Math.max(1, Math.ceil(c.size[1] * d)) + 1 + PAD * 2}); groups.push(k); }
     });
-    const area = items.reduce((s, it) => s + it.w * it.h, 0), widest = Math.max(...items.map(it => it.w));
+    const area = items.reduce((s, it) => s + it.w * it.h, 0), widest = items.reduce((m, it) => Math.max(m, it.w), 0);
     const packed = shelfPack(items, Math.max(widest, Math.ceil(Math.sqrt(area) * 1.08)));
     // too big for a page: straight to the density that fits (the gaps round charts do not shrink)
     if (packed.width > limit || packed.height > limit) { d *= Math.min(0.9, 0.97 * limit / Math.max(packed.width, packed.height)); continue; }
@@ -508,6 +508,7 @@ export function bakedCopy(THREE, root, bake) {
 export function sceneFingerprint(roots, light) {
   let h = 2166136261; const mix = v => { h ^= Math.round(v * 1000) | 0; h = Math.imul(h, 16777619); };
   for (const root of roots) { if (!root) continue; root.updateMatrixWorld(true);
-    root.traverse(o => { if (!o.isMesh || !visibleInTree(o)) return; for (const c of o.uuid) mix(c.charCodeAt(0)); for (const v of o.matrixWorld.elements) mix(v); mix(o.geometry?.attributes?.position?.count || 0); }); }
+    // only what is baked counts: plants' instanced levels come and go as the camera moves
+    root.traverse(o => { if (!o.isMesh || o.isInstancedMesh || inPlant(o) || !visibleInTree(o)) return; for (const c of o.uuid) mix(c.charCodeAt(0)); for (const v of o.matrixWorld.elements) mix(v); mix(o.geometry?.attributes?.position?.count || 0); }); }
   return (h >>> 0).toString(16) + '|' + light;
 }
