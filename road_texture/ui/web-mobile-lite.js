@@ -135,16 +135,115 @@ function geometriesUsed(object) {
   return used;
 }
 
+// Keep paired representations only for selectable objects with a complete, unambiguous
+// object root. The full subtree remains byte-for-byte the source geometry; the low subtree
+// points at separately packed simplified geometry. Objects with nested selectable roots
+// are left alone rather than risking their selection identity.
+function hasNestedRoadObject(node) {
+  let found = false;
+  const walk = parent => { for (const child of parent.children || []) { if (child.userData?.road_object) { found = true; return; } walk(child); if (found) return; } };
+  walk(node); return found;
+}
+function geometryRefs(node, refs = new Set()) {
+  if (typeof node.geometry === 'string') refs.add(node.geometry);
+  for (const child of node.children || []) geometryRefs(child, refs);
+  return refs;
+}
+function hasUnsupportedLodNode(node) {
+  let unsupported = false;
+  const walk = current => {
+    if (['SkinnedMesh', 'InstancedMesh', 'Bone'].includes(current.type) || current.skeleton || (Array.isArray(current.animations) && current.animations.length)) { unsupported = true; return; }
+    for (const child of current.children || []) { walk(child); if (unsupported) return; }
+  };
+  walk(node); return unsupported;
+}
+function pairedLodVariants(object, geometryRecords, phone) {
+  const packs = phone?.packs || {}, byUuid = new Map((geometryRecords || []).map(g => [g.uuid, g]));
+  const lowGeometryIds = new Map(), lowGeometries = [], lowPacks = {}, pairedKeys = new Set();
+  const makeLowGeometry = (uuid, key) => {
+    if (lowGeometryIds.has(uuid)) return lowGeometryIds.get(uuid);
+    const source = byUuid.get(uuid), lowUuid = uuid + '__rta_lod_low', lowKey = key + '__rta_lod_low';
+    if (!source || !packs[key]) return null;
+    lowGeometryIds.set(uuid, lowUuid);
+    lowGeometries.push({...structuredClone(source), uuid: lowUuid, userData: {...(source.userData || {}), rtaMesh: lowKey}});
+    lowPacks[lowKey] = packs[key]; pairedKeys.add(key);
+    return lowUuid;
+  };
+  let objects = 0;
+  const walk = parent => {
+    parent.children = (parent.children || []).map(child => {
+      const info = child.userData?.road_object;
+      if (info && !hasNestedRoadObject(child) && !hasUnsupportedLodNode(child)) {
+        const refs = geometryRefs(child), replacements = new Map();
+        for (const uuid of refs) {
+          const key = byUuid.get(uuid)?.userData?.rtaMesh;
+          if (key && packs[key]) {
+            const lowUuid = makeLowGeometry(uuid, key);
+            if (lowUuid) replacements.set(uuid, lowUuid);
+          }
+        }
+        if (replacements.size) {
+          const rootName = child.name || 'Object';
+          const rootData = structuredClone(child.userData || {});
+          const transformData = {};
+          for (const key of ['matrix', 'matrixAutoUpdate', 'position', 'rotation', 'quaternion', 'scale']) {
+            if (child[key] !== undefined) transformData[key] = structuredClone(child[key]);
+          }
+          const rootVisible = child.visible !== false;
+          const identity = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
+          const full = child;
+          full.userData = {...(full.userData || {})};
+          delete full.userData.road_object;
+          full.matrix = identity.slice();
+          full.matrixAutoUpdate = true;
+          delete full.position; delete full.rotation; delete full.quaternion; delete full.scale;
+          full.visible = true;
+          full.name = rootName;
+          const low = structuredClone(full);
+          const renameLow = node => {
+            if (node.uuid) node.uuid += '__rta_lod_low';
+            if (typeof node.geometry === 'string' && replacements.has(node.geometry)) node.geometry = replacements.get(node.geometry);
+            if (node.userData?.road_object) { node.userData = {...node.userData}; delete node.userData.road_object; }
+            for (const nested of node.children || []) renameLow(nested);
+          };
+          renameLow(low);
+          low.name = rootName + ' · Low detail';
+          low.visible = false;
+          const wrapper = {
+            uuid: child.uuid + '__rta_lod_pair', type: 'Group', name: rootName,
+            ...transformData,
+            visible: rootVisible,
+            userData: {...rootData, rta_lod_pair: {full: full.uuid, low: low.uuid}},
+            children: [full, low]
+          };
+          objects++;
+          return wrapper;
+        }
+      }
+      walk(child);
+      return child;
+    });
+  };
+  walk(object);
+  return {lowGeometries, lowPacks, pairedKeys, objects, meshes: pairedKeys.size};
+}
+
 // The phone state: a new object sharing what it does not change with the desktop state.
 // phone: the result of packPhoneMeshes (or null). progress(text) reports what it is doing.
 export async function lightenForPhone(state, phone, progress = () => {}) {
   const scene = state.scene, object = structuredClone(scene.object);
-  // only geometries that the left-out plant levels alone used are left out with them
-  const removed = new Set(), plants = lighterPlants(object, removed), used = geometriesUsed(object);
-  const geometries = (scene.geometries || []).filter(g => !removed.has(g.uuid) || used.has(g.uuid));
+  // Keep paired full/low geometry for eligible selectable objects. Other phone meshes
+  // retain the existing single simplified representation, so this is additive and scoped.
+  const removed = new Set(), plants = lighterPlants(object, removed);
+  const paired = pairedLodVariants(object, scene.geometries || [], phone);
+  const allGeometries = [...(scene.geometries || []), ...paired.lowGeometries];
+  const used = geometriesUsed(object);
+  const geometries = allGeometries.filter(g => !removed.has(g.uuid) || used.has(g.uuid));
   const keys = new Set(geometries.map(g => g.userData?.rtaMesh).filter(Boolean));
   const gone = new Set((scene.geometries || []).filter(g => !geometries.includes(g)).map(g => g.userData?.rtaMesh).filter(k => k && !keys.has(k)));
-  const rtaMeshes = scene.rtaMeshes ? Object.fromEntries(Object.entries(scene.rtaMeshes).filter(([k]) => !gone.has(k)).map(([k, v]) => [k, phone?.packs?.[k] || v])) : undefined;
+  const rtaMeshes = scene.rtaMeshes ? Object.fromEntries(Object.entries(scene.rtaMeshes).filter(([k]) => !gone.has(k)).map(([k, v]) => [k, paired.pairedKeys.has(k) ? v : (phone?.packs?.[k] || v)])) : {};
+  Object.assign(rtaMeshes, paired.lowPacks);
+  const hasPackedMeshes = !!scene.rtaMeshes || Object.keys(paired.lowPacks).length > 0;
   const images = [];
   let resized = 0;
   for (let i = 0; i < (scene.images || []).length; i++) {
@@ -157,9 +256,10 @@ export async function lightenForPhone(state, phone, progress = () => {}) {
   }
   const propertyImages = {};
   for (const [id, url] of Object.entries(state.propertyImages || {})) { let small = url; try { small = await smallerImage(url); } catch (_) {} if (small !== url) resized++; propertyImages[id] = small; }
-  const lite = {...state, scene: {...scene, object, geometries, images, ...(rtaMeshes ? {rtaMeshes} : {})}, ...(state.propertyImages ? {propertyImages} : {})};
-  lite.phone = {simplifiedMeshes: Object.keys(phone?.packs || {}).length, trianglesBefore: phone?.before || 0, trianglesAfter: phone?.after || 0, imagesResized: resized, plantsLighter: plants,
-    geometriesLeftOut: (scene.geometries || []).length - geometries.length};
+  const lite = {...state, scene: {...scene, object, geometries, images, ...(hasPackedMeshes ? {rtaMeshes} : {})}, ...(state.propertyImages ? {propertyImages} : {})};
+  lite.phone = {simplifiedMeshes: Object.keys(phone?.packs || {}).length, trianglesBefore: phone?.before || 0, trianglesAfter: phone?.after || 0,
+    pairedLodObjects: paired.objects, pairedLodMeshes: paired.meshes, imagesResized: resized, plantsLighter: plants,
+    geometriesLeftOut: (scene.geometries || []).length - geometries.filter(g => (scene.geometries || []).includes(g)).length};
   return lite;
 }
 
