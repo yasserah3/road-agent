@@ -27,7 +27,7 @@ export async function compressStateTextures(state,{enabled=true,quality='high',m
    if(cancelled()||performance.now()-start>budgetMs){report.skipped++;report.afterBytes+=entry.bytes;report.reasons['time budget / skipped by user']=(report.reasons['time budget / skipped by user']||0)+1;continue;}
    progress(`Optimizing texture ${index} / ${plan.length} · ${entry.mode.toUpperCase()} · ${report.cacheHits} cached…`);
    let deadlineTimer;const remaining=Math.max(0,budgetMs-(performance.now()-start));
-   const result=await Promise.race([compress(entry.url,{mode:entry.mode,srgb:entry.srgb,rdo:entry.rdo,maxSize,flipY:entry.flipY,normal:entry.normal,source:sources.get(entry.url),timeout:entry.mode==='uastc'?30000:10000}),new Promise(resolve=>{deadlineTimer=setTimeout(()=>resolve({reason:'export time budget reached; original kept'}),remaining);})]);clearTimeout(deadlineTimer);if(result.hit)report.cacheHits++;
+   const result=await Promise.race([compress(entry.url,{mode:entry.mode,srgb:entry.srgb,rdo:entry.rdo,maxSize:entry.maxSize||maxSize,flipY:entry.flipY,normal:entry.normal,source:sources.get(entry.url),timeout:entry.mode==='uastc'?30000:10000}),new Promise(resolve=>{deadlineTimer=setTimeout(()=>resolve({reason:'export time budget reached; original kept'}),remaining);})]);clearTimeout(deadlineTimer);if(result.hit)report.cacheHits++;
    // high quality: every texture compressed (GPU memory and one format), even when its JPEG is
    // smaller on disk; smallest files: only when that saves bytes
    if(result.bytes&&(quality==='high'||result.bytes.byteLength<entry.bytes*.98)){const url=dataURL(result.bytes,'ktx2');changes.push({entry,url});report.compressed++;report.afterBytes+=result.bytes.byteLength;}
