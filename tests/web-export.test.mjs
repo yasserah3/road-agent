@@ -290,3 +290,17 @@ await test('export controls distinguish shared texture settings from the desktop
 });
 
 console.log(`${count + 1} web export tests passed`);
+
+await test('weather fog and camera depth of field are preserved in the live and exported viewers', async () => {
+  const view = await readFile(new URL('../road_texture/ui/view3d.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../road_texture/ui/index.html', import.meta.url), 'utf8');
+  const web = await readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+  const look = await readFile(new URL('../road_texture/ui/web-look.js', import.meta.url), 'utf8');
+  for (const mode of ['clear','haze','dust','fog','dense']) assert.match(html, new RegExp('value="'+mode+'"'));
+  assert.match(view, /setWeatherBaseFog\(new THREE\.FogExp2/);
+  assert.match(view, /state\.dof = \{ on: !forMobile && DOF\.on/);
+  assert.match(web, /dof: data\.dof \|\| null/);
+  assert.match(look, /new THREE\.DepthTexture/);
+  assert.match(look, /dofEnabled = !!dof\?\.on && !mobile/);
+  assert.match(look, /WEB_DOF_FRAG/);
+});
