@@ -186,7 +186,7 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
   if(!look?.settings && !dofEnabled) return null;
   const uniforms = lookUniforms(), settings = applyLookSettings(uniforms, look?.settings || {});
   let lut = null;
-  if(look.lut?.half){
+  if(look?.lut?.half){
     const binary = atob(look.lut.half), bytes = new Uint8Array(binary.length);
     for(let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     lut = lutTexture(new Uint16Array(bytes.buffer), look.lut.size);
