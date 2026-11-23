@@ -64,6 +64,23 @@ test('static city shadows are reused; camera moves, lighting and moving actors r
  for(const l of lights)l.shadow.needsUpdate=false;sun.position.x+=50;assert.equal(shadows.tick(),true);
 });
 
+test('desktop cascades keep the last completed shadows during orbit and refresh every 80 ms',()=>{
+ const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ let now=0;
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{updateInterval:80,dynamicInterval:120,now:()=>now});
+ const lights=shadows.cascades.lights;
+ assert.equal(shadows.tick(),true,'the initial shadow maps are created immediately');
+ for(const l of lights)l.shadow.needsUpdate=false;
+ camera.position.x+=400;camera.updateMatrixWorld();now=16;
+ assert.equal(shadows.tick(),false,'orbiting does not refit the cascades every frame');
+ assert(lights.every(l=>l.visible&&!l.shadow.needsUpdate),'the last completed shadows remain visible between refreshes');
+ now=79;
+ assert.equal(shadows.tick(),false,'the refresh interval has not elapsed');
+ now=80;
+ assert.equal(shadows.tick(),true,'the cascades refresh after the short 80 ms interval');
+ assert(lights.every(l=>l.visible&&l.shadow.needsUpdate),'the existing shadow lights refresh without being hidden');
+});
+
 test('mobile cascades keep the last shadow map during orbit and redraw once the camera settles',()=>{
  const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  let now=0;
