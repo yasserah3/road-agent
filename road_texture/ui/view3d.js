@@ -107,7 +107,7 @@ const DOF = { on: false, fstop: 2.8, focus: 'auto', distance: 25, lens: 0 };
 const WEATHER = { mode: 'sky', density: 100 };
 try{ Object.assign(WEATHER, JSON.parse(localStorage.getItem('rta.view3d.weather') || '{}')); }catch(e){}
 if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.mode='sky';
-WEATHER.density=THREE.MathUtils.clamp(+WEATHER.density||100,0,200);
+WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
   sky: { multiplier: 1 }, clear: { multiplier: 0 }, haze: { multiplier: 2.5 },
