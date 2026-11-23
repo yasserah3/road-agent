@@ -9,6 +9,10 @@ on:
       - 'road_texture/ui/view3d.js'
       - 'road_texture/ui/road-material-scope.js'
       - 'road_texture/ui/web-export.js'
+      - 'road_texture/ui/index.html'
+      - 'road_texture/ui/texture-compression-plan.js'
+      - 'tests/texture-compression.test.mjs'
+      - 'tests/web-export.test.mjs'
       - 'tests/layout-relief.test.mjs'
       - 'tests/local-materials.test.mjs'
       - 'tests/original-slots.test.mjs'
@@ -29,3 +33,5 @@ jobs:
         run: node --test tests/layout-relief.test.mjs tests/local-materials.test.mjs tests/original-slots.test.mjs tests/studio-runtime.test.mjs
       - name: Run exported viewer shadow regression tests
         run: node --test tests/web-shadows-physical-controls.test.mjs
+      - name: Run export and baked-light regressions
+        run: node --test tests/texture-compression.test.mjs tests/web-export.test.mjs

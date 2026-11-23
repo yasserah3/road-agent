@@ -83,10 +83,14 @@ await test('glTF custom texture matrices survive HTML scene serialization and re
   world.add(mesh);
   try{
     const saved=captureWebScene(THREE,{...args,packMeshes:false});
-    const record=saved.scene.textures.find(t=>t.uuid===uvTexture.uuid);
+    const record=saved.scene.textures.find(t=>Array.isArray(t.userData?.rtaExportTextureMatrix));
+    assert(record,'serialized texture retains its custom glTF transform metadata');
     assert.deepEqual(record.userData.rtaExportTextureMatrix,expected);
     const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(saved.scene)));
-    const loaded=restored.getObjectByProperty('isMesh',true).material.map;
+    let mappedMesh=null;
+    restored.traverse(o=>{if(!mappedMesh&&o.isMesh&&o.material?.map&&Array.isArray(o.material.map.userData?.rtaExportTextureMatrix))mappedMesh=o;});
+    assert(mappedMesh,'restored scene contains the test mesh with its custom UV transform');
+    const loaded=mappedMesh.material.map;
     assert.notEqual(loaded.matrixAutoUpdate,false,'Three ObjectLoader alone does not restore the custom matrix');
     restoreExportTextureTransforms(restored);
     assert.equal(loaded.matrixAutoUpdate,false);
@@ -263,4 +267,15 @@ await test('mobile adaptive resolution resizes the canvas before drawing the fra
   assert(frameCalls[1] < renderCalls[1], 'normal camera path resizes before drawing');
 });
 
-console.log(`${count} web export tests passed`);
+await test('export controls distinguish shared texture settings from the desktop-only file format', async () => {
+  const html = await readFile(new URL('../road_texture/ui/index.html', import.meta.url), 'utf8');
+  const shared = html.indexOf('Shared by desktop and mobile');
+  const compression = html.indexOf('id="webTextureCompression"');
+  const size = html.indexOf('id="webTextureSize"');
+  const desktop = html.indexOf('Desktop version', size);
+  const format = html.indexOf('id="webExportMode"', desktop);
+  assert(shared >= 0 && shared < compression, 'shared section precedes compression');
+  assert(compression < size && size < desktop && desktop < format, 'desktop format follows the shared texture settings');
+});
+
+console.log(`${count + 1} web export tests passed`);

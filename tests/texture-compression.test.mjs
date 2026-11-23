@@ -43,6 +43,20 @@ test('colour textures keep near-original quality by default; the smallest settin
  state.scene.materials[0].roughnessMap='texture';const data=textureCompressionPlan(state,{quality:'small'})[0];
  assert.equal(data.mode,'uastc');assert.equal(data.srgb,false,'data maps stay linear');
 });
+
+test('phone light maps stay sRGB during KTX2 compression while numeric maps stay linear',()=>{
+ const state=fixture();
+ state.scene.materials[0]={uuid:'mat',lightMap:'texture'};
+ const light=textureCompressionPlan(state)[0];
+ assert.equal(light.mode,'uastc');
+ assert.equal(light.srgb,true,'phone-bake canvas pixels were converted to sRGB before export');
+ const data=fixture();
+ data.scene.materials[0]={uuid:'mat',roughnessMap:'texture'};
+ const roughness=textureCompressionPlan(data)[0];
+ assert.equal(roughness.mode,'uastc');
+ assert.equal(roughness.srgb,false,'roughness remains linear data');
+});
+
 test('high quality compresses every texture, even when its JPEG is smaller; smallest keeps the smaller original',async()=>{
  const originalWorker=globalThis.Worker;globalThis.Worker=class{postMessage({id,rdo}){setTimeout(()=>this.onmessage({data:{id,bytes:new Uint8Array(400000),width:512,height:512,elapsed:1,rdo}}),0);}terminate(){}};
  try{const {compressStateTextures:fresh}=await import('../road_texture/ui/texture-compression.js?high-test'),high=fixture(url('G')),report=await fresh(high);assert.equal(report.quality,'high');assert.equal(report.compressed,1);assert(high.scene.images[0].url.startsWith('data:image/ktx2;'));assert(report.afterBytes>report.beforeBytes,'larger on disk, kept compressed');
