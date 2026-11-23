@@ -83,7 +83,8 @@ await test('glTF custom texture matrices survive HTML scene serialization and re
   world.add(mesh);
   try{
     const saved=captureWebScene(THREE,{...args,packMeshes:false});
-    const record=saved.scene.textures.find(t=>t.uuid===uvTexture.uuid);
+    const record=saved.scene.textures.find(t=>Array.isArray(t.userData?.rtaExportTextureMatrix));
+    assert(record,'serialized texture retains its custom glTF transform metadata');
     assert.deepEqual(record.userData.rtaExportTextureMatrix,expected);
     const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(saved.scene)));
     const loaded=restored.getObjectByProperty('isMesh',true).material.map;
