@@ -21,7 +21,7 @@
       right: [['Result', [/^Mask/, /^Layers/, /^Inspector/]]]},
     'pane-view3d': {left: [
       ['Scene', [/^Independent imported scene/, /^3D scene/, /^Assets/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Traffic/]],
-      ['Light & sky', [/^Sky/, /^Time of day/, /^Weather/, /^Light/, /^Baked light/, /^Reflection/, /^Look/]],
+      ['Light & sky', [/^Sky/, /^Time of day/, /^Weather/, /^Light/, /^Baked light/, /^Global illumination/, /^Reflection/, /^Look/]],
       ['View & render', [/^View/, /^Ground plane/, /^Photo render/]],
       ['Export', [/^Export$/]]]},
     'pane-memory': {left: [['Memory', [/^Libraries/, /^Memory/]]]},
