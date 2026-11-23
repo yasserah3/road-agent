@@ -106,6 +106,8 @@ const dof = new DofPass();
 const DOF = { on: false, fstop: 2.8, focus: 'auto', distance: 25, lens: 0 };
 const WEATHER = { mode: 'sky', density: 100 };
 try{ Object.assign(WEATHER, JSON.parse(localStorage.getItem('rta.view3d.weather') || '{}')); }catch(e){}
+if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.mode='sky';
+WEATHER.density=THREE.MathUtils.clamp(+WEATHER.density||100,0,200);
 let weatherBaseFog = null;
 const WEATHER_PRESETS = {
   sky: { multiplier: 1 }, clear: { multiplier: 0 }, haze: { multiplier: 2.5 },
@@ -3433,7 +3435,7 @@ async function exportWebScene(target) {
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
     state.look = captureLook(look.settings, look.lut);
-    state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: focusDistance(true) };
+    state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
     state.weather = { ...WEATHER };
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
     if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
@@ -3777,7 +3779,7 @@ function showWeather(){
 }
 function weatherChanged(){
   WEATHER.mode=$('#weatherMode').value;
-  WEATHER.density=THREE.MathUtils.clamp(+$ ('#weatherDensity').value||0,0,200);
+  WEATHER.density=THREE.MathUtils.clamp( +$('#weatherDensity').value || 0, 0, 200);
   try{localStorage.setItem('rta.view3d.weather',JSON.stringify(WEATHER));}catch(e){}
   showWeather();applyWeatherFog();
 }
@@ -4075,7 +4077,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:focusDistance(true)};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
