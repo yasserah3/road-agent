@@ -38,6 +38,38 @@ await test('snapshot preserves geometry, instances, camera, textures and light t
   for (const l of lights) assert(restored.getObjectByProperty('uuid', l.target.uuid), 'light target is part of scene');
   assert.equal(lights.find(l => l.isDirectionalLight).target.position.x, 5);
 });
+await test('HTML export preserves imported material IDs, glTF metadata and face material groups', async () => {
+  const geometry = new THREE.BufferGeometry().copy(new THREE.BoxGeometry(4, 1, 2));
+  const half = geometry.index.count / 2;
+  geometry.clearGroups(); geometry.addGroup(0, half, 0); geometry.addGroup(half, geometry.index.count - half, 1);
+  const first = new THREE.MeshStandardMaterial({color: '#334455', roughness: 0.73});
+  first.userData = {
+    sourceMaterialId: 'fbx-material-0',
+    extras: {materialGuid: 'GUID-ROAD-001', sourceSlot: 0},
+    gltfExtensions: {KHR_materials_specular: {specularFactor: 0.35}},
+    original_material: {key: 'source-street:0'},
+    object_material: {id: 'a1b2c3d4e5f6', kind: 'standard'},
+    cache: 'must-not-export'
+  };
+  const second = new THREE.MeshStandardMaterial({color: '#ccaa77', metalness: 0.2});
+  second.userData = {sourceMaterialId: 'fbx-material-1', extras: {materialGuid: 'GUID-ROAD-002', sourceSlot: 1}};
+  const mesh = new THREE.Mesh(geometry, [first, second]); mesh.name = 'Imported FBX street';
+  const localScene = new THREE.Scene(); localScene.add(mesh);
+  const saved = captureWebScene(THREE, {scene: localScene, world: mesh, camera: new THREE.PerspectiveCamera(),
+    controls: {target: new THREE.Vector3()}, renderer: {toneMappingExposure: 1}, packMeshes: false});
+  const restored = await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(saved.scene)));
+  const copy = restored.getObjectByName('Imported FBX street');
+  assert.equal(copy.material.length, 2);
+  assert.deepEqual(copy.geometry.groups.map(g => g.materialIndex), [0, 1]);
+  assert.equal(copy.material[0].userData.sourceMaterialId, 'fbx-material-0');
+  assert.deepEqual(copy.material[0].userData.extras, {materialGuid: 'GUID-ROAD-001', sourceSlot: 0});
+  assert.deepEqual(copy.material[0].userData.gltfExtensions, {KHR_materials_specular: {specularFactor: 0.35}});
+  assert.equal(copy.material[0].userData.original_material.key, 'source-street:0');
+  assert.equal(copy.material[0].userData.object_material.id, 'a1b2c3d4e5f6');
+  assert.equal(copy.material[1].userData.sourceMaterialId, 'fbx-material-1');
+  assert.equal(copy.material[1].userData.extras.materialGuid, 'GUID-ROAD-002');
+  assert.equal(copy.material[0].userData.cache, undefined, 'editor caches stay out of HTML');
+});
 await test('glTF custom texture matrices survive HTML scene serialization and restoration', async () => {
   const uvTexture=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);
   uvTexture.needsUpdate=true;
