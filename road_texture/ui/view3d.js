@@ -2541,12 +2541,15 @@ async function singleTextureRelief(m, r, parser){
   useSingleTextureRelief(m, r);
 }
 const RELIEF_U = { reliefScale: { value: LIGHT.relief }, reliefFar: { value: 40 } };
-async function loadRelief(gltf){
+async function loadRelief(gltf, { layoutSurface = false } = {}){
   const mats = new Set();
   gltf.scene.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
   const tex = async (i, srgb) => { const t = await gltf.parser.getDependency('texture', i); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   await Promise.all([...mats].map(async m => {
-    await applyHeightBump(m, gltf.parser);                         // a library material's height map
+    await applyHeightBump(m, gltf.parser);                         // ordinary height detail remains a bump map, not POM
+    // POM belongs to the Layout tab. Only the explicit Layout-surface import
+    // path may turn GLTF relief metadata into the live parallax shader.
+    if(!layoutSurface) return;
     const r = m.userData && m.userData.relief;
     if(!r || !(r.depth_m > 0) || r.index == null) return;
     if(r.channel === 3){ await singleTextureRelief(m, r, gltf.parser); return; }
@@ -4032,7 +4035,7 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
  document.querySelector('[data-tab="view3d"]').click();if(!renderer&&!init())throw new Error('3D rendering is unavailable. The generated surface is saved; open it in a WebGL-enabled browser.');
  busy=true;try{
   let root=layoutSurfaceImports.get(item.id);
-  if(!root){const gltf=await new GLTFLoader().loadAsync(item.url);await loadRelief(gltf);root=new THREE.Group();root.name=item.name;root.add(gltf.scene);root.userData.road_object={id:'layout:'+item.id,object_id:item.object_id,name:item.name,kind:'object',format:'glb',scene_role:'layout'};prepare(root);layoutSurfaceImports.set(item.id,root);}
+  if(!root){const gltf=await new GLTFLoader().loadAsync(item.url);await loadRelief(gltf,{layoutSurface:true});root=new THREE.Group();root.name=item.name;root.add(gltf.scene);root.userData.road_object={id:'layout:'+item.id,object_id:item.object_id,name:item.name,kind:'object',format:'glb',scene_role:'layout'};prepare(root);layoutSurfaceImports.set(item.id,root);}
   if(!world){world=new THREE.Group();world.name='Layout surface scene';scene.add(world);restoreHTMLImports();}
   root.position.fromArray(position);
   if(item.preserve_source&&importedScene)root.position.sub(new THREE.Vector3().fromArray(importedSceneUI.current?.origin||[0,0,0]));
