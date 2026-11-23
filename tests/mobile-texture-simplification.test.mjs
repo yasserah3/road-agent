@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {MeshoptSimplifier} from '../road_texture/ui/vendor/meshoptimizer/meshopt_simplifier.js';
-import {simplifiedForPhone} from '../road_texture/ui/web-mobile-lite.js';
+import {simplifiedForPhone, packPhoneMeshes} from '../road_texture/ui/web-mobile-lite.js';
+import {keepGeometryForPhone} from '../road_texture/ui/export-detail.js';
 
 test('phone simplification passes every UV channel into the attribute error metric', async () => {
   await MeshoptSimplifier.ready;
@@ -49,4 +50,36 @@ test('Original images disables the phone-only image downscale', async () => {
     'compressed exports use the selected shared maximum size for any uncompressed fallback images');
   assert.equal(phoneImageLimit('small', 4096), 4096);
   assert.equal(await smallerImage(original, phoneImageLimit('off', 2048)), original);
+});
+
+
+test('3D-tab imported assets keep original geometry in mobile exports', async () => {
+  await MeshoptSimplifier.ready;
+  const root = new THREE.Group();
+  root.userData.rta_imported_asset = true;
+  const geometry = new THREE.PlaneGeometry(20, 20, 80, 80);
+  assert(geometry.attributes.position.count >= 4000, 'fixture exceeds phone simplification threshold');
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+  root.add(mesh);
+  const keep = keepGeometryForPhone(geometry, [mesh]);
+  assert.equal(keep, true, 'the imported-asset marker on its root protects child geometry');
+  const pending = new Map([['imported-fbx', {geometry, worldScale: 1, reorder: false, keep}]]);
+  const phone = await packPhoneMeshes(THREE, pending);
+  assert.deepEqual(Object.keys(phone.packs), [],
+    'the phone LOD builder must not decimate imported-asset geometry');
+  assert.equal(phone.before, 0);
+  assert.equal(phone.after, 0);
+  root.clear();
+  geometry.dispose();
+});
+
+test('ordinary generated geometry remains eligible for phone simplification', () => {
+  const root = new THREE.Group();
+  const geometry = new THREE.PlaneGeometry(20, 20, 80, 80);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+  root.add(mesh);
+  assert.equal(keepGeometryForPhone(geometry, [mesh]), false,
+    'this safeguard is scoped to explicitly imported assets');
+  root.clear();
+  geometry.dispose();
 });
