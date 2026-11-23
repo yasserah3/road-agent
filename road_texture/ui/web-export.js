@@ -9,7 +9,7 @@ import {replaceWebScene} from './web-scene-update.js';
 import {packable, unpackMeshes} from './mesh-pack.js';
 import {packExportGeometry, PACK_WORKERS} from './mesh-pack-client.js';
 import {encodeWebState,readWebState} from './web-state.js';
-import {preserveExportTextures} from './export-textures.js';
+import {preserveExportTextures,restoreExportTextureTransforms} from './export-textures.js';
 import {MOBILE_CSS} from './web-mobile.js';
 import {keepGeometryForPhone} from './export-detail.js';
 export {unpackMeshes};
@@ -300,6 +300,7 @@ async function viewerRuntime() {
     const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
+    RESTORE_TEXTURE_TRANSFORMS(scene);
     // the loader copied every mesh's arrays: a phone drops the unpacked copies it no longer needs
     if (release) for (const g of data.scene.geometries || []) if (g.data) g.data = null;
     let pickingModules;
@@ -506,7 +507,7 @@ async function viewerRuntime() {
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
       // Keep the page and canvas alive; rebuild controllers against the updated objects.
-      await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();});
+      await REPLACE_WEB_SCENE(THREE,scene,next,json=>UNPACK_MESHES(UNPACK_IMAGES(json)),()=>{heroAbort?.abort();heroMoving=false;floors?.dispose?.();search?.dispose?.();selection?.dispose?.();lighting?.dispose?.();},RESTORE_TEXTURE_TRANSFORMS);
       await preparePicking(scene);applyRelief(scene);Object.assign(data,next);renderer.toneMappingExposure=next.exposure;await setLook(next.look);
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
@@ -559,7 +560,7 @@ export function buildWebHTML(state, libraries) {
   if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
-  const runtime = viewerRuntime.toString().replaceAll('INSTALL_TEXTURE_CODEC','('+installTextureCodec.toString()+')').replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('INSTALL_TEXTURE_CODEC','('+installTextureCodec.toString()+')').replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('RESTORE_TEXTURE_TRANSFORMS','('+restoreExportTextureTransforms.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>
