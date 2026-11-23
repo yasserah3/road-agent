@@ -396,7 +396,7 @@ def _from_fbx(path, preserve_scene=False, keep_alpha=False):
             if material_node is None:
                 return colour, image, material_name
             if len(material_node[1]) > 1 and isinstance(material_node[1][1], str):
-                material_name = material_node[1][1].split("\\x00")[0] or material_name
+                material_name = material_node[1][1].split("\x00")[0] or material_name
             pm = _props70(material_node)
             dc = pm.get("DiffuseColor") or pm.get("Diffuse")
             if dc:
@@ -425,7 +425,7 @@ def _from_fbx(path, preserve_scene=False, keep_alpha=False):
         # The downstream importer writes one glTF primitive per part. Split the
         # FBX mesh by its polygon material slot so no face inherits slot zero.
         slots = sorted(set(int(x) for x in polygon_slots)) or [0]
-        base_name = g[1][1].split("\\x00")[0] if isinstance(g[1][1], str) else "mesh"
+        base_name = g[1][1].split("\x00")[0] if isinstance(g[1][1], str) else "mesh"
         for slot in slots:
             selected = [poly for poly, assigned in zip(polys, polygon_slots) if int(assigned) == slot]
             if not selected:
