@@ -154,6 +154,12 @@ function findChunk(bytes, name) {
 }
 // An image data URL no larger than max px on its longer side (the same URL when it already is,
 // or when it is a kind that is kept as it is).
+export function phoneImageLimit(compression, maxSize = PHONE.image) {
+  if (compression === 'off') return Infinity;
+  const value = Number(maxSize);
+  return Number.isFinite(value) && value > 0 ? value : PHONE.image;
+}
+
 export async function smallerImage(url, max = PHONE.image) {
   const m = typeof url === 'string' && /^data:(image\/(?:jpeg|png));base64,/.exec(url);
   if (!m || typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return url;
@@ -291,7 +297,7 @@ function pairedLodVariants(object, geometryRecords, phone) {
 
 // The phone state: a new object sharing what it does not change with the desktop state.
 // phone: the result of packPhoneMeshes (or null). progress(text) reports what it is doing.
-export async function lightenForPhone(state, phone, progress = () => {}) {
+export async function lightenForPhone(state, phone, progress = () => {}, {maxImageSize = PHONE.image} = {}) {
   const scene = state.scene, object = structuredClone(scene.object);
   // Keep paired full/low geometry for eligible selectable objects. Other phone meshes
   // retain the existing single simplified representation, so this is additive and scoped.
