@@ -15,12 +15,23 @@ test('assets appended through the 3D tab are excluded from road material process
   markImportedAssetRoot(root);
   assert.equal(root.userData.rta_imported_asset, true);
   assert.equal(isImportedObjectMesh(mesh, root), true, 'the appended asset root protects every descendant mesh');
-  assert.equal(material.userData.dry, undefined, 'the road runtime must not create a dry baseline on imported materials');
+  assert.equal(material.userData.dry, undefined, 'the test material starts without road-runtime state');
 
   const generated = new THREE.Group();
   const generatedMesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial());
   generated.add(generatedMesh);
   assert.equal(isImportedObjectMesh(generatedMesh, generated), false, 'generated road geometry remains eligible for road processing');
+  const objectRoot = new THREE.Group();
+  objectRoot.userData.road_object = {object_id: 'asset-1'};
+  const objectMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  objectRoot.add(objectMesh);
+  assert.equal(isImportedObjectMesh(objectMesh, objectRoot), true, 'existing linked object wrappers remain protected');
+
+  const roadObjectsRoot = new THREE.Group();
+  roadObjectsRoot.userData.roadObjects = 'collection-1';
+  const roadObjectMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  roadObjectsRoot.add(roadObjectMesh);
+  assert.equal(isImportedObjectMesh(roadObjectMesh, roadObjectsRoot), true, 'road-object collections remain protected');
 });
 
 
