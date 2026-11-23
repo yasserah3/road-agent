@@ -108,9 +108,9 @@ test('dynamic traffic shadow updates cannot bypass the mobile orbit settle delay
  camera.position.x+=400;camera.updateMatrixWorld();now=16;
  assert.equal(shadows.tick({dynamic:true}),false,'dynamic actors do not redraw shadows during orbit');
  assert(lights.every(l=>!l.shadow.needsUpdate),'street/building shadows stay on the last completed maps');
- now=295;
+ now=95;
  assert.equal(shadows.tick({dynamic:true}),false,'dynamic updates also wait for the short settle interval');
- now=296;
+ now=96;
  assert.equal(shadows.tick({dynamic:true}),true,'dynamic shadows resume 80 ms after the camera settles');
  assert(lights.every(l=>l.shadow.needsUpdate),'all cascades are marked for the settled dynamic scene');
 });
