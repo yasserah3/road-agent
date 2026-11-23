@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {captureWebScene, packImages, unpackImages, buildWebHTML, scriptJSON} from '../road_texture/ui/web-export.js';
+import {restoreExportTextureTransforms} from '../road_texture/ui/export-textures.js';
 import {captureBakedLight, setupWebLighting} from '../road_texture/ui/web-lighting.js';
 import {selectedExportSkies, captureWebSky} from '../road_texture/ui/web-skies.js';
 
@@ -36,6 +37,31 @@ await test('snapshot preserves geometry, instances, camera, textures and light t
   assert.equal(lights.length, 2);
   for (const l of lights) assert(restored.getObjectByProperty('uuid', l.target.uuid), 'light target is part of scene');
   assert.equal(lights.find(l => l.isDirectionalLight).target.position.x, 5);
+});
+await test('glTF custom texture matrices survive HTML scene serialization and restoration', async () => {
+  const uvTexture=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);
+  uvTexture.needsUpdate=true;
+  uvTexture.offset.set(0.17,0.29);uvTexture.repeat.set(2.4,0.65);uvTexture.rotation=0.37;
+  // GLTFLoader's KHR_texture_transform uses T * R * S, not Three's auto-updated T * S * R.
+  uvTexture.matrix.set(2.4*Math.cos(0.37),0.65*Math.sin(0.37),0.17,
+    -2.4*Math.sin(0.37),0.65*Math.cos(0.37),0.29,0,0,1);
+  uvTexture.matrixAutoUpdate=false;
+  const expected=uvTexture.matrix.elements.slice();
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(8,8),new THREE.MeshStandardMaterial({map:uvTexture}));
+  world.add(mesh);
+  try{
+    const saved=captureWebScene(THREE,{...args,packMeshes:false});
+    const record=saved.scene.textures.find(t=>t.uuid===uvTexture.uuid);
+    assert.deepEqual(record.userData.rtaExportTextureMatrix,expected);
+    const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(saved.scene)));
+    const loaded=restored.getObjectByProperty('isMesh',true).material.map;
+    assert.notEqual(loaded.matrixAutoUpdate,false,'Three ObjectLoader alone does not restore the custom matrix');
+    restoreExportTextureTransforms(restored);
+    assert.equal(loaded.matrixAutoUpdate,false);
+    assert.deepEqual(loaded.matrix.elements,expected);
+    assert.equal(uvTexture.matrixAutoUpdate,false,'export must not mutate the live imported texture');
+    assert.equal(uvTexture.userData.rtaExportTextureMatrix,undefined);
+  }finally{world.remove(mesh);}
 });
 await test('capture leaves live editor objects and material caches intact', () => {
   assert.equal(buildings.userData.privateCache, 'editor data'); assert.equal(buildings.material.userData.cache, 'not portable');
@@ -153,6 +179,7 @@ await test('portable HTML safely embeds scene, dependencies, license and extensi
   const html = buildWebHTML(state, libraries);
   assert(html.includes('road-viewer-ready')); assert(html.includes('window.roadViewer'));
   assert(html.includes('Free camera')); assert(html.includes('The MIT License'));
+  assert(html.includes('rtaExportTextureMatrix'),'standalone HTML embeds custom texture transform restoration');
   assert(!html.includes('UNPACK_IMAGES')); assert(!html.includes('src="http')); assert(!html.includes('/api/'));
   const inline = html.match(/<script>\(([\s\S]+)\)\(\);<\/script>/)[1]; new Function('return (' + inline + ')');
   const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory, {recursive: true});

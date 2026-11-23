@@ -18,14 +18,38 @@ export async function retainEncodedTextures(parser) {
 }
 
 const jpegPixelCache=new WeakMap();let jpegPixelCacheChars=0;
+export function restoreExportTextureTransforms(root) {
+ const seen=new Set();
+ const restore=texture=>{
+  if(!texture?.isTexture||seen.has(texture))return;
+  seen.add(texture);
+  const matrix=texture.userData?.rtaExportTextureMatrix;
+  if(Array.isArray(matrix)&&matrix.length===9&&matrix.every(Number.isFinite)){
+   texture.matrix.fromArray(matrix);
+   texture.matrixAutoUpdate=false;
+  }
+ };
+ for(const texture of [root?.background,root?.environment])restore(texture);
+ root?.traverse(node=>{
+  for(const material of [].concat(node.material||[]))
+   for(const value of Object.values(material||{}))if(value?.isTexture)restore(value);
+ });
+ return root;
+}
+
 export function preserveExportTextures(THREE,root) {
  const textures=new Map(),materials=new Map(),canonicalImages=new Map(),serializedSources=new Map();
  let canonicalChars=0;const canonicalLimit=32*1048576;
  const portable=texture=>{
   if(textures.has(texture))return textures.get(texture);
   const url=texture.source?.rtaEncodedURL||texture.rtaPackedPNG||texture.image?.src;
-  if(typeof url!=='string'||!/^data:image\/(png|jpeg|webp);base64,/.test(url))return texture;
-  const copy=texture.clone();copy.uuid=texture.uuid;
+  const embedded=typeof url==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(url);
+  const customMatrix=texture.matrixAutoUpdate===false;
+  if(!embedded&&!customMatrix)return texture;
+  const copy=texture.clone();
+  if(customMatrix)copy.userData={...copy.userData,rtaExportTextureMatrix:Array.from(texture.matrix.elements)};
+  if(!embedded){textures.set(texture,copy);return copy;}
+  copy.uuid=texture.uuid;
   copy.source=new THREE.TextureSource(texture.source.data);copy.source.uuid=texture.source.uuid;
   copy.source.toJSON=function(meta){
    if(serializedSources.has(texture.source)){const result=serializedSources.get(texture.source);if(meta?.images)meta.images[result.uuid]=result;return result;}
