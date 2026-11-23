@@ -17,3 +17,16 @@ export function isImportedObjectMesh(mesh,root){
   }
   return false;
 }
+
+export function collectEditableObjects(root){
+  if(!root)return [];
+  const found=[];
+  const visit=node=>{
+    const data=node.userData||{};
+    if(data.rta_system_road)return;
+    if(data.road_object||data.roadObjects||data.rta_imported_asset){found.push(node);return;}
+    for(const child of node.children||[])visit(child);
+  };
+  visit(root);
+  return found;
+}
