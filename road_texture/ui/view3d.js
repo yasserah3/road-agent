@@ -2789,7 +2789,7 @@ vec4 rtaStochasticSample( sampler2D tex, vec2 uv ) {
   return a * ( 1.0 - f.y ) + b * ( 1.0 - f.x ) + c * ( f.x + f.y - 1.0 );
 }
 `;
-const STOCHASTIC_MAP_SAMPLE = /texture2D\\(\\s*(map|normalMap|roughnessMap|metalnessMap|aoMap|emissiveMap|alphaMap|specularColorMap|bumpMap)\\s*,\\s*(v\\w+Uv)\\s*\\)/g;
+const STOCHASTIC_MAP_SAMPLE = /texture2D\(\s*(map|normalMap|roughnessMap|metalnessMap|aoMap|emissiveMap|alphaMap|specularColorMap|specularIntensityMap|bumpMap|clearcoatMap|clearcoatNormalMap|clearcoatRoughnessMap|iridescenceMap|transmissionMap|thicknessMap|sheenColorMap|sheenRoughnessMap)\s*,\s*(v\w+Uv)\s*\)/g;
 function stochasticPatch(m){
   const tile = m.userData.original_slot_tiling;
   if(!tile || ((tile.x ?? 1) <= 1 && (tile.y ?? 1) <= 1) || m.userData.rtaStochasticTiling) return;
@@ -2797,15 +2797,19 @@ function stochasticPatch(m){
   const previous = m.onBeforeCompile;
   m.onBeforeCompile = sh => {
     if(previous) previous(sh);
+    for(const chunk of ['map_fragment','normal_fragment_maps','roughnessmap_fragment','metalnessmap_fragment','aomap_fragment','emissivemap_fragment','alphamap_fragment','specularmap_fragment','bumpmap_fragment','clearcoat_normal_fragment_maps','clearcoat_roughnessmap_fragment','clearcoat_fragment','iridescence_fragment','transmission_fragment'])
+      if(THREE.ShaderChunk[chunk]) sh.fragmentShader = sh.fragmentShader.replace('#include <' + chunk + '>', THREE.ShaderChunk[chunk]);
+    STOCHASTIC_MAP_SAMPLE.lastIndex = 0;
     if(STOCHASTIC_MAP_SAMPLE.test(sh.fragmentShader)){
       STOCHASTIC_MAP_SAMPLE.lastIndex = 0;
-      sh.fragmentShader = sh.fragmentShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\\nvoid main() {')
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\nvoid main() {')
         .replace(STOCHASTIC_MAP_SAMPLE, (_, map, uv) => 'rtaStochasticSample( ' + map + ', ' + uv + ' )');
     }
-    const vertexSamples = /texture2D\\(\\s*displacementMap\\s*,\\s*(v\\w+Uv)\\s*\\)/g;
+    const vertexSamples = /texture2D\(\s*displacementMap\s*,\s*(v\w+Uv)\s*\)/g;
+    sh.vertexShader = sh.vertexShader.replace('#include <displacementmap_vertex>', THREE.ShaderChunk.displacementmap_vertex);
     if(vertexSamples.test(sh.vertexShader)){
       vertexSamples.lastIndex = 0;
-      sh.vertexShader = sh.vertexShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\\nvoid main() {')
+      sh.vertexShader = sh.vertexShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\nvoid main() {')
         .replace(vertexSamples, (_, uv) => 'rtaStochasticSample( displacementMap, ' + uv + ' )');
     }
   };
