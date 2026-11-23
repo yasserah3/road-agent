@@ -11,6 +11,7 @@ import {packExportGeometry, PACK_WORKERS} from './mesh-pack-client.js';
 import {encodeWebState,readWebState} from './web-state.js';
 import {preserveExportTextures} from './export-textures.js';
 import {MOBILE_CSS} from './web-mobile.js';
+import {keepGeometryForPhone} from './export-detail.js';
 export {unpackMeshes};
 export function scriptJSON(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -166,7 +167,7 @@ function prepareMeshPacking(THREE,root,scaleFactor=1) {
     const reorder=list.every(o=>[].concat(o.material||[]).every(m=>!m.transparent));
     // plants (they have their own levels) and road layers (kept exactly) are never simplified
     // for the phone file (web-mobile-lite.js); the desktop file is unaffected by this mark
-    const keep=!!geometry.userData?.rta_phone_ready||list.some(o=>{for(let n=o;n;n=n.parent)if(n.userData?.rta_foliage||n.userData?.rta_system_road)return true;return false;});
+    const keep=keepGeometryForPhone(geometry,list);
     pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder,keep});
   }
   return pending;
