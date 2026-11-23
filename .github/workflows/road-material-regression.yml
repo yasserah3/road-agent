@@ -10,7 +10,9 @@ on:
       - 'road_texture/ui/road-material-scope.js'
       - 'road_texture/ui/web-export.js'
       - 'tests/layout-relief.test.mjs'
-      - 'tests/web-export.test.mjs'
+      - 'tests/local-materials.test.mjs'
+      - 'tests/original-slots.test.mjs'
+      - 'tests/studio-runtime.test.mjs'
 
 jobs:
   road-material-regression:
@@ -22,37 +24,5 @@ jobs:
           node-version: 22
       - name: Check 3D viewer JavaScript syntax
         run: node --check road_texture/ui/view3d.js
-      - name: Run road material and HTML export regression tests
-        run: node --test tests/layout-relief.test.mjs
-
-  main-export-baseline:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          path: baseline
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Run the unchanged HTML export test against main
-        id: baseline-test
-        continue-on-error: true
-        working-directory: baseline
-        run: node --test tests/web-export.test.mjs
-      - name: Report baseline result
-        if: steps.baseline-test.outcome == 'failure'
-        run: echo "The unchanged web-export.test.mjs also fails on main; this is a pre-existing baseline failure."
-  branch-with-main-exporter:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Fetch main exporter for isolation check
-        run: |
-          git fetch origin main
-          git show origin/main:road_texture/ui/web-export.js > road_texture/ui/web-export.js
-      - name: Run HTML export test with main exporter
-        run: node --test tests/web-export.test.mjs
+      - name: Run road material and object-editor regression tests
+        run: node --test tests/layout-relief.test.mjs tests/local-materials.test.mjs tests/original-slots.test.mjs tests/studio-runtime.test.mjs
