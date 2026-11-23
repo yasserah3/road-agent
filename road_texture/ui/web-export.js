@@ -337,7 +337,7 @@ async function viewerRuntime() {
     // The look exported from the 3D tab (film, grade, LUT): applied after every frame and
     // independent of the lighting, so changing the sun, sky or exposure keeps it.
     let grade = null;
-    const setLook = async look => {grade?.dispose(); grade = null; if (!look || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look, {mobile: !!mobileQ});} catch (error) {console.warn('Look not applied:', error);}};
+    const setLook = async look => {grade?.dispose(); grade = null; if ((!look && !data.dof?.on) || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
     await setLook(data.look);
     const present = () => grade ? grade.render(scene, camera) : renderer.render(scene, camera);
     renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = mobileQ ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
