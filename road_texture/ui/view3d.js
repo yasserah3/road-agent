@@ -44,7 +44,7 @@ import {createTrafficPanel} from './traffic-panel.js';
 import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
-import { packPhoneMeshes, lightenForPhone, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
+import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
 import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, BUDGETS as PHONE_BAKE_BUDGETS } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
@@ -3449,7 +3449,7 @@ async function exportWebScene(target) {
     status.textContent='Packaging the HTML download…';
     const textureNote=textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'';
     if(forMobile){
-      const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});
+      const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
       const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
       const phoneNote=(usePhoneBake?'Baked light: used (the sun stays live). ':phoneBake?'Baked light: not used, the scene or the sky changed since the bake (bake again). ':'')+phoneSummary(lite,phone.size);
       if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
