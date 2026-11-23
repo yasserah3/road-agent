@@ -166,7 +166,7 @@ function prepareMeshPacking(THREE,root,scaleFactor=1) {
     const reorder=list.every(o=>[].concat(o.material||[]).every(m=>!m.transparent));
     // plants (they have their own levels) and road layers (kept exactly) are never simplified
     // for the phone file (web-mobile-lite.js); the desktop file is unaffected by this mark
-    const keep=!!geometry.userData?.rta_phone_ready||list.some(o=>{for(let n=o;n;n=n.parent)if(n.userData?.rta_foliage||n.userData?.rta_system_road)return true;return false;});
+    const keep=!!geometry.userData?.rta_phone_ready||list.some(o=>{for(let n=o;n;n=n.parent)if(n.userData?.rta_foliage||n.userData?.rta_system_road||n.userData?.road_object?.scene_role==='layout')return true;return false;});
     pending.set(geometry.uuid,{geometry,worldScale:(worldScale||1)*scaleFactor,reorder,keep});
   }
   return pending;
