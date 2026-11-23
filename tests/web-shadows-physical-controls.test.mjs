@@ -64,44 +64,44 @@ test('static city shadows are reused; camera moves, lighting and moving actors r
  for(const l of lights)l.shadow.needsUpdate=false;sun.position.x+=50;assert.equal(shadows.tick(),true);
 });
 
-test('desktop cascades keep the last completed shadows during orbit and refresh every 80 ms',()=>{
+test('desktop cascades keep the last completed shadows during orbit and refresh every 33 ms',()=>{
  const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  let now=0;
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{updateInterval:80,dynamicInterval:120,now:()=>now});
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{updateInterval:33,dynamicInterval:80,now:()=>now});
  const lights=shadows.cascades.lights;
  assert.equal(shadows.tick(),true,'the initial shadow maps are created immediately');
  for(const l of lights)l.shadow.needsUpdate=false;
  camera.position.x+=400;camera.updateMatrixWorld();now=16;
  assert.equal(shadows.tick(),false,'orbiting does not refit the cascades every frame');
  assert(lights.every(l=>l.visible&&!l.shadow.needsUpdate),'the last completed shadows remain visible between refreshes');
- now=79;
+ now=32;
  assert.equal(shadows.tick(),false,'the refresh interval has not elapsed');
- now=80;
- assert.equal(shadows.tick(),true,'the cascades refresh after the short 80 ms interval');
+ now=33;
+ assert.equal(shadows.tick(),true,'the cascades refresh after the short 33 ms interval');
  assert(lights.every(l=>l.visible&&l.shadow.needsUpdate),'the existing shadow lights refresh without being hidden');
 });
 
 test('mobile cascades keep the last shadow map during orbit and redraw once the camera settles',()=>{
  const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  let now=0;
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:280,now:()=>now});
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:80,now:()=>now});
  const lights=shadows.cascades.lights;
  assert.equal(shadows.tick(),true,'the initial shadow map is created immediately');
  for(const l of lights)l.shadow.needsUpdate=false;
  camera.position.x+=400;camera.updateMatrixWorld();now=16;
  assert.equal(shadows.tick(),false,'camera movement does not trigger a cascade redraw');
  assert(lights.every(l=>!l.shadow.needsUpdate),'the previous completed shadows remain in use while orbiting');
- now=295;
- assert.equal(shadows.tick(),false,'the settle delay has not quite elapsed');
- now=296;
- assert.equal(shadows.tick(),true,'the cascades are updated after 280 ms without camera movement');
+ now=95;
+ assert.equal(shadows.tick(),false,'the 80 ms settle delay has not quite elapsed');
+ now=96;
+ assert.equal(shadows.tick(),true,'the cascades refresh 80 ms after camera movement stops');
  assert(lights.some(l=>l.shadow.needsUpdate),'the settled view requests its new shadow maps');
 });
 
 test('dynamic traffic shadow updates cannot bypass the mobile orbit settle delay',()=>{
  const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  let now=0;
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:280,dynamicInterval:200,now:()=>now});
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:80,dynamicInterval:100,now:()=>now});
  const lights=shadows.cascades.lights;
  assert.equal(shadows.tick(),true,'initial maps are rendered');
  for(const l of lights)l.shadow.needsUpdate=false;
@@ -109,9 +109,9 @@ test('dynamic traffic shadow updates cannot bypass the mobile orbit settle delay
  assert.equal(shadows.tick({dynamic:true}),false,'dynamic actors do not redraw shadows during orbit');
  assert(lights.every(l=>!l.shadow.needsUpdate),'street/building shadows stay on the last completed maps');
  now=295;
- assert.equal(shadows.tick({dynamic:true}),false,'dynamic updates also wait for the settle interval');
+ assert.equal(shadows.tick({dynamic:true}),false,'dynamic updates also wait for the short settle interval');
  now=296;
- assert.equal(shadows.tick({dynamic:true}),true,'dynamic shadows resume after the camera settles');
+ assert.equal(shadows.tick({dynamic:true}),true,'dynamic shadows resume 80 ms after the camera settles');
  assert(lights.every(l=>l.shadow.needsUpdate),'all cascades are marked for the settled dynamic scene');
 });
 
@@ -186,4 +186,24 @@ test('a long low-sun shadow over the 3D tab ground disc (outside the scene bound
  // The shadow runs west about 14 heights; 100 m west of the house is still in it.
  const ground100=new THREE.Vector3(-100,0,0);
  assert.ok(shadows.cascades.lights.some(l=>covers(l,ground100)&&covers(l,new THREE.Vector3(0,12,0))),'the shadow 100 m away and its caster are in one cascade');
+});
+
+
+test('static phone-bake shadows refresh 80 ms after the camera stops',()=>{
+  const {scene,camera,sun}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+  let now=1;
+  const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},
+    {static:{mapSize:1024,cameraSettleMs:80,dynamicInterval:100,now:()=>now}});
+  assert.equal(shadows.static,true);
+  assert.equal(shadows.tick(),true,'initial static shadow map is fitted immediately');
+  sun.shadow.needsUpdate=false;
+  camera.position.x+=40;camera.updateMatrixWorld();now=16;
+  assert.equal(shadows.tick(),false,'the previous baked-light shadow remains during movement');
+  assert.equal(sun.shadow.needsUpdate,false);
+  now=95;
+  assert.equal(shadows.tick(),false,'the static shadow has not reached the 80 ms settle time');
+  now=96;
+  assert.equal(shadows.tick(),true,'the static shadow map refreshes after 80 ms of stillness');
+  assert.equal(sun.shadow.needsUpdate,true);
+  shadows.dispose();
 });
