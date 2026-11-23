@@ -9,6 +9,7 @@
 import {MeshoptSimplifier} from './vendor/meshoptimizer/meshopt_simplifier.js';
 import {packExportGeometry} from './mesh-pack-client.js';
 import {defaultDistances} from './foliage-field.js';
+import {protectedExportImageIds} from './export-detail.js';
 
 export const PHONE = {minVertices: 4000, errorMetres: 0.003, ratio: 0.25, minGain: 0.1, image: 1024, weldLimit: 3e6};
 
@@ -244,12 +245,13 @@ export async function lightenForPhone(state, phone, progress = () => {}) {
   const rtaMeshes = scene.rtaMeshes ? Object.fromEntries(Object.entries(scene.rtaMeshes).filter(([k]) => !gone.has(k)).map(([k, v]) => [k, paired.pairedKeys.has(k) ? v : (phone?.packs?.[k] || v)])) : {};
   Object.assign(rtaMeshes, paired.lowPacks);
   const hasPackedMeshes = !!scene.rtaMeshes || Object.keys(paired.lowPacks).length > 0;
+  const protectedImages = protectedExportImageIds(scene);
   const images = [];
   let resized = 0;
   for (let i = 0; i < (scene.images || []).length; i++) {
     const image = scene.images[i];
     if (i % 4 === 0) progress(`Making images lighter for the phone (${i + 1} of ${scene.images.length})…`);
-    if (typeof image.url !== 'string') { images.push(image); continue; }
+    if (typeof image.url !== 'string' || protectedImages.has(image.uuid)) { images.push(image); continue; }
     let url = image.url; try { url = await smallerImage(image.url); } catch (_) { url = image.url; }
     if (url !== image.url) resized++;
     images.push(url === image.url ? image : {...image, url});
