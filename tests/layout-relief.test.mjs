@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {captureWebScene} from '../road_texture/ui/web-export.js';
 import {applySurfaceRelief} from '../road_texture/ui/surface-relief.js';
-import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot } from '../road_texture/ui/road-material-scope.js';
+import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot, collectEditableObjects } from '../road_texture/ui/road-material-scope.js';
 
 test('assets appended through the 3D tab are excluded from road material processing', () => {
   const root = new THREE.Group();
@@ -38,6 +38,33 @@ test('assets appended through the 3D tab are excluded from road material process
   assert.equal(isImportedObjectMesh(sceneMesh, importedScene), true, 'standalone imported scenes are also isolated from road runtime state');
 });
 
+
+
+test('HTML Studio lists imported object roots but never generated street meshes', () => {
+  const world = new THREE.Group();
+  const generatedRoad = new THREE.Group();
+  generatedRoad.add(new THREE.Mesh(new THREE.PlaneGeometry(12, 4), new THREE.MeshStandardMaterial({name: 'Road_asphalt'})));
+  world.add(generatedRoad);
+  const systemRoad = new THREE.Group();
+  systemRoad.userData.rta_system_road = true;
+  systemRoad.add(new THREE.Mesh(new THREE.PlaneGeometry(8, 3), new THREE.MeshStandardMaterial({name: 'Road_asphalt'})));
+  world.add(systemRoad);
+  const asset = new THREE.Group();
+  markImportedAssetRoot(asset);
+  asset.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({name: 'Road_asphalt'})));
+  world.add(asset);
+  const building = new THREE.Group();
+  building.userData.road_object = {object_id: 'building-1'};
+  building.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+  world.add(building);
+
+  const editable = collectEditableObjects(world);
+  assert.equal(editable.length, 2);
+  assert.ok(editable.includes(asset), 'the appended asset is listed as one object');
+  assert.ok(editable.includes(building), 'the linked building object remains listed');
+  assert.ok(!editable.includes(generatedRoad), 'generated road geometry is not an editable object');
+  assert.ok(!editable.includes(systemRoad), 'the system road is not an editable object');
+});
 
 function sceneWith(material) {
   const scene = new THREE.Scene(), world = new THREE.Group();
