@@ -250,17 +250,17 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
   dispose(){for(const l of lights){l.shadow.map?.dispose();}scene.traverse(n=>{if(n.userData.slopeShadow){delete n.customDepthMaterial;delete n.userData.slopeShadow;}});slope.dispose();scene.remove(group);sun.castShadow=true;delete sun.userData.sunCascades;}};
 }
 
-// A still scene's sun shadow (phone bakes): one shadow map over the whole scene, drawn again only
-// when the sun moves, the shown objects change, the camera has come to rest (plants near the camera
-// change level and come into view) or, with traffic, at most four times a second. The sun keeps
-// its place and direction; only its shadow box is fitted round what casts shadows.
-function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048}={}){
+// A still scene's sun shadow (phone bakes): one shadow map over the whole scene, redrawn when
+// lighting/objects change or shortly after camera movement. Dynamic actors use a bounded cadence.
+function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048,cameraSettleMs=80,dynamicInterval=100,now:nowFn}={}){
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
  const size=Math.min(mapSize,renderer.capabilities.maxTextureSize||mapSize);
  sun.castShadow=true;delete sun.userData.sunCascades;sun.shadow.map?.dispose();sun.shadow.map=null;
  sun.shadow.mapSize.set(size,size);sun.shadow.autoUpdate=false;sun.shadow.needsUpdate=true;
  const box=new THREE.Box3(),corner=new THREE.Vector3(),view=new THREE.Matrix4(),lastDir=new THREE.Vector3(),lastCam=new THREE.Matrix4();
- let lastIntensity=-1,lastDraw=0,stillSince=0,pending=true;
+ const nowOf=typeof nowFn==='function'?nowFn:()=>performance.now();
+ const settleDelay=Math.max(0,Number(cameraSettleMs)||0),dynamicDelay=Math.max(0,Number(dynamicInterval)||0);
+ let lastIntensity=-1,lastDraw=0,stillSince=null,pending=true;
  const casters=()=>{box.makeEmpty();scene.traverseVisible(o=>{if(!o.isMesh||!o.castShadow||!o.geometry)return;
    if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();const b=o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld),s=b.getSize(corner);
    if(o.isInstancedMesh&&o.count===0)return;if(s.y<0.05*Math.max(s.x,s.z)&&s.x*s.z>250000)return;box.union(b);});};
@@ -272,15 +272,15 @@ function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048}={}
    x0=Math.min(x0,corner.x);x1=Math.max(x1,corner.x);y0=Math.min(y0,corner.y);y1=Math.max(y1,corner.y);z0=Math.min(z0,corner.z);z1=Math.max(z1,corner.z);}
   const c=sun.shadow.camera,m=Math.max(x1-x0,y1-y0)*0.02+1;c.left=x0-m;c.right=x1+m;c.bottom=y0-m;c.top=y1+m;c.near=-z1-50;c.far=-z0+50;c.updateProjectionMatrix();
   const texel=Math.max(x1-x0,y1-y0)/size;sun.shadow.bias=-Math.max(0.0004,texel*0.002/Math.max(1,(c.far-c.near)/1000));sun.shadow.normalBias=Math.min(1.5,Math.max(0.03,texel*1.2));
-  sun.shadow.needsUpdate=true;lastDraw=performance.now();pending=false;
+  sun.shadow.needsUpdate=true;lastDraw=nowOf();pending=false;
  };
  casters();
  return {static:true,invalidate(){casters();pending=true;},tick({dynamic=false}={}){
-  const now=performance.now(),dir=corner.subVectors(sun.position,sun.target.position).normalize().clone(),moved=!lastCam.equals(camera.matrixWorld);
+  const now=nowOf(),dir=corner.subVectors(sun.position,sun.target.position).normalize().clone(),moved=!lastCam.equals(camera.matrixWorld);
   if(moved){lastCam.copy(camera.matrixWorld);stillSince=now;}
+  else if(stillSince!==null&&now-stillSince>=settleDelay){stillSince=null;pending=true;}
   if(dir.distanceToSquared(lastDir)>1e-8||Math.abs(sun.intensity-lastIntensity)>1e-6){lastDir.copy(dir);lastIntensity=sun.intensity;pending=true;}
-  if(!moved&&stillSince&&now-stillSince>300){stillSince=0;pending=true;}
-  if(dynamic&&now-lastDraw>250)pending=true;
+  if(dynamic&&now-lastDraw>=dynamicDelay)pending=true;
   if(pending){fit();return true;}
   return false;
  },dispose(){sun.shadow.map?.dispose();sun.shadow.autoUpdate=true;}};
