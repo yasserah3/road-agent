@@ -105,7 +105,19 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
       if (m.isShaderMaterial) throw new Error('This scene contains a custom shader that cannot be packaged yet.');
-      const c = m.clone(); c.userData = m.userData?.water_surface?{water_surface:true}:{};
+      const c = m.clone();
+      // Keep imported glTF extras/extensions and source material IDs in portable HTML.
+      // Material.clone() copies userData by reference; copy only JSON-safe metadata so
+      // editor caches or non-serializable runtime objects cannot leak into the export.
+      c.userData = {};
+      for (const [key, value] of Object.entries(m.userData || {})) {
+        if (/cache/i.test(key)) continue;
+        try {
+          const encoded = JSON.stringify(value);
+          if (encoded !== undefined) c.userData[key] = JSON.parse(encoded);
+        } catch (_) {}
+      }
+      if (m.userData?.water_surface) c.userData.water_surface = true;
       // a phone bake's light map (phone-bake.js): the viewer lights these from it
       if(m.userData?.rta_phone_bake)c.userData.rta_phone_bake=true;
       // A library replacement stays recognisable, so the Materials editor can restore the slot later.
