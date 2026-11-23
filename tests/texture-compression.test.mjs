@@ -8,7 +8,13 @@ test('compression classifies colour and normal maps, preserves height data, and 
  state.scene.materials[0].userData={surface_relief:{channel:3}};assert.equal(textureCompressionPlan(state)[0].eligible,false);
  const floor=fixture(url('B')).scene;floor.images[0].url='floor-image:shared';state.floorImages={shared:url('B')};state.floorCatalog={building:{floors:[{scene:floor}]}};plan=textureCompressionPlan(state);assert(plan.some(p=>p.targets[0].floor==='shared'&&p.eligible));
 });
-test('layout textures receive a 2K minimum while ordinary textures keep the selected limit',()=>{\n const state=fixture();state.scene.object={uuid:'root',type:'Scene',children:[{uuid:'layout',type:'Mesh',material:'mat',userData:{road_object:{id:'site',scene_role:'layout'}}}]};\n const plan=textureCompressionPlan(state,{maxSize:1024});assert.equal(plan[0].preserveDetail,true);assert.equal(plan[0].maxSize,2048);\n const ordinary=fixture();assert.equal(textureCompressionPlan(ordinary,{maxSize:1024})[0].maxSize,undefined);\n});\n\ntest('worker output is cached, UV transforms survive, and originals remain when not worthwhile',async()=>{
+test('layout textures receive a 2K minimum while ordinary textures keep the selected limit',()=>{
+ const state=fixture();state.scene.object={uuid:'root',type:'Scene',children:[{uuid:'layout',type:'Mesh',material:'mat',userData:{road_object:{id:'site',scene_role:'layout'}}}]};
+ const plan=textureCompressionPlan(state,{maxSize:1024});assert.equal(plan[0].preserveDetail,true);assert.equal(plan[0].maxSize,2048);
+ const ordinary=fixture();assert.equal(textureCompressionPlan(ordinary,{maxSize:1024})[0].maxSize,undefined);
+});
+
+test('worker output is cached, UV transforms survive, and originals remain when not worthwhile',async()=>{
  const originalWorker=globalThis.Worker;let calls=0;
  globalThis.Worker=class{postMessage({id}){calls++;setTimeout(()=>this.onmessage({data:{id,bytes:new Uint8Array(100),width:512,height:512,elapsed:1}}),0);}terminate(){}};
  try{const a=fixture(url('C')),b=fixture(url('C')),original=a.scene.images[0].url;
