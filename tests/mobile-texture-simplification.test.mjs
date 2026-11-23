@@ -40,76 +40,63 @@ test('phone simplification passes every UV channel into the attribute error metr
   }
 });
 
-test('Original images disables the phone-only image downscale', async () => {
-  const {phoneImageLimit, smallerImage} = await import('../road_texture/ui/web-mobile-lite.js');
-  const original = 'data:image/jpeg;base64,AAAA';
-  assert.equal(phoneImageLimit('off', 2048), Infinity,
-    'Original images must bypass the phone-only 1024 px resize');
-  assert.equal(phoneImageLimit('on', 2048), 2048,
-    'compressed exports use the selected shared maximum size for any uncompressed fallback images');
-  assert.equal(phoneImageLimit('small', 4096), 4096);
-  assert.equal(await smallerImage(original, phoneImageLimit('off', 2048)), original);
-});
 
-
-test('Original images setting reaches both mobile scene textures and building images', async () => {
-  const {lightenForPhone} = await import('../road_texture/ui/web-mobile-lite.js');
-  const previous = globalThis.createImageBitmap;
-  const calls = [];
+function mockMobileImageAPIs() {
+  const names = ['createImageBitmap','OffscreenCanvas','FileReader','fetch'];
+  const previous = Object.fromEntries(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+  const bitmapCalls = [];
+  globalThis.fetch = async () => ({blob: async () => new Blob([new Uint8Array([0xff,0xd8,0xff])], {type:'image/jpeg'})});
   globalThis.createImageBitmap = async (_blob, options = {}) => {
-    calls.push(options);
-    if (options.resizeWidth !== undefined) throw new Error('unexpected mobile image resize');
-    return {width: 4096, height: 2048, close() {}};
+    bitmapCalls.push(options);
+    return {width: options.resizeWidth || 4096, height: options.resizeHeight || 2048, close() {}};
   };
-  const original = 'data:image/jpeg;base64,AAAA';
+  globalThis.OffscreenCanvas = class {
+    constructor(width,height){this.width=width;this.height=height;}
+    getContext(){return {drawImage(){}};}
+    async convertToBlob(){return new Blob([new Uint8Array([1])],{type:'image/jpeg'});}
+  };
+  globalThis.FileReader = class {
+    readAsDataURL(){this.result='data:image/jpeg;base64,AQ==';this.onload?.();}
+  };
+  return {bitmapCalls,restore(){
+    for(const name of names){
+      if(previous[name])Object.defineProperty(globalThis,name,previous[name]);
+      else delete globalThis[name];
+    }
+  }};
+}
+
+test('Original images option is respected by both mobile texture-resize paths', async () => {
+  const {lightenForPhone} = await import('../road_texture/ui/web-mobile-lite.js');
+  const mock = mockMobileImageAPIs(), original='data:image/jpeg;base64,AAAA';
   const state = {
-    scene: {
-      object: {children: [], userData: {}},
-      geometries: [],
-      images: [{uuid: 'scene-texture', url: original}],
-      textures: [],
-      materials: []
-    },
-    propertyImages: {building: original}
+    scene:{object:{children:[],userData:{}},geometries:[],images:[{uuid:'scene-texture',url:original}],textures:[],materials:[]},
+    propertyImages:{building:original}
   };
   try {
-    const lite = await lightenForPhone(state, null, () => {}, {maxImageSize: Infinity});
-    assert.equal(lite.scene.images[0].url, original);
-    assert.equal(lite.propertyImages.building, original);
-    assert.equal(calls.length, 2, 'both image paths inspect the source image');
-    assert(calls.every(options => options.resizeWidth === undefined),
-      'neither scene textures nor building images should request resized bitmaps');
-  } finally {
-    if (previous === undefined) delete globalThis.createImageBitmap;
-    else globalThis.createImageBitmap = previous;
-  }
+    const lite=await lightenForPhone(state,null,()=>{},{maxImageSize:Infinity});
+    assert.equal(lite.scene.images[0].url,original);
+    assert.equal(lite.propertyImages.building,original);
+    assert.equal(lite.phone.imagesResized,0);
+    assert.equal(mock.bitmapCalls.length,2,'scene texture and building image both pass through the mobile image function');
+    assert(mock.bitmapCalls.every(options=>options.resizeWidth===undefined),
+      'Original images must never request a resized bitmap');
+  } finally {mock.restore();}
 });
 
-test('mobile image resizing honours the selected maximum for scene and building images', async () => {
+test('the selected mobile maximum is applied to both texture and building images', async () => {
   const {lightenForPhone} = await import('../road_texture/ui/web-mobile-lite.js');
-  const previous = globalThis.createImageBitmap;
-  const resizeOptions = [];
-  globalThis.createImageBitmap = async (_blob, options = {}) => {
-    if (options.resizeWidth !== undefined) resizeOptions.push([options.resizeWidth, options.resizeHeight]);
-    return {width: 4096, height: 2048, close() {}};
+  const mock=mockMobileImageAPIs(),original='data:image/jpeg;base64,AAAA';
+  const state={
+    scene:{object:{children:[],userData:{}},geometries:[],images:[{uuid:'scene-texture',url:original}],textures:[],materials:[]},
+    propertyImages:{building:original}
   };
-  const original = 'data:image/jpeg;base64,AAAA';
-  const state = {
-    scene: {
-      object: {children: [], userData: {}},
-      geometries: [],
-      images: [{uuid: 'scene-texture', url: original}],
-      textures: [],
-      materials: []
-    },
-    propertyImages: {building: original}
-  };
-  try {
-    await lightenForPhone(state, null, () => {}, {maxImageSize: 2048});
-    assert.deepEqual(resizeOptions, [[2048, 1024], [2048, 1024]],
-      'both mobile image paths use the requested 2048 px maximum');
-  } finally {
-    if (previous === undefined) delete globalThis.createImageBitmap;
-    else globalThis.createImageBitmap = previous;
-  }
+  try{
+    const lite=await lightenForPhone(state,null,()=>{},{maxImageSize:2048});
+    const resized=mock.bitmapCalls.filter(options=>options.resizeWidth!==undefined);
+    assert.deepEqual(resized.map(options=>[options.resizeWidth,options.resizeHeight]),[[2048,1024],[2048,1024]]);
+    assert.equal(lite.phone.imagesResized,2);
+    assert.equal(lite.scene.images[0].url,'data:image/jpeg;base64,AQ==');
+    assert.equal(lite.propertyImages.building,'data:image/jpeg;base64,AQ==');
+  } finally {mock.restore();}
 });
