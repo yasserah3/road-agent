@@ -81,7 +81,7 @@ test('the phone state leaves out plant full-detail levels and keeps the desktop 
  assert.deepEqual(lite.phone,{simplifiedMeshes:1,trianglesBefore:100,trianglesAfter:40,pairedLodObjects:1,pairedLodMeshes:1,imagesResized:0,plantsLighter:1,geometriesLeftOut:1});
 });
 
-test('a plant with one level keeps it',async()=>{
+test('layout-tagged terrain geometry is kept at full detail in the phone pack',async()=>{\n const g=new THREE.PlaneGeometry(40,30,80,60);\n const pending=new Map([['terrain',{geometry:g,worldScale:1,reorder:true,keep:true}]]);\n const packed=await packPhoneMeshes(THREE,pending);\n assert.deepEqual(Object.keys(packed.packs),[],'terrain is excluded from mobile mesh simplification');\n});\n\ntest('a plant with one level keeps it',async()=>{
  const one={uuid:'t',type:'Group',userData:{rta_foliage:{height:2}},children:[{uuid:'l0',type:'Group',name:'LOD0',children:[{uuid:'m',type:'Mesh',geometry:'g0'}]}]};
  const lite=await lightenForPhone({scene:{object:{uuid:'r',type:'Scene',children:[one]},geometries:[{uuid:'g0'}],images:[]}},null);
  assert.deepEqual(lite.scene.object.children[0].children.map(c=>c.name),['LOD0']);assert.equal(lite.phone.plantsLighter,0);
