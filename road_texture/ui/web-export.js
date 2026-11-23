@@ -308,7 +308,8 @@ async function viewerRuntime() {
     let mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
     // Keep the last completed maps while orbiting; then refresh mobile shadows after a short settle.
     // Desktop follows camera movement at up to 30 Hz; dynamic shadows are independently throttled.
-    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 80} : {off: true}) : {updateInterval: 33, dynamicInterval: 80};
+    // Refit mobile cascades during orbit at 33 ms; waiting for camera settle leaves shadows outside the moving view.
+    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 0} : {off: true}) : {updateInterval: 33, dynamicInterval: 80};
     // a phone bake (sky light in its light maps, the sun live): the sun's shadow is one map over the
     // whole scene, drawn again only when the sun or the scene changes, at every quality level
     const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
@@ -495,7 +496,7 @@ async function viewerRuntime() {
     setFree(false);
     if(mobileModule)mobileKit=mobileModule.setupMobileViewer({THREE,renderer,camera,controls,navigation,isFree:()=>free,setFree,quality:mobileLevel,onQualityChange:async(level,q)=>{
       mobileLevel=level;mobileQ=q;
-      const nextOptions=data.phoneBake&&!data.phoneBake.withSun?{static:{mapSize:level==='high'?4096:level==='medium'?2048:1024,cameraSettleMs:80,dynamicInterval:100}}:data.phoneBake?{off:true}:q.shadows?{count:q.shadows,mapSize:q.mapSize,dynamicInterval:100,updateInterval:33,cameraSettleMs:80}:{off:true};
+      const nextOptions=data.phoneBake&&!data.phoneBake.withSun?{static:{mapSize:level==='high'?4096:level==='medium'?2048:1024,cameraSettleMs:80,dynamicInterval:100}}:data.phoneBake?{off:true}:q.shadows?{count:q.shadows,mapSize:q.mapSize,dynamicInterval:100,updateInterval:33,cameraSettleMs:0}:{off:true};
       renderer.shadowMap.enabled=data.phoneBake?!data.phoneBake.withSun:q.shadows>0;
       shadows?.dispose?.();shadows=createWebShadowController(THREE,scene,renderer,camera,controls,nextOptions);
       plantFields?.setBias(q.plants);mobileCuller?.setMaxDistance(q.cullDistance);await setLook(data.look);shadows?.invalidate?.();
