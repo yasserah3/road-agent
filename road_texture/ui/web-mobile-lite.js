@@ -31,6 +31,59 @@ function weldedIndex(geometry) {
   return index;
 }
 
+
+// Attribute-aware phone LODs: texture coordinates matter as much as the outline when a
+// mesh is reduced. Meshoptimizer recommends UV weights in the 10–100 range, scaled by
+// average UV triangle area. Normals/tangents protect shading; vertex colours protect decals.
+function phoneSimplificationAttributes(geometry, indices) {
+  const candidates = [];
+  for (const [name, attribute] of Object.entries(geometry.attributes || {})) {
+    const uv = /^uv\d*$/.test(name);
+    const weight = uv ? null : name === 'normal' ? 0.5 : name === 'tangent' ? 0.5 : name === 'color' ? 1 : null;
+    if ((!uv && weight === null) || attribute.itemSize < 2 || attribute.itemSize > 4) continue;
+    if (candidates.reduce((sum, item) => sum + item.attribute.itemSize, 0) + attribute.itemSize > 32) continue;
+    candidates.push({name, attribute, uv, weight});
+  }
+  if (!candidates.length) return null;
+  const component = (attribute, vertex, c) => {
+    const getter = ['getX', 'getY', 'getZ', 'getW'][c];
+    return typeof attribute[getter] === 'function'
+      ? attribute[getter](vertex)
+      : attribute.array[vertex * attribute.itemSize + c];
+  };
+  const stride = candidates.reduce((sum, item) => sum + item.attribute.itemSize, 0);
+  const values = new Float32Array(geometry.attributes.position.count * stride);
+  const weights = [];
+  let offset = 0;
+  for (const item of candidates) {
+    const {attribute, uv, weight} = item;
+    for (let vertex = 0; vertex < attribute.count; vertex++) {
+      for (let c = 0; c < attribute.itemSize; c++) {
+        const value = component(attribute, vertex, c);
+        if (!Number.isFinite(value)) return null;
+        values[vertex * stride + offset + c] = value;
+      }
+    }
+    let w = weight;
+    if (uv) {
+      let area = 0, triangles = 0;
+      for (let i = 0; i + 2 < indices.length; i += 3) {
+        const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+        const ax = attribute.getX(a), ay = attribute.getY(a);
+        const bx = attribute.getX(b), by = attribute.getY(b);
+        const cx = attribute.getX(c), cy = attribute.getY(c);
+        area += Math.abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * 0.5;
+        triangles++;
+      }
+      const averageArea = triangles ? area / triangles : 0;
+      w = Math.max(10, Math.min(100, 1 / Math.sqrt(Math.max(averageArea, 1e-8))));
+    }
+    for (let c = 0; c < attribute.itemSize; c++) weights.push(w);
+    offset += attribute.itemSize;
+  }
+  return {values, stride, weights};
+}
+
 // A simplified copy sharing the original's vertex data (only the triangle list is new), or null
 // when simplifying would not save much. The packer keeps only the vertices still used.
 export function simplifiedForPhone(THREE, geometry, worldScale = 1) {
@@ -47,7 +100,14 @@ export function simplifiedForPhone(THREE, geometry, worldScale = 1) {
     let out = slice;
     if (slice.length >= 300) {
       const target = Math.max(3, Math.floor(slice.length * PHONE.ratio / 3) * 3);
-      [out] = MeshoptSimplifier.simplify(slice, positions, 3, target, error, ['LockBorder', 'ErrorAbsolute']);
+      const attributes = phoneSimplificationAttributes(geometry, slice);
+      // A position-only simplification can save triangles by stretching a mapped surface.
+      // Include every UV channel (including light-map/AO UVs), plus shading attributes, in
+      // the error metric. If there are no usable attributes, retain the established fallback.
+      [out] = attributes
+        ? MeshoptSimplifier.simplifyWithAttributes(slice, positions, 3, attributes.values,
+            attributes.stride, attributes.weights, null, target, error, ['LockBorder', 'ErrorAbsolute'])
+        : MeshoptSimplifier.simplify(slice, positions, 3, target, error, ['LockBorder', 'ErrorAbsolute']);
     }
     parts.push(out); groups.push({start: total, count: out.length, materialIndex: r.materialIndex ?? 0}); total += out.length;
   }
@@ -94,6 +154,12 @@ function findChunk(bytes, name) {
 }
 // An image data URL no larger than max px on its longer side (the same URL when it already is,
 // or when it is a kind that is kept as it is).
+export function phoneImageLimit(compression, maxSize = PHONE.image) {
+  if (compression === 'off') return Infinity;
+  const value = Number(maxSize);
+  return Number.isFinite(value) && value > 0 ? value : PHONE.image;
+}
+
 export async function smallerImage(url, max = PHONE.image) {
   const m = typeof url === 'string' && /^data:(image\/(?:jpeg|png));base64,/.exec(url);
   if (!m || typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return url;
@@ -231,7 +297,7 @@ function pairedLodVariants(object, geometryRecords, phone) {
 
 // The phone state: a new object sharing what it does not change with the desktop state.
 // phone: the result of packPhoneMeshes (or null). progress(text) reports what it is doing.
-export async function lightenForPhone(state, phone, progress = () => {}) {
+export async function lightenForPhone(state, phone, progress = () => {}, {maxImageSize = PHONE.image} = {}) {
   const scene = state.scene, object = structuredClone(scene.object);
   // Keep paired full/low geometry for eligible selectable objects. Other phone meshes
   // retain the existing single simplified representation, so this is additive and scoped.

@@ -11,6 +11,8 @@ on:
       - 'road_texture/ui/web-export.js'
       - 'road_texture/ui/index.html'
       - 'road_texture/ui/texture-compression-plan.js'
+      - 'road_texture/ui/web-mobile-lite.js'
+      - 'tests/mobile-texture-simplification.test.mjs'
       - 'tests/texture-compression.test.mjs'
       - 'tests/web-export.test.mjs'
       - 'tests/layout-relief.test.mjs'
@@ -35,3 +37,5 @@ jobs:
         run: node --test tests/web-shadows-physical-controls.test.mjs
       - name: Run export and baked-light regressions
         run: node --test tests/texture-compression.test.mjs tests/web-export.test.mjs
+      - name: Run mobile texture-preservation regression tests
+        run: node --test tests/mobile-texture-simplification.test.mjs
