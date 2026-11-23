@@ -88,8 +88,8 @@ await test('glTF custom texture matrices survive HTML scene serialization and re
     assert.deepEqual(record.userData.rtaExportTextureMatrix,expected);
     const restored=await new THREE.ObjectLoader().parseAsync(unpackImages(structuredClone(saved.scene)));
     let mappedMesh=null;
-    restored.traverse(o=>{if(!mappedMesh&&o.isMesh&&o.material?.map)mappedMesh=o;});
-    assert(mappedMesh,'restored scene contains the textured test mesh');
+    restored.traverse(o=>{if(!mappedMesh&&o.isMesh&&o.material?.map&&Array.isArray(o.material.map.userData?.rtaExportTextureMatrix))mappedMesh=o;});
+    assert(mappedMesh,'restored scene contains the test mesh with its custom UV transform');
     const loaded=mappedMesh.material.map;
     assert.notEqual(loaded.matrixAutoUpdate,false,'Three ObjectLoader alone does not restore the custom matrix');
     restoreExportTextureTransforms(restored);
