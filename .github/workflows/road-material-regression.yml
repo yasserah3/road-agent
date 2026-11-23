@@ -1,0 +1,26 @@
+name: Road material isolation regression
+
+on:
+  push:
+    branches:
+      - fix/imported-object-road-material-isolation
+  pull_request:
+    paths:
+      - 'road_texture/ui/view3d.js'
+      - 'road_texture/ui/road-material-scope.js'
+      - 'road_texture/ui/web-export.js'
+      - 'tests/layout-relief.test.mjs'
+      - 'tests/web-export.test.mjs'
+
+jobs:
+  road-material-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check 3D viewer JavaScript syntax
+        run: node --check road_texture/ui/view3d.js
+      - name: Run material isolation and HTML export tests
+        run: node --test tests/layout-relief.test.mjs tests/web-export.test.mjs
