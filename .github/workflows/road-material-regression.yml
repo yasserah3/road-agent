@@ -13,6 +13,7 @@ on:
       - 'tests/local-materials.test.mjs'
       - 'tests/original-slots.test.mjs'
       - 'tests/studio-runtime.test.mjs'
+      - 'tests/web-shadows-physical-controls.test.mjs'
 
 jobs:
   road-material-regression:
@@ -26,3 +27,5 @@ jobs:
         run: node --check road_texture/ui/view3d.js
       - name: Run road material and object-editor regression tests
         run: node --test tests/layout-relief.test.mjs tests/local-materials.test.mjs tests/original-slots.test.mjs tests/studio-runtime.test.mjs
+      - name: Run exported viewer shadow regression tests
+        run: node --test tests/web-shadows-physical-controls.test.mjs
