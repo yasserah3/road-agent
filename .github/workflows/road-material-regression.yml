@@ -43,3 +43,16 @@ jobs:
       - name: Report baseline result
         if: steps.baseline-test.outcome == 'failure'
         run: echo "The unchanged web-export.test.mjs also fails on main; this is a pre-existing baseline failure."
+  branch-with-main-exporter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch main exporter for isolation check
+        run: |
+          git fetch origin main
+          git show origin/main:road_texture/ui/web-export.js > road_texture/ui/web-export.js
+      - name: Run HTML export test with main exporter
+        run: node --test tests/web-export.test.mjs
