@@ -51,6 +51,7 @@ import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
 import { captureLook } from './web-look.js';
 import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
+import { isImportedObjectMesh, markImportedAssetRoot } from './road-material-scope.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -1010,7 +1011,7 @@ async function loadImportedScene(result,keep=false){
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedAssetRoot(world);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
@@ -1700,14 +1701,6 @@ function staleCheck(){
                   : 'Build the scene again with the current materials and settings, keeping the camera';
   const n = $('#scene3dStale');
   if(n) n.hidden = !stale;
-}
-
-function isImportedObjectMesh(mesh,root){
-  for(let node=mesh;node;node=node.parent){
-    if(node.userData?.road_object||node.userData?.roadObjects)return true;
-    if(node===root)break;
-  }
-  return false;
 }
 
 function prepare(root){
@@ -4005,7 +3998,7 @@ const linkedStudio=setupHTMLStudio({
   remove:node=>{if(node?.userData.htmlImport)htmlImports.delete(node.userData.htmlImport);for(const [id,root] of layoutSurfaceImports)if(root===node)layoutSurfaceImports.delete(id);node?.removeFromParent();linkedChanged();window.dispatchEvent(new Event('layout-surfaces-changed'));},
   changed:linkedChanged,
   frame:node=>{if(!node)return;const b=new THREE.Box3().setFromObject(node);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));},
-  append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
+  append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);markImportedAssetRoot(gltf.scene);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
   addRoad:async()=>{const road=await loadSystemRoad();placeSystemRoad(road);linkedChanged();},
   reloadObject:async node=>{
     const info=node.userData.road_object,source=await new GLTFLoader().loadAsync('/api/objects/'+info.object_id+'/materials/model?revision='+Date.now()),replacement=source.scene;replacement.name=node.name;replacement.userData.road_object=info;
