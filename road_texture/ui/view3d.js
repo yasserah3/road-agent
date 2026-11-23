@@ -1157,8 +1157,8 @@ async function loadSystemRoad(){
   const generation = window.lastGeneration?.(); if(!generation) throw new Error('Generate a road texture in the Generate tab first.');
   const response = await fetch('/api/export3d', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...window.exportSettings(), generation, mesh:'tiled'})}), result = await response.json();
   if(!response.ok) throw new Error(result.detail || 'Road generation failed.');
-  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf); prepare(gltf.scene);
-  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true;
+  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf);
+  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true; prepare(gltf.scene);
   return {root: gltf.scene, lamps: result.lamps || []};
 }
 function placeSystemRoad(road){
@@ -1702,12 +1702,21 @@ function staleCheck(){
   if(n) n.hidden = !stale;
 }
 
+function isImportedObjectMesh(mesh,root){
+  for(let node=mesh;node;node=node.parent){
+    if(node.userData?.road_object||node.userData?.roadObjects)return true;
+    if(node===root)break;
+  }
+  return false;
+}
+
 function prepare(root){
   // roads close to each other in height are kept apart in depth, the textures kept
   // sharp at grazing angles, and the objects, sidewalks and kerbs cast shadows
   const aniso = renderer.capabilities.getMaxAnisotropy();
   root.traverse(o => {
     if(!o.isMesh) return;
+    const importedObject = isImportedObjectMesh(o,root);
     o.receiveShadow = true;
     const name = (o.material && o.material.name) || '';
     const part = (o.parent && o.parent.name) || o.name || '';
@@ -1723,14 +1732,14 @@ function prepare(root){
       for(const t of [m.map, m.normalMap, m.roughnessMap, ...(rel && rel.mix ? [rel.mix.map, rel.mix.normal, rel.mix.orh] : [])])
         if(t) t.anisotropy = aniso;
       // the street surfaces, as built: what Wet roads starts from
-      if(!m.userData.building_material && /^(Road|Sidewalk|Kerb|Block|Bridge)/.test(m.name) && !m.userData.dry)
+      if(!importedObject && !m.userData.building_material && /^(Road|Sidewalk|Kerb|Block|Bridge)/.test(m.name) && !m.userData.dry)
         m.userData.dry = { colour: m.color.clone(), roughness: m.roughness, normalScale: m.normalScale ? m.normalScale.clone() : null,
                            paint: /Markings/.test(m.name) };
-      if(/Road_fill|Road_interchange/.test(m.name)){
+      if(!importedObject && /Road_fill|Road_interchange/.test(m.name)){
         // laid just under the road strips: kept behind them, but never pushed as far as the land
         m.polygonOffset = true; m.polygonOffsetFactor = 0.5; m.polygonOffsetUnits = 2;
       }
-      if(/RoadMarkings/.test(m.name)){
+      if(!importedObject && /RoadMarkings/.test(m.name)){
         m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2;
       }
       bakePatch(m);                                                     // can take Bake light's light
@@ -1748,7 +1757,7 @@ function applyWet(root = world){
   if(!root) return;
   const w = LIGHT.wet;
   root.traverse(o => {
-    if(!o.isMesh) return;
+    if(!o.isMesh || isImportedObjectMesh(o,root)) return;
     for(const m of [].concat(o.material)){
       const d = m.userData.dry;
       if(!d) continue;
