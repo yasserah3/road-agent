@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {captureWebScene} from '../road_texture/ui/web-export.js';
 import {applySurfaceRelief} from '../road_texture/ui/surface-relief.js';
-import { isImportedObjectMesh, markImportedAssetRoot } from '../road_texture/ui/road-material-scope.js';
+import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot } from '../road_texture/ui/road-material-scope.js';
 
 test('assets appended through the 3D tab are excluded from road material processing', () => {
   const root = new THREE.Group();
@@ -31,6 +31,11 @@ test('assets appended through the 3D tab are excluded from road material process
   const roadObjectMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
   roadObjectsRoot.add(roadObjectMesh);
   assert.equal(isImportedObjectMesh(roadObjectMesh, roadObjectsRoot), true, 'road-object collections remain protected');
+  const importedScene = new THREE.Group();
+  markImportedSceneRoot(importedScene);
+  const sceneMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  importedScene.add(sceneMesh);
+  assert.equal(isImportedObjectMesh(sceneMesh, importedScene), true, 'standalone imported scenes are also isolated from road runtime state');
 });
 
 
