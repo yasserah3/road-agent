@@ -2972,6 +2972,7 @@ function applyBake(){
   // the lamps' painted pools and the contact shadows are in the bake already
   if(lamps) lamps.glows.visible = lamps.level > 0 && !b;
   if(gtao) gtao.blendIntensity = b ? 0.4 : 0.9;
+  applyViewportGIBake();
   bakeNote();
 }
 
