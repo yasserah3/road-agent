@@ -54,9 +54,16 @@ test('the portable parallax shader reads height from alpha and shades from it fo
 
 test('a road added from the system stays recognisable after the HTML is saved', () => {
   const road = new THREE.Group(); road.name = 'System road'; road.userData.rta_system_road = true; road.userData.editorCache = 'dropped';
-  road.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 4), new THREE.MeshStandardMaterial()));
+  const material = new THREE.MeshStandardMaterial();
+  material.userData = {dry:{roughness:0.8},wetStreet:true,object_material:{id:'abcdef123456',kind:'standard'},original_material:{key:'source-material'}};
+  road.add(new THREE.Mesh(new THREE.PlaneGeometry(10, 4), material));
   const scene = new THREE.Scene(), world = new THREE.Group(); world.add(road); scene.add(world);
   const state = captureWebScene(THREE, {scene, world, camera: new THREE.PerspectiveCamera(), controls: {target: new THREE.Vector3()}, renderer: {toneMappingExposure: 1}});
   const found = []; const walk = n => { if (n.name === 'System road') found.push(n); (n.children || []).forEach(walk); }; walk(state.scene.object);
   assert.deepEqual(found[0].userData, {rta_system_road: true}, 'only the tag survives, not editor caches');
+  const savedMaterial=state.scene.materials.find(m=>m.userData?.object_material?.id==='abcdef123456');
+  assert.ok(savedMaterial,'source material assignment metadata survives export');
+  assert.deepEqual(savedMaterial.userData.original_material,{key:'source-material'});
+  assert.equal(savedMaterial.userData.dry,undefined,'wet-road baseline is runtime-only');
+  assert.equal(savedMaterial.userData.wetStreet,undefined,'wet-road flag is runtime-only');
 });
