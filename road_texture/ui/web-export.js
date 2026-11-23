@@ -306,7 +306,6 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     const mobileModule = MOBILE && libs.mobile ? await import(moduleURL(libs.mobile)) : null;
     let mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
-    // Keep the last completed maps while orbiting; then refresh mobile shadows after a short settle.
     // Desktop follows camera movement at up to 30 Hz; dynamic shadows are independently throttled.
     // Refit mobile cascades during orbit at 33 ms; waiting for camera settle leaves shadows outside the moving view.
     const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 0} : {off: true}) : {updateInterval: 33, dynamicInterval: 80};
