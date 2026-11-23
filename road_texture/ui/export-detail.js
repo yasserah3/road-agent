@@ -27,3 +27,14 @@ export function protectedExportImageIds(scene) {
   for (const texture of scene?.textures || []) if (textureIds.has(texture.uuid) && typeof texture.image === 'string') imageIds.add(texture.image);
   return imageIds;
 }
+
+export function keepGeometryForPhone(geometry, objects) {
+  if (geometry?.userData?.rta_phone_ready) return true;
+  return (objects || []).some(object => {
+    for (let node = object; node; node = node.parent) {
+      if (node.userData?.rta_foliage || node.userData?.rta_system_road === true ||
+          node.userData?.road_object?.scene_role === 'layout') return true;
+    }
+    return false;
+  });
+}
