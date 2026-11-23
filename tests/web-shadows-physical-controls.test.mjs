@@ -81,38 +81,40 @@ test('desktop cascades keep the last completed shadows during orbit and refresh 
  assert(lights.every(l=>l.visible&&l.shadow.needsUpdate),'the existing shadow lights refresh without being hidden');
 });
 
-test('mobile cascades keep the last shadow map during orbit and redraw once the camera settles',()=>{
+test('mobile cascades follow the camera during orbit at the throttled cadence',()=>{
  const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  let now=0;
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:80,now:()=>now});
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:0,updateInterval:33,now:()=>now});
  const lights=shadows.cascades.lights;
- assert.equal(shadows.tick(),true,'the initial shadow map is created immediately');
+ assert.equal(shadows.tick(),true,'the initial shadow maps are created immediately');
  for(const l of lights)l.shadow.needsUpdate=false;
  camera.position.x+=400;camera.updateMatrixWorld();now=16;
- assert.equal(shadows.tick(),false,'camera movement does not trigger a cascade redraw');
- assert(lights.every(l=>!l.shadow.needsUpdate),'the previous completed shadows remain in use while orbiting');
- now=95;
- assert.equal(shadows.tick(),false,'the 80 ms settle delay has not quite elapsed');
- now=96;
- assert.equal(shadows.tick(),true,'the cascades refresh 80 ms after camera movement stops');
- assert(lights.some(l=>l.shadow.needsUpdate),'the settled view requests its new shadow maps');
+ assert.equal(shadows.tick(),false,'the 33 ms throttle avoids a redraw on every animation frame');
+ assert(lights.every(l=>!l.shadow.needsUpdate),'the last completed maps are retained until the next throttled refresh');
+ now=32;
+ assert.equal(shadows.tick(),false,'the 33 ms interval has not elapsed');
+ now=33;
+ assert.equal(shadows.tick(),true,'the cascades refit while the camera is still moving');
+ assert(lights.some(l=>l.shadow.needsUpdate),'the current orbit view requests refreshed shadow maps');
 });
 
-test('dynamic traffic shadow updates cannot bypass the mobile orbit settle delay',()=>{
+test('dynamic traffic shadows refresh on cadence without waiting for the camera to settle',()=>{
  const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
  let now=0;
- const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:80,dynamicInterval:100,now:()=>now});
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:0,updateInterval:33,dynamicInterval:100,now:()=>now});
  const lights=shadows.cascades.lights;
- assert.equal(shadows.tick(),true,'initial maps are rendered');
+ assert.equal(shadows.tick({dynamic:true}),true,'initial dynamic maps are rendered');
  for(const l of lights)l.shadow.needsUpdate=false;
  camera.position.x+=400;camera.updateMatrixWorld();now=16;
- assert.equal(shadows.tick({dynamic:true}),false,'dynamic actors do not redraw shadows during orbit');
- assert(lights.every(l=>!l.shadow.needsUpdate),'street/building shadows stay on the last completed maps');
- now=95;
- assert.equal(shadows.tick({dynamic:true}),false,'dynamic updates also wait for the short settle interval');
- now=96;
- assert.equal(shadows.tick({dynamic:true}),true,'dynamic shadows resume 80 ms after the camera settles');
- assert(lights.every(l=>l.shadow.needsUpdate),'all cascades are marked for the settled dynamic scene');
+ assert.equal(shadows.tick({dynamic:true}),false,'the 33 ms cadence still avoids a redraw on every frame');
+ assert(lights.every(l=>!l.shadow.needsUpdate),'no unnecessary redraw happens before the next cadence slot');
+ now=33;
+ assert.equal(shadows.tick({dynamic:true}),true,'the camera-dependent cascades refresh during orbit');
+ assert(lights.some(l=>l.shadow.needsUpdate),'the moving view receives updated cascade maps');
+ for(const l of lights)l.shadow.needsUpdate=false;
+ now=100;
+ assert.equal(shadows.tick({dynamic:true}),true,'dynamic traffic shadows refresh at their 100 ms cadence');
+ assert(lights.every(l=>l.shadow.needsUpdate),'the dynamic refresh redraws every cascade');
 });
 
 test('cascade splits run from the camera to the farthest object, closer together near the camera',()=>{
