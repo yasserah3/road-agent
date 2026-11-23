@@ -153,9 +153,38 @@ export function captureLook(settings, lut){
 // The exported viewer: the scene renders into a high-precision picture, then the look turns it
 // into the final picture. It reads the renderer's exposure every frame, so lighting changes
 // (time of day, sky, exposure) keep the look.
-export function createWebLook(THREE, renderer, look, {mobile = false} = {}){
-  if(!look?.settings) return null;
-  const uniforms = lookUniforms(), settings = applyLookSettings(uniforms, look.settings);
+
+const WEB_DOF_FRAG = `
+precision highp float;
+uniform sampler2D tDiffuse, tDepth;
+uniform vec2 texel;
+uniform float near, far, focus, lensF, aperture, filmH, maxCoc, reversedDepth;
+in vec2 vUv;
+out vec4 outColor;
+float viewZ(vec2 at){
+  float d=texture(tDepth,at).x;
+  return reversedDepth>0.5 ? near*far/max(near+d*(far-near),1e-6) : near*far/max(far-d*(far-near),1e-6);
+}
+float coc(float z){return clamp(0.5*aperture*lensF*(z-focus)/max(z*(focus-lensF),1e-6)/filmH/texel.y,-maxCoc,maxCoc);}
+vec3 src(vec2 at){vec3 c=texture(tDiffuse,at).rgb;if(any(isnan(c))||any(isinf(c)))c=vec3(0.0);return clamp(c,0.0,6.0e4);}
+void main(){
+  float zc=viewZ(vUv),cc=coc(zc);vec3 sum=src(vUv);float weight=1.0;
+  const int N=40;
+  for(int i=1;i<N;i++){
+    float r=sqrt(float(i)/float(N))*maxCoc,a=float(i)*2.39996323;
+    vec2 at=vUv+vec2(cos(a),sin(a))*r*texel;
+    float zs=viewZ(at),cs=coc(zs);
+    float reach=zs>zc?min(abs(cs),abs(cc)):abs(cs);
+    float w=smoothstep(r-1.0,r+0.5,reach);
+    sum+=src(at)*w;weight+=w;
+  }
+  outColor=vec4(sum/weight,1.0);
+}`;
+
+export function createWebLook(THREE, renderer, look, {mobile = false, dof = null} = {}){
+  const dofEnabled = !!dof?.on && !mobile;
+  if(!look?.settings && !dofEnabled) return null;
+  const uniforms = lookUniforms(), settings = applyLookSettings(uniforms, look?.settings || {});
   let lut = null;
   if(look.lut?.half){
     const binary = atob(look.lut.half), bytes = new Uint8Array(binary.length);
@@ -173,21 +202,45 @@ export function createWebLook(THREE, renderer, look, {mobile = false} = {}){
   const size = new THREE.Vector2();
   // Mobile GPUs pay a large memory/bandwidth cost for a multisampled HDR intermediate.
   // The final full-screen pass has no geometry edges of its own, so keep MSAA on desktop only.
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: mobile ? 0 : 4 });
+  const depthTexture = dofEnabled ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null;
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: mobile || dofEnabled ? 0 : 4, depthBuffer: true, depthTexture });
+  const dofUniforms = dofEnabled ? {
+    tDiffuse:{value:null}, tDepth:{value:depthTexture}, texel:{value:new THREE.Vector2()},
+    near:{value:0.1}, far:{value:1000}, focus:{value:25}, lensF:{value:0.035}, aperture:{value:0.0125},
+    filmH:{value:0.024}, maxCoc:{value:12}, reversedDepth:{value:0},
+  } : null;
+  const dofMaterial = dofEnabled ? new THREE.RawShaderMaterial({name:'WebDepthOfFieldShader',uniforms:dofUniforms,vertexShader:LOOK_VERT,fragmentShader:WEB_DOF_FRAG,glslVersion:THREE.GLSL3,depthTest:false,depthWrite:false}) : null;
+  const dofQuad = dofEnabled ? new THREE.Mesh(new THREE.BufferGeometry(),dofMaterial) : null;
+  const dofScreen = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+  const dofTarget = dofEnabled ? new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false}) : null;
+  if(dofQuad){dofQuad.geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,3,0,-1,-1,0,3,-1,0],3));dofQuad.geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,2,0,0,2,0],2));dofQuad.frustumCulled=false;}
   let frame = 0;
   return {
     settings,
     render(scene, camera){
       renderer.getDrawingBufferSize(size);
       if(target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
+      if(dofTarget && (dofTarget.width !== size.x || dofTarget.height !== size.y)) dofTarget.setSize(size.x,size.y);
       const keep = renderer.getRenderTarget();
       renderer.setRenderTarget(target); renderer.render(scene, camera);
-      uniforms.tDiffuse.value = target.texture;
+      let source = target.texture;
+      if(dofEnabled){
+        const f=camera.getFocalLength()/1000,filmH=camera.getFilmHeight()/1000;
+        const focus=Math.max(+dof.focusDistance||25,f*1.01),fstop=Math.max(0.005,+dof.fstop||2.8);
+        const inf=0.5*(f/fstop)*f/Math.max(focus-f,1e-6)/filmH*size.y;
+        dofUniforms.near.value=camera.near;dofUniforms.far.value=camera.far;dofUniforms.focus.value=focus;
+        dofUniforms.lensF.value=f;dofUniforms.aperture.value=f/fstop;dofUniforms.filmH.value=filmH;
+        dofUniforms.maxCoc.value=Math.min(Math.max(inf*1.5,1),0.025*size.y,32);
+        dofUniforms.reversedDepth.value=renderer.capabilities?.reversedDepthBuffer?1:0;
+        dofUniforms.texel.value.set(1/size.x,1/size.y);dofUniforms.tDiffuse.value=target.texture;
+        renderer.setRenderTarget(dofTarget);renderer.render(dofQuad,dofScreen);source=dofTarget.texture;
+      }
+      uniforms.tDiffuse.value = source;
       uniforms.toneMappingExposure.value = renderer.toneMappingExposure * Math.pow(2, settings.exposure);
       uniforms.texel.value.set(1 / size.x, 1 / size.y); uniforms.aspect.value = size.x / size.y;
       uniforms.seed.value = (frame++ % 997) + 1;
       renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
     },
-    dispose(){ target.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
+    dispose(){ target.dispose(); dofTarget?.dispose(); dofMaterial?.dispose(); dofQuad?.geometry.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
   };
 }
