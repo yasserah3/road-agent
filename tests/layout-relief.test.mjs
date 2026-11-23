@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {captureWebScene} from '../road_texture/ui/web-export.js';
 import {applySurfaceRelief} from '../road_texture/ui/surface-relief.js';
+import { isImportedObjectMesh, markImportedAssetRoot } from '../road_texture/ui/road-material-scope.js';
+
+test('assets appended through the 3D tab are excluded from road material processing', () => {
+  const root = new THREE.Group();
+  const material = new THREE.MeshStandardMaterial({color: 0x7b6543, roughness: 0.92});
+  material.name = 'Road_asphalt';
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), material);
+  root.add(mesh);
+
+  markImportedAssetRoot(root);
+  assert.equal(root.userData.rta_imported_asset, true);
+  assert.equal(isImportedObjectMesh(mesh, root), true, 'the appended asset root protects every descendant mesh');
+  assert.equal(material.userData.dry, undefined, 'the road runtime must not create a dry baseline on imported materials');
+
+  const generated = new THREE.Group();
+  const generatedMesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial());
+  generated.add(generatedMesh);
+  assert.equal(isImportedObjectMesh(generatedMesh, generated), false, 'generated road geometry remains eligible for road processing');
+});
+
 
 function sceneWith(material) {
   const scene = new THREE.Scene(), world = new THREE.Group();
