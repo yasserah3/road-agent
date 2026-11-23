@@ -313,7 +313,7 @@ async function viewerRuntime() {
     // whole scene, drawn again only when the sun or the scene changes, at every quality level
     const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
     const shadowOptions = data.phoneBake && !data.phoneBake.withSun ? {static: {mapSize: staticSize, cameraSettleMs: 80, dynamicInterval: 100}} : data.phoneBake ? {off: true} : liveShadowOptions;
-    const renderer = new THREE.WebGLRenderer({antialias: false, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
+    const renderer = new THREE.WebGLRenderer({antialias: !mobileQ, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
     RESTORE_TEXTURE_TRANSFORMS(scene);
@@ -330,7 +330,7 @@ async function viewerRuntime() {
     const waterTextures=new Set();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
     // Match the source renderer. Forcing reversed depth changes polygon-offset
     // layering (especially the offset units) on otherwise identical road meshes.
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobileQ ? mobileQ.dpr : 1.5));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobileQ ? mobileQ.dpr : 1.75));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = data.exposure;
@@ -340,7 +340,7 @@ async function viewerRuntime() {
     const setLook = async look => {grade?.dispose(); grade = null; if (!look || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look, {mobile: !!mobileQ});} catch (error) {console.warn('Look not applied:', error);}};
     await setLook(data.look);
     const present = () => grade ? grade.render(scene, camera) : renderer.render(scene, camera);
-    renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = mobileQ ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     document.getElementById('viewport').appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
