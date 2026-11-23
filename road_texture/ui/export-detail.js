@@ -33,6 +33,7 @@ export function keepGeometryForPhone(geometry, objects) {
   return (objects || []).some(object => {
     for (let node = object; node; node = node.parent) {
       if (node.userData?.rta_foliage || node.userData?.rta_system_road === true ||
+          node.userData?.rta_imported_asset === true ||
           node.userData?.road_object?.scene_role === 'layout') return true;
     }
     return false;
