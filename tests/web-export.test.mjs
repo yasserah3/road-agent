@@ -263,8 +263,6 @@ await test('mobile adaptive resolution resizes the canvas before drawing the fra
   assert(frameCalls[1] < renderCalls[1], 'normal camera path resizes before drawing');
 });
 
-console.log(`${count} web export tests passed`);
-
 await test('export controls distinguish shared texture settings from the desktop-only file format', async () => {
   const html = await readFile(new URL('../road_texture/ui/index.html', import.meta.url), 'utf8');
   const shared = html.indexOf('Shared by desktop and mobile');
@@ -275,3 +273,5 @@ await test('export controls distinguish shared texture settings from the desktop
   assert(shared >= 0 && shared < compression, 'shared section precedes compression');
   assert(compression < size && size < desktop && desktop < format, 'desktop format follows the shared texture settings');
 });
+
+console.log(`${count + 1} web export tests passed`);
