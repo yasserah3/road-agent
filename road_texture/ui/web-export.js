@@ -306,7 +306,9 @@ async function viewerRuntime() {
     const {OrbitControls} = await import('road-controls');
     const mobileModule = MOBILE && libs.mobile ? await import(moduleURL(libs.mobile)) : null;
     let mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
-    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 200, updateInterval: 33, cameraSettleMs: 280} : {off: true}) : {};
+    // Desktop: retain the last completed shadow maps during orbit and refit them every 80 ms.
+    // No camera-settle delay on PC; mobile keeps its separate 280 ms battery-saving policy.
+    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 200, updateInterval: 33, cameraSettleMs: 280} : {off: true}) : {updateInterval: 80, dynamicInterval: 120};
     // a phone bake (sky light in its light maps, the sun live): the sun's shadow is one map over the
     // whole scene, drawn again only when the sun or the scene changes, at every quality level
     const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
