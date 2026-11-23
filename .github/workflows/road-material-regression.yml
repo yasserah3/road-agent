@@ -12,6 +12,7 @@ on:
       - 'road_texture/ui/index.html'
       - 'road_texture/ui/texture-compression-plan.js'
       - 'road_texture/ui/web-mobile-lite.js'
+      - 'road_texture/ui/export-detail.js'
       - 'tests/mobile-texture-simplification.test.mjs'
       - 'tests/texture-compression.test.mjs'
       - 'tests/web-export.test.mjs'
