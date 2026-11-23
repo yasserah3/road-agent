@@ -326,7 +326,8 @@ await test('global illumination and indirect light are preserved in the live vie
 
   assert.match(lighting, /export function captureBakedLight/, 'the path-traced GI bake can be serialized');
   assert.match(lighting, /if \(data\.bake\)/, 'HTML viewers restore the path-traced GI bake');
-  assert.match(lighting, /reflectedLight\.indirectDiffuse = mix/, 'the exported bake contributes to indirect diffuse lighting');
+  assert.match(view, /reflectedLight\.indirectDiffuse = mix/, 'the baked result replaces the live indirect diffuse contribution');
+  assert.match(lighting, /bake\.fragment/, 'the HTML viewer restores the serialized indirect-light shader');
   assert.match(lighting, /if \(data\.phoneBake\)/, 'HTML viewers also restore the full-scene mobile light maps');
   assert.match(phone, /one bounce off the surfaces they hit/, 'the mobile light-map path includes bounced sky light');
   assert.match(phone, /n\.lightMap = map/, 'the mobile bake is applied as a light map');
