@@ -39,3 +39,14 @@ test('phone simplification passes every UV channel into the attribute error metr
     geometry.dispose();
   }
 });
+
+test('Original images disables the phone-only image downscale', async () => {
+  const {phoneImageLimit, smallerImage} = await import('../road_texture/ui/web-mobile-lite.js');
+  const original = 'data:image/jpeg;base64,AAAA';
+  assert.equal(phoneImageLimit('off', 2048), Infinity,
+    'Original images must bypass the phone-only 1024 px resize');
+  assert.equal(phoneImageLimit('on', 2048), 2048,
+    'compressed exports use the selected shared maximum size for any uncompressed fallback images');
+  assert.equal(phoneImageLimit('small', 4096), 4096);
+  assert.equal(await smallerImage(original, phoneImageLimit('off', 2048)), original);
+});
