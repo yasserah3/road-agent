@@ -3,6 +3,7 @@ import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:new URL('../road_texture/ui/vendor/three/three.module.min.js',import.meta.url).href,shortCircuit:true};return next(specifier,context);}});
 const {simplifiedForPhone,packPhoneMeshes,lightenForPhone,phoneMemoryMB,PHONE}=await import('../road_texture/ui/web-mobile-lite.js');
 const {accelerateWebPicking}=await import('../road_texture/ui/web-picking.js');
+const {keepGeometryForPhone,protectedExportImageIds}=await import('../road_texture/ui/export-detail.js');
 const {MeshoptSimplifier}=await import('../road_texture/ui/vendor/meshoptimizer/meshopt_simplifier.js');
 const bvh=await import('../road_texture/ui/vendor/three-mesh-bvh/index.module.js');
 await MeshoptSimplifier.ready;
@@ -81,11 +82,26 @@ test('the phone state leaves out plant full-detail levels and keeps the desktop 
  assert.deepEqual(lite.phone,{simplifiedMeshes:1,trianglesBefore:100,trianglesAfter:40,pairedLodObjects:1,pairedLodMeshes:1,imagesResized:0,plantsLighter:1,geometriesLeftOut:1});
 });
 
-test('layout-tagged terrain geometry is kept at full detail in the phone pack',async()=>{
+test('layout and road scene tags protect their geometry from mobile simplification',async()=>{
  const g=new THREE.PlaneGeometry(40,30,80,60);
- const pending=new Map([['terrain',{geometry:g,worldScale:1,reorder:true,keep:true}]]);
+ const layout={userData:{road_object:{scene_role:'layout'}}},mesh={parent:layout,userData:{}};
+ const road={userData:{rta_system_road:true}},roadMesh={parent:road,userData:{}};
+ assert.equal(keepGeometryForPhone(g,[mesh]),true);
+ assert.equal(keepGeometryForPhone(g,[roadMesh]),true);
+ assert.equal(keepGeometryForPhone(g,[{userData:{}}]),false);
+ const pending=new Map([['terrain',{geometry:g,worldScale:1,reorder:true,keep:keepGeometryForPhone(g,[mesh])]]);
  const packed=await packPhoneMeshes(THREE,pending);
  assert.deepEqual(Object.keys(packed.packs),[],'terrain is excluded from mobile mesh simplification');
+});
+
+test('layout and road material texture references are found and protected from phone resizing',async()=>{
+ const scene={object:{uuid:'root',children:[{uuid:'site',material:'mat',userData:{road_object:{scene_role:'layout'}}}]},
+  materials:[{uuid:'mat',map:'tex'}],textures:[{uuid:'tex',image:'img'}],images:[{uuid:'img',url:'data:image/jpeg;base64,AAAA'}]};
+ assert.deepEqual([...protectedExportImageIds(scene)],['img']);
+ const state={scene:{...scene,geometries:[]}};
+ const lite=await lightenForPhone(state,null);
+ assert.equal(lite.scene.images[0].url,scene.images[0].url,'layout image stays at its source resolution');
+ assert.equal(lite.phone.imagesResized,0);
 });
 
 test('a plant with one level keeps it',async()=>{
