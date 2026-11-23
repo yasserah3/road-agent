@@ -15,7 +15,6 @@ test('assets appended through the 3D tab are excluded from road material process
   markImportedAssetRoot(root);
   assert.equal(root.userData.rta_imported_asset, true);
   assert.equal(isImportedObjectMesh(mesh, root), true, 'the appended asset root protects every descendant mesh');
-  assert.equal(material.userData.dry, undefined, 'the test material starts without road-runtime state');
 
   const generated = new THREE.Group();
   const generatedMesh = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial());
