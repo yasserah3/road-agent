@@ -319,8 +319,10 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
   else if(!lastCamera.equals(camera.matrixWorld)){lastCamera.copy(camera.matrixWorld);lastCameraChange=now;}
   const cameraSettled=now-lastCameraChange>=cameraSettleMs;
   const changed=cameraSettled&&cascadeUpdateDue(now)?cascades.update():false;
-  const dynamicDue=dynamic&&(!dynamicInterval||now-lastDynamicDraw>=dynamicInterval);
-  if(dynamicDue||dynamic!==wasDynamic){cascades.redrawAll();lastDynamicDraw=now;}
+  const dynamicDue=cameraSettled&&dynamic&&(!dynamicInterval||now-lastDynamicDraw>=dynamicInterval);
+  // Do not let the dynamic-object path bypass the camera settle gate: it redraws
+  // every cascade and otherwise makes building shadows pop onto streets during orbit.
+  if(cameraSettled&&(dynamicDue||dynamic!==wasDynamic)){cascades.redrawAll();lastDynamicDraw=now;}
   wasDynamic=dynamic;return changed||dynamicDue;
  }};
 }
