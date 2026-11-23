@@ -50,3 +50,66 @@ test('Original images disables the phone-only image downscale', async () => {
   assert.equal(phoneImageLimit('small', 4096), 4096);
   assert.equal(await smallerImage(original, phoneImageLimit('off', 2048)), original);
 });
+
+
+test('Original images setting reaches both mobile scene textures and building images', async () => {
+  const {lightenForPhone} = await import('../road_texture/ui/web-mobile-lite.js');
+  const previous = globalThis.createImageBitmap;
+  const calls = [];
+  globalThis.createImageBitmap = async (_blob, options = {}) => {
+    calls.push(options);
+    if (options.resizeWidth !== undefined) throw new Error('unexpected mobile image resize');
+    return {width: 4096, height: 2048, close() {}};
+  };
+  const original = 'data:image/jpeg;base64,AAAA';
+  const state = {
+    scene: {
+      object: {children: [], userData: {}},
+      geometries: [],
+      images: [{uuid: 'scene-texture', url: original}],
+      textures: [],
+      materials: []
+    },
+    propertyImages: {building: original}
+  };
+  try {
+    const lite = await lightenForPhone(state, null, () => {}, {maxImageSize: Infinity});
+    assert.equal(lite.scene.images[0].url, original);
+    assert.equal(lite.propertyImages.building, original);
+    assert.equal(calls.length, 2, 'both image paths inspect the source image');
+    assert(calls.every(options => options.resizeWidth === undefined),
+      'neither scene textures nor building images should request resized bitmaps');
+  } finally {
+    if (previous === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = previous;
+  }
+});
+
+test('mobile image resizing honours the selected maximum for scene and building images', async () => {
+  const {lightenForPhone} = await import('../road_texture/ui/web-mobile-lite.js');
+  const previous = globalThis.createImageBitmap;
+  const resizeOptions = [];
+  globalThis.createImageBitmap = async (_blob, options = {}) => {
+    if (options.resizeWidth !== undefined) resizeOptions.push([options.resizeWidth, options.resizeHeight]);
+    return {width: 4096, height: 2048, close() {}};
+  };
+  const original = 'data:image/jpeg;base64,AAAA';
+  const state = {
+    scene: {
+      object: {children: [], userData: {}},
+      geometries: [],
+      images: [{uuid: 'scene-texture', url: original}],
+      textures: [],
+      materials: []
+    },
+    propertyImages: {building: original}
+  };
+  try {
+    await lightenForPhone(state, null, () => {}, {maxImageSize: 2048});
+    assert.deepEqual(resizeOptions, [[2048, 1024], [2048, 1024]],
+      'both mobile image paths use the requested 2048 px maximum');
+  } finally {
+    if (previous === undefined) delete globalThis.createImageBitmap;
+    else globalThis.createImageBitmap = previous;
+  }
+});
