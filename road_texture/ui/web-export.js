@@ -111,6 +111,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       // editor caches or non-serializable runtime objects cannot leak into the export.
       c.userData = {};
       for (const [key, value] of Object.entries(m.userData || {})) {
+        // Wet-road state is viewer runtime data, never part of an imported source material.
+        if (key === 'dry' || key === 'wetStreet') continue;
         if (/cache/i.test(key)) continue;
         try {
           const encoded = JSON.stringify(value);
