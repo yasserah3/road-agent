@@ -2789,11 +2789,12 @@ vec4 rtaStochasticSample( sampler2D tex, vec2 uv ) {
   return a * ( 1.0 - f.y ) + b * ( 1.0 - f.x ) + c * ( f.x + f.y - 1.0 );
 }
 `;
+const stochasticMaterials = new WeakSet();
 const STOCHASTIC_MAP_SAMPLE = /texture2D\(\s*(map|normalMap|roughnessMap|metalnessMap|aoMap|emissiveMap|alphaMap|specularColorMap|specularIntensityMap|bumpMap|clearcoatMap|clearcoatNormalMap|clearcoatRoughnessMap|iridescenceMap|transmissionMap|thicknessMap|sheenColorMap|sheenRoughnessMap)\s*,\s*(v\w+Uv)\s*\)/g;
 function stochasticPatch(m){
   const tile = m.userData.original_slot_tiling;
-  if(!tile || ((tile.x ?? 1) <= 1 && (tile.y ?? 1) <= 1) || m.userData.rtaStochasticTiling) return;
-  m.userData.rtaStochasticTiling = true;
+  if(!tile || ((tile.x ?? 1) <= 1 && (tile.y ?? 1) <= 1) || stochasticMaterials.has(m)) return;
+  stochasticMaterials.add(m);
   const previous = m.onBeforeCompile;
   m.onBeforeCompile = sh => {
     if(previous) previous(sh);
