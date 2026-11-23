@@ -1736,6 +1736,7 @@ function prepare(root){
         m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2;
       }
       bakePatch(m);                                                     // can take Bake light's light
+      stochasticPatch(m);                                                 // break up repeated object-material maps together
       m.needsUpdate = true;
     }
   });
@@ -2765,6 +2766,52 @@ function bakePatch(m){
     if(rel) reliefPatch(sh, rel, wet);
   };
   m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
+}
+
+// Break up obvious repeated squares with a triangular stochastic blend. Every PBR map
+// uses the same UV-cell hash, so colour, normal, packed metal/roughness, AO and emissive
+// stay registered. No map is rotated, which also keeps tangent-space normal directions valid.
+const STOCHASTIC_TILING_GLSL = `
+float rtaTileHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+vec2 rtaTileOffset( vec2 p ) { return vec2( rtaTileHash( p ), rtaTileHash( p + vec2( 19.19, 73.73 ) ) ); }
+vec4 rtaStochasticSample( sampler2D tex, vec2 uv ) {
+  vec2 cell = floor( uv ), f = fract( uv );
+  vec4 a, b, c;
+  if( f.x + f.y < 1.0 ) {
+    a = texture2D( tex, uv + rtaTileOffset( cell ) );
+    b = texture2D( tex, uv - vec2( 1.0, 0.0 ) + rtaTileOffset( cell + vec2( 1.0, 0.0 ) ) );
+    c = texture2D( tex, uv - vec2( 0.0, 1.0 ) + rtaTileOffset( cell + vec2( 0.0, 1.0 ) ) );
+    return a * ( 1.0 - f.x - f.y ) + b * f.x + c * f.y;
+  }
+  a = texture2D( tex, uv - vec2( 1.0, 0.0 ) + rtaTileOffset( cell + vec2( 1.0, 0.0 ) ) );
+  b = texture2D( tex, uv - vec2( 0.0, 1.0 ) + rtaTileOffset( cell + vec2( 0.0, 1.0 ) ) );
+  c = texture2D( tex, uv - vec2( 1.0, 1.0 ) + rtaTileOffset( cell + vec2( 1.0, 1.0 ) ) );
+  return a * ( 1.0 - f.y ) + b * ( 1.0 - f.x ) + c * ( f.x + f.y - 1.0 );
+}
+`;
+const STOCHASTIC_MAP_SAMPLE = /texture2D\\(\\s*(map|normalMap|roughnessMap|metalnessMap|aoMap|emissiveMap|alphaMap|specularColorMap|bumpMap)\\s*,\\s*(v\\w+Uv)\\s*\\)/g;
+function stochasticPatch(m){
+  const tile = m.userData.original_slot_tiling;
+  if(!tile || ((tile.x ?? 1) <= 1 && (tile.y ?? 1) <= 1) || m.userData.rtaStochasticTiling) return;
+  m.userData.rtaStochasticTiling = true;
+  const previous = m.onBeforeCompile;
+  m.onBeforeCompile = sh => {
+    if(previous) previous(sh);
+    if(STOCHASTIC_MAP_SAMPLE.test(sh.fragmentShader)){
+      STOCHASTIC_MAP_SAMPLE.lastIndex = 0;
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\\nvoid main() {')
+        .replace(STOCHASTIC_MAP_SAMPLE, (_, map, uv) => 'rtaStochasticSample( ' + map + ', ' + uv + ' )');
+    }
+    const vertexSamples = /texture2D\\(\\s*displacementMap\\s*,\\s*(v\\w+Uv)\\s*\\)/g;
+    if(vertexSamples.test(sh.vertexShader)){
+      vertexSamples.lastIndex = 0;
+      sh.vertexShader = sh.vertexShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\\nvoid main() {')
+        .replace(vertexSamples, (_, uv) => 'rtaStochasticSample( displacementMap, ' + uv + ' )');
+    }
+  };
+  const priorKey = m.customProgramCacheKey?.bind(m);
+  m.customProgramCacheKey = () => (priorKey ? priorKey() : '') + '-stochastic-tiling-v1';
+  m.needsUpdate = true;
 }
 
 // ----------------------------------------------------------------- wet roads: reflections
