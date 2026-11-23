@@ -51,6 +51,7 @@ import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
 import { captureLook } from './web-look.js';
 import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
+import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot, collectEditableObjects } from './road-material-scope.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -1010,7 +1011,7 @@ async function loadImportedScene(result,keep=false){
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
@@ -1157,8 +1158,8 @@ async function loadSystemRoad(){
   const generation = window.lastGeneration?.(); if(!generation) throw new Error('Generate a road texture in the Generate tab first.');
   const response = await fetch('/api/export3d', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...window.exportSettings(), generation, mesh:'tiled'})}), result = await response.json();
   if(!response.ok) throw new Error(result.detail || 'Road generation failed.');
-  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf); prepare(gltf.scene);
-  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true;
+  const gltf = await new GLTFLoader().loadAsync(result.url); await loadRelief(gltf);
+  gltf.scene.name = 'System road'; gltf.scene.userData.rta_system_road = true; prepare(gltf.scene);
   return {root: gltf.scene, lamps: result.lamps || []};
 }
 function placeSystemRoad(road){
@@ -1708,6 +1709,7 @@ function prepare(root){
   const aniso = renderer.capabilities.getMaxAnisotropy();
   root.traverse(o => {
     if(!o.isMesh) return;
+    const importedObject = isImportedObjectMesh(o,root);
     o.receiveShadow = true;
     const name = (o.material && o.material.name) || '';
     const part = (o.parent && o.parent.name) || o.name || '';
@@ -1723,14 +1725,14 @@ function prepare(root){
       for(const t of [m.map, m.normalMap, m.roughnessMap, ...(rel && rel.mix ? [rel.mix.map, rel.mix.normal, rel.mix.orh] : [])])
         if(t) t.anisotropy = aniso;
       // the street surfaces, as built: what Wet roads starts from
-      if(!m.userData.building_material && /^(Road|Sidewalk|Kerb|Block|Bridge)/.test(m.name) && !m.userData.dry)
+      if(!importedObject && !m.userData.building_material && /^(Road|Sidewalk|Kerb|Block|Bridge)/.test(m.name) && !m.userData.dry)
         m.userData.dry = { colour: m.color.clone(), roughness: m.roughness, normalScale: m.normalScale ? m.normalScale.clone() : null,
                            paint: /Markings/.test(m.name) };
-      if(/Road_fill|Road_interchange/.test(m.name)){
+      if(!importedObject && /Road_fill|Road_interchange/.test(m.name)){
         // laid just under the road strips: kept behind them, but never pushed as far as the land
         m.polygonOffset = true; m.polygonOffsetFactor = 0.5; m.polygonOffsetUnits = 2;
       }
-      if(/RoadMarkings/.test(m.name)){
+      if(!importedObject && /RoadMarkings/.test(m.name)){
         m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2;
       }
       bakePatch(m);                                                     // can take Bake light's light
@@ -1748,7 +1750,7 @@ function applyWet(root = world){
   if(!root) return;
   const w = LIGHT.wet;
   root.traverse(o => {
-    if(!o.isMesh) return;
+    if(!o.isMesh || isImportedObjectMesh(o,root)) return;
     for(const m of [].concat(o.material)){
       const d = m.userData.dry;
       if(!d) continue;
@@ -3990,13 +3992,11 @@ const linkedStudio=setupHTMLStudio({
     const activeIds=new Set();const ids=node=>{if(node.userData?.road_object?.object_id)activeIds.add(node.userData.road_object.object_id);for(const child of node.children||[])ids(child);};ids(state.scene.object);for(const id of Object.keys(state.floorCatalog))if(!activeIds.has(id))delete state.floorCatalog[id];
     const usedImages=new Set();for(const entry of Object.values(state.floorCatalog))for(const floor of entry.floors||[])for(const image of floor.scene?.images||[])if(image.url?.startsWith('floor-image:'))usedImages.add(image.url.slice(12));for(const id of Object.keys(state.floorImages))if(!usedImages.has(id))delete state.floorImages[id];return state;
   },
-  objects:()=>{
-    if(!world)return [];const found=[];const visit=(node,owned=false)=>{const info=node.userData.road_object;if(node.userData.htmlImport)found.push(node);if(info){found.push(node);return;}if(node.isMesh){found.push(node);return;}for(const child of node.children)visit(child,owned);};visit(world);return found;
-  },
+  objects:()=>collectEditableObjects(world),
   remove:node=>{if(node?.userData.htmlImport)htmlImports.delete(node.userData.htmlImport);for(const [id,root] of layoutSurfaceImports)if(root===node)layoutSurfaceImports.delete(id);node?.removeFromParent();linkedChanged();window.dispatchEvent(new Event('layout-surfaces-changed'));},
   changed:linkedChanged,
   frame:node=>{if(!node)return;const b=new THREE.Box3().setFromObject(node);frame(b.getCenter(new THREE.Vector3()),Math.max(3,b.getSize(new THREE.Vector3()).length()/2));},
-  append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
+  append:async url=>{const gltf=await new GLTFLoader().loadAsync(url);await loadRelief(gltf);markImportedAssetRoot(gltf.scene);prepare(gltf.scene);world.add(gltf.scene);linkedChanged();},
   addRoad:async()=>{const road=await loadSystemRoad();placeSystemRoad(road);linkedChanged();},
   reloadObject:async node=>{
     const info=node.userData.road_object,source=await new GLTFLoader().loadAsync('/api/objects/'+info.object_id+'/materials/model?revision='+Date.now()),replacement=source.scene;replacement.name=node.name;replacement.userData.road_object=info;

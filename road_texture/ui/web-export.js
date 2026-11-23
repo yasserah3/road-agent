@@ -100,7 +100,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
     // A material UDIM remap record is kept so a later edit recovers the original UVs.
     const udim = Array.isArray(o.userData?.rta_udim) ? o.userData.rta_udim.filter(r => [r.start, r.count, r.columns, r.rows].every(Number.isFinite)).map(({start, count, columns, rows}) => ({start, count, columns, rows})) : null;
-    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {})};
+    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {}), ...(o.userData?.rta_imported_asset === true ? {rta_imported_asset: true} : {}), ...(o.userData?.rta_material_isolated === true ? {rta_material_isolated: true} : {})};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
@@ -111,6 +111,8 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       // editor caches or non-serializable runtime objects cannot leak into the export.
       c.userData = {};
       for (const [key, value] of Object.entries(m.userData || {})) {
+        // Wet-road state is viewer runtime data, never part of an imported source material.
+        if (key === 'dry' || key === 'wetStreet') continue;
         if (/cache/i.test(key)) continue;
         try {
           const encoded = JSON.stringify(value);
