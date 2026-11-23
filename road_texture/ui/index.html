@@ -1223,6 +1223,18 @@
         </div>
       </section>
       <section class="panel">
+        <div class="panel-h">Weather</div>
+        <div class="panel-b">
+          <div class="field"><label for="weatherMode">Atmosphere</label>
+            <select id="weatherMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%" title="Atmospheric fog and haze, applied over the current sky">
+              <option value="sky">Natural sky haze</option><option value="clear">Clear</option><option value="haze">Morning haze</option><option value="dust">Dust / sand haze</option><option value="fog">Fog</option><option value="dense">Dense fog</option>
+            </select></div>
+          <div class="field"><label for="weatherDensity">Intensity <span id="weatherDensityVal" class="mono" style="color:var(--faint)">100%</span></label>
+            <input type="range" id="weatherDensity" min="0" max="200" value="100" title="Scales the selected atmosphere's distance fog density"></div>
+          <div class="note">Fog fades distant streets and buildings into the sky. Dust uses a warm sand tone; fog uses a cool neutral tone. The selected weather is saved and included in HTML exports.</div>
+        </div>
+      </section>
+      <section class="panel">
         <div class="panel-h">Light</div>
         <div class="panel-b">
           <div class="field"><label for="sunStrength"><span id="sunStrengthLabel">Sun strength</span> <span id="sunStrengthVal" class="mono" style="color:var(--faint)">100%</span></label><input type="range" id="sunStrength" min="0" max="200" value="100" title="How bright the sun is"></div>

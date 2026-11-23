@@ -104,6 +104,27 @@ const look = new GradePass();
 // the Look panel's depth of field (see the section on it below)
 const dof = new DofPass();
 const DOF = { on: false, fstop: 2.8, focus: 'auto', distance: 25, lens: 0 };
+const WEATHER = { mode: 'sky', density: 100 };
+try{ Object.assign(WEATHER, JSON.parse(localStorage.getItem('rta.view3d.weather') || '{}')); }catch(e){}
+if(!['sky','clear','haze','dust','fog','dense'].includes(WEATHER.mode)) WEATHER.mode='sky';
+WEATHER.density=THREE.MathUtils.clamp(Number.isFinite(+WEATHER.density)?+WEATHER.density:100,0,200);
+let weatherBaseFog = null;
+const WEATHER_PRESETS = {
+  sky: { multiplier: 1 }, clear: { multiplier: 0 }, haze: { multiplier: 2.5 },
+  dust: { multiplier: 5, colour: 0xc8ad87 }, fog: { multiplier: 12, colour: 0xbac5cc },
+  dense: { multiplier: 28, colour: 0xb8c2c9 },
+};
+function applyWeatherFog(){
+  if(!scene) return;
+  const preset = WEATHER_PRESETS[WEATHER.mode] || WEATHER_PRESETS.sky;
+  if(!weatherBaseFog || preset.multiplier === 0){ scene.fog = null; return; }
+  const density = weatherBaseFog.density * preset.multiplier * THREE.MathUtils.clamp((+WEATHER.density || 0) / 100, 0, 2);
+  scene.fog = density > 0 ? new THREE.FogExp2(preset.colour ? new THREE.Color(preset.colour) : weatherBaseFog.colour, density) : null;
+}
+function setWeatherBaseFog(fog){
+  weatherBaseFog = { colour: fog.color.clone(), density: fog.density };
+  applyWeatherFog();
+}
 try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}')); }catch(e){}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
@@ -514,7 +535,7 @@ function setTime(name, render = true){
     scene.background = h.bg.texture; scene.backgroundIntensity = s;
     scene.environment = h.pmrem.texture; scene.environmentIntensity = s;
     scene.backgroundRotation.set(0, r, 0); scene.environmentRotation.set(0, r, 0);
-    scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(h.horizon[0] * s, h.horizon[1] * s, h.horizon[2] * s, THREE.LinearSRGBColorSpace), t.fog[1]);
+    setWeatherBaseFog(new THREE.FogExp2(new THREE.Color().setRGB(h.horizon[0] * s, h.horizon[1] * s, h.horizon[2] * s, THREE.LinearSRGBColorSpace), t.fog[1]));
     const y = h.sun.Y || 1;
     sun.color.setRGB(h.sun.rgb[0] / y, h.sun.rgb[1] / y, h.sun.rgb[2] / y, THREE.LinearSRGBColorSpace);
     sunBase = t.elev > -1 ? h.sun.Y * s : 0;                            // a sun under the horizon gives no light
@@ -539,7 +560,7 @@ function setTime(name, render = true){
     scene.background = nightSky();
     scene.backgroundIntensity=physicalSkyPose(t,SKY).gain;
     scene.backgroundRotation.y=scene.environmentRotation.y=physicalSkyPose(t,SKY).rotation;
-    scene.fog = new THREE.FogExp2(horizon() || new THREE.Color(t.fog[0]), t.fog[1]);
+    setWeatherBaseFog(new THREE.FogExp2(horizon() || new THREE.Color(t.fog[0]), t.fog[1]));
     sun.color.set(t.color);
     sunBase = t.sun * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
@@ -560,7 +581,7 @@ function setTime(name, render = true){
     scene.environment = sk.env.texture;
     scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
     // the haze takes the sky's own colour at the horizon, so the land fades into it
-    scene.fog = new THREE.FogExp2(sk.horizon, t.fog[1]);
+    setWeatherBaseFog(new THREE.FogExp2(sk.horizon, t.fog[1]));
     sun.color.copy(sk.sunColor);
     sunBase = sk.sunIrradiance * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
@@ -3414,6 +3435,8 @@ async function exportWebScene(target) {
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
     state.look = captureLook(look.settings, look.lut);
+    state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
+    state.weather = { ...WEATHER };
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').length||0;
     if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
     const expectedCopies=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building').map(layer=>layer.id)||[];
@@ -3748,6 +3771,25 @@ const dofChanged = () => {
   if(photo && photo.on) stopPhoto('Depth of field changed: back to the live view (Render photo traces it again).');
 };
 showDof();
+
+function showWeather(){
+  const mode=$('#weatherMode'),density=$('#weatherDensity');if(!mode||!density)return;
+  mode.value=WEATHER.mode;density.value=WEATHER.density;
+  $('#weatherDensityVal').textContent=Math.round(WEATHER.density)+'%';density.disabled=WEATHER.mode==='clear';
+}
+function weatherChanged(){
+  WEATHER.mode=$('#weatherMode').value;
+  WEATHER.density=THREE.MathUtils.clamp( +$('#weatherDensity').value || 0, 0, 200);
+  try{localStorage.setItem('rta.view3d.weather',JSON.stringify(WEATHER));}catch(e){}
+  showWeather();applyWeatherFog();
+}
+showWeather();
+$('#weatherMode').addEventListener('change',weatherChanged);
+$('#weatherDensity').addEventListener('input',()=>{
+  WEATHER.density=+$('#weatherDensity').value;
+  try{localStorage.setItem('rta.view3d.weather',JSON.stringify(WEATHER));}catch(e){}
+  showWeather();applyWeatherFog();
+});
 $('#dofOn').addEventListener('change', () => { DOF.on = $('#dofOn').checked; dofChanged(); if(DOF.on && renderer) indexScene(); });
 $('#camLens').addEventListener('change', () => { DOF.lens = +$('#camLens').value; saveDof(); applyLens(); if(photo && photo.on) stopPhoto('The lens changed: back to the live view.'); });
 $('#dofFstop').addEventListener('input', () => { const n = FSTOP(+$('#dofFstop').value); DOF.fstop = +n.toFixed(n < 0.1 ? 3 : n < 1 ? 2 : 1); dofChanged(); });
@@ -3835,6 +3877,7 @@ window.view3dControl = { world: () => world, setTime: n => setTime(n), tune: (n,
     const p = (m && m.userData && m.userData.part) || 'base'; c[p] = (c[p] || 0) + 1; } }); return { meshes: c, lamps: lamps ? lamps.items.length : 0 }; },
   dof: async patch => { Object.assign(DOF, patch); dofChanged(); applyLens(); if(DOF.on) await indexScene(); focusAim = null; focusMoved = 0;
                         return { ...DOF, now: DOF.on ? focusDistance(true) : null }; },
+  weather: patch => { Object.assign(WEATHER, patch); if(!WEATHER_PRESETS[WEATHER.mode]) WEATHER.mode='sky'; WEATHER.density=THREE.MathUtils.clamp(+WEATHER.density||0,0,200); showWeather(); applyWeatherFog(); try{localStorage.setItem('rta.view3d.weather',JSON.stringify(WEATHER));}catch(e){} return {...WEATHER}; },
   // the sky: an id of the list (or 'physical'), turned and as strong as given; resolves when shown
   sky: async (id, rotation, strength) => {
     await skiesReady;
@@ -4034,7 +4077,7 @@ const linkedStudio=setupHTMLStudio({
   },
   capture:async(base,keep)=>{
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
-    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.look=captureLook(look.settings,look.lut);state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
+    const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
