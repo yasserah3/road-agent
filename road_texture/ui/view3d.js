@@ -3339,15 +3339,81 @@ $('#webTextureSize').addEventListener('change',()=>queueTextureWarmup(world));
 // phone file only. It stays valid while the meshes and the light are unchanged.
 let phoneBake = null, phoneBakeBusy = false, phoneBakeStop = false;
 // the sky's light does not depend on the sun: the bake stays valid while the sun is turned or moved
-const phoneBakeKey = () => sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time === 'night']));
+const phoneBakeKey = () => sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time, scene?.environmentIntensity ?? 1]));
+let viewportGIBake = null;
+const GI_SKY_SCALE = {value: 1};
+function clearViewportGIBake(){
+  if(!viewportGIBake) return;
+  const geometries = new Set(), materials = new Set(), lightMaps = new Set();
+  for(const item of viewportGIBake.items){
+    item.mesh.geometry = item.geometry; item.mesh.material = item.material;
+    if(item.bakedGeometry && item.bakedGeometry !== item.geometry) geometries.add(item.bakedGeometry);
+    for(const m of [].concat(item.bakedMaterial || [])){
+      if(!m || m === item.material) continue;
+      materials.add(m); if(m.lightMap) lightMaps.add(m.lightMap);
+    }
+  }
+  for(const t of lightMaps) t.dispose();
+  for(const m of materials) m.dispose();
+  for(const g of geometries) g.dispose();
+  for(const t of viewportGIBake.textures || []) t.dispose();
+  viewportGIBake = null;
+  GI_SKY_SCALE.value = 1;
+}
+function applyViewportGIBake(){
+  const valid = !!(phoneBake && world && phoneBake.key === phoneBakeKey() && !BAKE.shown);
+  if(!valid){ clearViewportGIBake(); return false; }
+  if(viewportGIBake?.key === phoneBake.key) return true;
+  clearViewportGIBake();
+  const items = [], textures = [];
+  const applyRoot = (root, bakedRoot, pageTextures) => {
+    const source = [], baked = [];
+    root.traverse(o => source.push(o)); bakedRoot.traverse(o => baked.push(o));
+    source.forEach((mesh, i) => {
+      const copy = baked[i];
+      if(!mesh?.isMesh || !copy?.isMesh || copy.material === mesh.material) return;
+      items.push({mesh, geometry: mesh.geometry, material: mesh.material, bakedGeometry: copy.geometry, bakedMaterial: copy.material});
+      for(const material of [].concat(copy.material || [])){
+        if(!material?.userData?.rta_phone_bake || !material.lightMap) continue;
+        const previous = material.onBeforeCompile, previousKey = material.customProgramCacheKey;
+        const maps = THREE.ShaderChunk.lights_fragment_maps
+          .replace('irradiance += lightMapIrradiance;', 'irradiance += lightMapIrradiance * rtaGiSkyScale;')
+          .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '/* diffuse sky is included in the baked GI map */');
+        material.onBeforeCompile = function(shader, r){
+          previous.call(this, shader, r);
+          shader.uniforms.rtaGiSkyScale = GI_SKY_SCALE;
+          shader.fragmentShader = 'uniform float rtaGiSkyScale;\\n' + shader.fragmentShader.replace('#include <lights_fragment_maps>', maps);
+        };
+        material.customProgramCacheKey = () => (previousKey ? previousKey.call(material) : '') + '|rta-full-scene-gi-v1';
+        material.needsUpdate = true;
+      }
+      mesh.geometry = copy.geometry; mesh.material = copy.material;
+    });
+    textures.push(...(pageTextures || []));
+  };
+  try{
+    const a = bakedCopy(THREE, world, phoneBake.result);
+    const b = bakedCopy(THREE, ground, phoneBake.result);
+    applyRoot(world, a.root, a.textures);
+    applyRoot(ground, b.root, b.textures);
+    viewportGIBake = {key: phoneBake.key, items, textures};
+    return true;
+  }catch(error){
+    for(const item of items){item.mesh.geometry=item.geometry;item.mesh.material=item.material;}
+    for(const t of textures)t.dispose();
+    console.warn('Full-scene GI could not be applied to the live viewport:', error);
+    return false;
+  }
+}
 function phoneBakeNote(text){ const n = $('#phoneBakeNote'); if(n) n.textContent = text; }
 function phoneBakeState(){
   if(phoneBakeBusy) return;
   const clear = $('#btnPhoneBakeClear'); if(clear) clear.hidden = !phoneBake;
-  if(!phoneBake){ phoneBakeNote(PATCHES ? 'Baking for the phone works on scenes opened whole; this map is built in patches.' : 'Not baked: the phone draws live light and shadows.'); return; }
+  if(!phoneBake){ clearViewportGIBake(); phoneBakeNote(PATCHES ? 'Full-scene GI baking works on scenes opened whole; this map is built in patches.' : 'Not baked: live sky and direct lighting are in use.'); return; }
   const r = phoneBake.result, current = world && phoneBake.key === phoneBakeKey();
-  phoneBakeNote(current ? `Baked: ${r.layout.entries.length.toLocaleString()} meshes on ${r.pages} light map pages (${r.density.toFixed(1)} texels a metre), ${r.samples} samples. The sun stays live on the phone. Export mobile version uses it.`
-    : 'The scene or the sky changed since the bake: bake again, or Export mobile version uses live light.');
+  if(current) applyViewportGIBake(); else clearViewportGIBake();
+  phoneBakeNote(current ? `Global illumination baked: ${r.layout.entries.length.toLocaleString()} meshes on ${r.pages} light-map pages (${r.density.toFixed(1)} texels a metre), ${r.samples} samples. Applied in the 3D viewport and included in desktop and mobile HTML exports. The direct sun remains live. This bake uses sky occlusion and one diffuse bounce.`
+    : 'The scene or sky changed since the bake. Bake global illumination again; exports will use their live lighting until then.');
 }
 async function bakeForPhone(){
   if(phoneBakeBusy){ phoneBakeStop = true; return; }
@@ -3355,7 +3421,7 @@ async function bakeForPhone(){
   if(PATCHES){ phoneBakeNote('Baking for the phone works on scenes opened whole; this map is built in patches.'); return; }
   if(busy || BAKE.busy || webExporting || (photo && photo.on)){ phoneBakeNote('Finish the current build, bake, export or photo render first.'); return; }
   phoneBakeBusy = true; phoneBakeStop = false;
-  const button = $('#btnPhoneBake'), started = performance.now(), job = window.trackJob ? window.trackJob('Baking light for the phone') : null;
+  const button = $('#btnPhoneBake'), started = performance.now(), job = window.trackJob ? window.trackJob('Baking full-scene global illumination') : null;
   button.textContent = 'Stop baking'; $('#btnExportMobile').disabled = true;
   try{
     if(!bvhLib) bvhLib = await import('three-mesh-bvh');
@@ -3377,7 +3443,7 @@ async function bakeForPhone(){
   }
 }
 $('#btnPhoneBake')?.addEventListener('click', bakeForPhone);
-$('#btnPhoneBakeClear')?.addEventListener('click', () => { phoneBake = null; phoneBakeState(); });
+$('#btnPhoneBakeClear')?.addEventListener('click', () => { phoneBake = null; clearViewportGIBake(); phoneBakeState(); });
 // keep the note true while the scene or the light changes (cheap: only with a bake to check)
 setInterval(() => { if(phoneBake && !phoneBakeBusy && document.visibilityState === 'visible') phoneBakeState(); }, 4000);
 setTimeout(phoneBakeState, 0);
@@ -3427,10 +3493,10 @@ async function exportWebScene(target) {
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
     if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values(),...(roadObjects.root&&roadObjects.root.parent===world?[roadObjects.root]:[])])exportWorld.add(root.clone(true));
-    // the phone file with a current phone bake: the baked copy of the scene (light maps on uv1)
-    const usePhoneBake = forMobile && !!phoneBake && !PATCHES && exportWorld === world && phoneBake.key === phoneBakeKey();
+    // A current full-scene GI bake is carried by both desktop and mobile HTML exports.
+    const useSceneBake = !!phoneBake && !PATCHES && exportWorld === world && phoneBake.key === phoneBakeKey();
     let exportGround = ground;
-    if(usePhoneBake){ exportWorld = bakedCopy(THREE, world, phoneBake.result).root; exportGround = bakedCopy(THREE, ground, phoneBake.result).root; }
+    if(useSceneBake){ exportWorld = bakedCopy(THREE, world, phoneBake.result).root; exportGround = bakedCopy(THREE, ground, phoneBake.result).root; }
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
@@ -3446,8 +3512,8 @@ async function exportWebScene(target) {
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
     state.traffic = trafficPanel?.exportState() || null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
-    state.bake = includeCurrentSky && !usePhoneBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
-    if(usePhoneBake) state.phoneBake = {pages: phoneBake.result.pages, density: phoneBake.result.density, samples: phoneBake.result.samples, envIntensity: phoneBake.result.envIntensity, withSun: phoneBake.result.withSun};
+    state.bake = includeCurrentSky && !useSceneBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    if(useSceneBake) state.phoneBake = {pages: phoneBake.result.pages, density: phoneBake.result.density, samples: phoneBake.result.samples, envIntensity: phoneBake.result.envIntensity, withSun: phoneBake.result.withSun};
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
     if(includeCurrentSky && sourceSky !== 'physical')state.initialHDRI={id:sourceSky,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};
     for(let i=0;i<exportEntries.length;i++){
@@ -3474,7 +3540,7 @@ async function exportWebScene(target) {
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
       const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
-      const phoneNote=(usePhoneBake?'Baked light: used (the sun stays live). ':phoneBake?'Baked light: not used, the scene or the sky changed since the bake (bake again). ':'')+phoneSummary(lite,phone.size);
+      const phoneNote=(useSceneBake?'Global illumination: included (the direct sun stays live). ':phoneBake?'Global illumination: not included because the scene or sky changed since the bake. ':'')+phoneSummary(lite,phone.size);
       if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
       else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
       return;
