@@ -9,6 +9,7 @@ on:
       - 'road_texture/ui/view3d.js'
       - 'road_texture/ui/road-material-scope.js'
       - 'road_texture/ui/web-export.js'
+      - 'road_texture/ui/web-lighting.js'
       - 'road_texture/ui/index.html'
       - 'road_texture/ui/texture-compression-plan.js'
       - 'road_texture/ui/web-mobile-lite.js'

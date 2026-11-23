@@ -228,8 +228,10 @@ await test('mobile shadow cascade fitting follows camera movement at responsive 
   assert.equal(due(1033),true); assert.equal(due(1049),false); assert.equal(due(1066),true);
   const desktop=createShadowUpdateThrottle(0); assert.equal(desktop(0),true); assert.equal(desktop(1),true);
   const source=await readFile(new URL('../road_texture/ui/web-export.js',import.meta.url),'utf8');
-  assert.match(source,/dynamicInterval:\s*200,\s*updateInterval:\s*33/,'initial mobile shadow setup uses live camera cadence');
-  assert.match(source,/dynamicInterval:200,updateInterval:33/,'quality changes preserve live camera shadow cadence');
+  assert.match(source,/dynamicInterval:\s*100,\s*updateInterval:\s*33,\s*cameraSettleMs:\s*80/,'initial mobile shadow setup uses the shorter settle and dynamic cadence');
+  assert.match(source,/dynamicInterval:100,updateInterval:33,cameraSettleMs:80/,'quality changes preserve the shorter mobile shadow cadence');
+  assert.match(source,/updateInterval: 33, dynamicInterval: 80/,'desktop shadows use the faster 33 ms camera cadence');
+  assert.match(source,/cameraSettleMs: 80, dynamicInterval: 100/,'phone-bake shadows use the shorter static refresh delay');
 });
 
 await test('an initially saved HDRI stays HDRI when sun direction or height is edited', async () => {
