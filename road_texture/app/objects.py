@@ -358,100 +358,52 @@ def _from_fbx(path, preserve_scene=False, keep_alpha=False):
                 uv_all = uvs[uidx] if (ref == "IndexToDirect" and uidx is not None) else uvs[:len(pvi)]
             elif mapping in ("ByVertex", "ByVertice", "ByControlPoint"):
                 uv_all = ("vertex", uvs[uidx] if (ref == "IndexToDirect" and uidx is not None) else uvs)
+        # one vertex per polygon corner, then fan triangles
+        P, U, T = [], [], []
+        for poly in polys:
+            base = len(P)
+            for vi, k in poly:
+                P.append(verts[vi])
+                if isinstance(uv_all, np.ndarray) and k < len(uv_all):
+                    U.append(uv_all[k])
+                elif isinstance(uv_all, tuple) and vi < len(uv_all[1]):
+                    U.append(uv_all[1][vi])
+                else:
+                    U.append((0.0, 0.0))
+            for t in range(1, len(poly) - 1):
+                T.append((base, base + t, base + t + 1))
+        if not T:
+            continue
+        P = np.array(P, float)
         models = [q for q in parent_of.get(gid, []) if q in by_id and by_id[q][0] == "Model"]
-        model_id = models[0] if models else None
-        M = world(model_id) if model_id is not None else np.eye(4)
-        P_all = (M[:3, :3] @ verts.T).T + M[:3, 3]
-        P_all = (axis @ P_all.T).T * unit / 100.0
-        P_all = (turn @ P_all.T).T
-
-        # FBX LayerElementMaterial maps polygons to material slots on the Model.
-        # The order of OO material connections is the slot order used by FBX.
-        material_ids = [c for c, kind, _ in children.get(model_id, [])
-                        if c in by_id and by_id[c][0] == "Material"] if model_id is not None else []
-        layer = _kid(g, "LayerElementMaterial")
-        polygon_slots = np.zeros(len(polys), dtype=np.int64)
-        if layer is not None and _kid(layer, "Materials") is not None:
-            values = np.asarray(_kid(layer, "Materials")[1][0], np.int64).reshape(-1)
-            mapping = (_kid(layer, "MappingInformationType") or (0, ["ByPolygon"]))[1][0]
-            reference = (_kid(layer, "ReferenceInformationType") or (0, ["Direct"]))[1][0]
-            if reference == "IndexToDirect":
-                index_node = _kid(layer, "MaterialIndex")
-                if index_node is not None:
-                    indices = np.asarray(index_node[1][0], np.int64).reshape(-1)
-                    values = values[indices]
-            if mapping == "AllSame" and len(values):
-                polygon_slots[:] = values[0]
-            elif mapping == "ByPolygon":
-                polygon_slots[:min(len(polys), len(values))] = values[:len(polys)]
-            elif mapping == "ByPolygonVertex":
-                for pi, poly in enumerate(polys):
-                    if poly and poly[0][1] < len(values):
-                        polygon_slots[pi] = values[poly[0][1]]
-
-        def read_material(material_id):
-            colour, image = None, None
-            material_name = "material"
-            material_node = by_id.get(material_id)
-            if material_node is None:
-                return colour, image, material_name
-            if len(material_node[1]) > 1 and isinstance(material_node[1][1], str):
-                material_name = material_node[1][1].split("\x00")[0] or material_name
-            pm = _props70(material_node)
+        M = world(models[0]) if models else np.eye(4)
+        P = (M[:3, :3] @ P.T).T + M[:3, 3]
+        P = (axis @ P.T).T * unit / 100.0                               # metres, Y up, front -Z
+        P = (turn @ P.T).T                                              # in the object's own axes
+        # material colour and texture, if any
+        colour, image = None, None
+        mats = [c for c, kind, _ in children.get(models[0], [])
+                if c in by_id and by_id[c][0] == "Material"] if models else []
+        if mats:
+            pm = _props70(by_id[mats[0]])
             dc = pm.get("DiffuseColor") or pm.get("Diffuse")
             if dc:
-                colour = tuple(float(x) for x in dc[:3]) + (1.0,)
-            for tid, kind, prop in children.get(material_id, []):
-                tex = by_id.get(tid)
-                if tex is None or tex[0] != "Texture" or not (prop or "").startswith("Diffuse"):
-                    continue
-                for vid, _, _ in children.get(tid, []):
-                    video = by_id.get(vid)
-                    content = _kid(video, "Content") if video is not None and video[0] == "Video" else None
-                    if content is None:
-                        continue
-                    raw = content[1][0]
-                    if isinstance(raw, (bytes, bytearray)) and len(raw) > 16:
-                        try:
-                            image = _colour_image(Image.open(io.BytesIO(raw)), keep_alpha)
-                        except Exception:
-                            image = None
-                    if image is not None:
-                        break
-                if image is not None:
-                    break
-            return colour, image, material_name
-
-        # The downstream importer writes one glTF primitive per part. Split the
-        # FBX mesh by its polygon material slot so no face inherits slot zero.
-        slots = sorted(set(int(x) for x in polygon_slots)) or [0]
-        base_name = g[1][1].split("\x00")[0] if isinstance(g[1][1], str) else "mesh"
-        for slot in slots:
-            selected = [poly for poly, assigned in zip(polys, polygon_slots) if int(assigned) == slot]
-            if not selected:
-                continue
-            P, U, T = [], [], []
-            for poly in selected:
-                base = len(P)
-                for vi, corner_index in poly:
-                    P.append(P_all[vi])
-                    if isinstance(uv_all, np.ndarray) and corner_index < len(uv_all):
-                        U.append(uv_all[corner_index])
-                    elif isinstance(uv_all, tuple) and vi < len(uv_all[1]):
-                        U.append(uv_all[1][vi])
-                    else:
-                        U.append((0.0, 0.0))
-                for tri in range(1, len(poly) - 1):
-                    T.append((base, base + tri, base + tri + 1))
-            if not T:
-                continue
-            material_id = material_ids[slot] if 0 <= slot < len(material_ids) else (material_ids[0] if material_ids else None)
-            colour, image, material_name = read_material(material_id)
-            U = np.asarray(U, float)
-            U[:, 1] = 1.0 - U[:, 1]
-            name = base_name if len(slots) == 1 else "%s_%s" % (base_name, material_name)
-            parts.append(_part(np.asarray(P, float), T, U if image is not None else None,
-                               image, colour, name=name))
+                colour = (float(dc[0]), float(dc[1]), float(dc[2]), 1.0)
+            for tid, kind, prop in children.get(mats[0], []):
+                if tid in by_id and by_id[tid][0] == "Texture" and (prop or "").startswith("Diffuse"):
+                    for vid, k2, _ in children.get(tid, []):
+                        v = by_id.get(vid)
+                        if v is not None and v[0] == "Video" and _kid(v, "Content") is not None:
+                            raw = _kid(v, "Content")[1][0]
+                            if isinstance(raw, (bytes, bytearray)) and len(raw) > 16:
+                                try:
+                                    image = _colour_image(Image.open(io.BytesIO(raw)), keep_alpha)
+                                except Exception:
+                                    image = None
+        U = np.array(U, float)
+        U[:, 1] = 1.0 - U[:, 1]                                         # FBX UV origin is bottom-left
+        name = g[1][1].split("\x00")[0] if isinstance(g[1][1], str) else "mesh"
+        parts.append(_part(P, T, U if image is not None else None, image, colour, name=name))
     if not parts:
         raise ValueError("no meshes found in this FBX")
     for q in parts:
