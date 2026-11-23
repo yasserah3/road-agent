@@ -278,7 +278,7 @@ function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048,cam
  return {static:true,invalidate(){casters();pending=true;},tick({dynamic=false}={}){
   const now=nowOf(),dir=corner.subVectors(sun.position,sun.target.position).normalize().clone(),moved=!lastCam.equals(camera.matrixWorld);
   if(moved){lastCam.copy(camera.matrixWorld);stillSince=now;}
-  else if(stillSince!==null&&now-stillSince>=settleDelay){stillSince=null;pending=true;}
+  else if(stillSince!==null&&now-stillSince>=settleDelay){stillSince=null;casters();pending=true;}
   if(dir.distanceToSquared(lastDir)>1e-8||Math.abs(sun.intensity-lastIntensity)>1e-6){lastDir.copy(dir);lastIntensity=sun.intensity;pending=true;}
   if(dynamic&&now-lastDraw>=dynamicDelay)pending=true;
   if(pending){fit();return true;}
