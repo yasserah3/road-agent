@@ -81,6 +81,23 @@ test('mobile cascades keep the last shadow map during orbit and redraw once the 
  assert(lights.some(l=>l.shadow.needsUpdate),'the settled view requests its new shadow maps');
 });
 
+test('dynamic traffic shadow updates cannot bypass the mobile orbit settle delay',()=>{
+ const {scene,camera}=city();camera.position.set(0,300,900);camera.lookAt(0,0,0);camera.updateMatrixWorld();
+ let now=0;
+ const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:4096}},camera,{target:new THREE.Vector3()},{cameraSettleMs:280,dynamicInterval:200,now:()=>now});
+ const lights=shadows.cascades.lights;
+ assert.equal(shadows.tick(),true,'initial maps are rendered');
+ for(const l of lights)l.shadow.needsUpdate=false;
+ camera.position.x+=400;camera.updateMatrixWorld();now=16;
+ assert.equal(shadows.tick({dynamic:true}),false,'dynamic actors do not redraw shadows during orbit');
+ assert(lights.every(l=>!l.shadow.needsUpdate),'street/building shadows stay on the last completed maps');
+ now=295;
+ assert.equal(shadows.tick({dynamic:true}),false,'dynamic updates also wait for the settle interval');
+ now=296;
+ assert.equal(shadows.tick({dynamic:true}),true,'dynamic shadows resume after the camera settles');
+ assert(lights.every(l=>l.shadow.needsUpdate),'all cascades are marked for the settled dynamic scene');
+});
+
 test('cascade splits run from the camera to the farthest object, closer together near the camera',()=>{
  const s=cascadeSplits(.5,1500);assert.equal(s.length,3);assert.equal(s[2],1500);assert(s[0]<s[1]-s[0]&&s[1]-s[0]<s[2]-s[1]);
 });
