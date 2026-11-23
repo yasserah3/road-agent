@@ -221,6 +221,15 @@ await test('portable HTML safely embeds scene, dependencies, license and extensi
   const directory = new URL('../.dev-workspace/web-export/', import.meta.url); await mkdir(directory, {recursive: true});
   await writeFile(new URL('road-scene.html', directory), html);
 });
+await test('live and exported renderers use higher desktop sampling and soft shadows without raising phone costs', async () => {
+  const view = await readFile(new URL('../road_texture/ui/view3d.js', import.meta.url), 'utf8');
+  const web = await readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+  assert.match(view, /setPixelRatio\(Math\.min\(window\.devicePixelRatio \|\| 1, 1\.75\)\)/);
+  assert.match(view, /shadowMap\.type = THREE\.PCFSoftShadowMap/);
+  assert.match(web, /WebGLRenderer\(\{antialias: !mobileQ,/,'desktop export enables hardware MSAA; phone export keeps it off');
+  assert.match(web, /mobileQ \? mobileQ\.dpr : 1\.75/,'desktop export receives the higher pixel-ratio ceiling while phones retain their quality preset');
+  assert.match(web, /mobileQ \? THREE\.PCFShadowMap : THREE\.PCFSoftShadowMap/,'soft desktop shadows do not force the more expensive mode on phones');
+});
 await test('mobile shadow cascade fitting follows camera movement at responsive cadence', async () => {
   const {createShadowUpdateThrottle}=await import('../road_texture/ui/web-lighting.js');
   const due=createShadowUpdateThrottle(33);
