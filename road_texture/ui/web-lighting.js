@@ -306,12 +306,19 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  if(!cascades)return {tick(){return false;},invalidate(){}};
  let wasDynamic=false,lastDynamicDraw=0;
  const cascadeUpdateDue=createShadowUpdateThrottle(options.updateInterval);
- // Mobile GPUs cannot sustain a full cascaded-shadow redraw on every animation frame.
+ // Mobile GPUs should keep the last completed shadows while the camera is moving.
+ // Fit and redraw the cascades once the camera has been still for cameraSettleMs.
+ const cameraSettleMs=Math.max(0,Number(options.cameraSettleMs)||0),nowOf=typeof options.now==='function'?options.now:()=>performance.now();
+ const lastCamera=new THREE.Matrix4();let cameraSeen=false,lastCameraChange=-Infinity;
  // A caller may set dynamicInterval (ms); desktop keeps its original every-frame behavior.
  const dynamicInterval=Math.max(0,Number(options.dynamicInterval)||0);
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
- return {cascades,dispose(){cascades.dispose();},invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();lastDynamicDraw=performance.now();},tick({dynamic=false}={}){
-  const now=performance.now(),changed=cascadeUpdateDue(now)?cascades.update():false;
+ return {cascades,dispose(){cascades.dispose();},invalidate(){flatGroundCastsNoShadow(THREE,scene);cascades.refresh();cascades.redrawAll();lastDynamicDraw=nowOf();},tick({dynamic=false}={}){
+  const now=nowOf();camera.updateMatrixWorld();
+  if(!cameraSeen){lastCamera.copy(camera.matrixWorld);cameraSeen=true;lastCameraChange=now-cameraSettleMs;}
+  else if(!lastCamera.equals(camera.matrixWorld)){lastCamera.copy(camera.matrixWorld);lastCameraChange=now;}
+  const cameraSettled=now-lastCameraChange>=cameraSettleMs;
+  const changed=cameraSettled&&cascadeUpdateDue(now)?cascades.update():false;
   const dynamicDue=dynamic&&(!dynamicInterval||now-lastDynamicDraw>=dynamicInterval);
   if(dynamicDue||dynamic!==wasDynamic){cascades.redrawAll();lastDynamicDraw=now;}
   wasDynamic=dynamic;return changed||dynamicDue;
