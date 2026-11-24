@@ -1,7 +1,6 @@
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
-import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import {createSceneDepthController} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades} from './web-lighting.js';
@@ -1033,7 +1032,7 @@ async function loadImportedScene(result,keep=false){
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
@@ -3924,7 +3923,7 @@ async function showRoadObjects(doc){
   if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
   const old=roadObjects.root;roadObjects.doc=doc||null;roadObjects.checked=true;
   let root=null;
-  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);applySceneLayerMaterialOverrides(root,doc.layers);}
+  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);}
   if(old){old.removeFromParent();disposeAreaModel(old);}
   roadObjects.root=root;attachRoadObjects();
   if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);

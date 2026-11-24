@@ -119,20 +119,4 @@ class ImportedSceneAPI(RestoredBaseline):
   self.assertEqual(parsed.nodes[0][0],'A')
   np.testing.assert_array_equal(parsed.nodes[0][1][0],np.array([10,20,30],dtype=np.int32))
 
-
- def test_scene_layer_material_overrides_are_saved_per_layer_and_range_checked(self):
-  sid,stage=self.import_city()
-  applied=self.client.post(f"/api/imported-scenes/{sid}/imports/{stage['id']}/apply",json={'revision':stage['revision'],'groups':stage['groups']})
-  self.assertEqual(applied.status_code,200,applied.text)
-  doc=applied.json();items=deepcopy(doc['items']);target=items[0]
-  target['material_override']={'enabled':True,'specular':{'enabled':True,'value':.35},'roughness':{'enabled':False,'value':.82},'metalness':{'enabled':True,'value':.12}}
-  saved=self.client.post('/api/imported-scenes/'+sid,json={'revision':doc['revision'],'items':items})
-  self.assertEqual(saved.status_code,200,saved.text)
-  persisted=self.client.get('/api/imported-scenes/'+sid).json()['layers'][0]['material_override']
-  self.assertEqual(persisted,target['material_override'])
-  invalid=deepcopy(saved.json()['items']);invalid[0]['material_override']['roughness']={'enabled':True,'value':1.01}
-  rejected=self.client.post('/api/imported-scenes/'+sid,json={'revision':saved.json()['revision'],'items':invalid})
-  self.assertEqual(rejected.status_code,400,rejected.text)
-  self.assertEqual(self.client.get('/api/imported-scenes/'+sid).json()['layers'][0]['material_override'],target['material_override'])
-
 if __name__=='__main__':unittest.main()

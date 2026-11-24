@@ -267,8 +267,21 @@ def register(app,work,objects,lock,meta_for):
                 clean=[]
                 for it in items:
                     original=known[it['id']];position=it.get('position');scale=float(it.get('scale',1));rotation=float(it.get('rotation_deg',0))
-                    if it.get('role') not in ROLES or not isinstance(position,list) or len(position)!=3 or not all(isinstance(n,(int,float)) and math.isfinite(n) and abs(n)<1e7 for n in position) or not math.isfinite(scale) or not .0001<=scale<=10000 or not math.isfinite(rotation):raise ValueError('Use valid roles, positions, rotation and a positive scale.')
-                    clean.append({**original,'name':str(it.get('name') or original['name'])[:160],'role':it['role'],'visible':bool(it.get('visible',True)),'position':position,'rotation_deg':rotation,'scale':scale})
+                    if it.get('role') not in ROLES or not isinstance(position,list) or len(position)!=3 or not all(isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n) and abs(n)<1e7 for n in position) or not math.isfinite(scale) or not .0001<=scale<=10000 or not math.isfinite(rotation):raise ValueError('Use valid roles, positions, rotation and a positive scale.')
+                    override=it.get('material_override',original.get('material_override')) or {}
+                    if not isinstance(override,dict):raise ValueError('Material override settings must be an object.')
+                    enabled=override.get('enabled',False)
+                    if not isinstance(enabled,bool):raise ValueError('Material override must be enabled or disabled.')
+                    clean_override={'enabled':enabled}
+                    for prop in ('specular','roughness','metalness'):
+                        setting=override.get(prop,{})
+                        if not isinstance(setting,dict):raise ValueError('Each material override must contain an enabled flag and value.')
+                        prop_enabled=setting.get('enabled',False);value=setting.get('value',{'specular':.5,'roughness':.5,'metalness':0}[prop])
+                        if not isinstance(prop_enabled,bool) or isinstance(value,bool):raise ValueError('Material override values must be valid numbers.')
+                        value=float(value)
+                        if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
+                        clean_override[prop]={'enabled':prop_enabled,'value':value}
+                    clean.append({**original,'name':str(it.get('name') or original['name'])[:160],'role':it['role'],'visible':bool(it.get('visible',True)),'position':position,'rotation_deg':rotation,'scale':scale,'material_override':clean_override})
                 for item in clean:
                     meta=meta_for(item['object_id']);meta['name']=item['name'];meta['properties']={**meta.get('properties',{}),'name':item['name']};write(objects/item['object_id']/'meta.json',meta)
                 doc.update(items=clean,name=str(payload.get('name') or doc['name'])[:160],revision=doc['revision']+1);write(root/sid/'scene.json',doc);return response(doc)
