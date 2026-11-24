@@ -298,7 +298,7 @@ def register(app,work,objects,lock,meta_for):
                         if folder.is_dir():
                             try:meta=json.loads((folder/'meta.json').read_text())
                             except (OSError,ValueError):meta={}
-                            if meta.get('scene_only')==identity or oid in {g.get('object_id') for g in doc.get('foliage',[])}:
+                            if meta.get('scene_only')==identity or meta.get('from_scene')==identity:
                                 shutil.rmtree(folder)
                     # Remove this scene's plan image, picture, scatter data and metadata.
                     plans=Path(work)/'scene-plans';plan_file=plans/(identity+'.json')
