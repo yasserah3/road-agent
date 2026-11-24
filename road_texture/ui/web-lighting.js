@@ -144,12 +144,12 @@ float sunCascadeShadow = 1.0;
 		#endif`)
   .replace(own,own.replace('< NUM_DIR_LIGHT_SHADOWS )','< NUM_DIR_LIGHT_SHADOWS ) && !defined( SUN_CASCADES )'));
 }
-export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADES,mapSize=0}){
+export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADES,mapSize=0,shadowRadius=1}){
  const chunk=cascadeChunk(THREE,count);if(!chunk)return null;
- const big=(renderer.capabilities?.maxTextureSize||2048)>=8192;
- const sizes=Array.from({length:count},(_,i)=>mapSize||(i===count-1&&big?4096:2048));
+ const big=(renderer.capabilities?.maxTextureSize||2048)>=8192,maxSize=renderer.capabilities?.maxTextureSize||4096;
+ const sizes=Array.from({length:count},(_,i)=>Math.min(maxSize,mapSize||(i===count-1&&big?4096:2048)));
  const group=new THREE.Group();group.name='Sun shadow cascades';scene.add(group);
- const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
+ const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.radius=Math.max(0,Number(shadowRadius)||0);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
  const far=new Float32Array(count),uniform={value:far},patched=new WeakSet();
  const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
  const last=lights.map(()=>'');let lastSun='';
@@ -302,7 +302,7 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  flatGroundCastsNoShadow(THREE,scene);
  if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
- const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{})});
+ const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{}),...(options.shadowRadius!==undefined?{shadowRadius:options.shadowRadius}:{})});
  if(!cascades)return {tick(){return false;},invalidate(){}};
  let wasDynamic=false,lastDynamicDraw=0;
  const cascadeUpdateDue=createShadowUpdateThrottle(options.updateInterval);

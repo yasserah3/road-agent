@@ -229,6 +229,12 @@ await test('live and exported renderers use higher desktop sampling and soft sha
   assert.match(web, /WebGLRenderer\(\{antialias: !mobileQ,/,'desktop export enables hardware MSAA; phone export keeps it off');
   assert.match(web, /mobileQ \? mobileQ\.dpr : 1\.75/,'desktop export receives the higher pixel-ratio ceiling while phones retain their quality preset');
   assert.match(web, /mobileQ \? THREE\.PCFShadowMap : THREE\.PCFSoftShadowMap/,'soft desktop shadows do not force the more expensive mode on phones');
+  assert.match(web, /low:\{mapSize:1024,shadowRadius:1\},medium:\{mapSize:2048,shadowRadius:1\.5\},high:\{mapSize:3072,shadowRadius:2\.5\},ultra:\{mapSize:4096,shadowRadius:3\}/,'desktop HTML exposes four shadow quality levels');
+  assert.match(web, /data\.shadowQuality\] \|\| desktopShadowPresets\.medium/,'exported desktop viewer uses the selected shadow preset with a safe default');
+  assert.match(web, /mobileQ \? \(mobileQ\.shadows \? \{count: mobileQ\.shadows, mapSize: mobileQ\.mapSize/,'mobile shadow map presets remain independent of desktop quality');
+  const lighting = await readFile(new URL('../road_texture/ui/web-lighting.js', import.meta.url), 'utf8');
+  assert.match(lighting, /shadow\.radius=Math\.max\(0,Number\(shadowRadius\)\|\|0\)/,'cascade lights apply the requested PCF softness');
+  assert.match(lighting, /Math\.min\(maxSize,mapSize\|\|/,'cascade map sizes are clamped to the GPU texture limit');
 });
 await test('mobile shadow cascade fitting follows camera movement at responsive cadence', async () => {
   const {createShadowUpdateThrottle}=await import('../road_texture/ui/web-lighting.js');
@@ -284,9 +290,14 @@ await test('export controls distinguish shared texture settings from the desktop
   const compression = html.indexOf('id="webTextureCompression"');
   const size = html.indexOf('id="webTextureSize"');
   const desktop = html.indexOf('Desktop version', size);
+  const shadow = html.indexOf('id="webShadowQuality"', desktop);
   const format = html.indexOf('id="webExportMode"', desktop);
   assert(shared >= 0 && shared < compression, 'shared section precedes compression');
-  assert(compression < size && size < desktop && desktop < format, 'desktop format follows the shared texture settings');
+  assert(compression < size && size < desktop && desktop < shadow && shadow < format, 'desktop shadow quality is selectable before the export format');
+  assert.match(html, /value="low">Low · 1024 px/);
+  assert.match(html, /value="medium" selected>Medium · 2048 px/);
+  assert.match(html, /value="high">High · 3072 px/);
+  assert.match(html, /value="ultra">Ultra · 4096 px/);
 });
 
 await test('weather fog and camera depth of field are preserved in the live and exported viewers', async () => {

@@ -3434,6 +3434,7 @@ async function exportWebScene(target) {
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
+    state.shadowQuality = $('#webShadowQuality')?.value || 'medium';
     state.look = captureLook(look.settings, look.lut);
     state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
     state.weather = { ...WEATHER };
