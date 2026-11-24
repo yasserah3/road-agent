@@ -308,7 +308,9 @@ async function viewerRuntime() {
     let mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
     // Desktop follows camera movement at up to 30 Hz; dynamic shadows are independently throttled.
     // Refit mobile cascades during orbit at 33 ms; waiting for camera settle leaves shadows outside the moving view.
-    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 0} : {off: true}) : {mapSize: 3072, shadowRadius: 2.5, updateInterval: 33, dynamicInterval: 80};
+    const desktopShadowPresets = {low:{mapSize:1024,shadowRadius:1},medium:{mapSize:2048,shadowRadius:1.5},high:{mapSize:3072,shadowRadius:2.5},ultra:{mapSize:4096,shadowRadius:3}};
+    const desktopShadow = desktopShadowPresets[data.shadowQuality] || desktopShadowPresets.medium;
+    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 0} : {off: true}) : {...desktopShadow, updateInterval: 33, dynamicInterval: 80};
     // a phone bake (sky light in its light maps, the sun live): the sun's shadow is one map over the
     // whole scene, drawn again only when the sun or the scene changes, at every quality level
     const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
