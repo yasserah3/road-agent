@@ -3637,7 +3637,7 @@ class GLTFParser {
 
 			}
 
-			materialParams.metalness = metallicRoughness.metallicFactor !== undefined ? metallicRoughness.metallicFactor : 1.0;
+			// This editor commonly imports Blender-authored dielectric materials. If a file omits\n\t\t\t// metallicFactor, use the non-metallic Principled BSDF default; preserve every\n\t\t\t// explicitly authored metallic value and any metallic-roughness texture.\n\t\t\tmaterialParams.metalness = metallicRoughness.metallicFactor !== undefined ? metallicRoughness.metallicFactor : 0.0;
 			materialParams.roughness = metallicRoughness.roughnessFactor !== undefined ? metallicRoughness.roughnessFactor : 1.0;
 
 			if ( metallicRoughness.metallicRoughnessTexture !== undefined ) {
