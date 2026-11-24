@@ -119,4 +119,17 @@ class ImportedSceneAPI(RestoredBaseline):
   self.assertTrue(deleted.json()['recoverable'])
   self.assertTrue((Path(self.temporary.name)/'imported-scenes'/sid/'scene.json').exists())
 
+ def test_binary_fbx_7500_uses_wide_array_property_headers(self):
+  from app.objects import _FBX
+  values=struct.pack('<3i',10,20,30)
+  start=27
+  node_end=start+25+1+1+1+24+len(values)
+  data=b'Kaydara FBX Binary  \\x00'+struct.pack('<I',7500)
+  data+=struct.pack('<QQQ',node_end,1,0)+bytes([1])+b'A'+b'i'
+  data+=struct.pack('<QQQ',3,0,len(values))+values
+  data+=bytes(25)
+  parsed=_FBX(data)
+  self.assertEqual(parsed.nodes[0][0],'A')
+  np.testing.assert_array_equal(parsed.nodes[0][1][0],np.array([10,20,30],dtype=np.int32))
+
 if __name__=='__main__':unittest.main()
