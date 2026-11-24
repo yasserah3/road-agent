@@ -390,7 +390,7 @@ def register(app,work,objects,lock,meta_for):
             if len(import_jobs)>128:
                 for key,value in list(import_jobs.items()):
                     if value['state']!='running':import_jobs.pop(key,None)
-            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':('Reading plant objects…' if role=='foliage' else 'Reading FBX objects directly…') if meta['name'].lower().endswith('.fbx') else 'Finding the plants and their places…' if role=='foliage' else 'Reading geometry and object groups…'}
+            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':('Converting FBX in Blender and finding the plants…' if role=='foliage' else 'Converting FBX in Blender and reading groups…') if meta['name'].lower().endswith('.fbx') else 'Finding the plants and their places…' if role=='foliage' else 'Reading geometry and object groups…'}
             import_jobs[identity]=job
             def run():
                 try:
@@ -424,7 +424,9 @@ def register(app,work,objects,lock,meta_for):
             def prepare():
                 source_path=source
                 source_suffix=suffix
-                # FBX is parsed natively below; do not require a Blender executable.
+                if source_suffix=='.fbx':
+                    from app.layout_geometry import convert
+                    source_path=convert(source_path);source_suffix='.glb'
                 if source_suffix=='.glb':
                     document,binary=NG.read(source_path)
                     from app.gltf_buffers import validate_buffers

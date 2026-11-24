@@ -81,19 +81,6 @@ class ImportedSceneAPI(RestoredBaseline):
  def test_duplicate_parts_and_invalid_roles_are_rejected_without_applying(self):
   sid,stage=self.import_city();groups=deepcopy(stage['groups']);groups[1]['part_ids'].append(groups[0]['part_ids'][0]);r=self.client.post(f"/api/imported-scenes/{sid}/imports/{stage['id']}/apply",json={'revision':stage['revision'],'groups':groups});self.assertEqual(r.status_code,400);self.assertEqual(self.client.get('/api/imported-scenes/'+sid).json()['items'],[])
 
- def test_fbx_import_uses_native_parser_without_blender_conversion(self):
-  import trimesh
-  from unittest.mock import patch
-  from app.objects import _part
-  mesh=trimesh.creation.box([2,3,4])
-  part=_part(mesh.vertices,mesh.faces,name='FBX_Building')
-  sid=self.client.post('/api/imported-scenes',json={'name':'FBX direct'}).json()['id']
-  with patch('app.objects._from_fbx',return_value=[part]) as native:
-   stage=self.client.post('/api/imported-scenes/'+sid+'/imports',data={'role':'building'},files={'file':('building.fbx',b'fbx-placeholder','application/octet-stream')})
-  self.assertEqual(stage.status_code,200,stage.text)
-  native.assert_called_once()
-  self.assertEqual(stage.json()['format'],'fbx')
-
  def test_permanent_scene_delete_removes_scene_owned_objects_and_files(self):
   sid,stage=self.import_city()
   applied=self.client.post(f"/api/imported-scenes/{sid}/imports/{stage['id']}/apply",json={'revision':stage['revision'],'groups':stage['groups']})
