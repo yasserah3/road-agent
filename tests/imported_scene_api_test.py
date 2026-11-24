@@ -80,4 +80,43 @@ class ImportedSceneAPI(RestoredBaseline):
   floors[1]['outline']=[[0,0],[2,2],[0,2],[2,0]];self.assertEqual(self.client.post('/api/objects/'+oid,json={'properties':{'floors':floors}}).status_code,400)
  def test_duplicate_parts_and_invalid_roles_are_rejected_without_applying(self):
   sid,stage=self.import_city();groups=deepcopy(stage['groups']);groups[1]['part_ids'].append(groups[0]['part_ids'][0]);r=self.client.post(f"/api/imported-scenes/{sid}/imports/{stage['id']}/apply",json={'revision':stage['revision'],'groups':groups});self.assertEqual(r.status_code,400);self.assertEqual(self.client.get('/api/imported-scenes/'+sid).json()['items'],[])
+
+ def test_fbx_import_uses_native_parser_without_blender_conversion(self):
+  import trimesh
+  from unittest.mock import patch
+  from app.objects import _part
+  mesh=trimesh.creation.box([2,3,4])
+  part=_part(mesh.vertices,mesh.faces,name='FBX_Building')
+  sid=self.client.post('/api/imported-scenes',json={'name':'FBX direct'}).json()['id']
+  with patch('app.objects._from_fbx',return_value=[part]) as native:
+   stage=self.client.post('/api/imported-scenes/'+sid+'/imports',data={'role':'building'},files={'file':('building.fbx',b'fbx-placeholder','application/octet-stream')})
+  self.assertEqual(stage.status_code,200,stage.text)
+  native.assert_called_once()
+  self.assertEqual(stage.json()['format'],'fbx')
+
+ def test_permanent_scene_delete_removes_scene_owned_objects_and_files(self):
+  sid,stage=self.import_city()
+  applied=self.client.post(f"/api/imported-scenes/{sid}/imports/{stage['id']}/apply",json={'revision':stage['revision'],'groups':stage['groups']})
+  self.assertEqual(applied.status_code,200,applied.text)
+  from pathlib import Path
+  work=Path(self.temporary.name)
+  scene_folder=work/'imported-scenes'/sid
+  self.assertTrue(scene_folder.exists())
+  object_ids=[item['object_id'] for item in applied.json()['items']]
+  for oid in object_ids:self.assertTrue((work/'objects'/oid).exists())
+  deleted=self.client.post('/api/imported-scenes/'+sid+'/delete',json={'revision':applied.json()['revision'],'delete_files':True})
+  self.assertEqual(deleted.status_code,200,deleted.text)
+  self.assertFalse(scene_folder.exists())
+  for oid in object_ids:self.assertFalse((work/'objects'/oid).exists())
+  self.assertNotIn(sid,[s['id'] for s in self.client.get('/api/imported-scenes').json()['scenes']])
+
+ def test_scene_delete_without_permanent_option_remains_recoverable(self):
+  from pathlib import Path
+  sid=self.client.post('/api/imported-scenes',json={'name':'Recoverable'}).json()['id']
+  doc=self.client.get('/api/imported-scenes/'+sid).json()
+  deleted=self.client.post('/api/imported-scenes/'+sid+'/delete',json={'revision':doc['revision']})
+  self.assertEqual(deleted.status_code,200,deleted.text)
+  self.assertTrue(deleted.json()['recoverable'])
+  self.assertTrue((Path(self.temporary.name)/'imported-scenes'/sid/'scene.json').exists())
+
 if __name__=='__main__':unittest.main()
