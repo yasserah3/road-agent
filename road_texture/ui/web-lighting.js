@@ -302,7 +302,7 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  flatGroundCastsNoShadow(THREE,scene);
  if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
- const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{})});
+ const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{}),...(options.shadowRadius!==undefined?{shadowRadius:options.shadowRadius}:{})});
  if(!cascades)return {tick(){return false;},invalidate(){}};
  let wasDynamic=false,lastDynamicDraw=0;
  const cascadeUpdateDue=createShadowUpdateThrottle(options.updateInterval);
