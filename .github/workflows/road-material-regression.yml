@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - 'road_texture/ui/view3d.js'
+      - 'road_texture/ui/imported-scene-editor.js'
+      - 'road_texture/app/imported_scene.py'
       - 'road_texture/ui/road-material-scope.js'
       - 'road_texture/ui/web-export.js'
       - 'road_texture/ui/web-lighting.js'
@@ -33,6 +35,10 @@ jobs:
           node-version: 22
       - name: Check 3D viewer JavaScript syntax
         run: node --check road_texture/ui/view3d.js
+      - name: Check Scene Layers editor JavaScript syntax
+        run: node --check road_texture/ui/imported-scene-editor.js
+      - name: Check imported-scene backend Python syntax
+        run: python -m py_compile road_texture/app/imported_scene.py
       - name: Run road material and object-editor regression tests
         run: node --test tests/layout-relief.test.mjs tests/local-materials.test.mjs tests/original-slots.test.mjs tests/studio-runtime.test.mjs
       - name: Run exported viewer shadow regression tests
