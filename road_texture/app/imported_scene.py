@@ -424,7 +424,8 @@ def register(app,work,objects,lock,meta_for):
             def prepare():
                 source_path=source
                 source_suffix=suffix
-                # FBX is parsed natively below; do not require a Blender executable.\n                if source_suffix=='.glb':
+                # FBX is parsed natively below; do not require a Blender executable.
+                if source_suffix=='.glb':
                     document,binary=NG.read(source_path)
                     from app.gltf_buffers import validate_buffers
                     validate_buffers(document,binary);rs=NG.records(document)
