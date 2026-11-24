@@ -311,4 +311,28 @@ await test('scene fog is retained by the portable HTML scene snapshot', async ()
   assert.equal(state.scene.object.fog.density, 0.0012);
 });
 
+await test('global illumination and indirect light are preserved in the live viewport and desktop/mobile HTML exports', async () => {
+  const view = await readFile(new URL('../road_texture/ui/view3d.js', import.meta.url), 'utf8');
+  const phone = await readFile(new URL('../road_texture/ui/phone-bake.js', import.meta.url), 'utf8');
+  const lighting = await readFile(new URL('../road_texture/ui/web-lighting.js', import.meta.url), 'utf8');
+  const web = await readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../road_texture/ui/index.html', import.meta.url), 'utf8');
+
+  assert.match(view, /pt\.bounces = 5/, 'the viewport bake traces multiple light bounces');
+  assert.match(view, /function applyBake\(\)/, 'the baked GI can be enabled in the live 3D viewport');
+  assert.match(view, /state\.bake = includeCurrentSky && !usePhoneBake \? captureBakedLight/, 'the current path-traced bake is captured for desktop and combined HTML exports');
+  assert.match(view, /const usePhoneBake = forMobile && !!phoneBake/, 'the full-scene mobile bake is reserved for the mobile-only export path');
+  assert.match(view, /if\(usePhoneBake\) state\.phoneBake =/, 'the mobile-only full-scene bake metadata is exported');
+
+  assert.match(lighting, /export function captureBakedLight/, 'the path-traced GI bake can be serialized');
+  assert.match(lighting, /if \(data\.bake\)/, 'HTML viewers restore the path-traced GI bake');
+  assert.match(view, /reflectedLight\.indirectDiffuse = mix/, 'the baked result replaces the live indirect diffuse contribution');
+  assert.match(lighting, /bake\.fragment/, 'the HTML viewer restores the serialized indirect-light shader');
+  assert.match(lighting, /if \(data\.phoneBake\)/, 'HTML viewers also restore the full-scene mobile light maps');
+  assert.match(phone, /one bounce off the surfaces they hit/, 'the mobile light-map path includes bounced sky light');
+  assert.match(phone, /n\.lightMap = map/, 'the mobile bake is applied as a light map');
+  assert.match(web, /mobileWebHTML\(template\)/, 'the mobile HTML is generated from the same scene state and lighting data');
+  assert.match(html, /Global illumination and indirect light/, 'the 3D tab explains the GI and export behavior to the user');
+});
+
 console.log(`${count + 1} web export tests passed`);

@@ -1274,6 +1274,7 @@
           <button class="btn" id="btnBake" disabled title="Trace the light on the streets, sidewalks and islands (and walls and objects, as chosen) as Render photo does, and keep it for the live view">Bake light</button>
           <div class="field"><label for="bakeOn">Baked light</label><input type="checkbox" id="bakeOn" disabled style="justify-self:start;accent-color:var(--blue)" title="Ticked: the live view shows the baked light on the ground (soft shadows, bounced light, lamp pools) while you move round. Unticked: the live light"></div>
           <div class="note" id="bakeNote"></div>
+          <div class="note">Global illumination and indirect light: Bake light uses the path tracer's five light bounces, including sky and street-lamp lighting. When the current bake is enabled and its sky is included in the export, it is shown in the 3D viewport and embedded in the desktop HTML export and its companion mobile HTML. For a mobile-only export, the optional phone bake provides full-scene sky occlusion and one diffuse bounce while keeping the sun live.</div>
         </div>
       </section>
       <section class="panel">
