@@ -1,5 +1,5 @@
 """Independent, revisioned scene imports. Source coordinates and building identities survive export."""
-import json,math,re,uuid
+import json,math,re,uuid,shutil
 from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
@@ -278,10 +278,52 @@ def register(app,work,objects,lock,meta_for):
     def delete_scene(sid:str,payload:dict):
         try:
             with lock:
-                doc=load(sid);check_revision(doc,payload);doc['deleted']=True;doc['revision']+=1
-                write(root/sid/'scene.json',doc)
-                return {'deleted':sid,'recoverable':True}
-        except ValueError as e:fail(e)
+                identity=safe(sid);doc=load(identity);check_revision(doc,payload)
+                if payload.get('delete_files'):
+                    # Only remove object folders owned by this scene. Keep any object still
+                    # referenced by another live imported scene.
+                    owned={i.get('object_id') for i in doc.get('items',[])}
+                    owned.update(g.get('object_id') for g in doc.get('foliage',[]))
+                    referenced=set()
+                    for scene_file in root.glob('*/scene.json'):
+                        if scene_file.parent.name==identity:continue
+                        try:other=json.loads(scene_file.read_text())
+                        except (OSError,ValueError):continue
+                        if other.get('deleted'):continue
+                        referenced.update(i.get('object_id') for i in other.get('items',[]))
+                        referenced.update(g.get('object_id') for g in other.get('foliage',[]))
+                    for oid in owned-referenced:
+                        if not re.fullmatch(r'[0-9a-f]{12}',str(oid or '')):continue
+                        folder=objects/oid
+                        if folder.is_dir():
+                            try:meta=json.loads((folder/'meta.json').read_text())
+                            except (OSError,ValueError):meta={}
+                            if meta.get('scene_only')==identity or oid in {g.get('object_id') for g in doc.get('foliage',[])}:
+                                shutil.rmtree(folder)
+                    # Remove this scene's plan image, picture, scatter data and metadata.
+                    plans=Path(work)/'scene-plans';plan_file=plans/(identity+'.json')
+                    if plan_file.exists():
+                        try:plan=json.loads(plan_file.read_text())
+                        except (OSError,ValueError):plan={}
+                        mask=str(plan.get('mask') or '')
+                        if re.fullmatch(r'[0-9a-f]{12}',mask):
+                            image=mem.delete_image(mask) if hasattr(mem,'delete_image') else None
+                            if image:
+                                image_path=Path(image)
+                                if image_path.is_file():image_path.unlink()
+                            artifact=mem.delete_artifact('scatter_'+mask) if hasattr(mem,'delete_artifact') else None
+                            if artifact:
+                                artifact_path=Path(artifact)
+                                if artifact_path.is_file():artifact_path.unlink()
+                            (plans/(mask+'-mask.png')).unlink(missing_ok=True)
+                            (plans/(mask+'-picture.jpg')).unlink(missing_ok=True)
+                        plan_file.unlink(missing_ok=True)
+                    shutil.rmtree(root/identity)
+                    return {'deleted':identity,'recoverable':False,'files_deleted':True}
+                doc['deleted']=True;doc['revision']+=1
+                write(root/identity/'scene.json',doc)
+                return {'deleted':identity,'recoverable':True,'files_deleted':False}
+        except (ValueError,OSError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/restore')
     def restore_scene(sid:str):
@@ -348,7 +390,7 @@ def register(app,work,objects,lock,meta_for):
             if len(import_jobs)>128:
                 for key,value in list(import_jobs.items()):
                     if value['state']!='running':import_jobs.pop(key,None)
-            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':('Converting FBX in Blender and finding the plants…' if role=='foliage' else 'Converting FBX in Blender and reading groups…') if meta['name'].lower().endswith('.fbx') else 'Finding the plants and their places…' if role=='foliage' else 'Reading geometry and object groups…'}
+            identity=uid();job={'id':identity,'scene_id':sid,'state':'running','started':time.time(),'message':('Reading plant objects…' if role=='foliage' else 'Reading FBX objects directly…') if meta['name'].lower().endswith('.fbx') else 'Finding the plants and their places…' if role=='foliage' else 'Reading geometry and object groups…'}
             import_jobs[identity]=job
             def run():
                 try:
@@ -382,10 +424,7 @@ def register(app,work,objects,lock,meta_for):
             def prepare():
                 source_path=source
                 source_suffix=suffix
-                if source_suffix=='.fbx':
-                    from app.layout_geometry import convert
-                    source_path=convert(source_path);source_suffix='.glb'
-                if source_suffix=='.glb':
+                # FBX is parsed natively below; do not require a Blender executable.\n                if source_suffix=='.glb':
                     document,binary=NG.read(source_path)
                     from app.gltf_buffers import validate_buffers
                     validate_buffers(document,binary);rs=NG.records(document)
