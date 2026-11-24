@@ -229,6 +229,11 @@ await test('live and exported renderers use higher desktop sampling and soft sha
   assert.match(web, /WebGLRenderer\(\{antialias: !mobileQ,/,'desktop export enables hardware MSAA; phone export keeps it off');
   assert.match(web, /mobileQ \? mobileQ\.dpr : 1\.75/,'desktop export receives the higher pixel-ratio ceiling while phones retain their quality preset');
   assert.match(web, /mobileQ \? THREE\.PCFShadowMap : THREE\.PCFSoftShadowMap/,'soft desktop shadows do not force the more expensive mode on phones');
+  assert.match(web, /mapSize: 3072, shadowRadius: 2\.5/,'desktop HTML uses higher-resolution, softer cascaded shadows');
+  assert.match(web, /mobileQ \? \(mobileQ\.shadows \? \{count: mobileQ\.shadows, mapSize: mobileQ\.mapSize/,'mobile shadow map presets remain independent of desktop quality');
+  const lighting = await readFile(new URL('../road_texture/ui/web-lighting.js', import.meta.url), 'utf8');
+  assert.match(lighting, /shadow\.radius=Math\.max\(0,Number\(shadowRadius\)\|\|0\)/,'cascade lights apply the requested PCF softness');
+  assert.match(lighting, /Math\.min\(maxSize,mapSize\|\|/,'cascade map sizes are clamped to the GPU texture limit');
 });
 await test('mobile shadow cascade fitting follows camera movement at responsive cadence', async () => {
   const {createShadowUpdateThrottle}=await import('../road_texture/ui/web-lighting.js');
