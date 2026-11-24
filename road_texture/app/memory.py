@@ -326,6 +326,16 @@ class Memory:
                 self.db.execute("SELECT * FROM images ORDER BY ts DESC")).fetchall()
         return [dict(r) | {"path": self.resolve(r["path"]), "meta": json.loads(r["meta"])} for r in rows]
 
+    def delete_image(self, image_id):
+        row = self.db.execute("SELECT path FROM images WHERE id=?", (image_id,)).fetchone()
+        if not row:
+            return None
+        path = self.resolve(row["path"])
+        self.db.execute("DELETE FROM images WHERE id=?", (image_id,))
+        self.db.commit()
+        return path
+
+
     # ------------------------------------------------------- situations (KV)
     def touch_situation(self, key: str, tree: str, features: dict):
         now = time.time()
@@ -551,6 +561,16 @@ class Memory:
 
     def artifact(self, artifact_id):
         return self._artifact(self.db.execute("SELECT * FROM artifacts WHERE id=?", (artifact_id,)).fetchone())
+
+    def delete_artifact(self, artifact_id):
+        row = self.db.execute("SELECT path FROM artifacts WHERE id=?", (artifact_id,)).fetchone()
+        if not row:
+            return None
+        path = self.resolve(row["path"])
+        self.db.execute("DELETE FROM artifacts WHERE id=?", (artifact_id,))
+        self.db.commit()
+        return path
+
 
     # ------------------------------------------------------------- summary
     def summary(self):
