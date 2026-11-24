@@ -99,8 +99,6 @@ class ImportedSceneAPI(RestoredBaseline):
   applied=self.client.post(f"/api/imported-scenes/{sid}/imports/{stage['id']}/apply",json={'revision':stage['revision'],'groups':stage['groups']})
   self.assertEqual(applied.status_code,200,applied.text)
   from pathlib import Path
-  from app import imported_scene as ISC
-  import tempfile
   work=Path(self.temporary.name)
   scene_folder=work/'imported-scenes'/sid
   self.assertTrue(scene_folder.exists())
