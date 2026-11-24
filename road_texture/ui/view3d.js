@@ -1,6 +1,7 @@
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
+import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import {createSceneDepthController} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades} from './web-lighting.js';
@@ -1024,38 +1025,6 @@ async function loadRoadPreview(result,keep=false){
   builtFrom=buildKey();staleCheck();applyBake();
   note(`Styled road preview: ${result.scatter.copies} building copies, ${result.materials} materials. Update view publishes the saved source and keeps these placements.${result.scatter.skipped_on_road?' '+result.scatter.skipped_on_road+' copies overlap the road and were omitted.':''}`);
 }
-function applySceneLayerMaterialOverrides(root,layers=[]){
-  if(!root||!Array.isArray(layers))return 0;
-  let changed=0;
-  for(const layer of layers){
-    const override=layer.material_override;
-    if(!override?.enabled||!layer.visible)continue;
-    const active=['specular','roughness','metalness'].filter(key=>override[key]?.enabled);
-    if(!active.length)continue;
-    const copies=[];root.traverse(node=>{if(node.userData?.road_object?.copy_id===layer.id)copies.push(node);});
-    const materialCopies=new Map();
-    for(const copy of copies)copy.traverse(node=>{
-      if(!node.isMesh||!node.material)return;
-      const replace=source=>{
-        if(materialCopies.has(source))return materialCopies.get(source);
-        let material;
-        if(active.includes('specular')&&!source.isMeshPhysicalMaterial){
-          material=new THREE.MeshPhysicalMaterial().copy(source);
-          material.name=source.name;material.userData={...source.userData};
-          material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
-        }else material=source.clone();
-        material.userData={...source.userData};
-        if(active.includes('specular'))material.specularIntensity=override.specular.value;
-        if(active.includes('roughness'))material.roughness=override.roughness.value;
-        if(active.includes('metalness'))material.metalness=override.metalness.value;
-        material.needsUpdate=true;materialCopies.set(source,material);changed++;return material;
-      };
-      node.material=Array.isArray(node.material)?node.material.map(replace):replace(node.material);
-    });
-  }
-  return changed;
-}
-
 async function loadImportedScene(result,keep=false){
   if(window.linkedHTML?.active)window.linkedHTML.close();
   if(busy)throw new Error('Wait for the current 3D operation to finish.');
