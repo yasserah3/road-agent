@@ -113,6 +113,7 @@ class ImportedSceneAPI(RestoredBaseline):
   self.assertNotIn(sid,[s['id'] for s in self.client.get('/api/imported-scenes').json()['scenes']])
 
  def test_scene_delete_without_permanent_option_remains_recoverable(self):
+  from pathlib import Path
   sid=self.client.post('/api/imported-scenes',json={'name':'Recoverable'}).json()['id']
   doc=self.client.get('/api/imported-scenes/'+sid).json()
   deleted=self.client.post('/api/imported-scenes/'+sid+'/delete',json={'revision':doc['revision']})
