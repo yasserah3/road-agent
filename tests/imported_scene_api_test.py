@@ -124,7 +124,7 @@ class ImportedSceneAPI(RestoredBaseline):
   values=struct.pack('<3i',10,20,30)
   start=27
   node_end=start+25+1+1+1+24+len(values)
-  data=b'Kaydara FBX Binary  \\x00'+struct.pack('<I',7500)
+  data=b'Kaydara FBX Binary  '+bytes([0])+struct.pack('<I',7500)
   data+=struct.pack('<QQQ',node_end,1,0)+bytes([1])+b'A'+b'i'
   data+=struct.pack('<QQQ',3,0,len(values))+values
   data+=bytes(25)
