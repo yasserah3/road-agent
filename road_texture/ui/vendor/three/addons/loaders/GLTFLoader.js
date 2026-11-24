@@ -3599,6 +3599,7 @@ class GLTFParser {
 		const json = this.json;
 		const extensions = this.extensions;
 		const materialDef = json.materials[ materialIndex ];
+		const isBlenderAsset = /Blender/i.test( json.asset?.generator || '' );
 
 		let materialType;
 		const materialParams = {};
@@ -3637,7 +3638,10 @@ class GLTFParser {
 
 			}
 
-			materialParams.metalness = metallicRoughness.metallicFactor !== undefined ? metallicRoughness.metallicFactor : 1.0;
+			// This editor commonly imports Blender-authored dielectric materials. If a file omits
+			// metallicFactor, use the non-metallic Principled BSDF default; preserve every
+			// explicitly authored metallic value and any metallic-roughness texture.
+			materialParams.metalness = metallicRoughness.metallicFactor !== undefined ? metallicRoughness.metallicFactor : ( isBlenderAsset ? 0.0 : 1.0 );
 			materialParams.roughness = metallicRoughness.roughnessFactor !== undefined ? metallicRoughness.roughnessFactor : 1.0;
 
 			if ( metallicRoughness.metallicRoughnessTexture !== undefined ) {
