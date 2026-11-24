@@ -210,8 +210,24 @@ class _FBX:
                 raw = d[pos:pos + n]; pos += n
                 props.append(raw.decode("utf-8", "replace") if t == "S" else raw)
             elif t in "fdlib":
-                n, enc, clen = struct.unpack("<III", d[pos:pos + 12]); pos += 12
+                # FBX 7.5+ widens array headers (count, encoding, compressed
+                # length) to three 64-bit integers, just like node headers.
+                if self.wide:
+                    if pos + 24 > len(d):
+                        raise ValueError("truncated FBX 7.5+ array header")
+                    n, enc, clen = struct.unpack("<QQQ", d[pos:pos + 24]); pos += 24
+                else:
+                    if pos + 12 > len(d):
+                        raise ValueError("truncated FBX array header")
+                    n, enc, clen = struct.unpack("<III", d[pos:pos + 12]); pos += 12
+                if enc not in (0, 1):
+                    raise ValueError("unsupported FBX array encoding %r" % enc)
+                if pos + clen > len(d):
+                    raise ValueError("truncated FBX array payload")
                 raw = d[pos:pos + clen]; pos += clen
+                itemsize = {"f": 4, "d": 8, "l": 8, "i": 4, "b": 1}[t]
+                if enc == 0 and len(raw) != n * itemsize:
+                    raise ValueError("invalid uncompressed FBX array length")
                 if enc == 1:
                     raw = zlib.decompress(raw)
                 dt = {"f": "<f4", "d": "<f8", "l": "<i8", "i": "<i4", "b": "u1"}[t]
