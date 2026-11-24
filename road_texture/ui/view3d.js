@@ -1024,6 +1024,38 @@ async function loadRoadPreview(result,keep=false){
   builtFrom=buildKey();staleCheck();applyBake();
   note(`Styled road preview: ${result.scatter.copies} building copies, ${result.materials} materials. Update view publishes the saved source and keeps these placements.${result.scatter.skipped_on_road?' '+result.scatter.skipped_on_road+' copies overlap the road and were omitted.':''}`);
 }
+function applySceneLayerMaterialOverrides(root,layers=[]){
+  if(!root||!Array.isArray(layers))return 0;
+  let changed=0;
+  for(const layer of layers){
+    const override=layer.material_override;
+    if(!override?.enabled||!layer.visible)continue;
+    const active=['specular','roughness','metalness'].filter(key=>override[key]?.enabled);
+    if(!active.length)continue;
+    const copies=[];root.traverse(node=>{if(node.userData?.road_object?.copy_id===layer.id)copies.push(node);});
+    const materialCopies=new Map();
+    for(const copy of copies)copy.traverse(node=>{
+      if(!node.isMesh||!node.material)return;
+      const replace=source=>{
+        if(materialCopies.has(source))return materialCopies.get(source);
+        let material;
+        if(active.includes('specular')&&!source.isMeshPhysicalMaterial){
+          material=new THREE.MeshPhysicalMaterial().copy(source);
+          material.name=source.name;material.userData={...source.userData};
+          material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
+        }else material=source.clone();
+        material.userData={...source.userData};
+        if(active.includes('specular'))material.specularIntensity=override.specular.value;
+        if(active.includes('roughness'))material.roughness=override.roughness.value;
+        if(active.includes('metalness'))material.metalness=override.metalness.value;
+        material.needsUpdate=true;materialCopies.set(source,material);changed++;return material;
+      };
+      node.material=Array.isArray(node.material)?node.material.map(replace):replace(node.material);
+    });
+  }
+  return changed;
+}
+
 async function loadImportedScene(result,keep=false){
   if(window.linkedHTML?.active)window.linkedHTML.close();
   if(busy)throw new Error('Wait for the current 3D operation to finish.');
@@ -1032,7 +1064,7 @@ async function loadImportedScene(result,keep=false){
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);scene.add(world);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
@@ -3923,7 +3955,7 @@ async function showRoadObjects(doc){
   if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
   const old=roadObjects.root;roadObjects.doc=doc||null;roadObjects.checked=true;
   let root=null;
-  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);}
+  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);applySceneLayerMaterialOverrides(root,doc.layers);}
   if(old){old.removeFromParent();disposeAreaModel(old);}
   roadObjects.root=root;attachRoadObjects();
   if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);
