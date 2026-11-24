@@ -7,6 +7,7 @@ import {createSceneDepthController} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
+// Scene-layer material overrides are persisted by the layer inspector and applied after each imported GLB loads.
 import {setupHTMLStudio} from './html-studio.js';
 import {physicalSkyPose} from './physical-sky-controls.js';
 import {createScenePlants} from './plants-3d.js';
