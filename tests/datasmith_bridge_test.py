@@ -1,7 +1,7 @@
 import sys, tempfile, unittest, zipfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"road_texture"))
-from app.datasmith_bridge import inspect_file, extract_package, expected_assets_folder_name, find_assets_folder
+from app.datasmith_bridge import inspect_file, extract_package, expected_assets_folder_name, find_assets_folder, publish_native_glb
 
 class DatasmithBridgeTests(unittest.TestCase):
  def test_extracts_ue57_version(self):
@@ -44,6 +44,15 @@ class DatasmithBridgeTests(unittest.TestCase):
    for parent in ("A","B"):
     folder=root/parent/"Building01_Assets";folder.mkdir(parents=True);(folder/"mesh.udsmesh").write_bytes(b"mesh")
    with self.assertRaisesRegex(ValueError,"multiple"):find_assets_folder(scene,root)
+
+ def test_publishes_converted_glb_at_native_scene_source_path(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);converted=root/"datasmith-level-export.glb";converted.write_bytes(b"glTF"+b"\x02\x00\x00\x00"+b"12345678")
+   folder=root/"imports"/"abc123";folder.mkdir(parents=True)
+   published=publish_native_glb(converted,folder)
+   self.assertEqual(published,folder/"source.glb")
+   self.assertEqual(published.read_bytes(),converted.read_bytes())
+   self.assertFalse((folder/"source.glb.tmp").exists())
  def test_zip_path_traversal_is_rejected(self):
   with tempfile.TemporaryDirectory() as td:
    z=Path(td)/"bad.zip";out=Path(td)/"extract"
