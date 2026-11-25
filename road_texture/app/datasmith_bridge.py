@@ -223,8 +223,7 @@ try:
                 try:
                     used=unreal.MaterialEditingLibrary.get_material_used_textures(material) or []
                 except Exception as usage_error:
-                    unreal.log_warning("RTA could not inspect assigned material "+material.get_name()+": "+str(usage_error))
-                    used=[]
+                    raise RuntimeError("Could not inspect textures on assigned Datasmith material "+material.get_name()+": "+str(usage_error))
                 if used:
                     source_textured_materials[material.get_name()]=sorted(set(item.get_name() for item in used if item))
     unreal.log("RTA Datasmith diagnostics: world actors="+str(actor_count)+", static mesh components="+str(mesh_components)+", assigned material slots="+str(assigned_materials)+", assigned textured materials="+str(len(source_textured_materials)))
@@ -258,6 +257,9 @@ try:
         if isinstance(value,dict):
             for key,item in value.items():
                 if key.lower().endswith("texture") and isinstance(item,dict) and "index" in item:
+                    texture_index=item["index"]
+                    if not isinstance(texture_index,int) or not 0<=texture_index<len(textures):
+                        raise RuntimeError("A GLB material references a missing texture index: "+str(texture_index))
                     count+=1
                 else:
                     count+=rta_texture_refs(item)
