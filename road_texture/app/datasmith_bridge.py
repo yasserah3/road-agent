@@ -197,6 +197,12 @@ try:
     gltf_options=unreal.GLTFExportOptions()
     gltf_options.texture_image_format=unreal.GLTFTextureImageFormat.PNG
     gltf_options.bake_material_inputs=unreal.GLTFMaterialBakeMode.USE_MESH_DATA
+    # Datasmith materials often contain non-trivial material-function graphs.
+    # Give the exporter a real bake resolution and prefer the largest source
+    # texture found in each material input graph when available.
+    gltf_options.default_material_bake_size=unreal.GLTFMaterialBakeSize(2048,2048,True)
+    gltf_options.default_material_bake_filter=unreal.TextureFilter.TRILINEAR
+    gltf_options.default_material_bake_tiling=unreal.TextureAddress.WRAP
     gltf_options.export_texture_transforms=True
     gltf_options.export_uniform_scale=0.01
     export_ok=unreal.GLTFExporter.export_to_gltf(world,output,gltf_options,set())
