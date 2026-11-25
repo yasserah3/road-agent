@@ -1,6 +1,6 @@
 """Datasmith bridge for UE 5.7/5.8. Unreal translates the source, then exports FBX for the existing GLB pipeline."""
-import os, re, subprocess, tempfile, xml.etree.ElementTree as ET
-from pathlib import Path
+import os, re, subprocess, tempfile, zipfile, xml.etree.ElementTree as ET
+from pathlib import Path, PurePosixPath
 
 ENGINE_ENV={"5.7":"RTA_UNREAL_57_PATH","5.8":"RTA_UNREAL_58_PATH"}
 DEFAULT_ROOT=Path(os.environ.get("ProgramFiles",r"C:\Program Files"))/"Epic Games"
@@ -19,6 +19,31 @@ def inspect_file(source):
     raw=" ".join(metadata)
     versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\.[78](?:\.[0-9]+)?)",raw,re.I)))
     return {"root_tag":root.tag,"version_strings":versions,"metadata":"; ".join(metadata)[:1000]}
+
+
+def extract_package(archive,destination):
+    """Safely unpack a Datasmith ZIP with one scene and its relative assets."""
+    destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
+    total=0;limit=max(1,int(os.environ.get("RTA_MAX_DATASMITH_PACKAGE_MB","4096")))*1048576
+    scenes=[]
+    try:
+        with zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                name=info.filename.replace("\\\\","/")
+                rel=PurePosixPath(name)
+                if rel.is_absolute() or any(part in ("..","") for part in rel.parts):raise ValueError("ZIP contains an unsafe path.")
+                mode=(info.external_attr>>16)&0o170000
+                if mode==0o120000:raise ValueError("Datasmith package ZIP may not contain symbolic links.")
+                if info.is_dir():continue
+                total+=info.file_size
+                if total>limit:raise ValueError(f"Datasmith package expands beyond {limit//1048576:,} MB. Increase RTA_MAX_DATASMITH_PACKAGE_MB only if you trust the archive.")
+                out=destination.joinpath(*rel.parts);out.parent.mkdir(parents=True,exist_ok=True)
+                with z.open(info) as src,out.open("wb") as dst:
+                    while chunk:=src.read(8*1048576):dst.write(chunk)
+                if out.suffix.lower()==".udatasmith":scenes.append(out)
+    except zipfile.BadZipFile as error:raise ValueError("The uploaded ZIP package is invalid or incomplete.") from error
+    if len(scenes)!=1:raise ValueError("ZIP package must contain exactly one .udatasmith scene file (plus its referenced asset folders).")
+    return scenes[0]
 
 def engine_executable(version):
     env=ENGINE_ENV[version];configured=os.environ.get(env,"").strip().strip('"');candidates=[]

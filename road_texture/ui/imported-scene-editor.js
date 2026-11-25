@@ -141,7 +141,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  $('importedSceneChoice').onchange=()=>{$('deleteImportedScene').disabled=!current||$('importedSceneChoice').value!==current.id;};
  $('renameImportedScene').onclick=()=>{if(current)run(()=>save(current.items));else status('Create or open an imported scene first.');};
  $('newImportedScene').onclick=()=>run(newScene);$('openImportedScene').onclick=()=>run(async()=>{if($('importedSceneChoice').value)await show(await request('/api/imported-scenes/'+$('importedSceneChoice').value),false);});
- $('importSceneObjects').onclick=()=>{if(busy)return;const input=document.createElement('input');input.type='file';input.accept='.glb,.obj,.fbx,.udatasmith';input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();};
+ $('importSceneObjects').onclick=()=>{if(busy)return;const input=document.createElement('input');input.type='file';input.accept='.glb,.obj,.fbx,.udatasmith,.zip';input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();};
  // the import window: what the file is, where it goes (a new scene of its own, the open imported
  // scene, or on top of the generated road scene) and how it is read
  function chooseType(file){
@@ -156,7 +156,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
    +'</fieldset><p class="rta-into-why" data-id="why" hidden></p>'
    +'<div class="rta-import-grid"><label>Object type<select data-id="type" aria-label="Object type"></select></label><label>Scale<input data-id="scale" type="number" value="1" min="0.0001" step="any" aria-label="Additional scale multiplier"></label></div>'
    +'<p class="note rta-import-hint" data-id="hint">'+BUILDING_HINT+'</p>'
-   +'<details class="rta-import-more"><summary>Units, positions and file size</summary><p>GLB / FBX unit metadata is respected. Keep 1 unless the file needs a scale correction. OBJ files without unit metadata may need 0.01 for centimetres or 0.001 for millimetres. Original positions and orientation are preserved. Export related files from the same authoring origin. Uploads are chunked; the default server limit is 2 GB (RTA_MAX_IMPORT_MB). FBX conversion time depends on geometry and materials. Datasmith files are translated by Unreal Engine 5.7 or 5.8 before entering this scene pipeline. Configure RTA_UNREAL_57_PATH or RTA_UNREAL_58_PATH if Unreal is outside the default Epic Games install location.</p></details>'
+   +'<details class="rta-import-more"><summary>Units, positions and file size</summary><p>GLB / FBX unit metadata is respected. Keep 1 unless the file needs a scale correction. OBJ files without unit metadata may need 0.01 for centimetres or 0.001 for millimetres. Original positions and orientation are preserved. Export related files from the same authoring origin. Uploads are chunked; the default server limit is 2 GB (RTA_MAX_IMPORT_MB). FBX conversion time depends on geometry and materials. Datasmith files and ZIP packages (containing exactly one .udatasmith plus companion assets) are translated by Unreal Engine 5.7 or 5.8 before entering this scene pipeline. Configure RTA_UNREAL_57_PATH or RTA_UNREAL_58_PATH if Unreal is outside the default Epic Games install location.</p></details>'
    +'<div class="btn-row"><button class="btn secondary" data-id="cancel">Cancel</button><button class="btn" data-id="import">Review import</button></div>';
   const at=id=>dialog.querySelector('[data-id="'+id+'"]');
   at('file').textContent=file.name;
@@ -164,7 +164,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   if(here){at('optHere').title=here.tip;at('hereTitle').textContent=here.title;at('hereSub').textContent=here.sub;}
   at('scale').title='Extra scale on top of the file’s own units: 0.01 for centimetres, 0.001 for millimetres.';
   at('type').append(new Option('Buildings','building'),new Option('Foliage · trees and plants, with levels of detail','foliage'),new Option('Whole layout · detect buildings and streets','layout'));
-  if(file.name.toLowerCase().endsWith('.udatasmith'))at('type').querySelector('option[value="foliage"]').disabled=true;
+  if(/\\.(udatasmith|zip)$/i.test(file.name))at('type').querySelector('option[value="foliage"]').disabled=true;
   const pick=v=>{const r=dialog.querySelector('input[name="rtaInto"][value="'+v+'"]');if(r&&!r.disabled)r.checked=true;};
   pick(here?here.value:'new');
   // plants are drawn with levels of detail by the scene they belong to: on the road they come from the Generate tab
