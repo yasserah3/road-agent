@@ -169,7 +169,7 @@ def convert(source,target_glb):
             raise ValueError(f"Datasmith translation/glTF export failed in Unreal {version} (exit code {result.returncode}; GLB exists: {target.is_file()}). Confirm the GLTFExporter plugin is available in this Unreal installation. Full Unreal startup/import log follows:\n{log}")
     return {"engine_version":version,"metadata":metadata,"glb":str(target)}
 
-UE_SCRIPT=r'''import unreal, os, traceback, json, struct
+UE_SCRIPT=r'''import unreal, os, traceback, json, struct, re
 source=r"__SOURCE__"
 output=r"__OUTPUT__"
 assets_root=r"__ASSETS__"
@@ -233,9 +233,7 @@ try:
     gltf_options=unreal.GLTFExportOptions()
     gltf_options.texture_image_format=unreal.GLTFTextureImageFormat.PNG
     gltf_options.bake_material_inputs=unreal.GLTFMaterialBakeMode.USE_MESH_DATA
-    # Datasmith materials often contain non-trivial material-function graphs.
-    # Give the exporter a real bake resolution and prefer the largest source
-    # texture found in each material input graph when available.
+    # Bake complex Datasmith material graphs into embedded PBR textures.
     gltf_options.default_material_bake_size=unreal.GLTFMaterialBakeSize(2048,2048,True)
     # Keep Unreal's version-specific default bake filter; TextureFilter enum names differ across engine builds.
     gltf_options.export_texture_transforms=True
