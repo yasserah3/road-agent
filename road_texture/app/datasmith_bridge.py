@@ -136,12 +136,15 @@ def convert(source,target_glb):
         try:executable=engine_executable(candidate);version=candidate;break
         except ValueError as error:errors.append(str(error))
     if executable is None:raise ValueError(" ".join(errors))
+    # Resolve the Datasmith sidecar explicitly for deterministic texture recovery.
+    assets_folder=find_assets_folder(source)
     with tempfile.TemporaryDirectory(prefix="rta-datasmith-") as temp:
         temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
         project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"DatasmithContent","Enabled":true},{"Name":"GLTFExporter","Enabled":true}]}',encoding="utf-8")
         script=temp/"import_export.py"
         src=str(Path(source).resolve()).replace("\\","\\\\");dst=str(target).replace("\\\\","\\\\\\\\")
-        script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst),encoding="utf-8")
+        assets=str(assets_folder.resolve()).replace("\\","\\\\")
+        script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst).replace("__ASSETS__",assets),encoding="utf-8")
         cmd=[str(executable),str(project),"-unattended","-nop4","-nosplash","-nullrhi","-stdout","-FullStdOutLogOutput","-log",f"-ExecutePythonScript={script}"]
         result=subprocess.run(cmd,capture_output=True,text=True,timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
         log=result.stdout+"\n"+result.stderr
@@ -158,6 +161,7 @@ def convert(source,target_glb):
 UE_SCRIPT=r'''import unreal, os, traceback, json, struct
 source=r"__SOURCE__"
 output=r"__OUTPUT__"
+assets_root=r"__ASSETS__"
 try:
     scene=unreal.DatasmithSceneElement.construct_datasmith_scene_from_file(source)
     if scene is None: raise RuntimeError("Datasmith translator could not read this file.")
@@ -179,6 +183,91 @@ try:
         if class_name.startswith("Texture"): texture_assets.append(asset_path)
         if class_name.startswith("Material"): material_assets.append(asset_path)
     unreal.log("RTA Datasmith diagnostics: imported texture assets="+str(len(texture_assets))+", material assets="+str(len(material_assets)))
+
+    # Datasmith normally wires imported textures automatically. Recover empty
+    # texture parameters from the matching scene-named *_Assets sidecar.
+    import re
+    def rta_norm(value):
+        return re.sub(r"[^a-z0-9]", "", str(value).lower())
+    semantic_tokens={
+        "basecolor":("basecolor","albedo","diffuse","diff","color","colour"),
+        "normal":("normal","normalmap","nrm","bump"),
+        "roughness":("roughness","rough","rgh"),
+        "metallic":("metallic","metalness","metal"),
+        "occlusion":("ambientocclusion","occlusion","ao"),
+        "emissive":("emissive","emission"),
+        "opacity":("opacity","alpha","transparency")
+    }
+    def rta_semantic(value):
+        key=rta_norm(value)
+        for semantic,tokens in semantic_tokens.items():
+            if any(token in key for token in tokens):
+                return semantic
+        return None
+    sidecar_files=[]
+    for current,dirs,files in os.walk(assets_root):
+        dirs.sort()
+        for filename in files:
+            if os.path.splitext(filename)[1].lower() in (".png",".jpg",".jpeg",".tga",".bmp",".exr",".tif",".tiff"):
+                sidecar_files.append(os.path.splitext(filename)[0])
+    texture_by_name={}
+    for asset_path in texture_assets:
+        texture=unreal.EditorAssetLibrary.load_asset(asset_path)
+        if texture:
+            texture_by_name[rta_norm(texture.get_name())]=texture
+    recovered_links=0
+    inspected_parameters=0
+    for material_path in material_assets:
+        material=unreal.EditorAssetLibrary.load_asset(material_path)
+        if not material: continue
+        material_class=material.get_class().get_name()
+        try:
+            parameter_names=unreal.MaterialEditingLibrary.get_texture_parameter_names(material)
+        except Exception:
+            parameter_names=[]
+        if not parameter_names:
+            continue
+        if material_class!="MaterialInstanceConstant":
+            unreal.log("RTA texture-link: parameterized material is not a MaterialInstanceConstant: "+material_path+" ("+material_class+")")
+            continue
+        material_key=rta_norm(material.get_name())
+        for parameter in parameter_names:
+            parameter_name=str(parameter)
+            semantic=rta_semantic(parameter_name)
+            if not semantic: continue
+            inspected_parameters+=1
+            try:
+                existing=unreal.MaterialEditingLibrary.get_material_instance_texture_parameter_value(material,parameter)
+            except Exception:
+                existing=None
+            if existing: continue
+            candidates=[]
+            for texture_key,texture in texture_by_name.items():
+                if rta_semantic(texture_key)!=semantic: continue
+                stripped=texture_key
+                for token in semantic_tokens[semantic]:
+                    stripped=stripped.replace(token,"")
+                if material_key and (material_key in texture_key or texture_key in material_key or material_key in stripped or stripped in material_key):
+                    candidates.append((texture_key,texture))
+            if len(candidates)==1:
+                try:
+                    if unreal.MaterialEditingLibrary.set_material_instance_texture_parameter_value(material,parameter,candidates[0][1]):
+                        recovered_links+=1
+                        unreal.MaterialEditingLibrary.update_material_instance(material)
+                except Exception as link_error:
+                    unreal.log_warning("RTA texture-link failed for "+material_path+" / "+parameter_name+": "+str(link_error))
+            elif len(candidates)>1:
+                unreal.log_warning("RTA texture-link ambiguous for "+material_path+" / "+parameter_name+": "+", ".join(item[0] for item in candidates))
+    unreal.log("RTA Datasmith texture-link diagnostics: sidecar image files="+str(len(sidecar_files))+", imported texture assets="+str(len(texture_by_name))+", inspected parameters="+str(inspected_parameters)+", recovered empty parameter links="+str(recovered_links))
+    for material_path in material_assets:
+        material=unreal.EditorAssetLibrary.load_asset(material_path)
+        if not material: continue
+        try:
+            used=unreal.MaterialEditingLibrary.get_material_used_textures(material)
+            if used:
+                unreal.log("RTA material texture usage: "+material_path+" -> "+", ".join(item.get_name() for item in used if item))
+        except Exception as usage_error:
+            unreal.log_warning("RTA could not inspect material textures for "+material_path+": "+str(usage_error))
 
     world=unreal.EditorLevelLibrary.get_editor_world()
     actor_count=0
