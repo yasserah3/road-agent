@@ -67,15 +67,15 @@ def convert(source,target_fbx):
     if executable is None:raise ValueError(" ".join(errors))
     with tempfile.TemporaryDirectory(prefix="rta-datasmith-") as temp:
         temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
-        project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"DatasmithContent","Enabled":true}]}',encoding="utf-8")
+        project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"DatasmithContent","Enabled":true}]}',encoding="utf-8")
         script=temp/"import_export.py"
         src=str(Path(source).resolve()).replace("\\","\\\\");dst=str(target).replace("\\\\","\\\\\\\\")
         script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst),encoding="utf-8")
-        cmd=[str(executable),str(project),"-unattended","-nop4","-nosplash","-nullrhi","-log",f"-ExecutePythonScript={script}"]
+        cmd=[str(executable),str(project),"-unattended","-nop4","-nosplash","-nullrhi","-stdout","-FullStdOutLogOutput","-log",f"-ExecutePythonScript={script}"]
         result=subprocess.run(cmd,capture_output=True,text=True,timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
         log=(result.stdout+"\n"+result.stderr)[-10000:]
         if result.returncode or not target.is_file() or target.stat().st_size<16:
-            raise ValueError(f"Datasmith translation/export failed in Unreal {version}. Check Datasmith Importer and Python Editor Script plugins.\\n{log}")
+            raise ValueError(f"Datasmith translation/export failed in Unreal {version}. Check the full Unreal log below; Win64 SDK validation is not itself a failure.\\n{log}")
     return {"engine_version":version,"metadata":metadata,"fbx":str(target)}
 
 UE_SCRIPT=r'''import unreal, os, traceback
