@@ -201,7 +201,7 @@ try:
     # Give the exporter a real bake resolution and prefer the largest source
     # texture found in each material input graph when available.
     gltf_options.default_material_bake_size=unreal.GLTFMaterialBakeSize(2048,2048,True)
-    gltf_options.default_material_bake_filter=unreal.TextureFilter.TRILINEAR
+    # Keep Unreal's version-specific default bake filter; TextureFilter enum names differ across engine builds.
     gltf_options.default_material_bake_tiling=unreal.TextureAddress.WRAP
     gltf_options.export_texture_transforms=True
     gltf_options.export_uniform_scale=0.01
