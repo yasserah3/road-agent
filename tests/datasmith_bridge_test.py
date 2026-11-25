@@ -61,8 +61,8 @@ class DatasmithBridgeTests(unittest.TestCase):
   self.assertIn("export_to_gltf",datasmith_bridge.UE_SCRIPT)
  def test_datasmith_bridge_explicitly_imports_materials_and_checks_export_result(self):
   from app import datasmith_bridge
-  self.assertIn("b_include_material=True",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("b_include_geometry=True",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("options.base_options.include_material=True",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("options.base_options.include_geometry=True",datasmith_bridge.UE_SCRIPT)
   self.assertIn("if not export_ok",datasmith_bridge.UE_SCRIPT)
   self.assertIn("material texture references",datasmith_bridge.UE_SCRIPT)
   self.assertIn("EditorAssetLibrary.list_assets",datasmith_bridge.UE_SCRIPT)
