@@ -125,8 +125,8 @@ def engine_executable(version):
         if candidate.is_file():return candidate
     raise ValueError(f"Unreal Engine {version} is required for Datasmith import. Install it or set {env} to UnrealEditor-Cmd.exe (or the engine folder). This pipeline targets UE 5.7 and 5.8.")
 
-def convert(source,target_fbx):
-    metadata=inspect_file(source);target=Path(target_fbx).resolve();target.parent.mkdir(parents=True,exist_ok=True)
+def convert(source,target_glb):
+    metadata=inspect_file(source);target=Path(target_glb).resolve();target.parent.mkdir(parents=True,exist_ok=True)
     detected=[]
     for token in metadata["version_strings"]:
         match=re.search(r"5\.[78]",token)
@@ -138,7 +138,7 @@ def convert(source,target_fbx):
     if executable is None:raise ValueError(" ".join(errors))
     with tempfile.TemporaryDirectory(prefix="rta-datasmith-") as temp:
         temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
-        project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"DatasmithContent","Enabled":true}]}',encoding="utf-8")
+        project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"DatasmithContent","Enabled":true},{"Name":"GLTFExporter","Enabled":true}]}',encoding="utf-8")
         script=temp/"import_export.py"
         src=str(Path(source).resolve()).replace("\\","\\\\");dst=str(target).replace("\\\\","\\\\\\\\")
         script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst),encoding="utf-8")
@@ -151,9 +151,9 @@ def convert(source,target_fbx):
                 try: log+="\n\n--- "+log_file.name+" ---\n"+log_file.read_text(encoding="utf-8",errors="replace")[-18000:]
                 except OSError: pass
         log=log[-30000:]
-        if result.returncode or not target.is_file() or target.stat().st_size<16:
-            raise ValueError(f"Datasmith translation/export failed in Unreal {version} (exit code {result.returncode}; FBX exists: {target.is_file()}). Win64 SDK validation is separate from the actual editor error. Full Unreal startup/import log follows:\n{log}")
-    return {"engine_version":version,"metadata":metadata,"fbx":str(target)}
+        if result.returncode or not target.is_file() or target.stat().st_size<20:
+            raise ValueError(f"Datasmith translation/glTF export failed in Unreal {version} (exit code {result.returncode}; GLB exists: {target.is_file()}). Confirm the GLTFExporter plugin is available in this Unreal installation. Full Unreal startup/import log follows:\n{log}")
+    return {"engine_version":version,"metadata":metadata,"glb":str(target)}
 
 UE_SCRIPT=r'''import unreal, os, traceback
 source=r"__SOURCE__"
@@ -166,13 +166,16 @@ try:
     result=scene.import_scene("/Game/RTA_DatasmithBridge")
     if not result or not result.import_succeed: raise RuntimeError("Datasmith import failed.")
     world=unreal.EditorLevelLibrary.get_editor_world()
-    task=unreal.AssetExportTask();task.object=world;task.filename=output
-    task.exporter=unreal.LevelExporterFBX();task.options=unreal.FbxExportOption()
-    task.automated=True;task.prompt=False;task.replace_identical=True
-    if not unreal.Exporter.run_asset_export_task(task): raise RuntimeError("Level FBX export failed.")
-    if not os.path.isfile(output): raise RuntimeError("No FBX output was written.")
+    gltf_options=unreal.GLTFExportOptions()
+    gltf_options.texture_image_format=unreal.GLTFTextureImageFormat.PNG
+    gltf_options.bake_material_inputs=unreal.GLTFMaterialBakeMode.USE_MESH_DATA
+    gltf_options.export_texture_transforms=True
+    gltf_options.export_uniform_scale=0.01
+    messages=unreal.GLTFExporter.export_to_gltf(world,output,gltf_options,set())
+    if messages is None: raise RuntimeError("Unreal glTF exporter returned no result.")
+    if not os.path.isfile(output) or os.path.getsize(output)<20: raise RuntimeError("No valid GLB output was written.")
     scene.destroy_scene()
-    unreal.log("RTA Datasmith bridge exported "+output)
+    unreal.log("RTA Datasmith bridge exported textured GLB "+output)
 except Exception:
     unreal.log_error(traceback.format_exc())
     raise
