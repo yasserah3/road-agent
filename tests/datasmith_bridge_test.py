@@ -47,7 +47,7 @@ class DatasmithBridgeTests(unittest.TestCase):
 
  def test_publishes_converted_glb_at_native_scene_source_path(self):
   with tempfile.TemporaryDirectory() as td:
-   root=Path(td);converted=root/"datasmith-level-export.glb";converted.write_bytes(b"glTF"+b"\x02\x00\x00\x00"+b"test")
+   root=Path(td);converted=root/"datasmith-level-export.glb";converted.write_bytes(b"glTF"+b"\x02\x00\x00\x00"+b"12345678")
    folder=root/"imports"/"abc123";folder.mkdir(parents=True)
    published=publish_native_glb(converted,folder)
    self.assertEqual(published,folder/"source.glb")
