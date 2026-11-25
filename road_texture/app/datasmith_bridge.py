@@ -21,6 +21,57 @@ def inspect_file(source):
     return {"root_tag":root.tag,"version_strings":versions,"metadata":"; ".join(metadata)[:1000]}
 
 
+
+def expected_assets_folder_name(scene_path):
+    """Datasmith companion folder is named after the scene file, not an arbitrary asset directory."""
+    return Path(scene_path).stem + "_Assets"
+
+
+def find_assets_folder(scene_path, search_root=None):
+    """Find the exact scene-named companion folder and place it beside the .udatasmith file."""
+    scene_path=Path(scene_path)
+    expected=expected_assets_folder_name(scene_path)
+    root=Path(search_root) if search_root is not None else scene_path.parent
+    if not root.is_dir():
+        raise ValueError(f"Cannot search for Datasmith assets because the package folder is missing: {root}")
+
+    target=scene_path.parent/expected
+    if target.is_dir() and any(p.is_file() for p in target.rglob("*")):
+        return target
+
+    matches=[]
+    for current,dirs,_ in os.walk(root,followlinks=False):
+        dirs[:]=[name for name in dirs if not (Path(current)/name).is_symlink()]
+        for name in dirs:
+            candidate=Path(current)/name
+            if name.casefold()==expected.casefold() and any(p.is_file() for p in candidate.rglob("*")):
+                resolved=candidate.resolve()
+                if resolved not in matches:
+                    matches.append(resolved)
+
+    if not matches:
+        raise ValueError(
+            f"Datasmith companion folder not found. This scene requires a folder named "
+            f"'{expected}' (the .udatasmith filename without its extension, followed by '_Assets'). "
+            f"Include that folder with the scene and preserve its contents."
+        )
+    if len(matches)>1:
+        locations=", ".join(str(path) for path in matches[:4])
+        raise ValueError(f"Found multiple '{expected}' folders in the package. Keep only the correct companion folder. Found: {locations}")
+
+    source=matches[0]
+    try:
+        same=source.samefile(target)
+    except OSError:
+        same=False
+    if same:
+        return target
+    if target.exists():
+        raise ValueError(f"A conflicting '{expected}' folder already exists beside the Datasmith scene.")
+    import shutil
+    shutil.copytree(source,target)
+    return target
+
 def extract_package(archive,destination):
     """Safely unpack a Datasmith ZIP with one scene and its relative assets."""
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
@@ -43,7 +94,9 @@ def extract_package(archive,destination):
                 if out.suffix.lower()==".udatasmith":scenes.append(out)
     except zipfile.BadZipFile as error:raise ValueError("The uploaded ZIP package is invalid or incomplete.") from error
     if len(scenes)!=1:raise ValueError("ZIP package must contain exactly one .udatasmith scene file (plus its referenced asset folders).")
-    return scenes[0]
+    scene=scenes[0]
+    find_assets_folder(scene,destination)
+    return scene
 
 def engine_executable(version):
     env=ENGINE_ENV[version];configured=os.environ.get(env,"").strip().strip('"');candidates=[]
