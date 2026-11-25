@@ -164,8 +164,8 @@ try:
     options=scene.get_options(unreal.DatasmithImportOptions)
     if options:
         options.base_options.scene_handling=unreal.DatasmithImportScene.NEW_LEVEL
-        options.base_options.b_include_geometry=True
-        options.base_options.b_include_material=True
+        options.base_options.include_geometry=True
+        options.base_options.include_material=True
     result=scene.import_scene("/Game/RTA_DatasmithBridge")
     if not result or not result.import_succeed: raise RuntimeError("Datasmith import failed.")
 
