@@ -98,6 +98,24 @@ def extract_package(archive,destination):
     find_assets_folder(scene,destination)
     return scene
 
+
+def publish_native_glb(source, import_folder):
+    """Persist the converted Datasmith GLB at the stable path used by native scene references."""
+    import shutil
+    source=Path(source)
+    folder=Path(import_folder)
+    if not source.is_file() or source.stat().st_size<16:
+        raise ValueError(f"Converted Datasmith GLB is missing or empty: {source}")
+    target=folder/"source.glb"
+    if source.resolve()!=target.resolve():
+        temporary=folder/"source.glb.tmp"
+        try:
+            shutil.copyfile(source,temporary)
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return target
+
 def engine_executable(version):
     env=ENGINE_ENV[version];configured=os.environ.get(env,"").strip().strip('"');candidates=[]
     if configured:
