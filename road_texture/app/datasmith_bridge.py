@@ -1,0 +1,77 @@
+"""Datasmith bridge for UE 5.7/5.8. Unreal translates the source, then exports FBX for the existing GLB pipeline."""
+import os, re, subprocess, tempfile, xml.etree.ElementTree as ET
+from pathlib import Path
+
+ENGINE_ENV={"5.7":"RTA_UNREAL_57_PATH","5.8":"RTA_UNREAL_58_PATH"}
+DEFAULT_ROOT=Path(os.environ.get("ProgramFiles",r"C:\\Program Files"))/"Epic Games"
+
+def inspect_file(source):
+    path=Path(source)
+    if path.suffix.lower()!=".udatasmith": raise ValueError("Expected a .udatasmith scene file.")
+    if not path.is_file() or path.stat().st_size<16: raise ValueError("Datasmith file is missing or empty.")
+    try: root=ET.parse(path).getroot()
+    except (ET.ParseError,OSError,UnicodeDecodeError) as error:
+        raise ValueError("The .udatasmith file is not readable XML. Confirm export completed and keep its referenced asset folder beside it.") from error
+    metadata=[]
+    for node in root.iter():
+        for key,value in node.attrib.items():
+            if re.search(r"version|exporter|engine|datasmith",key,re.I): metadata.append(f"{key}={value}")
+    raw=" ".join(metadata)
+    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\\.[78](?:\\.[0-9]+)?)",raw,re.I)))
+    return {"root_tag":root.tag,"version_strings":versions,"metadata":"; ".join(metadata)[:1000]}
+
+def engine_executable(version):
+    env=ENGINE_ENV[version];configured=os.environ.get(env,"").strip().strip('"');candidates=[]
+    if configured:
+        p=Path(configured);candidates.append(p if p.name.lower().endswith(".exe") else p/"Engine"/"Binaries"/"Win64"/"UnrealEditor-Cmd.exe")
+    candidates.append(DEFAULT_ROOT/f"UE_{version}"/"Engine"/"Binaries"/"Win64"/"UnrealEditor-Cmd.exe")
+    for candidate in candidates:
+        if candidate.is_file():return candidate
+    raise ValueError(f"Unreal Engine {version} is required for Datasmith import. Install it or set {env} to UnrealEditor-Cmd.exe (or the engine folder). This pipeline targets UE 5.7 and 5.8.")
+
+def convert(source,target_fbx):
+    metadata=inspect_file(source);target=Path(target_fbx).resolve();target.parent.mkdir(parents=True,exist_ok=True)
+    detected=[]
+    for token in metadata["version_strings"]:
+        match=re.search(r"5\\.[78]",token)
+        if match and match.group(0) not in detected:detected.append(match.group(0))
+    order=detected+[v for v in ("5.8","5.7") if v not in detected];executable=None;version=None;errors=[]
+    for candidate in order:
+        try:executable=engine_executable(candidate);version=candidate;break
+        except ValueError as error:errors.append(str(error))
+    if executable is None:raise ValueError(" ".join(errors))
+    with tempfile.TemporaryDirectory(prefix="rta-datasmith-") as temp:
+        temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
+        project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"DatasmithContent","Enabled":true}]}',encoding="utf-8")
+        script=temp/"import_export.py"
+        src=str(Path(source).resolve()).replace("\\","\\\\");dst=str(target).replace("\\","\\\\")
+        script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst),encoding="utf-8")
+        cmd=[str(executable),str(project),"-unattended","-nop4","-nosplash","-nullrhi","-log",f"-ExecutePythonScript={script}"]
+        result=subprocess.run(cmd,capture_output=True,text=True,timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
+        log=(result.stdout+"\\n"+result.stderr)[-10000:]
+        if result.returncode or not target.is_file() or target.stat().st_size<16:
+            raise ValueError(f"Datasmith translation/export failed in Unreal {version}. Check Datasmith Importer and Python Editor Script plugins.\\n{log}")
+    return {"engine_version":version,"metadata":metadata,"fbx":str(target)}
+
+UE_SCRIPT=r'''import unreal, os, traceback
+source=r"__SOURCE__"
+output=r"__OUTPUT__"
+try:
+    scene=unreal.DatasmithSceneElement.construct_datasmith_scene_from_file(source)
+    if scene is None: raise RuntimeError("Datasmith translator could not read this file.")
+    options=scene.get_options(unreal.DatasmithImportOptions)
+    if options: options.base_options.scene_handling=unreal.DatasmithImportScene.NEW_LEVEL
+    result=scene.import_scene("/Game/RTA_DatasmithBridge")
+    if not result or not result.import_succeed: raise RuntimeError("Datasmith import failed.")
+    world=unreal.EditorLevelLibrary.get_editor_world()
+    task=unreal.AssetExportTask();task.object=world;task.filename=output
+    task.exporter=unreal.LevelExporterFBX();task.options=unreal.FbxExportOption()
+    task.automated=True;task.prompt=False;task.replace_identical=True
+    if not unreal.Exporter.run_asset_export_task(task): raise RuntimeError("Level FBX export failed.")
+    if not os.path.isfile(output): raise RuntimeError("No FBX output was written.")
+    scene.destroy_scene()
+    unreal.log("RTA Datasmith bridge exported "+output)
+except Exception:
+    unreal.log_error(traceback.format_exc())
+    raise
+'''
