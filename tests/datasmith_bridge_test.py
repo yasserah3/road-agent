@@ -58,6 +58,7 @@ class DatasmithBridgeTests(unittest.TestCase):
   self.assertIn("GLTFExporter",datasmith_bridge.UE_SCRIPT)
   self.assertIn("GLTFTextureImageFormat.PNG",datasmith_bridge.UE_SCRIPT)
   self.assertIn("GLTFMaterialBakeMode.USE_MESH_DATA",datasmith_bridge.UE_SCRIPT)
+  self.assertNotIn("-nullrhi",datasmith_bridge.__file__ and Path(datasmith_bridge.__file__).read_text(encoding="utf-8"))
   self.assertIn("GLTFMaterialBakeSize(2048,2048,True)",datasmith_bridge.UE_SCRIPT)
   self.assertNotIn("unreal.TextureFilter.TRILINEAR",datasmith_bridge.UE_SCRIPT)
   self.assertIn("Keep Unreal's version-specific default bake filter",datasmith_bridge.UE_SCRIPT)
@@ -71,11 +72,19 @@ class DatasmithBridgeTests(unittest.TestCase):
   self.assertIn("if not export_ok",datasmith_bridge.UE_SCRIPT)
   self.assertIn("material texture references",datasmith_bridge.UE_SCRIPT)
   self.assertIn("EditorAssetLibrary.list_assets",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("get_texture_parameter_names",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("set_material_instance_texture_parameter_value",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("rta_identity",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("get_material_used_textures",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("source_textured_materials",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("GLB export lost textures or material assignments",datasmith_bridge.UE_SCRIPT)
+  self.assertNotIn("get_texture_parameter_names",datasmith_bridge.UE_SCRIPT)
+  self.assertNotIn("rta_identity",datasmith_bridge.UE_SCRIPT)
   self.assertIn("assets_folder=find_assets_folder(source)",Path(datasmith_bridge.__file__).read_text(encoding="utf-8"))
   compile(datasmith_bridge.UE_SCRIPT.replace("__SOURCE__","scene.udatasmith").replace("__OUTPUT__","scene.glb").replace("__ASSETS__","scene_Assets"),"import_export.py","exec")
+ def test_unreal_command_keeps_rendering_enabled_offscreen_for_material_baking(self):
+  from app.datasmith_bridge import build_unreal_command
+  command=build_unreal_command("UnrealEditor-Cmd.exe","bridge.uproject","import_export.py")
+  self.assertIn("-RenderOffscreen",command)
+  self.assertNotIn("-nullrhi",command)
+  self.assertIn("-ExecutePythonScript=import_export.py",command)
  def test_zip_path_traversal_is_rejected(self):
   with tempfile.TemporaryDirectory() as td:
    z=Path(td)/"bad.zip";out=Path(td)/"extract"
