@@ -3,7 +3,7 @@ import os, re, subprocess, tempfile, xml.etree.ElementTree as ET
 from pathlib import Path
 
 ENGINE_ENV={"5.7":"RTA_UNREAL_57_PATH","5.8":"RTA_UNREAL_58_PATH"}
-DEFAULT_ROOT=Path(os.environ.get("ProgramFiles",r"C:\\Program Files"))/"Epic Games"
+DEFAULT_ROOT=Path(os.environ.get("ProgramFiles",r"C:\Program Files"))/"Epic Games"
 
 def inspect_file(source):
     path=Path(source)
@@ -17,7 +17,7 @@ def inspect_file(source):
         for key,value in node.attrib.items():
             if re.search(r"version|exporter|engine|datasmith",key,re.I): metadata.append(f"{key}={value}")
     raw=" ".join(metadata)
-    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\\.[78](?:\\.[0-9]+)?)",raw,re.I)))
+    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\.[78](?:\\.[0-9]+)?)",raw,re.I)))
     return {"root_tag":root.tag,"version_strings":versions,"metadata":"; ".join(metadata)[:1000]}
 
 def engine_executable(version):
@@ -33,7 +33,7 @@ def convert(source,target_fbx):
     metadata=inspect_file(source);target=Path(target_fbx).resolve();target.parent.mkdir(parents=True,exist_ok=True)
     detected=[]
     for token in metadata["version_strings"]:
-        match=re.search(r"5\\.[78]",token)
+        match=re.search(r"5\.[78]",token)
         if match and match.group(0) not in detected:detected.append(match.group(0))
     order=detected+[v for v in ("5.8","5.7") if v not in detected];executable=None;version=None;errors=[]
     for candidate in order:
