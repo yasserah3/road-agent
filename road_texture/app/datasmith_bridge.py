@@ -204,6 +204,18 @@ try:
             if any(token in key for token in tokens):
                 return semantic
         return None
+    def rta_identity(value):
+        key=rta_norm(value)
+        for prefix in ('materialinstanceconstant','materialinstance','material','texture','tex','mat','mi','t'):
+            if key.startswith(prefix):
+                key=key[len(prefix):]
+                break
+        for tokens in semantic_tokens.values():
+            for token in tokens:
+                key=key.replace(token,'')
+        for suffix in ('8k','4k','2k','1k','udim','1001'):
+            key=key.replace(suffix,'')
+        return key
     sidecar_files=[]
     for current,dirs,files in os.walk(assets_root):
         dirs.sort()
@@ -230,7 +242,7 @@ try:
         if material_class!="MaterialInstanceConstant":
             unreal.log("RTA texture-link: parameterized material is not a MaterialInstanceConstant: "+material_path+" ("+material_class+")")
             continue
-        material_key=rta_norm(material.get_name())
+        material_key=rta_identity(material.get_name())
         for parameter in parameter_names:
             parameter_name=str(parameter)
             semantic=rta_semantic(parameter_name)
