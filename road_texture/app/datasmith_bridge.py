@@ -266,6 +266,7 @@ try:
                     if unreal.MaterialEditingLibrary.set_material_instance_texture_parameter_value(material,parameter,candidates[0][1]):
                         recovered_links+=1
                         unreal.MaterialEditingLibrary.update_material_instance(material)
+                        unreal.EditorAssetLibrary.save_loaded_asset(material)
                 except Exception as link_error:
                     unreal.log_warning("RTA texture-link failed for "+material_path+" / "+parameter_name+": "+str(link_error))
             elif len(candidates)>1:
