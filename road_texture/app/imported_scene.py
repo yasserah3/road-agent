@@ -430,7 +430,7 @@ def register(app,work,objects,lock,meta_for):
             if bool(file) == bool(upload_id):raise ValueError('Choose one model file.')
             filename=uploads.info(work,upload_id)['name'] if upload_id else file.filename or ''
             doc=load(sid);suffix=Path(filename).suffix.lower()
-            if suffix not in ('.glb','.obj','.fbx'):raise ValueError('Choose a GLB, OBJ or FBX file.')
+            if suffix not in ('.glb','.obj','.fbx','.udatasmith','.zip'):raise ValueError('Choose a GLB, OBJ, FBX, Datasmith or Datasmith ZIP package.')
             iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix)
             if upload_id:uploads.consume(work,upload_id,source)
             else:await uploads.save_file(file,source)
@@ -441,7 +441,8 @@ def register(app,work,objects,lock,meta_for):
             def prepare():
                 source_path=package_scene or source
                 source_suffix='.udatasmith' if package_scene else suffix
-                if source_suffix=='.udatasmith':
+                is_datasmith=source_suffix=='.udatasmith'
+                if is_datasmith:
                     from app.datasmith_bridge import convert as convert_datasmith
                     bridge_fbx=folder/'datasmith-level-export.fbx'
                     conversion=convert_datasmith(source_path,bridge_fbx)
@@ -472,9 +473,9 @@ def register(app,work,objects,lock,meta_for):
                         node=document['nodes'][index];node['matrix']=(shift@NG.matrix(node)).T.reshape(-1).tolist()
                         for key in ('translation','rotation','scale'):node.pop(key,None)
                     NG.write(folder/'preview.glb',document,binary)
-                    staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(filename).name,'parts':records,'groups':list(groups.values()),'format':'datasmith' if source_suffix=='.udatasmith' else 'glb','native':True,'scale':scale,'datasmith_conversion':conversion if source_suffix=='.udatasmith' else None}
+                    staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(filename).name,'parts':records,'groups':list(groups.values()),'format':'datasmith' if is_datasmith else 'glb','native':True,'scale':scale,'datasmith_conversion':conversion if is_datasmith else None}
                     write(folder/'review.json',staged)
-                    return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':('Datasmith translated using Unreal '+conversion['engine_version']+'. Review imported actors and mesh groups below.' if source_suffix=='.udatasmith' else 'One selectable object per building. Shared meshes, UVs and complete materials are preserved. Review building names below.')}
+                    return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':('Datasmith translated using Unreal '+conversion['engine_version']+'. Review imported actors and mesh groups below.' if is_datasmith else 'One selectable object per building. Shared meshes, UVs and complete materials are preserved. Review building names below.')}
                 parts=OB._from_fbx(source,preserve_scene=True) if source_suffix=='.fbx' else OB._from_trimesh(source,preserve_scene=True)
                 if not parts or sum(len(p['faces']) for p in parts)>5000000:raise ValueError('Use a file with geometry and at most five million triangles.')
                 angle=math.radians(OB.FRONT_TURN[front]);c,s=math.cos(angle),math.sin(angle);rotation=np.array([[c,0,s],[0,1,0],[-s,0,c]])
