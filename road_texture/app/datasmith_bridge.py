@@ -29,9 +29,9 @@ def extract_package(archive,destination):
     try:
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
-                name=info.filename.replace("\\\\","/")
+                name=info.filename.replace("\\","/")
                 rel=PurePosixPath(name)
-                if rel.is_absolute() or any(part in ("..","") for part in rel.parts):raise ValueError("ZIP contains an unsafe path.")
+                if rel.is_absolute() or any(part in ("..","") or ":" in part or "\\x00" in part for part in rel.parts):raise ValueError("ZIP contains an unsafe path.")
                 mode=(info.external_attr>>16)&0o170000
                 if mode==0o120000:raise ValueError("Datasmith package ZIP may not contain symbolic links.")
                 if info.is_dir():continue
