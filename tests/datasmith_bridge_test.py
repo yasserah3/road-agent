@@ -1,7 +1,7 @@
 import sys, tempfile, unittest, zipfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"road_texture"))
-from app.datasmith_bridge import inspect_file, extract_package
+from app.datasmith_bridge import inspect_file, extract_package, expected_assets_folder_name, find_assets_folder
 
 class DatasmithBridgeTests(unittest.TestCase):
  def test_extracts_ue57_version(self):
@@ -21,8 +21,29 @@ class DatasmithBridgeTests(unittest.TestCase):
    z=Path(td)/"package.zip";out=Path(td)/"extract"
    with zipfile.ZipFile(z,"w") as package:
     package.writestr("Scene.udatasmith","<DatasmithScene/>")
-    package.writestr("Scene_assets/mesh.bin",b"abc")
-   scene=extract_package(z,out);self.assertEqual(scene.name,"Scene.udatasmith");self.assertTrue((out/"Scene_assets"/"mesh.bin").is_file())
+    package.writestr("Scene_Assets/mesh.bin",b"abc")
+   scene=extract_package(z,out);self.assertEqual(scene.name,"Scene.udatasmith");self.assertTrue((out/"Scene_Assets"/"mesh.bin").is_file())
+
+ def test_assets_folder_name_comes_from_scene_filename(self):
+  self.assertEqual(expected_assets_folder_name(Path("Building01.udatasmith")),"Building01_Assets")
+ def test_discovers_matching_assets_folder_nested_in_package(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);scene=root/"Building01.udatasmith";scene.write_text("<DatasmithScene/>")
+   nested=root/"Export"/"Building01_Assets";nested.mkdir(parents=True);(nested/"mesh.udsmesh").write_bytes(b"mesh")
+   found=find_assets_folder(scene,root)
+   self.assertEqual(found,root/"Building01_Assets")
+   self.assertTrue((found/"mesh.udsmesh").is_file())
+ def test_does_not_accept_a_different_scene_assets_folder(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);scene=root/"Building01.udatasmith";scene.write_text("<DatasmithScene/>")
+   other=root/"OtherBuilding_Assets";other.mkdir();(other/"mesh.udsmesh").write_bytes(b"mesh")
+   with self.assertRaisesRegex(ValueError,"Building01_Assets"):find_assets_folder(scene,root)
+ def test_rejects_ambiguous_matching_assets_folders(self):
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td);scene=root/"Building01.udatasmith";scene.write_text("<DatasmithScene/>")
+   for parent in ("A","B"):
+    folder=root/parent/"Building01_Assets";folder.mkdir(parents=True);(folder/"mesh.udsmesh").write_bytes(b"mesh")
+   with self.assertRaisesRegex(ValueError,"multiple"):find_assets_folder(scene,root)
  def test_zip_path_traversal_is_rejected(self):
   with tempfile.TemporaryDirectory() as td:
    z=Path(td)/"bad.zip";out=Path(td)/"extract"
