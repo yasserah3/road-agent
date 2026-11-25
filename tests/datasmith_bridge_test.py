@@ -59,6 +59,13 @@ class DatasmithBridgeTests(unittest.TestCase):
   self.assertIn("GLTFTextureImageFormat.PNG",datasmith_bridge.UE_SCRIPT)
   self.assertIn("GLTFMaterialBakeMode.USE_MESH_DATA",datasmith_bridge.UE_SCRIPT)
   self.assertIn("export_to_gltf",datasmith_bridge.UE_SCRIPT)
+ def test_datasmith_bridge_explicitly_imports_materials_and_checks_export_result(self):
+  from app import datasmith_bridge
+  self.assertIn("b_include_material=True",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("b_include_geometry=True",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("if not export_ok",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("material texture references",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("EditorAssetLibrary.list_assets",datasmith_bridge.UE_SCRIPT)
  def test_zip_path_traversal_is_rejected(self):
   with tempfile.TemporaryDirectory() as td:
    z=Path(td)/"bad.zip";out=Path(td)/"extract"

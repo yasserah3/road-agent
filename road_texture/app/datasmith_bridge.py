@@ -155,27 +155,77 @@ def convert(source,target_glb):
             raise ValueError(f"Datasmith translation/glTF export failed in Unreal {version} (exit code {result.returncode}; GLB exists: {target.is_file()}). Confirm the GLTFExporter plugin is available in this Unreal installation. Full Unreal startup/import log follows:\n{log}")
     return {"engine_version":version,"metadata":metadata,"glb":str(target)}
 
-UE_SCRIPT=r'''import unreal, os, traceback
+UE_SCRIPT=r'''import unreal, os, traceback, json, struct
 source=r"__SOURCE__"
 output=r"__OUTPUT__"
 try:
     scene=unreal.DatasmithSceneElement.construct_datasmith_scene_from_file(source)
     if scene is None: raise RuntimeError("Datasmith translator could not read this file.")
     options=scene.get_options(unreal.DatasmithImportOptions)
-    if options: options.base_options.scene_handling=unreal.DatasmithImportScene.NEW_LEVEL
+    if options:
+        options.base_options.scene_handling=unreal.DatasmithImportScene.NEW_LEVEL
+        options.base_options.b_include_geometry=True
+        options.base_options.b_include_material=True
     result=scene.import_scene("/Game/RTA_DatasmithBridge")
     if not result or not result.import_succeed: raise RuntimeError("Datasmith import failed.")
+
+    asset_paths=unreal.EditorAssetLibrary.list_assets("/Game/RTA_DatasmithBridge",recursive=True,include_folder=False)
+    texture_assets=[]
+    material_assets=[]
+    for asset_path in asset_paths:
+        asset=unreal.EditorAssetLibrary.load_asset(asset_path)
+        if not asset: continue
+        class_name=asset.get_class().get_name()
+        if class_name.startswith("Texture"): texture_assets.append(asset_path)
+        if class_name.startswith("Material"): material_assets.append(asset_path)
+    unreal.log("RTA Datasmith diagnostics: imported texture assets="+str(len(texture_assets))+", material assets="+str(len(material_assets)))
+
     world=unreal.EditorLevelLibrary.get_editor_world()
+    actor_count=0
+    mesh_components=0
+    assigned_materials=0
+    for actor in unreal.EditorLevelLibrary.get_all_level_actors():
+        actor_count+=1
+        for component in actor.get_components_by_class(unreal.StaticMeshComponent):
+            mesh_components+=1
+            for index in range(component.get_num_materials()):
+                if component.get_material(index):
+                    assigned_materials+=1
+    unreal.log("RTA Datasmith diagnostics: world actors="+str(actor_count)+", static mesh components="+str(mesh_components)+", assigned material slots="+str(assigned_materials))
+    if mesh_components==0: raise RuntimeError("Datasmith imported no StaticMeshComponents into the active level.")
+
     gltf_options=unreal.GLTFExportOptions()
     gltf_options.texture_image_format=unreal.GLTFTextureImageFormat.PNG
     gltf_options.bake_material_inputs=unreal.GLTFMaterialBakeMode.USE_MESH_DATA
     gltf_options.export_texture_transforms=True
     gltf_options.export_uniform_scale=0.01
-    messages=unreal.GLTFExporter.export_to_gltf(world,output,gltf_options,set())
-    if messages is None: raise RuntimeError("Unreal glTF exporter returned no result.")
-    if not os.path.isfile(output) or os.path.getsize(output)<20: raise RuntimeError("No valid GLB output was written.")
+    export_ok=unreal.GLTFExporter.export_to_gltf(world,output,gltf_options,set())
+    if not export_ok:
+        raise RuntimeError("Unreal GLTFExporter returned False. Check the exporter warnings above; no valid textured export was confirmed.")
+    if not os.path.isfile(output) or os.path.getsize(output)<20:
+        raise RuntimeError("No valid GLB output was written.")
+
+    with open(output,"rb") as stream:
+        magic,version,total_size=struct.unpack("<III",stream.read(12))
+        if magic!=0x46546c67 or version!=2: raise RuntimeError("Unreal output is not a valid GLB 2.0 file.")
+        chunk_length,chunk_type=struct.unpack("<II",stream.read(8))
+        if chunk_type!=0x4e4f534a: raise RuntimeError("GLB has no JSON chunk.")
+        document=json.loads(stream.read(chunk_length).decode("utf-8").rstrip(" \\t\\r\\n\\0"))
+    images=len(document.get("images",[]))
+    textures=len(document.get("textures",[]))
+    materials=len(document.get("materials",[]))
+    texture_refs=0
+    for material in document.get("materials",[]):
+        pbr=material.get("pbrMetallicRoughness",{})
+        texture_refs+=sum(key in pbr for key in ("baseColorTexture","metallicRoughnessTexture"))
+        texture_refs+=sum(key in material for key in ("normalTexture","occlusionTexture","emissiveTexture"))
+    unreal.log("RTA Datasmith GLB diagnostics: materials="+str(materials)+", textures="+str(textures)+", images="+str(images)+", material texture references="+str(texture_refs))
+    if texture_assets and (images==0 or textures==0 or texture_refs==0):
+        raise RuntimeError("Datasmith imported "+str(len(texture_assets))+" texture assets but the GLB contains no usable material texture references (images="+str(images)+", textures="+str(textures)+", refs="+str(texture_refs)+"). The export is rejected instead of silently creating an untextured model. Check Unreal material/export warnings in the log.")
+    if not texture_assets and images==0:
+        unreal.log_warning("No texture assets were imported by Datasmith. Check that the scene-named _Assets folder contains the referenced texture files and that Materials & Textures import is enabled.")
     scene.destroy_scene()
-    unreal.log("RTA Datasmith bridge exported textured GLB "+output)
+    unreal.log("RTA Datasmith bridge exported GLB "+output)
 except Exception:
     unreal.log_error(traceback.format_exc())
     raise
