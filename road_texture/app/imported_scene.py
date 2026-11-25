@@ -367,7 +367,7 @@ def register(app,work,objects,lock,meta_for):
         """Foliage: every plant of the file where it stands, one library plant per kind (app/scene_foliage.py)."""
         from app import model_uploads as uploads,scene_foliage as SF
         filename=uploads.info(work,upload_id)['name'];suffix=Path(filename).suffix.lower()
-        if suffix not in ('.glb','.obj','.fbx','.udatasmith'):raise ValueError('Choose a GLB, OBJ, FBX or Datasmith (.udatasmith) file.')
+        if suffix not in ('.glb','.obj','.fbx'):raise ValueError('Choose a GLB, OBJ or FBX file for foliage import.')
         iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix);uploads.consume(work,upload_id,source)
         doc=load(sid);origin=doc['origin'] if doc['origin'] is not None else [0,0,0]
         groups,plants=SF.import_foliage(source,suffix,scale,origin,objects,sid,Path(filename).name,folder)

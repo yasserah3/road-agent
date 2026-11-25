@@ -40,7 +40,7 @@ jobs:
       - name: Check Scene Layers editor JavaScript syntax
         run: node --check road_texture/ui/imported-scene-editor.js
       - name: Check imported-scene backend Python syntax
-        run: python -m py_compile road_texture/app/imported_scene.py
+        run: python -m py_compile road_texture/app/imported_scene.py road_texture/app/datasmith_bridge.py
       - name: Test Datasmith bridge metadata detection
         run: python tests/datasmith_bridge_test.py
       - name: Run road material and object-editor regression tests

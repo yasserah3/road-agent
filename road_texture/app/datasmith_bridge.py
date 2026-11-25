@@ -17,7 +17,7 @@ def inspect_file(source):
         for key,value in node.attrib.items():
             if re.search(r"version|exporter|engine|datasmith",key,re.I): metadata.append(f"{key}={value}")
     raw=" ".join(metadata)
-    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\.[78](?:\\.[0-9]+)?)",raw,re.I)))
+    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\.[78](?:\.[0-9]+)?)",raw,re.I)))
     return {"root_tag":root.tag,"version_strings":versions,"metadata":"; ".join(metadata)[:1000]}
 
 def engine_executable(version):

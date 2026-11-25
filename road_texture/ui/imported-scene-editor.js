@@ -164,6 +164,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   if(here){at('optHere').title=here.tip;at('hereTitle').textContent=here.title;at('hereSub').textContent=here.sub;}
   at('scale').title='Extra scale on top of the file’s own units: 0.01 for centimetres, 0.001 for millimetres.';
   at('type').append(new Option('Buildings','building'),new Option('Foliage · trees and plants, with levels of detail','foliage'),new Option('Whole layout · detect buildings and streets','layout'));
+  if(file.name.toLowerCase().endsWith('.udatasmith'))at('type').querySelector('option[value="foliage"]').disabled=true;
   const pick=v=>{const r=dialog.querySelector('input[name="rtaInto"][value="'+v+'"]');if(r&&!r.disabled)r.checked=true;};
   pick(here?here.value:'new');
   // plants are drawn with levels of detail by the scene they belong to: on the road they come from the Generate tab
