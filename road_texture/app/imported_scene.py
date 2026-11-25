@@ -431,6 +431,7 @@ def register(app,work,objects,lock,meta_for):
             filename=uploads.info(work,upload_id)['name'] if upload_id else file.filename or ''
             doc=load(sid);suffix=Path(filename).suffix.lower()
             if suffix not in ('.glb','.obj','.fbx','.udatasmith','.zip'):raise ValueError('Choose a GLB, OBJ, FBX, Datasmith or Datasmith ZIP package.')
+            if suffix=='.udatasmith':raise ValueError('This Datasmith scene references companion geometry and texture files. Upload a ZIP containing the .udatasmith file and its companion asset folders (for example building_Assets) with the original folder structure preserved. Do not upload the .udatasmith file by itself.')
             iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix)
             if upload_id:uploads.consume(work,upload_id,source)
             else:await uploads.save_file(file,source)
