@@ -3,12 +3,12 @@ import os, re, subprocess, tempfile, zipfile, xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 
 ENGINE_ENV={"5.7":"RTA_UNREAL_57_PATH","5.8":"RTA_UNREAL_58_PATH"}
-DEFAULT_ROOT=Path(os.environ.get("ProgramFiles",r"C:\Program Files"))/"Epic Games"
+DEFAULT_ROOT=Path(os.environ.get("ProgramFiles",r"C:\\Program Files"))/"Epic Games"
 
 def inspect_file(source):
     path=Path(source)
     if path.suffix.lower()!=".udatasmith": raise ValueError("Expected a .udatasmith scene file.")
-    if not path.is_file() or path.stat().st_size<16: raise ValueError("Datasmith file is missing or empty.")
+    if not path.is_file() or path.stat().st_size==0: raise ValueError("Datasmith file is missing or empty.")
     try: root=ET.parse(path).getroot()
     except (ET.ParseError,OSError,UnicodeDecodeError) as error:
         raise ValueError("The .udatasmith file is not readable XML. Confirm export completed and keep its referenced asset folder beside it.") from error
@@ -17,7 +17,7 @@ def inspect_file(source):
         for key,value in node.attrib.items():
             if re.search(r"version|exporter|engine|datasmith",key,re.I): metadata.append(f"{key}={value}")
     raw=" ".join(metadata)
-    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\.[78](?:\.[0-9]+)?)",raw,re.I)))
+    versions=sorted(set(re.findall(r"(?:UE|Unreal Engine|Engine)?[ _-]*(5\\.[78](?:\\.[0-9]+)?)",raw,re.I)))
     return {"root_tag":root.tag,"version_strings":versions,"metadata":"; ".join(metadata)[:1000]}
 
 
@@ -29,7 +29,7 @@ def extract_package(archive,destination):
     try:
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
-                name=info.filename.replace("\\","/")
+                name=info.filename.replace("\\\\","/")
                 rel=PurePosixPath(name)
                 if rel.is_absolute() or any(part in ("..","") or ":" in part or "\\x00" in part for part in rel.parts):raise ValueError("ZIP contains an unsafe path.")
                 mode=(info.external_attr>>16)&0o170000
@@ -58,7 +58,7 @@ def convert(source,target_fbx):
     metadata=inspect_file(source);target=Path(target_fbx).resolve();target.parent.mkdir(parents=True,exist_ok=True)
     detected=[]
     for token in metadata["version_strings"]:
-        match=re.search(r"5\.[78]",token)
+        match=re.search(r"5\\.[78]",token)
         if match and match.group(0) not in detected:detected.append(match.group(0))
     order=detected+[v for v in ("5.8","5.7") if v not in detected];executable=None;version=None;errors=[]
     for candidate in order:
@@ -69,7 +69,7 @@ def convert(source,target_fbx):
         temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
         project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"DatasmithContent","Enabled":true}]}',encoding="utf-8")
         script=temp/"import_export.py"
-        src=str(Path(source).resolve()).replace("\\","\\\\");dst=str(target).replace("\\","\\\\")
+        src=str(Path(source).resolve()).replace("\\\\","\\\\\\\\");dst=str(target).replace("\\\\","\\\\\\\\")
         script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst),encoding="utf-8")
         cmd=[str(executable),str(project),"-unattended","-nop4","-nosplash","-nullrhi","-log",f"-ExecutePythonScript={script}"]
         result=subprocess.run(cmd,capture_output=True,text=True,timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
