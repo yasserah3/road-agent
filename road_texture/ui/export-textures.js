@@ -1,19 +1,30 @@
 // Preserve encoded glTF images. Three's default image serialization can turn a
 // small JPEG/WebP into a much larger PNG and needlessly process every pixel.
 export async function retainEncodedTextures(parser) {
+ // This is an optional export optimization. A missing glTF association must
+ // never abort GLTFLoader.afterRoot(), otherwise geometry never reaches review.
  const urls=new Map();
- for(const [texture,association] of parser.associations){
-  if(!texture.isTexture||texture.isCompressedTexture||association.textures===undefined)continue;
-  const definition=parser.json.textures?.[association.textures],index=definition?.source;
-  const image=parser.json.images?.[index];if(!image)continue;
-  if(!urls.has(index))urls.set(index,(async()=>{
-   if(/^data:image\/(png|jpeg|webp);base64,/.test(image.uri||''))return image.uri;
-   if(image.bufferView===undefined||!['image/png','image/jpeg','image/webp'].includes(image.mimeType))return null;
-   const bytes=new Uint8Array(await parser.getDependency('bufferView',image.bufferView));let binary='';
-   for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
-   return 'data:'+image.mimeType+';base64,'+btoa(binary);
-  })());
-  const url=await urls.get(index);if(url)texture.source.rtaEncodedURL=url;
+ for(const [texture,association] of parser.associations||[]){
+  if(!texture?.isTexture||texture.isCompressedTexture)continue;
+  const textureIndex=association?.textures;
+  if(!Number.isInteger(textureIndex)||textureIndex<0)continue;
+  const definition=parser.json?.textures?.[textureIndex],index=definition?.source;
+  if(!Number.isInteger(index)||index<0)continue;
+  const image=parser.json?.images?.[index];if(!image)continue;
+  try{
+   if(!urls.has(index))urls.set(index,(async()=>{
+    if(/^data:image\/(png|jpeg|webp);base64,/.test(image.uri||''))return image.uri;
+    if(image.bufferView===undefined||!['image/png','image/jpeg','image/webp'].includes(image.mimeType))return null;
+    const bytes=new Uint8Array(await parser.getDependency('bufferView',image.bufferView));let binary='';
+    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    return 'data:'+image.mimeType+';base64,'+btoa(binary);
+   })());
+   const url=await urls.get(index);
+   if(url&&texture.source)texture.source.rtaEncodedURL=url;
+  }catch(error){
+   // GLTFLoader already decoded the image. Keep its live texture and continue.
+   console.warn('RTA: could not retain original glTF texture bytes; using decoded texture.',error);
+  }
  }
 }
 
