@@ -59,7 +59,8 @@ class DatasmithBridgeTests(unittest.TestCase):
   self.assertIn("GLTFTextureImageFormat.PNG",datasmith_bridge.UE_SCRIPT)
   self.assertIn("GLTFMaterialBakeMode.USE_MESH_DATA",datasmith_bridge.UE_SCRIPT)
   self.assertIn("GLTFMaterialBakeSize(2048,2048,True)",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("default_material_bake_filter=unreal.TextureFilter.TRILINEAR",datasmith_bridge.UE_SCRIPT)
+  self.assertNotIn("unreal.TextureFilter.TRILINEAR",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("Keep Unreal's version-specific default bake filter",datasmith_bridge.UE_SCRIPT)
   self.assertIn("default_material_bake_tiling=unreal.TextureAddress.WRAP",datasmith_bridge.UE_SCRIPT)
   self.assertIn("export_to_gltf",datasmith_bridge.UE_SCRIPT)
  def test_datasmith_bridge_explicitly_imports_materials_and_checks_export_result(self):
