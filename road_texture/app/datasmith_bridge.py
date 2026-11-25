@@ -82,7 +82,6 @@ def convert(source,target_fbx):
         log=log[-30000:]
         if result.returncode or not target.is_file() or target.stat().st_size<16:
             raise ValueError(f"Datasmith translation/export failed in Unreal {version} (exit code {result.returncode}; FBX exists: {target.is_file()}). Win64 SDK validation is separate from the actual editor error. Full Unreal startup/import log follows:\\n{log}")
-            raise ValueError(f"Datasmith translation/export failed in Unreal {version}. Check the full Unreal log below; Win64 SDK validation is not itself a failure.\\n{log}")
     return {"engine_version":version,"metadata":metadata,"fbx":str(target)}
 
 UE_SCRIPT=r'''import unreal, os, traceback
