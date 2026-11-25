@@ -53,6 +53,12 @@ class DatasmithBridgeTests(unittest.TestCase):
    self.assertEqual(published,folder/"source.glb")
    self.assertEqual(published.read_bytes(),converted.read_bytes())
    self.assertFalse((folder/"source.glb.tmp").exists())
+ def test_datasmith_bridge_exports_glb_with_embedded_png_textures(self):
+  from app import datasmith_bridge
+  self.assertIn("GLTFExporter",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("GLTFTextureImageFormat.PNG",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("GLTFMaterialBakeMode.USE_MESH_DATA",datasmith_bridge.UE_SCRIPT)
+  self.assertIn("export_to_gltf",datasmith_bridge.UE_SCRIPT)
  def test_zip_path_traversal_is_rejected(self):
   with tempfile.TemporaryDirectory() as td:
    z=Path(td)/"bad.zip";out=Path(td)/"extract"

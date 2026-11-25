@@ -445,12 +445,10 @@ def register(app,work,objects,lock,meta_for):
                 is_datasmith=source_suffix=='.udatasmith'
                 if is_datasmith:
                     from app.datasmith_bridge import convert as convert_datasmith
-                    bridge_fbx=folder/'datasmith-level-export.fbx'
-                    conversion=convert_datasmith(source_path,bridge_fbx)
-                    from app.layout_geometry import convert
-                    source_path=convert(bridge_fbx)
+                    bridge_glb=folder/'datasmith-level-export.glb'
+                    conversion=convert_datasmith(source_path,bridge_glb)
                     from app.datasmith_bridge import publish_native_glb
-                    source_path=publish_native_glb(source_path,folder);source_suffix='.glb'
+                    source_path=publish_native_glb(bridge_glb,folder);source_suffix='.glb'
                 elif source_suffix=='.fbx':
                     from app.layout_geometry import convert
                     source_path=convert(source_path);source_suffix='.glb'
