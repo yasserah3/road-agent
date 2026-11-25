@@ -76,11 +76,6 @@ class DatasmithBridgeTests(unittest.TestCase):
   self.assertIn("rta_identity",datasmith_bridge.UE_SCRIPT)
   self.assertIn("assets_folder=find_assets_folder(source)",Path(datasmith_bridge.__file__).read_text(encoding="utf-8"))
   compile(datasmith_bridge.UE_SCRIPT.replace("__SOURCE__","scene.udatasmith").replace("__OUTPUT__","scene.glb").replace("__ASSETS__","scene_Assets"),"import_export.py","exec")
-  self.assertIn("get_texture_parameter_names",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("set_material_instance_texture_parameter_value",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("rta_identity",datasmith_bridge.UE_SCRIPT)
-  self.assertIn("assets_folder=find_assets_folder(source)",Path(datasmith_bridge.__file__).read_text(encoding="utf-8"))
-  compile(datasmith_bridge.UE_SCRIPT.replace("__SOURCE__","scene.udatasmith").replace("__OUTPUT__","scene.glb").replace("__ASSETS__","scene_Assets"),"import_export.py","exec")
  def test_zip_path_traversal_is_rejected(self):
   with tempfile.TemporaryDirectory() as td:
    z=Path(td)/"bad.zip";out=Path(td)/"extract"
