@@ -73,8 +73,15 @@ def convert(source,target_fbx):
         script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst),encoding="utf-8")
         cmd=[str(executable),str(project),"-unattended","-nop4","-nosplash","-nullrhi","-stdout","-FullStdOutLogOutput","-log",f"-ExecutePythonScript={script}"]
         result=subprocess.run(cmd,capture_output=True,text=True,timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
-        log=(result.stdout+"\n"+result.stderr)[-10000:]
+        log=result.stdout+"\\n"+result.stderr
+        log_dir=temp/"Saved"/"Logs"
+        if log_dir.is_dir():
+            for log_file in sorted(log_dir.glob("*.log"),key=lambda p:p.stat().st_mtime,reverse=True)[:3]:
+                try: log+="\\n\\n--- "+log_file.name+" ---\\n"+log_file.read_text(encoding="utf-8",errors="replace")[-18000:]
+                except OSError: pass
+        log=log[-30000:]
         if result.returncode or not target.is_file() or target.stat().st_size<16:
+            raise ValueError(f"Datasmith translation/export failed in Unreal {version} (exit code {result.returncode}; FBX exists: {target.is_file()}). Win64 SDK validation is separate from the actual editor error. Full Unreal startup/import log follows:\\n{log}")
             raise ValueError(f"Datasmith translation/export failed in Unreal {version}. Check the full Unreal log below; Win64 SDK validation is not itself a failure.\\n{log}")
     return {"engine_version":version,"metadata":metadata,"fbx":str(target)}
 
