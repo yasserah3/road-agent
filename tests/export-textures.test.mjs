@@ -20,6 +20,13 @@ test('embedded JPEG bytes survive export without a PNG/canvas conversion or live
  assert.equal(texture.source,source);assert.equal(source.toJSON,original);assert.notEqual(copy.material,mesh.material);
 });
 
+test('missing glTF texture associations do not abort scene loading',async()=>{
+ const texture=new THREE.Texture({width:2,height:2});
+ await assert.doesNotReject(()=>retainEncodedTextures({associations:new Map([[texture,undefined]]),json:{}}));
+ await assert.doesNotReject(()=>retainEncodedTextures({associations:new Map([[texture,{}]]),json:{textures:[]}}));
+ await assert.doesNotReject(()=>retainEncodedTextures({associations:new Map([[texture,{textures:0}]]),json:{textures:[{source:0}],images:[]}}));
+});
+
 test('near-flat city height differences survive export quantization',async()=>{
  const values=[];for(let i=0;i<129;i++)values.push(i*10,i%2?.0001:0,(i%3)*20);
  const geometry=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(values,3));
