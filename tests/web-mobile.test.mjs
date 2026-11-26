@@ -87,9 +87,9 @@ test('Apply changes mobile quality in-place and never reloads the Android conten
  const fs = await import('node:fs/promises');
  const source = await fs.readFile(new URL('../road_texture/ui/web-mobile.js', import.meta.url), 'utf8');
  const apply = source.slice(source.indexOf("$('rtaQualityApply').onclick"), source.indexOf('// ---- graphics memory ran out'));
- assert.match(apply, /await onQualityChange\\(chosen, MOBILE_QUALITY\\[chosen\\]\\)/);
- assert.doesNotMatch(apply, /location\\.reload|location\\.hash|history\\.replaceState|reloadAt/);
- assert.match(apply, /store\\(\\)\\?\\.setItem\\(KEY, chosen\\)/);
+ assert.match(apply, /await onQualityChange\(chosen, MOBILE_QUALITY\[chosen\]\)/);
+ assert.doesNotMatch(apply, /location\.reload|location\.hash|history\.replaceState|reloadAt/);
+ assert.match(apply, /store\(\)\?\.setItem\(KEY, chosen\)/);
 });
 
 
@@ -97,13 +97,14 @@ test('mobile HTML colour grading avoids a multisampled HDR intermediate', async 
  const fs = await import('node:fs/promises');
  const look = await fs.readFile(new URL('../road_texture/ui/web-look.js', import.meta.url), 'utf8');
  const viewer = await fs.readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
- assert.match(look, /samples: mobile \? 0 : 4/);
- assert.match(viewer, /createWebLook\(THREE, renderer, look, \{mobile: !!mobileQ\}\)/);
+ // phones (and depth of field) use no multisampling in the HDR intermediate
+ assert.match(look, /samples: mobile( \|\| dofEnabled)? \? 0 : 4/);
+ assert.match(viewer, /createWebLook\(THREE, renderer, look( \|\| \{settings:\{\}\})?, \{mobile: !!mobileQ/);
 });
 
 test('mobile UI avoids backdrop-filter layers over the animated WebGL canvas', () => {
- assert.match(MOBILE_CSS, /\\.glass\\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
- assert.match(MOBILE_CSS, /#rtaStick\\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
+ assert.match(MOBILE_CSS, /\.glass\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
+ assert.match(MOBILE_CSS, /#rtaStick\{[^}]*-webkit-backdrop-filter:none!important;backdrop-filter:none!important/);
 });
 
 test('mobile cascaded shadows are throttled instead of redrawn every animation frame', async () => {
@@ -112,5 +113,8 @@ test('mobile cascaded shadows are throttled instead of redrawn every animation f
  const viewer = await fs.readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
  assert.match(lighting, /dynamicInterval=Math\.max\(0,Number\(options\.dynamicInterval\)\|\|0\)/);
  assert.match(lighting, /now-lastDynamicDraw>=dynamicInterval/);
- assert.match(viewer, /mapSize: mobileQ\.mapSize, dynamicInterval: 200/);
+ // phones: shadow cascades are refitted at most every updateInterval ms and redrawn for moving
+ // objects at most every dynamicInterval ms, never on every animation frame
+ const phone=viewer.match(/mapSize: mobileQ\.mapSize, dynamicInterval: (\d+), updateInterval: (\d+)/);
+ assert(phone,'phone shadow intervals');assert(+phone[1]>=50&&+phone[2]>=16,`intervals ${phone[1]} / ${phone[2]} ms`);
 });

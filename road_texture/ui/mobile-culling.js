@@ -4,8 +4,8 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
   let maxDistance = Math.max(100, Number(options.maxDistance) || 1400);
   const cellSize = Math.max(24, Number(options.cellSize) || 96);
   const updateInterval = Math.max(16, Number(options.updateInterval) || 120);
-  const padding = Math.max(0, Number(options.padding) || 24);
-  const nearKeep = Math.max(0, Number(options.nearKeep) || 55);
+  const padding = Math.max(0, Number.isFinite(+options.padding) && options.padding !== null && options.padding !== '' ? +options.padding : 24);
+  const nearKeep = Math.max(0, Number.isFinite(+options.nearKeep) && options.nearKeep !== null && options.nearKeep !== '' ? +options.nearKeep : 55);
   const transitionDistance = Math.max(0, Number(options.transitionDistance ?? 3));
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || 96));
   const lodGrace = Number.isFinite(+options.lodGrace) ? Math.max(0, +options.lodGrace) : 3;
