@@ -24,3 +24,24 @@ test('the still render returns to the live view on any input and stays out of mo
   assert.match(still, /extra\.visible = false/, 'the merged plant copies are for the tracer only');
   assert.match(still, /mobile\s*\n?\s*\? \{auto: false/, 'phones render only from the button');
 });
+
+test('the scene key ignores what the viewer switches as the camera moves, and sees what the visitor changes', async () => {
+  const {registerHooks} = await import('node:module');
+  registerHooks({resolve(specifier, context, next) { if (specifier === 'three') return {url: new URL('../road_texture/ui/vendor/three/three.module.min.js', import.meta.url).href, shortCircuit: true}; return next(specifier, context); }});
+  const THREE = await import('../road_texture/ui/vendor/three/three.module.min.js');
+  const {sceneKey} = await import('../road_texture/ui/web-still-render.js');
+  const scene = new THREE.Scene(), box = () => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  const house = box(); scene.add(house);
+  const plant = new THREE.Group(); plant.userData.rta_foliage = true; const level = new THREE.Group(); level.name = 'LOD1'; level.add(box()); plant.add(level); scene.add(plant);
+  const card = box(); card.name = 'Impostor'; scene.add(card);
+  const outline = box(); outline.userData.webSelectionOverlay = true; scene.add(outline);
+  const culled = new THREE.Group(); culled.add(box()); scene.add(culled);
+  scene.updateMatrixWorld(true);
+  const before = sceneKey(scene);
+  level.visible = false; card.visible = false; outline.position.x = 5; culled.visible = false; culled.userData.rta_culled = true; scene.updateMatrixWorld(true);
+  assert.equal(sceneKey(scene), before, 'plant levels, picture cards, outlines and out-of-view hiding: same scene');
+  house.visible = false;
+  assert.notEqual(sceneKey(scene), before, 'a layer hidden by the visitor: a new scene');
+  house.visible = true; house.position.x = 3; scene.updateMatrixWorld(true);
+  assert.notEqual(sceneKey(scene), before, 'a moved object: a new scene');
+});

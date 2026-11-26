@@ -9,13 +9,29 @@
 // the camera are added as ordinary meshes for it, up to a triangle budget.
 
 const STILL_MS = 650;                 // the camera at rest this long: rendering starts (desktop)
+const FIRST_STILL_MS = 1500;          // the first time (the ray-tracing structure is built then, once)
+
+// Only what the visitor changes counts (layers hidden or shown, floors, clip). What the viewer
+// itself switches as the camera moves does not: the plants' levels of detail and picture cards,
+// the phone's hiding of what is out of view, selection outlines. Counting those rebuilt the
+// tracer's scene (a freeze of seconds) every time the camera came to rest.
+const viewerManaged = o => { for (let n = o; n; n = n.parent) if (n.userData?.rta_foliage || n.userData?.rta_runtime || n.userData?.webSelectionOverlay || n.userData?.rta_lod_pair || /^LOD\d+$/.test(n.name) || n.name === 'Impostor') return true; return false; };
+export function sceneKey(scene, extra = null) {
+  let h = 2166136261; const mix = v => { h ^= v | 0; h = Math.imul(h, 16777619); };
+  const shown = o => { for (let n = o; n; n = n.parent) if (!n.visible && !n.userData?.rta_culled) return false; return true; };
+  scene.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh || o === extra || o.parent === extra || viewerManaged(o)) return;
+    mix(o.id); const on = shown(o); mix(on ? 1 : 0); if (on) for (const e of o.matrixWorld.elements) mix(Math.round(e * 100));
+  });
+  return String(h >>> 0);
+}
 
 export function createStillRender(THREE, {renderer, scene, camera, present, load, mobile = false, busy = () => false, host = document.body}) {
   const settings = mobile
     ? {auto: false, pixels: 0.6e6, target: 96, denoiseAt: [12, 48, 96], tiles: 3, triangles: 3e5}
     : {auto: true, pixels: 2.1e6, target: 1024, denoiseAt: [16, 64, 256, 1024], tiles: 2, triangles: 2e6};
   let pt = null, Denoiser = null, denoiser = null, weightsURL = null, loading = null;
-  let active = false, preparing = false, sceneKey = '', lightsDirty = true, stillSince = 0, failed = null;
+  let active = false, preparing = false, builtKey = '', lightsDirty = true, stillSince = 0, failed = null;
   let extra = null, clean = null, nextDenoise = 0, denoising = false, enabled = true;
   const last = new THREE.Matrix4(), size = new THREE.Vector2();
   // Not on software graphics (SwiftShader, llvmpipe): the tracer's shader takes minutes there and
@@ -79,20 +95,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     const mesh = new THREE.Mesh(out, material); mesh.frustumCulled = false; return mesh;
   }
   // what makes the traced scene out of date: the meshes, whether they show, where they are
-  // Only what the visitor changes counts (layers hidden or shown, floors, clip). What the viewer
-  // itself switches as the camera moves does not: the plants' levels of detail and picture cards,
-  // the phone's hiding of what is out of view, selection outlines. Counting those rebuilt the
-  // tracer's scene (a freeze of seconds) every time the camera came to rest.
-  const viewerManaged = o => { for (let n = o; n; n = n.parent) if (n.userData?.rta_foliage || n.userData?.rta_runtime || n.userData?.webSelectionOverlay || n.userData?.rta_lod_pair || /^LOD\d+$/.test(n.name) || n.name === 'Impostor') return true; return false; };
-  function keyOfScene() {
-    let h = 2166136261; const mix = v => { h ^= v | 0; h = Math.imul(h, 16777619); };
-    const shown = o => { for (let n = o; n; n = n.parent) if (!n.visible && !n.userData?.rta_culled) return false; return true; };
-    scene.traverse(o => {
-      if (!o.isMesh || o.isInstancedMesh || o === extra || o.parent === extra || viewerManaged(o)) return;
-      mix(o.id); const on = shown(o); mix(on ? 1 : 0); if (on) for (const e of o.matrixWorld.elements) mix(Math.round(e * 100));
-    });
-    return String(h >>> 0);
-  }
+  const keyOfScene = () => sceneKey(scene, extra);
 
   // ---------------------------------------------------------------- start, stop
   async function libraries() {
@@ -115,7 +118,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     try {
       await libraries();
       const key = keyOfScene();
-      if (key !== sceneKey || !extra) {
+      if (key !== builtKey || !extra) {
         if (extra) { scene.remove(extra); extra.traverse(o => o.geometry?.dispose()); extra = null; }
         extra = instancesAsMeshes(); scene.add(extra);
         say('Preparing the render: building the ray-tracing structure…');
@@ -126,7 +129,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
         // what the phone hid only for being out of view still casts shadows and shows in reflections
         const unhidden = []; scene.traverse(o => { if (o.userData?.rta_culled && !o.visible) { o.visible = true; unhidden.push(o); } });
         try { pt.setScene(scene, camera); } finally { extra.visible = false; for (const o of unhidden) o.visible = false; }
-        sceneKey = keyOfScene(); lightsDirty = false;
+        builtKey = keyOfScene(); lightsDirty = false;
       } else {
         pt.updateCamera();
         if (lightsDirty) { pt.updateLights(); pt.updateEnvironment(); lightsDirty = false; }
@@ -212,7 +215,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     if (moved) { last.copy(camera.matrixWorld); stillSince = now; if (active || preparing) stop(); return false; }
     if (busy()) { if (active) stop(); return false; }
     if (!active) {
-      if (settings.auto && enabled && !preparing && !failed && now - stillSince > STILL_MS) start();
+      if (settings.auto && enabled && !preparing && !failed && now - stillSince > (builtKey ? STILL_MS : FIRST_STILL_MS)) start();
       return false;
     }
     const samples = Math.floor(pt.samples);
@@ -236,7 +239,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     set enabled(v) { enabled = !!v; if (!enabled) stop(); },
     get enabled() { return enabled; },
     get active() { return active; },
-    invalidate() { lightsDirty = true; sceneKey = ''; interrupt(); },
+    invalidate() { lightsDirty = true; builtKey = ''; interrupt(); },
     dispose() { stop(); badge.remove(); button?.remove(); if (extra) scene.remove(extra); pt?.dispose(); },
   };
 }
