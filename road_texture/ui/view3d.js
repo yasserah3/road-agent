@@ -1042,8 +1042,11 @@ async function loadImportedScene(result,keep=false){
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
     trafficPanel?.setScene('imported_'+result.id,[]);
-    note('Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.');
-  }finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
+    note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.':'This scene is empty. Use Import objects… to add models to it.');
+    // the page's look layer (polish.js) ends its "opening" state on this, empty scenes included
+    window.dispatchEvent(new CustomEvent('rta-scene-shown',{detail:{id:result.id,name:result.name,objects:result.objects||0}}));
+  }catch(error){window.dispatchEvent(new CustomEvent('rta-scene-failed',{detail:{id:result?.id,message:error.message}}));throw error;}
+  finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
 }
 window.openBuildingRoadScene=async result=>{
   if(busy)throw new Error('Wait for the current 3D operation to finish.');
