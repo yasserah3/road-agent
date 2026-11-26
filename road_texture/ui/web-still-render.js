@@ -79,9 +79,18 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     const mesh = new THREE.Mesh(out, material); mesh.frustumCulled = false; return mesh;
   }
   // what makes the traced scene out of date: the meshes, whether they show, where they are
+  // Only what the visitor changes counts (layers hidden or shown, floors, clip). What the viewer
+  // itself switches as the camera moves does not: the plants' levels of detail and picture cards,
+  // the phone's hiding of what is out of view, selection outlines. Counting those rebuilt the
+  // tracer's scene (a freeze of seconds) every time the camera came to rest.
+  const viewerManaged = o => { for (let n = o; n; n = n.parent) if (n.userData?.rta_foliage || n.userData?.rta_runtime || n.userData?.webSelectionOverlay || n.userData?.rta_lod_pair || /^LOD\d+$/.test(n.name) || n.name === 'Impostor') return true; return false; };
   function keyOfScene() {
     let h = 2166136261; const mix = v => { h ^= v | 0; h = Math.imul(h, 16777619); };
-    scene.traverse(o => { if (!o.isMesh || o === extra || o.parent === extra) return; mix(o.id); mix(o.visible ? 1 : 0); if (o.visible) for (const e of o.matrixWorld.elements) mix(Math.round(e * 100)); });
+    const shown = o => { for (let n = o; n; n = n.parent) if (!n.visible && !n.userData?.rta_culled) return false; return true; };
+    scene.traverse(o => {
+      if (!o.isMesh || o.isInstancedMesh || o === extra || o.parent === extra || viewerManaged(o)) return;
+      mix(o.id); const on = shown(o); mix(on ? 1 : 0); if (on) for (const e of o.matrixWorld.elements) mix(Math.round(e * 100));
+    });
     return String(h >>> 0);
   }
 
@@ -114,11 +123,13 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
         // built here (the async build needs a web worker the single-file viewer does not have);
         // one frame first so the badge shows while it works
         await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-        try { pt.setScene(scene, camera); } finally { extra.visible = false; }
+        // what the phone hid only for being out of view still casts shadows and shows in reflections
+        const unhidden = []; scene.traverse(o => { if (o.userData?.rta_culled && !o.visible) { o.visible = true; unhidden.push(o); } });
+        try { pt.setScene(scene, camera); } finally { extra.visible = false; for (const o of unhidden) o.visible = false; }
         sceneKey = keyOfScene(); lightsDirty = false;
       } else {
         pt.updateCamera();
-        if (lightsDirty) { pt.updateLights(); pt.updateEnvironment(); pt.updateMaterials(); lightsDirty = false; }
+        if (lightsDirty) { pt.updateLights(); pt.updateEnvironment(); lightsDirty = false; }
       }
       // as many pixels as the budget allows (the denoiser's time grows with them too)
       renderer.getDrawingBufferSize(size);

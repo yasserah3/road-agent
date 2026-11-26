@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {textureCompressionPlan} from '../road_texture/ui/texture-compression-plan.js';
+import {textureCompressionPlan,LIGHT_MAP_MODE} from '../road_texture/ui/texture-compression-plan.js';
 import {compressStateTextures} from '../road_texture/ui/texture-compression.js';
 const url=seed=>'data:image/png;base64,'+seed.repeat(40000);
 function fixture(source=url('A')){return {scene:{object:{},images:[{uuid:'image',url:source}],textures:[{uuid:'texture',image:'image',flipY:true,repeat:[3,4],offset:[.1,.2]}],materials:[{uuid:'mat',map:'texture'}]}};}
@@ -48,7 +48,9 @@ test('phone light maps stay sRGB during KTX2 compression while numeric maps stay
  const state=fixture();
  state.scene.materials[0]={uuid:'mat',lightMap:'texture'};
  const light=textureCompressionPlan(state)[0];
- assert.equal(light.mode,'uastc');
+ assert.equal(light.mode,LIGHT_MAP_MODE);
+ assert.equal(light.mips,false,'light maps are drawn without mipmaps: none are made');
+ assert.equal(light.maxSize,8192,'a ground light map keeps its size (2048 or 4096 px)');
  assert.equal(light.srgb,true,'phone-bake canvas pixels were converted to sRGB before export');
  const data=fixture();
  data.scene.materials[0]={uuid:'mat',roughnessMap:'texture'};
