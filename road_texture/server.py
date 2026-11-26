@@ -4925,7 +4925,73 @@ _large_service=LA.Service(WORK/'large_areas',mem.image,_large_mask_record,COORDS
 LA.mount(app,_large_service)
 
 from app import imported_scene as ISC
-ISC.register(app,WORK,OBJECTS,_building_lock,_object_meta)
+ISC.register(app,WORK,OBJECTS,_building_lock,_object_meta,mem)
+from starlette.concurrency import run_in_threadpool
+
+# Smart cleanup (app/cleanup.py): automatically a minute after start and when the page reloads or
+# closes (at most every ten minutes), and at once from the header button.
+from app import cleanup as CLEAN
+_cleanup_state = {"last_auto": 0.0, "running": threading.Lock()}
+
+
+def _forget_removed_model(item):
+    # a removed road model: its record goes too (building that 3D scene again makes both again)
+    if item["category"] == "road_models":
+        gid = item["path"].stem[len("gen_"):]
+        rec = mem.artifact(f"{gid}_glb")
+        if rec and not Path(rec["path"]).exists():
+            mem.delete_artifact(f"{gid}_glb")
+
+
+def _run_cleanup(mode="auto", dry_run=False):
+    if not _cleanup_state["running"].acquire(blocking=False):
+        return {"busy": True, "bytes": 0, "categories": {}, "errors": []}
+    try:
+        with _building_lock:
+            return CLEAN.run(WORK, OBJECTS, mode, getattr(app.state, "purge_imported_scene", None), dry_run,
+                             removed=_forget_removed_model)
+    finally:
+        _cleanup_state["running"].release()
+
+
+@app.post("/api/cleanup")
+async def cleanup_workspace(request: Request):
+    # the page sends its reload/close request as a beacon (plain text), the button as JSON
+    try:
+        payload = json.loads((await request.body()) or b"{}")
+    except ValueError:
+        payload = {}
+    payload = payload if isinstance(payload, dict) else {}
+    return await run_in_threadpool(_cleanup_request, payload)
+
+
+def _cleanup_request(payload):
+    mode = "manual" if payload.get("mode") == "manual" else "auto"
+    if mode == "auto" and not payload.get("dry_run"):
+        if time.time() - _cleanup_state["last_auto"] < 600:
+            return {"skipped": True, "bytes": 0, "categories": {}, "errors": []}
+        _cleanup_state["last_auto"] = time.time()
+        threading.Thread(target=_run_cleanup, args=("auto",), daemon=True).start()   # page is closing: answer at once
+        return {"started": True, "bytes": 0, "categories": {}, "errors": []}
+    try:
+        return _run_cleanup(mode, bool(payload.get("dry_run")))
+    except OSError as e:
+        raise HTTPException(500, str(e))
+
+
+def _cleanup_after_start():
+    def later():
+        time.sleep(60)
+        _cleanup_state["last_auto"] = time.time()
+        try:
+            _run_cleanup("auto")
+        except Exception as e:  # never stop the server for a cleanup
+            print("cleanup:", e)
+    if os.environ.get("RTA_NO_AUTO_CLEANUP") != "1":
+        threading.Thread(target=later, daemon=True).start()
+
+
+app.router.add_event_handler("startup", _cleanup_after_start)
 from app import layout_surfaces as LS
 LS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import object_materials as OM
