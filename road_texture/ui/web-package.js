@@ -81,7 +81,8 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
 }
 
 // ZIP STORE, with streamed CRC calculation and Blob parts (no full archive ArrayBuffer).
-export async function zipWebFiles(files,progress=()=>{}){
+// options.utf8: names flagged as UTF-8 (general purpose bit 11), so non-Latin names unpack unchanged.
+export async function zipWebFiles(files,progress=()=>{},{utf8=false}={}){
  const table=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;table[n]=c;}
  const parts=[],central=[];let offset=0;
  const header=(size,signature)=>{const bytes=new Uint8Array(size);new DataView(bytes.buffer).setUint32(0,signature,true);return bytes;};
@@ -89,8 +90,8 @@ export async function zipWebFiles(files,progress=()=>{}){
   progress(`Archiving file ${++fileIndex} / ${files.size}…`);
   if(blob.size>0xffffffff)throw new Error('A package asset exceeds the ZIP size limit.');
   let crc=0xffffffff;for await(const bytes of blob.stream())for(let i=0,n=bytes.length;i<n;i++)crc=table[(crc^bytes[i])&255]^(crc>>>8);crc=(crc^0xffffffff)>>>0;
-  const name=new TextEncoder().encode(path),local=header(30,0x04034b50),v=new DataView(local.buffer);v.setUint16(4,20,true);v.setUint32(14,crc,true);v.setUint32(18,blob.size,true);v.setUint32(22,blob.size,true);v.setUint16(26,name.length,true);
-  parts.push(local,name,blob);const directory=header(46,0x02014b50),d=new DataView(directory.buffer);d.setUint16(4,20,true);d.setUint16(6,20,true);d.setUint32(16,crc,true);d.setUint32(20,blob.size,true);d.setUint32(24,blob.size,true);d.setUint16(28,name.length,true);d.setUint32(42,offset,true);central.push(directory,name);offset+=30+name.length+blob.size;
+  const name=new TextEncoder().encode(path),local=header(30,0x04034b50),v=new DataView(local.buffer);v.setUint16(4,20,true);if(utf8)v.setUint16(6,0x0800,true);v.setUint32(14,crc,true);v.setUint32(18,blob.size,true);v.setUint32(22,blob.size,true);v.setUint16(26,name.length,true);
+  parts.push(local,name,blob);const directory=header(46,0x02014b50),d=new DataView(directory.buffer);d.setUint16(4,20,true);d.setUint16(6,20,true);if(utf8)d.setUint16(8,0x0800,true);d.setUint32(16,crc,true);d.setUint32(20,blob.size,true);d.setUint32(24,blob.size,true);d.setUint16(28,name.length,true);d.setUint32(42,offset,true);central.push(directory,name);offset+=30+name.length+blob.size;
  }
  const centralSize=central.reduce((sum,p)=>sum+p.length,0);if(offset+centralSize>0xffffffff||files.size>65535)throw new Error('The package exceeds the ZIP size limit.');
  const end=header(22,0x06054b50),e=new DataView(end.buffer);e.setUint16(8,files.size,true);e.setUint16(10,files.size,true);e.setUint32(12,centralSize,true);e.setUint32(16,offset,true);

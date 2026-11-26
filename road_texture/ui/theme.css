@@ -474,3 +474,11 @@ dialog.rta-import .rta-into-opt{ flex-direction:row; align-items:flex-start; gap
 .rta-park-map .grab{ cursor:pointer; }
 /* the full text of cut-short text (truncation-tips.js): the help tooltip's look, wider, no buttons */
 .rta-tip.rta-trunc{ max-width:min(420px, calc(100vw - 16px)); white-space:pre-wrap; overflow-wrap:anywhere; pointer-events:none; }
+/* Datasmith: the assets folder the import needs (imported-scene-editor.js, datasmith-package.js) */
+.rta-ds{ border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:10px 0 12px; background:rgba(129,140,248,.06); }
+.rta-ds h3{ margin:0 0 4px; font-size:12.5px; font-weight:600; color:var(--ink); }
+.rta-ds p{ margin:0 0 8px; font-size:12px; line-height:1.45; color:var(--muted); }
+.rta-ds p b{ color:var(--ink); font-weight:600; overflow-wrap:anywhere; }
+.rta-ds-row{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.rta-ds-state{ font-size:12px; line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+.rta-ds-state[data-kind=need]{ color:#fcd34d; } .rta-ds-state[data-kind=ok]{ color:#86efac; } .rta-ds-state[data-kind=bad]{ color:#fca5a5; }
