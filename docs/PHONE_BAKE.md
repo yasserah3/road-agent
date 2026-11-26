@@ -101,3 +101,27 @@ light. A desktop export with Baked light uses the new light maps instead.
   - a bake and mobile export of an imported scene;
   - on an emulated Galaxy S21+, the baked file loads with the static shadow;
   - turning the sun with the lighting slider moves the shadow, with the bake still on.
+
+## Render when still (`ui/web-still-render.js`)
+
+**Render when still** (Desktop version, on by default) path traces the view in the exported desktop
+viewer once the camera rests for about 0.65 s:
+- It uses the same tracer and denoiser as the 3D tab's **Render photo**: bounced light, soft sun and
+  sky shadows, and true reflections.
+- The picture sharpens for as long as nothing moves, is cleared of noise at 16, 64, 256 and 1024
+  samples, and fades in over the live view.
+- Any drag, scroll, key or change of the light returns to the live view at once. It doesn't run
+  while traffic plays or a building tour moves the camera.
+- Plants and lamps (instanced) are traced as ordinary meshes, the nearest first, up to 2 million
+  triangles.
+
+**Render this view button** (Mobile version, off by default): the same, started by a button on the
+phone (96 samples), because path tracing is heavy for a phone.
+
+Both add about 2.5 MB to the file: the tracer, the denoiser and its weights.
+
+It turns itself off, and the live view carries on, in three cases:
+- on software graphics (SwiftShader, llvmpipe), where the tracer's shader takes minutes and can crash
+  the graphics process;
+- on a graphics card that cannot draw into float pictures;
+- after the page ever lost its graphics context.

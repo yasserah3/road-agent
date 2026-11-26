@@ -18,6 +18,13 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
   let active = false, preparing = false, sceneKey = '', lightsDirty = true, stillSince = 0, failed = null;
   let extra = null, clean = null, nextDenoise = 0, denoising = false, enabled = true;
   const last = new THREE.Matrix4(), size = new THREE.Vector2();
+  // Not on software graphics (SwiftShader, llvmpipe): the tracer's shader takes minutes there and
+  // can crash the graphics process. Nor after the graphics context was ever lost on this page.
+  const gl = renderer.getContext(), info = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
+  if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) failed = new Error('software graphics: ' + gpu);
+  if (!gl.getExtension('EXT_color_buffer_float')) failed = new Error('this graphics card cannot draw into float pictures');
+  renderer.domElement.addEventListener('webglcontextlost', () => { failed = new Error('the graphics context was lost'); active = preparing = false; say(''); if (button) button.hidden = true; });
 
   // ---------------------------------------------------------------- the badge
   const badge = document.createElement('div');
@@ -33,6 +40,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
       + 'background:rgba(15,23,42,.82);color:#e2e8f0;font:600 13px system-ui,sans-serif';
     button.addEventListener('click', e => { e.stopPropagation(); active || preparing ? stop() : start(); });
     host.append(button);
+    if (failed) button.hidden = true;
   }
 
   // ---------------------------------------------------------------- the scene as the tracer sees it
