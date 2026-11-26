@@ -3638,9 +3638,11 @@ class GLTFParser {
 
 			}
 
-			// This editor commonly imports Blender-authored dielectric materials. If a file omits
-			// metallicFactor, use the non-metallic Principled BSDF default; preserve every
-			// explicitly authored metallic value and any metallic-roughness texture.
+			// Road Texture Agent: FBX files converted in Blender before app/fbx_to_glb.py cleared the
+			// FBX reflection value came out fully metallic, with metallicFactor left out (glTF's
+			// default is 1). For Blender-made files a missing metallicFactor reads as non-metal so
+			// those earlier imports keep looking right; new FBX conversions write 0 explicitly.
+			// Explicit metallic values and metallic-roughness textures are always kept.
 			materialParams.metalness = metallicRoughness.metallicFactor !== undefined ? metallicRoughness.metallicFactor : ( isBlenderAsset ? 0.0 : 1.0 );
 			materialParams.roughness = metallicRoughness.roughnessFactor !== undefined ? metallicRoughness.roughnessFactor : 1.0;
 
