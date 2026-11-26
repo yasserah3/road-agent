@@ -20,6 +20,8 @@ import {decodeInstances, STRIDE} from './foliage-field.js';
 export const PAGE = 1024, PAD = 1;   // light maps use no mipmaps: one texel of gap, filled after the bake
 // light map size: pages of 1024 x 1024 (4 MB each on the phone)
 export const BUDGETS = {small: 4, medium: 8, large: 16};
+// the desktop file: full-detail meshes (not simplified) and more pages, so shadows are sharper
+export const DESKTOP_BUDGETS = {medium: 16, large: 32, huge: 64};
 
 // ------------------------------------------------------------------ what is baked
 // Receivers: ordinary opaque meshes with standard materials. Plants (instanced), transparent
@@ -389,9 +391,9 @@ function cubeUVSize(texture) {
 // The light: from the scene's sun and environment. Returns the baked pages and their layout.
 // sun: {direction (to the sun), color (linear, intensity applied)}; environment: PMREM texture.
 export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occluders, plants, sun = null, withSun = false, environment = null, envIntensity = 1, envRotation = null, skyFlat = [0.4, 0.5, 0.7],
-  pages = BUDGETS.medium, samples = 128, progress = () => {}, cancelled = () => false} = {}) {
+  pages = BUDGETS.medium, samples = 128, simplify = true, progress = () => {}, cancelled = () => false} = {}) {
   if (!renderer.capabilities.isWebGL2) throw new Error('Baking needs WebGL 2.');
-  const layout = await layoutScene(THREE, receivers, {pages, progress});
+  const layout = await layoutScene(THREE, receivers, {pages, progress, simplify});
   progress('Building the ray-tracing structure of the scene…'); await new Promise(r => setTimeout(r, 0));
   const swap = new Map(); for (const e of layout.entries) if (!e.kind.region && e.kind.source && e.kind.source !== e.kind.original) swap.set(e.mesh, e.kind.source);
   const occ = occluderGeometry(THREE, occluders, plants, swap);
@@ -451,7 +453,7 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
   // one brightness scale for every page
   const scale = brightnessScale(out);
   const canvases = out.map(page => encodePage(page, scale));
-  return {layout, canvases, scale, samples, pages: layout.pages, density: layout.density, withSun: !!(withSun && sun), envIntensity};
+  return {layout, canvases, scale, samples, pages: layout.pages, density: layout.density, withSun: !!(withSun && sun), envIntensity, simplified: !!simplify};
 }
 
 // ------------------------------------------------------------------ 3. finish

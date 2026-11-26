@@ -47,7 +47,7 @@ import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
-import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, BUDGETS as PHONE_BAKE_BUDGETS } from './phone-bake.js';
+import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3346,53 +3346,72 @@ $('#webTextureSize').addEventListener('change',()=>queueTextureWarmup(world));
 // target 'desktop': the Desktop version section (folder ZIP or single HTML, with the mobile page when
 // ticked); 'mobile': the Mobile version section (one HTML file, downloaded or saved to the network folder).
 // One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
-// ---------------------------------------------------------------- bake for mobile (phone-bake.js)
-// The light of the scene as it is now (sun and sky, with shadows) baked into light maps for the
-// phone file only. It stays valid while the meshes and the light are unchanged.
-let phoneBake = null, phoneBakeBusy = false, phoneBakeStop = false;
+// ---------------------------------------------------------------- baked light for the export (phone-bake.js)
+// The scene's sky light (its soft shadows in corners, under eaves and trees, and the light bounced
+// off nearby surfaces) worked out once on this computer and stored in light maps, for the file you
+// export. Each version's Light choice (Live or Baked) decides: Baked bakes at export when there is
+// no bake for this scene, these settings and this sky yet, and reuses the last one otherwise. The
+// phone bake uses the phone's simplified meshes; the desktop bake the full meshes and more pages.
+// The sun stays live in both (the phone: one shadow map drawn when the sun moves; desktop: cascades).
+const LIGHT_BAKES = {
+  phone: {select: '#mobileExportLight', size: '#phoneBakeSize', quality: '#phoneBakeQuality', note: '#phoneBakeNote', budgets: PHONE_BAKE_BUDGETS, simplify: true, who: 'the phone', bake: null, rate: null},
+  desktop: {select: '#webExportLight', size: '#desktopBakeSize', quality: '#desktopBakeQuality', note: '#desktopBakeNote', budgets: DESKTOP_BAKE_BUDGETS, simplify: false, who: 'the desktop file', bake: null, rate: null},
+};
+let lightBakeBusy = false, lightBakeStop = false;
+const bakeSettings = kind => { const b = LIGHT_BAKES[kind]; return {pages: b.budgets[$(b.size).value] || Object.values(b.budgets)[1], samples: Math.max(8, +$(b.quality).value || 128)}; };
 // the sky's light does not depend on the sun: the bake stays valid while the sun is turned or moved
-const phoneBakeKey = () => sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time === 'night']));
-function phoneBakeNote(text){ const n = $('#phoneBakeNote'); if(n) n.textContent = text; }
-function phoneBakeState(){
-  if(phoneBakeBusy) return;
-  const clear = $('#btnPhoneBakeClear'); if(clear) clear.hidden = !phoneBake;
-  if(!phoneBake){ phoneBakeNote(PATCHES ? 'Baking for the phone works on scenes opened whole; this map is built in patches.' : 'Not baked: the phone draws live light and shadows.'); return; }
-  const r = phoneBake.result, current = world && phoneBake.key === phoneBakeKey();
-  phoneBakeNote(current ? `Baked: ${r.layout.entries.length.toLocaleString()} meshes on ${r.pages} light map pages (${r.density.toFixed(1)} texels a metre), ${r.samples} samples. The sun stays live on the phone. Export mobile version uses it.`
-    : 'The scene or the sky changed since the bake: bake again, or Export mobile version uses live light.');
+const lightBakeKey = kind => { const {pages, samples} = bakeSettings(kind); return sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time === 'night', kind, pages, samples])); };
+const wantsBake = kind => $(LIGHT_BAKES[kind].select)?.value === 'baked';
+const currentBake = kind => { const b = LIGHT_BAKES[kind]; return b.bake && world && b.bake.key === lightBakeKey(kind) ? b.bake : null; };
+function lightBakeNote(kind, text){ const n = $(LIGHT_BAKES[kind].note); if(n) n.textContent = text; }
+const minutes = s => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
+function lightBakeState(kind){
+  if(lightBakeBusy) return;
+  const b = LIGHT_BAKES[kind], settings = $(`.rta-light-settings[data-for="${b.select.slice(1)}"]`);
+  if(settings) settings.hidden = !wantsBake(kind);
+  if(!wantsBake(kind)){ lightBakeNote(kind, `Live light: ${kind === 'phone' ? 'the phone draws' : 'the viewer draws'} sun and sky light as it goes.`); return; }
+  if(PATCHES){ lightBakeNote(kind, 'Baked light works on scenes opened whole; this map is built in patches, so it exports with live light.'); return; }
+  const ready = currentBake(kind);
+  if(ready){ const r = ready.result; lightBakeNote(kind, `Baked light ready: ${r.layout.entries.length.toLocaleString()} meshes on ${r.pages} light map pages, ${r.samples} samples. Export uses it at once.`); return; }
+  const {pages, samples} = bakeSettings(kind), rate = LIGHT_BAKES.phone.rate || LIGHT_BAKES.desktop.rate;
+  lightBakeNote(kind, (b.bake ? 'The scene, the sky or these settings changed since the last bake. ' : '') +
+    `Export bakes first (up to ${pages} pages × ${samples} samples)` + (rate ? `: about ${minutes(rate * pages * samples)} on this computer.` : '. The first bake shows how long it takes on this computer; you can stop it.'));
 }
-async function bakeForPhone(){
-  if(phoneBakeBusy){ phoneBakeStop = true; return; }
-  if(!world || !renderer){ phoneBakeNote('Generate or open a 3D scene first.'); return; }
-  if(PATCHES){ phoneBakeNote('Baking for the phone works on scenes opened whole; this map is built in patches.'); return; }
-  if(busy || BAKE.busy || webExporting || (photo && photo.on)){ phoneBakeNote('Finish the current build, bake, export or photo render first.'); return; }
-  phoneBakeBusy = true; phoneBakeStop = false;
-  const button = $('#btnPhoneBake'), started = performance.now(), job = window.trackJob ? window.trackJob('Baking light for the phone') : null;
-  button.textContent = 'Stop baking'; $('#btnExportMobile').disabled = true;
+function lightBakeStates(){ lightBakeState('phone'); lightBakeState('desktop'); }
+for(const kind of Object.keys(LIGHT_BAKES)) for(const id of ['select', 'size', 'quality']) $(LIGHT_BAKES[kind][id])?.addEventListener('change', lightBakeStates);
+// keep the notes true while the scene or the light changes
+setInterval(() => { if(!lightBakeBusy && document.visibilityState === 'visible' && (wantsBake('phone') || wantsBake('desktop'))) lightBakeStates(); }, 4000);
+setTimeout(lightBakeStates, 0);
+// The bake an export needs: the current one, or a new one baked now (status: the export's note;
+// a Stop baking button beside it). Throws 'Baking stopped.' when stopped.
+async function ensureLightBake(kind, status){
+  const ready = currentBake(kind); if(ready) return ready;
+  if(PATCHES) return null;
+  const b = LIGHT_BAKES[kind], started = performance.now(), {pages, samples} = bakeSettings(kind);
+  const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'btn secondary'; stop.textContent = 'Stop baking';
+  stop.onclick = () => { lightBakeStop = true; stop.disabled = true; }; status.after(stop);
+  lightBakeBusy = true; lightBakeStop = false;
+  const job = window.trackJob ? window.trackJob(`Baking light for ${b.who}`) : null;
   try{
     if(!bvhLib) bvhLib = await import('three-mesh-bvh');
     const {receivers, occluders, plants} = bakeTargets([world, ground]);
     if(!receivers.length) throw new Error('Nothing in this scene can take a light map.');
+    const say = text => { status.textContent = text; lightBakeNote(kind, text); job?.set?.(text); };
     const result = await bakePhoneLight(THREE, renderer, bvhLib, {receivers, occluders, plants,
       environment: scene.environment, envIntensity: scene.environmentIntensity ?? 1, envRotation: scene.environmentRotation,
-      pages: PHONE_BAKE_BUDGETS[$('#phoneBakeSize').value] || PHONE_BAKE_BUDGETS.medium, samples: Math.max(8, +$('#phoneBakeQuality').value || 128),
-      progress: text => { phoneBakeNote(text); job?.set?.(text); }, cancelled: () => phoneBakeStop});
-    phoneBake = {key: phoneBakeKey(), result, seconds: Math.round((performance.now() - started) / 1000)};
-    phoneBakeBusy = false; phoneBakeState();
-    phoneBakeNote($('#phoneBakeNote').textContent + ` (${phoneBake.seconds} s)`); job?.done?.(true);
+      pages, samples, simplify: b.simplify, progress: say, cancelled: () => lightBakeStop});
+    const seconds = (performance.now() - started) / 1000;
+    b.rate = seconds / Math.max(1, result.pages * result.samples);
+    b.bake = {key: lightBakeKey(kind), result, seconds: Math.round(seconds)};
+    job?.done?.(true);
+    return b.bake;
   }catch(error){
-    phoneBakeBusy = false; phoneBakeNote(error.message === 'Baking stopped.' ? 'Baking stopped. ' + (phoneBake ? 'The earlier bake is kept.' : '') : 'Could not bake: ' + error.message);
-    console.error('Phone bake:', error); job?.done?.(false, error.message === 'Baking stopped.' ? 'stopped by you' : error.message);
+    job?.done?.(false, error.message === 'Baking stopped.' ? 'stopped by you' : error.message);
+    throw error;
   }finally{
-    phoneBakeBusy = false; button.textContent = 'Bake light for the phone'; $('#btnExportMobile').disabled = false;
-    const clear = $('#btnPhoneBakeClear'); if(clear) clear.hidden = !phoneBake;
+    lightBakeBusy = false; stop.remove(); lightBakeState(kind);
   }
 }
-$('#btnPhoneBake')?.addEventListener('click', bakeForPhone);
-$('#btnPhoneBakeClear')?.addEventListener('click', () => { phoneBake = null; phoneBakeState(); });
-// keep the note true while the scene or the light changes (cheap: only with a bake to check)
-setInterval(() => { if(phoneBake && !phoneBakeBusy && document.visibilityState === 'visible') phoneBakeState(); }, 4000);
-setTimeout(phoneBakeState, 0);
 // One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
 function phoneSummary(lite,bytes){
   const p=lite.phone||{},mb=phoneMemoryMB(bytes),parts=[];
@@ -3401,8 +3420,9 @@ function phoneSummary(lite,bytes){
   if(p.plantsLighter)parts.push(`${p.plantsLighter} plants without their full-detail level`);
   return `Lighter for phones: ${parts.length?parts.join(', '):'nothing needed'}. A phone needs about ${mb>=1024?(mb/1024).toFixed(1)+' GB':mb+' MB'} to open it${mb>PHONE_MEMORY.comfortableMB?': too much for many phones. Hide layers or plants the phone version does not need, then export again.':'.'}`;
 }
-async function exportWebScene(target) {
-  const forMobile = target === 'mobile';
+async function exportWebScene(target, {fileSuffix = ''} = {}) {
+  const forMobile = target === 'mobile', lightKind = forMobile ? 'phone' : 'desktop';
+  let chainPhone = false;
   const button = forMobile ? $('#btnExportMobile') : $('#btnExportWeb'), status = forMobile ? $('#mobileExportNote') : $('#webExportNote');
   if (!world || !renderer) { status.textContent = 'Generate a 3D scene before exporting.'; return; }
   let projectName;
@@ -3416,6 +3436,8 @@ async function exportWebScene(target) {
   const temporary = [];
   document.getElementById('webExportSizeReport')?.remove();document.getElementById('webExportMobileDownload')?.remove();
   try {
+    // Light: Baked bakes now when this scene has no current bake for these settings (Stop baking ends it)
+    const lightBake = wantsBake(lightKind) && !PATCHES ? await ensureLightBake(lightKind, status) : null;
     status.textContent = 'Packaging the scene and offline viewer…';
     await skiesReady;
     const exportEntries = selectedExportSkies(skyList, webSkySelection);
@@ -3439,10 +3461,10 @@ async function exportWebScene(target) {
     }
     const sourceSky = SKY.id, includeCurrentSky = sourceSky === 'physical' || exportEntries.some(e=>e.id===sourceSky);
     if(exportWorld!==world)for(const root of [...htmlImports.values(),...layoutSurfaceImports.values(),...(roadObjects.root&&roadObjects.root.parent===world?[roadObjects.root]:[])])exportWorld.add(root.clone(true));
-    // the phone file with a current phone bake: the baked copy of the scene (light maps on uv1)
-    const usePhoneBake = forMobile && !!phoneBake && !PATCHES && exportWorld === world && phoneBake.key === phoneBakeKey();
+    // Baked light: the baked copy of the scene (light maps on uv1), the phone's or the desktop's
+    const useBake = !!lightBake && !PATCHES && exportWorld === world;
     let exportGround = ground;
-    if(usePhoneBake){ exportWorld = bakedCopy(THREE, world, phoneBake.result).root; exportGround = bakedCopy(THREE, ground, phoneBake.result).root; }
+    if(useBake){ exportWorld = bakedCopy(THREE, world, lightBake.result).root; exportGround = bakedCopy(THREE, ground, lightBake.result).root; }
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
@@ -3459,8 +3481,8 @@ async function exportWebScene(target) {
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
     state.traffic = trafficPanel?.exportState() || null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
-    state.bake = includeCurrentSky && !usePhoneBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
-    if(usePhoneBake) state.phoneBake = {pages: phoneBake.result.pages, density: phoneBake.result.density, samples: phoneBake.result.samples, envIntensity: phoneBake.result.envIntensity, withSun: phoneBake.result.withSun};
+    state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    if(useBake) state.phoneBake = {pages: lightBake.result.pages, density: lightBake.result.density, samples: lightBake.result.samples, envIntensity: lightBake.result.envIntensity, withSun: lightBake.result.withSun, target: lightKind};
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
     if(includeCurrentSky && sourceSky !== 'physical')state.initialHDRI={id:sourceSky,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};
     for(let i=0;i<exportEntries.length;i++){
@@ -3471,7 +3493,12 @@ async function exportWebScene(target) {
     }
     if(!forMobile&&$('#webExportMode').value==='folder')splitWebPackageMeshes(THREE,state);
     // the phone file gets simplified copies of the large meshes (web-mobile-lite.js); the desktop file is packed as before
-    const wantsPhone=forMobile||(!!$('#webExportMobile')?.checked&&$('#webExportMode').value!=='folder');
+    // the mobile version with the desktop one: when either version has Baked light, the phone file is
+    // made next on its own, with its own Light choice (a baked desktop scene is not the phone's), as
+    // <project>-mobile.html; with Live light for both it is made from the desktop scene as before
+    chainPhone=!forMobile&&!!$('#webExportMobile')?.checked&&!PATCHES&&(wantsBake('phone')||useBake);
+    const withMobile=!forMobile&&!!$('#webExportMobile')?.checked&&!chainPhone;
+    const wantsPhone=forMobile||(withMobile&&$('#webExportMode').value!=='folder');
     const phoneMeshes=wantsPhone?await packPhoneMeshes(THREE,state.pendingMeshes,(i,n)=>{status.textContent=`Simplifying meshes for the phone (${i+1} of ${n})…`;}):null;
     await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
     status.textContent='Embedding building images…';
@@ -3486,14 +3513,14 @@ async function exportWebScene(target) {
     const textureNote=textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'';
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
-      const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+'.html',mb=(phone.size/1048576).toFixed(1);
-      const phoneNote=(usePhoneBake?'Baked light: used (the sun stays live). ':phoneBake?'Baked light: not used, the scene or the sky changed since the bake (bake again). ':'')+phoneSummary(lite,phone.size);
+      const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+fileSuffix+'.html',mb=(phone.size/1048576).toFixed(1);
+      const phoneNote=(useBake?'Baked light: used (the sun stays live). ':'')+phoneSummary(lite,phone.size);
       if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
       else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
       return;
     }
     const folder=$('#webExportMode').value==='folder';
-    const mobile=!!$('#webExportMobile')?.checked;
+    const mobile=withMobile;
     const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     // single file: the phone page is built from its own lighter state
     let phoneNote='';
@@ -3506,10 +3533,12 @@ async function exportWebScene(target) {
     const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
     reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=projectName+'-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
     status.after(reportButton);
-    status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?`Extract ${projectName}.zip, then open ${desktopFile}. Objects load progressively.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.${phoneNote}`):''} Free camera: drag to look, WASD to move, Q/E down/up.`;
+    status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?`Extract ${projectName}.zip, then open ${desktopFile}. Objects load progressively.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.${phoneNote}`):''}${chainPhone?` Mobile: ${mobileFile} comes next, with its own light choice (see Mobile version below).`:''}${useBake?' Baked light: used (the sun stays live).':''} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
-    status.textContent = (forMobile ? 'Could not export the mobile version: ' : 'Could not export the web scene: ') + error.message;
-    console.error('Web export:', error);
+    chainPhone = false;
+    status.textContent = error.message === 'Baking stopped.' ? 'Baking stopped: nothing was exported. Export again to bake, or choose Live light.'
+      : (forMobile ? 'Could not export the mobile version: ' : 'Could not export the web scene: ') + error.message;
+    if (error.message !== 'Baking stopped.') console.error('Web export:', error);
   } finally {
     const geometries = new Set(), materials = new Set(), textures = new Set();
     for (const root of temporary) root.traverse(o => {
@@ -3519,6 +3548,7 @@ async function exportWebScene(target) {
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
     busy = false; webExporting = false; trafficAt = 0; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
   }
+  if (chainPhone) await exportWebScene('mobile', {fileSuffix: '-mobile'});
 }
 const webPublish = setupWebPublishPanel();
 $('#btnExportWeb').addEventListener('click', () => exportWebScene('desktop'));

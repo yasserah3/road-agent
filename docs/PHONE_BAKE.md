@@ -1,8 +1,7 @@
-# Bake light for the phone
+# Baked light for the exported files
 
 Phones lagged on Medium and froze on High because live shadows draw the whole scene again for
-each shadow cascade, every frame the camera moves. **Bake light for the phone** (3D tab, Mobile
-version) takes that work away, and the sun stays fully adjustable on the phone.
+each shadow cascade, every frame the camera moves. **Baked light** (the Light choice of each exported version) takes that work away, and the sun stays fully adjustable on the phone.
 
 ## What is baked, and what stays live
 
@@ -23,19 +22,34 @@ While you walk or orbit, the phone draws the scene once a frame with no shadow p
 - **Shadow map size:** Low 1024, Medium 2048, High 4096 (capped at the phone's limit).
 - **Low:** gets a sun shadow too, which it had none of before.
 
-## Using it
+## Using it: the Light choice when you export
 
-1. Open or generate the scene, and set the sky (the sun can be anywhere).
-2. In **3D tab → Web export → Mobile version**, choose:
-   - **Light map size:** Small 16 MB, Medium 32 MB or Large 64 MB, in pages of 1024 × 1024.
-   - **Quality:** Draft, Good or Best.
-3. Press **Bake light for the phone**. The note shows progress, and the button stops the bake.
-4. Press **Export mobile version**. The phone file uses the bake while it still matches: the same
-   meshes, positions and sky. Moving the sun doesn't invalidate it. If the scene or sky changed,
-   the note says so, and the export uses live light until you bake again.
+Each version in **3D tab → Web export** has a **Light** choice, decided at every export:
 
-**Remove bake** forgets it. The desktop export and the **Also export a mobile version** copy are
-never baked. Baking works on scenes opened whole. A map built in patches says so and is not baked.
+- **Live light:** exports straight away, with no baking.
+- **Baked light:** the sky light, its soft shadows and the bounced light are baked into the file.
+
+| | Desktop version | Mobile version |
+|---|---|---|
+| Meshes baked | Full detail | The phone's simplified meshes |
+| Light map size | Medium 16, Large 32, Huge 64 pages | Small 4, Medium 8, Large 16 pages |
+| Quality | Draft, Good, Best | Draft, Good, Best |
+| The sun's shadow | Live cascades, sharp, as with live light | One shadow map, drawn when the sun moves |
+
+With **Baked light**, the export bakes first when there is no bake yet for this scene, these settings
+and this sky, and reuses the last bake otherwise, so a second export is instant. Moving the sun
+doesn't make a bake out of date.
+- **Before you export:** the note under the choice says whether a bake is ready, or how long the
+  bake should take on this computer (known after the first bake).
+- **While it bakes:** the note shows progress, and **Stop baking** ends it without exporting.
+
+**Also export a mobile version:** with Live light for both, the phone page is made from the desktop
+scene, as before. When either version has Baked light, the phone file is made next, on its own,
+with its own Light choice, as `<project>-mobile.html`.
+
+Baking works on scenes opened whole. A map built in patches says so and exports with live light.
+The older **Bake light** (3D tab, the streets from above) still goes into desktop exports with Live
+light. A desktop export with Baked light uses the new light maps instead.
 
 ## How it works (`ui/phone-bake.js`)
 

@@ -314,7 +314,9 @@ async function viewerRuntime() {
     // a phone bake (sky light in its light maps, the sun live): the sun's shadow is one map over the
     // whole scene, drawn again only when the sun or the scene changes, at every quality level
     const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
-    const shadowOptions = data.phoneBake && !data.phoneBake.withSun ? {static: {mapSize: staticSize, cameraSettleMs: 80, dynamicInterval: 100}} : data.phoneBake ? {off: true} : liveShadowOptions;
+    // a desktop bake (full meshes, sky light baked): the desktop keeps its sharp live sun cascades
+    const desktopBake = !!data.phoneBake && data.phoneBake.target === 'desktop' && !mobileQ && !data.phoneBake.withSun;
+    const shadowOptions = desktopBake ? liveShadowOptions : data.phoneBake && !data.phoneBake.withSun ? {static: {mapSize: staticSize, cameraSettleMs: 80, dynamicInterval: 100}} : data.phoneBake ? {off: true} : liveShadowOptions;
     const renderer = new THREE.WebGLRenderer({antialias: !mobileQ, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
