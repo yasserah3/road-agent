@@ -210,16 +210,12 @@ class _FBX:
                 raw = d[pos:pos + n]; pos += n
                 props.append(raw.decode("utf-8", "replace") if t == "S" else raw)
             elif t in "fdlib":
-                # FBX 7.5+ widens array headers (count, encoding, compressed
-                # length) to three 64-bit integers, just like node headers.
-                if self.wide:
-                    if pos + 24 > len(d):
-                        raise ValueError("truncated FBX 7.5+ array header")
-                    n, enc, clen = struct.unpack("<QQQ", d[pos:pos + 24]); pos += 24
-                else:
-                    if pos + 12 > len(d):
-                        raise ValueError("truncated FBX array header")
-                    n, enc, clen = struct.unpack("<III", d[pos:pos + 12]); pos += 12
+                # Array headers (count, encoding, compressed length) are three 32-bit
+                # integers in every FBX version. 7.5+ widens only the node record
+                # headers (see _node), as Blender's and three.js's readers do.
+                if pos + 12 > len(d):
+                    raise ValueError("truncated FBX array header")
+                n, enc, clen = struct.unpack("<III", d[pos:pos + 12]); pos += 12
                 if enc not in (0, 1):
                     raise ValueError("unsupported FBX array encoding %r" % enc)
                 if pos + clen > len(d):

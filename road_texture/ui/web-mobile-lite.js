@@ -318,7 +318,7 @@ export async function lightenForPhone(state, phone, progress = () => {}, {maxIma
     const image = scene.images[i];
     if (i % 4 === 0) progress(`Making images lighter for the phone (${i + 1} of ${scene.images.length})…`);
     if (typeof image.url !== 'string' || protectedImages.has(image.uuid)) { images.push(image); continue; }
-    let url = image.url; try { url = await smallerImage(image.url); } catch (_) { url = image.url; }
+    let url = image.url; try { url = await smallerImage(image.url, maxImageSize); } catch (_) { url = image.url; }
     if (url !== image.url) resized++;
     images.push(url === image.url ? image : {...image, url});
   }

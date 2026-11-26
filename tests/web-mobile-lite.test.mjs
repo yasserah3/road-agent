@@ -89,7 +89,7 @@ test('layout and road scene tags protect their geometry from mobile simplificati
  assert.equal(keepGeometryForPhone(g,[mesh]),true);
  assert.equal(keepGeometryForPhone(g,[roadMesh]),true);
  assert.equal(keepGeometryForPhone(g,[{userData:{}}]),false);
- const pending=new Map([['terrain',{geometry:g,worldScale:1,reorder:true,keep:keepGeometryForPhone(g,[mesh])]]);
+ const pending=new Map([['terrain',{geometry:g,worldScale:1,reorder:true,keep:keepGeometryForPhone(g,[mesh])}]]);
  const packed=await packPhoneMeshes(THREE,pending);
  assert.deepEqual(Object.keys(packed.packs),[],'terrain is excluded from mobile mesh simplification');
 });

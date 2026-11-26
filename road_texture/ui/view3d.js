@@ -1042,8 +1042,11 @@ async function loadImportedScene(result,keep=false){
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
     trafficPanel?.setScene('imported_'+result.id,[]);
-    note('Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.');
-  }finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
+    note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.':'This scene is empty. Use Import objects… to add models to it.');
+    // the page's look layer (polish.js) ends its "opening" state on this, empty scenes included
+    window.dispatchEvent(new CustomEvent('rta-scene-shown',{detail:{id:result.id,name:result.name,objects:result.objects||0}}));
+  }catch(error){window.dispatchEvent(new CustomEvent('rta-scene-failed',{detail:{id:result?.id,message:error.message}}));throw error;}
+  finally{busy=false;$('#btnScene3d').disabled=false;$('#btnScene3dUpdate').disabled=!world;}
 }
 window.openBuildingRoadScene=async result=>{
   if(busy)throw new Error('Wait for the current 3D operation to finish.');
@@ -2794,22 +2797,29 @@ function bakePatch(m){
 // Break up obvious repeated squares with a triangular stochastic blend. Every PBR map
 // uses the same UV-cell hash, so colour, normal, packed metal/roughness, AO and emissive
 // stay registered. No map is rotated, which also keeps tangent-space normal directions valid.
-const STOCHASTIC_TILING_GLSL = `
+// RTA_SAMPLE is textureGrad with the surface's own UV gradients in the fragment shader: the
+// random offsets jump at cell borders, and gradients taken from the offset UVs there would pick
+// the smallest mip level and draw seam lines. (A vertex shader has no gradients: level 0.)
+const stochasticTilingGLSL = fragment => `
 float rtaTileHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
 vec2 rtaTileOffset( vec2 p ) { return vec2( rtaTileHash( p ), rtaTileHash( p + vec2( 19.19, 73.73 ) ) ); }
 vec4 rtaStochasticSample( sampler2D tex, vec2 uv ) {
   vec2 cell = floor( uv ), f = fract( uv );
-  vec4 a, b, c;
+  ${fragment ? 'vec2 gx = dFdx( uv ), gy = dFdy( uv );\n  #define RTA_SAMPLE( t, p ) textureGrad( t, p, gx, gy )' : '#define RTA_SAMPLE( t, p ) textureLod( t, p, 0.0 )'}
+  vec4 a, b, c, result;
   if( f.x + f.y < 1.0 ) {
-    a = texture2D( tex, uv + rtaTileOffset( cell ) );
-    b = texture2D( tex, uv - vec2( 1.0, 0.0 ) + rtaTileOffset( cell + vec2( 1.0, 0.0 ) ) );
-    c = texture2D( tex, uv - vec2( 0.0, 1.0 ) + rtaTileOffset( cell + vec2( 0.0, 1.0 ) ) );
-    return a * ( 1.0 - f.x - f.y ) + b * f.x + c * f.y;
+    a = RTA_SAMPLE( tex, uv + rtaTileOffset( cell ) );
+    b = RTA_SAMPLE( tex, uv - vec2( 1.0, 0.0 ) + rtaTileOffset( cell + vec2( 1.0, 0.0 ) ) );
+    c = RTA_SAMPLE( tex, uv - vec2( 0.0, 1.0 ) + rtaTileOffset( cell + vec2( 0.0, 1.0 ) ) );
+    result = a * ( 1.0 - f.x - f.y ) + b * f.x + c * f.y;
+  } else {
+    a = RTA_SAMPLE( tex, uv - vec2( 1.0, 0.0 ) + rtaTileOffset( cell + vec2( 1.0, 0.0 ) ) );
+    b = RTA_SAMPLE( tex, uv - vec2( 0.0, 1.0 ) + rtaTileOffset( cell + vec2( 0.0, 1.0 ) ) );
+    c = RTA_SAMPLE( tex, uv - vec2( 1.0, 1.0 ) + rtaTileOffset( cell + vec2( 1.0, 1.0 ) ) );
+    result = a * ( 1.0 - f.y ) + b * ( 1.0 - f.x ) + c * ( f.x + f.y - 1.0 );
   }
-  a = texture2D( tex, uv - vec2( 1.0, 0.0 ) + rtaTileOffset( cell + vec2( 1.0, 0.0 ) ) );
-  b = texture2D( tex, uv - vec2( 0.0, 1.0 ) + rtaTileOffset( cell + vec2( 0.0, 1.0 ) ) );
-  c = texture2D( tex, uv - vec2( 1.0, 1.0 ) + rtaTileOffset( cell + vec2( 1.0, 1.0 ) ) );
-  return a * ( 1.0 - f.y ) + b * ( 1.0 - f.x ) + c * ( f.x + f.y - 1.0 );
+  #undef RTA_SAMPLE
+  return result;
 }
 `;
 const stochasticMaterials = new WeakSet();
@@ -2826,19 +2836,19 @@ function stochasticPatch(m){
     STOCHASTIC_MAP_SAMPLE.lastIndex = 0;
     if(STOCHASTIC_MAP_SAMPLE.test(sh.fragmentShader)){
       STOCHASTIC_MAP_SAMPLE.lastIndex = 0;
-      sh.fragmentShader = sh.fragmentShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\nvoid main() {')
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', stochasticTilingGLSL(true) + '\nvoid main() {')
         .replace(STOCHASTIC_MAP_SAMPLE, (_, map, uv) => 'rtaStochasticSample( ' + map + ', ' + uv + ' )');
     }
     const vertexSamples = /texture2D\(\s*displacementMap\s*,\s*(v\w+Uv)\s*\)/g;
     sh.vertexShader = sh.vertexShader.replace('#include <displacementmap_vertex>', THREE.ShaderChunk.displacementmap_vertex);
     if(vertexSamples.test(sh.vertexShader)){
       vertexSamples.lastIndex = 0;
-      sh.vertexShader = sh.vertexShader.replace('void main() {', STOCHASTIC_TILING_GLSL + '\nvoid main() {')
+      sh.vertexShader = sh.vertexShader.replace('void main() {', stochasticTilingGLSL(false) + '\nvoid main() {')
         .replace(vertexSamples, (_, uv) => 'rtaStochasticSample( displacementMap, ' + uv + ' )');
     }
   };
   const priorKey = m.customProgramCacheKey?.bind(m);
-  m.customProgramCacheKey = () => (priorKey ? priorKey() : '') + '-stochastic-tiling-v1';
+  m.customProgramCacheKey = () => (priorKey ? priorKey() : '') + '-stochastic-tiling-v2';
   m.needsUpdate = true;
 }
 

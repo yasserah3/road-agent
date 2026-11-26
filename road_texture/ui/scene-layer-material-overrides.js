@@ -16,7 +16,9 @@ export function applySceneLayerMaterialOverrides(root,layers=[]){
         if(materialCopies.has(source))return materialCopies.get(source);
         let material;
         if(active.includes('specular')&&!source.isMeshPhysicalMaterial){
-          material=new THREE.MeshPhysicalMaterial().copy(source);
+          // MeshPhysicalMaterial.copy reads physical-only fields (clearcoat, sheen…) that a standard
+          // material does not have: copy the standard fields only, the physical ones keep their defaults.
+          material=new THREE.MeshPhysicalMaterial();THREE.MeshStandardMaterial.prototype.copy.call(material,source);
           material.name=source.name;material.userData={...source.userData};
           material.onBeforeCompile=source.onBeforeCompile;material.customProgramCacheKey=source.customProgramCacheKey;
         }else material=source.clone();

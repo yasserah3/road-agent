@@ -106,18 +106,47 @@ class ImportedSceneAPI(RestoredBaseline):
   self.assertTrue(deleted.json()['recoverable'])
   self.assertTrue((Path(self.temporary.name)/'imported-scenes'/sid/'scene.json').exists())
 
- def test_binary_fbx_7500_uses_wide_array_property_headers(self):
+ def test_binary_fbx_7500_widens_node_headers_but_not_array_headers(self):
+  # FBX 7.5+: node record headers are 64-bit; array property headers stay three 32-bit
+  # integers (as Blender's and three.js's FBX readers read them).
   from app.objects import _FBX
   values=struct.pack('<3i',10,20,30)
   start=27
-  node_end=start+25+1+1+1+24+len(values)
-  data=b'Kaydara FBX Binary  '+bytes([0])+struct.pack('<I',7500)
-  data+=struct.pack('<QQQ',node_end,1,0)+bytes([1])+b'A'+b'i'
-  data+=struct.pack('<QQQ',3,0,len(values))+values
+  node_end=start+24+1+1+1+12+len(values)
+  data=b'Kaydara FBX Binary  '+bytes([0])+b'\x1a\x00'+struct.pack('<I',7500)
+  data+=struct.pack('<QQQ',node_end,1,1+12+len(values))+bytes([1])+b'A'+b'i'
+  data+=struct.pack('<III',3,0,len(values))+values
   data+=bytes(25)
   parsed=_FBX(data)
   self.assertEqual(parsed.nodes[0][0],'A')
   np.testing.assert_array_equal(parsed.nodes[0][1][0],np.array([10,20,30],dtype=np.int32))
+
+ def test_binary_fbx_7400_and_7500_read_the_same_mesh(self):
+  # the same mesh written as 7.4 (32-bit node headers) and as 7.5 (64-bit node headers)
+  from app import objects as OB
+  def node(name,props,children=(),wide=False):
+   body=b''.join(children)+((bytes(25) if wide else bytes(13)) if children else b'')
+   head=struct.calcsize('<QQQ' if wide else '<III')+1+len(name)
+   return lambda offset:(lambda end:struct.pack('<QQQ' if wide else '<III',end,len(props),sum(len(p) for p in props))+bytes([len(name)])+name+b''.join(props)+body)(offset+head+sum(len(p) for p in props)+len(body))
+  def array(kind,fmt,values):
+   raw=struct.pack('<%d%s'%(len(values),fmt),*values);return kind+struct.pack('<III',len(values),0,len(raw))+raw
+  def build(version,wide):
+   out=bytearray(b'Kaydara FBX Binary  '+bytes([0])+b'\x1a\x00'+struct.pack('<I',version))
+   def emit(name,props,kids=()):
+    start=len(out);head=24 if wide else 12;out.extend(bytes(head));out.append(len(name));out.extend(name);out.extend(b''.join(props))
+    for k in kids:emit(*k)
+    if kids:out.extend(bytes(25 if wide else 13))
+    struct.pack_into('<QQQ' if wide else '<III',out,start,len(out),len(props),sum(len(p) for p in props))
+   verts=array(b'd','d',[0,0,0, 1,0,0, 0,1,0, 0,0,1]);faces=array(b'i','i',[0,1,-3, 0,2,-4])
+   geom=(b'Geometry',[b'L'+struct.pack('<q',1),b'S'+struct.pack('<I',8)+b'Geometry',b'S'+struct.pack('<I',4)+b'Mesh'],[(b'Vertices',[verts]),(b'PolygonVertexIndex',[faces])])
+   emit(b'Objects',[],[geom]);out.extend(bytes(25 if wide else 13));return bytes(out)
+  read=lambda data:OB._FBX(data)
+  for version,wide in ((7400,False),(7500,True)):
+   parsed=read(build(version,wide))
+   geometry=[n for n in parsed.nodes[0][2] if n[0]=='Geometry'][0]
+   kids={k[0]:k[1][0] for k in geometry[2]}
+   np.testing.assert_array_equal(kids['Vertices'],np.array([0,0,0,1,0,0,0,1,0,0,0,1],dtype=np.float64))
+   np.testing.assert_array_equal(kids['PolygonVertexIndex'],np.array([0,1,-3,0,2,-4],dtype=np.int32))
 
 
  def test_scene_layer_material_overrides_are_saved_per_layer_and_range_checked(self):

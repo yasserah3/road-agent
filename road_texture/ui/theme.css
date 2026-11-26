@@ -190,13 +190,13 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
   .btn:hover:not(:disabled){ transform:none; }
 }
 
-/* ---------- less text: notes that must stay (status written by the app) show two quiet lines,
-   the rest on hover or focus; warnings and errors stay whole */
+/* ---------- less text: notes that must stay (status written by the app) show two quiet lines;
+   the rest shows in a tooltip after a second's hover (truncation-tips.js) or on keyboard focus.
+   Warnings and errors stay whole. Nothing grows on hover. */
 .panel .note:not(.bad):not(.warn):not(.rta-folded):not(:has(input,select,button)){
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
   transition:color var(--t) var(--ease);
 }
-.panel .note:not(.bad):not(.warn):not(.rta-folded):not(:has(input,select,button)):hover,
 .panel .note:not(.bad):not(.warn):not(.rta-folded):not(:has(input,select,button)):focus-within{ -webkit-line-clamp:unset; line-clamp:unset; color:var(--ink); }
 .note.bad{ color:#fca5a5; }
 
@@ -395,10 +395,10 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
 body:has(#pane-view3d:not([hidden])) #infoTitle::after{ content:" · 2D texture"; color:var(--faint); font-weight:400; }
 /* ---------- layer thumbnails a little shorter, so the Layers grid fits above the bottom row */
 .layer .preview{ aspect-ratio:2 / 1; }
-/* ---------- Prime slots: one line of description each (all of it on hover or focus), so Train on
+/* ---------- Prime slots: one line of description each (all of it in a tooltip, or on focus), so Train on
    pairs stays above the fold on a 720 px screen */
 #primeList .imgrow-s{ display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; line-clamp:1; overflow:hidden; }
-#primeList .imgrow:hover .imgrow-s,#primeList .imgrow:focus-within .imgrow-s{ -webkit-line-clamp:unset; line-clamp:unset; }
+#primeList .imgrow:focus-within .imgrow-s{ -webkit-line-clamp:unset; line-clamp:unset; }
 
 /* =================================================================== round 5 */
 /* ---------- each tab's main action in a footer pinned to the foot of its column: always in reach,
@@ -472,3 +472,54 @@ dialog.rta-import .rta-into-opt{ flex-direction:row; align-items:flex-start; gap
 #genVp.rta-drawing,#genVp.rta-drawing canvas{ cursor:crosshair; }
 #view3d.rta-drawing,#view3d.rta-drawing canvas{ cursor:crosshair; }
 .rta-park-map .grab{ cursor:pointer; }
+/* the full text of cut-short text (truncation-tips.js): the help tooltip's look, wider, no buttons */
+.rta-tip.rta-trunc{ max-width:min(420px, calc(100vw - 16px)); white-space:pre-wrap; overflow-wrap:anywhere; pointer-events:none; }
+/* Datasmith: the assets folder the import needs (imported-scene-editor.js, datasmith-package.js) */
+.rta-ds{ border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:10px 0 12px; background:rgba(129,140,248,.06); }
+.rta-ds h3{ margin:0 0 4px; font-size:12.5px; font-weight:600; color:var(--ink); }
+.rta-ds p{ margin:0 0 8px; font-size:12px; line-height:1.45; color:var(--muted); }
+.rta-ds p b{ color:var(--ink); font-weight:600; overflow-wrap:anywhere; }
+.rta-ds-row{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.rta-ds-state{ font-size:12px; line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+.rta-ds-state[data-kind=need]{ color:#fcd34d; } .rta-ds-state[data-kind=ok]{ color:#86efac; } .rta-ds-state[data-kind=bad]{ color:#fca5a5; }
+
+/* ---------- smart cleanup: small header button on the right, result card under it */
+.rta-clean{ position:relative; display:flex; align-items:center; margin-left:4px; }
+.rta-clean-btn{
+  display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px;
+  border:1px solid var(--line); border-radius:var(--r-sm); background:transparent;
+  color:var(--muted); font:inherit; font-size:12.5px; cursor:pointer;
+  transition:color var(--t-fast) var(--ease),border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease);
+}
+.rta-clean-btn:hover{ color:var(--ink); border-color:#3a4a6b; background:rgba(148,163,184,.06); }
+.rta-clean-btn:focus-visible{ outline:2px solid var(--sel-line); outline-offset:2px; }
+.rta-clean-btn[aria-busy="true"]{ cursor:progress; color:var(--ink); }
+.rta-clean-btn[aria-busy="true"] svg{ animation:rta-clean-sweep .9s var(--ease) infinite alternate; transform-origin:30% 80%; }
+@keyframes rta-clean-sweep{ from{ transform:rotate(-14deg); } to{ transform:rotate(10deg); } }
+.rta-clean-pop{
+  position:fixed; z-index:1000; width:280px; padding:12px 14px;
+  background:var(--panel-2); border:1px solid var(--line); border-radius:var(--r-md); box-shadow:var(--shadow);
+  font-size:12.5px; color:var(--ink); animation:rta-rise var(--t) var(--ease) both;
+}
+.rta-clean-pop b{ display:block; font-size:13px; margin-bottom:4px; }
+.rta-clean-pop .rta-clean-sub{ display:block; color:var(--muted); line-height:1.45; }
+.rta-clean-pop ul{ list-style:none; margin:6px 0 0; padding:0; display:grid; gap:4px; }
+.rta-clean-pop li{ display:flex; justify-content:space-between; gap:12px; color:var(--muted); }
+.rta-clean-pop li em{ font-style:normal; color:var(--ink); font-variant-numeric:tabular-nums; }
+@media (prefers-reduced-motion:reduce){ .rta-clean-btn[aria-busy="true"] svg,.rta-clean-pop{ animation:none; } }
+
+/* ---------- delete a scene: the import window's look, two choices, the risky one in coral */
+dialog.rta-del{ width:min(440px,94vw); }
+dialog.rta-del h2{ overflow-wrap:anywhere; }
+dialog.rta-del .rta-del-what{ margin:2px 0 14px; color:var(--muted); font-size:12.5px; }
+dialog.rta-del .rta-del-choice{ grid-template-columns:1fr; }
+dialog.rta-del .rta-into-opt small{ white-space:normal; line-height:1.4; }
+dialog.rta-del .rta-del-forever:has(input:checked){ background:rgba(248,113,113,.10); border-color:rgba(248,113,113,.75); box-shadow:inset 0 0 0 1px rgba(248,113,113,.75); }
+dialog.rta-del .rta-del-forever input{ accent-color:#f87171; }
+dialog.rta-del .btn-row{ display:flex; justify-content:flex-end; gap:8px; }
+dialog.rta-del .btn-row > .btn{ width:auto; min-width:112px; padding:8px 14px; border-radius:var(--r-sm); }
+dialog.rta-del .rta-del-go{ background:#3b2330; color:#fecaca; border:1px solid rgba(248,113,113,.55); transition:background-color var(--t) var(--ease),color var(--t) var(--ease); }
+dialog.rta-del .rta-del-go:hover{ background:#4a2733; }
+dialog.rta-del.is-forever .rta-del-go{ background:#dc2626; color:#fff; border-color:#ef4444; }
+dialog.rta-del.is-forever .rta-del-go:hover{ background:#b91c1c; }
+dialog.rta-del .btn:focus-visible{ outline:2px solid #818cf8; outline-offset:2px; }

@@ -20,7 +20,8 @@ test('camera rotation refreshes the frustum during orbit instead of waiting for 
  const scene=new THREE.Scene(),root=new THREE.Group();root.userData.road_object={id:'turn-in'};root.position.set(18,0,-20);root.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial()));scene.add(root);
  const visible=new Map([['turn-in',true]]),selection={list:()=>[{id:'turn-in'}],roots:()=>[root],setCulled(id,hidden){visible.set(id,!hidden);}};
  const camera=new THREE.PerspectiveCamera(60,1,.1,1000);camera.position.set(0,0,0);camera.lookAt(0,0,-1);camera.updateMatrixWorld();
- const c=createMobileSceneCuller(THREE,selection,{updateInterval:50,batchSize:1});
+ // no always-kept zone (55 m), cell padding (24 m) or edge margin: this tests the frustum alone
+ const c=createMobileSceneCuller(THREE,selection,{updateInterval:50,batchSize:1,nearKeep:0,padding:0,transitionDistance:0});
  assert.equal(c.update(0,camera),true);assert.equal(visible.get('turn-in'),false);
  camera.lookAt(18,0,-20);camera.updateMatrixWorld();
  assert.equal(c.update(50,camera),true);assert.equal(visible.get('turn-in'),true,'object entering the camera view is revealed during orbit');
@@ -37,10 +38,11 @@ test('three metre view-edge margin keeps nearby off-screen objects resident',()=
 });
 test('culler applies large scenes in bounded batches and accepts a new quality distance',()=>{
  const f=fixture(),c=createMobileSceneCuller(THREE,f.selection,{updateInterval:50,batchSize:1});
+ // three cells (the side building and the road share one): one cell per update
+ assert.equal(c.stats.cells,3);
  assert.equal(c.update(0,f.camera),true);assert.equal(c.pending,true);
  assert.equal(c.update(50,f.camera),true);assert.equal(c.pending,true);
- assert.equal(c.update(100,f.camera),true);assert.equal(c.pending,true);
- assert.equal(c.update(150,f.camera),true);assert.equal(c.pending,false);
+ assert.equal(c.update(100,f.camera),true);assert.equal(c.pending,false);
  c.setMaxDistance(700);assert.equal(c.stats.maxDistance,700);assert.equal(c.pending,true);
  assert.equal(c.update(200,f.camera),true);c.dispose();
 });

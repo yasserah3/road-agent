@@ -6,6 +6,7 @@ import {openObjectMaterials} from './object-materials.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
 import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
+import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,resolveAssetsFileList,packDatasmith,describeSize} from './datasmith-package.js';
 
 const roleNames={building:'Buildings',street:'Streets',asset:'Assets',layout:'Layout surfaces'};
 const BUILDING_HINT='Buildings can contain several separate buildings. You will review the suggested groups next. Use the separate Layout tab for an image and plane.';
@@ -59,9 +60,15 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
 #sceneImportType::backdrop{background:#0009}#sceneImportType h2{margin:0 0 12px;font-size:20px}#sceneImportType label{display:block;margin-top:14px;font-weight:500}#sceneImportType p{color:var(--ink,#e4e7ea);line-height:1.5;overflow-wrap:anywhere}#sceneImportType .btn-row{justify-content:flex-end;margin-top:18px}
 #importedSceneLayers details{border:1px solid var(--line);padding:8px;margin:8px 0;border-radius:6px}#importedSceneLayers summary{font-size:12px;cursor:pointer}#importedSceneLayers label{display:block;font-size:11px;margin:6px 0}#importedSceneLayers .scene-transform{display:grid;grid-template-columns:1fr 1fr;gap:5px}#importedSceneLayers .btn-row{flex-wrap:wrap}#importedSceneLayers .scene-material-overrides{border-top:1px solid var(--line);margin-top:8px;padding-top:7px}#importedSceneLayers .scene-material-overrides>label{display:flex;align-items:center;gap:7px;font-size:12px;margin:2px 0 7px}#importedSceneLayers .scene-material-overrides{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:8px;row-gap:2px}#importedSceneLayers .scene-material-overrides>label{grid-column:1/-1}#importedSceneLayers .scene-material-overrides .scene-material-row{display:flex;min-width:0;align-items:center;justify-content:space-between;gap:6px;margin:2px 0}#importedSceneLayers .scene-material-overrides .scene-material-row label{display:flex;align-items:center;gap:4px;margin:0;white-space:nowrap;font-size:11px}#importedSceneLayers .scene-material-overrides .scene-material-row .note{display:none}#importedSceneLayers .scene-material-overrides input[type=number]{width:54px;min-width:0;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:4px;font-size:11px}#importedSceneLayers .scene-material-overrides input:disabled{opacity:.45}@media(max-width:420px){#importedSceneLayers .scene-material-overrides{grid-template-columns:1fr}#importedSceneLayers .scene-material-overrides>label{grid-column:1}#importedSceneLayers .scene-material-overrides .scene-material-row{justify-content:flex-start}#importedSceneLayers .scene-material-overrides .scene-material-row input[type=number]{width:70px}}
 `;document.head.append(style);
- const deleteDialog=document.createElement('dialog');deleteDialog.id='deleteImportedSceneDialog';deleteDialog.innerHTML='<h2>Delete imported scene?</h2><p data-scene-name></p><label class="note"><input type="checkbox" data-delete-files> Also permanently delete all related scene data and files</label><p class="note">When unchecked, the scene is hidden and can be restored. When checked, its scene folder, import files, generated scene files, scene-owned objects, plan image and related saved data are permanently deleted.</p><div class="btn-row"><button type="button" data-cancel>Cancel</button><button type="button" data-confirm>Delete scene</button></div>';
- const deleteStyle=document.createElement('style');deleteStyle.textContent='#deleteImportedSceneDialog{width:440px;max-width:90vw;background:var(--panel,#262b30);color:var(--ink,#e4e7ea);border:1px solid var(--line,#56616b);border-radius:10px;padding:20px}#deleteImportedSceneDialog::backdrop{background:#000a}#deleteImportedSceneDialog h2{margin:0 0 12px}#deleteImportedSceneDialog p{line-height:1.5;font-size:12px}#deleteImportedSceneDialog label{display:flex;gap:8px;align-items:flex-start;margin:14px 0}#deleteImportedSceneDialog .btn-row{justify-content:flex-end;gap:8px}#deleteImportedSceneDialog button{padding:8px 12px}#deleteImportedSceneDialog [data-confirm]{background:#9b3434;color:white;border:1px solid #c45b5b;border-radius:5px}';
- document.head.append(deleteStyle);document.body.append(deleteDialog);
+ const deleteDialog=document.createElement('dialog');deleteDialog.id='deleteImportedSceneDialog';deleteDialog.className='rta-import rta-del';deleteDialog.setAttribute('aria-labelledby','rtaDelTitle');deleteDialog.setAttribute('aria-describedby','rtaDelWhat');
+ deleteDialog.innerHTML='<h2 id="rtaDelTitle">Delete <span data-scene-name></span>?</h2><p class="rta-del-what" id="rtaDelWhat" data-scene-what></p>'
+  +'<fieldset class="rta-into rta-del-choice"><legend>Its files</legend>'
+  +'<label class="rta-into-opt"><input type="radio" name="rtaDelMode" data-keep-files checked><span><b>Keep for recovery</b><small>Undo brings it back. Cleanup removes the files after 7 days.</small></span></label>'
+  +'<label class="rta-into-opt rta-del-forever"><input type="radio" name="rtaDelMode" data-delete-files><span><b>Delete forever</b><small>Scene, its own objects, imports and plan. No undo.</small></span></label></fieldset>'
+  +'<div class="btn-row"><button type="button" class="btn secondary" data-cancel>Cancel</button><button type="button" class="btn rta-del-go" data-confirm>Delete scene</button></div>';
+ const deleteSync=()=>{const forever=deleteDialog.querySelector('[data-delete-files]').checked;deleteDialog.classList.toggle('is-forever',forever);deleteDialog.querySelector('[data-confirm]').textContent=forever?'Delete forever':'Delete scene';};
+ deleteDialog.addEventListener('change',deleteSync);
+ document.body.append(deleteDialog);
  const $=id=>panel.querySelector('#'+id),status=text=>$('importedSceneStatus').textContent=text;let current=null,busy=false,selectedLayer=null,lastDeletedScene=null;
  const lock=value=>{busy=value;layerWindow.setBusy(value);panel.querySelectorAll('button,input,select').forEach(n=>n.disabled=value);$('deleteImportedScene').disabled=value||!current||$('importedSceneChoice').value!==current.id;$('deleteImportedScene').title=current?'Delete open scene: '+current.name:'Open a scene first';};
  const run=async work=>{if(busy)return;lock(true);try{await work();}catch(e){status(e.message);onError(e.message);}finally{lock(false);}};
@@ -133,7 +140,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
     b('Remove',()=>run(async()=>{await show(await post('/api/imported-scenes/'+current.id+'/foliage/'+g.id,{revision:current.revision,remove:true}),true);})));
    return row;}));
  }
- $('deleteImportedScene').onclick=()=>{if(!current)return;const scene=current;deleteDialog.querySelector('[data-scene-name]').textContent='You are about to delete “'+scene.name+'”. Choose whether to keep its files for recovery or permanently remove them.';deleteDialog.querySelector('[data-delete-files]').checked=false;deleteDialog.showModal();};
+ $('deleteImportedScene').onclick=()=>{if(!current)return;const scene=current;deleteDialog.querySelector('[data-scene-name]').textContent='“'+scene.name+'”';const count=(scene.items||[]).length;deleteDialog.querySelector('[data-scene-what]').textContent=count?count+(count===1?' object':' objects')+' in this scene.':'This scene is empty.';deleteDialog.querySelector('[data-delete-files]').checked=false;deleteDialog.querySelector('[data-keep-files]').checked=true;deleteSync();deleteDialog.showModal();deleteDialog.querySelector('[data-cancel]').focus();};
  deleteDialog.querySelector('[data-cancel]').onclick=()=>deleteDialog.close();
  deleteDialog.addEventListener('cancel',e=>{e.preventDefault();deleteDialog.close();});
  deleteDialog.querySelector('[data-confirm]').onclick=()=>{if(!current){deleteDialog.close();return;}const scene=current,deleteFiles=deleteDialog.querySelector('[data-delete-files]').checked;deleteDialog.close();run(async()=>{const name=scene.name,wasOnRoad=onRoad(scene);lastDeletedScene=deleteFiles?null:scene.id;await post('/api/imported-scenes/'+scene.id+'/delete',{revision:scene.revision,delete_files:deleteFiles});current=null;selectedLayer=null;$('restoreImportedScene').hidden=deleteFiles;renderLayers();$('importedSceneName').value='';try{if(wasOnRoad)await road.show(null);else await openScene({id:null,name:'No imported scene',items:[],layers:[],objects:0},false);}catch{onError('Scene deleted. The 3D renderer is unavailable.');}await refreshList();status(deleteFiles?'Deleted scene “'+name+'” and permanently removed its related files and data.':'Deleted scene “'+name+'”. Its files remain available for recovery.');});};
@@ -141,15 +148,22 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  $('importedSceneChoice').onchange=()=>{$('deleteImportedScene').disabled=!current||$('importedSceneChoice').value!==current.id;};
  $('renameImportedScene').onclick=()=>{if(current)run(()=>save(current.items));else status('Create or open an imported scene first.');};
  $('newImportedScene').onclick=()=>run(newScene);$('openImportedScene').onclick=()=>run(async()=>{if($('importedSceneChoice').value)await show(await request('/api/imported-scenes/'+$('importedSceneChoice').value),false);});
- $('importSceneObjects').onclick=()=>{if(busy)return;const input=document.createElement('input');input.type='file';input.accept='.glb,.obj,.fbx,.udatasmith,.zip';input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();};
+ // Chrome and Edge: the file picker returns a handle too, so a Datasmith scene's assets folder can
+ // be chosen in a folder window that opens where the .udatasmith file is
+ const MODEL_TYPES='.glb,.obj,.fbx,.udatasmith,.zip';
+ $('importSceneObjects').onclick=async()=>{if(busy)return;
+  if(window.showOpenFilePicker){try{const [handle]=await window.showOpenFilePicker({id:'rta-import-model',types:[{description:'3D models and Datasmith scenes',accept:{'application/octet-stream':MODEL_TYPES.split(',')}}]});chooseType(await handle.getFile(),handle);}catch(e){if(e.name!=='AbortError')status(e.message);}return;}
+  const input=document.createElement('input');input.type='file';input.accept=MODEL_TYPES;input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();};
  // the import window: what the file is, where it goes (a new scene of its own, the open imported
  // scene, or on top of the generated road scene) and how it is read
- function chooseType(file){
+ function chooseType(file,fileHandle=null){
   const kind=road?.kind?.()||'none';
   const here=kind==='road'?{value:'road',title:'This road scene',sub:'On top of the generated road',tip:'Adds the objects to the road scene you see, where they stand in the file. They stay on the road when it is rebuilt and go out with its web export. They are kept as the saved scene “Road objects”.'}
     :kind==='imported'&&current?{value:'current',title:'Current scene',sub:current.name,tip:'Adds the objects to the open imported scene, next to what it already has.'}:null;
   const dialog=document.createElement('dialog');dialog.id='sceneImportType';dialog.className='rta-import';dialog.setAttribute('aria-labelledby','sceneImportTitle');
   dialog.innerHTML='<h2 id="sceneImportTitle">Import into 3D scene</h2><p class="rta-import-file" data-id="file"></p>'
+   +(isDatasmith(file.name)?'<section class="rta-ds" data-id="ds" aria-labelledby="rtaDsTitle"><h3 id="rtaDsTitle">Datasmith assets</h3><p>Its geometry and textures are in the folder <b data-id="dsName"></b>, next to the file.</p>'
+     +'<div class="rta-ds-row"><button type="button" class="btn secondary" data-id="dsPick"></button><span class="rta-ds-state" data-id="dsState" role="status" aria-live="polite"></span></div></section>':'')
    +'<fieldset class="rta-into" data-id="into"><legend>Import into</legend>'
    +'<label class="rta-into-opt" data-id="optNew"><input type="radio" name="rtaInto" value="new"><span><b>New scene</b><small>A scene of its own</small></span></label>'
    +(here?'<label class="rta-into-opt" data-id="optHere"><input type="radio" name="rtaInto" value="'+here.value+'"><span><b data-id="hereTitle"></b><small data-id="hereSub"></small></span></label>':'')
@@ -160,6 +174,34 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
    +'<div class="btn-row"><button class="btn secondary" data-id="cancel">Cancel</button><button class="btn" data-id="import">Review import</button></div>';
   const at=id=>dialog.querySelector('[data-id="'+id+'"]');
   at('file').textContent=file.name;
+  // Datasmith: the import waits for the assets folder, found and checked here, then packed with the scene
+  let datasmithAssets=null;
+  if(isDatasmith(file.name)){
+   const folder=assetsFolderName(file.name);at('dsName').textContent=folder;at('dsPick').textContent='Choose '+folder+' folder…';
+   at('dsPick').title='Pick the folder '+folder+' (or the folder holding both it and '+file.name+'). Its files are packed with the scene for the import.';
+   const state=(text,kind='')=>{at('dsState').textContent=text;at('dsState').dataset.kind=kind;};
+   const ready=()=>{at('import').disabled=!datasmithAssets;};
+   state('Needed before the import.','need');
+   at('dsPick').onclick=async()=>{
+    try{
+     let found;
+     if(window.showDirectoryPicker){
+      let chosen;try{chosen=await window.showDirectoryPicker({id:'rta-datasmith-assets',mode:'read',...(fileHandle?{startIn:fileHandle}:{})});}catch(e){if(e.name==='AbortError')return;throw e;}
+      const dir=await resolveAssetsDirectory(chosen,file.name);state('Reading '+dir.name+'…');
+      found={name:dir.name,files:await filesOfDirectory(dir.handle)};
+     }else{
+      found=await new Promise((resolve,reject)=>{const input=document.createElement('input');input.type='file';input.webkitdirectory=true;input.hidden=true;document.body.append(input);
+       input.onchange=()=>{input.remove();try{resolve(resolveAssetsFileList([...input.files],file.name));}catch(e){reject(e);}};input.addEventListener('cancel',()=>{input.remove();resolve(null);});input.click();});
+      if(!found)return;
+     }
+     if(!found.files.length)throw new Error(found.name+' is empty. Export the Datasmith scene again with its assets.');
+     const bytes=found.files.reduce((n,f)=>n+f.file.size,0);
+     datasmithAssets=found.files;state(found.name+' · '+found.files.length.toLocaleString()+' files · '+describeSize(bytes),'ok');at('dsPick').textContent='Choose another folder…';
+    }catch(e){datasmithAssets=null;state(e.message,'bad');}
+    ready();
+   };
+   ready();
+  }
   at('optNew').title=here?'Starts a separate saved scene with only these objects. The 3D view shows it in place of the current one, which stays saved.':'Starts a saved scene with only these objects.';
   if(here){at('optHere').title=here.tip;at('hereTitle').textContent=here.title;at('hereSub').textContent=here.sub;}
   at('scale').title='Extra scale on top of the file’s own units: 0.01 for centimetres, 0.001 for millimetres.';
@@ -177,7 +219,9 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   at('type').onchange=fit;fit();
   document.body.append(dialog);dialog.showModal();
   const close=()=>{dialog.close();dialog.remove();};at('cancel').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-  at('import').onclick=()=>{const role=at('type').value,scale=at('scale').value,into=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';close();run(async()=>{
+  at('import').onclick=()=>{const role=at('type').value,scale=at('scale').value,into=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';const assets=datasmithAssets,sceneName=file.name;close();run(async()=>{
+   // a Datasmith scene and its assets folder go to the server as one package (the scene file name names the scene)
+   if(isDatasmith(sceneName)){if(!assets)throw new Error('Choose the '+assetsFolderName(sceneName)+' folder first.');status('Packing '+sceneName+' with '+assetsFolderName(sceneName)+'…');file=await packDatasmith(file,assets,text=>status(text));}
    if(into==='new')await newScene(file.name.replace(/\.[^.]+$/,'')||'Imported scene');else if(into==='road')await roadScene();else if(!current)await newScene();
    if(role==='foliage'){await importPlants(file,scale);return;}
    const staged=await importSceneFile(current.id,file,{role,scale},status);status('Review the import groups.');const groups=await reviewSceneImport(staged);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};

@@ -20,13 +20,21 @@
     const host = doc.getElementById('view3d'), msg = doc.getElementById('view3dMsg'), loaded = doc.getElementById('btnPhoto');
     const box = host && host.parentElement; if (!box) return;
     const el = doc.createElement('div'); el.className = 'rta-empty'; el.setAttribute('aria-hidden', 'true');
-    el.innerHTML = '<div><b>No scene yet</b>Open a saved scene, or Generate 3D scene from your last texture.</div>';
+    el.innerHTML = '<div><b>No scene yet</b><span>Open a saved scene, or Generate 3D scene from your last texture.</span></div>';
     box.append(el);
+    // an opened scene with no objects says so (Render photo stays off for it, so it would read as none)
+    let emptyScene = null;
+    window.addEventListener('rta-scene-shown', e => { emptyScene = e.detail && !e.detail.objects ? e.detail : null; update(); });
+    window.addEventListener('rta-scene-failed', () => { emptyScene = null; update(); });
     // shown while nothing is loaded (Render photo stays off until a scene is), nothing is being
     // built and the viewer has no message of its own
     const update = () => {
       const empty = !!(loaded && loaded.disabled) && !(msg && msg.textContent.trim()) && !host.classList.contains('rta-loading')
         && !doc.body.classList.contains('rta-working');
+      if (emptyScene && !(loaded && loaded.disabled)) emptyScene = null;            // objects arrived
+      const b = el.querySelector('b'), span = el.querySelector('span');
+      if (emptyScene) { b.textContent = 'This scene is empty'; span.textContent = 'Import objects… adds models to it.'; }
+      else { b.textContent = 'No scene yet'; span.textContent = 'Open a saved scene, or Generate 3D scene from your last texture.'; }
       if (el.hidden === empty) el.hidden = !empty;
     };
     if (loaded) new MutationObserver(update).observe(loaded, {attributes: true, attributeFilter: ['disabled']});
@@ -171,6 +179,9 @@
       watch = new MutationObserver(() => { if (!loaded.disabled) end(true); });
       watch.observe(loaded, {attributes: true, attributeFilter: ['disabled']});
       if (!was) setTimeout(() => end(true), 1500);       // a scene was shown already: Render photo stays on
+      // the 3D tab says when the scene is shown (an empty one too: Render photo stays off) or failed
+      const shown = () => end(true), failed = () => end(false);
+      window.addEventListener('rta-scene-shown', shown, {once: true}); window.addEventListener('rta-scene-failed', failed, {once: true});
       if (status) new MutationObserver((_, o) => { if (/could not|failed|error/i.test(status.textContent)) { o.disconnect(); end(false); } }).observe(status, {childList: true, characterData: true, subtree: true});
       timer = setTimeout(() => end(true), 120000);
     }, true);
@@ -178,7 +189,9 @@
   }
 
   // ---- the 3D tab's bottom card: the scene's own summary
-  let card = null;
+  let card = null, openEmpty = null;
+  window.addEventListener('rta-scene-shown', e => { openEmpty = e.detail && !e.detail.objects ? e.detail : null; if (card) sceneCard(); });
+  window.addEventListener('rta-scene-failed', () => { openEmpty = null; if (card) sceneCard(); });
   function sceneCard() {
     const info = doc.querySelector('.bottom .panel.info'); if (!info) return;
     if (!card) {
@@ -192,7 +205,7 @@
       const plants = doc.getElementById('plantsPanel'); if (plants) new MutationObserver(again).observe(plants, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
       doc.getElementById('bakeOn')?.addEventListener('change', again);
     }
-    const loaded = doc.getElementById('btnPhoto'), shown = !!(loaded && !loaded.disabled);
+    const loaded = doc.getElementById('btnPhoto'), shown = !!(loaded && !loaded.disabled) || !!openEmpty;
     const choice = doc.getElementById('importedSceneChoice'), opt = choice && choice.selectedOptions[0];
     const objects = (doc.getElementById('importedSceneLayerCount')?.textContent.match(/(\d[\d,]*)\s+objects?/) || [])[1];
     const plantsPanel = doc.getElementById('plantsPanel'), stats = plantsPanel && !plantsPanel.hidden && plantsPanel.querySelector('[data-stats]')?.textContent || '';
@@ -201,7 +214,7 @@
     const onRoad = window.roadObjects?.kind?.() === 'road', extra = onRoad ? window.roadObjects.doc?.() : null;
     const rows = [
       ['Scene', !shown ? 'none yet' : onRoad ? 'road scene' : (opt && opt.value ? (opt.dataset.rtaName || opt.textContent) : 'shown')],
-      ['Objects', !shown ? '—' : onRoad ? (extra && extra.objects ? `${extra.objects} imported on the road` : 'from the road build') : objects || '—'],
+      ['Objects', openEmpty && !(loaded && !loaded.disabled) ? 'none yet' : !shown ? '—' : onRoad ? (extra && extra.objects ? `${extra.objects} imported on the road` : 'from the road build') : objects || '—'],
       ['Plants', shown && stats ? stats.split(':')[0] : '—'],
       ['Baked light', !bake || bake.disabled ? 'none' : bake.checked ? 'on' : 'off'],
       ['Export', exportWhy ? exportWhy.replace(/ first.*$/, '').replace(/^Open or generate a scene$/, 'needs a scene').replace(/^Name the project$/, 'needs a project name') : 'ready'],
