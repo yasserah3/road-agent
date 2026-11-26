@@ -18,6 +18,8 @@ test('tiled original materials use one stochastic UV pattern for all PBR map sam
   assert.match(viewer,/stochasticPatch\(m\)/);
   for(const channel of ['map','normalMap','roughnessMap','metalnessMap','aoMap','emissiveMap','alphaMap','specularColorMap','bumpMap'])
     assert.ok(viewer.includes(channel),channel+' sampling is covered');
-  assert.match(viewer,/return a \* \( 1\.0 - f\.x - f\.y \) \+ b \* f\.x \+ c \* f\.y/);
+  assert.match(viewer,/a \* \( 1\.0 - f\.x - f\.y \) \+ b \* f\.x \+ c \* f\.y/);
+  // samples use the surface UV gradients, so tile borders draw no mip seams
+  assert.match(viewer,/textureGrad\( t, p, gx, gy \)/);
   assert.match(viewer,/rtaStochasticSample\( /);
 });
