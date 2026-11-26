@@ -204,7 +204,11 @@ function init(){
   renderPass = new RenderPass(scene, camera);
   gtao = new GTAOPass(scene, camera, 1, 1);
   gtao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.0, samples: 16 });
-  gtao.blendIntensity = 0.9;
+  // Not drawn over the view: as a screen effect over the finished picture it darkened sunlit
+  // surfaces too (whole objects, not only where they meet), and the exported HTML has none, so
+  // the view never matched the file. Contact shadows come from Baked light, the same in both.
+  // It runs only for depth of field, which reads its depth.
+  gtao.blendIntensity = 0; gtao.enabled = DOF.on;
   bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.4, 4.0);
   // the glow is blurred over the whole picture: one invalid pixel (not a number, or
   // infinite) would spread through it and blacken everything, so it never gets in
@@ -213,7 +217,7 @@ function init(){
     'vec4 texel = texture2D( tDiffuse, vUv );\n' + SANE_GLSL.replace(/c\b/g, 'texel.rgb'));
   hp.needsUpdate = true;
   composer.addPass(renderPass); composer.addPass(gtao); composer.addPass(dof); composer.addPass(bloom); composer.addPass(look);
-  dof.depth = gtao.depthTexture; dof.camera = camera; dof.enabled = DOF.on;
+  dof.depth = gtao.depthTexture; dof.camera = camera; dof.enabled = DOF.on; gtao.enabled = DOF.on;
   // the pools of lamp light are painted on, not surfaces: left out of the contact shadows
   const hide = gtao._overrideVisibility.bind(gtao);
   gtao._overrideVisibility = function(){
@@ -2983,7 +2987,7 @@ function applyBake(){
   }
   // the lamps' painted pools and the contact shadows are in the bake already
   if(lamps) lamps.glows.visible = lamps.level > 0 && !b;
-  if(gtao) gtao.blendIntensity = b ? 0.4 : 0.9;
+  if(gtao) gtao.blendIntensity = 0;
   bakeNote();
 }
 
@@ -3847,7 +3851,7 @@ const showDof = () => {
 };
 const dofChanged = () => {
   saveDof(); showDof();
-  dof.enabled = DOF.on;
+  dof.enabled = DOF.on; if(gtao) gtao.enabled = DOF.on;
   if(photo && photo.on) stopPhoto('Depth of field changed: back to the live view (Render photo traces it again).');
 };
 showDof();
