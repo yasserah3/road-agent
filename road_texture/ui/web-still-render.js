@@ -40,11 +40,14 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
   // gone well away from that area or zoomed far out, not on each turn of the camera.
   const region = {centre: new THREE.Vector3(), radius: 0};
   const reach = () => { const f = focus?.(); const d = f ? camera.position.distanceTo(f) : camera.position.y; return Math.min(3000, Math.max(150, 2.5 * Math.max(0, d) + 120)); };
-  const regionStale = () => !region.radius || camera.position.distanceTo(region.centre) > region.radius * 0.3 || reach() > region.radius * 1.5;
+  // built once for the whole scene: moving the camera never builds it again (that froze the view)
+  const regionStale = () => !region.radius;
   const sphere = new THREE.Sphere();
   const outside = o => { const g = o.geometry; if (!g) return false; if (!g.boundingSphere) g.computeBoundingSphere(); sphere.copy(g.boundingSphere).applyMatrix4(o.matrixWorld); return sphere.center.distanceTo(region.centre) - sphere.radius > region.radius; };
   // the visitor's own choice, kept on this computer: ray tracing when the camera rests, on or off
-  try { const saved = localStorage.getItem('rta-still-render'); if (saved === 'off') enabled = false; } catch (_) {}
+  // off until the visitor turns it on (its one-time build pauses the view for a moment)
+  enabled = false;
+  try { if (localStorage.getItem('rta-still-render') === 'on') enabled = true; } catch (_) {}
   const last = new THREE.Matrix4(), size = new THREE.Vector2();
   // Not on software graphics (SwiftShader, llvmpipe): the tracer's shader takes minutes there and
   // can crash the graphics process. Nor after the graphics context was ever lost on this page.
@@ -141,10 +144,10 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
       await libraries();
       const key = keyOfScene();
       if (key !== builtKey || !extra || regionStale()) {
-        region.centre.copy(camera.position); region.radius = reach();
+        region.centre.copy(camera.position); region.radius = Infinity;
         if (extra) { scene.remove(extra); extra.traverse(o => o.geometry?.dispose()); extra = null; }
         extra = instancesAsMeshes(); scene.add(extra);
-        say('Preparing the render: building the ray-tracing structure…');
+        say('Preparing the render (once): building the ray-tracing structure…');
         // the merged copies are for the tracer only: the live view keeps drawing the instances
         // built here (the async build needs a web worker the single-file viewer does not have);
         // one frame first so the badge shows while it works
