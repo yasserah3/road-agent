@@ -26,7 +26,7 @@ export function sceneKey(scene, extra = null) {
   return String(h >>> 0);
 }
 
-export function createStillRender(THREE, {renderer, scene, camera, present, load, mobile = false, busy = () => false, focus = null, host = document.body}) {
+export function createStillRender(THREE, {renderer, scene, camera, present, load, mobile = false, busy = () => false, focus = null, grade = () => null, host = document.body}) {
   const settings = mobile
     ? {auto: false, pixels: 0.4e6, target: 96, denoiseAt: [12, 48, 96], tiles: 4, triangles: 1e5}
     : {auto: true, pixels: 1.0e6, target: 1024, denoiseAt: [16, 64, 256, 1024], tiles: 3, triangles: 4e5};
@@ -132,7 +132,13 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
       // the tracer leaves its own picture as the drawing target: both draw to the screen
       pt.rasterizeSceneCallback = () => { renderer.setRenderTarget(null); present(); };
       // the denoised picture, once there is one, instead of the samples so far
-      pt.renderToCanvasCallback = (target, r, quad) => { if (clean?.shown) quad.material.map = clean.out.texture; r.setRenderTarget(null); const auto = r.autoClear; r.autoClear = false; quad.render(r); r.autoClear = auto; };
+      // graded like the live view (the exported look: film response, colour, LUT) when the file
+      // has one, so the rendered picture and the live view match; else as the tracer draws it
+      pt.renderToCanvasCallback = (target, r, quad) => {
+        const picture = clean?.shown ? clean.out.texture : target.texture, look = grade?.();
+        if (look?.present) { look.present(picture); return; }
+        quad.material.map = picture; r.setRenderTarget(null); const auto = r.autoClear; r.autoClear = false; quad.render(r); r.autoClear = auto;
+      };
       Denoiser = mods.Denoiser; weightsURL = mods.weightsURL;
     })();
     return loading;

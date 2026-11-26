@@ -49,3 +49,10 @@ test('the scene key ignores what the viewer switches as the camera moves, and se
   house.visible = true; house.position.x = 3; scene.updateMatrixWorld(true);
   assert.notEqual(sceneKey(scene), before, 'a moved object: a new scene');
 });
+
+test('the path traced picture is graded like the live view when the file has a look', async () => {
+  const still = await read('web-still-render.js'), look = await read('web-look.js'), web = await read('web-export.js');
+  assert.match(look, /present\(texture\)\{[\s\S]*?uniforms\.tDiffuse\.value = texture;[\s\S]*?renderer\.render\(quad, screen\)/, 'the look can grade a picture already rendered');
+  assert.match(still, /const picture = clean\?\.shown \? clean\.out\.texture : target\.texture, look = grade\?\.\(\);\s*if \(look\?\.present\) \{ look\.present\(picture\); return; \}/, 'the traced (or denoised) picture goes through it');
+  assert.match(web, /grade: \(\) => grade,/, 'the viewer hands over its current look');
+});

@@ -241,6 +241,16 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
       uniforms.seed.value = (frame++ % 997) + 1;
       renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
     },
+    // A picture already rendered (linear light, e.g. the path traced one of Render when still)
+    // graded like the live view and drawn to the screen, so both look the same.
+    present(texture){
+      renderer.getDrawingBufferSize(size);
+      uniforms.tDiffuse.value = texture;
+      uniforms.toneMappingExposure.value = renderer.toneMappingExposure * Math.pow(2, settings.exposure);
+      uniforms.texel.value.set(1 / size.x, 1 / size.y); uniforms.aspect.value = size.x / size.y;
+      uniforms.seed.value = (frame++ % 997) + 1;
+      const keep = renderer.getRenderTarget(); renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
+    },
     dispose(){ target.dispose(); dofTarget?.dispose(); dofMaterial?.dispose(); dofQuad?.geometry.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
   };
 }

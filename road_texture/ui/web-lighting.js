@@ -450,7 +450,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     const rotate = THREE.MathUtils.degToRad(settings.rotation-(activeSky?.physical?settings.azimuth:0));
     scene.backgroundRotation.y = (settings.mode === 'saved' ? saved.br.y : 0) + rotate;
     scene.environmentRotation.y = (settings.mode === 'saved' ? saved.er.y : 0) + rotate;
-    const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
+    const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'golden' ? 0 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
     if (stars) stars.visible = settings.mode === 'saved' ? starsVisible : settings.mode === 'night';
     for (const item of lamps) {
       const o = item.o;
@@ -495,7 +495,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       }
       if(token!==revision)return;
       ({bg,env,color,base,fog}=cached);
-      exposure=mode==='night'?.9:(mode==='dawn'?.7:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
+      exposure=mode==='night'?.9:(mode==='dawn'?.7:mode==='golden'?.85:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
       scene.background = bg; scene.environment = env; sun.color.copy(color); activeSky = base;
       renderer.toneMappingExposure = exposure; scene.fog = new THREE.FogExp2(fog, mode === 'night' ? 0.0005 : 0.00035);
       fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
@@ -548,7 +548,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if (mode === 'saved') {restore(); return;}
     skyLabel('physical');
     lightDirty = true;
-    settings.mode = mode; settings.elevation = mode === 'dawn' ? 4 : mode === 'night' ? 38 : 52; settings.azimuth = mode === 'dawn' ? 100 : mode === 'night' ? 300 : 215;
+    settings.mode = mode; settings.elevation = mode === 'dawn' ? 4 : mode === 'golden' ? 10 : mode === 'night' ? 38 : 52; settings.azimuth = mode === 'dawn' ? 100 : mode === 'golden' ? 255 : mode === 'night' ? 300 : 215;
     settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0;
     clearTimeout(timer); setBake(false); sync(); rebuildSky(++revision);
   };

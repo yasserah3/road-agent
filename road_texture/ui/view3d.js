@@ -69,6 +69,9 @@ const host = $('#view3d'), msg = $('#view3dMsg');
 const TIMES = {
   dawn:  { elev: 4, azim: 100, sky: true, bias: 0.7, env: 1, lamps: 0.6, bloom: [0.25, 0.35, 3.0],
            fog: [0x8a7f7c, 0.00035], ground: 0x4a4d3c },
+  // golden hour: the sun low in the west (10°), warm light and long soft shadows, lamps still off
+  golden: { elev: 10, azim: 255, sky: true, bias: 0.85, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
+           fog: [0xb89c80, 0.00035], ground: 0x5a5c44 },
   day:   { elev: 52, azim: 215, sky: true, bias: 1.0, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
            fog: [0xc9d6e0, 0.00035], ground: 0x5c6648 },
   night: { elev: 38, azim: 300, color: 0x9fb6ff, sun: 0.12, sky: false, exposure: 0.9, env: 0.15, lamps: 1,
@@ -2967,7 +2970,7 @@ function mirrorPass(){
 
 // the light the bakes are for: the time of day, the sun, the lamps
 const bakeKey = () => JSON.stringify([time, LIGHT.sun, LIGHT.lamps, LIGHT.colour, SKY.id, SKY.rotation, SKY.strength]);
-const TIME_NAMES = { dawn: 'Dawn', day: 'Day', night: 'Night' };
+const TIME_NAMES = { dawn: 'Dawn', golden: 'Golden hour', day: 'Day', night: 'Night' };
 const lightName = (t, sky) => t === 'hdri' ? (sky || (hdri ? hdri.entry.name : 'HDRI sky')) : TIME_NAMES[t];
 
 // shows the bake for the light now (if Baked light is on and there is one), else the live light
