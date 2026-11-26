@@ -21,7 +21,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
 
   // ---------------------------------------------------------------- the badge
   const badge = document.createElement('div');
-  badge.setAttribute('role', 'status');
+  badge.setAttribute('role', 'status'); badge.className = 'rta-still-badge';
   badge.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:30;padding:6px 12px;border-radius:999px;font:500 12px/1.4 system-ui,sans-serif;'
     + 'color:#e2e8f0;background:rgba(15,23,42,.72);backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,.25);pointer-events:none;opacity:0;transition:opacity .25s';
   host.append(badge);
@@ -102,7 +102,10 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
         extra = instancesAsMeshes(); scene.add(extra);
         say('Preparing the render: building the ray-tracing structure…');
         // the merged copies are for the tracer only: the live view keeps drawing the instances
-        try { await pt.setSceneAsync(scene, camera); } finally { extra.visible = false; }
+        // built here (the async build needs a web worker the single-file viewer does not have);
+        // one frame first so the badge shows while it works
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+        try { pt.setScene(scene, camera); } finally { extra.visible = false; }
         sceneKey = keyOfScene(); lightsDirty = false;
       } else {
         pt.updateCamera();
