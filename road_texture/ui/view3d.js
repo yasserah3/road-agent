@@ -3359,8 +3359,12 @@ const LIGHT_BAKES = {
 };
 let lightBakeBusy = false, lightBakeStop = false;
 const bakeSettings = kind => { const b = LIGHT_BAKES[kind]; return {pages: b.budgets[$(b.size).value] || Object.values(b.budgets)[1], samples: Math.max(8, +$(b.quality).value || 128)}; };
-// the sky's light does not depend on the sun: the bake stays valid while the sun is turned or moved
-const lightBakeKey = kind => { const {pages, samples} = bakeSettings(kind); return sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time === 'night', kind, pages, samples])); };
+// The sun's light, for its bounce: towards the sun, and its colour with its strength (linear).
+// The direct sun stays live; what it bounces off sunlit surfaces into the shade is baked for the
+// sun as it is now, so moving the sun in the 3D tab makes the bake out of date.
+const bakeSun = () => sun && sun.intensity > 0 ? {direction: sun.position.clone().sub(sun.target.position).normalize(), color: sun.color.clone().multiplyScalar(sun.intensity)} : null;
+const sunKey = () => { const s = bakeSun(); return s ? [...s.direction.toArray().map(v => v.toFixed(2)), (s.color.r + s.color.g + s.color.b).toFixed(1)] : 'no sun'; };
+const lightBakeKey = kind => { const {pages, samples} = bakeSettings(kind); return sceneFingerprint([world, ground], JSON.stringify([SKY.id, SKY.rotation, SKY.strength, time === 'night', kind, pages, samples, sunKey(), 'bounce-colour-v1'])); };
 const wantsBake = kind => $(LIGHT_BAKES[kind].select)?.value === 'baked';
 const currentBake = kind => { const b = LIGHT_BAKES[kind]; return b.bake && world && b.bake.key === lightBakeKey(kind) ? b.bake : null; };
 function lightBakeNote(kind, text){ const n = $(LIGHT_BAKES[kind].note); if(n) n.textContent = text; }
@@ -3399,7 +3403,7 @@ async function ensureLightBake(kind, status){
     const say = text => { status.textContent = text; lightBakeNote(kind, text); job?.set?.(text); };
     const result = await bakePhoneLight(THREE, renderer, bvhLib, {receivers, occluders, plants,
       environment: scene.environment, envIntensity: scene.environmentIntensity ?? 1, envRotation: scene.environmentRotation,
-      pages, samples, simplify: b.simplify, progress: say, cancelled: () => lightBakeStop});
+      sun: bakeSun(), sunBounce: true, pages, samples, simplify: b.simplify, progress: say, cancelled: () => lightBakeStop});
     const seconds = (performance.now() - started) / 1000;
     b.rate = seconds / Math.max(1, result.pages * result.samples);
     b.bake = {key: lightBakeKey(kind), result, seconds: Math.round(seconds)};

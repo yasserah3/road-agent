@@ -298,10 +298,35 @@ function placeOnPages(blocks) {
 // One world-space mesh of everything that casts shadows: opaque meshes (their phone versions where
 // simplified) and every plant copy as a simple crown and trunk (24 triangles) of its size: enough
 // for soft sky shadows, and a forest of thousands of trees stays small.
+// What colour a surface bounces light in (linear): its material colour times its texture's average.
+const averages = new WeakMap();
+const toLinear = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+function averageColour(THREE, texture) {
+  if (!texture) return [1, 1, 1];
+  if (averages.has(texture)) return averages.get(texture);
+  let out = [1, 1, 1];
+  try {
+    const image = texture.image, drawable = typeof document !== 'undefined' && image && image.width > 0 && (image instanceof HTMLImageElement || image instanceof HTMLCanvasElement || (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) || (typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas));
+    if (drawable) {
+      const c = document.createElement('canvas'); c.width = c.height = 8; const ctx = c.getContext('2d', {willReadFrequently: true}); ctx.drawImage(image, 0, 0, 8, 8);
+      const d = ctx.getImageData(0, 0, 8, 8).data, sum = [0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += texture.colorSpace === THREE.SRGBColorSpace ? toLinear(d[i + k] / 255) : d[i + k] / 255;
+      out = sum.map(v => v / 64);
+    }
+  } catch (_) { out = [1, 1, 1]; }
+  averages.set(texture, out); return out;
+}
+export function surfaceColour(THREE, material) {
+  if (!material) return [0.35, 0.35, 0.35];
+  const c = material.color ? [material.color.r, material.color.g, material.color.b] : [1, 1, 1], t = averageColour(THREE, material.map);
+  return c.map((v, k) => Math.min(0.85, Math.max(0.02, v * t[k])));
+}
+const PLANT_COLOUR = [0.06, 0.12, 0.04];
+
 export function occluderGeometry(THREE, occluders, plants, swap = new Map()) {
   const parts = [];
-  const add = (geometry, matrix) => { const pa = geometry.attributes.position; if (!pa) return; parts.push({geometry, matrix, n: pa.count, idx: geometry.index ? geometry.index.count : pa.count}); };
-  for (const o of occluders) add(swap.get(o) || o.geometry, o.matrixWorld);
+  const add = (geometry, matrix, materials) => { const pa = geometry.attributes.position; if (!pa) return; parts.push({geometry, matrix, materials, n: pa.count, idx: geometry.index ? geometry.index.count : pa.count}); };
+  for (const o of occluders) add(swap.get(o) || o.geometry, o.matrixWorld, [].concat(o.material || []));
   const proxies = [];
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
   for (const node of plants) {
@@ -320,21 +345,26 @@ export function occluderGeometry(THREE, occluders, plants, swap = new Map()) {
     for (let i = 0; i < count; i++) {
       const o = i * STRIDE; p.set(values[o], values[o + 1], values[o + 2]); q.setFromAxisAngle(up, values[o + 3]); s.setScalar(values[o + 4] || 1);
       const world = m.compose(p, q, s).premultiply(node.matrixWorld).clone();   // copies sit in the template's own space
-      for (const g of shape) proxies.push({geometry: g, matrix: world, n: g.attributes.position.count, idx: g.index.count});
+      for (const g of shape) proxies.push({geometry: g, matrix: world, plant: true, n: g.attributes.position.count, idx: g.index.count});
     }
   }
   for (const x of proxies) parts.push(x);
   let vertices = 0, indices = 0; for (const x of parts) { vertices += x.n; indices += x.idx; }
-  const pos = new Float32Array(vertices * 3), index = new Uint32Array(indices), v = new THREE.Vector3();
+  const pos = new Float32Array(vertices * 3), col = new Float32Array(vertices * 3), index = new Uint32Array(indices), v = new THREE.Vector3();
   let vo = 0, io = 0;
   for (const part of parts) {
     const pa = part.geometry.attributes.position, e = part.matrix;
     for (let i = 0; i < part.n; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(e); pos[(vo + i) * 3] = v.x; pos[(vo + i) * 3 + 1] = v.y; pos[(vo + i) * 3 + 2] = v.z; }
+    // the colour of each vertex: its material's (by group for several materials)
+    const colour = k => part.plant ? PLANT_COLOUR : surfaceColour(THREE, part.materials?.[k] ?? part.materials?.[0]);
+    const base = colour(0); for (let i = 0; i < part.n; i++) col.set(base, (vo + i) * 3);
+    const groups = part.geometry.groups || [], ix = part.geometry.index;
+    if (groups.length > 1 && (part.materials?.length || 0) > 1) for (const g of groups) { const c = colour(g.materialIndex || 0); for (let k = g.start; k < Math.min(g.start + g.count, part.idx); k++) col.set(c, (vo + (ix ? ix.getX(k) : k)) * 3); }
     if (part.geometry.index) { const a = part.geometry.index.array; for (let i = 0; i < part.idx; i++) index[io + i] = a[i] + vo; }
     else for (let i = 0; i < part.idx; i++) index[io + i] = vo + i;
     vo += part.n; io += part.idx;
   }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(index, 1));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(new THREE.BufferAttribute(index, 1));
   return g;
 }
 
@@ -360,7 +390,7 @@ ${bvh.BVHShaderGLSL.common_functions}
 ${bvh.BVHShaderGLSL.bvh_struct_definitions}
 ${bvh.BVHShaderGLSL.bvh_ray_functions}
 in vec2 vUv; out vec4 outColor;
-uniform BVH scene; uniform sampler2D gPos, gNor, previous; uniform sampler2D envMap;
+uniform BVH scene; uniform sampler2D gPos, gNor, previous; uniform sampler2D envMap; uniform sampler2D colours; uniform int hasColours; uniform float sunBounce;
 uniform vec3 sunDir, sunColor; uniform float withSun, sunCos, envIntensity, albedo, frame, eps; uniform mat3 envRotation; uniform vec3 skyFlat; uniform int hasEnv;
 uint seed;
 uint pcg(){ seed = seed * 747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u; return (w >> 22u) ^ w; }
@@ -384,7 +414,10 @@ void main(){
   uvec4 fi; vec3 fn, bc; float side, dist;
   if (!bvhIntersectFirstHit(scene, p + n * eps, d, fi, fn, bc, side, dist)) e += PI * sky(d);
   else { vec3 h = p + n * eps + d * dist, hn = normalize(fn); if (dot(hn, d) > 0.0) hn = -hn;
-    e += albedo * (withSun * sunAt(h, hn) + PI * sky(hn) * 0.5); }   // one bounce off what was hit
+    // one bounce off what was hit, in its own colour: the sky's light on it, and the sun's (sun
+    // bounce: a sunlit street lights the shaded walls round it, a red wall tints the ground)
+    vec3 a = hasColours == 1 ? textureSampleBarycoord(colours, bc, fi.xyz).rgb : vec3(albedo);
+    e += a * (max(withSun, sunBounce) * sunAt(h, hn) + PI * sky(hn) * 0.5); }
   outColor = prev + vec4(e, 1.0);
 }`;
 }
@@ -399,7 +432,7 @@ function cubeUVSize(texture) {
 // The light: from the scene's sun and environment. Returns the baked pages and their layout.
 // sun: {direction (to the sun), color (linear, intensity applied)}; environment: PMREM texture.
 export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occluders, plants, sun = null, withSun = false, environment = null, envIntensity = 1, envRotation = null, skyFlat = [0.4, 0.5, 0.7],
-  pages = BUDGETS.medium, samples = 128, simplify = true, progress = () => {}, cancelled = () => false} = {}) {
+  pages = BUDGETS.medium, samples = 128, simplify = true, sunBounce = false, colours = true, progress = () => {}, cancelled = () => false} = {}) {
   if (!renderer.capabilities.isWebGL2) throw new Error('Baking needs WebGL 2.');
   const layout = await layoutScene(THREE, receivers, {pages, progress, simplify, groundTiles: groundTilesFor(pages)});
   progress('Building the ray-tracing structure of the scene…'); await new Promise(r => setTimeout(r, 0));
@@ -407,6 +440,8 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
   const occ = occluderGeometry(THREE, occluders, plants, swap);
   const tree = new bvhModule.MeshBVH(occ, {maxLeafSize: 4});
   const struct = new bvhModule.MeshBVHUniformStruct(); struct.updateFrom(tree);
+  const colourTexture = colours && bvhModule.FloatVertexAttributeTexture ? new bvhModule.FloatVertexAttributeTexture() : null;
+  if (colourTexture) colourTexture.updateFrom(occ.attributes.color);
   const envSize = environment && environment.mapping === THREE.CubeUVReflectionMapping ? cubeUVSize(environment) : null;
   const target = () => new THREE.WebGLRenderTarget(PAGE, PAGE, {type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false});
   const gbuffer = new THREE.WebGLRenderTarget(PAGE, PAGE, {count: 2, type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false});
@@ -417,7 +452,8 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
   const tmat = new THREE.RawShaderMaterial({glslVersion: THREE.GLSL3, vertexShader: QUAD_VERT, fragmentShader: traceFragment(THREE, bvhModule, envSize), depthTest: false, depthWrite: false,
     uniforms: {scene: {value: struct}, gPos: {value: gbuffer.textures[0]}, gNor: {value: gbuffer.textures[1]}, previous: {value: null}, envMap: {value: envSize ? environment : null}, hasEnv: {value: envSize ? 1 : 0},
       sunDir: {value: sun ? sun.direction.clone().normalize() : new THREE.Vector3(0, 1, 0)}, sunColor: {value: sun ? sun.color.clone() : new THREE.Vector3()}, withSun: {value: withSun && sun ? 1 : 0}, sunCos: {value: Math.cos(THREE.MathUtils.degToRad(0.8))}, envIntensity: {value: envIntensity},
-      envRotation: {value: rotation}, skyFlat: {value: new THREE.Vector3(...skyFlat)}, albedo: {value: 0.35}, frame: {value: 0}, eps: {value: 0.03}}});
+      envRotation: {value: rotation}, skyFlat: {value: new THREE.Vector3(...skyFlat)}, albedo: {value: 0.35}, frame: {value: 0}, eps: {value: 0.03},
+      colours: {value: colourTexture}, hasColours: {value: colourTexture ? 1 : 0}, sunBounce: {value: sunBounce && sun ? 1 : 0}}});
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tmat), quadScene = new THREE.Scene(), quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   quad.frustumCulled = false; quadScene.add(quad);
   const before = {target: renderer.getRenderTarget(), clear: renderer.getClearColor(new THREE.Color()), alpha: renderer.getClearAlpha(), auto: renderer.autoClear, xr: renderer.xr.enabled};
@@ -458,12 +494,12 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
     }
   } finally {
     renderer.setRenderTarget(before.target); renderer.setClearColor(before.clear, before.alpha); renderer.autoClear = before.auto;
-    gbuffer.dispose(); gmat.dispose(); tmat.dispose(); quad.geometry.dispose(); occ.dispose(); struct.index?.dispose?.(); struct.position?.dispose?.(); struct.bvhBounds?.dispose?.(); struct.bvhContents?.dispose?.();
+    gbuffer.dispose(); gmat.dispose(); tmat.dispose(); quad.geometry.dispose(); occ.dispose(); colourTexture?.dispose(); struct.index?.dispose?.(); struct.position?.dispose?.(); struct.bvhBounds?.dispose?.(); struct.bvhContents?.dispose?.();
   }
   // one brightness scale for every page
   const scale = brightnessScale(out);
   const canvases = joinGroundTiles(layout, out.map(page => encodePage(page, scale)));
-  return {layout, canvases, scale, samples, pages: layout.pages, density: layout.density, withSun: !!(withSun && sun), envIntensity, simplified: !!simplify};
+  return {layout, canvases, scale, samples, pages: layout.pages, density: layout.density, withSun: !!(withSun && sun), sunBounce: !!(sunBounce && sun), envIntensity, simplified: !!simplify};
 }
 
 // A ground's pages joined into its one texture; the ground's entry then names that texture.
