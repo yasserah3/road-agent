@@ -47,7 +47,7 @@ import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
-import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS } from './phone-bake.js';
+import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, previewBake, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3371,8 +3371,9 @@ function lightBakeNote(kind, text){ const n = $(LIGHT_BAKES[kind].note); if(n) n
 const minutes = s => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
 function lightBakeState(kind){
   if(lightBakeBusy) return;
-  const b = LIGHT_BAKES[kind], settings = $(`.rta-light-settings[data-for="${b.select.slice(1)}"]`);
-  if(settings) settings.hidden = !wantsBake(kind);
+  const b = LIGHT_BAKES[kind];
+  for(const settings of document.querySelectorAll(`.rta-light-settings[data-for="${b.select.slice(1)}"]`)) settings.hidden = !wantsBake(kind);
+  if(kind === 'desktop') bakePreviewState();
   if(!wantsBake(kind)){ lightBakeNote(kind, `Live light: ${kind === 'phone' ? 'the phone draws' : 'the viewer draws'} sun and sky light as it goes.`); return; }
   if(PATCHES){ lightBakeNote(kind, 'Baked light works on scenes opened whole; this map is built in patches, so it exports with live light.'); return; }
   const ready = currentBake(kind);
@@ -3391,6 +3392,7 @@ setTimeout(lightBakeStates, 0);
 async function ensureLightBake(kind, status){
   const ready = currentBake(kind); if(ready) return ready;
   if(PATCHES) return null;
+  hideBakePreview();                                   // the bake reads the scene's own meshes
   const b = LIGHT_BAKES[kind], started = performance.now(), {pages, samples} = bakeSettings(kind);
   const stop = document.createElement('button'); stop.type = 'button'; stop.className = 'btn secondary'; stop.textContent = 'Stop baking';
   stop.onclick = () => { lightBakeStop = true; stop.disabled = true; }; status.after(stop);
@@ -3413,9 +3415,34 @@ async function ensureLightBake(kind, status){
     job?.done?.(false, error.message === 'Baking stopped.' ? 'stopped by you' : error.message);
     throw error;
   }finally{
-    lightBakeBusy = false; stop.remove(); lightBakeState(kind);
+    lightBakeBusy = false; stop.remove(); lightBakeState(kind); showBakePreview();
   }
 }
+// Preview baked light: the desktop bake shown in this view (phone-bake.js previewBake), so its look
+// can be judged before exporting. Bake now bakes without exporting. The preview steps aside while
+// a bake or an export reads the scene, and goes when the scene is built again.
+let bakePreview = null;
+function hideBakePreview(){ if(bakePreview){ bakePreview.undo(); bakePreview = null; } }
+function showBakePreview(){
+  const box = $('#bakePreview'); if(!box?.checked || bakePreview || lightBakeBusy || webExporting) return;
+  const bake = currentBake('desktop'); if(!bake) return;
+  bakePreview = previewBake(THREE, bake.result); bakePreview.world = world;
+}
+function bakePreviewState(){
+  const box = $('#bakePreview'); if(!box) return;
+  if(bakePreview && bakePreview.world !== world){ bakePreview = null; box.checked = false; }     // the scene was built again
+  box.disabled = !currentBake('desktop') && !bakePreview;
+}
+$('#bakePreview')?.addEventListener('change', () => { if($('#bakePreview').checked) showBakePreview(); else hideBakePreview(); });
+$('#btnBakeNow')?.addEventListener('click', async () => {
+  const note = $('#desktopBakeNote'), button = $('#btnBakeNow');
+  if(!world || !renderer){ note.textContent = 'Generate or open a 3D scene first.'; return; }
+  if(busy || BAKE.busy || webExporting || lightBakeBusy || (photo && photo.on)){ note.textContent = 'Finish the current build, export or photo render first.'; return; }
+  button.disabled = true;
+  try{ await ensureLightBake('desktop', note); $('#bakePreview').checked = true; showBakePreview(); lightBakeState('desktop'); }
+  catch(error){ note.textContent = error.message === 'Baking stopped.' ? 'Baking stopped.' : 'Could not bake: ' + error.message; }
+  finally{ button.disabled = false; bakePreviewState(); }
+});
 // One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
 function phoneSummary(lite,bytes){
   const p=lite.phone||{},mb=phoneMemoryMB(bytes),parts=[];
@@ -3439,6 +3466,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
   busy = true; webExporting = true; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
   document.getElementById('webExportSizeReport')?.remove();document.getElementById('webExportMobileDownload')?.remove();
+  const previewWasOn = !!bakePreview; hideBakePreview();             // the export reads the scene's own meshes
   try {
     // Light: Baked bakes now when this scene has no current bake for these settings (Stop baking ends it)
     const lightBake = wantsBake(lightKind) && !PATCHES ? await ensureLightBake(lightKind, status) : null;
@@ -3555,6 +3583,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
     busy = false; webExporting = false; trafficAt = 0; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+    if (previewWasOn) showBakePreview();
   }
   if (chainPhone) await exportWebScene('mobile', {fileSuffix: '-mobile'});
 }

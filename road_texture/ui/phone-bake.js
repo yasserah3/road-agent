@@ -593,12 +593,38 @@ export function bakedCopy(THREE, root, bake) {
   return {root: copy, baked, textures};
 }
 
+// The bake shown in the live view (3D tab, Preview baked light): the baked meshes take their light
+// map geometry and a copy of their materials with the light map (their own shader changes kept),
+// and the sky's diffuse light comes from the light map instead of the live sky, as in the exported
+// viewer. undo() puts back every geometry and material as it was.
+export function previewBake(THREE, bake) {
+  const textures = bake.canvases.map(canvas => { const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.channel = 1;
+    t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; });
+  const maps = THREE.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '/* the sky\'s diffuse light is in the light map */');
+  const saved = [], made = [];
+  for (const e of bake.layout.entries) {
+    const mesh = e.mesh; if (!mesh?.isMesh || !mesh.parent) continue;
+    const [x, y, w, h] = e.rect, map = textures[e.page].clone();
+    map.offset.set(x / PAGE, y / PAGE); map.repeat.set(w / PAGE, h / PAGE); map.updateMatrix(); made.push(map);
+    const one = m => {
+      const n = m.clone(), before = m.onBeforeCompile, key = m.customProgramCacheKey;
+      n.lightMap = map; n.lightMapIntensity = bake.scale;
+      n.onBeforeCompile = function (shader, r) { before?.call(this, shader, r); shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>', maps); };
+      n.customProgramCacheKey = function () { return (key ? key.call(m) : '') + '|rta-bake-preview'; };
+      made.push(n); return n;
+    };
+    saved.push([mesh, mesh.geometry, mesh.material]); mesh.userData.rtaBakePreview = mesh.geometry;
+    mesh.geometry = e.kind.geometry; mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
+  }
+  return {count: saved.length, undo() { for (const [mesh, g, m] of saved) { mesh.geometry = g; mesh.material = m; delete mesh.userData.rtaBakePreview; } for (const x of made) x.dispose(); for (const t of textures) t.dispose(); }};
+}
+
 // What the bake was made for: the meshes, where they are and the light. A different answer means
 // the bake no longer matches the scene.
 export function sceneFingerprint(roots, light) {
   let h = 2166136261; const mix = v => { h ^= Math.round(v * 1000) | 0; h = Math.imul(h, 16777619); };
   for (const root of roots) { if (!root) continue; root.updateMatrixWorld(true);
     // only what is baked counts: plants' instanced levels come and go as the camera moves
-    root.traverse(o => { if (!o.isMesh || o.isInstancedMesh || inPlant(o) || !visibleInTree(o)) return; for (const c of o.uuid) mix(c.charCodeAt(0)); for (const v of o.matrixWorld.elements) mix(v); mix(o.geometry?.attributes?.position?.count || 0); }); }
+    root.traverse(o => { if (!o.isMesh || o.isInstancedMesh || inPlant(o) || !visibleInTree(o)) return; for (const c of o.uuid) mix(c.charCodeAt(0)); for (const v of o.matrixWorld.elements) mix(v); mix((o.userData.rtaBakePreview || o.geometry)?.attributes?.position?.count || 0); }); }
   return (h >>> 0).toString(16) + '|' + light;
 }
