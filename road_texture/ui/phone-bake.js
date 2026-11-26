@@ -233,7 +233,10 @@ function regionGeometry(THREE, mesh, region) {
 }
 
 // Every receiver laid out and placed on pages, within the page budget.
-export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, progress = () => {}, simplify = true} = {}) {
+// A ground's light map: tiles x tiles pages joined into one texture (tiles 2: 2048 px, 4: 4096 px),
+// so a street or plaza gets the soft shadow under each object. About a quarter of the budget.
+export const groundTilesFor = pages => Math.max(1, Math.min(4, Math.floor(Math.sqrt(pages / 4))));
+export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, progress = () => {}, simplify = true, groundTiles = 1} = {}) {
   if (simplify) await MeshoptSimplifier.ready;
   const kinds = new Map(), entries = [], grounds = [];
   const regions = groundRegions(THREE, receivers);
@@ -252,8 +255,11 @@ export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, pro
   }
   // the highest density whose real packing fits the pages (gaps round charts included). A mesh too
   // big for one page is capped at a page by packCharts, so it does not take the detail from the rest.
-  if (grounds.length >= pages) throw new Error('The scene is too large for this light map size. Choose a larger size or hide layers.');
-  const free = pages - grounds.length;
+  let tiles = Math.max(1, groundTiles | 0);
+  while (tiles > 1 && grounds.length * tiles * tiles >= pages / 2) tiles--;      // never more than half the budget
+  const groundPages = grounds.length * tiles * tiles;
+  if (groundPages >= pages) throw new Error('The scene is too large for this light map size. Choose a larger size or hide layers.');
+  const free = pages - groundPages;
   const attempt = d => {
     for (const kind of kinds.values()) { kind.block = packCharts(kind.layout, d); if (!kind.block) return null; }
     const blocks = entries.map(e => ({w: e.kind.block.width, h: e.kind.block.height})), placed = placeOnPages(blocks);
@@ -269,8 +275,10 @@ export async function layoutScene(THREE, receivers, {pages = BUDGETS.medium, pro
     const {placed, blocks} = fit;
     for (const kind of kinds.values()) { kind.geometry = bakedGeometry(THREE, kind.source, kind.layout, kind.block); kind.layout = null; kind.block = null; }   // the layout is not needed after
     entries.forEach((e, i) => { e.page = placed.at[i][0]; e.rect = [placed.at[i][1], placed.at[i][2], blocks[i].w, blocks[i].h]; });
-    grounds.forEach((mesh, k) => entries.push({mesh, kind: {geometry: regionGeometry(THREE, mesh, regions.box), region: true}, page: placed.pages + k, rect: [0, 0, PAGE, PAGE]}));
-    return {entries, kinds, pages: placed.pages + grounds.length, density, area, groundDensity: regions.box ? PAGE / regions.box.size : 0};
+    // a ground takes tiles x tiles pages in a row; its entry names the first, and its texture is
+    // those pages joined (bakePhoneLight)
+    grounds.forEach((mesh, k) => entries.push({mesh, kind: {geometry: regionGeometry(THREE, mesh, regions.box), region: true}, page: placed.pages + k * tiles * tiles, tiles, rect: [0, 0, PAGE, PAGE]}));
+    return {entries, kinds, pages: placed.pages + groundPages, objectPages: placed.pages, groundTiles: tiles, density, area, groundDensity: regions.box ? PAGE * tiles / regions.box.size : 0};
   }
   throw new Error('The scene is too large for this light map size. Choose a larger size or hide layers.');
 }
@@ -393,7 +401,7 @@ function cubeUVSize(texture) {
 export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occluders, plants, sun = null, withSun = false, environment = null, envIntensity = 1, envRotation = null, skyFlat = [0.4, 0.5, 0.7],
   pages = BUDGETS.medium, samples = 128, simplify = true, progress = () => {}, cancelled = () => false} = {}) {
   if (!renderer.capabilities.isWebGL2) throw new Error('Baking needs WebGL 2.');
-  const layout = await layoutScene(THREE, receivers, {pages, progress, simplify});
+  const layout = await layoutScene(THREE, receivers, {pages, progress, simplify, groundTiles: groundTilesFor(pages)});
   progress('Building the ray-tracing structure of the scene…'); await new Promise(r => setTimeout(r, 0));
   const swap = new Map(); for (const e of layout.entries) if (!e.kind.region && e.kind.source && e.kind.source !== e.kind.original) swap.set(e.mesh, e.kind.source);
   const occ = occluderGeometry(THREE, occluders, plants, swap);
@@ -421,11 +429,13 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
     for (let pageIndex = 0; pageIndex < layout.pages; pageIndex++) {
       if (cancelled()) throw new Error('Baking stopped.');
       // G-buffer: every mesh on this page drawn into its block
-      const gscene = new THREE.Scene(), list = layout.entries.filter(e => e.page === pageIndex);
+      // this page's meshes; a ground's tile: the part of its light map this page holds
+      const gscene = new THREE.Scene(), list = layout.entries.filter(e => e.page === pageIndex || (e.tiles > 1 && pageIndex > e.page && pageIndex < e.page + e.tiles * e.tiles));
       for (const e of list) {
         const g = e.kind.geometry; if (!g.attributes.normal) g.computeVertexNormals();
         const mesh = new THREE.Mesh(g, gmat); mesh.matrixAutoUpdate = false; mesh.matrix.copy(e.mesh.matrixWorld); mesh.matrixWorld.copy(e.mesh.matrixWorld); mesh.frustumCulled = false;
-        const [x, y, w, h] = e.rect, normalWorld = new THREE.Matrix3().getNormalMatrix(e.mesh.matrixWorld), rect = new THREE.Vector4(x / PAGE, y / PAGE, w / PAGE, h / PAGE);
+        const [x, y, w, h] = e.rect, normalWorld = new THREE.Matrix3().getNormalMatrix(e.mesh.matrixWorld), n = e.tiles || 1, k = pageIndex - e.page;
+        const rect = n > 1 ? new THREE.Vector4(-(k % n), -Math.floor(k / n), n, n) : new THREE.Vector4(x / PAGE, y / PAGE, w / PAGE, h / PAGE);
         mesh.onBeforeRender = () => { gmat.uniforms.normalWorld.value.copy(normalWorld); gmat.uniforms.rect.value.copy(rect); gmat.uniformsNeedUpdate = true; };
         gscene.add(mesh);
       }
@@ -452,8 +462,24 @@ export async function bakePhoneLight(THREE, renderer, bvhModule, {receivers, occ
   }
   // one brightness scale for every page
   const scale = brightnessScale(out);
-  const canvases = out.map(page => encodePage(page, scale));
+  const canvases = joinGroundTiles(layout, out.map(page => encodePage(page, scale)));
   return {layout, canvases, scale, samples, pages: layout.pages, density: layout.density, withSun: !!(withSun && sun), envIntensity, simplified: !!simplify};
+}
+
+// A ground's pages joined into its one texture; the ground's entry then names that texture.
+// Tile (tx, ty) holds light map u from tx/n, v from ty/n; a canvas's top row is the highest v.
+export function joinGroundTiles(layout, canvases) {
+  if (!layout.entries.some(e => e.tiles > 1)) return canvases;
+  const out = canvases.slice(0, layout.objectPages);
+  for (const e of layout.entries.filter(e => e.kind.region)) {
+    const n = e.tiles || 1, first = e.page;
+    if (n === 1) { e.page = out.length; out.push(canvases[first]); continue; }
+    const big = typeof document !== 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
+    big.width = big.height = PAGE * n; const ctx = big.getContext('2d');
+    for (let k = 0; k < n * n; k++) ctx.drawImage(canvases[first + k], (k % n) * PAGE, (n - 1 - Math.floor(k / n)) * PAGE);
+    e.page = out.length; e.tiles = 1; out.push(big);
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ 3. finish
