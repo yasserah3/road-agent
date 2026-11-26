@@ -486,7 +486,7 @@ async function viewerRuntime() {
     if (data.stillRender && libs.still && libs.pathtracer && libs.denoise && libs.oidn) {
       try {
         const {createStillRender} = await import(moduleURL(libs.still));
-        still = createStillRender(THREE, {renderer, scene, camera, present, mobile: MOBILE, focus: () => controls.target,
+        still = createStillRender(THREE, {renderer, scene, camera, present, mobile: MOBILE, focus: () => controls.target, grade: () => grade,
           busy: () => !!traffic?.settings?.enabled || !!floors?.isOpen || !!floors?.handlesCamera || heroMoving || keys.size > 0,
           load: async () => {
             const [tracer, denoise] = await Promise.all([import(moduleURL(libs.pathtracer)), import(moduleURL(libs.denoise))]);
