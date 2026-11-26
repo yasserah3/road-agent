@@ -523,3 +523,4 @@ dialog.rta-del .rta-del-go:hover{ background:#4a2733; }
 dialog.rta-del.is-forever .rta-del-go{ background:#dc2626; color:#fff; border-color:#ef4444; }
 dialog.rta-del.is-forever .rta-del-go:hover{ background:#b91c1c; }
 dialog.rta-del .btn:focus-visible{ outline:2px solid #818cf8; outline-offset:2px; }
+.rta-light-settings[hidden]{ display:none !important; }

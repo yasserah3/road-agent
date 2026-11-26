@@ -28,6 +28,14 @@ export function protectedExportImageIds(scene) {
   return imageIds;
 }
 
+// The images of baked light maps (phone-bake.js): kept at their own size (a ground's light map can
+// be larger than the texture size limit) and compressed with their own setting.
+export function lightMapImageIds(scene) {
+  const ids = new Set(), textures = new Map((scene?.textures || []).map(t => [t.uuid, t]));
+  for (const material of scene?.materials || []) { const t = textures.get(material.lightMap); if (t && typeof t.image === 'string') ids.add(t.image); }
+  return ids;
+}
+
 export function keepGeometryForPhone(geometry, objects) {
   if (geometry?.userData?.rta_phone_ready) return true;
   return (objects || []).some(object => {

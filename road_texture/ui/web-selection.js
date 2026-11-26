@@ -170,8 +170,8 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   return {dispose:()=>{clear();unlisten();scene.remove(highlight.group);},select,clear,setInteractive:value=>{interactive=!!value;press=null;},roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
-      for(const [id,entity] of index)for(const root of entity.roots)root.visible=(!allowed||allowed.has(id))&&!culled.has(id);onVisibilityChange();},
+      for(const [id,entity] of index)for(const root of entity.roots){root.visible=(!allowed||allowed.has(id))&&!culled.has(id);root.userData.rta_culled=(!allowed||allowed.has(id))&&culled.has(id);}onVisibilityChange();},
     isAllowed:id=>!allowed||allowed.has(id),
-    setCulled:(id,value)=>{if(value)culled.add(id);else culled.delete(id);const entity=index.get(id);if(entity)for(const root of entity.roots)root.visible=(!allowed||allowed.has(id))&&!culled.has(id);},
+    setCulled:(id,value)=>{if(value)culled.add(id);else culled.delete(id);const entity=index.get(id);if(entity)for(const root of entity.roots){root.visible=(!allowed||allowed.has(id))&&!culled.has(id);root.userData.rta_culled=(!allowed||allowed.has(id))&&culled.has(id);}},
     get isFocusing(){return focusing;},get selected(){return selected ? {...selected.info} : null;}};
 }

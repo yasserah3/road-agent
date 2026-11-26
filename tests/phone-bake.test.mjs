@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {registerHooks} from 'node:module';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 registerHooks({resolve(specifier,context,next){if(specifier==='three')return {url:new URL('../road_texture/ui/vendor/three/three.module.min.js',import.meta.url).href,shortCircuit:true};return next(specifier,context);}});
-const {chartGeometry,packCharts,shelfPack,layoutScene,bakedGeometry,groundRegions,finishPage,brightnessScale,bakeTargets,sceneFingerprint,PAGE,PAD}=await import('../road_texture/ui/phone-bake.js');
+const {chartGeometry,packCharts,shelfPack,layoutScene,bakedGeometry,groundRegions,finishPage,brightnessScale,bakeTargets,sceneFingerprint,groundTilesFor,joinGroundTiles,occluderGeometry,surfaceColour,PAGE,PAD}=await import('../road_texture/ui/phone-bake.js');
 
 const mesh=(g,x=0,z=0)=>{const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial());m.position.set(x,0,z);m.updateMatrixWorld(true);return m;};
 
@@ -54,6 +54,33 @@ test('the scene is laid out on its pages; a ground for kilometres round gets its
  for(let i=0;i<rects.length;i++)for(let j=i+1;j<rects.length;j++){const [p,x,y,w,h]=rects[i],[q,a,c,W,H]=rects[j];assert(!(p===q&&x<a+W&&a<x+w&&y<c+H&&c<y+h),'blocks overlap');}
  // the ground's uv1 covers the scene inside 0 to 1
  const uv=g.kind.geometry.attributes.uv1;assert(uv.count===ground.geometry.attributes.position.count);
+});
+
+test('a ground gets several pages joined into one sharper texture, never more than half the budget',async()=>{
+ assert.deepEqual([4,8,16,32,64].map(groundTilesFor),[1,1,2,2,4]);
+ const houses=[0,1,2].map(i=>mesh(new THREE.BoxGeometry(8,12,8),i*30,0)),ground=()=>mesh(new THREE.PlaneGeometry(20000,20000).rotateX(-Math.PI/2));
+ const g1=ground(),lay=await layoutScene(THREE,[...houses,g1],{pages:16,simplify:false,groundTiles:2});
+ const g=lay.entries.find(e=>e.mesh===g1);assert.equal(g.tiles,2);assert.equal(lay.groundTiles,2);assert.equal(lay.pages,lay.objectPages+4);assert.equal(g.page,lay.objectPages);
+ assert(lay.entries.every(e=>e===g||e.page<lay.objectPages),'objects keep their own pages');
+ // too many grounds for the budget: back to one page each
+ const two=[ground(),ground()],small=await layoutScene(THREE,[...houses,...two],{pages:8,simplify:false,groundTiles:2});assert.equal(small.groundTiles,1);
+ // joining: tile k at column k%n, row from the bottom; the ground's entry then names the joined texture
+ const drawn=[];const canvas={width:0,height:0,getContext:()=>({drawImage:(c,x,y)=>drawn.push([c,x,y])})};globalThis.document={createElement:()=>canvas};
+ try{const pages=Array.from({length:lay.pages},(_,i)=>'page'+i),out=joinGroundTiles(lay,pages);
+  assert.equal(out.length,lay.objectPages+1);assert.equal(out.at(-1),canvas);assert.equal(canvas.width,2*PAGE);assert.equal(g.page,lay.objectPages);assert.equal(g.tiles,1);
+  const o=lay.objectPages;assert.deepEqual(drawn,[['page'+o,0,PAGE],['page'+(o+1),PAGE,PAGE],['page'+(o+2),0,0],['page'+(o+3),PAGE,0]]);}
+ finally{delete globalThis.document;}
+});
+
+test('bounced light takes the colour of the surface it leaves: material colour, by group, plants green',()=>{
+ const red=new THREE.MeshStandardMaterial({color:0xff2020}),blue=new THREE.MeshStandardMaterial({color:0x2020ff});
+ const r=surfaceColour(THREE,red);assert.equal(r[0],0.85,'bright red capped at what real surfaces reflect');assert(r[1]<0.05&&r[2]<0.05&&r[1]>=0.02,String(r));
+ const g=new THREE.BoxGeometry(1,1,1),two=new THREE.Mesh(g,[red,blue,red,blue,red,blue]);two.updateMatrixWorld(true);
+ const occ=occluderGeometry(THREE,[two],[]),col=occ.attributes.color;assert.equal(col.count,occ.attributes.position.count);
+ // the first face group (material 0) is red, the second (material 1) blue
+ const ix=g.index,first=ix.getX(g.groups[0].start),second=ix.getX(g.groups[1].start);
+ assert(col.getX(first)>col.getZ(first),'red face red');assert(col.getZ(second)>col.getX(second),'blue face blue');
+ for(let i=0;i<col.count;i++)for(const v of [col.getX(i),col.getY(i),col.getZ(i)])assert(v>=0.0199&&v<=0.8501,'within what real surfaces reflect');
 });
 
 test('copies of a mesh share one phone geometry and get their own blocks',async()=>{

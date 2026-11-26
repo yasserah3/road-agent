@@ -104,7 +104,7 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
         if (entry.id !== undefined) {
           selection.setCulled(entry.id, hidden);
           for (const pair of lodPairsById.get(entry.id) || []) updateLodPair(pair);
-        } else entry.root.visible = entry.originalVisible && !hidden;
+        } else { entry.root.visible = entry.originalVisible && !hidden; entry.root.userData.rta_culled = entry.originalVisible && hidden; }   // rta_culled: hidden only for being out of view
       }
     }
     if (pendingIndex >= groups.length) { pendingGroups = null; dirty = false; }
@@ -122,7 +122,7 @@ export function createMobileSceneCuller(THREE, selection, options = {}) {
       if (disposed) return; disposed = true;
       for (const entry of entries) {
         if (typeof entry === 'string') selection.setCulled(entry, false);
-        else entry.root.visible = entry.originalVisible;
+        else { entry.root.visible = entry.originalVisible; entry.root.userData.rta_culled = false; }
       }
       for (const pair of lodPairs) { pair.full.visible = true; pair.low.visible = false; }
       entries.clear(); cells.clear(); groups.length = 0; pendingGroups = null; lodPairs.length = 0;

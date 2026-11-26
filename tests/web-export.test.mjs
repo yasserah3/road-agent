@@ -331,9 +331,12 @@ await test('global illumination and indirect light are preserved in the live vie
 
   assert.match(view, /pt\.bounces = 5/, 'the viewport bake traces multiple light bounces');
   assert.match(view, /function applyBake\(\)/, 'the baked GI can be enabled in the live 3D viewport');
-  assert.match(view, /state\.bake = includeCurrentSky && !usePhoneBake \? captureBakedLight/, 'the current path-traced bake is captured for desktop and combined HTML exports');
-  assert.match(view, /const usePhoneBake = forMobile && !!phoneBake/, 'the full-scene mobile bake is reserved for the mobile-only export path');
-  assert.match(view, /if\(usePhoneBake\) state\.phoneBake =/, 'the mobile-only full-scene bake metadata is exported');
+  assert.match(view, /state\.bake = includeCurrentSky && !useBake \? captureBakedLight/, 'the current path-traced bake is captured for desktop exports with live light');
+  assert.match(view, /const lightBake = wantsBake\(lightKind\) && !PATCHES \? await ensureLightBake\(lightKind, status\) : null/, 'each version bakes at export when its Light choice is Baked');
+  assert.match(view, /if\(useBake\) state\.phoneBake = \{[^}]*target: lightKind\}/, 'the full-scene bake metadata says which version it was baked for');
+  assert.match(view, /simplify: true[^\n]*\n[^\n]*simplify: false/, 'the phone bakes its simplified meshes, the desktop its full meshes');
+  assert.match(html, /id="webExportLight"[\s\S]*id="mobileExportLight"/, 'desktop and mobile each have a Light choice');
+  assert.match(web, /desktopBake \? liveShadowOptions/, 'a desktop bake keeps the live sun cascades');
 
   assert.match(lighting, /export function captureBakedLight/, 'the path-traced GI bake can be serialized');
   assert.match(lighting, /if \(data\.bake\)/, 'HTML viewers restore the path-traced GI bake');
