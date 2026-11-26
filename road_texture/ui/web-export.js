@@ -210,6 +210,18 @@ export async function packWebMeshes(state, progress = () => {}) {
   return state;
 }
 
+// Render when still: the path tracer, three's Pass (which it imports), the denoiser and its weights
+// (base64), and the module that runs them in the viewer. About 2.5 MB; only in files exported with it.
+export async function stillRenderLibraries() {
+  const text = async file => { const r = await fetch(new URL(file, import.meta.url)); if (!r.ok) throw new Error('Cannot package viewer library: ' + file); return r.text(); };
+  const weights = await fetch(new URL('vendor/oidn/rt_hdr_calb_cnrm.tza', import.meta.url));
+  if (!weights.ok) throw new Error('Cannot package the denoiser weights.');
+  const bytes = new Uint8Array(await weights.arrayBuffer());
+  let binary = ''; for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  const [pathtracer, pass, denoise, still, tracerLicense, oidnLicense] = await Promise.all(['vendor/three-gpu-pathtracer/index.module.js', 'vendor/three/addons/postprocessing/Pass.js', 'denoise.js', 'web-still-render.js', 'vendor/three-gpu-pathtracer/LICENSE', 'vendor/oidn/LICENSE.txt'].map(text));
+  return {pathtracer, pass, denoise, still, oidn: btoa(binary), stillLicense: tracerLicense + '\n\n' + oidnLicense};
+}
+
 export async function loadWebLibraries() {
   const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js'];
   const texts = await Promise.all(files.map(async file => {
@@ -300,7 +312,10 @@ async function viewerRuntime() {
     const urls = [];
     const moduleURL = text => { const u = URL.createObjectURL(new Blob([text], {type: 'text/javascript'})); urls.push(u); return u; };
     const map = document.createElement('script'); map.type = 'importmap';
-    map.textContent = JSON.stringify({imports: {'three/core': moduleURL(libs.core), three: moduleURL(libs.three), 'road-controls': moduleURL(libs.controls)}});
+    // Render when still (libs.pathtracer): the tracer imports three-mesh-bvh and three's Pass by name
+    const bvhURL = libs.bvh ? moduleURL(libs.bvh) : null;
+    map.textContent = JSON.stringify({imports: {'three/core': moduleURL(libs.core), three: moduleURL(libs.three), 'road-controls': moduleURL(libs.controls),
+      ...(libs.pathtracer && bvhURL && libs.pass ? {'three-mesh-bvh': bvhURL, 'three/examples/jsm/postprocessing/Pass.js': moduleURL(libs.pass)} : {})}});
     document.head.appendChild(map);
     const THREE = await import('three');
     const {OrbitControls} = await import('road-controls');
@@ -326,7 +341,7 @@ async function viewerRuntime() {
     let pickingModules;
     const preparePicking=async root=>{if(libs.bvh&&libs.picking){
       status.textContent='Preparing high-poly navigation and selection…';
-      const [bvh,picking]=await (pickingModules??=Promise.all([import(moduleURL(libs.bvh)),import(moduleURL(libs.picking))]));
+      const [bvh,picking]=await (pickingModules??=Promise.all([import(bvhURL),import(moduleURL(libs.picking))]));
       // phones: a mesh's index is built the first time a touch reaches it, not all at load
       await picking.accelerateWebPicking(root,bvh,MOBILE?{lazy:true}:undefined);
     }};await preparePicking(scene);
@@ -465,10 +480,24 @@ async function viewerRuntime() {
     document.addEventListener('visibilitychange',()=>{before=performance.now();clearKeys();});
     const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
     let mobileKit = null;
+    // Render when still (web-still-render.js): path traced once the camera rests (desktop), or by
+    // its button (phones); only in files exported with it
+    let still = null;
+    if (data.stillRender && libs.still && libs.pathtracer && libs.denoise && libs.oidn) {
+      try {
+        const {createStillRender} = await import(moduleURL(libs.still));
+        still = createStillRender(THREE, {renderer, scene, camera, present, mobile: MOBILE,
+          busy: () => !!traffic?.settings?.enabled || !!floors?.isOpen || !!floors?.handlesCamera || heroMoving || keys.size > 0,
+          load: async () => {
+            const [tracer, denoise] = await Promise.all([import(moduleURL(libs.pathtracer)), import(moduleURL(libs.denoise))]);
+            return {WebGLPathTracer: tracer.WebGLPathTracer, Denoiser: denoise.Denoiser, weightsURL: 'data:application/octet-stream;base64,' + libs.oidn};
+          }});
+      } catch (error) { console.warn('Render when still could not start:', error); }
+    }
     renderer.setAnimationLoop(now => {
       if(document.hidden){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
-      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0})){before=now;return;}
+      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!still?.active||!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0})){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
@@ -494,6 +523,7 @@ async function viewerRuntime() {
       // Adaptive DPR changes resize (and clear) the WebGL drawing buffer. Apply them before
       // presenting this frame so the canvas is never left blank until the next animation tick.
       mobileKit?.frame(now);
+      if(still?.frame(now))return;
       present();
     });
     setFree(false);

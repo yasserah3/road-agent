@@ -45,7 +45,7 @@ import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
 import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
-import { captureWebScene, loadWebLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
+import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
 import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
@@ -3442,6 +3442,9 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     await skiesReady;
     const exportEntries = selectedExportSkies(skyList, webSkySelection);
     const libraries = await loadWebLibraries();
+    // Render when still (path tracing in the viewer): desktop automatic, phones by a button
+    const stillDesktop = !forMobile && !!$('#webExportStill')?.checked, stillPhone = !!$('#mobileExportStill')?.checked;
+    if (forMobile ? stillPhone : stillDesktop || ($('#webExportMobile')?.checked && stillPhone)) Object.assign(libraries, await stillRenderLibraries());
     let exportWorld = world, exportLamps = lamps && lamps.group, lampItems = lamps ? lamps.items.map(it => ({head:it.head.toArray(), foot:it.foot.toArray(), dir:it.dir.toArray()})) : [];
     if (PATCHES) {
       // Fetch unloaded distant patches too; never export the streaming placeholders.
@@ -3469,6 +3472,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
     state.shadowQuality = $('#webShadowQuality')?.value || 'medium';
+    state.stillRender = forMobile ? stillPhone : stillDesktop;
     state.look = captureLook(look.settings, look.lut);
     state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
     state.weather = { ...WEATHER };
@@ -3524,7 +3528,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     // single file: the phone page is built from its own lighter state
     let phoneNote='';
-    if(!folder&&mobile){const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});html.mobile=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});phoneNote=' '+phoneSummary(lite,html.mobile.size);}
+    if(!folder&&mobile){const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});lite.stillRender=stillPhone;html.mobile=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});phoneNote=' '+phoneSummary(lite,html.mobile.size);}
     const desktopFile=projectName+'.html',mobileFile=projectName+'-mobile.html';
     downloadWebHTML(html,folder?projectName+'.zip':desktopFile);
     // single file: the mobile page as a second download; browsers may block a second download nobody

@@ -1,0 +1,219 @@
+// Render when still (the exported viewer): once the camera has rested for a moment, the view is
+// path traced, as the 3D tab's Render photo does it: light bounced between surfaces, soft shadows
+// from the sun and the sky, true reflections. It sharpens for as long as nothing moves, is cleared
+// of noise by the denoiser (Open Image Denoise, denoise.js) and fades in over the live view. Any
+// touch, drag, scroll, key or change of the light returns to the live view at once.
+// Desktop: automatic. Phones: a "Render this view" button (path tracing is heavy for a phone).
+//
+// The tracer (three-gpu-pathtracer) does not trace instanced meshes: the plants and lamps nearest
+// the camera are added as ordinary meshes for it, up to a triangle budget.
+
+const STILL_MS = 650;                 // the camera at rest this long: rendering starts (desktop)
+
+export function createStillRender(THREE, {renderer, scene, camera, present, load, mobile = false, busy = () => false, host = document.body}) {
+  const settings = mobile
+    ? {auto: false, pixels: 0.6e6, target: 96, denoiseAt: [12, 48, 96], tiles: 3, triangles: 3e5}
+    : {auto: true, pixels: 2.1e6, target: 1024, denoiseAt: [16, 64, 256, 1024], tiles: 2, triangles: 2e6};
+  let pt = null, Denoiser = null, denoiser = null, weightsURL = null, loading = null;
+  let active = false, preparing = false, sceneKey = '', lightsDirty = true, stillSince = 0, failed = null;
+  let extra = null, clean = null, nextDenoise = 0, denoising = false, enabled = true;
+  const last = new THREE.Matrix4(), size = new THREE.Vector2();
+
+  // ---------------------------------------------------------------- the badge
+  const badge = document.createElement('div');
+  badge.setAttribute('role', 'status');
+  badge.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:30;padding:6px 12px;border-radius:999px;font:500 12px/1.4 system-ui,sans-serif;'
+    + 'color:#e2e8f0;background:rgba(15,23,42,.72);backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,.25);pointer-events:none;opacity:0;transition:opacity .25s';
+  host.append(badge);
+  const say = text => { badge.textContent = text; badge.style.opacity = text ? '1' : '0'; };
+  let button = null;
+  if (mobile) {
+    button = document.createElement('button'); button.type = 'button'; button.textContent = 'Render this view';
+    button.style.cssText = 'position:fixed;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;padding:9px 14px;border-radius:999px;border:1px solid rgba(148,163,184,.35);'
+      + 'background:rgba(15,23,42,.82);color:#e2e8f0;font:600 13px system-ui,sans-serif';
+    button.addEventListener('click', e => { e.stopPropagation(); active || preparing ? stop() : start(); });
+    host.append(button);
+  }
+
+  // ---------------------------------------------------------------- the scene as the tracer sees it
+  // the instanced plants and lamps nearest the camera, as ordinary meshes, within the budget
+  function instancesAsMeshes() {
+    const group = new THREE.Group(); group.name = 'Still render instances';
+    const list = [], m = new THREE.Matrix4(), p = new THREE.Vector3();
+    scene.updateMatrixWorld(true);
+    scene.traverseVisible(o => {
+      if (!o.isInstancedMesh || !o.count || Array.isArray(o.material) || !o.geometry?.attributes?.position) return;
+      const tris = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); m.premultiply(o.matrixWorld); p.setFromMatrixPosition(m); list.push({o, matrix: m.clone(), tris, d: p.distanceToSquared(camera.position)}); }
+    });
+    list.sort((a, b) => a.d - b.d);
+    let used = 0; const take = new Map();
+    for (const item of list) { if (used + item.tris > settings.triangles) break; used += item.tris; if (!take.has(item.o)) take.set(item.o, []); take.get(item.o).push(item.matrix); }
+    for (const [o, matrices] of take) group.add(merged(o.geometry, o.material, matrices));
+    return group;
+  }
+  function merged(geometry, material, matrices) {
+    const g = geometry.index ? geometry.toNonIndexed() : geometry, n = g.attributes.position.count, out = new THREE.BufferGeometry();
+    const names = ['position', 'normal', 'uv'].filter(k => g.attributes[k]);
+    const arrays = Object.fromEntries(names.map(k => [k, new Float32Array(n * matrices.length * g.attributes[k].itemSize)]));
+    const v = new THREE.Vector3(), normal = new THREE.Matrix3();
+    matrices.forEach((matrix, c) => {
+      normal.getNormalMatrix(matrix);
+      for (let i = 0; i < n; i++) {
+        const at = (c * n + i) * 3;
+        v.fromBufferAttribute(g.attributes.position, i).applyMatrix4(matrix); arrays.position.set([v.x, v.y, v.z], at);
+        if (arrays.normal) { v.fromBufferAttribute(g.attributes.normal, i).applyMatrix3(normal).normalize(); arrays.normal.set([v.x, v.y, v.z], at); }
+        if (arrays.uv) arrays.uv.set([g.attributes.uv.getX(i), g.attributes.uv.getY(i)], (c * n + i) * 2);
+      }
+    });
+    for (const k of names) out.setAttribute(k, new THREE.BufferAttribute(arrays[k], g.attributes[k].itemSize));
+    if (g !== geometry) g.dispose();
+    const mesh = new THREE.Mesh(out, material); mesh.frustumCulled = false; return mesh;
+  }
+  // what makes the traced scene out of date: the meshes, whether they show, where they are
+  function keyOfScene() {
+    let h = 2166136261; const mix = v => { h ^= v | 0; h = Math.imul(h, 16777619); };
+    scene.traverse(o => { if (!o.isMesh || o === extra || o.parent === extra) return; mix(o.id); mix(o.visible ? 1 : 0); if (o.visible) for (const e of o.matrixWorld.elements) mix(Math.round(e * 100)); });
+    return String(h >>> 0);
+  }
+
+  // ---------------------------------------------------------------- start, stop
+  async function libraries() {
+    if (!loading) loading = (async () => {
+      const mods = await load();
+      pt = new mods.WebGLPathTracer(renderer);
+      Object.assign(pt, {renderDelay: 0, minSamples: 2, fadeDuration: 350, rasterizeScene: true, dynamicLowRes: false, bounces: 5, filterGlossyFactor: 0.5});
+      pt.tiles.set(settings.tiles, settings.tiles);
+      pt.rasterizeSceneCallback = () => present();
+      // the denoised picture, once there is one, instead of the samples so far
+      pt.renderToCanvasCallback = (target, r, quad) => { if (clean?.shown) quad.material.map = clean.out.texture; const auto = r.autoClear; r.autoClear = false; quad.render(r); r.autoClear = auto; };
+      Denoiser = mods.Denoiser; weightsURL = mods.weightsURL;
+    })();
+    return loading;
+  }
+  async function start() {
+    if (active || preparing || failed || !enabled || busy()) return;
+    preparing = true; say('Preparing the render…');
+    try {
+      await libraries();
+      const key = keyOfScene();
+      if (key !== sceneKey || !extra) {
+        if (extra) { scene.remove(extra); extra.traverse(o => o.geometry?.dispose()); extra = null; }
+        extra = instancesAsMeshes(); scene.add(extra);
+        say('Preparing the render: building the ray-tracing structure…');
+        // the merged copies are for the tracer only: the live view keeps drawing the instances
+        try { await pt.setSceneAsync(scene, camera); } finally { extra.visible = false; }
+        sceneKey = keyOfScene(); lightsDirty = false;
+      } else {
+        pt.updateCamera();
+        if (lightsDirty) { pt.updateLights(); pt.updateEnvironment(); pt.updateMaterials(); lightsDirty = false; }
+      }
+      // as many pixels as the budget allows (the denoiser's time grows with them too)
+      renderer.getDrawingBufferSize(size);
+      pt.renderScale = Math.min(1, Math.sqrt(settings.pixels / Math.max(1, size.x * size.y)));
+      pt.reset(); clean = null; nextDenoise = 0;
+      camera.updateMatrixWorld(); last.copy(camera.matrixWorld);
+      if (preparing) active = true;          // stop() during preparing cancels
+    } catch (error) {
+      failed = error; say(''); console.warn('Render when still is not available here:', error);
+      if (button) button.hidden = true;
+    } finally { preparing = false; }
+  }
+  function stop() {
+    preparing = false;
+    if (!active) { say(''); return; }
+    active = false; say('');
+    if (clean) clean.shown = false;
+  }
+
+  // ---------------------------------------------------------------- the denoiser
+  function auxMaterial(m, kind) {
+    const a = m.clone();
+    a.fog = false; a.toneMapped = false; a.transparent = false; a.blending = THREE.NoBlending; a.lightMap = null;
+    if (m.transparent && (m.map || m.alphaMap)) a.alphaTest = Math.max(m.alphaTest || 0, 0.5);
+    a.onBeforeCompile = sh => {
+      const normal = sh.fragmentShader.includes('#include <normal_fragment_begin>') ? 'normal' : 'vec3(0.0)';
+      const out = kind === 'albedo' ? 'gl_FragColor = vec4(clamp(diffuseColor.rgb, 0.0, 1.0), 1.0);' : `gl_FragColor = vec4(${normal}, 1.0);`;
+      sh.fragmentShader = sh.fragmentShader.replace(/}\s*$/, out + '\n}');
+    };
+    a.customProgramCacheKey = () => 'rta-still-aux-' + kind;
+    return a;
+  }
+  function renderAux(w, h) {
+    const make = () => new THREE.WebGLRenderTarget(w, h, {type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter});
+    const out = {albedo: make(), normal: make()}, keep = {target: renderer.getRenderTarget(), bg: scene.background, fog: scene.fog, shadows: renderer.shadowMap.autoUpdate, clear: renderer.getClearAlpha()};
+    const swapped = []; scene.traverseVisible(o => { if (o.isMesh && o.material) swapped.push([o, o.material]); });
+    renderer.shadowMap.autoUpdate = false; scene.fog = null;
+    try {
+      for (const kind of ['albedo', 'normal']) {
+        const made = new Map(), one = x => { if (!made.has(x)) made.set(x, auxMaterial(x, kind)); return made.get(x); };
+        for (const [o, m] of swapped) o.material = Array.isArray(m) ? m.map(one) : one(m);
+        scene.background = kind === 'albedo' ? keep.bg : null;
+        renderer.setRenderTarget(out[kind]); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(scene, camera);
+        for (const material of made.values()) material.dispose();
+      }
+    } finally {
+      for (const [o, m] of swapped) o.material = m;
+      scene.background = keep.bg; scene.fog = keep.fog; renderer.shadowMap.autoUpdate = keep.shadows;
+      renderer.setRenderTarget(keep.target); renderer.setClearAlpha(keep.clear);
+    }
+    return out;
+  }
+  async function denoise() {
+    if (denoising || !Denoiser) return;
+    denoising = true;
+    try {
+      if (!denoiser) denoiser = await Denoiser.load(renderer.getContext(), weightsURL);
+      if (!active) return;
+      const target = pt.target, w = target.width, h = target.height;
+      if (!clean || clean.w !== w || clean.h !== h) {
+        if (clean) for (const t of [clean.albedo, clean.normal, clean.out]) t.dispose();
+        const aux = renderAux(w, h), out = new THREE.WebGLRenderTarget(w, h, {type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter});
+        renderer.initRenderTarget(out);
+        clean = {w, h, albedo: aux.albedo, normal: aux.normal, out, shown: false};
+      }
+      const tex = t => renderer.properties.get(t.texture).__webglTexture;
+      try { denoiser.denoise({color: tex(target), albedo: tex(clean.albedo), normal: tex(clean.normal), output: tex(clean.out), width: w, height: h}); }
+      finally { renderer.resetState(); }
+      clean.shown = true;
+    } catch (error) {
+      Denoiser = null; console.warn('The denoiser is not available here:', error);
+    } finally { denoising = false; }
+  }
+
+  // ---------------------------------------------------------------- every frame
+  // Returns true when it drew the frame (the viewer then does not draw its own).
+  function frame(now) {
+    camera.updateMatrixWorld();
+    const moved = !last.equals(camera.matrixWorld);
+    if (moved) { last.copy(camera.matrixWorld); stillSince = now; if (active || preparing) stop(); return false; }
+    if (busy()) { if (active) stop(); return false; }
+    if (!active) {
+      if (settings.auto && enabled && !preparing && !failed && now - stillSince > STILL_MS) start();
+      return false;
+    }
+    const samples = Math.floor(pt.samples);
+    pt.renderSample();                         // past the target it only shows the picture (sampleCap)
+    if (!denoising && samples >= (settings.denoiseAt[nextDenoise] ?? Infinity)) { nextDenoise++; denoise(); }
+    say(samples >= settings.target ? 'Rendered' : `Rendering · ${samples} samples`);
+    return true;
+  }
+  // stop sampling once the target is reached: the tracer then only shows its picture
+  const sampleCap = () => { if (pt) pt.pausePathTracing = active && pt.samples >= settings.target; };
+
+  // anything the visitor does returns to the live view; a change of the light also updates it
+  const interrupt = () => { stillSince = performance.now(); if (active || preparing) stop(); };
+  for (const type of ['pointerdown', 'wheel', 'keydown']) addEventListener(type, e => { if (button && e.target === button) return; interrupt(); }, {capture: true, passive: true});
+  // (a change that hides or moves meshes is found by keyOfScene when rendering starts again)
+  for (const type of ['input', 'change']) document.addEventListener(type, () => { lightsDirty = true; interrupt(); }, true);
+
+  return {
+    frame(now) { sampleCap(); return frame(now); },
+    stop, start,
+    set enabled(v) { enabled = !!v; if (!enabled) stop(); },
+    get enabled() { return enabled; },
+    get active() { return active; },
+    invalidate() { lightsDirty = true; sceneKey = ''; interrupt(); },
+    dispose() { stop(); badge.remove(); button?.remove(); if (extra) scene.remove(extra); pt?.dispose(); },
+  };
+}

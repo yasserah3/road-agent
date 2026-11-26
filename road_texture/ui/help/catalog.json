@@ -676,5 +676,11 @@
  },
  "desktopBakeQuality": {
   "text": "Rays per texel. More is smoother light and a longer bake: Draft for a quick look, Good for most scenes, Best for a final file."
+ },
+ "webExportStill": {
+  "text": "Once the camera rests, the exported viewer path traces the view (light bounced between surfaces, soft sun and sky shadows, true reflections) and clears its noise with the denoiser, fading in over the live view: close to Render photo, in a few seconds. Any drag, scroll, key or change of the light returns to the live view at once. Adds about 2.5 MB to the file."
+ },
+ "mobileExportStill": {
+  "text": "Adds a Render this view button to the phone file: it path traces the view and clears its noise, as the desktop file does when the camera rests. Heavy for a phone: it can take a minute and warm it up. Any touch returns to the live view. Adds about 2.5 MB."
  }
 }

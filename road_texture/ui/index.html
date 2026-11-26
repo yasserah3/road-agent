@@ -1176,6 +1176,7 @@
             </div>
             <p class="note" id="desktopBakeNote" role="status">Live light: the viewer draws sun and sky light as it goes.</p>
           </div>
+          <label class="note" title="Once the camera rests, the viewer path traces the view (light bounced between surfaces, soft sun and sky shadows, true reflections) and clears its noise with the denoiser: a picture close to Render photo in a few seconds. Any move returns to the live view at once. Adds about 2.5 MB to the file."><input type="checkbox" id="webExportStill" checked> Render when still (path tracing, +2.5 MB)</label>
           <label for="webExportMode">Web export format</label><select id="webExportMode" class="select-full web-export-select"><option value="folder">Folder ZIP · progressive</option><option value="single">Single portable HTML</option></select>
           <div class="btn-row" style="margin-top:8px"><button class="btn secondary" id="btnExportWeb" title="Export a progressive folder ZIP or a single portable HTML viewer">Export web scene</button><button class="btn secondary" id="btnUIToolkit">UI Toolkit…</button><button class="btn secondary" id="btnEditorToolkit">Editor Toolkit…</button></div>
           <label class="note" title="Export web scene also makes &lt;project&gt;-mobile.html for phones: touch controls, a phone layout and lighter rendering. Single HTML: a second file. Folder ZIP: inside the ZIP, sharing the scene files. Export for mobile, below, makes only the mobile file."><input type="checkbox" id="webExportMobile" checked> Also export a mobile version with it (phones and tablets)</label>
@@ -1198,6 +1199,7 @@
             </div>
             <p class="note" id="phoneBakeNote" role="status">Live light: the phone draws sun and sky light as it goes.</p>
           </div>
+          <label class="note" title="A Render this view button on the phone: it path traces the view and clears its noise, as the desktop file does when the camera rests. Heavy for a phone: it can take a minute and warm the phone. Adds about 2.5 MB to the file."><input type="checkbox" id="mobileExportStill"> Render this view button (path tracing, +2.5 MB, heavy on phones)</label>
           <div class="btn-row" style="margin-top:8px"><button class="btn secondary" id="btnExportMobile" title="Export only the mobile version: one HTML file for phones. (Also export a mobile version, above, makes it together with the desktop export.)">Export for mobile</button></div>
           <div class="note" id="mobileExportNote" role="status"></div>
           <div id="mobileExportResult" hidden style="display:grid;grid-template-columns:auto 1fr auto;gap:6px 8px;align-items:center;margin-top:6px;font-size:12px"><b>URL :</b><code id="mobileUrl" style="overflow-wrap:anywhere;user-select:all"></code><button class="btn secondary" type="button" id="mobileCopyUrl">Copy</button><b>Path :</b><code id="mobilePath" style="overflow-wrap:anywhere;user-select:all"></code><button class="btn secondary" type="button" id="mobileCopyPath">Copy</button></div>
