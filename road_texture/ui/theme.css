@@ -190,13 +190,13 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
   .btn:hover:not(:disabled){ transform:none; }
 }
 
-/* ---------- less text: notes that must stay (status written by the app) show two quiet lines,
-   the rest on hover or focus; warnings and errors stay whole */
+/* ---------- less text: notes that must stay (status written by the app) show two quiet lines;
+   the rest shows in a tooltip after a second's hover (truncation-tips.js) or on keyboard focus.
+   Warnings and errors stay whole. Nothing grows on hover. */
 .panel .note:not(.bad):not(.warn):not(.rta-folded):not(:has(input,select,button)){
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden;
   transition:color var(--t) var(--ease);
 }
-.panel .note:not(.bad):not(.warn):not(.rta-folded):not(:has(input,select,button)):hover,
 .panel .note:not(.bad):not(.warn):not(.rta-folded):not(:has(input,select,button)):focus-within{ -webkit-line-clamp:unset; line-clamp:unset; color:var(--ink); }
 .note.bad{ color:#fca5a5; }
 
@@ -395,10 +395,10 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
 body:has(#pane-view3d:not([hidden])) #infoTitle::after{ content:" · 2D texture"; color:var(--faint); font-weight:400; }
 /* ---------- layer thumbnails a little shorter, so the Layers grid fits above the bottom row */
 .layer .preview{ aspect-ratio:2 / 1; }
-/* ---------- Prime slots: one line of description each (all of it on hover or focus), so Train on
+/* ---------- Prime slots: one line of description each (all of it in a tooltip, or on focus), so Train on
    pairs stays above the fold on a 720 px screen */
 #primeList .imgrow-s{ display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; line-clamp:1; overflow:hidden; }
-#primeList .imgrow:hover .imgrow-s,#primeList .imgrow:focus-within .imgrow-s{ -webkit-line-clamp:unset; line-clamp:unset; }
+#primeList .imgrow:focus-within .imgrow-s{ -webkit-line-clamp:unset; line-clamp:unset; }
 
 /* =================================================================== round 5 */
 /* ---------- each tab's main action in a footer pinned to the foot of its column: always in reach,
@@ -472,3 +472,5 @@ dialog.rta-import .rta-into-opt{ flex-direction:row; align-items:flex-start; gap
 #genVp.rta-drawing,#genVp.rta-drawing canvas{ cursor:crosshair; }
 #view3d.rta-drawing,#view3d.rta-drawing canvas{ cursor:crosshair; }
 .rta-park-map .grab{ cursor:pointer; }
+/* the full text of cut-short text (truncation-tips.js): the help tooltip's look, wider, no buttons */
+.rta-tip.rta-trunc{ max-width:min(420px, calc(100vw - 16px)); white-space:pre-wrap; overflow-wrap:anywhere; pointer-events:none; }
