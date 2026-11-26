@@ -84,9 +84,10 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
       pt = new mods.WebGLPathTracer(renderer);
       Object.assign(pt, {renderDelay: 0, minSamples: 2, fadeDuration: 350, rasterizeScene: true, dynamicLowRes: false, bounces: 5, filterGlossyFactor: 0.5});
       pt.tiles.set(settings.tiles, settings.tiles);
-      pt.rasterizeSceneCallback = () => present();
+      // the tracer leaves its own picture as the drawing target: both draw to the screen
+      pt.rasterizeSceneCallback = () => { renderer.setRenderTarget(null); present(); };
       // the denoised picture, once there is one, instead of the samples so far
-      pt.renderToCanvasCallback = (target, r, quad) => { if (clean?.shown) quad.material.map = clean.out.texture; const auto = r.autoClear; r.autoClear = false; quad.render(r); r.autoClear = auto; };
+      pt.renderToCanvasCallback = (target, r, quad) => { if (clean?.shown) quad.material.map = clean.out.texture; r.setRenderTarget(null); const auto = r.autoClear; r.autoClear = false; quad.render(r); r.autoClear = auto; };
       Denoiser = mods.Denoiser; weightsURL = mods.weightsURL;
     })();
     return loading;
