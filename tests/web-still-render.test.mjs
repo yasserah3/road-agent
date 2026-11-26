@@ -23,6 +23,10 @@ test('the still render returns to the live view on any input and stays out of mo
   assert.match(web, /busy: \(\) => !!traffic\?\.settings\?\.enabled/, 'not while traffic runs');
   assert.match(still, /extra\.visible = false/, 'the merged plant copies are for the tracer only');
   assert.match(still, /mobile\s*\n?\s*\? \{auto: false/, 'phones render only from the button');
+  assert.match(still, /tiles: 3, triangles: 4e5/, 'desktop: small tiles and a modest plant budget, so input stays responsive');
+  assert.match(still, /outside\(o\)\) \{ o\.visible = false; culled\.push\(o\)/, 'camera culling: far meshes are left out of the traced scene');
+  assert.match(still, /for \(const o of culled\) o\.visible = true/, 'and shown again in the live view');
+  assert.match(still, /localStorage\.setItem\('rta-still-render'/, 'the visitor can turn it off, and it stays off');
 });
 
 test('the scene key ignores what the viewer switches as the camera moves, and sees what the visitor changes', async () => {

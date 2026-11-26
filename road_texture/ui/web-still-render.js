@@ -26,13 +26,25 @@ export function sceneKey(scene, extra = null) {
   return String(h >>> 0);
 }
 
-export function createStillRender(THREE, {renderer, scene, camera, present, load, mobile = false, busy = () => false, host = document.body}) {
+export function createStillRender(THREE, {renderer, scene, camera, present, load, mobile = false, busy = () => false, focus = null, host = document.body}) {
   const settings = mobile
-    ? {auto: false, pixels: 0.6e6, target: 96, denoiseAt: [12, 48, 96], tiles: 3, triangles: 3e5}
-    : {auto: true, pixels: 2.1e6, target: 1024, denoiseAt: [16, 64, 256, 1024], tiles: 2, triangles: 2e6};
+    ? {auto: false, pixels: 0.4e6, target: 96, denoiseAt: [12, 48, 96], tiles: 4, triangles: 1e5}
+    : {auto: true, pixels: 1.0e6, target: 1024, denoiseAt: [16, 64, 256, 1024], tiles: 3, triangles: 4e5};
+  // Each frame traces one tile (of tiles x tiles) of about pixels: small enough that a drag or a
+  // scroll is answered at once even on a mid-range card. The denoiser then makes the picture sharp.
   let pt = null, Denoiser = null, denoiser = null, weightsURL = null, loading = null;
   let active = false, preparing = false, builtKey = '', lightsDirty = true, stillSince = 0, failed = null;
   let extra = null, clean = null, nextDenoise = 0, denoising = false, enabled = true;
+  // Camera culling: only what is within `region` of the view is traced (its shadows and reflections
+  // included); further away it is left out. The structure is built again only when the view has
+  // gone well away from that area or zoomed far out, not on each turn of the camera.
+  const region = {centre: new THREE.Vector3(), radius: 0};
+  const reach = () => { const f = focus?.(); const d = f ? camera.position.distanceTo(f) : camera.position.y; return Math.min(3000, Math.max(150, 2.5 * Math.max(0, d) + 120)); };
+  const regionStale = () => !region.radius || camera.position.distanceTo(region.centre) > region.radius * 0.3 || reach() > region.radius * 1.5;
+  const sphere = new THREE.Sphere();
+  const outside = o => { const g = o.geometry; if (!g) return false; if (!g.boundingSphere) g.computeBoundingSphere(); sphere.copy(g.boundingSphere).applyMatrix4(o.matrixWorld); return sphere.center.distanceTo(region.centre) - sphere.radius > region.radius; };
+  // the visitor's own choice, kept on this computer: ray tracing when the camera rests, on or off
+  try { const saved = localStorage.getItem('rta-still-render'); if (saved === 'off') enabled = false; } catch (_) {}
   const last = new THREE.Matrix4(), size = new THREE.Vector2();
   // Not on software graphics (SwiftShader, llvmpipe): the tracer's shader takes minutes there and
   // can crash the graphics process. Nor after the graphics context was ever lost on this page.
@@ -40,16 +52,26 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
   const gpu = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || '');
   if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) failed = new Error('software graphics: ' + gpu);
   if (!gl.getExtension('EXT_color_buffer_float')) failed = new Error('this graphics card cannot draw into float pictures');
-  renderer.domElement.addEventListener('webglcontextlost', () => { failed = new Error('the graphics context was lost'); active = preparing = false; say(''); if (button) button.hidden = true; });
+  renderer.domElement.addEventListener('webglcontextlost', () => { failed = new Error('the graphics context was lost'); active = preparing = false; say(''); if (button) button.hidden = true; if (toggle) toggle.hidden = true; });
 
   // ---------------------------------------------------------------- the badge
   const badge = document.createElement('div');
   badge.setAttribute('role', 'status'); badge.className = 'rta-still-badge';
-  badge.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:30;padding:6px 12px;border-radius:999px;font:500 12px/1.4 system-ui,sans-serif;'
+  badge.style.cssText = (mobile ? 'position:fixed;right:16px;bottom:16px;' : 'position:fixed;right:16px;top:124px;') + 'z-index:30;padding:6px 12px;border-radius:999px;font:500 12px/1.4 system-ui,sans-serif;'
     + 'color:#e2e8f0;background:rgba(15,23,42,.72);backdrop-filter:blur(8px);border:1px solid rgba(148,163,184,.25);pointer-events:none;opacity:0;transition:opacity .25s';
   host.append(badge);
   const say = text => { badge.textContent = text; badge.style.opacity = text ? '1' : '0'; };
-  let button = null;
+  let button = null, toggle = null;
+  if (!mobile) {
+    toggle = document.createElement('button'); toggle.type = 'button';
+    toggle.style.cssText = 'position:fixed;right:16px;top:88px;z-index:30;padding:5px 11px;border-radius:999px;border:1px solid rgba(148,163,184,.3);'
+      + 'background:rgba(15,23,42,.72);color:#cbd5e1;font:500 12px system-ui,sans-serif;cursor:pointer;backdrop-filter:blur(8px)';
+    toggle.title = 'When the camera rests, path trace the view (light bounced between surfaces, soft shadows, true reflections). Turn it off to keep only the live view.';
+    const label = () => { toggle.textContent = 'Ray trace when still: ' + (enabled ? 'On' : 'Off'); toggle.setAttribute('aria-pressed', String(enabled)); };
+    toggle.addEventListener('click', e => { e.stopPropagation(); enabled = !enabled; if (!enabled) stop(); try { localStorage.setItem('rta-still-render', enabled ? 'on' : 'off'); } catch (_) {} label(); });
+    label(); host.append(toggle);
+    if (failed) toggle.hidden = true;
+  }
   if (mobile) {
     button = document.createElement('button'); button.type = 'button'; button.textContent = 'Render this view';
     button.style.cssText = 'position:fixed;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;padding:9px 14px;border-radius:999px;border:1px solid rgba(148,163,184,.35);'
@@ -68,7 +90,7 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     scene.traverseVisible(o => {
       if (!o.isInstancedMesh || !o.count || Array.isArray(o.material) || !o.geometry?.attributes?.position) return;
       const tris = (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
-      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); m.premultiply(o.matrixWorld); p.setFromMatrixPosition(m); list.push({o, matrix: m.clone(), tris, d: p.distanceToSquared(camera.position)}); }
+      for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); m.premultiply(o.matrixWorld); p.setFromMatrixPosition(m); if (p.distanceTo(region.centre) > region.radius) continue; list.push({o, matrix: m.clone(), tris, d: p.distanceToSquared(camera.position)}); }
     });
     list.sort((a, b) => a.d - b.d);
     let used = 0; const take = new Map();
@@ -118,7 +140,8 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     try {
       await libraries();
       const key = keyOfScene();
-      if (key !== builtKey || !extra) {
+      if (key !== builtKey || !extra || regionStale()) {
+        region.centre.copy(camera.position); region.radius = reach();
         if (extra) { scene.remove(extra); extra.traverse(o => o.geometry?.dispose()); extra = null; }
         extra = instancesAsMeshes(); scene.add(extra);
         say('Preparing the render: building the ray-tracing structure…');
@@ -128,7 +151,9 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
         await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
         // what the phone hid only for being out of view still casts shadows and shows in reflections
         const unhidden = []; scene.traverse(o => { if (o.userData?.rta_culled && !o.visible) { o.visible = true; unhidden.push(o); } });
-        try { pt.setScene(scene, camera); } finally { extra.visible = false; for (const o of unhidden) o.visible = false; }
+        // camera culling: meshes beyond the region are left out of the tracer's scene
+        const culled = []; scene.traverseVisible(o => { if (o.isMesh && !o.isInstancedMesh && o.parent !== extra && outside(o)) { o.visible = false; culled.push(o); } });
+        try { pt.setScene(scene, camera); } finally { extra.visible = false; for (const o of unhidden) o.visible = false; for (const o of culled) o.visible = true; }
         builtKey = keyOfScene(); lightsDirty = false;
       } else {
         pt.updateCamera();
@@ -240,6 +265,6 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
     get enabled() { return enabled; },
     get active() { return active; },
     invalidate() { lightsDirty = true; builtKey = ''; interrupt(); },
-    dispose() { stop(); badge.remove(); button?.remove(); if (extra) scene.remove(extra); pt?.dispose(); },
+    dispose() { stop(); badge.remove(); button?.remove(); toggle?.remove(); if (extra) scene.remove(extra); pt?.dispose(); },
   };
 }
