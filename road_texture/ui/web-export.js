@@ -100,7 +100,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
     // A material UDIM remap record is kept so a later edit recovers the original UVs.
     const udim = Array.isArray(o.userData?.rta_udim) ? o.userData.rta_udim.filter(r => [r.start, r.count, r.columns, r.rows].every(Number.isFinite)).map(({start, count, columns, rows}) => ({start, count, columns, rows})) : null;
-    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {}), ...(o.userData?.rta_imported_asset === true ? {rta_imported_asset: true} : {}), ...(o.userData?.rta_material_isolated === true ? {rta_material_isolated: true} : {})};
+    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {}), ...(o.userData?.rta_imported_asset === true ? {rta_imported_asset: true} : {}), ...(o.userData?.rta_material_isolated === true ? {rta_material_isolated: true} : {}), ...(Array.isArray(o.userData?.rta_rooms) && o.userData.rta_rooms.length ? {rta_rooms: o.userData.rta_rooms.filter(id => typeof id === 'string' && /^[\w.-]{1,120}$/.test(id)).slice(0, 4)} : {})};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
@@ -384,14 +384,14 @@ async function viewerRuntime() {
     }, {capture:true});
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain();depth.update(); };
     home();
-    const {setupWebLighting,createWebShadowController,setInteriorMaps} = await import(moduleURL(libs.lighting));
+    const {setupWebLighting,createWebShadowController,setRoomLibrary} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
-    // the room maps behind the glass (Interiors, 3D tab): images, depth, layers
-    if (data.interiors?.maps?.length) {
+    // the room maps behind the glass (Parallax maps, 3D tab): each glass surface names its maps (userData.rta_rooms)
+    if (data.interiors?.packages?.length) {
       const image = url => url ? new Promise(resolve => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => resolve(null); i.src = url; }) : null;
       const texture = img => { if (!img) return null; const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t; };
-      const maps = await Promise.all(data.interiors.maps.map(async m => ({day: texture(await image(m.day)), night: texture(await image(m.night)), depth: m.depth || 1})));
-      setInteriorMaps(maps, data.interiors.layers);
+      const entries = await Promise.all(data.interiors.packages.map(async m => ({id: m.id, day: texture(await image(m.day)), night: texture(await image(m.night)), depth: m.depth || 1})));
+      setRoomLibrary(entries, data.interiors.layers);
     }
     const reflectionProbes=CREATE_REFLECTION_PROBES(THREE,{scene,renderer});reflectionProbes.set(data.reflectionProbes?.probes||[],data.reflectionProbes?.assets||{});
     window.addEventListener('pagehide',event=>{if(!event.persisted)reflectionProbes.dispose();});
