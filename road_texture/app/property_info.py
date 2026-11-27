@@ -73,7 +73,7 @@ def clean_units(raw):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',identity) or identity in seen:continue
         try:floor=int(u.get('floor',1));height=float(u.get('height_m',3));elevation=float(u.get('elevation_m',(floor-1)*height))
         except (ValueError,TypeError,OverflowError):continue
-        if not 1<=floor<=200 or not all(math.isfinite(v) for v in (height,elevation)) or not .5<=height<=100 or not 0<=elevation<=20000:continue
+        if not 1<=floor<=200 or not all(math.isfinite(v) for v in (height,elevation)) or not .05<=height<=100 or not 0<=elevation<=20000:continue
         seen.add(identity)
         try:room_count=max(0,min(500,int(float(u.get('room_count',0)))))
         except (ValueError,TypeError,OverflowError):room_count=0
@@ -94,6 +94,13 @@ def clean_units(raw):
             if not shape.is_valid or shape.area<.01:continue
             q['polygon']=polygon;q['bounds']=list(shape.bounds)
         if isinstance(u.get('part_ids'),list):q['part_ids']=list(dict.fromkeys(p for p in u['part_ids'][:2000] if isinstance(p,str) and re.fullmatch(r'part_\d{1,8}',p)))
+        # units set in the building floors window: a name and colour of their own, and for an Auto
+        # unit the file's object (mesh node) that is the unit
+        if u.get('name'):q['name']=str(u['name']).strip()[:100]
+        if isinstance(u.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',u['color']):q['color']=u['color'].lower()
+        if isinstance(u.get('nodes'),list):
+            nodes=[n for n in u['nodes'][:2000] if isinstance(n,int) and not isinstance(n,bool) and 0<=n<=1000000]
+            if nodes:q['nodes']=sorted(set(nodes))
         out.append(q)
     return out
 

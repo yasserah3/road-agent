@@ -96,7 +96,7 @@ def validate_units(units,floors=None):
             if f.get('outline') is not None:
                 poly=Polygon(f['outline'])
                 if not poly.is_valid or poly.area<.01:raise ValueError('Use a valid, non-crossing floor outline.')
-        # Auto floors are the file's own objects: their heights may overlap (a slab under a wall)
+        # Auto floors and units are the file's own objects: their heights and outlines may overlap
         bands=[f for f in ordered if not f.get('nodes')]
         for a,b in zip(bands,bands[1:]):
             if a['elevation_m']+a['height_m']>b['elevation_m']+.001:raise ValueError('Floor height bands must not overlap.')
@@ -107,7 +107,7 @@ def validate_units(units,floors=None):
         pa=unit_polygon(a)
         if pa is None or not pa.is_valid or pa.area<.01:raise ValueError('Every imported unit needs a valid boundary.')
         for b in units[i+1:]:
-            if a['floor']!=b['floor']:continue
+            if a['floor']!=b['floor'] or a.get('nodes') or b.get('nodes'):continue
             if abs(a['elevation_m']-b['elevation_m'])>.001 or abs(a['height_m']-b['height_m'])>.001:
                 raise ValueError('Units on the same floor need matching elevations and heights.')
             pb=unit_polygon(b)
@@ -167,3 +167,67 @@ def building_floors(spec,parts,building_parts,base_y,height):
         if roof and height-top>=.05:floors.append({'number':count+1,'name':'Roof','kind':'roof','elevation_m':round(top,3),'height_m':round(min(100,height-top),3)})
         return mode,floors,{'count':count,'height_m':step,'roof':roof,'roof_height_m':roof_step}
     return 'none',[],None
+
+
+UNIT_COLOURS=['#60a5fa','#f59e0b','#34d399','#f472b6','#a78bfa','#22d3ee','#fb7185','#a3e635','#fbbf24','#38bdf8','#c084fc','#4ade80']
+
+
+def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
+    """The units of one building from the floors window (only when its Units box is checked).
+    auto:   rows [{floor, part_ids:[one object], name, color}] - an object inside the floor's group;
+            its outline is the object's footprint (footprints: node -> [[x,z],...], building coordinates)
+    manual: rows [{floor, name, color, polygon:[[x,z],...]}] - drawn on the floor, in the window's
+            coordinates (offset: what to take off to reach the building's own coordinates)
+    Each unit keeps its floor's elevation and height. Returns the units (properties.units records)."""
+    spec=spec if isinstance(spec,dict) else {}
+    if not spec.get('on'):return []
+    rows=spec.get('rows') if isinstance(spec.get('rows'),list) else []
+    if len(rows)>1000:raise ValueError('At most 1000 units per building.')
+    by_number={f['number']:f for f in floors if f.get('kind')!='roof'};units=[];seen=set()
+    for i,row in enumerate(rows):
+        if not isinstance(row,dict):continue
+        try:number=int(row.get('floor'))
+        except (TypeError,ValueError):raise ValueError('Every unit needs its floor.')
+        floor=by_number.get(number)
+        if floor is None:raise ValueError(f'Unit {i+1} is on a floor that does not exist.')
+        identity=str(row.get('id') or '');identity=identity if re.fullmatch(r'unit_[A-Za-z0-9]{4,40}',identity) and identity not in seen else 'unit_'+__import__('uuid').uuid4().hex[:12]
+        seen.add(identity)
+        name=str(row.get('name') or '').strip()[:100] or f'Unit {number}{len([u for u in units if u["floor"]==number])+1:02d}'
+        colour=row.get('color') if isinstance(row.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',row['color']) else UNIT_COLOURS[i%len(UNIT_COLOURS)]
+        unit={'id':identity,'name':name,'number':name[:40],'color':colour.lower(),'floor':number,'floor_id':'','status':'available','room_ids':[],'room_count':0,'gallery':[],'plan_image':'',
+              'elevation_m':floor['elevation_m'],'height_m':floor['height_m']}
+        if mode=='auto':
+            ids=row.get('part_ids')
+            if not isinstance(ids,list) or len(ids)!=1 or ids[0] not in parts:raise ValueError(f'Unit {name}: pick one object.')
+            node=int(parts[ids[0]]['node'])
+            if node not in (floor.get('nodes') or []):raise ValueError(f'Unit {name} is not inside floor {number}.')
+            outline=footprints.get(node)
+            if not outline:raise ValueError(f'Unit {name} has no footprint.')
+            unit.update(nodes=[node],polygon=outline)
+        else:
+            polygon=row.get('polygon')
+            if not isinstance(polygon,list) or not 3<=len(polygon)<=128:raise ValueError(f'Unit {name}: draw at least three points.')
+            try:polygon=[[round(float(p[0])-offset[0],3),round(float(p[1])-offset[1],3)] for p in polygon]
+            except (TypeError,ValueError,IndexError):raise ValueError(f'Unit {name}: its outline is not valid.')
+            shape=Polygon(polygon)
+            if not shape.is_valid or shape.area<.01:raise ValueError(f'Unit {name}: its outline crosses itself or is too small.')
+            for other in units:
+                if other['floor']==number and Polygon(other['polygon']).intersection(shape).area>.001:raise ValueError(f'Units {other["name"]} and {name} overlap on floor {number}.')
+            unit['polygon']=polygon
+        unit['bounds']=list(Polygon(unit['polygon']).bounds);units.append(unit)
+    return units
+
+
+def node_footprints(geometry,nodes_of_index):
+    """Each object's footprint (convex outline from above), in the building's coordinates.
+    geometry: native_glb.geometry output (with 'index'); nodes_of_index: index -> source node."""
+    from shapely.geometry import MultiPoint
+    out={}
+    for mesh in geometry:
+        points=np.concatenate([q['positions'][:,[0,2]] for q in mesh['primitives']]) if mesh['primitives'] else None
+        if points is None or len(points)<3:continue
+        hull=MultiPoint([tuple(p) for p in np.unique(np.round(points,3),axis=0)]).convex_hull
+        tolerance=.02
+        while hull.geom_type=='Polygon' and len(hull.exterior.coords)>129 and tolerance<10:hull=hull.simplify(tolerance);tolerance*=2
+        if hull.geom_type=='Polygon' and hull.area>=.01:out[nodes_of_index[mesh['index']]]=[[round(x,3),round(z,3)] for x,z in list(hull.exterior.coords)[:-1]]
+    return out

@@ -113,6 +113,46 @@ class BuildingFloorsImport(RestoredBaseline):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(len(r.json()['layers']), 4); self.assertTrue(all(l['object']['properties']['floors'] == [] for l in r.json()['layers']))
 
+    def auto_tower_with_units(self):
+        sid, st = self.stage(tower())
+        top = st['tree'][0]; levels = sorted((c for c in top['children'] if c['name'].startswith('Level')), key=lambda c: c['name'])
+        spec = {'mode': 'auto', 'rows': [{'type': 'group', 'label': c['name'], 'part_ids': c['parts']} for c in levels]}
+        units = {'on': True, 'rows': [{'floor': k + 1, 'part_ids': [p], 'name': f'{c["name"]} unit {i + 1}', 'color': '#123456'} for k, c in enumerate(levels) for i, p in enumerate(c['parts'])]}
+        r = self.client.post(f"/api/imported-scenes/{sid}/imports/{st['id']}/apply-buildings", json={'revision': st['revision'], 'buildings': [{'name': 'Tower', 'part_ids': top['parts'], 'floors': spec, 'units': units, 'parallax': False}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()['layers'][0]
+
+    def test_auto_units_are_the_objects_inside_floor_groups(self):
+        layer = self.auto_tower_with_units(); units = layer['object']['properties']['units']
+        self.assertEqual(len(units), 6); self.assertEqual(units[0]['name'], 'Level_1 unit 1'); self.assertEqual(units[0]['color'], '#123456')
+        self.assertTrue(all(u['nodes'] and len(u['polygon']) >= 3 for u in units))
+        self.assertEqual({u['floor'] for u in units}, {1, 2, 3})
+        floors = self.client.get(f"/api/objects/{layer['object_id']}/floors").json()['floors']
+        self.assertEqual(len(floors[0]['plan']['rooms']), 2); self.assertEqual(floors[0]['plan']['rooms'][0]['color'], '#123456')
+        import trimesh, io
+        model = trimesh.load(io.BytesIO(self.client.get(floors[0]['url']).content), file_type='glb', force='scene')
+        self.assertEqual(sum(1 for n in model.graph.nodes_geometry if n.startswith('unit:')), 2, 'the units are their own objects, named for the viewer')
+
+    def test_reopen_reads_the_building_and_saves_manual_floors_with_drawn_units(self):
+        layer = self.auto_tower_with_units(); oid = layer['object_id']
+        setup = self.client.get(f'/api/objects/{oid}/floors-setup'); self.assertEqual(setup.status_code, 200, setup.text); setup = setup.json()
+        self.assertEqual(setup['tree'][0]['name'], 'Tower'); self.assertEqual(len(setup['parts']), 7)
+        self.assertAlmostEqual(min(p['base'] for p in setup['parts']), 0, places=3)
+        self.assertEqual(setup['properties']['floors_mode'], 'auto')
+        self.assertEqual(self.client.get(setup['model_url']).status_code, 200)
+        square = [[-2, -2], [2, -2], [2, 2], [-2, 2]]
+        r = self.client.post(f'/api/objects/{oid}/floors-setup', json={'floors': {'mode': 'manual', 'count': 3, 'height_m': 3}, 'parallax': True,
+                             'units': {'on': True, 'rows': [{'floor': 2, 'name': 'Flat A', 'color': '#ff0000', 'polygon': square}]}})
+        self.assertEqual(r.status_code, 200, r.text); props = r.json()['properties']
+        self.assertEqual(props['floors_mode'], 'manual'); self.assertTrue(props['parallax'])
+        self.assertEqual([(u['name'], u['floor'], u['elevation_m']) for u in props['units']], [('Flat A', 2, 3)])
+        overlap = self.client.post(f'/api/objects/{oid}/floors-setup', json={'floors': {'mode': 'manual', 'count': 3, 'height_m': 3},
+                                   'units': {'on': True, 'rows': [{'floor': 2, 'polygon': square}, {'floor': 2, 'polygon': [[0, 0], [3, 0], [3, 3], [0, 3]]}]}})
+        self.assertEqual(overlap.status_code, 400)
+        # saved again through Building properties: the units and floors survive the clean-up
+        saved = self.client.post(f'/api/objects/{oid}', json={'properties': props}); self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()['properties']['units'][0]['color'], '#ff0000')
+
     def test_objects_cannot_be_in_two_buildings(self):
         sid, st = self.stage(tower())
         parts = st['tree'][0]['parts']
