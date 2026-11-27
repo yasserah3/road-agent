@@ -4,7 +4,7 @@ import {applyOriginalMaterialValues} from './original-material-values.js';
 import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import {createSceneDepthController} from './web-navigation.js';
-import {shadowBias,flatGroundCastsNoShadow,createSunCascades} from './web-lighting.js';
+import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,NIGHT} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 // Scene-layer material overrides are persisted by the layer inspector and applied after each imported GLB loads.
@@ -74,8 +74,10 @@ const TIMES = {
            fog: [0xb89c80, 0.00035], ground: 0x5a5c44 },
   day:   { elev: 52, azim: 215, sky: true, bias: 1.0, env: 1, lamps: 0, bloom: [0.12, 0.4, 6.0],
            fog: [0xc9d6e0, 0.00035], ground: 0x5c6648 },
-  night: { elev: 38, azim: 300, color: 0x9fb6ff, sun: 0.12, sky: false, exposure: 0.9, env: 0.15, lamps: 1,
-           bloom: [0.6, 0.5, 1.5], fog: [0x070b16, 0.0005], ground: 0x2a2e26 },
+  // night: the blue hour of architectural renders (web-lighting.js NIGHT, the same in the viewer):
+  // a deep blue sky still bright enough to read the buildings, a cool moon, warm windows
+  night: { elev: 38, azim: 300, color: 0xa8c0ff, sun: NIGHT.moon, sky: false, exposure: NIGHT.exposure, env: NIGHT.env, lamps: 1,
+           bloom: [0.6, 0.5, 1.5], fog: [NIGHT.fog, 0.0005], ground: 0x2a2e26 },
 };
 const LAMP = { height: 8.0, arm: 1.6, candela: 320, pool: 12 };
 const PHOTO_LAMPS = 1000;
@@ -412,16 +414,9 @@ function sunDir(t){
 }
 
 function nightSky(){
-  // a deep blue sky, darker overhead, with stars and a little moonlit haze
+  // the blue hour: a deep blue sky, lighter towards the horizon (web-lighting.js, the same in the viewer)
   if(nightTex) return nightTex;
-  const W = 2048, H = 1024, c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0.0, '#020309'); grad.addColorStop(0.35, '#050a18'); grad.addColorStop(0.5, '#16213a');
-  grad.addColorStop(0.53, '#0e1424'); grad.addColorStop(1.0, '#06080e');
-  g.fillStyle = grad; g.fillRect(0, 0, W, H);
-  nightTex = new THREE.CanvasTexture(c);
+  nightTex = new THREE.CanvasTexture(blueHourCanvas(2048, 1024));
   nightTex.mapping = THREE.EquirectangularReflectionMapping;
   nightTex.colorSpace = THREE.SRGBColorSpace;
   return nightTex;
@@ -524,9 +519,12 @@ function horizon(){
   }catch(e){ return null; }
 }
 
+// the windows' warm light: on at night, softer at dawn, off by day, with the Light panel's lamps
+function windowGlow(root = world){ if(root) setWindowGlow(THREE, root, (TIMES[time]?.lamps || 0) * LIGHT.lamps); }
 function setTime(name, render = true){
   if(photo && photo.on) stopPhoto();
   time = name;
+  windowGlow();
   showCelestialLabels();
   const t = TIMES[name], token = ++skyToken;
   document.querySelectorAll('[data-time3d]').forEach(b => b.setAttribute('aria-pressed', b.dataset.time3d === name ? 'true' : 'false'));
@@ -966,7 +964,7 @@ function buildLamps(list){
 
 function lampLevel(level){
   // the time's level (off by day) times the Light panel's brightness, in its colour
-  level *= LIGHT.lamps;
+  level *= LIGHT.lamps; windowGlow();
   lamps.level = level;
   const c = new THREE.Color(LIGHT.colour);
   lamps.headMat.emissive.copy(c);
@@ -1737,6 +1735,7 @@ function staleCheck(){
 }
 
 function prepare(root){
+  windowGlow(root);
   // roads close to each other in height are kept apart in depth, the textures kept
   // sharp at grazing angles, and the objects, sidewalks and kerbs cast shadows
   const aniso = renderer.capabilities.getMaxAnisotropy();

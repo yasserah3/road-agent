@@ -327,6 +327,45 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  }};
 }
 
+
+// ---------------------------------------------------------------- night: blue hour
+// Night as architectural renders show it: the "blue hour" after sunset, a deep blue sky still
+// bright enough to read the buildings, lighter towards the horizon, and warm light from inside
+// glowing through the windows. The same sky and the same window light in the 3D tab and in
+// every exported viewer.
+export function blueHourCanvas(width = 1024, height = 512) {
+  const c = document.createElement('canvas'); c.width = width; c.height = height;
+  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, height);
+  grad.addColorStop(0.0, '#071431'); grad.addColorStop(0.3, '#0f2654'); grad.addColorStop(0.46, '#2a4d8f');
+  grad.addColorStop(0.5, '#4d6aa3'); grad.addColorStop(0.52, '#1a2340'); grad.addColorStop(1.0, '#080b14');
+  g.fillStyle = grad; g.fillRect(0, 0, width, height);
+  return c;
+}
+// Glass: what light from inside shows through at night. Found by what it is (see-through, or
+// transmissive) or by its name (glass, glazing, window, in a few languages).
+const GLASS_NAME = /glass|glaz|window|vitr|verre|fenster|cristal|vidrio|زجاج|نافذة/i;
+export function isGlass(material) {
+  return !!material && (material.isMeshStandardMaterial || material.isMeshPhysicalMaterial) && !material.userData?.water_surface &&
+    ((material.transparent && material.opacity < 0.95) || material.transmission > 0 || GLASS_NAME.test(material.name || ''));
+}
+// The windows' warm light: level 0 (day) to 1 (night). The glass keeps its own colour and
+// shine; an emissive warm white (about 2700 K) is added, and taken away again by day.
+// the blue hour's light: the moon, the sky's fill, the haze
+export const NIGHT = {moon: 0.5, env: 7, exposure: 0.9, fog: 0x1a2a4d};
+export const WINDOW_GLOW = {color: 0xffb46e, intensity: 2.4};
+export function setWindowGlow(THREE, root, level = 0) {
+  if (!root?.traverse) return 0;
+  let count = 0; const seen = new Set();
+  root.traverse(o => { for (const m of [].concat(o.material || [])) {
+    if (seen.has(m) || !isGlass(m)) continue; seen.add(m);
+    const saved = m.userData.rtaWindowGlow || (m.userData.rtaWindowGlow = {emissive: m.emissive.getHex(), intensity: m.emissiveIntensity});
+    if (level > 0) { m.emissive.setHex(WINDOW_GLOW.color); m.emissiveIntensity = WINDOW_GLOW.intensity * level; }
+    else { m.emissive.setHex(saved.emissive); m.emissiveIntensity = saved.intensity; }
+    count++;
+  } });
+  return count;
+}
+
 export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL,skyScheduler}) {
   const $ = id => document.getElementById(id);
   const sun = scene.children.find(o => o.isDirectionalLight);
@@ -451,6 +490,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     scene.backgroundRotation.y = (settings.mode === 'saved' ? saved.br.y : 0) + rotate;
     scene.environmentRotation.y = (settings.mode === 'saved' ? saved.er.y : 0) + rotate;
     const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'golden' ? 0 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
+    setWindowGlow(THREE, scene, level);              // the windows' warm light follows the lamps (night, dawn; off by day)
     if (stars) stars.visible = settings.mode === 'saved' ? starsVisible : settings.mode === 'night';
     for (const item of lamps) {
       const o = item.o;
@@ -463,11 +503,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   const makeNight = () => {
     // Match physical-map dimensions so night does not force a different PMREM
     // cube size and another scene-wide material shader variant on first use.
-    const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 128;
-    const ctx = canvas.getContext('2d'), gradient = ctx.createLinearGradient(0,0,0,128);
-    gradient.addColorStop(0,'#020309'); gradient.addColorStop(0.5,'#16213a'); gradient.addColorStop(1,'#06080e');
-    ctx.fillStyle = gradient; ctx.fillRect(0,0,256,128);
-    const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.SRGBColorSpace; t.mapping = THREE.EquirectangularReflectionMapping; return t;
+    const t = new THREE.CanvasTexture(blueHourCanvas(256, 128)); t.colorSpace = THREE.SRGBColorSpace; t.mapping = THREE.EquirectangularReflectionMapping; return t;
   };
   const rebuildSky = async token => {
     try {
@@ -477,7 +513,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       let bg, env, color, base, exposure, fog;
       let cached=physicalCache.get(key);
       if(!cached&&mode==='night'){
-        const texture=makeNight();cached={bg:texture,env:texture,color:new THREE.Color(0x9fb6ff),base:{sun:.12,env:.15,bg:1,physical:true},fog:new THREE.Color(0x070b16)};
+        const texture=makeNight();cached={bg:texture,env:texture,color:new THREE.Color(0xa8c0ff),base:{sun:NIGHT.moon,env:NIGHT.env,bg:1,physical:true},fog:new THREE.Color(NIGHT.fog)};
         physicalCache.set(key,cached);
       }
       if(!cached){
@@ -495,7 +531,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       }
       if(token!==revision)return;
       ({bg,env,color,base,fog}=cached);
-      exposure=mode==='night'?.9:(mode==='dawn'?.7:mode==='golden'?.85:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
+      exposure=mode==='night'?NIGHT.exposure:(mode==='dawn'?.7:mode==='golden'?.85:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
       scene.background = bg; scene.environment = env; sun.color.copy(color); activeSky = base;
       renderer.toneMappingExposure = exposure; scene.fog = new THREE.FogExp2(fog, mode === 'night' ? 0.0005 : 0.00035);
       fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
