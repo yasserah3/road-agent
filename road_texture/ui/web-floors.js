@@ -102,9 +102,41 @@ export function buildingInfoRows(props={},{floors=0,units=[]}={}){
   if(units.length){rows.push({label:'Units available',value:counts.available});rows.push({label:'Units not available',value:counts.unavailable});}
   return rows;
 }
-export function unitInfoRows(u,props={},floorName=''){
+// Prices in another currency: daily rates from free services (no key), the first that answers:
+// the Exchange API on jsDelivr, its Cloudflare mirror, then open.er-api.com. Kept 24 hours on the
+// visitor's device; the listed price stays in the building's currency.
+export const CURRENCIES=['USD','EUR','GBP','EGP','SAR','AED','QAR','KWD','BHD','OMR','JOD','TRY','MAD','INR','CNY','JPY','CAD','AUD','CHF'];
+export const RATE_SOURCES=[
+  {name:'Exchange API',url:b=>`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${b}.json`,read:(d,b)=>d&&d[b]&&{date:d.date,rates:d[b]}},
+  {name:'Exchange API',url:b=>`https://latest.currency-api.pages.dev/v1/currencies/${b}.json`,read:(d,b)=>d&&d[b]&&{date:d.date,rates:d[b]}},
+  {name:'ExchangeRate-API',url:b=>`https://open.er-api.com/v6/latest/${b.toUpperCase()}`,read:d=>d&&d.result==='success'&&d.rates&&{date:new Date((d.time_last_update_unix||0)*1000).toISOString().slice(0,10),rates:Object.fromEntries(Object.entries(d.rates).map(([k,v])=>[k.toLowerCase(),v]))}}
+];
+const DAY=864e5;
+const store={get(k){try{return JSON.parse(globalThis.localStorage?.getItem(k)||'null');}catch{return null;}},set(k,v){try{globalThis.localStorage?.setItem(k,JSON.stringify(v));}catch{}}};
+export async function exchangeRates(base,{fetcher=globalThis.fetch,storage=store,now=Date.now}={}){
+  base=String(base||'').toLowerCase();if(!/^[a-z]{3}$/.test(base))throw new Error('No currency.');
+  const key='rta-rates:'+base,cached=storage.get(key);
+  if(cached?.rates&&now()-cached.t<DAY)return cached;
+  for(const source of RATE_SOURCES){
+    try{const r=await fetcher(source.url(base),{cache:'no-store'});if(!r.ok)continue;const got=source.read(await r.json(),base);
+      if(got?.rates&&Object.keys(got.rates).length){const out={t:now(),date:String(got.date||'').slice(0,10),source:source.name,rates:got.rates};storage.set(key,out);return out;}}
+    catch{}
+  }
+  if(cached?.rates)return cached;   // an older rate is better than none
+  throw new Error('Exchange rates are not available.');
+}
+export function convertPrice(value,from,to,rates){
+  if(!Number.isFinite(Number(value)))return null;from=String(from||'').toLowerCase();to=String(to||'').toLowerCase();
+  if(from===to)return Number(value);const rate=rates?.[to];return Number.isFinite(rate)&&rate>0?Math.round(Number(value)*rate*100)/100:null;
+}
+export function unitInfoRows(u,props={},floorName='',view=null){
   const rows=[{label:'Floor',value:floorName||('Floor '+u.floor)},{label:'Availability',value:u.status==='unavailable'?'Not available':'Available'}];
-  const price=formatPrice(u.price,props.currency);if(price)rows.push({label:'Price',value:price});
+  const base=props.currency||'USD',listed=formatPrice(u.price,base);
+  if(listed){
+    const to=view?.currency,converted=to&&to!==base&&view.rates?convertPrice(u.price,base,to,view.rates.rates):null;
+    if(converted!==null){rows.push({label:'Price',value:'≈ '+formatPrice(converted,to)});rows.push({label:'Listed price',value:listed});rows.push({label:'Rate',value:`1 ${base} = ${Number(view.rates.rates[to.toLowerCase()].toPrecision(4))} ${to}`+(view.rates.date?' · '+view.rates.date:'')});}
+    else{rows.push({label:'Price',value:listed});if(to&&to!==base)rows.push({label:'Rate',value:view.loading?'Loading the rate…':`Not available now · shown in ${base}`});}
+  }
   if(area(u.area_m2))rows.push({label:'Area',value:area(u.area_m2)});
   rows.push({label:'Rooms',value:u.room_count??0});
   return rows;
@@ -133,6 +165,15 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const local=point=>group.worldToLocal(point.clone()).add(new THREE.Vector3(...origin));
   const clearKeys=()=>{keys.clear();look=null;};
   const lockMode=()=>{if($('mode'))$('mode').disabled=!!chosen;};
+  // the visitor's currency for prices (kept on their device), and the rates per building currency
+  let currencyShown=store.get('rta-currency');const ratesFor={};
+  const currencyPicker=(host,base,want)=>{
+    const a=document.createElement('dt'),b=document.createElement('dd'),pick=document.createElement('select');a.textContent='Show prices in';
+    pick.setAttribute('aria-label','Show prices in');pick.append(...[base,...CURRENCIES.filter(c=>c!==base)].map(c=>new Option(c,c)));pick.value=want;
+    pick.onchange=async()=>{currencyShown=pick.value;store.set('rta-currency',currencyShown);if(currencyShown!==base&&!ratesFor[base]?.rates){ratesFor[base]={loading:true};renderPanel();try{ratesFor[base]={rates:await exchangeRates(base)};}catch{ratesFor[base]={failed:true};}}renderPanel();};
+    if(want!==base&&!ratesFor[base])queueMicrotask(()=>pick.onchange());
+    b.append(pick);host.append(a,b);
+  };
   const linkField=(host,row)=>{if(!row.link){field(host,row.label,row.value);return;}const a=document.createElement('dt'),b=document.createElement('dd'),link=document.createElement('a');a.textContent=row.label;link.href=row.link;link.target='_blank';link.rel='noopener noreferrer';link.textContent=row.value;b.append(link);host.append(a,b);};
   const field=(host,label,value)=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=label;b.textContent=String(value);host.append(a,b);};
   const renderBuilding=()=>{
@@ -173,7 +214,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     $('floorExplorerTitle').textContent=unit?unitLabel(unit):chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
     $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:list.length?'Choose an apartment on the plan or in the 3D view.':'No apartments have been assigned to this floor. You can orbit and zoom to inspect it.';
     const fields=$('floorUnitFields');fields.replaceChildren();
-    if(unit){if(unit.name||unit.price!=null||unit.area_m2!=null){field(fields,'Unit',unitLabel(unit));for(const r of unitInfoRows(unit,info?.properties,chosen.name))linkField(fields,r);}else {field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}}
+    if(unit){if(unit.name||unit.price!=null||unit.area_m2!=null){field(fields,'Unit',unitLabel(unit));const base=info?.properties?.currency||'USD',want=currencyShown||base;
+      for(const r of unitInfoRows(unit,info?.properties,chosen.name,{currency:want,rates:ratesFor[base]?.rates,loading:ratesFor[base]?.loading}))linkField(fields,r);
+      if(unit.price!=null)currencyPicker(fields,base,want);}else {field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}}
     else {field(fields,'Floor number',chosen.number||items.indexOf(chosen)+1);field(fields,'Units',counts.total);field(fields,'Units available',counts.available);field(fields,'Units not available',counts.unavailable);}
     const plan=unit?unitFloorPlan(chosen,unit):chosen.plan;const uploaded=unit?.plan_image&&images[unit.plan_image];$('floorPlanRender').src=uploaded||'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(floorPlanSVG(plan,floorScale(info),unit?unitLabel(unit):chosen.name));$('floorPlanRender').alt=unit?'Floor plan of unit '+unit.number:'Floor plan of '+chosen.name;
     const buttons=$('floorUnitList');buttons.replaceChildren();if(!unit)for(const u of list){const button=document.createElement('button');button.textContent=`${unitLabel(u)} · ${u.status==='available'?'Available':'Not available'}`;button.disabled=moving||walking;button.onclick=()=>selectUnit(u);buttons.append(button);}

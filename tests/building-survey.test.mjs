@@ -34,3 +34,29 @@ test('the HTML export keeps the survey, the unit names, colours, prices and area
   assert.equal(bad.location_url, undefined); assert.equal(bad.currency, undefined); assert.equal(bad.area_m2, undefined);
   assert.equal(bad.units[0].price, undefined); assert.equal(bad.units[0].color, undefined);
 });
+
+const {exchangeRates, convertPrice, RATE_SOURCES} = await import('../road_texture/ui/web-floors.js');
+const memory = () => { const m = new Map(); return {get: k => m.get(k) ?? null, set: (k, v) => m.set(k, v)}; };
+
+test('exchange rates: the first service that answers, kept a day, an older rate when all fail', async () => {
+  const calls = [], storage = memory(); let clock = 1e12;
+  const fetcher = async url => { calls.push(url); if (url.includes('jsdelivr')) return {ok: false}; return {ok: true, json: async () => ({date: '2026-11-27', egp: {usd: 0.0203, eur: 0.0188}})}; };
+  const got = await exchangeRates('EGP', {fetcher, storage, now: () => clock});
+  assert.equal(got.rates.usd, 0.0203); assert.equal(got.date, '2026-11-27'); assert.equal(calls.length, 2, 'the mirror answered after the first failed');
+  await exchangeRates('egp', {fetcher, storage, now: () => clock + 3600e3}); assert.equal(calls.length, 2, 'kept for a day');
+  const down = async () => { throw new Error('offline'); };
+  const old = await exchangeRates('egp', {fetcher: down, storage, now: () => clock + 2 * 864e5}); assert.equal(old.rates.usd, 0.0203, 'an older rate is better than none');
+  await assert.rejects(exchangeRates('usd', {fetcher: down, storage: memory()}));
+  // open.er-api.com: upper-case codes, unix time
+  const er = await RATE_SOURCES[2].read({result: 'success', time_last_update_unix: 1795737600, rates: {USD: 0.0203}}, 'egp');
+  assert.equal(er.rates.usd, 0.0203); assert.match(er.date, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('a unit price is shown in the chosen currency, with the listed price and the rate', () => {
+  assert.equal(convertPrice(3000000, 'EGP', 'USD', {usd: 0.0203}), 60900); assert.equal(convertPrice(5, 'EGP', 'EGP', {}), 5); assert.equal(convertPrice(5, 'EGP', 'XXX', {}), null);
+  const u = {floor: 1, status: 'available', price: 3000000, area_m2: 90, room_count: 3};
+  const rows = Object.fromEntries(unitInfoRows(u, {currency: 'EGP'}, 'Ground floor', {currency: 'USD', rates: {date: '2026-11-27', rates: {usd: 0.0203}}}).map(r => [r.label, r.value]));
+  assert.equal(rows.Price, '≈ $60,900.00'); assert.equal(rows['Listed price'], formatPrice(3000000, 'EGP')); assert.equal(rows.Rate, '1 EGP = 0.0203 USD · 2026-11-27');
+  const offline = Object.fromEntries(unitInfoRows(u, {currency: 'EGP'}, '', {currency: 'USD', rates: null}).map(r => [r.label, r.value]));
+  assert.equal(offline.Price, formatPrice(3000000, 'EGP')); assert.match(offline.Rate, /shown in EGP/);
+});
