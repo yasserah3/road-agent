@@ -4209,6 +4209,28 @@ function closeFloorView(fly=true){
   if(v.node)v.node.visible=v.wasVisible;
   if(fly&&v.saved)flyCamera(v.saved.position,v.saved.target);
 }
+// the floor's units, each in its colour: an outline on the floor, and an Auto unit's own object tinted;
+// pointing at one brightens it, a click names it
+function floorUnits(v,item){
+  if(v.units){v.group.remove(v.units);v.units.traverse(n=>{n.geometry?.dispose();n.material?.dispose?.();});}
+  v.units=new THREE.Group();v.units.name='Floor units';v.group.add(v.units);v.hover=null;
+  for(const room of item.plan?.rooms||[]){
+    const colour=new THREE.Color(room.color||'#60a5fa'),shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1]))),geometry=new THREE.ShapeGeometry(shape);
+    geometry.rotateX(Math.PI/2);geometry.translate(0,item.elevation_m+.03,0);
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:colour,transparent:true,opacity:.26,side:THREE.DoubleSide,depthWrite:false}));mesh.userData.unit=room;mesh.renderOrder=3;v.units.add(mesh);
+    item.root.traverse(n=>{if(n.isMesh&&n.name==='unit:'+room.id&&!n.userData.unitTinted){n.userData.unitTinted=true;n.material=[].concat(n.material).map(m=>{const x=m.clone();x.emissive?.copy(colour);if(x.emissive)x.emissiveIntensity=.35;return x;});if(n.material.length===1)n.material=n.material[0];}});
+  }
+  v.group.updateMatrixWorld(true);
+}
+function unitUnderPointer(e){
+  if(!floorView?.units?.children.length)return null;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);return ray.intersectObjects(floorView.units.children,false)[0]?.object||null;
+}
+addEventListener('pointermove',e=>{if(!floorView||e.target!==renderer?.domElement)return;const hit=unitUnderPointer(e);if(hit===floorView.hover)return;
+  for(const m of floorView.units.children)m.material.opacity=m===hit?.55:.26;floorView.hover=hit;renderer.domElement.style.cursor=hit?'pointer':'';});
+let unitPress=null;addEventListener('pointerdown',e=>{if(floorView&&e.target===renderer?.domElement)unitPress=[e.clientX,e.clientY];});
+addEventListener('pointerup',e=>{if(!floorView||!unitPress||e.target!==renderer?.domElement)return;const moved=Math.hypot(e.clientX-unitPress[0],e.clientY-unitPress[1]);unitPress=null;if(moved>5)return;
+  const hit=unitUnderPointer(e);if(hit)note(hit.userData.unit.name+' · '+(Math.round(hit.userData.unit.area_m2*10)/10)+' m²');});
 window.viewBuildingFloor=async(layerId,number)=>{
   let node=null;world?.traverse(n=>{if(!node&&n.userData?.road_object?.copy_id===layerId)node=n;});
   if(number==null||!node){closeFloorView();return false;}
@@ -4226,6 +4248,7 @@ window.viewBuildingFloor=async(layerId,number)=>{
   v.node.visible=false;renderer.localClippingEnabled=true;
   const at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
   for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=i===item?[plane]:null;m.needsUpdate=true;}});}
+  floorUnits(v,item);
   const box=new THREE.Box3().setFromObject(item.root),c=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),r=Math.max(6,Math.max(size.x,size.z)/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*.62);
   await flyCamera(new THREE.Vector3(c.x+r*.03,c.y+r,c.z+r*.08),c);
   return true;

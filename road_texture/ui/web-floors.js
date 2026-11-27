@@ -85,6 +85,7 @@ export function unitsForFloor(floor,info,index=0) {
     return {...u,status:u.status==='unavailable'?'unavailable':'available',room_count:u.room_ids?.length?new Set(own.map(r=>r.id)).size:u.room_count||new Set(own.map(r=>r.id)).size,rooms:own,bounds,gallery:u.gallery||[]};
   });
 }
+export const unitLabel=u=>u?.name||('Unit '+(u?.number??''));
 export function unitCounts(units){const available=units.filter(u=>u.status!=='unavailable').length;return {total:units.length,available,unavailable:units.length-available};}
 export function insidePolygon(point,polygon){let inside=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];if((a[1]>point[1])!==(b[1]>point[1])&&point[0]<(b[0]-a[0])*(point[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;}
 const distanceToSegment=(p,a,b)=>{const dx=b[0]-a[0],dz=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dz)/(dx*dx+dz*dz||1)));return Math.hypot(p[0]-a[0]-dx*t,p[1]-a[1]-dz*t);};
@@ -131,24 +132,24 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   };
   const highlightUnit=u=>{
     removeOverlay();outline=new THREE.Group();outline.userData.webSelectionOverlay=true;
-    for(const room of u.rooms){const shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1])));for(const h of room.holes||[])shape.holes.push(new THREE.Path(h.map(p=>new THREE.Vector2(p[0],p[1]))));const geometry=new THREE.ShapeGeometry(shape);geometry.rotateX(Math.PI/2);geometry.translate(-origin[0],chosen.elevation_m-origin[1]+.035,-origin[2]);const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:u.status==='available'?0x75e3c1:0xffc58b,transparent:true,opacity:.4,side:THREE.DoubleSide,depthWrite:false}));mesh.applyMatrix4(group.matrixWorld);mesh.userData.webSelectionOverlay=true;outline.add(mesh);}
+    for(const room of u.rooms){const shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1])));for(const h of room.holes||[])shape.holes.push(new THREE.Path(h.map(p=>new THREE.Vector2(p[0],p[1]))));const geometry=new THREE.ShapeGeometry(shape);geometry.rotateX(Math.PI/2);geometry.translate(-origin[0],chosen.elevation_m-origin[1]+.035,-origin[2]);const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:u.color||(u.status==='available'?0x75e3c1:0xffc58b),transparent:true,opacity:.55,side:THREE.DoubleSide,depthWrite:false}));mesh.applyMatrix4(group.matrixWorld);mesh.userData.webSelectionOverlay=true;outline.add(mesh);}
     city.scene.add(outline);
   };
   const renderGallery=u=>{
     const host=$('unitGallery');host.replaceChildren();$('unitGallerySection').hidden=!u;
     if(!u)return;const ids=u.gallery.filter(id=>images[id]);
     if(!ids.length){const note=document.createElement('p');note.textContent='No gallery images uploaded for this unit.';host.append(note);return;}
-    ids.forEach((id,i)=>{const button=document.createElement('button'),image=document.createElement('img');button.type='button';image.src=images[id];image.alt=`Unit ${u.number} · rendered view ${i+1}`;button.append(image);button.onclick=()=>{clearKeys();const dialog=$('unitGalleryDialog');$('unitGalleryFull').src=image.src;$('unitGalleryFull').alt=image.alt;dialog.showModal();};host.append(button);});
+    ids.forEach((id,i)=>{const button=document.createElement('button'),image=document.createElement('img');button.type='button';image.src=images[id];image.alt=`${unitLabel(u)} · rendered view ${i+1}`;button.append(image);button.onclick=()=>{clearKeys();const dialog=$('unitGalleryDialog');$('unitGalleryFull').src=image.src;$('unitGalleryFull').alt=image.alt;dialog.showModal();};host.append(button);});
   };
   const renderPanel=()=>{
     if(!chosen)return;const list=unitsForFloor(chosen,info,items.indexOf(chosen)),counts=unitCounts(list);panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorMiniSection').hidden=true;$('floorExploreAction').hidden=true;
-    $('floorExplorerTitle').textContent=unit?'Unit '+unit.number:chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
+    $('floorExplorerTitle').textContent=unit?unitLabel(unit):chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
     $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:list.length?'Choose an apartment on the plan or in the 3D view.':'No apartments have been assigned to this floor. You can orbit and zoom to inspect it.';
     const fields=$('floorUnitFields');fields.replaceChildren();
     if(unit){field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}
     else {field(fields,'Floor number',chosen.number||items.indexOf(chosen)+1);field(fields,'Units',counts.total);field(fields,'Units available',counts.available);field(fields,'Units not available',counts.unavailable);}
-    const plan=unit?unitFloorPlan(chosen,unit):chosen.plan;const uploaded=unit?.plan_image&&images[unit.plan_image];$('floorPlanRender').src=uploaded||'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(floorPlanSVG(plan,floorScale(info),unit?'Unit '+unit.number:chosen.name));$('floorPlanRender').alt=unit?'Floor plan of unit '+unit.number:'Floor plan of '+chosen.name;
-    const buttons=$('floorUnitList');buttons.replaceChildren();if(!unit)for(const u of list){const button=document.createElement('button');button.textContent=`Unit ${u.number} · ${u.status==='available'?'Available':'Not available'}`;button.disabled=moving||walking;button.onclick=()=>selectUnit(u);buttons.append(button);}
+    const plan=unit?unitFloorPlan(chosen,unit):chosen.plan;const uploaded=unit?.plan_image&&images[unit.plan_image];$('floorPlanRender').src=uploaded||'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(floorPlanSVG(plan,floorScale(info),unit?unitLabel(unit):chosen.name));$('floorPlanRender').alt=unit?'Floor plan of unit '+unit.number:'Floor plan of '+chosen.name;
+    const buttons=$('floorUnitList');buttons.replaceChildren();if(!unit)for(const u of list){const button=document.createElement('button');button.textContent=`${unitLabel(u)} · ${u.status==='available'?'Available':'Not available'}`;button.disabled=moving||walking;button.onclick=()=>selectUnit(u);buttons.append(button);}
     $('scrollSpeed').disabled=walking;$('floorExplorerSelect').disabled=moving||walking;$('unitExploreAction').disabled=moving;$('unitExploreAction').hidden=!unit||walking;$('unitExitAction').hidden=!walking;$('unitBackAction').hidden=!unit||walking;renderGallery(unit);lockMode();
   };
   const orbitSettings=()=>{city.controls.enabled=true;city.controls.enableZoom=true;city.controls.mouseButtons.LEFT=THREE.MOUSE.ROTATE;city.controls.minDistance=.8;city.controls.maxDistance=Math.max(30,new THREE.Box3().setFromObject(chosen.root).getSize(new THREE.Vector3()).length()*4);city.controls.maxPolarAngle=Math.PI*.49;};
@@ -164,7 +165,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(done&&flight===controller){clearGhost();moving=false;orbitSettings();settleOrbit();renderPanel();}
   };
   const reset=()=>{
-    flight?.abort();moving=false;walking=false;clearKeys();removeOverlay();clearGhost();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
+    flight?.abort();moving=false;walking=false;clearKeys();removeOverlay();clearGhost();clearUnits();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
     for(const [root,visible] of roots)root.visible=visible;roots=[];if(group)group.visible=false;selection.setInteractive?.(true);
     city.controls.enabled=true;city.controls.enableZoom=false;city.controls.mouseButtons.LEFT=null;city.controls.maxPolarAngle=Math.PI;city.controls.minDistance=0;city.camera.clearViewOffset();
     if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();city.controls.maxDistance=saved.maxDistance;city.camera.position.copy(saved.position);city.controls.target.copy(saved.target);city.controls.update();}chosen=null;unit=null;lockMode();
@@ -172,6 +173,18 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const close=(showBuilding=true)=>{serial++;reset();if(group){city.scene.remove(group);items.forEach(i=>dispose(i.root,true));group=null;}items=[];panel.hidden=true;$('unitGallerySection').hidden=true;if(showBuilding&&selection.selected)$('buildingInfoPanel').hidden=false;saved=null;onClose(false);};
   // the chosen floor cut at 20 cm under its top (world height), the others whole
   const FLOOR_CUT=.2;
+  // every unit of the chosen floor in its own colour (outline on the floor; an Auto unit's own object tinted)
+  let unitsLayer=null;
+  const clearUnits=()=>{if(unitsLayer){city.scene.remove(unitsLayer);dispose(unitsLayer);unitsLayer=null;}};
+  const showUnits=item=>{
+    clearUnits();if(!item||!unitsForFloor(item,info,items.indexOf(item)).length)return;unitsLayer=new THREE.Group();unitsLayer.userData.webUnitsLayer=true;
+    for(const u of unitsForFloor(item,info,items.indexOf(item))){
+      const colour=new THREE.Color(u.color||(u.status==='available'?0x75e3c1:0xffc58b));
+      for(const room of u.rooms){const shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1])));const geometry=new THREE.ShapeGeometry(shape);geometry.rotateX(Math.PI/2);geometry.translate(-origin[0],item.elevation_m-origin[1]+.03,-origin[2]);const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:colour,transparent:true,opacity:.26,side:THREE.DoubleSide,depthWrite:false}));mesh.applyMatrix4(group.matrixWorld);mesh.userData.webSelectionOverlay=true;unitsLayer.add(mesh);}
+      item.root.traverse(n=>{if(n.isMesh&&n.name==='unit:'+u.id){n.material=[].concat(n.material).map(m=>{const c=m.clone();c.emissive?.copy(colour);if(c.emissive)c.emissiveIntensity=.35;return c;});if(n.material.length===1)n.material=n.material[0];}});
+    }
+    city.scene.add(unitsLayer);
+  };
   const cutFloor=item=>{
     city.renderer.localClippingEnabled=true;
     const plane=item?new THREE.Plane(new THREE.Vector3(0,-1,0),world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y):null;
@@ -185,7 +198,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     // 20 cm under its top so its inside is seen from above.
     if(!roots.length)roots=selection.roots(info.id).map(r=>[r,r.visible]);roots.forEach(([r])=>r.visible=false);group.visible=true;
     items.forEach(v=>v.root.visible=v.elevation_m<=item.elevation_m);group.updateMatrixWorld(true);selection.setInteractive?.(false);
-    cutFloor(item);
+    cutFloor(item);showUnits(item);
     await hero();
   };
   const prepare=async detail=>{

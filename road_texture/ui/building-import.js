@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from './gltf-loader.js';
+import {openUnitDrawing, nextUnitColour} from './unit-drawing.js';
 
 const PALETTE = ['#60a5fa', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#22d3ee', '#fb7185', '#a3e635', '#fbbf24', '#38bdf8'];
 const ROOF = '#f97316';
@@ -103,11 +104,18 @@ const CSS = `
 #buildingImport .bi-row b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #buildingImport .bi-note{margin:0 0 12px;font-size:12.5px;color:var(--muted)}
 #buildingImport .bi-note.bad{color:#fca5a5}
+#buildingImport .bi-note.warn{color:#fcd34d}
+#buildingImport tr.bi-unit td{padding-top:0}
+#buildingImport tr.bi-unit .bi-n{color:var(--faint);font-weight:400;padding-left:18px}
+#buildingImport tr.bi-unit .bi-none{font-size:12.5px;color:var(--faint);padding:4px 6px}
+#buildingImport .bi-units{display:flex;align-items:center;gap:12px;margin:6px 0 10px}
+#buildingImport .bi-units .bi-check{margin:0;flex:1}
+#buildingImport .bi-units .bi-btn{height:34px}
 @media (prefers-reduced-motion:reduce){#buildingImport *{transition:none!important}}
 @media (max-width:820px){#buildingImport .bi-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 320px}#buildingImport .bi-side{border-right:0;border-bottom:1px solid var(--line)}}
 `;
 
-export function reviewBuildingImport(staged) {
+export function reviewBuildingImport(staged, {reopen = null} = {}) {
   const partInfo = Object.fromEntries(staged.parts.map(p => [p.id, p]));
   const entries = staged.tree.map((t, i) => {
     const sources = detectFloorSources(t, partInfo), base = Math.min(...t.parts.map(p => partInfo[p].base)), top = Math.max(...t.parts.map(p => partInfo[p].top));
@@ -117,9 +125,34 @@ export function reviewBuildingImport(staged) {
     return {i, tree: t, name: t.name, base, height, sources, choice: 'floors', parallax: true, buildingsParallax: {},
       tab: autoOK ? 'auto' : 'manual',
       auto: {count: autoOK ? auto.list.length : 0, rows: auto.list.map(s => ({type: auto.type, id: s.id}))},
-      manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, rows: []}};
+      manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, rows: []},
+      // units: Auto (objects inside floor groups: part id -> {name, color}) and Manual (drawn outlines)
+      units: {on: false, auto: {}, manual: []}};
   });
-  let step = 1, current = 0, focusRow = -1, closed = false, root = null;
+  if (reopen) restore(entries[0], reopen);
+  // the building's saved setup back into the window (reopened after import)
+  function restore(entry, setup) {
+    const props = setup.properties || {}, partOf = setup.part_of_node || {}, floors = (props.floors || []).filter(f => f.kind !== 'roof').sort((a, b) => a.number - b.number);
+    entry.parallax = !!props.parallax;
+    if (props.floors_mode === 'auto' && floors.length) {
+      entry.tab = 'auto'; entry.auto.count = floors.length;
+      entry.auto.rows = floors.map(f => {
+        const parts = (f.nodes || []).map(n => partOf[n]).filter(Boolean), key = [...parts].sort().join('|');
+        const group = f.source === 'group' && entry.sources.groups.find(g => [...g.parts].sort().join('|') === key || g.name === f.source_name);
+        return group ? {type: 'group', id: group.id} : {type: 'object', id: parts[0]};
+      });
+    } else if (props.floors_mode === 'manual' && props.floor_slices) {
+      const s = props.floor_slices; entry.tab = 'manual';
+      entry.manual = {count: s.count, height: s.height_m, roof: !!s.roof, roofHeight: s.roof_height_m, rows: floors.map(f => ({name: f.name, color: f.color || PALETTE[(f.number - 1) % PALETTE.length]}))};
+    } else { if (entry.tab === 'auto') entry.auto.count = 0; else entry.manual.count = 0; }
+    const units = props.units || [];
+    entry.units.on = !!props.units_on || units.length > 0;
+    for (const u of units) {
+      if (u.nodes?.length) { const part = partOf[u.nodes[0]]; if (part) entry.units.auto[part] = {name: u.name || u.number, color: u.color || PALETTE[0]}; }
+      else if (u.polygon) entry.units.manual.push({id: u.id, floor: u.floor, name: u.name || ('Unit ' + u.number), color: u.color || PALETTE[0], polygon: u.polygon});
+    }
+  }
+  let step = reopen ? 2 : 1, current = 0, focusRow = -1, closed = false, root = null;
   const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
   const dialog = document.createElement('dialog'); dialog.id = 'buildingImport'; dialog.setAttribute('aria-labelledby', 'buildingImportTitle');
   dialog.innerHTML = `<header class="bi-head"><h2 id="buildingImportTitle"></h2>
@@ -191,6 +224,13 @@ export function reviewBuildingImport(staged) {
     for (let k = 1; k < bands.length; k++) slice(entry.base + bands[k].from, '#e2e8f0');
     if (bands.length > 1) arrow(entry.base + bands[1].from, '#93c5fd', 'height');
     if (roofAt !== null && roofAt !== undefined) { slice(entry.base + roofAt, ROOF, .4); arrow(entry.base + roofAt, ROOF, 'roof'); }
+    // the units drawn on each floor, in their colours
+    if (entry.units.on) for (const u of entry.units.manual) {
+      const b = bands[u.floor - 1]; if (!b) continue; const y = entry.base + b.from + .06, colour = new THREE.Color(u.color);
+      const shape = new THREE.Shape(u.polygon.map(p => new THREE.Vector2(p[0], p[1]))), g = new THREE.ShapeGeometry(shape); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
+      const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color: colour, transparent: true, opacity: .45, side: THREE.DoubleSide, depthWrite: false})); fill.renderOrder = 8; overlay.add(fill);
+      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(u.polygon.map(p => new THREE.Vector3(p[0], y + .01, p[1]))), new THREE.LineBasicMaterial({color: colour})); line.renderOrder = 9; overlay.add(line);
+    }
   }
   // dragging an arrow: the slice height (all slices move together) or the roof slice
   let drag = null; const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -236,9 +276,62 @@ export function reviewBuildingImport(staged) {
     while (m.rows.length < m.count) { const k = m.rows.length; m.rows.push({name: k === 0 ? 'Ground floor' : 'Floor ' + (k + 1), color: PALETTE[k % PALETTE.length]}); }
     m.rows.length = Math.max(0, m.count);
   }
+  // ---------------------------------------------------------------- units
+  const objectName = (entry, part) => entry.sources.objects.find(o => o.id === part)?.name || part;
+  // Auto: the objects inside a floor's group are its units (a floor that is an object has none)
+  function autoUnits(entry) {
+    const out = [], used = Object.values(entry.units.auto).map(u => u.color);
+    entry.auto.rows.slice(0, entry.auto.count).forEach((row, k) => {
+      if (row.type !== 'group') return;
+      for (const part of sourceOf(entry, row)?.parts || []) {
+        const u = entry.units.auto[part] ||= {name: objectName(entry, part), color: nextUnitColour(used)}; used.push(u.color);
+        out.push({floor: k + 1, part, ...u, ref: u});
+      }
+    });
+    return out;
+  }
+  const unitRow = (label, u, onChange) => {
+    const tr = document.createElement('tr'); tr.className = 'bi-unit';
+    tr.innerHTML = `<td class="bi-n">↳</td><td colspan="1"><input type="text" maxlength="100" aria-label="Unit name"></td><td><input type="color" aria-label="Unit colour"></td>`;
+    const [name, colour] = tr.querySelectorAll('input'); name.value = u.name; colour.value = u.color; name.title = label;
+    name.oninput = () => { u.name = name.value; onChange?.(); }; colour.oninput = () => { u.color = colour.value; onChange?.(); };
+    return tr;
+  };
+  function autoUnitRows(entry, row, k) {
+    if (row.type !== 'group') { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">An object: no units (units are the objects inside a group)</td>'; return [tr]; }
+    return autoUnits(entry).filter(u => u.floor === k + 1).map(u => unitRow(objectName(entry, u.part), u.ref, () => paint()));
+  }
+  function manualUnitRows(entry, k) {
+    const own = entry.units.manual.filter(u => u.floor === k + 1);
+    if (!own.length) { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">No units drawn yet</td>'; return [tr]; }
+    return own.map(u => unitRow(u.name, u, () => paint()));
+  }
+  function unitsWarning(entry) {
+    if (!entry.units.on) return '';
+    if (entry.tab === 'auto') {
+      const objects = entry.auto.rows.slice(0, entry.auto.count).map((r, k) => r.type !== 'group' ? k + 1 : 0).filter(Boolean);
+      return objects.length ? `Units are found only when the floors are groups and the units are objects inside them. Floor${objects.length > 1 ? 's' : ''} ${objects.join(', ')} ${objects.length > 1 ? 'are objects' : 'is an object'}: no units there.` : '';
+    }
+    return entry.units.manual.some(u => u.floor > entry.manual.count) ? 'Units drawn on floors that no longer exist are left out.' : '';
+  }
+  function unitsBar(entry) {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `<div class="bi-units"><label class="bi-check"><input type="checkbox" data-units ${entry.units.on ? 'checked' : ''}> Units</label>${entry.tab === 'manual' && entry.units.on ? '<button type="button" class="bi-btn" data-draw-units>Draw units…</button>' : ''}</div>`;
+    const warning = unitsWarning(entry); if (warning) wrap.insertAdjacentHTML('beforeend', `<p class="bi-note warn" role="note">${esc(warning)}</p>`);
+    wrap.querySelector('[data-units]').onchange = e => { entry.units.on = e.target.checked; renderSide(); paint(); };
+    const draw = wrap.querySelector('[data-draw-units]'); if (draw) draw.onclick = () => drawUnits(entry);
+    return wrap;
+  }
+  async function drawUnits(entry) {
+    const {bands} = manualBands(entry.manual, entry.height);
+    const floors = bands.map((b, i) => ({number: b.number, name: entry.manual.rows[i]?.name || 'Floor ' + b.number, elevation_m: entry.base + b.from, height_m: b.to - b.from}));
+    const part = new THREE.Group(); for (const p of entry.tree.parts) for (const m of meshesOf.get(p) || []) { const c = m.clone(false); m.updateWorldMatrix(true, false); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); part.add(c); }
+    const result = await openUnitDrawing({root: part, floors, units: entry.units.manual.filter(u => u.floor <= floors.length), title: 'Units · ' + entry.name, start: Math.max(0, focusRow)});
+    if (result) { entry.units.manual = result; renderSide(); paint(); }
+  }
   function renderSide(quiet = false) {
     const side = $('side'); dialog.querySelectorAll('.bi-steps li').forEach(li => li.setAttribute('aria-current', +li.dataset.step === step ? 'step' : 'false'));
-    $('back').hidden = step === 1; $('next').textContent = step === 1 ? 'Next' : 'Import';
+    $('back').hidden = step === 1 || !!reopen; $('next').textContent = step === 1 ? 'Next' : reopen ? 'Save' : 'Import';
     if (quiet && step === 2) { const entry = entries[current], f = side.querySelector('[data-f="height"]'), r = side.querySelector('[data-f="roofHeight"]'); if (f && document.activeElement !== f) f.value = fixed(entry.manual.height); if (r && document.activeElement !== r) r.value = fixed(entry.manual.roofHeight); note(); return; }
     side.replaceChildren();
     if (step === 1) {
@@ -284,9 +377,11 @@ export function reviewBuildingImport(staged) {
             const type = tr.querySelector('[data-type]'), src = tr.querySelector('[data-src]'); type.value = row.type; src.value = row.id;
             type.onchange = () => { row.type = type.value; const l = row.type === 'group' ? entry.sources.groups : entry.sources.objects, used = new Set(a.rows.map(r => r.id)); row.id = (l.find(s => !used.has(s.id)) || l[0])?.id; focusRow = k; renderSide(); paint(); };
             src.onchange = () => { row.id = src.value; focusRow = k; note(); paint(); };
-            tr.onfocusin = tr.onmouseenter = () => { focusRow = k; body.querySelectorAll('tr').forEach((r, i) => r.classList.toggle('on', i === k)); paint(); };
-            body.append(tr);
+            tr.onfocusin = tr.onmouseenter = () => { focusRow = k; body.querySelectorAll('tr[data-floor]').forEach(r => r.classList.toggle('on', +r.dataset.floor === k)); paint(); };
+            tr.dataset.floor = k; body.append(tr);
+            if (entry.units.on) autoUnitRows(entry, row, k).forEach(r => body.append(r));
           });
+          if (a.count) panel.append(unitsBar(entry));
         } else {
           const m = entry.manual;
           panel.innerHTML = field('Floors', 'count', `min="0" max="200" step="1" value="${m.count}"`)
@@ -302,7 +397,9 @@ export function reviewBuildingImport(staged) {
             tr.querySelector('[data-name]').oninput = e => { row.name = e.target.value; };
             tr.querySelector('[data-colour]').oninput = e => { row.color = e.target.value; drawSlices(entry); };
             body.append(tr);
+            if (entry.units.on) manualUnitRows(entry, k).forEach(r => body.append(r));
           });
+          if (m.count) panel.append(unitsBar(entry));
         }
         panel.querySelectorAll('[data-f]').forEach(input => {
           const key = input.dataset.f, t = entry.tab === 'auto' ? entry.auto : entry.manual;
@@ -346,6 +443,7 @@ export function reviewBuildingImport(staged) {
     if (entry.tab === 'auto') {
       // the picked floors in their order of colours; the shell (not picked) stays plain
       const colour = {}; entry.auto.rows.slice(0, entry.auto.count).forEach((row, k) => sourceOf(entry, row)?.parts.forEach(p => colour[p] ??= PALETTE[k % PALETTE.length]));
+      if (entry.units.on) for (const u of autoUnits(entry)) colour[u.part] = u.color;   // each unit in its own colour
       tint(p => !mine.has(p) ? null : colour[p] || '#94a3b8'); clearOverlay();
       if (focusRow >= 0) { const s = sourceOf(entry, entry.auto.rows[focusRow] || {}); if (s) glowParts(s.parts); }
       $('hint').textContent = 'Each floor in its colour · Grey: building shell (always shown)';
@@ -362,6 +460,11 @@ export function reviewBuildingImport(staged) {
   }
 
   // ---------------------------------------------------------------- result
+  function unitsSpec(e) {
+    if (!e.units.on) return {on: false};
+    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: [u.part], name: u.name, color: u.color}))};
+    return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(({id, floor, name, color, polygon}) => ({id, floor, name, color, polygon}))};
+  }
   function result() {
     const buildings = [];
     for (const e of entries) {
@@ -369,7 +472,7 @@ export function reviewBuildingImport(staged) {
       let floors;
       if (e.tab === 'auto') floors = e.auto.count ? {mode: 'auto', rows: e.auto.rows.slice(0, e.auto.count).map(r => { const s = sourceOf(e, r); return {type: r.type, label: s.name, part_ids: s.parts}; })} : {mode: 'none'};
       else floors = {mode: 'manual', count: e.manual.count, height_m: e.manual.height, roof: e.manual.roof, roof_height_m: e.manual.roofHeight, rows: e.manual.rows.slice(0, e.manual.count)};
-      buildings.push({name: e.name, part_ids: e.tree.parts, floors, parallax: e.parallax});
+      buildings.push({name: e.name, part_ids: e.tree.parts, floors, parallax: e.parallax, units: unitsSpec(e)});
     }
     return {buildings};
   }
@@ -383,9 +486,12 @@ export function reviewBuildingImport(staged) {
   $('back').onclick = () => { step = 1; renderSide(); paint(); frame(entries.flatMap(e => e.tree.parts)); };
   $('next').onclick = () => {
     if (step === 1) { step = 2; const fl = floorsEntries(); if (fl.length) current = fl[0].i; renderSide(); paint(); frame(fl.length ? entries[current].tree.parts : entries.flatMap(e => e.tree.parts)); return; }
-    if (entries.some(entryError)) return; cleanup(result());
+    if (entries.some(entryError)) return;
+    if (reopen) { const b = result().buildings[0]; cleanup({floors: b.floors, units: b.units, parallax: b.parallax}); return; }
+    cleanup(result());
   };
-  dialog.querySelector('#buildingImportTitle').textContent = 'Import buildings · ' + staged.filename;
+  dialog.querySelector('#buildingImportTitle').textContent = reopen ? 'Floors & units · ' + staged.name : 'Import buildings · ' + staged.filename;
+  if (reopen) { dialog.querySelector('.bi-steps').hidden = true; $('close').setAttribute('aria-label', 'Close without saving'); }
   $('next').disabled = true; $('note').textContent = 'Loading the model…';
   new GLTFLoader().loadAsync(staged.model_url).then(gltf => {
     if (closed) return; root = gltf.scene; scene.add(root);
@@ -394,8 +500,21 @@ export function reviewBuildingImport(staged) {
       let p = n; while (p && !/^part_\d+$/.test(p.name)) p = p.parent; if (!p) return;
       (meshesOf.get(p.name) || meshesOf.set(p.name, []).get(p.name)).push(n);
     });
-    resize(); renderSide(); paint(); frame(entries.flatMap(e => e.tree.parts));
+    resize(); renderSide(); paint(); frame(reopen ? entries[0].tree.parts : entries.flatMap(e => e.tree.parts));
   }).catch(e => { if (!closed) { $('note').textContent = 'The preview could not load: ' + e.message; $('note').classList.add('bad'); } });
   renderSide();
   return done;
+}
+
+// The floors window again for a building already imported (Scene layers, UI Toolkit, unit editor):
+// its saved floors, units and parallax choice; Save writes them back. Returns the object, or null.
+export async function openBuildingFloors(objectId) {
+  const response = await fetch('/api/objects/' + encodeURIComponent(objectId) + '/floors-setup'), setup = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(setup.detail || 'This building cannot be opened.');
+  const chosen = await reviewBuildingImport(setup, {reopen: setup});
+  if (!chosen) return null;
+  const saved = await fetch('/api/objects/' + encodeURIComponent(objectId) + '/floors-setup', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(chosen)});
+  const out = await saved.json().catch(() => ({}));
+  if (!saved.ok) throw new Error(out.detail || 'The floors could not be saved.');
+  return out;
 }

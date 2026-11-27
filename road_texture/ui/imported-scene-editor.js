@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from './gltf-loader.js';
-import {reviewBuildingImport} from './building-import.js';
+import {reviewBuildingImport,openBuildingFloors} from './building-import.js';
 import {openObjectMaterials} from './object-materials.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
 import {importSceneFile} from './model-upload.js';
@@ -10,6 +10,7 @@ import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,res
 
 const roleNames={building:'Buildings',street:'Streets',asset:'Assets',layout:'Layout surfaces'};
 const BUILDING_HINT='Buildings can contain several separate buildings. You will review the suggested groups next. Use the separate Layout tab for an image and plane.';
+const OBJ_HINT='OBJ files have no object structure: the building and floors windows (Buildings or Floors, Auto or Manual floors, units) do not apply. The objects are imported through the review window, without floors. Use GLB, FBX or Datasmith to set floors and units.';
 const FOLIAGE_HINT='Every top-level object of the file is one plant, kept exactly where it stands. Identical plants are grouped into one kind; the Optimise plant window then opens for each kind (levels of detail and an impostor), as in the Generate tab.';
 const roles=()=>Object.entries(roleNames).map(([id,name])=>new Option(name,id));
 const post=(url,data)=>request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -55,6 +56,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><p class="note" id="importedSceneLayerCount"></p><div id="importedScenePlants" hidden><p class="note"><b>Plants imported from files</b> · where they stand in the file, drawn with levels of detail.</p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
  const style=document.createElement('style');style.textContent=`
 #importedScenePanel .scene-field,#sceneImportType input,#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
+#sceneImportType .rta-import-warn{color:#fcd34d}
 #importedScenePanel option,#sceneImportType option{background:var(--field,#1a1e22);color:var(--ink,#e4e7ea)}
 #sceneImportType{background:var(--panel,#262b30);color:var(--ink,#e4e7ea);color-scheme:dark;border:1px solid var(--line,#383f46);border-radius:12px;padding:22px;width:440px;max-width:90vw}
 #sceneImportType::backdrop{background:#0009}#sceneImportType h2{margin:0 0 12px;font-size:20px}#sceneImportType label{display:block;margin-top:14px;font-weight:500}#sceneImportType p{color:var(--ink,#e4e7ea);line-height:1.5;overflow-wrap:anywhere}#sceneImportType .btn-row{justify-content:flex-end;margin-top:18px}
@@ -114,6 +116,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   button('Materials…',()=>openObjectMaterials(layer.object,{onChange:async(change)=>{if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;await show(await request('/api/imported-scenes/'+current.id),true);}}));
   button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
   if(layer.role==='building'){
+    // the floors window again: Auto / Manual floors, units and parallax, saved to this building
+    button('Floors & units…',()=>run(async()=>{window.viewBuildingFloor?.(layer.id,null);const saved=await openBuildingFloors(layer.object.id);if(!saved)return;await show(await request('/api/imported-scenes/'+current.id),true);status('Floors and units saved for '+layer.name+'.');}));
     // its floors (set at import): a floor is seen from above, cut 20 cm under its top, the floors above hidden
     const floors=(layer.object?.properties?.floors||[]).filter(f=>f.kind!=='roof');
     if(floors.length){const wrap=document.createElement('label'),pick=document.createElement('select');wrap.textContent='Floor';pick.className='scene-field';pick.setAttribute('aria-label','Show a floor of '+layer.name);
@@ -216,7 +220,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   pick(here?here.value:'new');
   // plants are drawn with levels of detail by the scene they belong to: on the road they come from the Generate tab
   const fit=()=>{
-   at('hint').textContent=at('type').value==='foliage'?FOLIAGE_HINT:BUILDING_HINT;
+   const obj=/\.obj$/i.test(file.name)&&at('type').value==='building';
+   at('hint').textContent=obj?OBJ_HINT:at('type').value==='foliage'?FOLIAGE_HINT:BUILDING_HINT;at('hint').classList.toggle('rta-import-warn',obj);
    const roadOff=here?.value==='road'&&at('type').value==='foliage',r=dialog.querySelector('input[value="road"]');
    if(r){r.disabled=roadOff;r.closest('label').classList.toggle('off',roadOff);if(roadOff&&r.checked)pick('new');}
    at('why').hidden=!roadOff;at('why').textContent=roadOff?'Plants on the road come from the Generate tab (Foliage), with levels of detail. Here they go into a scene of their own.':'';
