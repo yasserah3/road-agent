@@ -90,7 +90,7 @@ export const unitLabel=u=>u?.name||('Unit '+(u?.number??''));
 const area=v=>Number.isFinite(Number(v))&&v!==null&&v!==''?Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+' m²':null;
 export function formatPrice(value,currency){
   if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))return null;
-  try{return new Intl.NumberFormat('en-US',{style:'currency',currency:currency||'USD',maximumFractionDigits:0}).format(Number(value));}catch{return Number(value).toLocaleString('en-US')+' '+(currency||'');}
+  try{return new Intl.NumberFormat('en-US',{style:'currency',currency:currency||'USD',minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(value));}catch{return Number(value).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+(currency||'');}
 }
 export function buildingInfoRows(props={},{floors=0,units=[]}={}){
   const counts=unitCounts(units),rows=[];

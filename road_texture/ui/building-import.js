@@ -18,6 +18,9 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&
 const round = (v, step = .05) => Math.round(v / step) * step;
 const fixed = v => Number(v.toFixed(2));
 
+// Walls and slabs are part of their floor, never a unit: an object whose name has the word wall or
+// slab (Wall_North, level2_slab, Slabs, InnerWall…) is left out of the units.
+export const isWallOrSlab = name => String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).some(w => /^(?:\w*wall|slab)s?$/.test(w));
 // objects (mesh pieces) and groups (children holding several objects) inside a top object
 export function detectFloorSources(entry, partInfo) {
   const objects = [], walk = n => { if (n.mesh) objects.push({id: n.parts[0], name: n.name, parts: [n.parts[0]]}); n.children.forEach(walk); };
@@ -289,6 +292,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     entry.auto.rows.slice(0, entry.auto.count).forEach((row, k) => {
       if (row.type !== 'group') return;
       for (const part of sourceOf(entry, row)?.parts || []) {
+        if (isWallOrSlab(objectName(entry, part))) continue;   // part of the floor, not a unit
         const u = entry.units.auto[part] ||= {name: objectName(entry, part), color: nextUnitColour(used)}; used.push(u.color);
         out.push({floor: k + 1, part, ...u, ref: u});
       }
@@ -304,7 +308,9 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   };
   function autoUnitRows(entry, row, k) {
     if (row.type !== 'group') { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">An object: no units (units are the objects inside a group)</td>'; return [tr]; }
-    return autoUnits(entry).filter(u => u.floor === k + 1).map(u => unitRow(objectName(entry, u.part), u.ref, () => paint()));
+    const own = autoUnits(entry).filter(u => u.floor === k + 1);
+    if (!own.length) { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">No units: only walls and slabs in this group</td>'; return [tr]; }
+    return own.map(u => unitRow(objectName(entry, u.part), u.ref, () => paint()));
   }
   function manualUnitRows(entry, k) {
     const own = entry.units.manual.filter(u => u.floor === k + 1);
