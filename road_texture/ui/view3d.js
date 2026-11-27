@@ -4,7 +4,7 @@ import {applyOriginalMaterialValues} from './original-material-values.js';
 import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import {createSceneDepthController} from './web-navigation.js';
-import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,NIGHT} from './web-lighting.js';
+import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 // Scene-layer material overrides are persisted by the layer inspector and applied after each imported GLB loads.
@@ -149,7 +149,7 @@ function init(){
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMapping = THREE.AgXToneMapping; setInteriorRenderer(renderer);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.style.display = 'block';
@@ -3522,7 +3522,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
     state.traffic = trafficPanel?.exportState() || null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
-    state.lighting = {time, lampLevel: lamps ? lamps.level : 0, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
+    state.lighting = {time, lampLevel: lamps ? lamps.level : 0, windowLevel: (TIMES[time]?.lamps || 0) * LIGHT.lamps, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
     if(useBake) state.phoneBake = {pages: lightBake.result.pages, density: lightBake.result.density, samples: lightBake.result.samples, envIntensity: lightBake.result.envIntensity, withSun: lightBake.result.withSun, target: lightKind};
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
