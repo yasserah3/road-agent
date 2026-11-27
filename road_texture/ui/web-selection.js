@@ -1,4 +1,5 @@
 // Explicit exported object identity; never guess buildings from mesh names or materials.
+const surveyNumber=(raw,key,high,integer=false)=>{const v=raw[key];if(v===null||v===undefined||v==='')return {};const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=high?{[key]:integer?Math.trunc(n):n}:{};};
 export function sanitizeProperties(raw) {
   raw=raw && typeof raw==='object'?raw:{};
   const out={};
@@ -12,7 +13,15 @@ export function sanitizeProperties(raw) {
     elevation_m:Number.isFinite(u.elevation_m)?u.elevation_m:0,height_m:Number.isFinite(u.height_m)?u.height_m:3,
     ...(Array.isArray(u.bounds)&&u.bounds.length===4&&u.bounds.every(Number.isFinite)?{bounds:u.bounds.slice()}:{}),
     ...(Array.isArray(u.polygon)&&u.polygon.length>=3&&u.polygon.length<=128&&u.polygon.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))?{polygon:u.polygon.map(p=>p.slice())}:{}),
-    gallery:(Array.isArray(u.gallery)?u.gallery:[]).slice(0,20).filter(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),plan_image:typeof u.plan_image==='string'&&/^[0-9a-f]{64}$/.test(u.plan_image)?u.plan_image:''}));
+    gallery:(Array.isArray(u.gallery)?u.gallery:[]).slice(0,20).filter(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),plan_image:typeof u.plan_image==='string'&&/^[0-9a-f]{64}$/.test(u.plan_image)?u.plan_image:'',
+    // set in the floors window and the Building info survey
+    ...(u.name?{name:String(u.name).trim().slice(0,100)}:{}),...(typeof u.color==='string'&&/^#[0-9a-f]{6}$/i.test(u.color)?{color:u.color}:{}),
+    ...surveyNumber(u,'price',1e12),...surveyNumber(u,'area_m2',1e6)}));
+  // the Building info survey
+  if(raw.location)out.location=String(raw.location).trim().slice(0,300);
+  if(typeof raw.location_url==='string'&&/^https?:\/\/[^\s<>"]+$/.test(raw.location_url.trim()))out.location_url=raw.location_url.trim().slice(0,1000);
+  Object.assign(out,surveyNumber(raw,'floors_count',500,true),surveyNumber(raw,'units_count',10000,true),surveyNumber(raw,'area_m2',1e7));
+  if(typeof raw.currency==='string'&&/^[A-Z]{3}$/.test(raw.currency))out.currency=raw.currency;
   return out;
 }
 

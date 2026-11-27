@@ -86,6 +86,29 @@ export function unitsForFloor(floor,info,index=0) {
   });
 }
 export const unitLabel=u=>u?.name||('Unit '+(u?.number??''));
+// The Building info survey, as label / value rows for the info cards (HTML and 3D tab).
+const area=v=>Number.isFinite(Number(v))&&v!==null&&v!==''?Number(v).toLocaleString('en-US',{maximumFractionDigits:2})+' m²':null;
+export function formatPrice(value,currency){
+  if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))return null;
+  try{return new Intl.NumberFormat('en-US',{style:'currency',currency:currency||'USD',maximumFractionDigits:0}).format(Number(value));}catch{return Number(value).toLocaleString('en-US')+' '+(currency||'');}
+}
+export function buildingInfoRows(props={},{floors=0,units=[]}={}){
+  const counts=unitCounts(units),rows=[];
+  if(props.location)rows.push({label:'Location',value:props.location,link:/^https?:\/\//.test(props.location_url||'')?props.location_url:null});
+  else if(/^https?:\/\//.test(props.location_url||''))rows.push({label:'Location',value:'Open the map',link:props.location_url});
+  rows.push({label:'Floors',value:props.floors_count??(floors||'Not defined')});
+  if(area(props.area_m2))rows.push({label:'Area',value:area(props.area_m2)});
+  rows.push({label:'Units',value:props.units_count??units.length});
+  if(units.length){rows.push({label:'Units available',value:counts.available});rows.push({label:'Units not available',value:counts.unavailable});}
+  return rows;
+}
+export function unitInfoRows(u,props={},floorName=''){
+  const rows=[{label:'Floor',value:floorName||('Floor '+u.floor)},{label:'Availability',value:u.status==='unavailable'?'Not available':'Available'}];
+  const price=formatPrice(u.price,props.currency);if(price)rows.push({label:'Price',value:price});
+  if(area(u.area_m2))rows.push({label:'Area',value:area(u.area_m2)});
+  rows.push({label:'Rooms',value:u.room_count??0});
+  return rows;
+}
 export function unitCounts(units){const available=units.filter(u=>u.status!=='unavailable').length;return {total:units.length,available,unavailable:units.length-available};}
 export function insidePolygon(point,polygon){let inside=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];if((a[1]>point[1])!==(b[1]>point[1])&&point[0]<(b[0]-a[0])*(point[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;}
 const distanceToSegment=(p,a,b)=>{const dx=b[0]-a[0],dz=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dz)/(dx*dx+dz*dz||1)));return Math.hypot(p[0]-a[0]-dx*t,p[1]-a[1]-dz*t);};
@@ -110,12 +133,16 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const local=point=>group.worldToLocal(point.clone()).add(new THREE.Vector3(...origin));
   const clearKeys=()=>{keys.clear();look=null;};
   const lockMode=()=>{if($('mode'))$('mode').disabled=!!chosen;};
+  const linkField=(host,row)=>{if(!row.link){field(host,row.label,row.value);return;}const a=document.createElement('dt'),b=document.createElement('dd'),link=document.createElement('a');a.textContent=row.label;link.href=row.link;link.target='_blank';link.rel='noopener noreferrer';link.textContent=row.value;b.append(link);host.append(a,b);};
   const field=(host,label,value)=>{const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=label;b.textContent=String(value);host.append(a,b);};
   const renderBuilding=()=>{
     const selected=selection.selected,entry=selected&&catalog[selected.object_id];if(!selected)return;
     if($('buildingSearchPanel'))$('buildingSearchPanel').hidden=true;if($('buildingSearchToggle'))$('buildingSearchToggle').setAttribute('aria-expanded','false');
     const floors=entry?.floors||[],units=floors.length?floors.flatMap((f,i)=>unitsForFloor(f,selected,i)):(selected.properties?.units||[]),counts=unitCounts(units),host=$('buildingInfoFields');host.replaceChildren();
-    field(host,'Floors',floors.length||selected.storeys||(units.length?Math.max(...units.map(u=>u.floor)): 'Not defined'));field(host,'Units available',counts.available);field(host,'Units not available',counts.unavailable);
+    // the building's survey (name, location, floors, area, units) when it has one; else floors and unit counts
+    const props=selected.properties||{};
+    if(props.location||props.area_m2!=null||props.units_count!=null||props.floors_count!=null){for(const r of buildingInfoRows(props,{floors:floors.length||selected.storeys,units}))linkField(host,r);}
+    else {field(host,'Floors',floors.length||selected.storeys||(units.length?Math.max(...units.map(u=>u.floor)): 'Not defined'));field(host,'Units available',counts.available);field(host,'Units not available',counts.unavailable);}
     $('buildingInfoImage').hidden=true;$('buildingInfoDescription').hidden=true;$('buildingSourceDetails').hidden=true;
   };
   const available=()=>{
@@ -146,7 +173,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     $('floorExplorerTitle').textContent=unit?unitLabel(unit):chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
     $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:list.length?'Choose an apartment on the plan or in the 3D view.':'No apartments have been assigned to this floor. You can orbit and zoom to inspect it.';
     const fields=$('floorUnitFields');fields.replaceChildren();
-    if(unit){field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}
+    if(unit){if(unit.name||unit.price!=null||unit.area_m2!=null){field(fields,'Unit',unitLabel(unit));for(const r of unitInfoRows(unit,info?.properties,chosen.name))linkField(fields,r);}else {field(fields,'Unit number',unit.number);field(fields,'Rooms',unit.room_count);field(fields,'Availability',unit.status==='available'?'Available':'Not available');}}
     else {field(fields,'Floor number',chosen.number||items.indexOf(chosen)+1);field(fields,'Units',counts.total);field(fields,'Units available',counts.available);field(fields,'Units not available',counts.unavailable);}
     const plan=unit?unitFloorPlan(chosen,unit):chosen.plan;const uploaded=unit?.plan_image&&images[unit.plan_image];$('floorPlanRender').src=uploaded||'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(floorPlanSVG(plan,floorScale(info),unit?unitLabel(unit):chosen.name));$('floorPlanRender').alt=unit?'Floor plan of unit '+unit.number:'Floor plan of '+chosen.name;
     const buttons=$('floorUnitList');buttons.replaceChildren();if(!unit)for(const u of list){const button=document.createElement('button');button.textContent=`${unitLabel(u)} · ${u.status==='available'?'Available':'Not available'}`;button.disabled=moving||walking;button.onclick=()=>selectUnit(u);buttons.append(button);}

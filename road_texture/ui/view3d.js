@@ -1,3 +1,4 @@
+import { buildingInfoRows, unitInfoRows, unitLabel } from './web-floors.js';
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
@@ -4231,7 +4232,35 @@ addEventListener('pointermove',e=>{if(!floorView||e.target!==renderer?.domElemen
   for(const m of floorView.units.children)m.material.opacity=m===hit?.88:.6;floorView.hover=hit;renderer.domElement.style.cursor=hit?'pointer':'';});
 let unitPress=null;addEventListener('pointerdown',e=>{if(floorView&&e.target===renderer?.domElement)unitPress=[e.clientX,e.clientY];});
 addEventListener('pointerup',e=>{if(!floorView||!unitPress||e.target!==renderer?.domElement)return;const moved=Math.hypot(e.clientX-unitPress[0],e.clientY-unitPress[1]);unitPress=null;if(moved>5)return;
-  const hit=unitUnderPointer(e);if(hit)note(hit.userData.unit.name+' · '+(Math.round(hit.userData.unit.area_m2*10)/10)+' m²');});
+  const hit=unitUnderPointer(e);if(!hit)return;const room=hit.userData.unit,info=floorView.node.userData.road_object||{},u=(info.properties?.units||[]).find(x=>x.id===room.id)||{name:room.name,floor:floorView.floor?.number,area_m2:room.area_m2};
+  note(unitLabel(u));showInfoCard(unitLabel(u),unitInfoRows(u,info.properties,floorView.floor?.name),u.gallery||[]);});
+// The info card of the 3D tab: the building's survey when a building is clicked, a unit's when a unit
+// of the shown floor is clicked (the same rows as the HTML export).
+function infoCard(){
+  let card=document.getElementById('infoCard3d');if(card)return card;
+  card=document.createElement('aside');card.id='infoCard3d';card.setAttribute('aria-live','polite');card.hidden=true;
+  card.innerHTML='<header><h3></h3><button type="button" aria-label="Close the info card">×</button></header><dl></dl><div class="ic-gallery"></div>';
+  const style=document.createElement('style');style.textContent=`#infoCard3d{position:absolute;left:14px;bottom:14px;z-index:20;width:300px;max-width:calc(100% - 28px);max-height:calc(100% - 28px);overflow:auto;padding:14px 16px;border-radius:var(--r-md);border:1px solid var(--line);background:rgba(17,26,46,.94);color:var(--ink);box-shadow:var(--shadow);font:13px/1.45 "IBM Plex Sans",system-ui,sans-serif}
+#infoCard3d[hidden]{display:none}#infoCard3d header{display:flex;align-items:center;gap:8px;margin-bottom:8px}#infoCard3d h3{margin:0;flex:1;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#infoCard3d header button{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--muted);cursor:pointer;font-size:16px;line-height:1}
+#infoCard3d dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;margin:0}#infoCard3d dt{color:var(--muted)}#infoCard3d dd{margin:0;text-align:right;font-weight:500;overflow-wrap:anywhere}#infoCard3d a{color:var(--blue-ink)}
+#infoCard3d .ic-gallery{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}#infoCard3d .ic-gallery img{width:84px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}`;
+  document.head.append(style);card.querySelector('button').onclick=hideInfoCard;(host.parentElement||document.body).append(card);
+  if(getComputedStyle(card.parentElement).position==='static')card.parentElement.style.position='relative';
+  return card;
+}
+function showInfoCard(title,rows,gallery=[]){
+  const card=infoCard();card.querySelector('h3').textContent=title;const dl=card.querySelector('dl');dl.replaceChildren();
+  for(const r of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=r.label;if(r.link){const a=document.createElement('a');a.href=r.link;a.target='_blank';a.rel='noopener noreferrer';a.textContent=r.value;dd.append(a);}else dd.textContent=String(r.value);dl.append(dt,dd);}
+  const g=card.querySelector('.ic-gallery');g.replaceChildren(...gallery.slice(0,20).map((id,i)=>{const img=document.createElement('img');img.src='/api/property-images/'+id;img.alt=title+' · image '+(i+1);return img;}));
+  card.hidden=false;
+}
+function hideInfoCard(){const card=document.getElementById('infoCard3d');if(card)card.hidden=true;}
+function showBuildingCard(info){
+  if(info?.scene_role!=='building'&&info?.kind!=='building'){hideInfoCard();return;}
+  const props=info.properties||{},floors=(props.floors||[]).filter(f=>f.kind!=='roof').length;
+  showInfoCard(props.name||info.name||'Building',buildingInfoRows(props,{floors,units:props.units||[]}));
+}
 window.viewBuildingFloor=async(layerId,number)=>{
   let node=null;world?.traverse(n=>{if(!node&&n.userData?.road_object?.copy_id===layerId)node=n;});
   if(number==null||!node){closeFloorView();return false;}
@@ -4245,7 +4274,7 @@ window.viewBuildingFloor=async(layerId,number)=>{
     node.updateWorldMatrix(true,false);group.matrix.copy(node.matrixWorld);group.updateMatrixWorld(true);scene.add(group);
     floorView={layerId,node,group,items,wasVisible:node.visible,saved:{position:camera.position.clone(),target:controls.target.clone()}};
   }
-  const v=floorView,item=v.items.find(i=>i.number===number);if(!item)throw new Error('Floor '+number+' not found.');
+  const v=floorView,item=v.items.find(i=>i.number===number);if(!item)throw new Error('Floor '+number+' not found.');v.floor=item;hideInfoCard();
   v.node.visible=false;renderer.localClippingEnabled=true;
   const at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
   for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=i===item?[plane]:null;m.needsUpdate=true;}});}
@@ -4294,7 +4323,7 @@ addEventListener('keydown',e=>{if(e.key==='Delete'&&linkedStudio.active&&!docume
 
 let importedPickStart=null;
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0)importedPickStart=[e.clientX,e.clientY];});
-document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id);note('Selected '+n.userData.road_object.name+'. Edit or Delete object in its open layer.');}});
+document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id);note('Selected '+n.userData.road_object.name+'. Edit or Delete object in its open layer.');if(!floorView)showBuildingCard(n.userData.road_object);}else hideInfoCard();});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from './gltf-loader.js';
 import {openUnitDrawing, nextUnitColour} from './unit-drawing.js';
+import {openBuildingSurvey} from './building-survey.js';
 
 const PALETTE = ['#60a5fa', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#22d3ee', '#fb7185', '#a3e635', '#fbbf24', '#38bdf8'];
 const ROOF = '#f97316';
@@ -127,13 +128,16 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       auto: {count: autoOK ? auto.list.length : 0, rows: auto.list.map(s => ({type: auto.type, id: s.id}))},
       manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, rows: []},
       // units: Auto (objects inside floor groups: part id -> {name, color}) and Manual (drawn outlines)
-      units: {on: false, auto: {}, manual: []}};
+      units: {on: false, auto: {}, manual: []},
+      // the Building info survey: this building's (Floors), and each separate building's (Buildings)
+      info: null, childInfo: {}};
   });
   if (reopen) restore(entries[0], reopen);
   // the building's saved setup back into the window (reopened after import)
   function restore(entry, setup) {
     const props = setup.properties || {}, partOf = setup.part_of_node || {}, floors = (props.floors || []).filter(f => f.kind !== 'roof').sort((a, b) => a.number - b.number);
     entry.parallax = !!props.parallax;
+    entry.info = {name: setup.name, ...Object.fromEntries(['location', 'location_url', 'floors_count', 'area_m2', 'currency', 'units_count'].filter(k => props[k] != null).map(k => [k, props[k]]))};
     if (props.floors_mode === 'auto' && floors.length) {
       entry.tab = 'auto'; entry.auto.count = floors.length;
       entry.auto.rows = floors.map(f => {
@@ -148,8 +152,9 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     const units = props.units || [];
     entry.units.on = !!props.units_on || units.length > 0;
     for (const u of units) {
-      if (u.nodes?.length) { const part = partOf[u.nodes[0]]; if (part) entry.units.auto[part] = {name: u.name || u.number, color: u.color || PALETTE[0]}; }
-      else if (u.polygon) entry.units.manual.push({id: u.id, floor: u.floor, name: u.name || ('Unit ' + u.number), color: u.color || PALETTE[0], polygon: u.polygon});
+      const details = {status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery || []};
+      if (u.nodes?.length) { const part = partOf[u.nodes[0]]; if (part) entry.units.auto[part] = {name: u.name || u.number, color: u.color || PALETTE[0], ...details}; }
+      else if (u.polygon) entry.units.manual.push({id: u.id, floor: u.floor, name: u.name || ('Unit ' + u.number), color: u.color || PALETTE[0], polygon: u.polygon, ...details});
     }
   }
   let step = reopen ? 2 : 1, current = 0, focusRow = -1, closed = false, root = null;
@@ -159,7 +164,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       <ol class="bi-steps"><li data-step="1"><b>1</b>Structure</li><li data-step="2"><b>2</b>Floors</li></ol>
       <button type="button" class="bi-close" data-id="close" aria-label="Cancel import"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="bi-body"><section class="bi-side" data-id="side"></section><section class="bi-view" data-id="view"><p class="bi-hint" data-id="hint"></p></section></div>
-    <footer class="bi-foot"><p data-id="note" role="status"></p><button type="button" class="bi-btn" data-id="back">Back</button><button type="button" class="bi-btn main" data-id="next">Next</button></footer>`;
+    <footer class="bi-foot"><p data-id="note" role="status"></p><button type="button" class="bi-btn" data-id="info" hidden title="The building's details and each unit's: shown when the building or a unit is clicked">Building info</button><button type="button" class="bi-btn" data-id="back">Back</button><button type="button" class="bi-btn main" data-id="next">Next</button></footer>`;
   document.body.append(dialog); dialog.showModal();
   const $ = id => dialog.querySelector(`[data-id="${id}"]`);
 
@@ -329,9 +334,49 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     const result = await openUnitDrawing({root: part, floors, units: entry.units.manual.filter(u => u.floor <= floors.length), title: 'Units · ' + entry.name, start: Math.max(0, focusRow)});
     if (result) { entry.units.manual = result; renderSide(); paint(); }
   }
+  // ---------------------------------------------------------------- Building info survey
+  // a unit's area from above: the outline of its object (Auto) or as drawn (Manual)
+  const hullArea = points => {
+    if (points.length < 3) return 0;
+    points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), half = list => { const h = []; for (const p of list) { while (h.length > 1 && cross(h.at(-2), h.at(-1), p) <= 0) h.pop(); h.push(p); } return h; };
+    const lo = half(points), hi = half(points.slice().reverse()), hull = [...lo.slice(0, -1), ...hi.slice(0, -1)];
+    return Math.abs(hull.reduce((s, p, i) => { const q = hull[(i + 1) % hull.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+  };
+  const partArea = part => {
+    const pts = [], v = new THREE.Vector3();
+    for (const m of meshesOf.get(part) || []) { m.updateWorldMatrix(true, false); const a = m.geometry.attributes.position, step = Math.max(1, Math.floor(a.count / 4000)); for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); pts.push([v.x, v.z]); } }
+    return hullArea(pts);
+  };
+  const polygonArea = poly => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+  const round2 = v => Math.round(v * 100) / 100;
+  const floorCount = e => e.tab === 'auto' ? e.auto.count : e.manual.count;
+  function surveyUnits(entry) {
+    if (!entry.units.on) return [];
+    if (entry.tab === 'auto') return autoUnits(entry).map(u => ({key: 'a:' + u.part, ref: u.ref, floor: u.floor, floor_name: sourceOf(entry, entry.auto.rows[u.floor - 1])?.name || 'Floor ' + u.floor, auto_area: round2(partArea(u.part))}));
+    return entry.units.manual.filter(u => u.floor <= entry.manual.count).map(u => ({key: 'm:' + u.id, ref: u, floor: u.floor, floor_name: entry.manual.rows[u.floor - 1]?.name || 'Floor ' + u.floor, auto_area: round2(polygonArea(u.polygon))}));
+  }
+  async function surveyBuilding(entry) {
+    const units = surveyUnits(entry);
+    const info = {name: entry.name, units_count: units.length, ...(entry.info || {}), floors_count: entry.info?.floors_count ?? floorCount(entry)};
+    if (!entry.info) info.units_count = units.length;
+    const result = await openBuildingSurvey({title: 'Building info · ' + (info.name || entry.name), info,
+      units: units.map(u => ({key: u.key, floor: u.floor, floor_name: u.floor_name, name: u.ref.name, color: u.ref.color, status: u.ref.status || 'available', price: u.ref.price ?? null, area_m2: u.ref.area_m2 ?? u.auto_area, room_count: u.ref.room_count ?? null, gallery: u.ref.gallery || []}))});
+    if (!result) return;
+    entry.info = result.info;
+    for (const r of result.units) { const u = units.find(x => x.key === r.key); if (u) Object.assign(u.ref, {name: r.name, status: r.status, price: r.price, area_m2: r.area_m2, room_count: r.room_count, gallery: r.gallery}); }
+    renderSide(); paint(); note(); $('note').textContent = 'Building info saved for ' + (entry.info.name || entry.name) + '.';
+  }
+  async function surveySeparate(entry, t) {
+    const key = t.node ?? t.name, info = {name: t.name, floors_count: 0, units_count: 0, ...(entry.childInfo[key] || {})};
+    const result = await openBuildingSurvey({title: 'Building info · ' + (info.name || t.name), info, units: []});
+    if (result) { entry.childInfo[key] = result.info; renderSide(); }
+  }
+  $('info').onclick = () => { const fl = floorsEntries(); if (fl.length) surveyBuilding(fl.includes(entries[current]) ? entries[current] : fl[0]); };
   function renderSide(quiet = false) {
     const side = $('side'); dialog.querySelectorAll('.bi-steps li').forEach(li => li.setAttribute('aria-current', +li.dataset.step === step ? 'step' : 'false'));
     $('back').hidden = step === 1 || !!reopen; $('next').textContent = step === 1 ? 'Next' : reopen ? 'Save' : 'Import';
+    $('info').hidden = step !== 2 || !floorsEntries().length;
     if (quiet && step === 2) { const entry = entries[current], f = side.querySelector('[data-f="height"]'), r = side.querySelector('[data-f="roofHeight"]'); if (f && document.activeElement !== f) f.value = fixed(entry.manual.height); if (r && document.activeElement !== r) r.value = fixed(entry.manual.roofHeight); note(); return; }
     side.replaceChildren();
     if (step === 1) {
@@ -421,7 +466,8 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
         const rows = document.createElement('div'); rows.className = 'bi-rows';
         sep.forEach(entry => entry.tree.children.forEach((t, i) => {
           const key = t.node ?? t.name, row = document.createElement('div'); row.className = 'bi-row';
-          row.innerHTML = `<b title="${esc(t.name)}">${esc(t.name)}</b><select aria-label="Parallax map of ${esc(t.name)}"><option value="1">With parallax maps</option><option value="0">Without</option></select>`;
+          row.innerHTML = `<b title="${esc(t.name)}">${esc(t.name)}</b><div style="display:flex;gap:8px"><button type="button" class="bi-btn" data-info style="height:36px;padding:0 12px">Info</button><select aria-label="Parallax map of ${esc(t.name)}"><option value="1">With parallax maps</option><option value="0">Without</option></select></div>`;
+          row.querySelector('[data-info]').onclick = () => surveySeparate(entry, t);
           const s = row.querySelector('select'); s.value = entry.buildingsParallax[key] === false ? '0' : '1'; s.onchange = () => { entry.buildingsParallax[key] = s.value === '1'; };
           row.onmouseenter = () => { paint(); glowParts(t.parts); }; row.onmouseleave = paint; rows.append(row);
         }));
@@ -462,17 +508,18 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   // ---------------------------------------------------------------- result
   function unitsSpec(e) {
     if (!e.units.on) return {on: false};
-    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: [u.part], name: u.name, color: u.color}))};
-    return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(({id, floor, name, color, polygon}) => ({id, floor, name, color, polygon}))};
+    const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery});
+    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: [u.part], name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
+    return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(u => ({id: u.id, floor: u.floor, name: u.name, color: u.color, polygon: u.polygon, ...details(u)}))};
   }
   function result() {
     const buildings = [];
     for (const e of entries) {
-      if (e.choice === 'buildings') { for (const t of e.tree.children) buildings.push({name: t.name, part_ids: t.parts, floors: {mode: 'none'}, parallax: e.buildingsParallax[t.node ?? t.name] !== false}); continue; }
+      if (e.choice === 'buildings') { for (const t of e.tree.children) buildings.push({name: t.name, part_ids: t.parts, floors: {mode: 'none'}, parallax: e.buildingsParallax[t.node ?? t.name] !== false, info: e.childInfo[t.node ?? t.name] || null}); continue; }
       let floors;
       if (e.tab === 'auto') floors = e.auto.count ? {mode: 'auto', rows: e.auto.rows.slice(0, e.auto.count).map(r => { const s = sourceOf(e, r); return {type: r.type, label: s.name, part_ids: s.parts}; })} : {mode: 'none'};
       else floors = {mode: 'manual', count: e.manual.count, height_m: e.manual.height, roof: e.manual.roof, roof_height_m: e.manual.roofHeight, rows: e.manual.rows.slice(0, e.manual.count)};
-      buildings.push({name: e.name, part_ids: e.tree.parts, floors, parallax: e.parallax, units: unitsSpec(e)});
+      buildings.push({name: e.name, part_ids: e.tree.parts, floors, parallax: e.parallax, units: unitsSpec(e), info: e.info});
     }
     return {buildings};
   }
@@ -487,7 +534,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   $('next').onclick = () => {
     if (step === 1) { step = 2; const fl = floorsEntries(); if (fl.length) current = fl[0].i; renderSide(); paint(); frame(fl.length ? entries[current].tree.parts : entries.flatMap(e => e.tree.parts)); return; }
     if (entries.some(entryError)) return;
-    if (reopen) { const b = result().buildings[0]; cleanup({floors: b.floors, units: b.units, parallax: b.parallax}); return; }
+    if (reopen) { const b = result().buildings[0]; cleanup({floors: b.floors, units: b.units, parallax: b.parallax, info: b.info}); return; }
     cleanup(result());
   };
   dialog.querySelector('#buildingImportTitle').textContent = reopen ? 'Floors & units · ' + staged.name : 'Import buildings · ' + staged.filename;
