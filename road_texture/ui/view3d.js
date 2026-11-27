@@ -4215,10 +4215,11 @@ function floorUnits(v,item){
   if(v.units){v.group.remove(v.units);v.units.traverse(n=>{n.geometry?.dispose();n.material?.dispose?.();});}
   v.units=new THREE.Group();v.units.name='Floor units';v.group.add(v.units);v.hover=null;
   for(const room of item.plan?.rooms||[]){
-    const colour=new THREE.Color(room.color||'#60a5fa'),shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1]))),geometry=new THREE.ShapeGeometry(shape);
+    // the view is tone mapped after this: the colour is lifted by the exposure so the unit keeps it
+    const colour=new THREE.Color(room.color||'#60a5fa'),shown=colour.clone().multiplyScalar(1.6/Math.max(renderer.toneMappingExposure||1,.05)),shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1]))),geometry=new THREE.ShapeGeometry(shape);
     geometry.rotateX(Math.PI/2);geometry.translate(0,item.elevation_m+.03,0);
-    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:colour,transparent:true,opacity:.26,side:THREE.DoubleSide,depthWrite:false}));mesh.userData.unit=room;mesh.renderOrder=3;v.units.add(mesh);
-    item.root.traverse(n=>{if(n.isMesh&&n.name==='unit:'+room.id&&!n.userData.unitTinted){n.userData.unitTinted=true;n.material=[].concat(n.material).map(m=>{const x=m.clone();x.emissive?.copy(colour);if(x.emissive)x.emissiveIntensity=.35;return x;});if(n.material.length===1)n.material=n.material[0];}});
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:shown,transparent:true,opacity:.6,side:THREE.DoubleSide,depthWrite:false,depthTest:false}));mesh.userData.unit=room;mesh.renderOrder=30;v.units.add(mesh);
+    item.root.traverse(n=>{if(n.isMesh&&n.name==='rtaunit-'+room.id&&!n.userData.unitTinted){n.userData.unitTinted=true;n.material=[].concat(n.material).map(m=>{const x=m.clone();x.emissive?.copy(colour);if(x.emissive)x.emissiveIntensity=.35;return x;});if(n.material.length===1)n.material=n.material[0];}});
   }
   v.group.updateMatrixWorld(true);
 }
@@ -4227,7 +4228,7 @@ function unitUnderPointer(e){
   ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);return ray.intersectObjects(floorView.units.children,false)[0]?.object||null;
 }
 addEventListener('pointermove',e=>{if(!floorView||e.target!==renderer?.domElement)return;const hit=unitUnderPointer(e);if(hit===floorView.hover)return;
-  for(const m of floorView.units.children)m.material.opacity=m===hit?.55:.26;floorView.hover=hit;renderer.domElement.style.cursor=hit?'pointer':'';});
+  for(const m of floorView.units.children)m.material.opacity=m===hit?.88:.6;floorView.hover=hit;renderer.domElement.style.cursor=hit?'pointer':'';});
 let unitPress=null;addEventListener('pointerdown',e=>{if(floorView&&e.target===renderer?.domElement)unitPress=[e.clientX,e.clientY];});
 addEventListener('pointerup',e=>{if(!floorView||!unitPress||e.target!==renderer?.domElement)return;const moved=Math.hypot(e.clientX-unitPress[0],e.clientY-unitPress[1]);unitPress=null;if(moved>5)return;
   const hit=unitUnderPointer(e);if(hit)note(hit.userData.unit.name+' · '+(Math.round(hit.userData.unit.area_m2*10)/10)+' m²');});

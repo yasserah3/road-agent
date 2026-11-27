@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 11
+VERSION = 12
 
 
 def plan(model, index, base):
@@ -119,9 +119,9 @@ def build_imported(folder,meta):
         if definition.get('nodes') and native is not None:
             # an Auto floor: the file's own objects for this floor, whole, and the building's shell
             # (objects no floor took: frame, facade, core) cut at this floor's height
-            # an Auto unit is its own object: its meshes are named unit:<id> for the viewer to colour and pick
+            # an Auto unit is its own object: its meshes are named rtaunit-<id> for the viewer to colour and pick
             own_nodes=set(definition['nodes']);unit_of={n:u['id'] for u in own for n in u.get('nodes') or []}
-            output.extend({'name':('unit:'+unit_of[ref['nodes'][m['index']]]) if ref['nodes'][m['index']] in unit_of else m['name'],'primitives':m['primitives']} for m in meshes if ref['nodes'][m['index']] in own_nodes)
+            output.extend({'name':('rtaunit-'+unit_of[ref['nodes'][m['index']]]) if ref['nodes'][m['index']] in unit_of else m['name'],'primitives':m['primitives']} for m in meshes if ref['nodes'][m['index']] in own_nodes)
             for mesh in shell_meshes:
                 prims=[q for q in (section(primitive,base-.03,base+height-.06,None) for primitive in mesh['primitives']) if q is not None]
                 if prims:output.append({'name':mesh['name'],'primitives':prims})

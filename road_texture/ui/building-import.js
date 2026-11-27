@@ -228,8 +228,8 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     if (entry.units.on) for (const u of entry.units.manual) {
       const b = bands[u.floor - 1]; if (!b) continue; const y = entry.base + b.from + .06, colour = new THREE.Color(u.color);
       const shape = new THREE.Shape(u.polygon.map(p => new THREE.Vector2(p[0], p[1]))), g = new THREE.ShapeGeometry(shape); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
-      const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color: colour, transparent: true, opacity: .45, side: THREE.DoubleSide, depthWrite: false})); fill.renderOrder = 8; overlay.add(fill);
-      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(u.polygon.map(p => new THREE.Vector3(p[0], y + .01, p[1]))), new THREE.LineBasicMaterial({color: colour})); line.renderOrder = 9; overlay.add(line);
+      const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color: colour, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false, depthTest: false})); fill.renderOrder = 18; overlay.add(fill);
+      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(u.polygon.map(p => new THREE.Vector3(p[0], y + .01, p[1]))), new THREE.LineBasicMaterial({color: colour, depthTest: false})); line.renderOrder = 19; overlay.add(line);
     }
   }
   // dragging an arrow: the slice height (all slices move together) or the roof slice

@@ -131,7 +131,7 @@ class BuildingFloorsImport(RestoredBaseline):
         self.assertEqual(len(floors[0]['plan']['rooms']), 2); self.assertEqual(floors[0]['plan']['rooms'][0]['color'], '#123456')
         import trimesh, io
         model = trimesh.load(io.BytesIO(self.client.get(floors[0]['url']).content), file_type='glb', force='scene')
-        self.assertEqual(sum(1 for n in model.graph.nodes_geometry if n.startswith('unit:')), 2, 'the units are their own objects, named for the viewer')
+        self.assertEqual(sum(1 for n in model.graph.nodes_geometry if n.startswith('rtaunit-')), 2, 'the units are their own objects, named for the viewer')
 
     def test_reopen_reads_the_building_and_saves_manual_floors_with_drawn_units(self):
         layer = self.auto_tower_with_units(); oid = layer['object_id']
