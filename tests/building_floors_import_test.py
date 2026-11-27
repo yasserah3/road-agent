@@ -153,6 +153,25 @@ class BuildingFloorsImport(RestoredBaseline):
         saved = self.client.post(f'/api/objects/{oid}', json={'properties': props}); self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()['properties']['units'][0]['color'], '#ff0000')
 
+    def test_building_and_unit_survey_are_saved(self):
+        sid, st = self.stage(tower())
+        top = st['tree'][0]; levels = sorted((c for c in top['children'] if c['name'].startswith('Level')), key=lambda c: c['name'])
+        info = {'name': 'Nile Tower', 'location': '12 Corniche St, Cairo', 'location_url': 'https://maps.google.com/?q=30.04,31.23', 'floors_count': 3, 'area_m2': 1250.5, 'currency': 'EGP', 'units_count': 2}
+        units = {'on': True, 'rows': [{'floor': 1, 'part_ids': [levels[0]['parts'][0]], 'name': 'A1', 'status': 'unavailable', 'price': 2500000, 'room_count': 3, 'gallery': ['a' * 64]},
+                                      {'floor': 1, 'part_ids': [levels[0]['parts'][1]], 'name': 'A2'}]}
+        r = self.client.post(f"/api/imported-scenes/{sid}/imports/{st['id']}/apply-buildings", json={'revision': st['revision'], 'buildings': [{'name': 'Tower', 'part_ids': top['parts'], 'info': info,
+            'floors': {'mode': 'auto', 'rows': [{'type': 'group', 'label': c['name'], 'part_ids': c['parts']} for c in levels]}, 'units': units}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        layer = r.json()['layers'][0]; props = layer['object']['properties']
+        self.assertEqual(layer['name'], 'Nile Tower')
+        for key in ('location', 'location_url', 'floors_count', 'area_m2', 'currency', 'units_count'): self.assertEqual(props[key], info[key])
+        a1, a2 = props['units']
+        self.assertEqual((a1['status'], a1['price'], a1['room_count'], a1['gallery']), ('unavailable', 2500000, 3, ['a' * 64]))
+        self.assertEqual(a2['status'], 'available'); self.assertGreater(a2['area_m2'], 0, 'the area comes from the outline when not given')
+        # saved again through Building properties, and refused bad values
+        again = self.client.post(f"/api/objects/{layer['object_id']}", json={'properties': {**props, 'location_url': 'javascript:alert(1)', 'currency': 'XXX'}}).json()['properties']
+        self.assertNotIn('location_url', again); self.assertNotIn('currency', again); self.assertEqual(again['units'][0]['price'], 2500000)
+
     def test_objects_cannot_be_in_two_buildings(self):
         sid, st = self.stage(tower())
         parts = st['tree'][0]['parts']

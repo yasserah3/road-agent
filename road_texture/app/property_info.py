@@ -30,6 +30,31 @@ def clean(raw):
             clean={'count':max(0,min(200,int(slices.get('count',0)))),'height_m':float(slices.get('height_m',3)),'roof':bool(slices.get('roof')),'roof_height_m':float(slices.get('roof_height_m',3))}
             if all(math.isfinite(v) and .1<=v<=100 for v in (clean['height_m'],clean['roof_height_m'])):out['floor_slices']=clean
         except (TypeError,ValueError,OverflowError):pass
+    out.update(clean_building_info(raw))
+    return out
+
+
+CURRENCIES=('USD','EUR','GBP','EGP','SAR','AED','QAR','KWD','BHD','OMR','JOD','TRY','MAD','INR','CNY','JPY','CAD','AUD','CHF')
+
+
+def number(value,low,high):
+    try:value=float(value)
+    except (TypeError,ValueError,OverflowError):return None
+    return value if math.isfinite(value) and low<=value<=high else None
+
+
+def clean_building_info(raw):
+    """The building survey: location (address and a map link), floors, area, currency, number of units."""
+    out={}
+    if raw.get('location'):out['location']=str(raw['location']).strip()[:300]
+    link=str(raw.get('location_url') or '').strip()[:1000]
+    if re.fullmatch(r'https?://[^\s<>"]+',link):out['location_url']=link
+    for key,high in (('floors_count',500),('units_count',10000)):
+        v=number(raw.get(key),0,high)
+        if v is not None:out[key]=int(v)
+    v=number(raw.get('area_m2'),0,10000000)
+    if v is not None:out['area_m2']=round(v,2)
+    if raw.get('currency') in CURRENCIES:out['currency']=raw['currency']
     return out
 
 
@@ -97,6 +122,10 @@ def clean_units(raw):
         # units set in the building floors window: a name and colour of their own, and for an Auto
         # unit the file's object (mesh node) that is the unit
         if u.get('name'):q['name']=str(u['name']).strip()[:100]
+        # the unit survey: price (in the building's currency) and area in m²
+        for key,high in (('price',1e12),('area_m2',1e6)):
+            v=number(u.get(key),0,high)
+            if v is not None:q[key]=round(v,2)
         if isinstance(u.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',u['color']):q['color']=u['color'].lower()
         if isinstance(u.get('nodes'),list):
             nodes=[n for n in u['nodes'][:2000] if isinstance(n,int) and not isinstance(n,bool) and 0<=n<=1000000]
