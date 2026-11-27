@@ -9,7 +9,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 from app import buildings as BLD, model3d as M3
 
-VERSION = 9
+VERSION = 10
 
 
 def plan(model, index, base):
@@ -102,10 +102,27 @@ def build_imported(folder,meta):
     else:
         parts=OB.load_saved(Path(folder));scatter={'objects':{'imported':{'meta':meta,'parts':parts}},'placements':[{'auto':{},'items':[{'id':'imported','object':'imported','x':0,'y':0,'a':0}]}]}
         M3._object_meshes(SimpleNamespace(kerb_surface=box(0,0,1,1)),scatter,1,1,1,0,0,0,images,materials,meshes)
+    shell_meshes=[]
+    if native is not None and any(d.get('nodes') for d in definitions):
+        taken={n for d in definitions for n in d.get('nodes') or []}
+        shell_meshes=[m for m in meshes if ref['nodes'][m['index']] not in taken]
     floors=[]
     for definition in sorted(definitions,key=lambda f:f['elevation_m']):
         if definition.get('kind')=='roof':continue
         number=definition['number'];own=[u for u in units if u['floor']==number];base=definition['elevation_m'];height=definition['height_m'];output=[];slabs=[]
+        if definition.get('nodes') and native is not None:
+            # an Auto floor: the file's own objects for this floor, whole, and the building's shell
+            # (objects no floor took: frame, facade, core) cut at this floor's height
+            own_nodes=set(definition['nodes'])
+            output.extend({'name':m['name'],'primitives':m['primitives']} for m in meshes if ref['nodes'][m['index']] in own_nodes)
+            for mesh in shell_meshes:
+                prims=[q for q in (section(primitive,base-.03,base+height-.06,None) for primitive in mesh['primitives']) if q is not None]
+                if prims:output.append({'name':mesh['name'],'primitives':prims})
+            if not output:raise ValueError('Floor '+str(number)+' contains no imported geometry.')
+            identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images);NG.retain_material_resources(path,native,native_binary)
+            bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2]
+            floors.append({'id':identity,'number':number,'name':definition.get('name') or ('Ground floor' if number==1 else 'Floor '+str(number)),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':[],'outlines':[],'units_defined':False,'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
+            continue
         for mesh in meshes:
             prims=[]
             for primitive in mesh['primitives']:

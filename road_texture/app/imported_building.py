@@ -1,6 +1,7 @@
 """Reviewable suggestions from normalized import geometry, never inferred apartment ownership."""
 import io
 import re
+import math
 import numpy as np
 from shapely.geometry import Polygon, box
 from app import model3d as M3
@@ -95,7 +96,9 @@ def validate_units(units,floors=None):
             if f.get('outline') is not None:
                 poly=Polygon(f['outline'])
                 if not poly.is_valid or poly.area<.01:raise ValueError('Use a valid, non-crossing floor outline.')
-        for a,b in zip(ordered,ordered[1:]):
+        # Auto floors are the file's own objects: their heights may overlap (a slab under a wall)
+        bands=[f for f in ordered if not f.get('nodes')]
+        for a,b in zip(bands,bands[1:]):
             if a['elevation_m']+a['height_m']>b['elevation_m']+.001:raise ValueError('Floor height bands must not overlap.')
         for u in units:
             f=next((f for f in floors if f['number']==u['floor']),None)
@@ -116,3 +119,51 @@ def validate_floor_volumes(floors,meta):
         if f.get('outline') is None:continue
         if f['elevation_m']+f['height_m']>meta['height_m']+.05:raise ValueError('The floor stack exceeds the imported building height. Adjust the level heights before saving.')
         if any(abs(p[0])>meta['width_m']/2+.05 or abs(p[1])>meta['depth_m']/2+.05 for p in f['outline']):raise ValueError('Keep floor outlines inside the imported building bounds.')
+
+
+def building_floors(spec,parts,building_parts,base_y,height):
+    """The floors of one imported building from the import window.
+    spec: {mode:'auto'|'manual'|'none', ...}
+      auto:   rows [{type:'object'|'group', name, label, part_ids}] - each row is one floor, made of
+              those mesh pieces of the file; anything not picked stays as the building's shell
+      manual: count, height_m, roof, roof_height_m, rows [{name, color}] - even slices from the ground:
+              floor k from (k-1)*height_m; the top floor reaches the roof slice (roof_height_m above
+              the last slice) when roof is on, else the top of the building
+    parts: part id -> {'node','base','top'}; base_y: the building's lowest point; height: its height.
+    Returns (mode, floors, slices) with floor heights relative to the building's ground."""
+    spec=spec if isinstance(spec,dict) else {}
+    mode=spec.get('mode') if spec.get('mode') in ('auto','manual','none') else 'none'
+    rows=spec.get('rows') if isinstance(spec.get('rows'),list) else []
+    colour=lambda row:row.get('color') if isinstance(row,dict) and isinstance(row.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',row['color']) else None
+    name=lambda row,k:(str(row.get('name') or '').strip()[:100] if isinstance(row,dict) else '') or ('Ground floor' if k==1 else 'Floor '+str(k))
+    if mode=='auto':
+        if not 1<=len(rows)<=200:raise ValueError('Auto floors need 1 to 200 rows, or 0 floors.')
+        used=set();floors=[]
+        for k,row in enumerate(rows,1):
+            ids=row.get('part_ids') if isinstance(row,dict) else None
+            if not isinstance(ids,list) or not ids:raise ValueError(f'Pick an object or group for floor {k}.')
+            if any(p not in building_parts for p in ids):raise ValueError(f'Floor {k} uses pieces from outside this building.')
+            if used.intersection(ids):raise ValueError(f'Floor {k} uses an object already picked for another floor.')
+            used.update(ids);lo=min(parts[p]['base'] for p in ids);hi=max(parts[p]['top'] for p in ids)
+            floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round(max(0.,lo-base_y),3),'height_m':round(max(.05,hi-lo),3),
+                   'nodes':sorted({int(parts[p]['node']) for p in ids}),'source':'group' if row.get('type')=='group' else 'object','source_name':str(row.get('label') or '')[:160]}
+            if colour(row):floor['color']=colour(row)
+            floors.append(floor)
+        return mode,floors,None
+    if mode=='manual':
+        try:count=int(spec.get('count',0));step=float(spec.get('height_m',3));roof=bool(spec.get('roof'));roof_step=float(spec.get('roof_height_m',3))
+        except (TypeError,ValueError,OverflowError):raise ValueError('Use numbers for the floors and their heights.')
+        if not 0<=count<=200:raise ValueError('Use 0 to 200 floors.')
+        if count==0:return 'none',[],None
+        if not (math.isfinite(step) and .5<=step<=100) or not (math.isfinite(roof_step) and .5<=roof_step<=100):raise ValueError('Slice heights must be between 0.5 and 100 m.')
+        last=(count-1)*step;top=last+roof_step if roof else height
+        if top-last<.5 or (roof and top>height+.05):raise ValueError(f'{count} floors of {step:g} m'+(f' and a {roof_step:g} m top floor' if roof else '')+f' do not fit in this building ({height:.2f} m high). Lower the slice height or the number of floors.')
+        floors=[]
+        for k in range(1,count+1):
+            row=rows[k-1] if k-1<len(rows) else {}
+            floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round((k-1)*step,3),'height_m':round(step if k<count else top-last,3)}
+            if colour(row):floor['color']=colour(row)
+            floors.append(floor)
+        if roof and height-top>=.05:floors.append({'number':count+1,'name':'Roof','kind':'roof','elevation_m':round(top,3),'height_m':round(min(100,height-top),3)})
+        return mode,floors,{'count':count,'height_m':step,'roof':roof,'roof_height_m':roof_step}
+    return 'none',[],None
