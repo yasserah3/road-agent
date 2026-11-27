@@ -48,9 +48,17 @@ Importing with the type **Buildings** opens two windows (GLB, FBX and Datasmith;
    - **0 floors**: the building is selected as a whole and has no floors.
    Buildings without floors get only the Parallax map choice.
 
-**Seeing a floor.** In the HTML export (Select building floor) and in the 3D tab (the building's **Floor** choice in Scene layers), the camera moves smoothly to a view from above; the floors above disappear and the floor is cut 20 cm under its top, so its inside shows. The floors under it stay.
+**Units.** Check **Units** in the floors window.
+   - *Auto*: units are found only when the floors are groups; each object inside a floor's group is a unit. They are listed under their floor with a name and a colour of their own (rename and recolour there). A floor that is an object has no units, and the window says so.
+   - *Manual*: **Draw units…** opens the unit drawing page: the floors as layers on the left with their units under them, the selected floor from above (cut 20 cm under its top) on the right. **Draw unit**, click the corners, click the first corner again and confirm **Close the unit selection?**: the unit is added under its floor with its own colour. Right-click a corner (or Backspace) deletes it; Esc stops drawing. Units may not cross themselves or overlap. **Save and exit** returns to the floors window, which lists every floor with its units (rename and recolour there too).
 
-Floor assets are cut from the imported geometry on the server: Manual floors are horizontal bands; an Auto floor is its own objects whole, plus the building shell cut at its height. No rooms or units are inferred; units are set separately.
+**Changing a building later.** **Floors & units…** on a building in Scene layers (also in the UI Toolkit and the unit editor) opens the same window with its saved floors, units and parallax choice; Save writes them back.
+
+**OBJ files** have no object structure: imported as Buildings they show a warning and go through the review window, without floors or units.
+
+**Seeing a floor.** In the HTML export (Select building floor) and in the 3D tab (the building's **Floor** choice in Scene layers), the camera moves smoothly to a view from above; the floors above disappear and the floor is cut 20 cm under its top, so its inside shows. The floors under it stay. Every unit of the floor shows in its colour (an Auto unit's own object is tinted); the unit under the pointer is brighter and a click names it.
+
+Floor assets are cut from the imported geometry on the server: Manual floors are horizontal bands; an Auto floor is its own objects whole, plus the building shell cut at its height. No rooms are inferred; units are the ones set in the floors window.
 
 ## Persistence and verification
 
