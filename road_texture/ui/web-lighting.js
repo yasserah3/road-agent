@@ -353,21 +353,111 @@ export function isGlass(material) {
 // the blue hour's light: the moon, the sky's fill, the haze
 export const NIGHT = {moon: 0.5, env: 7, exposure: 0.9, fog: 0x1a2a4d};
 export const WINDOW_GLOW = {color: 0xffb46e, intensity: 2.4};
+// ---------------------------------------------------------------- fake interiors
+// Behind every glass pane, rooms drawn by the shader (interior mapping): the building beyond the
+// facade is cut into rooms of ROOM metres (wide, high, deep), and the view through the glass is
+// traced into its room's box: floor, ceiling, side walls, back wall with furniture, some blinds
+// down. Each room's colours, furniture and light come from where it is, so it never changes.
+// By day the rooms are dimmer than outside; at night most are lit warm by a ceiling lamp and a
+// few stay dark. No images, nothing added to the file; one small step on glass only.
+// The facade's direction comes from the glass itself, so any building at any angle works; flat
+// glass (roofs, skylights) shows no room.
+export const INTERIOR = {room: [4.0, 3.0, 4.0], on: {value: 1}, light: {value: 0}, renderer: null};
+const interiorScale = {get value() { return 1 / Math.max(INTERIOR.renderer?.toneMappingExposure || 1, 1e-6); }};
+export function setInteriorRenderer(renderer) { INTERIOR.renderer = renderer; }
+const INTERIOR_GLSL = `
+uniform float rtaInteriorOn, rtaInteriorLight, rtaInteriorScale;
+varying vec3 vRtaWorld;
+float rtaHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+vec3 rtaInterior(vec3 P, vec3 N, vec3 eye, out float ok){
+  ok = 0.0;
+  if(rtaInteriorOn < 0.5 || abs(N.y) > 0.6) return vec3(0.0);
+  vec3 Rt = normalize(cross(vec3(0.0, 1.0, 0.0), N)), V = normalize(P - eye);
+  vec3 size = vec3(${'${ROOM}'});
+  vec3 ld = vec3(dot(V, Rt), V.y, max(dot(V, -N), 0.02));     // grazing views still enter the room
+  vec2 cf = vec2(dot(P, Rt), P.y) / size.xy, cell = floor(cf);
+  vec3 o = vec3(fract(cf), 0.0), d = ld / size;
+  float tx = d.x >= 0.0 ? (1.0 - o.x) / max(d.x, 1e-5) : -o.x / min(d.x, -1e-5);
+  float ty = d.y >= 0.0 ? (1.0 - o.y) / max(d.y, 1e-5) : -o.y / min(d.y, -1e-5);
+  float tz = 1.0 / d.z, t = min(tx, min(ty, tz));
+  vec3 h = clamp(o + d * t, 0.0, 1.0);
+  bool back = tz <= t + 1e-4, onFloor = !back && ty <= t + 1e-4;
+  // the room: its cell on the facade and the facade's direction, rounded (stable on a whole face;
+  // an angle would jump between -180° and 180° on faces looking west and scatter the rooms)
+  vec3 nq = floor(N * 2.0 + 0.5);
+  vec3 id = vec3(cell, nq.x * 7.0 + nq.z * 13.0 + nq.y * 3.0);
+  float r1 = rtaHash(id + 1.3), r2 = rtaHash(id + 7.1), r3 = rtaHash(id + 13.7), r4 = rtaHash(id + 29.3);
+  vec3 wall = mix(vec3(0.82, 0.78, 0.70), vec3(0.70, 0.72, 0.74), r1);
+  wall = mix(wall, vec3(0.86, 0.79, 0.66), step(0.7, r2) * 0.6);
+  vec3 c; float shade = 1.0;
+  if(back){
+    c = wall * 0.92;
+    float sofa = step(0.15 + 0.2 * r3, h.x) * step(h.x, 0.65 + 0.25 * r3) * step(h.y, 0.22 + 0.1 * r4);
+    c = mix(c, mix(vec3(0.25, 0.22, 0.20), vec3(0.45, 0.40, 0.34), r4), sofa);
+    float picture = step(0.40, h.x) * step(h.x, 0.62) * step(0.50, h.y) * step(h.y, 0.70) * step(0.5, r1);
+    c = mix(c, vec3(0.30, 0.35, 0.42), picture);
+  } else if(onFloor){
+    c = d.y < 0.0 ? mix(vec3(0.36, 0.24, 0.15), vec3(0.55, 0.42, 0.30), r2) : vec3(0.88);
+    shade = d.y < 0.0 ? 0.8 : 1.0;
+  } else c = wall * 0.8;
+  float lit = step(0.25, r3), centre = 1.0 - clamp(length(h.xz - 0.5) * 1.2, 0.0, 1.0);
+  vec3 lamp = vec3(1.0, 0.72, 0.42) * (0.55 + 0.6 * h.y) * (0.6 + 0.6 * centre);
+  vec3 day = vec3(0.35, 0.37, 0.40), light = mix(day, lamp * lit * 2.2 + 0.02, rtaInteriorLight);
+  vec3 col = c * shade * light;
+  float blind = step(0.75, r4) * step(1.0 - (0.3 + 0.4 * r1), o.y);
+  col = mix(col, vec3(0.85, 0.80, 0.70) * mix(day * 1.3, lamp * 1.2 * lit + 0.05, rtaInteriorLight), blind);
+  ok = 1.0;
+  return col * rtaInteriorScale;
+}`;
+// patched materials, in memory (a flag in userData would be exported, and the viewer would then
+// take the glass for patched already and draw no rooms)
+const interiorPatched = new WeakSet();
+export const hasInterior = material => interiorPatched.has(material);
+function interiorShader(material) {
+  if (interiorPatched.has(material)) return;
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey;
+  interiorPatched.add(material); delete material.userData.rtaInterior;
+  material.onBeforeCompile = function (shader, r) {
+    before?.call(this, shader, r);
+    if (!shader.fragmentShader.includes('#include <opaque_fragment>')) return;
+    Object.assign(shader.uniforms, {rtaInteriorOn: INTERIOR.on, rtaInteriorLight: INTERIOR.light, rtaInteriorScale: interiorScale});
+    shader.vertexShader = 'varying vec3 vRtaWorld;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 rtaW = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        rtaW = instanceMatrix * rtaW;
+      #endif
+      vRtaWorld = (modelMatrix * rtaW).xyz;`);
+    shader.fragmentShader = INTERIOR_GLSL.replace('vec3(${ROOM})', 'vec3(' + INTERIOR.room.map(v => v.toFixed(2)).join(', ') + ')') + '\n' +
+      shader.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>
+      {
+        vec3 rtaN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+        float rtaOk; vec3 rtaIn = rtaInterior(vRtaWorld, rtaN, cameraPosition, rtaOk);
+        float rtaCos = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), rtaF = 0.04 + 0.96 * pow(1.0 - rtaCos, 5.0);
+        gl_FragColor.rgb += rtaIn * (1.0 - rtaF) * rtaOk;
+        gl_FragColor.a = mix(gl_FragColor.a, 1.0, rtaOk);
+      }`);
+  };
+  material.customProgramCacheKey = function () { return (key ? key.call(this) : '') + '|rta-interior-v1'; };
+  material.needsUpdate = true;
+}
+// The glass of a scene: its rooms drawn behind it, lit for the time of day (level 0 day, 1 night;
+// with the lamps). The glass's own colour and emissive stay as they are.
 export function setWindowGlow(THREE, root, level = 0) {
+  INTERIOR.light.value = Math.max(0, Math.min(1.5, level));
   if (!root?.traverse) return 0;
   let count = 0; const seen = new Set();
   root.traverse(o => { for (const m of [].concat(o.material || [])) {
     if (seen.has(m) || !isGlass(m)) continue; seen.add(m);
-    const saved = m.userData.rtaWindowGlow || (m.userData.rtaWindowGlow = {emissive: m.emissive.getHex(), intensity: m.emissiveIntensity});
-    if (level > 0) { m.emissive.setHex(WINDOW_GLOW.color); m.emissiveIntensity = WINDOW_GLOW.intensity * level; }
-    else { m.emissive.setHex(saved.emissive); m.emissiveIntensity = saved.intensity; }
-    count++;
+    // an earlier version lit the glass itself: put back what it was
+    if (m.userData.rtaWindowGlow) { m.emissive.setHex(m.userData.rtaWindowGlow.emissive); m.emissiveIntensity = m.userData.rtaWindowGlow.intensity; delete m.userData.rtaWindowGlow; }
+    interiorShader(m); count++;
   } });
   return count;
 }
 
 export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL,skyScheduler}) {
   const $ = id => document.getElementById(id);
+  setInteriorRenderer(renderer);
   const sun = scene.children.find(o => o.isDirectionalLight);
   if (!sun) { $('lightingToggle').hidden = true; return null; }
   const saved = {background: scene.background, environment: scene.environment, bg: scene.backgroundIntensity, env: scene.environmentIntensity,
@@ -490,7 +580,9 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     scene.backgroundRotation.y = (settings.mode === 'saved' ? saved.br.y : 0) + rotate;
     scene.environmentRotation.y = (settings.mode === 'saved' ? saved.er.y : 0) + rotate;
     const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'golden' ? 0 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
-    setWindowGlow(THREE, scene, level);              // the windows' warm light follows the lamps (night, dawn; off by day)
+    // the rooms behind the glass: lit at night, softer at dawn, as exported in the saved light; the Lamps slider dims them
+    const windows = settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'saved' ? (data.lighting?.windowLevel ?? data.lighting?.lampLevel ?? 0) : 0;
+    setWindowGlow(THREE, scene, windows * settings.lamps / 100);
     if (stars) stars.visible = settings.mode === 'saved' ? starsVisible : settings.mode === 'night';
     for (const item of lamps) {
       const o = item.o;
@@ -550,6 +642,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if (stars) stars.visible = starsVisible;
     lamps.forEach(({o, visible, intensity, emissive, opacity}) => {o.visible = visible; if (intensity !== undefined) o.intensity = intensity; if (emissive !== undefined) o.material.emissiveIntensity = emissive; if (opacity !== undefined) o.material.opacity = opacity;});
     skyLabel(data.skyCurrent || 'physical');setBake(baked); sync();
+    setWindowGlow(THREE, scene, data.lighting?.windowLevel ?? data.lighting?.lampLevel ?? 0);   // the rooms behind the glass, lit as exported
   };
   const selectSky = async id => {
     if(id !== 'physical' && !skyEntries.has(id))throw new Error('That HDRI was not included in this export.');
