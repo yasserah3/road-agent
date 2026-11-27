@@ -384,8 +384,15 @@ async function viewerRuntime() {
     }, {capture:true});
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain();depth.update(); };
     home();
-    const {setupWebLighting,createWebShadowController} = await import(moduleURL(libs.lighting));
+    const {setupWebLighting,createWebShadowController,setInteriorMaps} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    // the room maps behind the glass (Interiors, 3D tab): images, depth, layers
+    if (data.interiors?.maps?.length) {
+      const image = url => url ? new Promise(resolve => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => resolve(null); i.src = url; }) : null;
+      const texture = img => { if (!img) return null; const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true; return t; };
+      const maps = await Promise.all(data.interiors.maps.map(async m => ({day: texture(await image(m.day)), night: texture(await image(m.night)), depth: m.depth || 1})));
+      setInteriorMaps(maps, data.interiors.layers);
+    }
     const reflectionProbes=CREATE_REFLECTION_PROBES(THREE,{scene,renderer});reflectionProbes.set(data.reflectionProbes?.probes||[],data.reflectionProbes?.assets||{});
     window.addEventListener('pagehide',event=>{if(!event.persisted)reflectionProbes.dispose();});
     // Traffic: the same simulation as the editor, from the exported lanes and options.

@@ -3,6 +3,7 @@ import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
 import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
+import { createInteriorsPanel } from './interiors-panel.js';
 import {createSceneDepthController} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
@@ -102,7 +103,7 @@ try{ DENOISE = localStorage.getItem('rta.view3d.denoise') !== 'off'; }catch(e){}
 let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
-let reflectionProbeEditor=null;
+let reflectionProbeEditor=null,interiorsPanel=null;
 let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0,plants=null;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
@@ -241,6 +242,8 @@ function init(){
   try{plants=createScenePlants(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,onChange:()=>sunCascades?.refresh()});}catch(e){console.error('Plants:',e);}
   try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
   reflectionProbeEditor=createReflectionProbeEditor({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left'),sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',skies:()=>skyList,loadSky:async entry=>{
+  // Interiors: built-in rooms or your room maps (wParallax layout) behind every glass
+  interiorsPanel=createInteriorsPanel({THREE,host:document.querySelector('#pane-view3d > aside.left')});
     const h=await buildHdri(entry,512,false);try{const src=h.env.image,w=Math.min(512,src.width),height=Math.round(src.height*w/src.width),pixels=new src.data.constructor(w*height*4);for(let y=0;y<height;y++)for(let x=0;x<w;x++){const from=(Math.min(src.height-1,Math.floor(y*src.height/height))*src.width+Math.min(src.width-1,Math.floor(x*src.width/w)))*4;pixels.set(src.data.subarray(from,from+4),(y*w+x)*4);}const bytes=new Uint8Array(pixels.buffer);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {width:w,height,array:pixels.constructor.name,type:THREE.HalfFloatType,pixels:btoa(binary)};}finally{dropHdri(h);}
   }});
 
@@ -3521,7 +3524,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     if(expectedCopies.some(id=>!exportedCopies.has(id)))throw new Error('Some visible building layers have no exported identity. Reopen the saved scene or Update view before exporting.');
     state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
-    state.traffic = trafficPanel?.exportState() || null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
+    state.traffic = trafficPanel?.exportState() || null;state.interiors=interiorsPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, windowLevel: (TIMES[time]?.lamps || 0) * LIGHT.lamps, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
     if(useBake) state.phoneBake = {pages: lightBake.result.pages, density: lightBake.result.density, samples: lightBake.result.samples, envIntensity: lightBake.result.envIntensity, withSun: lightBake.result.withSun, target: lightKind};

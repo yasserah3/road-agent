@@ -362,32 +362,79 @@ export const WINDOW_GLOW = {color: 0xffb46e, intensity: 2.4};
 // few stay dark. No images, nothing added to the file; one small step on glass only.
 // The facade's direction comes from the glass itself, so any building at any angle works; flat
 // glass (roofs, skylights) shows no room.
-export const INTERIOR = {room: [4.0, 3.0, 4.0], on: {value: 1}, light: {value: 0}, renderer: null};
+export const INTERIOR = {room: [4.0, 3.0, 4.0], on: {value: 1}, light: {value: 0}, renderer: null,
+  // the room maps in use (setInteriorMaps): textures, depth, and the furniture / people / curtain layers
+  maps: [], mapUniforms: Object.fromEntries(Array.from({length: 4}, (_, i) => ['rtaMap' + i, {value: null}])),
+  mapDepth: {value: [1, 1, 1, 1]}, mapCount: {value: 0}, texelsPerMetre: {value: 128}, layers: {value: [1, 0, 0, 1]}};
 const interiorScale = {get value() { return 1 / Math.max(INTERIOR.renderer?.toneMappingExposure || 1, 1e-6); }};
 export function setInteriorRenderer(renderer) { INTERIOR.renderer = renderer; }
-const INTERIOR_GLSL = `
+// Built-in rooms (procedural) or wParallax room maps: one image cut into 3 x 3 tiles
+//   furniture 1 | ceiling | furniture 2
+//   left wall   | back    | right wall
+//   curtain     | floor   | people
+// (the wParallax / jiWindowBox layout); the room's depth from the map's size tag (S, M, L).
+// Up to four maps: each room takes one, by where it is.
+export const INTERIOR_MAPS_MAX = 4;
+function interiorGLSL(maps) {
+  const samplers = Array.from({length: maps}, (_, i) => `uniform sampler2D rtaMap${i};`).join('\n');
+  const pick = Array.from({length: maps}, (_, i) => `if(k == ${i}) return textureLod(rtaMap${i}, uv, lod);`).join('\n  ');
+  return `
 uniform float rtaInteriorOn, rtaInteriorLight, rtaInteriorScale;
+uniform vec4 rtaMapDepth; uniform float rtaMapCount, rtaTexelsPerMetre; uniform vec4 rtaLayers;
 varying vec3 vRtaWorld;
+${samplers}
 float rtaHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+${maps ? `vec4 rtaTex(int k, vec2 uv, float lod){
+  ${pick}
+  return vec4(0.0);
+}` : ''}
 vec3 rtaInterior(vec3 P, vec3 N, vec3 eye, out float ok){
   ok = 0.0;
   if(rtaInteriorOn < 0.5 || abs(N.y) > 0.6) return vec3(0.0);
   vec3 Rt = normalize(cross(vec3(0.0, 1.0, 0.0), N)), V = normalize(P - eye);
-  vec3 size = vec3(${'${ROOM}'});
-  vec3 ld = vec3(dot(V, Rt), V.y, max(dot(V, -N), 0.02));     // grazing views still enter the room
+  vec3 size = vec3(\${ROOM});
   vec2 cf = vec2(dot(P, Rt), P.y) / size.xy, cell = floor(cf);
+  vec3 nq = floor(N * 2.0 + 0.5);
+  vec3 id = vec3(cell, nq.x * 7.0 + nq.z * 13.0 + nq.y * 3.0);
+  float r1 = rtaHash(id + 1.3), r2 = rtaHash(id + 7.1), r3 = rtaHash(id + 13.7), r4 = rtaHash(id + 29.3);
+  ${maps ? `int k = int(min(floor(r1 * rtaMapCount), rtaMapCount - 1.0));
+  float depthMult = k == 0 ? rtaMapDepth.x : k == 1 ? rtaMapDepth.y : k == 2 ? rtaMapDepth.z : rtaMapDepth.w;
+  size.z = size.x * depthMult;` : ''}
+  vec3 ld = vec3(dot(V, Rt), V.y, max(dot(V, -N), 0.02));     // grazing views still enter the room
   vec3 o = vec3(fract(cf), 0.0), d = ld / size;
   float tx = d.x >= 0.0 ? (1.0 - o.x) / max(d.x, 1e-5) : -o.x / min(d.x, -1e-5);
   float ty = d.y >= 0.0 ? (1.0 - o.y) / max(d.y, 1e-5) : -o.y / min(d.y, -1e-5);
   float tz = 1.0 / d.z, t = min(tx, min(ty, tz));
   vec3 h = clamp(o + d * t, 0.0, 1.0);
   bool back = tz <= t + 1e-4, onFloor = !back && ty <= t + 1e-4;
-  // the room: its cell on the facade and the facade's direction, rounded (stable on a whole face;
-  // an angle would jump between -180° and 180° on faces looking west and scatter the rooms)
-  vec3 nq = floor(N * 2.0 + 0.5);
-  vec3 id = vec3(cell, nq.x * 7.0 + nq.z * 13.0 + nq.y * 3.0);
-  float r1 = rtaHash(id + 1.3), r2 = rtaHash(id + 7.1), r3 = rtaHash(id + 13.7), r4 = rtaHash(id + 29.3);
-  vec3 wall = mix(vec3(0.82, 0.78, 0.70), vec3(0.70, 0.72, 0.74), r1);
+  float lit = step(0.2, r3);
+  ok = 1.0;
+${maps ? `  // the map's tiles (uv from the bottom left; the image's top row is v 2/3 to 1)
+  float lod = log2(max(max(length(dFdx(vRtaWorld)), length(dFdy(vRtaWorld))) * rtaTexelsPerMetre, 1e-4));
+  vec2 uv;
+  if(back) uv = vec2(1.0 + h.x, 1.0 + h.y) / 3.0;
+  else if(onFloor) uv = d.y < 0.0 ? vec2(1.0 + h.x, h.z) / 3.0 : vec2(1.0 + h.x, 3.0 - h.z) / 3.0;
+  else uv = d.x < 0.0 ? vec2(h.z, 1.0 + h.y) / 3.0 : vec2(3.0 - h.z, 1.0 + h.y) / 3.0;
+  vec3 col = rtaTex(k, uv, lod).rgb;
+  // furniture and people: cut-outs standing at their depth (in window widths), in front of the walls
+  vec4 lay = rtaLayers;
+  for(int j = 0; j < 3; j++){
+    float on = j == 0 ? lay.x : j == 1 ? lay.y : lay.z;
+    float dep = (j == 0 ? 0.25 : j == 1 ? 0.5 : 0.75) / depthMult;
+    if(on < 0.5 || dep >= 1.0) continue;
+    float tp = dep / d.z;
+    if(tp > t) continue;
+    vec2 q = (o + d * tp).xy;
+    if(any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) continue;
+    vec2 base = j == 0 ? vec2(0.0, 2.0) : j == 1 ? vec2(2.0, 2.0) : vec2(2.0, 0.0);
+    vec4 m = rtaTex(k, (base + clamp(q, 0.002, 0.998)) / 3.0, lod);
+    col = mix(col, m.rgb, m.a);
+  }
+  // the curtain, on the glass itself
+  if(lay.w > 0.5){ vec4 cu = rtaTex(k, clamp(o.xy, 0.002, 0.998) / 3.0, lod); col = mix(col, cu.rgb, cu.a); }
+  // the map holds the room's own light: dimmer by day, glowing at night, some rooms dark
+  col *= mix(0.6, 1.5 * lit + 0.06, rtaInteriorLight);
+  return col * rtaInteriorScale;` : `  vec3 wall = mix(vec3(0.82, 0.78, 0.70), vec3(0.70, 0.72, 0.74), r1);
   wall = mix(wall, vec3(0.86, 0.79, 0.66), step(0.7, r2) * 0.6);
   vec3 c; float shade = 1.0;
   if(back){
@@ -400,15 +447,15 @@ vec3 rtaInterior(vec3 P, vec3 N, vec3 eye, out float ok){
     c = d.y < 0.0 ? mix(vec3(0.36, 0.24, 0.15), vec3(0.55, 0.42, 0.30), r2) : vec3(0.88);
     shade = d.y < 0.0 ? 0.8 : 1.0;
   } else c = wall * 0.8;
-  float lit = step(0.25, r3), centre = 1.0 - clamp(length(h.xz - 0.5) * 1.2, 0.0, 1.0);
+  float centre = 1.0 - clamp(length(h.xz - 0.5) * 1.2, 0.0, 1.0);
   vec3 lamp = vec3(1.0, 0.72, 0.42) * (0.55 + 0.6 * h.y) * (0.6 + 0.6 * centre);
   vec3 day = vec3(0.35, 0.37, 0.40), light = mix(day, lamp * lit * 2.2 + 0.02, rtaInteriorLight);
   vec3 col = c * shade * light;
   float blind = step(0.75, r4) * step(1.0 - (0.3 + 0.4 * r1), o.y);
   col = mix(col, vec3(0.85, 0.80, 0.70) * mix(day * 1.3, lamp * 1.2 * lit + 0.05, rtaInteriorLight), blind);
-  ok = 1.0;
-  return col * rtaInteriorScale;
+  return col * rtaInteriorScale;`}
 }`;
+}
 // patched materials, in memory (a flag in userData would be exported, and the viewer would then
 // take the glass for patched already and draw no rooms)
 const interiorPatched = new WeakSet();
@@ -420,14 +467,15 @@ function interiorShader(material) {
   material.onBeforeCompile = function (shader, r) {
     before?.call(this, shader, r);
     if (!shader.fragmentShader.includes('#include <opaque_fragment>')) return;
-    Object.assign(shader.uniforms, {rtaInteriorOn: INTERIOR.on, rtaInteriorLight: INTERIOR.light, rtaInteriorScale: interiorScale});
+    Object.assign(shader.uniforms, {rtaInteriorOn: INTERIOR.on, rtaInteriorLight: INTERIOR.light, rtaInteriorScale: interiorScale,
+      rtaMapDepth: INTERIOR.mapDepth, rtaMapCount: INTERIOR.mapCount, rtaTexelsPerMetre: INTERIOR.texelsPerMetre, rtaLayers: INTERIOR.layers, ...INTERIOR.mapUniforms});
     shader.vertexShader = 'varying vec3 vRtaWorld;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       vec4 rtaW = vec4(transformed, 1.0);
       #ifdef USE_INSTANCING
         rtaW = instanceMatrix * rtaW;
       #endif
       vRtaWorld = (modelMatrix * rtaW).xyz;`);
-    shader.fragmentShader = INTERIOR_GLSL.replace('vec3(${ROOM})', 'vec3(' + INTERIOR.room.map(v => v.toFixed(2)).join(', ') + ')') + '\n' +
+    shader.fragmentShader = interiorGLSL(INTERIOR.maps.length).replace('vec3(${ROOM})', 'vec3(' + INTERIOR.room.map(v => v.toFixed(2)).join(', ') + ')') + '\n' +
       shader.fragmentShader.replace('#include <opaque_fragment>', `#include <opaque_fragment>
       {
         vec3 rtaN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
@@ -437,20 +485,40 @@ function interiorShader(material) {
         gl_FragColor.a = mix(gl_FragColor.a, 1.0, rtaOk);
       }`);
   };
-  material.customProgramCacheKey = function () { return (key ? key.call(this) : '') + '|rta-interior-v1'; };
+  material.customProgramCacheKey = function () { return (key ? key.call(this) : '') + '|rta-interior-v2-' + INTERIOR.maps.length; };
   material.needsUpdate = true;
 }
+// The room maps for every glass: [{day, night, depth}] (textures; night optional, depth from the
+// map's size tag: S 1, M 1.75, L 3.25 window widths), at most four. [] puts back the built-in rooms.
+// layers: which cut-outs show ({furniture1, furniture2, people, curtains}).
+export function setInteriorMaps(maps = [], layers = null) {
+  const list = maps.filter(m => m && (m.day || m.night)).slice(0, INTERIOR_MAPS_MAX), changed = list.length !== INTERIOR.maps.length;
+  INTERIOR.maps = list;
+  if (layers) INTERIOR.layers.value = [+!!layers.furniture1, +!!layers.furniture2, +!!layers.people, +!!layers.curtains];
+  INTERIOR.mapCount.value = list.length;
+  INTERIOR.mapDepth.value = [0, 1, 2, 3].map(i => list[i]?.depth || 1);
+  const first = list[0]?.day || list[0]?.night;
+  INTERIOR.texelsPerMetre.value = first?.image?.width ? first.image.width / 3 / INTERIOR.room[0] : 128;
+  pickInteriorTextures();
+  if (changed) for (const material of interiorMaterials) material.needsUpdate = true;     // another number of maps: compiled again
+}
+// day or night version of each map, for the light now
+function pickInteriorTextures() {
+  INTERIOR.maps.forEach((m, i) => { INTERIOR.mapUniforms['rtaMap' + i].value = (INTERIOR.light.value > 0.5 ? m.night || m.day : m.day || m.night) || null; });
+  for (let i = INTERIOR.maps.length; i < INTERIOR_MAPS_MAX; i++) INTERIOR.mapUniforms['rtaMap' + i].value = null;
+}
+const interiorMaterials = new Set();
 // The glass of a scene: its rooms drawn behind it, lit for the time of day (level 0 day, 1 night;
 // with the lamps). The glass's own colour and emissive stay as they are.
 export function setWindowGlow(THREE, root, level = 0) {
-  INTERIOR.light.value = Math.max(0, Math.min(1.5, level));
+  INTERIOR.light.value = Math.max(0, Math.min(1.5, level)); pickInteriorTextures();
   if (!root?.traverse) return 0;
   let count = 0; const seen = new Set();
   root.traverse(o => { for (const m of [].concat(o.material || [])) {
     if (seen.has(m) || !isGlass(m)) continue; seen.add(m);
     // an earlier version lit the glass itself: put back what it was
     if (m.userData.rtaWindowGlow) { m.emissive.setHex(m.userData.rtaWindowGlow.emissive); m.emissiveIntensity = m.userData.rtaWindowGlow.intensity; delete m.userData.rtaWindowGlow; }
-    interiorShader(m); count++;
+    interiorShader(m); interiorMaterials.add(m); count++;
   } });
   return count;
 }
