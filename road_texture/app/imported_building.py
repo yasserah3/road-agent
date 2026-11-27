@@ -145,7 +145,9 @@ def building_floors(spec,parts,building_parts,base_y,height):
             if any(p not in building_parts for p in ids):raise ValueError(f'Floor {k} uses pieces from outside this building.')
             if used.intersection(ids):raise ValueError(f'Floor {k} uses an object already picked for another floor.')
             used.update(ids);lo=min(parts[p]['base'] for p in ids);hi=max(parts[p]['top'] for p in ids)
-            floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round(max(0.,lo-base_y),3),'height_m':round(max(.05,hi-lo),3),
+            # an Auto floor is named after its object or group unless named otherwise
+            label=str(row.get('label') or '').strip()[:100] if isinstance(row,dict) else ''
+            floor={'number':k,'name':(str(row.get('name') or '').strip()[:100] or label or name(row,k)),'kind':'floor','elevation_m':round(max(0.,lo-base_y),3),'height_m':round(max(.05,hi-lo),3),
                    'nodes':sorted({int(parts[p]['node']) for p in ids}),'source':'group' if row.get('type')=='group' else 'object','source_name':str(row.get('label') or '')[:160]}
             if colour(row):floor['color']=colour(row)
             floors.append(floor)
@@ -214,7 +216,18 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
             for other in units:
                 if other['floor']==number and Polygon(other['polygon']).intersection(shape).area>.001:raise ValueError(f'Units {other["name"]} and {name} overlap on floor {number}.')
             unit['polygon']=polygon
-        unit['bounds']=list(Polygon(unit['polygon']).bounds);units.append(unit)
+        shape=Polygon(unit['polygon']);unit['bounds']=list(shape.bounds)
+        # the unit survey: availability, rooms, price, area (its outline's when not given), gallery
+        unit['status']='unavailable' if row.get('status')=='unavailable' else 'available'
+        try:unit['room_count']=max(0,min(500,int(float(row.get('room_count') or 0))))
+        except (TypeError,ValueError,OverflowError):pass
+        for key,high in (('price',1e12),('area_m2',1e6)):
+            try:v=float(row.get(key))
+            except (TypeError,ValueError,OverflowError):continue
+            if math.isfinite(v) and 0<=v<=high:unit[key]=round(v,2)
+        unit.setdefault('area_m2',round(shape.area,2))
+        if isinstance(row.get('gallery'),list):unit['gallery']=list(dict.fromkeys(g for g in row['gallery'][:20] if isinstance(g,str) and re.fullmatch(r'[0-9a-f]{64}',g)))
+        units.append(unit)
     return units
 
 

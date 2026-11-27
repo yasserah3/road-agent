@@ -56,6 +56,11 @@ Importing with the type **Buildings** opens two windows (GLB, FBX and Datasmith;
 
 **OBJ files** have no object structure: imported as Buildings they show a warning and go through the review window, without floors or units.
 
+**Building info.** **Building info** in the footer of the import window (also when it is reopened) opens a survey in two sections; a building imported without floors has an **Info** button in its row.
+   - *Building info*: name, location (address and an optional map link that opens from the info card), number of floors, building area in m², currency (for the unit prices) and number of units (always editable).
+   - *Units info*: every unit of the building by floor, with availability (Available / Not available), price, area in m² and floor (filled in from the import: the area from the unit's outline or object), number of rooms and a gallery of up to 20 images. When the building has no units the section is greyed out with **No units are available**.
+   Clicking a building (3D tab and HTML export) shows its building info; clicking a unit on a shown floor shows that unit's info and gallery.
+
 **Seeing a floor.** In the HTML export (Select building floor) and in the 3D tab (the building's **Floor** choice in Scene layers), the camera moves smoothly to a view from above; the floors above disappear and the floor is cut 20 cm under its top, so its inside shows. The floors under it stay. Every unit of the floor shows in its colour (an Auto unit's own object is tinted); the unit under the pointer is brighter and a click names it.
 
 Floor assets are cut from the imported geometry on the server: Manual floors are horizontal bands; an Auto floor is its own objects whole, plus the building shell cut at its height. No rooms are inferred; units are the ones set in the floors window.

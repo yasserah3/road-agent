@@ -559,6 +559,14 @@ def register(app,work,objects,lock,meta_for,mem=None):
 
     item_offset={}
 
+    def building_info(info,name):
+        """The building survey for properties: its name and the cleaned building fields."""
+        from app.property_info import clean_building_info
+        info=info if isinstance(info,dict) else {}
+        out=clean_building_info(info)
+        if str(info.get('name') or '').strip():out['name']=str(info['name']).strip()[:160]
+        return out
+
     def object_geometry(target):
         """A native object's meshes in its own coordinates, and source node of each."""
         ref=json.loads((target/'native-ref.json').read_text())
@@ -609,9 +617,11 @@ def register(app,work,objects,lock,meta_for,mem=None):
                         if not isinstance(p,str) or not re.fullmatch(r'part_\d+',p) or int(p[5:])>=count or p in seen:raise ValueError('Each object must belong to exactly one building.')
                         seen.add(p)
                     name=str(b.get('name') or 'Building').strip()[:160] or 'Building'
+                    if isinstance(b.get('info'),dict) and str(b['info'].get('name') or '').strip():name=str(b['info']['name']).strip()[:160]   # renamed in the survey
                     base=min(parts[p]['base'] for p in ids);height=max(parts[p]['top'] for p in ids)-base
                     mode,floors,slices=IB.building_floors(b.get('floors'),parts,set(ids),base,height)
                     properties={'name':name,'floors':floors,'units':[],'floors_mode':mode,'parallax':bool(b.get('parallax'))}
+                    properties.update(building_info(b.get('info'),name))
                     if slices:properties['floor_slices']=slices
                     plans.append((name,ids,properties,b.get('units')))
                 created=[]
@@ -665,6 +675,10 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 target,meta,_,parts,_=building_setup(oid);by_id={p['id']:p for p in parts}
                 mode,floors,slices=IB.building_floors(payload.get('floors'),by_id,set(by_id),0.,float(meta['height_m']))
                 props=dict(meta.get('properties') or {});props.update(floors=floors,floors_mode=mode,parallax=bool(payload.get('parallax')),units=[])
+                if isinstance(payload.get('info'),dict):
+                    for key in ('location','location_url','floors_count','units_count','area_m2','currency'):props.pop(key,None)
+                    props.update(building_info(payload['info'],meta.get('name')))
+                    if props.get('name'):meta['name']=props['name']
                 if slices:props['floor_slices']=slices
                 else:props.pop('floor_slices',None)
                 meta['properties']=props;write(target/'meta.json',meta)
