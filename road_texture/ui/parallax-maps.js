@@ -291,12 +291,14 @@ export function createParallaxMaps({THREE, camera, controls, renderer, world, sc
     const radius = Math.max(size.x, size.y, size.z, 4) * 0.5, fov = THREE.MathUtils.degToRad(camera.fov || 50), dist = radius / Math.sin(fov / 2) * 1.05;
     const eye = c.clone().addScaledVector(new THREE.Vector3(-0.62, 0.32, 0.72).normalize(), dist); eye.y = Math.max(eye.y, box.min.y + 1.7);
     const target = new THREE.Vector3(c.x, box.min.y + Math.min(size.y * 0.42, 40), c.z);
+    // the window covers one side of the view: the scene is framed in the part that stays in sight
     const view = renderer.domElement.getBoundingClientRect(), w = win.getBoundingClientRect();
-    const cover = w.left > view.left + view.width * 0.3 ? Math.max(0, view.right - w.left) / view.width : 0;
-    if (cover > 0 && cover < 0.7) {
+    const onLeft = w.left + w.width / 2 < view.left + view.width / 2;
+    const cover = Math.max(0, onLeft ? w.right - view.left : view.right - w.left) / view.width;
+    if (cover > 0 && cover < 0.8) {
       const right = new THREE.Vector3().subVectors(target, eye).cross(camera.up).normalize();
       const half = eye.distanceTo(target) * Math.tan(fov / 2) * (view.width / Math.max(view.height, 1));
-      eye.addScaledVector(right, half * cover); target.addScaledVector(right, half * cover);
+      eye.addScaledVector(right, (onLeft ? -1 : 1) * half * cover); target.addScaledVector(right, (onLeft ? -1 : 1) * half * cover);
     }
     return {position: eye.toArray(), target: target.toArray()};
   }
@@ -400,8 +402,8 @@ export function createParallaxMaps({THREE, camera, controls, renderer, world, sc
   function open() {
     if (state.open) { $('[data-close]').focus(); return; }
     state.open = true; win.hidden = false;
-    // first time: at the right edge of the view, so the hero view stays in sight
-    if (!win.style.left) { const r = renderer.domElement.getBoundingClientRect(); if (r.width > 900) { win.style.left = Math.max(8, r.right - win.offsetWidth - 16) + 'px'; win.style.top = Math.max(56, r.top + 16) + 'px'; } }
+    // first time: over the left tool column, so as much of the view as possible stays in sight
+    if (!win.style.left) { const r = renderer.domElement.getBoundingClientRect(); win.style.left = '8px'; win.style.top = Math.max(52, r.top + 4) + 'px'; }
     back = {position: camera.position.toArray(), target: controls.target.toArray()};
     restore(); paintGlow(); paintGrid();
     const hero = heroView(); if (hero) fly(hero.position, hero.target);
