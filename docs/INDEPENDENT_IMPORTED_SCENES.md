@@ -36,13 +36,21 @@ The import window starts with **Import into**: where the file's objects go.
 Each choice has a tooltip. The units and file-size notes are folded under "Units, positions and
 file size".
 
-## Floors and roof
+## Buildings and their floors
 
-Open a building layer and choose Floors & roof. Detection still offers reviewable horizontal-surface/name hints. Start a manual ground-to-roof stack creates an explicit ground volume. Edit its exterior outline using top-view corner handles, a new polygon, or X/Z coordinates. Set its elevation and height, then Add floor; each new floor copies the outline below. Outlines remain independently editable. The blue volume shows the selected height band in 3D. Move higher levels when height changes keeps an authored stack connected. Add roof creates a final roof band that is distinct from occupied floors. The Apply action saves the reviewed setup to that building. Unit assignments and galleries remain available through Building properties / units.
+Importing with the type **Buildings** opens two windows (GLB, FBX and Datasmith; OBJ files keep the review window). Assets, Whole layout and Foliage keep their own flows.
 
-The exterior suggestion prefers projected surfaces near the ground and falls back to the full projected silhouette when ground geometry is absent. Review it, especially for open facades, detached wings or overhangs. Validation rejects crossed outlines, overlapping levels, invalid roof order and authored volumes above the model. Explicit heights and footprints cut actual source triangles, including UV/normal interpolation. Meshes are compacted so unused vertices from upper storeys cannot spoil bounds, picking or camera framing. Concave floor outlines are supported. Roof bands stay in the original building and are lifted/hidden with the upper geometry; they do not become apartments in the floor selector.
+1. **Structure.** The model is on the right. On the left is each top object of the file (the file itself when it has several top objects). Choose **Buildings** to make every object inside it a building of its own (listed by name, each in its colour), or **Floors** to make it one building whose floors are set next.
+2. **Floors.** For each Floors building:
+   - **Auto**: the floors are the file's own objects or groups. Set the number of floors; each row is one floor with its **Type** (Object or Group) and its **Detected floor**. Rows are added or removed with the number. Objects no floor takes (a facade frame, a core) stay as the building's shell and always show.
+   - **Manual**: for one-piece models. The number of floors draws that many floors minus one slices in the view, all at the same **slice height** from the ground (type it, or drag the arrows up and down). **Roof included** adds an orange roof slice with its own height: it sets the last floor's height, and the roof is above it. Each floor has a group name and a colour (seen only in this window).
+   - **Parallax map**: *With parallax maps* gives every window of the building the maps of the Parallax maps window (each room one of them); a glass set by hand there keeps its own. *Without*: none.
+   - **0 floors**: the building is selected as a whole and has no floors.
+   Buildings without floors get only the Parallax map choice.
 
-HTML exports retain per-building identities, transforms, properties and self-contained sliced floor assets. Building focus, floor hover, eased camera movement and upper-floor lift/fade use the established viewer workflow. No floor/room geometry is inferred beyond the reviewed cuts. A facade-only source does not acquire interior walls, furniture, named rooms or real apartment plans automatically.
+**Seeing a floor.** In the HTML export (Select building floor) and in the 3D tab (the building's **Floor** choice in Scene layers), the camera moves smoothly to a view from above; the floors above disappear and the floor is cut 20 cm under its top, so its inside shows. The floors under it stay.
+
+Floor assets are cut from the imported geometry on the server: Manual floors are horizontal bands; an Auto floor is its own objects whole, plus the building shell cut at its height. No rooms or units are inferred; units are set separately.
 
 ## Persistence and verification
 

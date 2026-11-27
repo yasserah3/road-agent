@@ -75,7 +75,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  const refreshList=async()=>{const d=await request('/api/imported-scenes');$('importedSceneChoice').replaceChildren(new Option('Choose a scene',''),...d.scenes.map(s=>new Option(s.name,s.id)));if(current)$('importedSceneChoice').value=current.id;};
  // the road's own objects (attach=road) are drawn on top of the generated road scene while it is shown
  const onRoad=doc=>doc?.attach==='road'&&road?.kind?.()==='road';
- const show=async(doc,keep=true)=>{current=doc;$('importedSceneName').value=doc.name;renderLayers();if(onRoad(doc))await road.show(doc);else await openScene(doc,keep);await refreshList();status(doc.layers.length+' imported objects · '+doc.layers.filter(l=>l.role==='building').length+' buildings. Floors & roof are set per building.');};
+ const show=async(doc,keep=true)=>{current=doc;$('importedSceneName').value=doc.name;renderLayers();if(onRoad(doc))await road.show(doc);else await openScene(doc,keep);await refreshList();status(doc.layers.length+' imported objects · '+doc.layers.filter(l=>l.role==='building').length+' buildings. Floors are set when a building is imported.');};
  const save=async items=>show(await post('/api/imported-scenes/'+current.id,{revision:current.revision,name:$('importedSceneName').value,items}),true);
  const newScene=async(name)=>{current=await post('/api/imported-scenes',{name:name||$('importedSceneName').value||'Imported scene'});await show(current,false);return current;};
  // the scene that holds the objects on top of the generated road: the one there is, or a new one
