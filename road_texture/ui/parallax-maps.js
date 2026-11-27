@@ -206,14 +206,22 @@ export function createParallaxMaps({THREE, camera, controls, renderer, world, sc
   const roomsKey = () => 'rta-rooms:' + sceneKey();
   function saveAssignments() {
     const list = surfaces(), out = {};
-    for (const o of list) if (o.userData.rta_rooms?.length) out[surfaceKey(o, list)] = o.userData.rta_rooms;
+    for (const o of list) if (o.userData.rta_rooms?.length || o.userData.rta_rooms_set) out[surfaceKey(o, list)] = o.userData.rta_rooms || [];
     store(roomsKey(), out);
   }
   // the scene was built again (opened, time changed…): its surfaces take their saved maps
   function restore(root = world()) {
     if (!root) return;
     const saved = load(roomsKey()) || {}, list = glassSurfaces(root);
-    list.forEach(o => { const ids = saved[surfaceKey(o, list)]; if (Array.isArray(ids) && ids.length) o.userData.rta_rooms = ids.slice(0, ROOM_MAPS_MAX); else delete o.userData.rta_rooms; });
+    // a building imported With parallax maps: its glass takes every map (each room one of them),
+    // unless a glass was set by hand here (even to none)
+    const all = [...state.packages.keys()].slice(0, ROOM_MAPS_MAX);
+    const parallaxBuilding = o => { for (let n = o; n; n = n.parent) if (n.userData?.road_object) return n.userData.road_object.properties?.parallax === true; return false; };
+    list.forEach(o => {
+      const key = surfaceKey(o, list), ids = Array.isArray(saved[key]) ? saved[key] : (parallaxBuilding(o) ? all : []);
+      o.userData.rta_rooms_set = Array.isArray(saved[key]);
+      if (ids.length) o.userData.rta_rooms = ids.slice(0, ROOM_MAPS_MAX); else delete o.userData.rta_rooms;
+    });
     if (state.open && root === world() && [...glows.keys()].some(o => !list.includes(o))) { clearGlow(); if (!list.includes(state.surface)) state.surface = null; state.hover = null; paintGlow(); paintCards(); }
   }
 
@@ -361,6 +369,7 @@ export function createParallaxMaps({THREE, camera, controls, renderer, world, sc
     const had = o.userData.rta_rooms?.includes(pkg.id), ids = (o.userData.rta_rooms || []).filter(id => id !== pkg.id);
     if (!had) { if (ids.length >= ROOM_MAPS_MAX) return; ids.push(pkg.id); }
     if (ids.length) o.userData.rta_rooms = ids; else delete o.userData.rta_rooms;
+    o.userData.rta_rooms_set = true;
     saveAssignments(); onChange(true); paintCards();
     const btn = win.querySelector(`.px-card[data-id="${CSS.escape(pkg.id)}"] .px-assign`);
     if (btn) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); }

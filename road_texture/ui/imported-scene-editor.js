@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from './gltf-loader.js';
-import {openImportedBuildingSetup} from './imported-building-setup.js';
+import {reviewBuildingImport} from './building-import.js';
 import {openObjectMaterials} from './object-materials.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
 import {importSceneFile} from './model-upload.js';
@@ -114,7 +114,12 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   button('Materials…',()=>openObjectMaterials(layer.object,{onChange:async(change)=>{if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;await show(await request('/api/imported-scenes/'+current.id),true);}}));
   button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
   if(layer.role==='building'){
-   button('Floors & roof…',()=>run(async()=>{const m=layer.object,result=await openImportedBuildingSetup(m,m.properties?.units||[],m.properties?.floors||[]);if(!result)return;await post('/api/objects/'+m.id,{properties:{...m.properties,floors:result.floors,units:result.units}});await show(await request('/api/imported-scenes/'+current.id),true);}));
+    // its floors (set at import): a floor is seen from above, cut 20 cm under its top, the floors above hidden
+    const floors=(layer.object?.properties?.floors||[]).filter(f=>f.kind!=='roof');
+    if(floors.length){const wrap=document.createElement('label'),pick=document.createElement('select');wrap.textContent='Floor';pick.className='scene-field';pick.setAttribute('aria-label','Show a floor of '+layer.name);
+     pick.append(new Option('Whole building',''),...floors.map(f=>new Option(f.name||('Floor '+f.number),String(f.number))));
+     pick.onchange=async()=>{pick.disabled=true;try{await window.viewBuildingFloor?.(layer.id,pick.value?Number(pick.value):null);status(pick.value?pick.selectedOptions[0].textContent+' of '+layer.name+' · from above, cut 20 cm under its top.':'Whole building.');}catch(e){status(e.message);pick.value='';}finally{pick.disabled=false;}};
+     wrap.append(pick);card.append(wrap);}
    button('Building properties / units',()=>{const m=layer.object;window.createBuildingPropertyEditor().open({object:m,title:layer.name,properties:m.properties||{},note:'This building has its own identity in the imported scene and HTML export.',onSave:async properties=>{await post('/api/objects/'+m.id,{properties});const items=structuredClone(current.items);if(properties.name)items.find(i=>i.id===layer.id).name=properties.name;await save(items);}});});
   }card.append(buttons);list.append(card);
  }
@@ -205,7 +210,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   at('optNew').title=here?'Starts a separate saved scene with only these objects. The 3D view shows it in place of the current one, which stays saved.':'Starts a saved scene with only these objects.';
   if(here){at('optHere').title=here.tip;at('hereTitle').textContent=here.title;at('hereSub').textContent=here.sub;}
   at('scale').title='Extra scale on top of the file’s own units: 0.01 for centimetres, 0.001 for millimetres.';
-  at('type').append(new Option('Buildings','building'),new Option('Foliage · trees and plants, with levels of detail','foliage'),new Option('Whole layout · detect buildings and streets','layout'));
+  at('type').append(new Option('Buildings','building'),new Option('Assets','asset'),new Option('Whole layout · detect buildings and streets','layout'),new Option('Foliage · trees and plants, with levels of detail','foliage'));
   if(/\.(udatasmith|zip)$/i.test(file.name))at('type').querySelector('option[value="foliage"]').disabled=true;
   const pick=v=>{const r=dialog.querySelector('input[name="rtaInto"][value="'+v+'"]');if(r&&!r.disabled)r.checked=true;};
   pick(here?here.value:'new');
@@ -224,7 +229,10 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
    if(isDatasmith(sceneName)){if(!assets)throw new Error('Choose the '+assetsFolderName(sceneName)+' folder first.');status('Packing '+sceneName+' with '+assetsFolderName(sceneName)+'…');file=await packDatasmith(file,assets,text=>status(text));}
    if(into==='new')await newScene(file.name.replace(/\.[^.]+$/,'')||'Imported scene');else if(into==='road')await roadScene();else if(!current)await newScene();
    if(role==='foliage'){await importPlants(file,scale);return;}
-   const staged=await importSceneFile(current.id,file,{role,scale},status);status('Review the import groups.');const groups=await reviewSceneImport(staged);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};
+   const staged=await importSceneFile(current.id,file,{role,scale},status);
+    // buildings: the structure and floors windows (files read with their object tree)
+    if(role==='building'&&staged.native&&staged.tree?.length){status('Set the buildings and their floors.');const chosen=await reviewBuildingImport(staged);if(!chosen){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+chosen.buildings.length+' building'+(chosen.buildings.length===1?'':'s')+'…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply-buildings',{revision:current.revision,buildings:chosen.buildings}),false);layerWindow.open();return;}
+    status('Review the import groups.');const groups=await reviewSceneImport(staged);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};
  }
  const select=id=>{selectedLayer=id;layerWindow.select(id);};
  const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};

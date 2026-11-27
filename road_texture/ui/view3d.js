@@ -1034,7 +1034,7 @@ async function loadRoadPreview(result,keep=false){
   builtFrom=buildKey();staleCheck();applyBake();
   note(`Styled road preview: ${result.scatter.copies} building copies, ${result.materials} materials. Update view publishes the saved source and keeps these placements.${result.scatter.skipped_on_road?' '+result.scatter.skipped_on_road+' copies overlap the road and were omitted.':''}`);
 }
-async function loadImportedScene(result,keep=false){
+async function loadImportedScene(result,keep=false){closeFloorView(false);
   if(window.linkedHTML?.active)window.linkedHTML.close();
   if(busy)throw new Error('Wait for the current 3D operation to finish.');
   busy=true;$('#btnScene3d').disabled=true;$('#btnScene3dUpdate').disabled=true;
@@ -4195,6 +4195,41 @@ const linkedStudio=setupHTMLStudio({
 // After a material change, only that object is reloaded in an open imported scene: every copy of
 // it is swapped in place at its saved pose, instead of re-merging and reloading the whole scene.
 window.borrowSceneRenderer=()=>{if(!renderer||!host.contains(renderer.domElement))return null;stopPhoto();keys.clear();const parent=renderer.domElement.parentNode,next=renderer.domElement.nextSibling,enabled=controls.enabled,pixelRatio=renderer.getPixelRatio();controls.enabled=false;renderer.domElement.removeEventListener('wheel',onWheel);renderer.domElement.removeEventListener('dblclick',onDoubleClick);let released=false;return {renderer,release(){if(released)return;released=true;renderer.setAnimationLoop(null);parent.insertBefore(renderer.domElement,next?.parentNode===parent?next:null);renderer.setPixelRatio(pixelRatio);controls.enabled=enabled;keys.clear();renderer.domElement.addEventListener('wheel',onWheel,{passive:false});renderer.domElement.addEventListener('dblclick',onDoubleClick);resize();renderer.resetState();}};};
+// A floor of an imported building in the 3D tab (Scene layers): the camera moves to a view from above,
+// the floors above it disappear, and the floor is cut 20 cm under its top so its inside shows.
+// The floors are the same assets the HTML export uses (/api/objects/<id>/floors). null: whole building.
+const FLOOR_CUT=.2;let floorView=null;
+function flyCamera(position,target,ms=1400){
+  return new Promise(resolve=>{const p0=camera.position.clone(),t0=controls.target.clone(),start=performance.now(),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step=now=>{const k=still?1:Math.min(1,(now-start)/ms),e=k*k*k*(k*(k*6-15)+10);camera.position.lerpVectors(p0,position,e);controls.target.lerpVectors(t0,target,e);controls.update();if(k<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});
+}
+function closeFloorView(fly=true){
+  if(!floorView)return;const v=floorView;floorView=null;
+  scene.remove(v.group);v.group.traverse(n=>{n.geometry?.dispose();[].concat(n.material||[]).forEach(m=>{Object.values(m).forEach(x=>x?.isTexture&&x.dispose());m.dispose();});});
+  if(v.node)v.node.visible=v.wasVisible;
+  if(fly&&v.saved)flyCamera(v.saved.position,v.saved.target);
+}
+window.viewBuildingFloor=async(layerId,number)=>{
+  let node=null;world?.traverse(n=>{if(!node&&n.userData?.road_object?.copy_id===layerId)node=n;});
+  if(number==null||!node){closeFloorView();return false;}
+  const info=node.userData.road_object;
+  if(floorView&&floorView.layerId!==layerId)closeFloorView(false);
+  if(!floorView){
+    const catalog=await (await fetch('/api/objects/'+info.object_id+'/floors')).json();
+    if(!catalog.available||!catalog.floors?.length)throw new Error(catalog.reason||'This building has no floors.');
+    const group=new THREE.Group();group.name='Building floors';group.matrixAutoUpdate=false;
+    const items=[];for(const f of catalog.floors){const gltf=await new GLTFLoader().loadAsync(f.url);gltf.scene.userData.floor=f;group.add(gltf.scene);items.push({...f,root:gltf.scene});}
+    node.updateWorldMatrix(true,false);group.matrix.copy(node.matrixWorld);group.updateMatrixWorld(true);scene.add(group);
+    floorView={layerId,node,group,items,wasVisible:node.visible,saved:{position:camera.position.clone(),target:controls.target.clone()}};
+  }
+  const v=floorView,item=v.items.find(i=>i.number===number);if(!item)throw new Error('Floor '+number+' not found.');
+  v.node.visible=false;renderer.localClippingEnabled=true;
+  const at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
+  for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=i===item?[plane]:null;m.needsUpdate=true;}});}
+  const box=new THREE.Box3().setFromObject(item.root),c=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),r=Math.max(6,Math.max(size.x,size.z)/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*.62);
+  await flyCamera(new THREE.Vector3(c.x+r*.03,c.y+r,c.z+r*.08),c);
+  return true;
+};
 window.sceneObjectRoot=oid=>{let root=null;world?.traverse(n=>{if(!root&&n.userData?.road_object?.object_id===oid)root=n;});return root;};
 window.applySceneMaterialValues=change=>{if(!world)return false;const changed=applyOriginalMaterialValues(THREE,world,change);if(changed){reflectionProbeEditor?.refresh();dropBakes();}return changed>0;};
 window.reloadSceneObject=async oid=>{

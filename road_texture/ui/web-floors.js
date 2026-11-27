@@ -160,7 +160,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
     const aspect=Math.max(.35,(innerWidth-(innerWidth>650?Math.min(360,innerWidth*.35):0))/innerHeight),half=Math.max(size.z,size.x/aspect)/2,r=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.45+size.y;
     flight?.abort();const controller=new AbortController();flight=controller;moving=true;city.controls.enabled=false;renderPanel();
-    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.18,r,r*.45)),target:center,duration:reduced()?0:duration,signal:controller.signal,onUpdate:(ease,t)=>{city.camera.setViewOffset(innerWidth,innerHeight,fromOffset+(toOffset-fromOffset)*ease,0,innerWidth,innerHeight);onUpdate(ease,t);}});
+    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.03,r,r*.08)),target:center,duration:reduced()?0:duration,signal:controller.signal,onUpdate:(ease,t)=>{city.camera.setViewOffset(innerWidth,innerHeight,fromOffset+(toOffset-fromOffset)*ease,0,innerWidth,innerHeight);onUpdate(ease,t);}});
     if(done&&flight===controller){clearGhost();moving=false;orbitSettings();settleOrbit();renderPanel();}
   };
   const reset=()=>{
@@ -170,21 +170,23 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();city.controls.maxDistance=saved.maxDistance;city.camera.position.copy(saved.position);city.controls.target.copy(saved.target);city.controls.update();}chosen=null;unit=null;lockMode();
   };
   const close=(showBuilding=true)=>{serial++;reset();if(group){city.scene.remove(group);items.forEach(i=>dispose(i.root,true));group=null;}items=[];panel.hidden=true;$('unitGallerySection').hidden=true;if(showBuilding&&selection.selected)$('buildingInfoPanel').hidden=false;saved=null;onClose(false);};
+  // the chosen floor cut at 20 cm under its top (world height), the others whole
+  const FLOOR_CUT=.2;
+  const cutFloor=item=>{
+    city.renderer.localClippingEnabled=true;
+    const plane=item?new THREE.Plane(new THREE.Vector3(0,-1,0),world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y):null;
+    for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=v===item&&plane?[plane]:null;if((m.clippingPlanes?.length||0)!==(own?1:0)||own){m.clippingPlanes=own;m.needsUpdate=true;}}});
+  };
   const choose=async id=>{
     const item=items.find(i=>i.id===id);if(!item||moving)return;
-    const previous=chosen,visibleSources=previous?items.filter(i=>i.root.visible).map(i=>i.root):selection.roots(info.id);
     flight?.abort();walking=false;clearKeys();removeOverlay();clearGhost();unit=null;chosen=item;panel.scrollTop=0;onOpen();
     saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),maxDistance:city.controls.maxDistance,near:city.camera.near,speed:{value:$('speed').value,min:$('speed').min,max:$('speed').max,step:$('speed').step}};
-    const top=world(0,item.elevation_m+item.height_m-.02,0).y;
-    // Capture outgoing geometry before hiding it. On floor changes only lift what is
-    // currently visible, so previously removed storeys never flash back into view.
-    ghost=floorLift(THREE,visibleSources,top,item.height_m*floorScale(info)[1]);city.scene.add(ghost.root);city.renderer.localClippingEnabled=true;
+    // The floors above disappear; this floor and those under it stay, and this floor is cut
+    // 20 cm under its top so its inside is seen from above.
     if(!roots.length)roots=selection.roots(info.id).map(r=>[r,r.visible]);roots.forEach(([r])=>r.visible=false);group.visible=true;
-    const incoming=previous?items.filter(i=>i.elevation_m>previous.elevation_m&&i.elevation_m<=item.elevation_m):[];
-    const reveal=incoming.map(i=>{const lift=floorLift(THREE,[i.root],world(0,items[0].elevation_m-1,0).y,0);city.scene.add(lift.root);return {item:i,lift};});
-    items.forEach(v=>v.root.visible=v.elevation_m<=item.elevation_m&&!incoming.includes(v));group.updateMatrixWorld(true);selection.setInteractive?.(false);
-    try{await hero({onUpdate:ease=>{ghost?.update(ease);for(const {lift} of reveal)lift.reveal(ease,item.height_m*floorScale(info)[1]*.35);}});}
-    finally{for(const {item:added,lift} of reveal){city.scene.remove(lift.root);lift.dispose();if(chosen===item)added.root.visible=true;}}
+    items.forEach(v=>v.root.visible=v.elevation_m<=item.elevation_m);group.updateMatrixWorld(true);selection.setInteractive?.(false);
+    cutFloor(item);
+    await hero();
   };
   const prepare=async detail=>{
     if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;
