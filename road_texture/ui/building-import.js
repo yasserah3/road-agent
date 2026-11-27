@@ -85,7 +85,7 @@ const CSS = `
 #buildingImport .bi-tabs button{height:34px;border-radius:7px;border:1px solid transparent;background:none;color:var(--muted);font:600 13.5px inherit;font-family:inherit;cursor:pointer}
 #buildingImport .bi-tabs button[aria-selected=true]{background:var(--sel-bg);border-color:var(--sel-line);color:var(--ink)}
 #buildingImport .bi-tabs button:disabled{opacity:.4;cursor:not-allowed}
-#buildingImport .bi-field{display:grid;grid-template-columns:1fr 132px;align-items:center;gap:12px;margin:0 0 12px}
+#buildingImport .bi-field{display:grid;grid-template-columns:1fr 196px;align-items:center;gap:12px;margin:0 0 12px}
 #buildingImport .bi-field>span{font-size:13.5px}
 #buildingImport input[type=number],#buildingImport input[type=text],#buildingImport select{box-sizing:border-box;width:100%;height:36px;padding:0 10px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--field);color:var(--ink);font:13.5px inherit;font-family:inherit;color-scheme:dark}
 #buildingImport input:focus,#buildingImport select:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(129,140,248,.25)}
@@ -131,7 +131,7 @@ export function reviewBuildingImport(staged) {
   const $ = id => dialog.querySelector(`[data-id="${id}"]`);
 
   // ---------------------------------------------------------------- the 3D view
-  const view = $('view'), renderer = new THREE.WebGLRenderer({antialias: true}); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const view = $('view'), renderer = new THREE.WebGLRenderer({antialias: true, alpha: true}); renderer.setClearColor(0x000000, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   view.prepend(renderer.domElement); renderer.domElement.setAttribute('aria-label', 'Model preview');
   const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xe6efff, 0x404858, 2.2)); const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(30, 60, 40); scene.add(sun);
   const camera = new THREE.PerspectiveCamera(42, 1, .05, 1e6), controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
@@ -142,8 +142,11 @@ export function reviewBuildingImport(staged) {
   renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
   function frame(parts) {
     const box = new THREE.Box3(); for (const p of parts) for (const m of meshesOf.get(p) || []) box.expandByObject(m);
-    if (box.isEmpty()) return; const c = box.getCenter(new THREE.Vector3()), r = Math.max(2, box.getSize(new THREE.Vector3()).length() * .62);
-    controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(r * .95, r * .55, r * 1.1)); camera.near = r / 500; camera.far = r * 200; camera.updateProjectionMatrix();
+    if (box.isEmpty()) return;
+    // the whole building in view with room around it (and around the slice arrows)
+    const c = box.getCenter(new THREE.Vector3()), radius = Math.max(1, box.getSize(new THREE.Vector3()).length() / 2) * 1.25;
+    const fov = THREE.MathUtils.degToRad(camera.fov) / 2, dist = radius / Math.sin(Math.min(fov, Math.atan(Math.tan(fov) * camera.aspect))) * 1.05;
+    controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(.62, .42, .66).normalize().multiplyScalar(dist)); camera.near = dist / 500; camera.far = dist * 200; camera.updateProjectionMatrix();
   }
   function tint(colourOf) {
     for (const [part, meshes] of meshesOf) {
