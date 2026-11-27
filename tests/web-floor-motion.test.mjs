@@ -36,9 +36,14 @@ test('floor entry and switching coordinate camera and slices; closing cancels an
   events['road-building-focused']({detail:{id:'placed'}});
   const start=camera.position.clone(),first=viewer.selectFloor('f1');
   for(let i=0;i<30&&!queue.length;i++)await Promise.resolve();assert(queue.length);const t=performance.now();queue.shift()(t);assert(camera.position.distanceTo(start)<.1);assert(camera.view.offsetX> -1);assert.equal(original.visible,false);
-  queue.shift()(t+825);const ghost=scene.children.find(n=>n.userData.webSelectionOverlay);assert(ghost.position.y>0);assert(camera.position.distanceTo(start)>1);assert(ghost.children[0].material.opacity>0);queue.shift()(t+1800);await first;assert(!viewer.isLocked);assert(controls.enabled);assert(!scene.children.some(n=>n.userData.webSelectionOverlay));
+  // no lifting copy: the floors above are simply gone; the camera moves to a view from above
+  queue.shift()(t+825);assert(!scene.children.some(n=>n.userData.webSelectionOverlay));assert(camera.position.distanceTo(start)>1);queue.shift()(t+1800);await first;assert(!viewer.isLocked);assert(controls.enabled);
+  const over=camera.position.clone().sub(controls.target);assert(over.y>Math.hypot(over.x,over.z)*5,'a top view');
   const floorGroup=scene.children.find(n=>n!==original&&!n.userData.webSelectionOverlay);assert.deepEqual(floorGroup.children.map(n=>n.visible),[true,true,false]);
-  const before=camera.position.clone(),down=viewer.selectFloor('f0'),t2=performance.now();queue.shift()(t2);assert(camera.position.distanceTo(before)<.1);assert.equal(scene.children.find(n=>n.userData.webSelectionOverlay).children.length,2);queue.shift()(t2+1800);await down;assert.deepEqual(floorGroup.children.map(n=>n.visible),[true,false,false]);
+  // the chosen floor is cut 20 cm under its top (world y 6 - 0.2); the floor under it is whole
+  const planes=root=>{const ps=[];root.traverse(n=>{for(const m of [].concat(n.material||[]))ps.push(...(m.clippingPlanes||[]));});return ps;};
+  assert.equal(planes(floorGroup.children[0]).length,0);const [cut]=planes(floorGroup.children[1]);assert(cut&&cut.normal.y<0);assert(Math.abs(cut.constant-5.8)<1e-6);
+  const before=camera.position.clone(),down=viewer.selectFloor('f0'),t2=performance.now();queue.shift()(t2);assert(camera.position.distanceTo(before)<.1);assert(!scene.children.some(n=>n.userData.webSelectionOverlay));queue.shift()(t2+1800);await down;assert.deepEqual(floorGroup.children.map(n=>n.visible),[true,false,false]);assert.equal(planes(floorGroup.children[1]).length,0);assert.equal(planes(floorGroup.children[0]).length,1);
   const up=viewer.selectFloor('f2'),t3=performance.now();queue.shift()(t3+800);assert(viewer.isLocked);viewer.close();queue.shift()(t3+1800);await up;assert.equal(original.visible,true);assert(!scene.children.some(n=>n.userData.webSelectionOverlay));assert.equal(viewer.selectedFloor,null);assert(camera.position.distanceTo(start)<.1);
  }finally{for(const n of names){if(saved[n]===undefined)delete globalThis[n];else globalThis[n]=saved[n];}}
 });

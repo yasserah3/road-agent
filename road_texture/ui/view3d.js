@@ -3,6 +3,7 @@ import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
 import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
+import { createParallaxMaps } from './parallax-maps.js';
 import {createSceneDepthController} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
@@ -102,7 +103,7 @@ try{ DENOISE = localStorage.getItem('rta.view3d.denoise') !== 'off'; }catch(e){}
 let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
-let reflectionProbeEditor=null;
+let reflectionProbeEditor=null,parallaxMaps=null;
 let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0,plants=null;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
@@ -243,6 +244,8 @@ function init(){
   reflectionProbeEditor=createReflectionProbeEditor({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left'),sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',skies:()=>skyList,loadSky:async entry=>{
     const h=await buildHdri(entry,512,false);try{const src=h.env.image,w=Math.min(512,src.width),height=Math.round(src.height*w/src.width),pixels=new src.data.constructor(w*height*4);for(let y=0;y<height;y++)for(let x=0;x<w;x++){const from=(Math.min(src.height-1,Math.floor(y*src.height/height))*src.width+Math.min(src.width-1,Math.floor(x*src.width/w)))*4;pixels.set(src.data.subarray(from,from+4),(y*w+x)*4);}const bytes=new Uint8Array(pixels.buffer);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {width:w,height,array:pixels.constructor.name,type:THREE.HalfFloatType,pixels:btoa(binary)};}finally{dropHdri(h);}
   }});
+  // Parallax maps: room maps (wParallax layout) assigned glass surface by glass surface, in a window under Scene layers
+  try{parallaxMaps=createParallaxMaps({THREE,camera,controls,renderer,world:()=>world,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',onChange:()=>windowGlow()});}catch(e){console.error('Parallax maps:',e);}
 
   return true;
 }
@@ -520,7 +523,7 @@ function horizon(){
 }
 
 // the windows' warm light: on at night, softer at dawn, off by day, with the Light panel's lamps
-function windowGlow(root = world){ if(root) setWindowGlow(THREE, root, (TIMES[time]?.lamps || 0) * LIGHT.lamps); }
+function windowGlow(root = world){ if(root){ parallaxMaps?.restore(root); setWindowGlow(THREE, root, (TIMES[time]?.lamps || 0) * LIGHT.lamps); } }
 function setTime(name, render = true){
   if(photo && photo.on) stopPhoto();
   time = name;
@@ -1031,7 +1034,7 @@ async function loadRoadPreview(result,keep=false){
   builtFrom=buildKey();staleCheck();applyBake();
   note(`Styled road preview: ${result.scatter.copies} building copies, ${result.materials} materials. Update view publishes the saved source and keeps these placements.${result.scatter.skipped_on_road?' '+result.scatter.skipped_on_road+' copies overlap the road and were omitted.':''}`);
 }
-async function loadImportedScene(result,keep=false){
+async function loadImportedScene(result,keep=false){closeFloorView(false);
   if(window.linkedHTML?.active)window.linkedHTML.close();
   if(busy)throw new Error('Wait for the current 3D operation to finish.');
   busy=true;$('#btnScene3d').disabled=true;$('#btnScene3dUpdate').disabled=true;
@@ -1047,7 +1050,7 @@ async function loadImportedScene(result,keep=false){
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
     trafficPanel?.setScene('imported_'+result.id,[]);
-    note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Set Floors & roof on each building before exporting HTML.':'This scene is empty. Use Import objects… to add models to it.');
+    note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Floors are set when a building is imported; choose one in Scene layers to see it from above.':'This scene is empty. Use Import objects… to add models to it.');
     // the page's look layer (polish.js) ends its "opening" state on this, empty scenes included
     window.dispatchEvent(new CustomEvent('rta-scene-shown',{detail:{id:result.id,name:result.name,objects:result.objects||0}}));
   }catch(error){window.dispatchEvent(new CustomEvent('rta-scene-failed',{detail:{id:result?.id,message:error.message}}));throw error;}
@@ -1735,7 +1738,6 @@ function staleCheck(){
 }
 
 function prepare(root){
-  windowGlow(root);
   // roads close to each other in height are kept apart in depth, the textures kept
   // sharp at grazing angles, and the objects, sidewalks and kerbs cast shadows
   const aniso = renderer.capabilities.getMaxAnisotropy();
@@ -1773,6 +1775,8 @@ function prepare(root){
     }
   });
   applyWet(root);
+  // the rooms behind the glass last: their step goes on top of the bake and texture steps above
+  windowGlow(root);
 }
 
 // Wet roads: water darkens the surfaces (paint less, it soaks up little), makes them
@@ -3521,7 +3525,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     if(expectedCopies.some(id=>!exportedCopies.has(id)))throw new Error('Some visible building layers have no exported identity. Reopen the saved scene or Update view before exporting.');
     state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
-    state.traffic = trafficPanel?.exportState() || null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
+    state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, windowLevel: (TIMES[time]?.lamps || 0) * LIGHT.lamps, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
     if(useBake) state.phoneBake = {pages: lightBake.result.pages, density: lightBake.result.density, samples: lightBake.result.samples, envIntensity: lightBake.result.envIntensity, withSun: lightBake.result.withSun, target: lightKind};
@@ -4191,6 +4195,65 @@ const linkedStudio=setupHTMLStudio({
 // After a material change, only that object is reloaded in an open imported scene: every copy of
 // it is swapped in place at its saved pose, instead of re-merging and reloading the whole scene.
 window.borrowSceneRenderer=()=>{if(!renderer||!host.contains(renderer.domElement))return null;stopPhoto();keys.clear();const parent=renderer.domElement.parentNode,next=renderer.domElement.nextSibling,enabled=controls.enabled,pixelRatio=renderer.getPixelRatio();controls.enabled=false;renderer.domElement.removeEventListener('wheel',onWheel);renderer.domElement.removeEventListener('dblclick',onDoubleClick);let released=false;return {renderer,release(){if(released)return;released=true;renderer.setAnimationLoop(null);parent.insertBefore(renderer.domElement,next?.parentNode===parent?next:null);renderer.setPixelRatio(pixelRatio);controls.enabled=enabled;keys.clear();renderer.domElement.addEventListener('wheel',onWheel,{passive:false});renderer.domElement.addEventListener('dblclick',onDoubleClick);resize();renderer.resetState();}};};
+// A floor of an imported building in the 3D tab (Scene layers): the camera moves to a view from above,
+// the floors above it disappear, and the floor is cut 20 cm under its top so its inside shows.
+// The floors are the same assets the HTML export uses (/api/objects/<id>/floors). null: whole building.
+const FLOOR_CUT=.2;let floorView=null;
+function flyCamera(position,target,ms=1400){
+  return new Promise(resolve=>{const p0=camera.position.clone(),t0=controls.target.clone(),start=performance.now(),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step=now=>{const k=still?1:Math.min(1,(now-start)/ms),e=k*k*k*(k*(k*6-15)+10);camera.position.lerpVectors(p0,position,e);controls.target.lerpVectors(t0,target,e);controls.update();if(k<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});
+}
+function closeFloorView(fly=true){
+  if(!floorView)return;const v=floorView;floorView=null;
+  scene.remove(v.group);v.group.traverse(n=>{n.geometry?.dispose();[].concat(n.material||[]).forEach(m=>{Object.values(m).forEach(x=>x?.isTexture&&x.dispose());m.dispose();});});
+  if(v.node)v.node.visible=v.wasVisible;
+  if(fly&&v.saved)flyCamera(v.saved.position,v.saved.target);
+}
+// the floor's units, each in its colour: an outline on the floor, and an Auto unit's own object tinted;
+// pointing at one brightens it, a click names it
+function floorUnits(v,item){
+  if(v.units){v.group.remove(v.units);v.units.traverse(n=>{n.geometry?.dispose();n.material?.dispose?.();});}
+  v.units=new THREE.Group();v.units.name='Floor units';v.group.add(v.units);v.hover=null;
+  for(const room of item.plan?.rooms||[]){
+    // the view is tone mapped after this: the colour is lifted by the exposure so the unit keeps it
+    const colour=new THREE.Color(room.color||'#60a5fa'),shown=colour.clone().multiplyScalar(1.6/Math.max(renderer.toneMappingExposure||1,.05)),shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1]))),geometry=new THREE.ShapeGeometry(shape);
+    geometry.rotateX(Math.PI/2);geometry.translate(0,item.elevation_m+.03,0);
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:shown,transparent:true,opacity:.6,side:THREE.DoubleSide,depthWrite:false,depthTest:false}));mesh.userData.unit=room;mesh.renderOrder=30;v.units.add(mesh);
+    item.root.traverse(n=>{if(n.isMesh&&n.name==='rtaunit-'+room.id&&!n.userData.unitTinted){n.userData.unitTinted=true;n.material=[].concat(n.material).map(m=>{const x=m.clone();x.emissive?.copy(colour);if(x.emissive)x.emissiveIntensity=.35;return x;});if(n.material.length===1)n.material=n.material[0];}});
+  }
+  v.group.updateMatrixWorld(true);
+}
+function unitUnderPointer(e){
+  if(!floorView?.units?.children.length)return null;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);return ray.intersectObjects(floorView.units.children,false)[0]?.object||null;
+}
+addEventListener('pointermove',e=>{if(!floorView||e.target!==renderer?.domElement)return;const hit=unitUnderPointer(e);if(hit===floorView.hover)return;
+  for(const m of floorView.units.children)m.material.opacity=m===hit?.88:.6;floorView.hover=hit;renderer.domElement.style.cursor=hit?'pointer':'';});
+let unitPress=null;addEventListener('pointerdown',e=>{if(floorView&&e.target===renderer?.domElement)unitPress=[e.clientX,e.clientY];});
+addEventListener('pointerup',e=>{if(!floorView||!unitPress||e.target!==renderer?.domElement)return;const moved=Math.hypot(e.clientX-unitPress[0],e.clientY-unitPress[1]);unitPress=null;if(moved>5)return;
+  const hit=unitUnderPointer(e);if(hit)note(hit.userData.unit.name+' · '+(Math.round(hit.userData.unit.area_m2*10)/10)+' m²');});
+window.viewBuildingFloor=async(layerId,number)=>{
+  let node=null;world?.traverse(n=>{if(!node&&n.userData?.road_object?.copy_id===layerId)node=n;});
+  if(number==null||!node){closeFloorView();return false;}
+  const info=node.userData.road_object;
+  if(floorView&&floorView.layerId!==layerId)closeFloorView(false);
+  if(!floorView){
+    const catalog=await (await fetch('/api/objects/'+info.object_id+'/floors')).json();
+    if(!catalog.available||!catalog.floors?.length)throw new Error(catalog.reason||'This building has no floors.');
+    const group=new THREE.Group();group.name='Building floors';group.matrixAutoUpdate=false;
+    const items=[];for(const f of catalog.floors){const gltf=await new GLTFLoader().loadAsync(f.url);gltf.scene.userData.floor=f;group.add(gltf.scene);items.push({...f,root:gltf.scene});}
+    node.updateWorldMatrix(true,false);group.matrix.copy(node.matrixWorld);group.updateMatrixWorld(true);scene.add(group);
+    floorView={layerId,node,group,items,wasVisible:node.visible,saved:{position:camera.position.clone(),target:controls.target.clone()}};
+  }
+  const v=floorView,item=v.items.find(i=>i.number===number);if(!item)throw new Error('Floor '+number+' not found.');
+  v.node.visible=false;renderer.localClippingEnabled=true;
+  const at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
+  for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=i===item?[plane]:null;m.needsUpdate=true;}});}
+  floorUnits(v,item);
+  const box=new THREE.Box3().setFromObject(item.root),c=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),r=Math.max(6,Math.max(size.x,size.z)/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*.62);
+  await flyCamera(new THREE.Vector3(c.x+r*.03,c.y+r,c.z+r*.08),c);
+  return true;
+};
 window.sceneObjectRoot=oid=>{let root=null;world?.traverse(n=>{if(!root&&n.userData?.road_object?.object_id===oid)root=n;});return root;};
 window.applySceneMaterialValues=change=>{if(!world)return false;const changed=applyOriginalMaterialValues(THREE,world,change);if(changed){reflectionProbeEditor?.refresh();dropBakes();}return changed>0;};
 window.reloadSceneObject=async oid=>{

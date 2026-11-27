@@ -93,6 +93,29 @@ def suggestions(parts,role):
     return records,out
 
 
+WRAPPERS={'world','scene','root','rootnode','root node','scene root','scene_root'}
+
+
+def file_tree(document,names,part_of,filename):
+    """The file's objects as a tree for the building import window: every node with meshes under it,
+    with the mesh pieces (part ids) of its whole subtree. The entries the window lists are the file's
+    top objects: its single top object (generic wrappers such as 'Root' opened), or the file itself
+    when it has several top objects."""
+    nodes=document.get('nodes',[])
+    def walk(index,depth=0):
+        if depth>64:return None
+        node=nodes[index];children=[c for c in (walk(i,depth+1) for i in node.get('children',[])) if c]
+        own=[part_of[index]] if index in part_of else []
+        parts=own+[p for c in children for p in c['parts']]
+        if not parts:return None
+        name=(names[index] if index<len(names) else None) or ('Object '+str(index))
+        return {'name':str(name)[:160],'node':index,'mesh':bool(own),'parts':parts,'children':children}
+    roots=[t for t in (walk(i) for i in document['scenes'][document.get('scene',0)]['nodes']) if t]
+    while len(roots)==1 and not roots[0]['mesh'] and str(roots[0]['name']).strip().lower() in WRAPPERS and roots[0]['children']:roots=roots[0]['children']
+    if len(roots)==1:return roots
+    return [{'name':filename or 'Imported file','node':None,'mesh':False,'parts':[p for r in roots for p in r['parts']],'children':roots}]
+
+
 def validate_groups(groups,count):
     if not isinstance(groups,list) or not 1<=len(groups)<=1000:raise ValueError('Use 1 to 1000 reviewed groups.')
     seen=set();ids=set();out=[]
@@ -465,6 +488,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                     if not rs:raise ValueError('The file contains no mesh objects.')
                     lo=np.min([r['lo'] for r in rs],0)*scale;hi=np.max([r['hi'] for r in rs],0)*scale
                     origin=doc['origin'] if doc['origin'] is not None else [0,0,0]
+                    names=[n.get('name') for n in document.get('nodes',[])]
                     groups={};records=[]
                     for index,r in enumerate(rs):
                         node=document['nodes'][r['node']];label=r['name']
@@ -480,7 +504,8 @@ def register(app,work,objects,lock,meta_for,mem=None):
                         node=document['nodes'][index];node['matrix']=(shift@NG.matrix(node)).T.reshape(-1).tolist()
                         for key in ('translation','rotation','scale'):node.pop(key,None)
                     NG.write(folder/'preview.glb',document,binary)
-                    staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(filename).name,'parts':records,'groups':list(groups.values()),'format':'datasmith' if is_datasmith else 'glb','native':True,'scale':scale,'datasmith_conversion':conversion if is_datasmith else None}
+                    staged={'id':iid,'scene_id':sid,'revision':doc['revision'],'origin':origin,'filename':Path(filename).name,'parts':records,'groups':list(groups.values()),'format':'datasmith' if is_datasmith else 'glb','native':True,'scale':scale,'datasmith_conversion':conversion if is_datasmith else None,
+                            'tree':file_tree(document,names,{r['node']:r['id'] for r in records},Path(filename).stem)}
                     write(folder/'review.json',staged)
                     return {**staged,'model_url':f'/api/imported-scenes/{sid}/imports/{iid}/model','notice':('Datasmith translated using Unreal '+conversion['engine_version']+'. Review imported actors and mesh groups below.' if is_datasmith else 'One selectable object per building. Shared meshes, UVs and complete materials are preserved. Review building names below.')}
                 parts=OB._from_fbx(source,preserve_scene=True) if source_suffix=='.fbx' else OB._from_trimesh(source,preserve_scene=True)
@@ -531,6 +556,121 @@ def register(app,work,objects,lock,meta_for,mem=None):
             write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':group['name'],'role':group['role'],'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item);done[group['id']]=item['id']
         doc.update(origin=review['origin'],revision=doc['revision']+1);write(root/doc['id']/'scene.json',doc);review['revision']=doc['revision'];review['applied']=len(done)==len(groups);write(folder/'review.json',review)
         return {'revision':doc['revision'],'completed':len(done),'total':len(groups),'id':doc['id']}
+
+    item_offset={}
+
+    def object_geometry(target):
+        """A native object's meshes in its own coordinates, and source node of each."""
+        ref=json.loads((target/'native-ref.json').read_text())
+        d,b=NG.extract((target/ref['source']).resolve(),ref['nodes'],np.asarray(ref['transform']))
+        return ref,NG.geometry(d,b),{i:n for i,n in enumerate(ref['nodes'])}
+
+    def set_units(target,units_spec,parts,offset):
+        """The building's units from the floors window, saved with its floors (properties)."""
+        meta=json.loads((target/'meta.json').read_text());props=meta['properties']
+        if not (isinstance(units_spec,dict) and units_spec.get('on')):props['units']=[];props['units_on']=False
+        else:
+            footprints={}
+            if props.get('floors_mode')=='auto':
+                _,geometry,nodes_of=object_geometry(target);footprints=IB.node_footprints(geometry,nodes_of)
+            props['units']=IB.building_units(units_spec,props.get('floors') or [],props.get('floors_mode'),parts,footprints,offset);props['units_on']=True
+        meta['content_revision']=uid();write(target/'meta.json',meta)
+
+    def native_object(doc,folder,review,name,role,part_ids,properties=None):
+        """One scene object made of these mesh pieces of a native import (the source is referenced, not copied)."""
+        records=[review['parts'][int(p[5:])] for p in part_ids];lo=np.min([[r['bounds'][0],r['base'],r['bounds'][1]] for r in records],0);hi=np.max([[r['bounds'][2],r['top'],r['bounds'][3]] for r in records],0)
+        offset=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);size=hi-lo;oid=uid();target=objects/oid;target.mkdir()
+        transform=np.eye(4);transform[:3,:3]*=review['scale'];transform[:3,3]=-np.asarray(review['origin'])-offset
+        write(target/'native-ref.json',{'source':__import__('os').path.relpath(folder/'source.glb',target),'nodes':[r['node'] for r in records],'transform':transform.tolist()})
+        meta={'name':name,'format':'glb','file':review['filename'],'scale':1,'turn':0,'scene_only':doc['id'],'scene_role':role,'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(records),'triangles':0,
+              'properties':properties or {'name':name,'floors':[],'units':[]}}
+        write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':name,'role':role,'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item)
+        item_offset[item['id']]=(float(offset[0]),float(offset[2]))
+        return item
+
+    @app.post('/api/imported-scenes/{sid}/imports/{iid}/apply-buildings')
+    def apply_buildings(sid:str,iid:str,payload:dict):
+        """The building import window's result: buildings made of the file's objects, each with its floors
+        (auto: the file's objects or groups, manual: even slices, none) and parallax rooms on or off."""
+        try:
+            with lock:
+                doc=load(sid);folder=root/sid/'imports'/safe(iid);review=json.loads((folder/'review.json').read_text());check_revision(doc,payload)
+                if review.get('applied'):raise ValueError('This import has already been applied.')
+                if review['revision']!=doc['revision']:raise HTTPException(409,'The scene changed during review. Import the file again.')
+                if not review.get('native'):raise ValueError('This file is read without its object tree; use the review window.')
+                buildings=payload.get('buildings')
+                if not isinstance(buildings,list) or not 1<=len(buildings)<=1000:raise ValueError('Import 1 to 1000 buildings.')
+                count=len(review['parts']);seen=set();plans=[]
+                parts={r['id']:r for r in review['parts']}
+                for b in buildings:
+                    ids=b.get('part_ids') if isinstance(b,dict) else None
+                    if not isinstance(ids,list) or not ids:raise ValueError('Every building needs at least one object.')
+                    for p in ids:
+                        if not isinstance(p,str) or not re.fullmatch(r'part_\d+',p) or int(p[5:])>=count or p in seen:raise ValueError('Each object must belong to exactly one building.')
+                        seen.add(p)
+                    name=str(b.get('name') or 'Building').strip()[:160] or 'Building'
+                    base=min(parts[p]['base'] for p in ids);height=max(parts[p]['top'] for p in ids)-base
+                    mode,floors,slices=IB.building_floors(b.get('floors'),parts,set(ids),base,height)
+                    properties={'name':name,'floors':floors,'units':[],'floors_mode':mode,'parallax':bool(b.get('parallax'))}
+                    if slices:properties['floor_slices']=slices
+                    plans.append((name,ids,properties,b.get('units')))
+                created=[]
+                for name,ids,properties,units in plans:
+                    item=native_object(doc,folder,review,name,'building',ids,properties);created.append(item['id'])
+                    if isinstance(units,dict) and units.get('on'):set_units(objects/item['object_id'],units,parts,item_offset[item['id']])
+                doc.update(origin=review['origin'],revision=doc['revision']+1);write(root/sid/'scene.json',doc)
+                review.update(applied=True,revision=doc['revision'],completed={'buildings':created});write(folder/'review.json',review)
+                return response(doc)
+        except (ValueError,TypeError,KeyError,FileNotFoundError) as e:fail(e)
+
+    def building_setup(oid):
+        """A building's objects as the floors window needs them: its tree, its pieces (part ids, source
+        node, heights and bounds in the building's own coordinates) and its saved floors and units."""
+        target=objects/safe(oid);meta=json.loads((target/'meta.json').read_text())
+        if meta.get('scene_role')!='building' or not (target/'native-ref.json').exists():raise ValueError('Floors can be set on buildings imported from GLB, FBX or Datasmith.')
+        ref=json.loads((target/'native-ref.json').read_text());d,_=NG.read((target/ref['source']).resolve());transform=np.asarray(ref['transform'])
+        part_of={n:'part_'+str(i) for i,n in enumerate(ref['nodes'])};parts=[]
+        for r in NG.records(d):
+            if r['node'] not in part_of:continue
+            lo=transform[:3,:3]@np.asarray(r['lo'])+transform[:3,3];hi=transform[:3,:3]@np.asarray(r['hi'])+transform[:3,3]
+            parts.append({'id':part_of[r['node']],'node':r['node'],'bounds':[float(lo[0]),float(lo[2]),float(hi[0]),float(hi[2])],'base':float(lo[1]),'top':float(hi[1])})
+        names=[n.get('name') for n in d.get('nodes',[])];tree=file_tree(d,names,part_of,meta.get('name') or 'Building')
+        while len(tree)==1 and not tree[0]['mesh'] and len(tree[0]['children'])==1:tree=tree[0]['children']
+        if len(tree)!=1:tree=[{'name':meta.get('name') or 'Building','node':None,'mesh':False,'parts':[p for t in tree for p in t['parts']],'children':tree}]
+        return target,meta,ref,parts,tree
+
+    @app.get('/api/objects/{oid}/floors-setup')
+    def floors_setup(oid:str):
+        try:
+            _,meta,_,parts,tree=building_setup(oid);parts_ids={p['node']:p['id'] for p in parts}
+            return {'id':oid,'name':meta.get('name'),'filename':meta.get('name'),'parts':parts,'tree':tree,'native':True,'height_m':meta.get('height_m'),
+                    'properties':meta.get('properties') or {},'part_of_node':{str(k):v for k,v in parts_ids.items()},'model_url':f'/api/objects/{safe(oid)}/floors-setup/model?v='+str(meta.get('content_revision',''))}
+        except (ValueError,KeyError,FileNotFoundError,json.JSONDecodeError) as e:fail(e)
+
+    @app.get('/api/objects/{oid}/floors-setup/model')
+    def floors_setup_model(oid:str):
+        """The building in its own coordinates, each object named by its part id."""
+        try:
+            target,_,ref,_,_=building_setup(oid);path=target/'floors-setup.glb'
+            d,b=NG.extract((target/ref['source']).resolve(),ref['nodes'],np.asarray(ref['transform']))
+            for i,node in enumerate(d['nodes']):node['name']='part_'+str(i)
+            NG.write(path,d,b);return FileResponse(path,media_type='model/gltf-binary')
+        except (ValueError,KeyError,FileNotFoundError) as e:fail(e)
+
+    @app.post('/api/objects/{oid}/floors-setup')
+    def save_floors_setup(oid:str,payload:dict):
+        """The floors window again, after import: new floors, units and parallax choice for this building."""
+        try:
+            with lock:
+                target,meta,_,parts,_=building_setup(oid);by_id={p['id']:p for p in parts}
+                mode,floors,slices=IB.building_floors(payload.get('floors'),by_id,set(by_id),0.,float(meta['height_m']))
+                props=dict(meta.get('properties') or {});props.update(floors=floors,floors_mode=mode,parallax=bool(payload.get('parallax')),units=[])
+                if slices:props['floor_slices']=slices
+                else:props.pop('floor_slices',None)
+                meta['properties']=props;write(target/'meta.json',meta)
+                set_units(target,payload.get('units') if mode!='none' else None,by_id,(0.,0.))
+                return json.loads((target/'meta.json').read_text())
+        except (ValueError,KeyError,TypeError,FileNotFoundError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/imports/{iid}/apply-one')
     def apply_one(sid:str,iid:str,payload:dict):

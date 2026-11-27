@@ -515,6 +515,9 @@
  "openSceneLayers": {
   "text": "Open the scene's layers window."
  },
+ "openParallaxMaps": {
+  "text": "Rooms behind the glass. The camera flies to the hero view and every glass surface glows blue. Click a glass in the view, click a map, then Assign. Import wParallax EXR maps (or PNG / JPG in the same layout): the day and night files of one map become one card, and the switch on its picture shows the night version. Glass with no map stays plain glass."
+ },
  "btnReflectionProbes": {
   "text": "Open the reflection probes settings."
  },

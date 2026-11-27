@@ -33,7 +33,7 @@ def geometry(d,b):
    if 'COLOR_0' in attrs:
     colors=accessor(d,b,attrs['COLOR_0']);q['colors']=np.column_stack([colors,np.ones(len(colors))]) if colors.shape[1]==3 else colors
    primitives.append(q)
-  if primitives:output.append({'name':d['nodes'][r['node']].get('name','Imported floor'),'primitives':primitives})
+  if primitives:output.append({'name':d['nodes'][r['node']].get('name','Imported floor'),'primitives':primitives,'index':r['node']})
  return output
 
 def retain_material_resources(path,source,binary):

@@ -20,6 +20,16 @@ def clean(raw):
             out["custom"].append({"label": label, "value": str(field.get("value") or "").strip()[:2000]})
     if isinstance(raw.get('units'),list):out['units']=clean_units(raw['units'])
     if isinstance(raw.get('floors'),list):out['floors']=clean_floors(raw['floors'])
+    # imported buildings: how the floors were set at import (auto: the file's objects or groups,
+    # manual: even slices, none: the building has no floors) and whether its windows get parallax rooms
+    if raw.get('floors_mode') in ('auto','manual','none'):out['floors_mode']=raw['floors_mode']
+    if isinstance(raw.get('parallax'),bool):out['parallax']=raw['parallax']
+    slices=raw.get('floor_slices')
+    if isinstance(slices,dict):
+        try:
+            clean={'count':max(0,min(200,int(slices.get('count',0)))),'height_m':float(slices.get('height_m',3)),'roof':bool(slices.get('roof')),'roof_height_m':float(slices.get('roof_height_m',3))}
+            if all(math.isfinite(v) and .1<=v<=100 for v in (clean['height_m'],clean['roof_height_m'])):out['floor_slices']=clean
+        except (TypeError,ValueError,OverflowError):pass
     return out
 
 
@@ -29,7 +39,7 @@ def clean_floors(raw):
         if not isinstance(f,dict):continue
         try:number=int(f['number']);base=float(f['elevation_m']);height=float(f['height_m'])
         except (KeyError,TypeError,ValueError,OverflowError):continue
-        if number in seen or not 1<=number<=200 or not all(math.isfinite(v) for v in (base,height)) or not 0<=base<=20000 or not (.05 if f.get('kind')=='roof' else .5)<=height<=100:continue
+        if number in seen or not 1<=number<=200 or not all(math.isfinite(v) for v in (base,height)) or not 0<=base<=20000 or not (.05 if f.get('kind')=='roof' or f.get('nodes') else .5)<=height<=100:continue
         record={'number':number,'elevation_m':base,'height_m':height}
         if 'wall_thickness_m' in f:
             thickness=float(f['wall_thickness_m'])
@@ -37,6 +47,13 @@ def clean_floors(raw):
             record['wall_thickness_m']=thickness
         if f.get('kind') in ('floor','roof'):record['kind']=f['kind']
         if f.get('name'):record['name']=str(f['name'])[:100]
+        if isinstance(f.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',f['color']):record['color']=f['color'].lower()
+        # an Auto floor: the file's objects (mesh nodes) that make it, and what it was picked from
+        if isinstance(f.get('nodes'),list):
+            nodes=[n for n in f['nodes'][:10000] if isinstance(n,int) and not isinstance(n,bool) and 0<=n<=1000000]
+            if nodes:record['nodes']=sorted(set(nodes))
+            if f.get('source') in ('object','group'):record['source']=f['source']
+            if f.get('source_name'):record['source_name']=str(f['source_name'])[:160]
         if f.get('outline') is not None:
             polygon=f['outline']
             from shapely.geometry import Polygon
@@ -56,7 +73,7 @@ def clean_units(raw):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',identity) or identity in seen:continue
         try:floor=int(u.get('floor',1));height=float(u.get('height_m',3));elevation=float(u.get('elevation_m',(floor-1)*height))
         except (ValueError,TypeError,OverflowError):continue
-        if not 1<=floor<=200 or not all(math.isfinite(v) for v in (height,elevation)) or not .5<=height<=100 or not 0<=elevation<=20000:continue
+        if not 1<=floor<=200 or not all(math.isfinite(v) for v in (height,elevation)) or not .05<=height<=100 or not 0<=elevation<=20000:continue
         seen.add(identity)
         try:room_count=max(0,min(500,int(float(u.get('room_count',0)))))
         except (ValueError,TypeError,OverflowError):room_count=0
@@ -77,6 +94,13 @@ def clean_units(raw):
             if not shape.is_valid or shape.area<.01:continue
             q['polygon']=polygon;q['bounds']=list(shape.bounds)
         if isinstance(u.get('part_ids'),list):q['part_ids']=list(dict.fromkeys(p for p in u['part_ids'][:2000] if isinstance(p,str) and re.fullmatch(r'part_\d{1,8}',p)))
+        # units set in the building floors window: a name and colour of their own, and for an Auto
+        # unit the file's object (mesh node) that is the unit
+        if u.get('name'):q['name']=str(u['name']).strip()[:100]
+        if isinstance(u.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',u['color']):q['color']=u['color'].lower()
+        if isinstance(u.get('nodes'),list):
+            nodes=[n for n in u['nodes'][:2000] if isinstance(n,int) and not isinstance(n,bool) and 0<=n<=1000000]
+            if nodes:q['nodes']=sorted(set(nodes))
         out.append(q)
     return out
 

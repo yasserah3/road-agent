@@ -2,7 +2,7 @@ import {importSceneFile} from './model-upload.js';
 import {request,post,linkOriginal,importHTMLCopy,updateProject,viewerURL,ensureOriginalPermission,fillProjectChoice,listProjects} from './html-project-api.js';
 import {reviewSceneImport} from './imported-scene-editor.js';
 import {openObjectMaterials} from './object-materials.js';
-import {openImportedBuildingSetup} from './imported-building-setup.js';
+import {openBuildingFloors} from './building-import.js';
 
 export function setupHTMLStudio(adapter){
  const section=document.createElement('section');
@@ -39,7 +39,7 @@ export function setupHTMLStudio(adapter){
          <details class="html-details" data-building><summary>Building settings</summary>
            <p class="html-help">Edit building information, apartments and floor boundaries.</p>
            <button class="btn secondary" data-properties>Building info &amp; units…</button>
-           <button class="btn secondary" data-floors>Floors &amp; roof…</button>
+           <button class="btn secondary" data-floors>Floors &amp; units…</button>
          </details>
          <details class="html-details"><summary>Position &amp; scale</summary>
            <label>Object name<input data-name></label>
@@ -83,7 +83,7 @@ export function setupHTMLStudio(adapter){
  async function context(node){const info=node.userData.road_object;if(!info)throw new Error('Select a building object first.');let model=null;try{model=await request('/api/objects/'+(info.source_object_id||info.object_id)+'/unit-context');}catch{}return {info,model,object:{id:info.source_object_id||info.object_id,name:info.name,format:info.format||'glb',properties:info.properties||{},width_m:model?.width_m||info.size_m?.[0]||1,height_m:model?.height_m||info.size_m?.[1]||1,depth_m:model?.depth_m||info.size_m?.[2]||1}};}
  async function propertiesSaved(node,properties,source){const info=node.userData.road_object;if(source){const updated=await post('/api/objects/'+(info.source_object_id||info.object_id),{properties});info.floor_revision=updated.content_revision;delete project.state.floorCatalog?.[info.object_id];}info.properties=properties;info.name=properties.name||info.name;node.name=info.name;objects();status('Building data changed. Update HTML to save it.');}
  $('[data-properties]').onclick=()=>run(async()=>{const node=nodes.find(n=>n.uuid===$('[data-objects]').value);if(!node)return;const c=await context(node);window.createBuildingPropertyEditor().open({title:'Linked HTML building properties',object:c.object,propertyImages:project.state.propertyImages,model:{...c.model,propertyImages:project.state.propertyImages},properties:c.info.properties||{},note:'These properties and uploaded unit galleries are embedded when you Update HTML.',onSave:properties=>propertiesSaved(node,properties,!!c.model)});});
- $('[data-floors]').onclick=()=>run(async()=>{const node=nodes.find(n=>n.uuid===$('[data-objects]').value);if(!node)return;const c=await context(node);if(!c.model)throw new Error('The source model is not in this workspace. Import it here to draw new floors. Existing embedded floors remain available.');const result=await openImportedBuildingSetup(c.object,c.info.properties?.units||[],c.info.properties?.floors||[]);if(result)await propertiesSaved(node,{...c.info.properties,floors:result.floors,units:result.units},true);});
+ $('[data-floors]').onclick=()=>run(async()=>{const node=nodes.find(n=>n.uuid===$('[data-objects]').value);if(!node)return;const c=await context(node);if(!c.model)throw new Error('The source model is not in this workspace. Import it here to draw new floors. Existing embedded floors remain available.');const saved=await openBuildingFloors(c.object.id);if(saved)await propertiesSaved(node,{...c.info.properties,...saved.properties},true);});
  $('[data-road]').onclick=()=>run(async()=>{if(!project)throw new Error('Open a linked HTML first.');status('Building the current road from Generate settings…');await adapter.addRoad();objects();status('Road added. Update HTML to save it.');});
  $('[data-add]').onclick=()=>$('[data-object-file]').click();$('[data-object-file]').onchange=()=>run(async()=>{const f=$('[data-object-file]').files[0];if(!f)return;if(!project)throw new Error('Open a linked HTML first.');status('Reviewing imported objects…');const scene=await post('/api/imported-scenes',{name:'HTML additions · '+project.name});const staged=await importSceneFile(scene.id,f,{role:'building'},status);const groups=await reviewSceneImport(staged);if(!groups)return;await post('/api/imported-scenes/'+scene.id+'/imports/'+staged.id+'/apply',{revision:scene.revision,groups});await adapter.append((await request('/api/imported-scenes/'+scene.id)).url);objects();status('Objects added. Set their materials/floors in the main imported scene if needed. Update HTML to save additions.');});
  document.getElementById('btnUIToolkit').onclick=()=>{const url='/ui-toolkit.html'+(project?'?project='+project.id:'');const w=window.open(url,'road-ui-toolkit','width=1500,height=1000');if(!w)status('Allow this app to open the UI Toolkit window.');};

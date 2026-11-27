@@ -3,7 +3,7 @@
  window.createUnitEditor=(host,getContext,showError)=>{
   let units=[],floorRecords=[],busy=false;
   const add=document.createElement('button');add.type='button';add.className='btn secondary';add.textContent='Add unit / apartment';
-  const visual=document.createElement('button');visual.type='button';visual.className='btn primary';visual.textContent='Imported Building Setup · floors & units';
+  const visual=document.createElement('button');visual.type='button';visual.className='btn primary';visual.textContent='Floors & units…';
   const savedNote=document.createElement('p');savedNote.className='note';const list=document.createElement('div');host.append(visual,savedNote,list,add);
   const floors=()=>getContext()?.storeys?.filter(s=>s.kind==='floor')||[];
   const upload=async file=>{if(file.size>5*1048576)throw new Error('Images must be smaller than 5 MB.');const body=new FormData();body.append('file',file);const r=await fetch('/api/property-images',{method:'POST',body});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Image upload failed');return d.id;};
@@ -40,7 +40,7 @@
    });add.disabled=busy;
   }
   add.onclick=()=>{const context=getContext()||{},storeys=floors(),floor=floorRecords[0]?.number||1,assigned=new Set(units.filter(u=>u.floor===floor).flatMap(u=>u.room_ids)),w=context.width_m||10,d=context.depth_m||10;units.push({id:'unit_'+crypto.randomUUID().replaceAll('-',''),number:String(units.length+1),floor,floor_id:storeys[0]?.id||'',status:'available',room_ids:(storeys[0]?.rooms||[]).map(r=>r.id).filter(id=>!assigned.has(id)),room_count:0,elevation_m:floorRecords[0]?.elevation_m||0,height_m:floorRecords[0]?.height_m||storeys[0]?.height_m||3,bounds:[-w/2,-d/2,w/2,d/2],gallery:[],plan_image:''});render();};
-  visual.onclick=async()=>{if(busy)return;busy=true;render();showError('Analyzing imported geometry…');try{const {openImportedBuildingSetup}=await import('./imported-building-setup.js');const result=await openImportedBuildingSetup(getContext(),units,floorRecords);if(result){units=result.units;floorRecords=result.floors;}showError('');}catch(e){showError(e.message);}finally{busy=false;render();}};
+  visual.onclick=async()=>{if(busy)return;busy=true;render();showError('Opening the floors window…');try{const {openBuildingFloors}=await import('./building-import.js');const saved=await openBuildingFloors(getContext().id);if(saved){units=structuredClone(saved.properties?.units||[]);floorRecords=structuredClone(saved.properties?.floors||[]);}showError('');}catch(e){showError(e.message);}finally{busy=false;render();}};
   return {open(raw,rawFloors=[]){units=structuredClone(raw||[]);floorRecords=structuredClone(rawFloors);for(const u of units){const index=floors().findIndex(s=>s.id===u.floor_id);if(index>=0)u.floor=index+1;}busy=false;render();},read(){
    if(busy)throw new Error('Wait for the unit images to finish uploading.');const used=new Set();
    for(const u of units){if(!u.number.trim()||!Number.isInteger(u.floor)||u.floor<1||u.floor>200)throw new Error('Every unit needs a number and a valid floor.');
