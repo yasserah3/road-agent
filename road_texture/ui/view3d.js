@@ -1050,7 +1050,7 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
     trafficPanel?.setScene('imported_'+result.id,[]);
-    note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. A building's floors are set when it is imported; choose one in Scene layers to see it from above.':'This scene is empty. Use Import objects… to add models to it.');
+    note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Floors are set when a building is imported; choose one in Scene layers to see it from above.':'This scene is empty. Use Import objects… to add models to it.');
     // the page's look layer (polish.js) ends its "opening" state on this, empty scenes included
     window.dispatchEvent(new CustomEvent('rta-scene-shown',{detail:{id:result.id,name:result.name,objects:result.objects||0}}));
   }catch(error){window.dispatchEvent(new CustomEvent('rta-scene-failed',{detail:{id:result?.id,message:error.message}}));throw error;}
