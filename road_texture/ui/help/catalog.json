@@ -516,7 +516,7 @@
   "text": "Open the scene's layers window."
  },
  "openParallaxMaps": {
-  "text": "Rooms behind the glass. The window flies the camera to the hero view and every glass surface glows blue. Click a glass in the view, pick a room map, then Assign. Glass with no map stays plain glass. Import wParallax EXR maps (or PNG / JPG in the same 3 x 3 layout): the day and night files of one map become one card, and the switch on its picture shows the night version. S, M or L in the file name sets the room depth. The camera button flies to the hero view; the pin saves the current view as this scene's hero view. Maps are kept in this browser and go into the HTML export with the glass that uses them."
+  "text": "Rooms behind the glass. The camera flies to the hero view and every glass surface glows blue. Click a glass in the view, click a map, then Assign. Import wParallax EXR maps (or PNG / JPG in the same layout): the day and night files of one map become one card, and the switch on its picture shows the night version. Glass with no map stays plain glass."
  },
  "btnReflectionProbes": {
   "text": "Open the reflection probes settings."
