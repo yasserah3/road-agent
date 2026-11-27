@@ -145,7 +145,9 @@ def building_floors(spec,parts,building_parts,base_y,height):
             if any(p not in building_parts for p in ids):raise ValueError(f'Floor {k} uses pieces from outside this building.')
             if used.intersection(ids):raise ValueError(f'Floor {k} uses an object already picked for another floor.')
             used.update(ids);lo=min(parts[p]['base'] for p in ids);hi=max(parts[p]['top'] for p in ids)
-            floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round(max(0.,lo-base_y),3),'height_m':round(max(.05,hi-lo),3),
+            # an Auto floor is named after its object or group unless named otherwise
+            label=str(row.get('label') or '').strip()[:100] if isinstance(row,dict) else ''
+            floor={'number':k,'name':(str(row.get('name') or '').strip()[:100] or label or name(row,k)),'kind':'floor','elevation_m':round(max(0.,lo-base_y),3),'height_m':round(max(.05,hi-lo),3),
                    'nodes':sorted({int(parts[p]['node']) for p in ids}),'source':'group' if row.get('type')=='group' else 'object','source_name':str(row.get('label') or '')[:160]}
             if colour(row):floor['color']=colour(row)
             floors.append(floor)
