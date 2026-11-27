@@ -1738,7 +1738,6 @@ function staleCheck(){
 }
 
 function prepare(root){
-  windowGlow(root);
   // roads close to each other in height are kept apart in depth, the textures kept
   // sharp at grazing angles, and the objects, sidewalks and kerbs cast shadows
   const aniso = renderer.capabilities.getMaxAnisotropy();
@@ -1776,6 +1775,8 @@ function prepare(root){
     }
   });
   applyWet(root);
+  // the rooms behind the glass last: their step goes on top of the bake and texture steps above
+  windowGlow(root);
 }
 
 // Wet roads: water darkens the surfaces (paint less, it soaks up little), makes them

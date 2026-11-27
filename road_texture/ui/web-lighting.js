@@ -436,8 +436,10 @@ vec3 rtaInterior(vec3 P, vec3 N, vec3 eye, out float ok){
 }
 // patched materials, in memory (a flag in userData would be exported, and the viewer would then
 // take the glass for patched already and draw no rooms)
-const interiorPatched = new WeakSet();
-export const hasInterior = material => interiorPatched.has(material);
+// A patch that chains onto this one keeps its tag in the cache key; one that replaces it (the 3D
+// tab's bake step) drops the tag, and the material is wrapped again.
+const interiorPatched = new WeakSet(), ROOM_TAG = '|rta-interior-v3-';
+export const hasInterior = material => interiorPatched.has(material) && String(material.customProgramCacheKey?.call(material) || '').includes(ROOM_TAG);
 // each glass material's own rooms: ids, maps and uniforms
 const roomState = new WeakMap();
 function roomsOf(material) {
@@ -451,13 +453,13 @@ function roomsOf(material) {
 }
 export const roomsOfMaterial = material => [...(roomState.get(material)?.ids || [])];
 function interiorShader(material) {
-  if (interiorPatched.has(material)) return;
+  if (hasInterior(material)) return;
   const before = material.onBeforeCompile, key = material.customProgramCacheKey;
-  interiorPatched.add(material); delete material.userData.rtaInterior;
+  delete material.userData.rtaInterior;
   material.onBeforeCompile = function (shader, r) {
     before?.call(this, shader, r);
     const s = roomsOf(this), maps = s.maps.length;
-    if (!maps || !shader.fragmentShader.includes('#include <opaque_fragment>')) return;
+    if (!maps || !shader.fragmentShader.includes('#include <opaque_fragment>') || shader.fragmentShader.includes('vec3 rtaInterior(')) return;   // once per shader
     Object.assign(shader.uniforms, {rtaInteriorLight: INTERIOR.light, rtaInteriorScale: interiorScale, rtaLayers: INTERIOR.layers, ...s.u});
     shader.vertexShader = 'varying vec3 vRtaWorld;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       vec4 rtaW = vec4(transformed, 1.0);
@@ -475,7 +477,8 @@ function interiorShader(material) {
         gl_FragColor.a = mix(gl_FragColor.a, 1.0, rtaOk);
       }`);
   };
-  material.customProgramCacheKey = function () { return (key ? key.call(this) : '') + '|rta-interior-v3-' + roomsOf(this).maps.length; };
+  material.customProgramCacheKey = function () { const k = key ? String(key.call(this)) : ''; return k.includes(ROOM_TAG) ? k : k + ROOM_TAG + roomsOf(this).maps.length; };
+  interiorPatched.add(material);
   material.needsUpdate = true;
 }
 const interiorMaterials = new Set();

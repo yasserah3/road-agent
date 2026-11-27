@@ -60,6 +60,19 @@ test('glass surfaces sharing a material keep their own maps', () => {
   assert.doesNotMatch(shaderOf(panes[3].material).fragmentShader, /rtaInterior/, 'a map not in the library: no room');
 });
 
+test('a patch that replaces the glass shader later keeps the rooms (wrapped again)', () => {
+  const glass = Object.assign(new THREE.MeshStandardMaterial(), {name: 'Glass'}), pane = new THREE.Mesh(new THREE.BoxGeometry(), glass), root = new THREE.Group(); root.add(pane);
+  setRoomLibrary([{id: 'a', day: tex(), depth: 1}]); pane.userData.rta_rooms = ['a'];
+  setWindowGlow(THREE, root, 0);
+  // like the bake step: its own shader step and cache key, the earlier ones dropped
+  glass.onBeforeCompile = sh => { sh.fragmentShader = '// bake\n' + sh.fragmentShader; }; glass.customProgramCacheKey = () => 'bakeable';
+  assert.ok(!hasInterior(glass));
+  setWindowGlow(THREE, root, 0);
+  const sh = shaderOf(glass);
+  assert.ok(hasInterior(glass)); assert.match(sh.fragmentShader, /\/\/ bake/); assert.match(sh.fragmentShader, /rtaInterior\(/);
+  assert.match(glass.customProgramCacheKey(), /^bakeable\|rta-interior/);
+});
+
 test('day and night files of one wParallax map make one package', () => {
   const a = parsePackageName('wP_Rooms_v1_R00_S_night_3k.exr'), b = parsePackageName('wP_Rooms_v1_R00_S_day_3k.exr');
   assert.equal(a.id, b.id); assert.equal(a.time, 'night'); assert.equal(b.time, 'day');
