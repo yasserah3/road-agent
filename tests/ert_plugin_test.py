@@ -283,6 +283,28 @@ class Window(unittest.TestCase):
         self.assertEqual(ground.state, 'ready')
 
 
+@unittest.skipUnless(HAVE_QT, 'PySide6 is not installed')
+class HostThemes(unittest.TestCase):
+    """Inside 3ds Max the window takes its neutrals from 3ds Max's palette; every word colour still
+    reads at 4.5:1 or more on the surfaces it is drawn on, dark theme or light."""
+
+    def test_text_contrast_in_dark_and_light_themes(self):
+        import importlib
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6 import QtGui, QtWidgets
+        QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        from RoadAgentERT import ui
+        for window, base, text in [('#444444', '#2b2b2b', '#dcdcdc'), ('#3a3a3a', '#262626', '#c8c8c8'), ('#d6d6d6', '#f2f2f2', '#141414'), ('#bebebe', '#e4e4e4', '#202020'), ('#363636', '#2a2a2a', '#e8e8ec')]:
+            importlib.reload(ui)
+            palette = QtGui.QPalette()
+            for role, colour in ((QtGui.QPalette.Window, window), (QtGui.QPalette.Base, base), (QtGui.QPalette.WindowText, text)):
+                palette.setColor(role, QtGui.QColor(colour))
+            ui.adopt_host_palette(palette)
+            for key, grounds in ui.TEXT_ON.items():
+                for ground in grounds:
+                    self.assertGreaterEqual(ui.contrast(ui.C[key], ui.C[ground]), 4.5, (window, key, ground))
+
+
 class Package(unittest.TestCase):
     def test_bundle_parts(self):
         bundle = ROOT / 'plugins/3dsmax/RoadAgentERT.bundle'

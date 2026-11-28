@@ -29,7 +29,43 @@ C = {
     'ink': '#e8e8ec', 'muted': '#a9abb3', 'faint': '#8d8f98',
     'indigo': '#6366f1', 'indigo_ink': '#a5b4fc', 'focus': '#818cf8', 'cyan': '#22d3ee', 'coral': '#f87171', 'amber': '#fbbf24',
     'coral_text': '#fca5a5',      # coral words: 4.5:1 or more on the cards (the marker keeps #f87171)
+    'amber_line': '#6b5a2a',
 }
+TEXT_ON = {   # each colour used for words, and the surfaces it is drawn on
+    'ink': ('ground', 'surface', 'raised', 'field'), 'muted': ('ground', 'surface', 'field'),
+    'indigo_ink': ('ground', 'surface'), 'amber': ('ground', 'surface'), 'coral_text': ('ground', 'surface'),
+}
+
+
+def luminance(colour):
+    c = QtGui.QColor(colour)
+    channel = lambda v: v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+    return .2126 * channel(c.redF()) + .7152 * channel(c.greenF()) + .0722 * channel(c.blueF())
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)))
+    return (lb + .05) / (la + .05)
+
+
+def legible(colour, grounds, target=4.5):
+    """The colour, stepped towards white (on dark grounds) or black (on light ones) until it reads at
+    target:1 or more on every ground it is drawn on."""
+    c = QtGui.QColor(colour)
+    dark = luminance(grounds[0]) < .18
+    goal = QtGui.QColor('#ffffff' if dark else '#000000')
+    for k in range(0, 101, 2):
+        candidate = mix(c, goal, k / 100.0)
+        if min(contrast(candidate, g) for g in grounds) >= target:
+            return candidate
+    return goal.name()
+
+
+def guard_contrast():
+    """Every word colour at 4.5:1 or more on its surfaces, whatever palette 3ds Max hands over."""
+    for key, grounds in TEXT_ON.items():
+        C[key] = legible(C[key], [C[g] for g in grounds])
+    C['amber_line'] = mix(QtGui.QColor(C['amber']), QtGui.QColor(C['ground']), .55)
 
 
 def mix(a, b, k):
@@ -43,13 +79,14 @@ def adopt_host_palette(palette):
     base = palette.color(QtGui.QPalette.Base)
     text = palette.color(QtGui.QPalette.WindowText)
     dark = window.lightnessF() < .5
-    step = lambda c, k: c.lighter(int(100 + k)) if dark else c.darker(int(100 + k))
+    step = lambda c, k: c.lighter(int(100 + k)) if dark else QtGui.QColor(mix(c, QtGui.QColor('#ffffff'), k / 160.0))
     C.update(ground=window.name(), surface=step(window, 12).name(), raised=step(window, 28).name(), field=base.name(),
-             line=step(window, 52).name(), line_soft=step(window, 26).name(), ink=text.name(),
+             line=(step(window, 52) if dark else window.darker(135)).name(), line_soft=(step(window, 26) if dark else window.darker(115)).name(), ink=text.name(),
              muted=mix(text, window, .38), faint=mix(text, window, .55))
     if not dark:
-        # a light theme: the accents' darker steps, so words in them stay at 4.5:1 or more
+        # a light theme: the accents' darker steps (the guard below takes them further where needed)
         C.update(indigo_ink='#4338ca', focus='#4f46e5', cyan='#0e7490', coral='#dc2626', coral_text='#b91c1c', amber='#b45309')
+    guard_contrast()
 
 
 GRADIENT = 'qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #4f46e5, stop:0.55 #2563eb, stop:1 #0e7490)'
@@ -62,7 +99,7 @@ QLabel, QCheckBox, QSpinBox, QLineEdit { color: %(ink)s; }
 #ertRoot QScrollArea, #ertRoot #stack { background: transparent; border: none; }
 #ertTitle { font-size: 13px; font-weight: 600; }
 #ertRenderer { color: %(muted)s; font-size: 11px; padding: 2px 8px; border: 1px solid %(line)s; border-radius: 9px; }
-#ertRenderer[warn="true"] { color: %(amber)s; border-color: #6b5a2a; }
+#ertRenderer[warn="true"] { color: %(amber)s; border-color: %(amber_line)s; }
 #muted, QLabel[role="muted"] { color: %(muted)s; font-size: 11px; }
 QLabel[role="label"] { color: %(muted)s; }
 #floorName { font-size: 12px; font-weight: 500; }
