@@ -364,13 +364,14 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const coarse=()=>typeof matchMedia==='function'&&(matchMedia('(pointer: coarse)').matches||matchMedia('(any-pointer: coarse)').matches);
   const walkStick=show=>{
     // phones: the floor's panel (a bottom sheet) steps aside while walking; a small pill at the top exits
-    if(coarse()&&chosen){panel.hidden=!!show;}
+    if(coarse()&&chosen){panel.hidden=!!show;document.body.classList.toggle('rta-unit-walk',!!show);}
     if(show&&!stick&&coarse()){
       const style=document.createElement('style');style.textContent=`#walkStick{position:fixed;left:max(20px,env(safe-area-inset-left));bottom:calc(max(20px,env(safe-area-inset-bottom)) + 92px);z-index:40;width:92px;height:92px;border-radius:50%;
   border:1px solid rgba(255,255,255,.3);background:radial-gradient(circle,rgba(15,23,42,.08),rgba(15,23,42,.3));-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);touch-action:none;user-select:none;-webkit-user-select:none;opacity:.82;transition:opacity .2s}
 #walkStick[hidden]{display:none}#walkStick.on{opacity:1}
-#walkExit{position:fixed;top:calc(max(14px,env(safe-area-inset-top)) + 4px);left:50%;transform:translateX(-50%);z-index:40;height:34px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.3);background:rgba(15,23,42,.42);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);color:#fff;font:500 13px/1 system-ui,sans-serif;opacity:.85}
+#walkExit{position:fixed;right:max(20px,env(safe-area-inset-right));bottom:calc(max(20px,env(safe-area-inset-bottom)) + 121px);z-index:40;height:34px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.3);background:rgba(15,23,42,.42);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);color:#fff;font:500 13px/1 system-ui,sans-serif;opacity:.85}
 #walkExit[hidden]{display:none}
+body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
 #walkStick i{position:absolute;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;border-radius:50%;background:rgba(255,255,255,.5);box-shadow:0 1px 5px rgba(2,6,23,.35);transition:transform .16s ease-out}
 #walkStick.on i{transition:none;background:rgba(255,255,255,.68)}
 @media (prefers-reduced-motion:reduce){#walkStick,#walkStick i{transition:none}}`;
