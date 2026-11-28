@@ -73,7 +73,7 @@ class Renderers(unittest.TestCase):
     def test_maps_offered_only_when_3ds_max_has_the_element(self):
         allowed = R.available('vray', lambda n: n != 'VRayDirt')
         self.assertIsNone(allowed['lighting'])
-        self.assertIn('VRayDirt', allowed['ambient_occlusion'])
+        self.assertIn("can't bake ambient occlusion", allowed['ambient_occlusion']); self.assertEqual(R.needs('vray', 'ambient_occlusion'), 'Needs VRayExtraTex and VRayDirt')
         self.assertTrue(all(v and 'Arnold' in v for v in R.available('arnold', lambda n: True).values()))
 
 
@@ -165,7 +165,7 @@ class FloorBake(unittest.TestCase):
             from RoadAgentERT import max_host
             host = max_host.MaxHost()
             self.assertEqual(host.renderer(), ('vray', 'V-Ray 7'))
-            self.assertIn('VRayDirt', host.available_maps()['ambient_occlusion'])
+            self.assertIn("can't bake ambient occlusion", host.available_maps()['ambient_occlusion'])
             p = M.Project()
             p.floors[0].add('walls', [M.ObjectRef(11, 'Wall 01')], p)
             p.floors[0].add('interiors', [M.ObjectRef(12, 'Table')], p)

@@ -17,7 +17,7 @@ except ImportError:  # 3ds Max 2022-2024
     from PySide2 import QtCore, QtGui, QtWidgets
 
 from .model import DETAIL, GROUP_LABELS, GROUPS, MAX_FLOORS, Project, duplicate_names, map_size
-from .renderers import MAP_HINTS, MAP_LABELS, MAPS
+from .renderers import MAP_HINTS, MAP_LABELS, MAPS, needs
 
 Qt = QtCore.Qt
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,10 +25,24 @@ FONTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'fonts')
 
 # Road Agent's family colours on 3ds Max's own dark neutrals
 C = {
-    'ground': '#333437', 'surface': '#3b3c40', 'raised': '#45464b', 'field': '#27282b', 'line': '#4b4d53', 'line_soft': '#3f4045',
+    'ground': '#363636', 'surface': '#3e3e3e', 'raised': '#484848', 'field': '#2a2a2a', 'line': '#565656', 'line_soft': '#444444',
     'ink': '#e8e8ec', 'muted': '#a9abb3', 'faint': '#8d8f98',
     'indigo': '#6366f1', 'indigo_ink': '#a5b4fc', 'focus': '#818cf8', 'cyan': '#22d3ee', 'coral': '#f87171', 'amber': '#fbbf24',
 }
+
+
+def adopt_host_palette(palette):
+    """The neutrals from 3ds Max's own palette (its dark or light theme); the Road Agent accents stay."""
+    window = palette.color(QtGui.QPalette.Window)
+    base = palette.color(QtGui.QPalette.Base)
+    text = palette.color(QtGui.QPalette.WindowText)
+    dark = window.lightnessF() < .5
+    step = lambda c, k: c.lighter(int(100 + k)) if dark else c.darker(int(100 + k))
+    C.update(ground=window.name(), surface=step(window, 12).name(), raised=step(window, 28).name(), field=base.name(),
+             line=step(window, 52).name(), line_soft=step(window, 26).name(), ink=text.name(),
+             muted=QtGui.QColor(text).darker(150 if dark else 60).name(), faint=QtGui.QColor(text).darker(190 if dark else 40).name())
+
+
 GRADIENT = 'qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #4f46e5, stop:0.55 #2563eb, stop:1 #0e7490)'
 GRADIENT_HOVER = 'qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #5b52f0, stop:0.55 #3170f0, stop:1 #13859f)'
 FAMILY = 'IBM Plex Sans'
@@ -47,6 +61,7 @@ QLabel[role="label"] { color: %(muted)s; }
 #floorMeta[state="baking"] { color: %(indigo_ink)s; }
 #floorMeta[state="baked"] { color: %(ink)s; }
 #floorMeta[state="failed"] { color: %(coral)s; }
+#floorWarn { color: %(amber)s; font-size: 11px; }
 #floorCard { background: %(surface)s; border: 1px solid %(line_soft)s; border-radius: 8px; }
 #floorCard[open="true"] { border-color: %(line)s; }
 #groupRow { background: transparent; border-top: 1px solid %(line_soft)s; }
@@ -56,10 +71,10 @@ QPushButton { background: %(raised)s; border: 1px solid %(line)s; border-radius:
 QPushButton:hover { border-color: %(indigo_ink)s; }
 QPushButton:pressed { background: %(field)s; }
 QPushButton:focus { outline: none; border: 2px solid %(focus)s; padding: 3px 9px; }
-QPushButton:disabled { color: %(faint)s; background: %(surface)s; border-color: %(line_soft)s; }
+QPushButton:disabled { color: %(faint)s; background: transparent; border: 1px dashed %(line)s; }
 QPushButton[kind="primary"] { background: %(gradient)s; border: 1px solid #4f46e5; color: white; font-weight: 600; padding: 6px 16px; }
 QPushButton[kind="primary"]:hover { background: %(gradient_hover)s; }
-QPushButton[kind="primary"]:disabled { background: %(raised)s; border-color: %(line)s; color: %(faint)s; }
+QPushButton[kind="primary"]:disabled { background: rgba(99,102,241,.12); border: 1px dashed %(indigo_ink)s; color: %(indigo_ink)s; }
 QPushButton[kind="small"] { padding: 2px 8px; font-size: 11px; min-height: 16px; }
 QPushButton[kind="small"]:focus { padding: 1px 7px; }
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 2px; }
@@ -281,44 +296,57 @@ class Stepper(QtWidgets.QWidget):
 
 
 # ------------------------------------------------------------ the elevation rail
-class Rail(QtWidgets.QWidget):
-    """The floor's piece of the building's section line: a level marker (the architect's datum, a
-    small triangle on a line) at the floor's row, and the line going down to the floor below. The
-    line fills with the bake's gradient while the floor bakes."""
-    WIDTH = 26
+GUTTER = 28
 
-    def __init__(self, card):
-        super().__init__(card)
-        self.card = card
-        self.setFixedWidth(self.WIDTH)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+class SectionStack(QtWidgets.QWidget):
+    """The floors and the building's section line beside them: one line from the top floor's level
+    marker (the architect's datum: a small triangle on a short line) down past every floor to the
+    hatched ground under the ground floor. While a floor bakes, its piece of the line (from its
+    marker to the floor below) fills with the bake's gradient."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.setObjectName('stack')
 
     def paintEvent(self, _):
-        f = self.card.floor
+        cards = [c for c in self.window.cards if c.isVisible()]
+        if not cards:
+            return
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing)
-        x = self.WIDTH / 2.0
-        h = self.height()
-        y = 19.0
-        # the line from this floor's level down to the next floor
-        base = QtGui.QColor(C['line'])
-        p.setPen(QtGui.QPen(base, 1.4))
-        top = 0 if not self.card.is_top else y
-        p.drawLine(QtCore.QPointF(x, top), QtCore.QPointF(x, h))
-        if f.state == 'baking':
-            grad = QtGui.QLinearGradient(0, y, 0, h)
+        x = GUTTER / 2.0
+        marks = [c.y() + c.head_centre() for c in cards]
+        ground = cards[-1].geometry().bottom() + 8.0
+        p.setPen(QtGui.QPen(QtGui.QColor(C['line']), 1.4))
+        p.drawLine(QtCore.QPointF(x, marks[0]), QtCore.QPointF(x, ground))
+        for i, card in enumerate(cards):
+            f = card.floor
+            if f.state != 'baking':
+                continue
+            below = marks[i + 1] if i + 1 < len(marks) else ground
+            grad = QtGui.QLinearGradient(0, marks[i], 0, below)
             grad.setColorAt(0, QtGui.QColor('#4f46e5'))
             grad.setColorAt(.55, QtGui.QColor('#2563eb'))
             grad.setColorAt(1, QtGui.QColor('#0e7490'))
-            p.setPen(QtGui.QPen(QtGui.QBrush(grad), 2.4, Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(QtCore.QPointF(x, y), QtCore.QPointF(x, y + (h - y) * max(.04, f.progress)))
-        # the level marker: a small downward triangle sitting on a short datum line
-        colour = {'baked': C['cyan'], 'failed': C['coral'], 'baking': C['indigo_ink'], 'empty': C['faint']}.get(f.state, C['indigo_ink'])
-        p.setPen(QtGui.QPen(QtGui.QColor(colour), 1.4))
-        p.drawLine(QtCore.QPointF(x - 7, y), QtCore.QPointF(x + 7, y))
-        tri = QtGui.QPolygonF([QtCore.QPointF(x - 4.5, y - 7), QtCore.QPointF(x + 4.5, y - 7), QtCore.QPointF(x, y - .8)])
-        p.setBrush(QtGui.QColor(colour) if f.state in ('baked', 'baking') else QtGui.QColor(C['surface']))
-        p.drawPolygon(tri)
+            p.setPen(QtGui.QPen(QtGui.QBrush(grad), 2.6, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QtCore.QPointF(x, marks[i]), QtCore.QPointF(x, marks[i] + (below - marks[i]) * max(.04, f.progress)))
+        # the ground: a line with the section's hatching under it
+        p.setPen(QtGui.QPen(QtGui.QColor(C['muted']), 1.4))
+        p.drawLine(QtCore.QPointF(x - 10, ground), QtCore.QPointF(x + 10, ground))
+        p.setPen(QtGui.QPen(QtGui.QColor(C['line']), 1.0))
+        for k in range(5):
+            hx = x - 9 + k * 4.5
+            p.drawLine(QtCore.QPointF(hx, ground + 1), QtCore.QPointF(hx - 3.5, ground + 5))
+        for y, card in zip(marks, cards):
+            state = card.floor.state
+            stopped = state == 'failed' and card.floor.message == 'stopped'
+            colour = C['faint'] if stopped or state == 'empty' else {'baked': C['cyan'], 'failed': C['coral'], 'baking': C['indigo_ink']}.get(state, C['indigo_ink'])
+            p.setPen(QtGui.QPen(QtGui.QColor(colour), 1.4))
+            p.drawLine(QtCore.QPointF(x - 7, y), QtCore.QPointF(x + 7, y))
+            p.setBrush(QtGui.QColor(colour) if state in ('baked', 'baking') else QtGui.QColor(C['ground']))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x - 4.5, y - 7), QtCore.QPointF(x + 4.5, y - 7), QtCore.QPointF(x, y - .8)]))
         p.end()
 
 
@@ -401,10 +429,8 @@ class FloorCard(QtWidgets.QFrame):
         self.window, self.floor, self.is_top = window, floor, is_top
         self.setObjectName('floorCard')
         lay = QtWidgets.QHBoxLayout(self)
-        lay.setContentsMargins(2, 0, 8, 0)
+        lay.setContentsMargins(6, 0, 8, 0)
         lay.setSpacing(0)
-        self.rail = Rail(self)
-        lay.addWidget(self.rail)
         col = QtWidgets.QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
@@ -424,11 +450,13 @@ class FloorCard(QtWidgets.QFrame):
         self.edit.setObjectName('rename')
         self.meta = label('', 'floorMeta')
         shrinkable(self.name)
-        self.meta.setWordWrap(True)
         shrinkable(self.meta)
+        self.warn = label('', 'floorWarn')
+        self.warn.setVisible(False)
         titles.addWidget(self.name)
         titles.addWidget(self.edit)
         titles.addWidget(self.meta)
+        titles.addWidget(self.warn)
         self.bake = button('Bake floor', 'small')
         self.download = tool('download', 'Download this floor\'s .ert file', C['indigo_ink'])
         head.addWidget(self.toggle)
@@ -451,6 +479,9 @@ class FloorCard(QtWidgets.QFrame):
         self.name.mouseDoubleClickEvent = lambda e: self.rename()
         self.edit.editingFinished.connect(self.renamed)
         self.refresh()
+
+    def head_centre(self):
+        return self.toggle.mapTo(self, QtCore.QPoint(0, self.toggle.height() // 2)).y()
 
     def flip(self, show=None):
         show = (not self.body.isVisible()) if show is None else show
@@ -483,27 +514,33 @@ class FloorCard(QtWidgets.QFrame):
         count = f.count
         objects = '%d object%s' % (count, '' if count == 1 else 's') if count else 'No objects yet'
         state = f.state
+        stopped = state == 'failed' and f.message == 'stopped'
         text = {
             'empty': objects,
             'ready': objects + ' · Not baked',
             'baking': f.message or 'Baking…',
             'baked': objects + ' · Baked ' + when(f.baked_at) if f.baked_at else objects + ' · Baked',
-            'failed': 'Not baked: ' + (f.message or 'the bake stopped'),
+            'failed': 'Stopped · not baked' if stopped else 'Bake failed',
         }[state]
-        dups = duplicate_names(self.window.project).get(f.number)
-        self.meta.setText(text if not dups or state == 'baking' else text + ' · %d name%s twice' % (len(dups), '' if len(dups) == 1 else 's'))
-        self.meta.setToolTip(f.message if state == 'failed' else ('Road Agent finds each object by its name, so each name must be used once: ' + ', '.join(dups[:12])) if dups else '')
-        self.meta.setProperty('state', state)
+        self.meta.setText(text)
+        self.meta.setToolTip(f.message if state == 'failed' and not stopped else text)
+        self.meta.setProperty('state', 'ready' if stopped else state)
         restyle(self.meta)
+        dups = duplicate_names(self.window.project).get(f.number)
+        self.warn.setVisible(bool(dups) and state != 'baking')
+        if dups:
+            self.warn.setText('%d duplicate name%s' % (len(dups), '' if len(dups) == 1 else 's'))
+            self.warn.setToolTip('Road Agent finds each object by its name, so each name must be used once on a floor. Rename in 3ds Max: ' + ', '.join(dups[:12]))
         busy = self.window.busy
-        self.bake.setEnabled(count > 0 and not busy)
-        self.bake.setToolTip('Add objects to this floor first' if not count else 'Bake the light on this floor\'s objects (you choose the maps first)')
+        blocked = self.window.blocked
+        self.bake.setEnabled(count > 0 and not busy and not blocked)
+        self.bake.setToolTip(blocked or ('Add objects to this floor first' if not count else 'Bake the light on this floor\'s objects (you choose the maps first)'))
         self.download.setEnabled(state == 'baked' and not busy)
         self.download.setToolTip('Download this floor\'s .ert file' if state == 'baked' else 'Bake this floor first, then download its .ert file')
         for g in self.groups:
             g.refresh()
             g.add.setEnabled(not busy)
-        self.rail.update()
+        self.window.stack.update()
 
 
 # ------------------------------------------------------------ the bake options
@@ -545,6 +582,9 @@ class BakeDialog(QtWidgets.QDialog):
             hint = QtWidgets.QLabel(reason or MAP_HINTS[kind])
             hint.setObjectName('mapHint')
             hint.setProperty('blocked', 'true' if reason else 'false')
+            if reason:
+                hint.setToolTip(needs(fam, kind))
+                check.setToolTip(needs(fam, kind))
             hint.setWordWrap(True)
             hint.setContentsMargins(22, 0, 0, 0)
             hint.setFixedWidth(420 - 32)
@@ -613,6 +653,7 @@ class ERTWindow(QtWidgets.QWidget):
         self.host = host
         self.busy = False
         self.stopping = False
+        self.blocked = ''
         self.setObjectName('ertRoot')
         self.setAttribute(Qt.WA_StyledBackground, True)
         theme(self)
@@ -638,10 +679,9 @@ class ERTWindow(QtWidgets.QWidget):
         self.scroll = QtWidgets.QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.stack = QtWidgets.QWidget()
-        self.stack.setObjectName('stack')
+        self.stack = SectionStack(self)
         self.stack_layout = QtWidgets.QVBoxLayout(self.stack)
-        self.stack_layout.setContentsMargins(0, 0, 2, 0)
+        self.stack_layout.setContentsMargins(GUTTER, 0, 2, 16)
         self.stack_layout.setSpacing(6)
         self.scroll.setWidget(self.stack)
         self.stack.setMinimumWidth(1)
@@ -698,21 +738,24 @@ class ERTWindow(QtWidgets.QWidget):
                 gone(item.widget())
         floors = list(reversed(self.project.floors))       # top floor first, as in the building
         self.cards = []
+        self.stack_layout.addStretch(1)                       # the floors stand on the footer
         for i, floor in enumerate(floors):
             card = FloorCard(self, floor, i == 0)
             self.stack_layout.addWidget(card)
             self.cards.append(card)
-            if floor.number in keep_open:
+            if floor.number in keep_open or (len(floors) == 1 and not floor.count):
                 card.flip(True)
-        self.stack_layout.addStretch(1)
         self.refresh()
+        opened = [c for c in self.cards if c.body.isVisible()]
+        QtCore.QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(opened[-1], 0, 8) if opened else self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum()))
 
     def refresh(self):
         for card in self.cards:
             card.refresh()
         baked = [f for f in self.project.floors if f.state == 'baked']
         bakeable = [f for f in self.project.floors if f.count]
-        self.bake_all.setEnabled(bool(bakeable) and not self.busy)
+        self.bake_all.setEnabled(bool(bakeable) and not self.busy and not self.blocked)
+        self.bake_all.setToolTip(self.blocked or 'Bake every floor that has objects, one after another (you choose the maps first)')
         self.bake_all.setText('Bake all' if len(bakeable) != 1 else 'Bake 1 floor')
         self.download_all.setEnabled(bool(baked) and not self.busy)
         self.stepper.setEnabled(not self.busy)
@@ -720,11 +763,17 @@ class ERTWindow(QtWidgets.QWidget):
     def refresh_renderer(self):
         family, name = self.host.renderer()
         allowed = self.host.available_maps()
-        blocked = all(v is not None for v in allowed.values())
+        self.blocked = next(iter(allowed.values())) if all(v is not None for v in allowed.values()) else ''
         self.renderer.setText(name or 'No renderer')
-        self.renderer.setProperty('warn', 'true' if blocked else 'false')
-        self.renderer.setToolTip(next(iter(allowed.values())) if blocked else 'Bakes with the current renderer, its lights and materials')
+        self.renderer.setProperty('warn', 'true' if self.blocked else 'false')
+        self.renderer.setToolTip(self.blocked or 'Bakes with the current renderer, its lights and materials')
         restyle(self.renderer)
+        if self.blocked:
+            self.say(self.blocked, bad=True)
+        elif self.status.property('renderer'):
+            self.say('')
+        self.status.setProperty('renderer', bool(self.blocked))
+        self.refresh()
 
     def open_floors(self):
         return {c.floor.number for c in self.cards if c.body.isVisible()}
@@ -819,16 +868,17 @@ class ERTWindow(QtWidgets.QWidget):
         self.stop.setEnabled(True)
         total = sum(f.count for f in floors)
         done_before = 0
+        floors_total = len(floors)
         finished, failed = 0, 0
         try:
-            for floor in floors:
+            for k, floor in enumerate(floors, 1):
                 floor.busy, floor.failed, floor.progress, floor.message = True, False, 0.0, ''
                 self.refresh()
 
-                def report(done, count, name, floor=floor, base=done_before):
+                def report(done, count, name, floor=floor, base=done_before, k=k):
                     floor.progress = done / float(max(1, count))
                     floor.message = 'Baking %d of %d · %s' % (min(done + 1, count), count, name) if name else 'Writing the .ert file…'
-                    self.progress_text.setText('%s · %s' % (floor.name, floor.message))
+                    self.progress_text.setText(('%s · floor %d of %d · object %d of %d' % (floor.name, k, floors_total, min(done + 1, count), count)) if name else '%s · writing its .ert file' % floor.name)
                     self.bar.setValue(int(1000 * (base + done) / float(max(1, total))))
                     self.bar.setMaximum(1000)
                     self.refresh()
@@ -907,6 +957,7 @@ def show():
     from qtmax import GetQMaxMainWindow
     from .max_host import MaxHost
     main = GetQMaxMainWindow()
+    adopt_host_palette(main.palette())
     if _dock is not None:
         _dock.show()
         _dock.raise_()
@@ -918,7 +969,7 @@ def show():
     dock.setWidget(window)
     dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
     main.addDockWidget(Qt.RightDockWidgetArea, dock)
-    off = host.on_scene_change(lambda *a: window.reload())
+    off = host.on_scene_change(lambda *a: window.reload(), lambda *a: window.refresh_renderer())
     dock.destroyed.connect(lambda *_: off())
     dock.show()
     _dock = dock

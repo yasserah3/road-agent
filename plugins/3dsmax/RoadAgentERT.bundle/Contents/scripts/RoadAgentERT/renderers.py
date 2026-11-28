@@ -77,5 +77,14 @@ def available(family_name, has_class):
         element = table[kind]
         names = element if isinstance(element, tuple) else (element,)
         missing = [n for n in names if not has_class(n)]
-        out[kind] = None if not missing else '%s has no %s here.' % (FAMILY_NAMES.get(family_name) or 'This renderer', ' / '.join(missing))
+        renderer = FAMILY_NAMES.get(family_name) or 'renderer'
+        out[kind] = None if not missing else 'This %s version can\'t bake %s. Update %s, or choose another map.' % (renderer, MAP_LABELS[kind].lower(), renderer)
     return out
+
+
+def needs(family_name, kind):
+    """The 3ds Max classes a map needs (for a tooltip)."""
+    element = (ELEMENTS.get(family_name) or {}).get(kind)
+    if not element:
+        return ''
+    return 'Needs ' + ' and '.join(element if isinstance(element, tuple) else (element,))

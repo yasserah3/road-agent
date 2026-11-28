@@ -181,13 +181,17 @@ class MaxHost(object):
     def save_state(self, text):
         rt.setAppData(rt.rootNode, APPDATA_ID, text)
 
-    def on_scene_change(self, callback):
-        """callback() when another file is opened, a new scene started or the scene reset."""
+    def on_scene_change(self, callback, renderer_changed=None):
+        """callback() when another file is opened, a new scene started or the scene reset;
+        renderer_changed() when the renderer is changed (the window shows what it can bake)."""
         ids = []
-        for event in ('filePostOpen', 'systemPostNew', 'systemPostReset'):
+        events = [(e, callback) for e in ('filePostOpen', 'systemPostNew', 'systemPostReset')]
+        if renderer_changed:
+            events.append(('postRendererChange', renderer_changed))
+        for event, handler in events:
             ident = rt.Name('RoadAgentERT_' + event)
             rt.callbacks.removeScripts(id=ident)
-            rt.callbacks.addScript(rt.Name(event), callback, id=ident)
+            rt.callbacks.addScript(rt.Name(event), handler, id=ident)
             ids.append(ident)
         return lambda: [rt.callbacks.removeScripts(id=i) for i in ids]
 
