@@ -56,7 +56,7 @@ the model you import into Road Agent (the FBX or GLB exported from the same scen
 ## What the bake does to the scene
 
 Nothing lasting. For each object it:
-1. adds an Unwrap UVW modifier on map channel 3 (flatten mapping);
+1. adds an Unwrap UVW modifier on map channel 66 (flatten mapping), a channel materials do not use;
 2. bakes with Render To Texture;
 3. reads the triangles and their UVs;
 4. removes the modifier again.

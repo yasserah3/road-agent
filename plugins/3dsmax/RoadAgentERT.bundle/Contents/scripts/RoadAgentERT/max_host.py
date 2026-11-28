@@ -4,11 +4,11 @@ Everything that touches 3ds Max is here; the window (ui.py) only calls these met
 are kept in the .max file itself (app data on the scene root), so they come back with the file.
 
 The bake, per object of a floor:
-  1. a temporary Unwrap UVW modifier lays the object's faces flat on map channel 3 (flatten
+  1. a temporary Unwrap UVW modifier lays the object's faces flat on map channel 66 (flatten
      mapping, as Render To Texture's automatic unwrap does);
   2. Render To Texture bakes the chosen maps for that object at its size (from its surface and the
      Detail), with the current renderer, lights and materials;
-  3. its triangles and their channel 3 UVs are read (world space, in metres, y up), the modifier is
+  3. its triangles and their channel 66 UVs are read (world space, in metres, y up), the modifier is
      taken off again and the scene is as it was;
   4. the maps and triangles go into the floor's .ert file (ert_format.py).
 """
@@ -25,7 +25,7 @@ from .model import ObjectRef, map_size
 from .renderers import ELEMENTS, FAMILY_NAMES, available, family
 
 APPDATA_ID = 0x52414552          # "RAER": the floors, on the scene root
-BAKE_CHANNEL = 3
+BAKE_CHANNEL = 66                 # a map channel no material uses: the bake UVs only
 VERSION = '1.0.0'
 
 MXS = r'''
