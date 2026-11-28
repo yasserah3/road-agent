@@ -222,7 +222,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const renderPanel=()=>{
     if(!chosen)return;const list=unitsForFloor(chosen,info,items.indexOf(chosen)),counts=unitCounts(list);panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorMiniSection').hidden=true;$('floorExploreAction').hidden=true;
     $('floorExplorerTitle').textContent=unit?unitLabel(unit):chosen.name;$('floorExplorerSelect').value=chosen.id;$('buildingFloorChoice').value=chosen.id;
-    $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+' · WASD to walk · drag to look · Escape to exit':unit?'Apartment on '+chosen.name:list.length?'Choose an apartment on the plan or in the 3D view.':'No apartments have been assigned to this floor. You can orbit and zoom to inspect it.';
+    $('floorExplorerStatus').textContent=walking?'Inside unit '+unit.number+(coarse()?' · stick to walk · drag to look':' · WASD to walk · drag to look · Escape to exit'):unit?'Apartment on '+chosen.name:list.length?'Choose an apartment on the plan or in the 3D view.':'No apartments have been assigned to this floor. You can orbit and zoom to inspect it.';
     const fields=$('floorUnitFields');fields.replaceChildren();
     if(unit){if(unit.name||unit.price!=null||unit.area_m2!=null){field(fields,'Unit',unitLabel(unit));const base=info?.properties?.currency||'USD',want=currencyShown||base;
       for(const r of unitInfoRows(unit,info?.properties,chosen.name,{currency:want,rates:ratesFor[base]?.rates,loading:ratesFor[base]?.loading}))linkField(fields,r);
@@ -230,7 +230,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     else {field(fields,'Floor number',chosen.number||items.indexOf(chosen)+1);field(fields,'Units',counts.total);field(fields,'Units available',counts.available);field(fields,'Units not available',counts.unavailable);}
     const plan=unit?unitFloorPlan(chosen,unit):chosen.plan;const uploaded=unit?.plan_image&&images[unit.plan_image];$('floorPlanRender').src=uploaded||'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(floorPlanSVG(plan,floorScale(info),unit?unitLabel(unit):chosen.name));$('floorPlanRender').alt=unit?'Floor plan of unit '+unit.number:'Floor plan of '+chosen.name;
     const buttons=$('floorUnitList');buttons.replaceChildren();if(!unit)for(const u of list){const button=document.createElement('button');button.textContent=`${unitLabel(u)} · ${u.status==='available'?'Available':'Not available'}`;button.disabled=moving||walking;button.onclick=()=>selectUnit(u);buttons.append(button);}
-    $('scrollSpeed').disabled=walking;$('floorExplorerSelect').disabled=moving||walking;$('unitExploreAction').disabled=moving;$('unitExploreAction').hidden=!unit||walking;$('unitExitAction').hidden=!walking;$('unitBackAction').hidden=!unit||walking;renderGallery(unit);lockMode();
+    $('scrollSpeed').disabled=walking;$('floorExplorerSelect').disabled=moving||walking;$('unitExploreAction').disabled=moving;$('unitExploreAction').hidden=!unit||walking;$('unitExitAction').hidden=!walking;$('unitBackAction').hidden=!unit||walking;renderGallery(unit);lockMode();walkStick(walking);
   };
   const orbitSettings=()=>{city.controls.enabled=true;city.controls.enableZoom=true;city.controls.mouseButtons.LEFT=THREE.MOUSE.ROTATE;city.controls.minDistance=.8;city.controls.maxDistance=Math.max(30,new THREE.Box3().setFromObject(chosen.root).getSize(new THREE.Vector3()).length()*4);city.controls.maxPolarAngle=Math.PI*.49;};
   // Clear residual orbit momentum without changing the visible starting pose.
@@ -245,7 +245,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(done&&flight===controller){clearGhost();moving=false;orbitSettings();settleOrbit();renderPanel();}
   };
   const reset=()=>{
-    flight?.abort();if(walking)city.pauseRooms?.(false);moving=false;walking=false;clearKeys();removeOverlay();clearGhost();clearUnits();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
+    flight?.abort();if(walking)city.pauseRooms?.(false);moving=false;walking=false;walkStick(false);clearKeys();removeOverlay();clearGhost();clearUnits();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
     for(const [root,visible] of roots)root.visible=visible;roots=[];if(group)group.visible=false;selection.setInteractive?.(true);
     city.controls.enabled=true;city.controls.enableZoom=false;city.controls.mouseButtons.LEFT=null;city.controls.maxPolarAngle=Math.PI;city.controls.minDistance=0;city.camera.clearViewOffset();
     if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();city.controls.maxDistance=saved.maxDistance;city.camera.position.copy(saved.position);city.controls.target.copy(saved.target);city.controls.update();}chosen=null;unit=null;lockMode();
@@ -337,7 +337,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     removeOverlay();city.camera.clearViewOffset();city.camera.near=.035;city.camera.updateProjectionMatrix();const eye=Math.min(1.65,chosen.height_m-.25),position=world(point[0],chosen.elevation_m+eye,point[1]),target=world(point[0]+look[0],chosen.elevation_m+eye,point[1]+look[1]);
     flight?.abort();flight=new AbortController();moving=true;city.controls.enabled=false;renderPanel();
     const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position,target,duration:reduced()?0:1100,signal:flight.signal,onUpdate:ease=>{if(ease>.82&&group?.visible)inside(true);}});
-    if(done){inside(true);moving=false;walking=true;$('speed').disabled=false;$('speed').min=.5;$('speed').max=6;$('speed').step=.1;$('speed').value=2;$('speedValue').textContent='2 m/s';$('status').textContent='WASD walk · Drag to look · Stay inside the selected unit · Escape exits';canvas.tabIndex=0;canvas.focus();city.controls.enabled=false;last=performance.now();renderPanel();}
+    if(done){inside(true);moving=false;walking=true;$('speed').disabled=false;$('speed').min=.5;$('speed').max=6;$('speed').step=.1;$('speed').value=2;$('speedValue').textContent='2 m/s';$('status').textContent=coarse()?'Stick to walk · Drag to look · Stay inside the selected unit':'WASD walk · Drag to look · Stay inside the selected unit · Escape exits';canvas.tabIndex=0;canvas.focus();city.controls.enabled=false;last=performance.now();renderPanel();}
     else if(walking===false&&chosen)inside(false);
   };
   const exitUnit=()=>{flight?.abort();moving=false;walking=false;inside(false);$('speed').disabled=true;$('status').textContent='Drag to orbit the floor · Scroll to zoom · Select a unit to explore';if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();}clearKeys();renderPanel();hero();};
@@ -345,7 +345,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;if(chosen&&!walking)city.controls.zoomSpeed=Number($('scrollSpeed').value)||1;if(boxes.size||pins.length)glowUnits(now,dt);if(!walking||!unit||$('unitGalleryDialog').open)return;
     const forward=city.camera.getWorldDirection(new THREE.Vector3());forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,city.camera.up).normalize(),delta=new THREE.Vector3();
     if(keys.has('w')||keys.has('arrowup'))delta.add(forward);if(keys.has('s')||keys.has('arrowdown'))delta.sub(forward);if(keys.has('a')||keys.has('arrowleft'))delta.sub(right);if(keys.has('d')||keys.has('arrowright'))delta.add(right);
-    if(!delta.lengthSq())return;delta.normalize().multiplyScalar(dt*Math.max(.5,Math.min(6,Number($('speed').value)||2))*(keys.has('shift')?1.5:1));const steps=Math.max(1,Math.ceil(delta.length()/.08));delta.divideScalar(steps);
+    // the phone's stick: how far it is pushed is how fast (keys walk at full pace)
+    let pace=1;if(!delta.lengthSq()&&(joy.x||joy.y)){delta.addScaledVector(forward,-joy.y).addScaledVector(right,joy.x);pace=Math.min(1,Math.hypot(joy.x,joy.y));}
+    if(!delta.lengthSq())return;delta.normalize().multiplyScalar(pace*dt*Math.max(.5,Math.min(6,Number($('speed').value)||2))*(keys.has('shift')?1.5:1));const steps=Math.max(1,Math.ceil(delta.length()/.08));delta.divideScalar(steps);
     for(let i=0;i<steps;i++)for(const axis of ['x','z']){const step=new THREE.Vector3();step[axis]=delta[axis];const next=city.camera.position.clone().add(step),p=local(next);if(!canWalkUnit(chosen.plan,unit,[p.x,p.z])||!hasImportedGround([p.x,p.z]))continue;
       if(info.format!=='building'&&step.lengthSq()){
         // walls and furniture stop the walk: a ray at eye height and one at knee height
@@ -354,6 +356,27 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
         if(blocked)continue;}
       city.camera.position.copy(next);city.controls.target.add(step);
     }
+  };
+  // Phones: a small stick at the bottom left walks while inside a unit (drag anywhere else to look).
+  const joy={x:0,y:0};let stick=null;
+  const coarse=()=>typeof matchMedia==='function'&&(matchMedia('(pointer: coarse)').matches||matchMedia('(any-pointer: coarse)').matches);
+  const walkStick=show=>{
+    if(show&&!stick&&coarse()){
+      const style=document.createElement('style');style.textContent=`#walkStick{position:fixed;left:max(20px,env(safe-area-inset-left));bottom:calc(max(20px,env(safe-area-inset-bottom)) + 92px);z-index:40;width:92px;height:92px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.3);background:radial-gradient(circle,rgba(15,23,42,.08),rgba(15,23,42,.3));-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);touch-action:none;user-select:none;-webkit-user-select:none;opacity:.82;transition:opacity .2s}
+#walkStick[hidden]{display:none}#walkStick.on{opacity:1}
+#walkStick i{position:absolute;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;border-radius:50%;background:rgba(255,255,255,.5);box-shadow:0 1px 5px rgba(2,6,23,.35);transition:transform .16s ease-out}
+#walkStick.on i{transition:none;background:rgba(255,255,255,.68)}
+@media (prefers-reduced-motion:reduce){#walkStick,#walkStick i{transition:none}}`;
+      stick=document.createElement('div');stick.id='walkStick';stick.setAttribute('role','application');stick.setAttribute('aria-label','Walk: push the stick');stick.innerHTML='<i></i>';
+      document.head.append(style);document.body.append(stick);const knob=stick.firstChild,reach=28;let id=null;
+      const set=e=>{const r=stick.getBoundingClientRect();let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);const d=Math.hypot(dx,dy);if(d>reach){dx*=reach/d;dy*=reach/d;}knob.style.transform=`translate(${dx}px,${dy}px)`;const k=Math.hypot(dx,dy)/reach<.12?0:1;joy.x=k*dx/reach;joy.y=k*dy/reach;};
+      const end=()=>{id=null;joy.x=joy.y=0;knob.style.transform='';stick.classList.remove('on');};
+      stick.addEventListener('pointerdown',e=>{id=e.pointerId;stick.setPointerCapture(e.pointerId);stick.classList.add('on');set(e);e.preventDefault();e.stopPropagation();});
+      stick.addEventListener('pointermove',e=>{if(e.pointerId===id)set(e);});stick.addEventListener('pointerup',end);stick.addEventListener('pointercancel',end);stick.addEventListener('lostpointercapture',end);
+      listeners.push(()=>{stick?.remove();style.remove();stick=null;});
+    }
+    if(stick){stick.hidden=!show;if(!show){joy.x=joy.y=0;stick.firstChild.style.transform='';stick.classList.remove('on');}}
   };
   const pick=event=>{const r=canvas.getBoundingClientRect(),mouse=new THREE.Vector2((event.clientX-r.left)/r.width*2-1,-(event.clientY-r.top)/r.height*2+1),ray=new THREE.Raycaster();city.scene.updateMatrixWorld(true);city.camera.updateMatrixWorld();ray.setFromCamera(mouse,city.camera);return ray;};
   listen(canvas,'pointerdown',e=>{
