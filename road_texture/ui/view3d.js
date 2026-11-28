@@ -4232,7 +4232,7 @@ function floorUnits(v,item){
     for(const pin of u.pins||[]){
       const disc=new THREE.Group(),r=.32,
         ring=new THREE.Mesh(new THREE.CircleGeometry(r*1.28,40),new THREE.MeshBasicMaterial({color:lift(0xffffff),transparent:true,opacity:.95,depthTest:false,depthWrite:false})),
-        dot=new THREE.Mesh(new THREE.CircleGeometry(r,40),new THREE.MeshBasicMaterial({color:lift(u.color||room.color||'#60a5fa'),depthTest:false,depthWrite:false}));
+        dot=new THREE.Mesh(new THREE.CircleGeometry(r,40),new THREE.MeshBasicMaterial({color:lift(u.color||room.color||'#60a5fa'),transparent:true,opacity:1,depthTest:false,depthWrite:false}));
       ring.rotation.x=dot.rotation.x=-Math.PI/2;dot.position.y=.005;ring.renderOrder=32;dot.renderOrder=33;disc.add(ring,dot);disc.position.set(pin[0],item.elevation_m+.06,pin[1]);
       disc.traverse(n=>n.userData.walkPin={room,u,pin});v.units.add(disc);v.pins.push(disc);
     }

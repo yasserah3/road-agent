@@ -275,7 +275,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
       for(const pin of u.pins||[]){
         const r=.32/Math.max(scale[0],.01),disc=new THREE.Group();
         const ring=new THREE.Mesh(new THREE.CircleGeometry(r*1.28,40),new THREE.MeshBasicMaterial({color:lift(0xffffff),depthTest:false,depthWrite:false,transparent:true,opacity:.95}));
-        const dot=new THREE.Mesh(new THREE.CircleGeometry(r,40),new THREE.MeshBasicMaterial({color:lift(u.color||'#60a5fa'),depthTest:false,depthWrite:false}));dot.position.y=.005;
+        const dot=new THREE.Mesh(new THREE.CircleGeometry(r,40),new THREE.MeshBasicMaterial({color:lift(u.color||'#60a5fa'),transparent:true,opacity:1,depthTest:false,depthWrite:false}));dot.position.y=.005;
         ring.rotation.x=dot.rotation.x=-Math.PI/2;ring.renderOrder=32;dot.renderOrder=33;disc.add(ring,dot);
         disc.position.set(pin[0]-origin[0],item.elevation_m-origin[1]+.06,pin[1]-origin[2]);disc.applyMatrix4(group.matrixWorld);disc.userData.base=disc.scale.clone();
         disc.traverse(n=>{n.userData.webSelectionOverlay=true;n.userData.walkPin={unit:u,pin};});unitsLayer.add(disc);pins.push(disc);
