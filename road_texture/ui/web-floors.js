@@ -238,10 +238,12 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const hero=async({onUpdate=()=>{},duration=1650}={})=>{
     settleOrbit();
     const fromOffset=city.camera.view?.enabled?city.camera.view.offsetX:0,toOffset=innerWidth>650?-Math.min(370,innerWidth*.33)/2:0;
+    // phones: the floor's panel is a sheet at the bottom; the floor is framed in the space above it
+    const phone=innerWidth<=650,above=phone&&!panel.hidden?Math.max(innerHeight*.3,Math.min(innerHeight,panel.getBoundingClientRect().top||innerHeight)):innerHeight,fromY=city.camera.view?.enabled?city.camera.view.offsetY:0,toY=(innerHeight-above)/2;
     const box=new THREE.Box3().setFromObject(chosen.root),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
-    const aspect=Math.max(.35,(innerWidth-(innerWidth>650?Math.min(360,innerWidth*.35):0))/innerHeight),half=Math.max(size.z,size.x/aspect)/2,r=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.45+size.y;
+    const aspect=Math.max(.35,phone?innerWidth/above:(innerWidth-(innerWidth>650?Math.min(360,innerWidth*.35):0))/innerHeight),half=Math.max(size.z,size.x/aspect)/2,r=half/Math.tan(THREE.MathUtils.degToRad(city.camera.fov)/2)*1.45*(innerHeight/above)+size.y;
     flight?.abort();const controller=new AbortController();flight=controller;moving=true;city.controls.enabled=false;renderPanel();
-    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.03,r,r*.08)),target:center,duration:reduced()?0:duration,signal:controller.signal,onUpdate:(ease,t)=>{city.camera.setViewOffset(innerWidth,innerHeight,fromOffset+(toOffset-fromOffset)*ease,0,innerWidth,innerHeight);onUpdate(ease,t);}});
+    const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position:center.clone().add(new THREE.Vector3(r*.03,r,r*.08)),target:center,duration:reduced()?0:duration,signal:controller.signal,onUpdate:(ease,t)=>{city.camera.setViewOffset(innerWidth,innerHeight,fromOffset+(toOffset-fromOffset)*ease,fromY+(toY-fromY)*ease,innerWidth,innerHeight);onUpdate(ease,t);}});
     if(done&&flight===controller){clearGhost();moving=false;orbitSettings();settleOrbit();renderPanel();}
   };
   const reset=()=>{
@@ -361,22 +363,27 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const joy={x:0,y:0};let stick=null;
   const coarse=()=>typeof matchMedia==='function'&&(matchMedia('(pointer: coarse)').matches||matchMedia('(any-pointer: coarse)').matches);
   const walkStick=show=>{
+    // phones: the floor's panel (a bottom sheet) steps aside while walking; a small pill at the top exits
+    if(coarse()&&chosen){panel.hidden=!!show;}
     if(show&&!stick&&coarse()){
       const style=document.createElement('style');style.textContent=`#walkStick{position:fixed;left:max(20px,env(safe-area-inset-left));bottom:calc(max(20px,env(safe-area-inset-bottom)) + 92px);z-index:40;width:92px;height:92px;border-radius:50%;
   border:1px solid rgba(255,255,255,.3);background:radial-gradient(circle,rgba(15,23,42,.08),rgba(15,23,42,.3));-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);touch-action:none;user-select:none;-webkit-user-select:none;opacity:.82;transition:opacity .2s}
 #walkStick[hidden]{display:none}#walkStick.on{opacity:1}
+#walkExit{position:fixed;top:calc(max(14px,env(safe-area-inset-top)) + 4px);left:50%;transform:translateX(-50%);z-index:40;height:34px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.3);background:rgba(15,23,42,.42);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);color:#fff;font:500 13px/1 system-ui,sans-serif;opacity:.85}
+#walkExit[hidden]{display:none}
 #walkStick i{position:absolute;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;border-radius:50%;background:rgba(255,255,255,.5);box-shadow:0 1px 5px rgba(2,6,23,.35);transition:transform .16s ease-out}
 #walkStick.on i{transition:none;background:rgba(255,255,255,.68)}
 @media (prefers-reduced-motion:reduce){#walkStick,#walkStick i{transition:none}}`;
       stick=document.createElement('div');stick.id='walkStick';stick.setAttribute('role','application');stick.setAttribute('aria-label','Walk: push the stick');stick.innerHTML='<i></i>';
-      document.head.append(style);document.body.append(stick);const knob=stick.firstChild,reach=28;let id=null;
+      const exit=document.createElement('button');exit.id='walkExit';exit.type='button';exit.textContent='Exit unit';exit.onclick=()=>exitUnit();
+      document.head.append(style);document.body.append(stick,exit);const knob=stick.firstChild,reach=28;let id=null;
       const set=e=>{const r=stick.getBoundingClientRect();let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);const d=Math.hypot(dx,dy);if(d>reach){dx*=reach/d;dy*=reach/d;}knob.style.transform=`translate(${dx}px,${dy}px)`;const k=Math.hypot(dx,dy)/reach<.12?0:1;joy.x=k*dx/reach;joy.y=k*dy/reach;};
       const end=()=>{id=null;joy.x=joy.y=0;knob.style.transform='';stick.classList.remove('on');};
       stick.addEventListener('pointerdown',e=>{id=e.pointerId;stick.setPointerCapture(e.pointerId);stick.classList.add('on');set(e);e.preventDefault();e.stopPropagation();});
       stick.addEventListener('pointermove',e=>{if(e.pointerId===id)set(e);});stick.addEventListener('pointerup',end);stick.addEventListener('pointercancel',end);stick.addEventListener('lostpointercapture',end);
-      listeners.push(()=>{stick?.remove();style.remove();stick=null;});
+      listeners.push(()=>{stick?.remove();exit.remove();style.remove();stick=null;});
     }
-    if(stick){stick.hidden=!show;if(!show){joy.x=joy.y=0;stick.firstChild.style.transform='';stick.classList.remove('on');}}
+    if(stick){stick.hidden=!show;document.getElementById('walkExit').hidden=!show;if(!show){joy.x=joy.y=0;stick.firstChild.style.transform='';stick.classList.remove('on');}}
   };
   const pick=event=>{const r=canvas.getBoundingClientRect(),mouse=new THREE.Vector2((event.clientX-r.left)/r.width*2-1,-(event.clientY-r.top)/r.height*2+1),ray=new THREE.Raycaster();city.scene.updateMatrixWorld(true);city.camera.updateMatrixWorld();ray.setFromCamera(mouse,city.camera);return ray;};
   listen(canvas,'pointerdown',e=>{
