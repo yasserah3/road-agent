@@ -4926,6 +4926,8 @@ LA.mount(app,_large_service)
 
 from app import imported_scene as ISC
 ISC.register(app,WORK,OBJECTS,_building_lock,_object_meta,mem)
+from app import baked_ert as BAKED_ERT
+BAKED_ERT.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from starlette.concurrency import run_in_threadpool
 
 # Smart cleanup (app/cleanup.py): automatically a minute after start and when the page reloads or

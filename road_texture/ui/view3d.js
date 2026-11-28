@@ -56,6 +56,8 @@ import { GradePass, lookPanel, DofPass } from './look.js';
 import { captureLook } from './web-look.js';
 import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
 import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot, collectEditableObjects } from './road-material-scope.js';
+import { createBakedLight } from './web-baked.js';
+import { setupBakedErtPanel } from './baked-ert-panel.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -4209,18 +4211,46 @@ function flyCamera(position,target,ms=1400){
   return new Promise(resolve=>{const p0=camera.position.clone(),t0=controls.target.clone(),start=performance.now(),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const step=now=>{const k=still?1:Math.min(1,(now-start)/ms),e=k*k*k*(k*(k*6-15)+10);camera.position.lerpVectors(p0,position,e);controls.target.lerpVectors(t0,target,e);controls.update();if(k<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});
 }
+// Baked ERT (light baked in 3ds Max, ui/web-baked.js): on only while a floor is shown from above
+// (that floor's objects) or a unit is walked through (the unit's objects); off everywhere else, so
+// the building outside has the live sun. The file comes from the server (kept in the browser's
+// cache by its checksum).
+const bakedFloors=new Map();   // object id -> its floors' records ({number -> summary}), fetched once a floor view
+async function bakedRecord(oid,number){
+  if(!bakedFloors.has(oid)){try{const r=await fetch('/api/objects/'+oid+'/baked-ert');bakedFloors.set(oid,r.ok?new Map(((await r.json()).floors||[]).filter(f=>f.baked).map(f=>[f.number,f.baked])):new Map());}catch{bakedFloors.set(oid,new Map());}}
+  return bakedFloors.get(oid).get(number)||null;
+}
+const bakedLight=createBakedLight(THREE,{load:async(oid,number)=>{
+  const record=await bakedRecord(oid,number);if(!record)return null;
+  const r=await fetch('/api/objects/'+oid+'/baked-ert/'+number+'/file?hash='+record.hash);if(!r.ok)throw new Error('the file could not be loaded');
+  return {bytes:new Uint8Array(await r.arrayBuffer()),placement:record.report?.placement,hash:record.hash};
+},onStatus:text=>note(text,true)});
+async function bakeFloorView(v){
+  if(!v||floorView!==v)return;const info=v.node.userData.road_object,item=v.floor;bakedLight.restore();
+  if(v.walk){
+    // the unit's objects only: what stands on its outline, on this floor
+    const pts=v.walk.room.points,xs=pts.map(p=>p[0]),zs=pts.map(p=>p[1]),lo=[Math.min(...xs),Math.min(...zs)],hi=[Math.max(...xs),Math.max(...zs)];
+    const within=b=>b.max.x>=lo[0]-.05&&b.min.x<=hi[0]+.05&&b.max.z>=lo[1]-.05&&b.min.z<=hi[1]+.05&&b.max.y>=item.elevation_m-.05&&b.min.y<=item.elevation_m+item.height_m+.05;
+    return bakedLight.apply({objectId:info.object_id,floor:item.number,root:v.node,frame:v.group.matrixWorld,within});
+  }
+  return bakedLight.apply({objectId:info.object_id,floor:item.number,root:item.root,frame:v.group.matrixWorld});
+}
+setupBakedErtPanel({after:document.getElementById('bakeOn')?.closest('section'),host:document.querySelector('#pane-view3d aside')});
+window.addEventListener('rta-baked-ert-changed',e=>{bakedFloors.delete(e.detail?.object_id);bakedLight.dispose();if(floorView)bakeFloorView(floorView);});
 // The export takes the scene as it is without the 3D tab's floor view: the building whole, its glass
 // with its rooms, the camera from before the floor was opened. Returns what puts the view back.
 function floorViewAside(){
   const v=floorView;if(!v)return ()=>{};
   const keep={node:v.node.visible,group:v.group.visible,position:camera.position.clone(),target:controls.target.clone(),quaternion:camera.quaternion.clone(),near:camera.near};
+  bakedLight.cancel();bakedLight.restore();                             // the export takes the building's own materials
   v.node.visible=v.wasVisible;v.group.visible=false;if(v.walk)pauseRooms(false);
   if(v.saved){camera.position.copy(v.saved.position);controls.target.copy(v.saved.target);if(v.walk)camera.near=v.walk.saved.near;camera.updateProjectionMatrix();camera.lookAt(controls.target);camera.updateMatrixWorld();}
-  return ()=>{if(floorView!==v)return;v.node.visible=keep.node;v.group.visible=keep.group;if(v.walk)pauseRooms(true);camera.position.copy(keep.position);controls.target.copy(keep.target);camera.quaternion.copy(keep.quaternion);camera.near=keep.near;camera.updateProjectionMatrix();camera.updateMatrixWorld();};
+  return ()=>{if(floorView!==v)return;v.node.visible=keep.node;v.group.visible=keep.group;if(v.walk)pauseRooms(true);camera.position.copy(keep.position);controls.target.copy(keep.target);camera.quaternion.copy(keep.quaternion);camera.near=keep.near;camera.updateProjectionMatrix();camera.updateMatrixWorld();bakeFloorView(v);};
 }
 function closeFloorView(fly=true){
   if(!floorView)return;const v=floorView;
   if(v.walk)leaveUnit(false);floorView=null;
+  bakedLight.dispose();                                                 // outside: the live sun again
   scene.remove(v.group);v.group.traverse(n=>{n.geometry?.dispose();[].concat(n.material||[]).forEach(m=>{Object.values(m).forEach(x=>x?.isTexture&&x.dispose());m.dispose();});});
   if(v.node)v.node.visible=v.wasVisible;
   if(fly&&v.saved)flyCamera(v.saved.position,v.saved.target);
@@ -4289,11 +4319,11 @@ async function walkInUnit({room,u,pin}){
   hideInfoCard();v.hotPin=null;v.hover=null;renderer.domElement.style.cursor='';const saved={near:camera.near,position:camera.position.clone(),target:controls.target.clone(),enabled:controls.enabled};
   v.flying=true;controls.enabled=false;await flyCamera(position,target,1100);v.flying=false;if(floorView!==v)return;
   v.walk={room,unit:u,item,eye,saved};camera.near=Math.min(camera.near,.035);camera.updateProjectionMatrix();camera.position.copy(position);camera.lookAt(target);
-  v.node.visible=true;v.group.visible=false;pauseRooms(true);keys.clear();
+  v.node.visible=true;v.group.visible=false;pauseRooms(true);keys.clear();bakeFloorView(v);
   walkButton(true,unitLabel(u));note('Inside '+unitLabel(u)+'. W A S D to walk, drag to look, Esc to leave.');
 }
 function leaveUnit(fly=true){
-  const v=floorView,w=v?.walk;if(!w)return;v.walk=null;pauseRooms(false);v.node.visible=false;v.group.visible=true;
+  const v=floorView,w=v?.walk;if(!w)return;v.walk=null;pauseRooms(false);v.node.visible=false;v.group.visible=true;bakeFloorView(v);
   camera.near=w.saved.near;camera.updateProjectionMatrix();controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()));controls.enabled=w.saved.enabled;walkButton(false);keys.clear();
   if(fly)flyCamera(w.saved.position,w.saved.target);
 }
@@ -4362,7 +4392,7 @@ window.viewBuildingFloor=async(layerId,number)=>{
   v.node.visible=false;renderer.localClippingEnabled=true;
   const at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
   for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=i===item?[plane]:null;m.needsUpdate=true;}});}
-  floorUnits(v,item);
+  floorUnits(v,item);bakeFloorView(v);
   const box=new THREE.Box3().setFromObject(item.root),c=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),r=Math.max(6,Math.max(size.x,size.z)/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*.62);
   await flyCamera(new THREE.Vector3(c.x+r*.03,c.y+r,c.z+r*.08),c);
   return true;

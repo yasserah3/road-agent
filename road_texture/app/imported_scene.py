@@ -350,6 +350,8 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 (plans/(mask+'-mask.png')).unlink(missing_ok=True)
                 (plans/(mask+'-picture.jpg')).unlink(missing_ok=True)
             plan_file.unlink(missing_ok=True)
+        from app import baked_ert as BE
+        for oid in owned|{i.get('object_id') for i in doc.get('removed_items',[])}:BE.delete_building(work,oid)
         shutil.rmtree(root/identity)
 
     @app.post('/api/imported-scenes/{sid}/delete')
@@ -357,6 +359,9 @@ def register(app,work,objects,lock,meta_for,mem=None):
         try:
             with lock:
                 identity=safe(sid);doc=load(identity);check_revision(doc,payload)
+                # the baked light files (Baked ERT) of the scene's buildings go with the scene
+                from app import baked_ert as BE
+                for oid in {i.get('object_id') for i in doc.get('items',[])+doc.get('removed_items',[])}:BE.delete_building(work,oid)
                 if payload.get('delete_files'):
                     purge(identity,doc)
                     return {'deleted':identity,'recoverable':False,'files_deleted':True}

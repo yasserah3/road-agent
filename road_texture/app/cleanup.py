@@ -11,6 +11,7 @@ It removes only what is provably unused or rebuilt on demand:
   - objects that belonged to a scene that no longer exists;
   - scenes deleted with "keep files for recovery": by the header button at once; automatically
     once deleted more than a week ago;
+  - baked light files (baked-ert/<object>) of buildings that no longer exist;
   - generated 3D road models (artifacts/gen_*.glb) of older textures: the three newest are kept,
     the rest go after a week. Building the 3D scene of that texture again makes it again.
 
@@ -42,6 +43,7 @@ CATEGORIES = {
     'orphans': 'Objects of scenes that no longer exist',
     'deleted_scenes': 'Deleted scenes',
     'road_models': 'Old generated 3D road models',
+    'baked_light': 'Baked light of buildings that no longer exist',
 }
 
 
@@ -174,6 +176,12 @@ def plan(work, objects, mode='auto', now=None):
         owner = meta.get('scene_only')
         if isinstance(owner, str) and ID.match(owner) and owner not in scenes and not fresh(entry.path):
             add('orphans', entry.path, str(meta.get('name') or entry.name))
+
+    # baked light files (Baked ERT) of buildings that no longer exist
+    from app import baked_ert as BE
+    for folder in BE.orphans(work, objects):
+        if not fresh(folder):
+            add('baked_light', folder)
 
     # generated 3D road models of older textures (rebuilt when that texture's 3D scene is built)
     artifacts = work / 'artifacts'
