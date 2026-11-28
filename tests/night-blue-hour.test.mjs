@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 registerHooks({resolve(specifier, context, next) { if (specifier === 'three') return {url: new URL('../road_texture/ui/vendor/three/three.module.min.js', import.meta.url).href, shortCircuit: true}; return next(specifier, context); }});
 const THREE = await import('../road_texture/ui/vendor/three/three.module.min.js');
-const {isGlass, setWindowGlow, INTERIOR, NIGHT, hasInterior, setRoomLibrary, roomsOfMaterial} = await import('../road_texture/ui/web-lighting.js');
+const {isGlass, setWindowGlow, INTERIOR, NIGHT, hasInterior, setRoomLibrary, roomsOfMaterial, pauseRooms} = await import('../road_texture/ui/web-lighting.js');
 const {parsePackageName, depthOfSize} = await import('../road_texture/ui/parallax-maps.js');
 
 test('glass is found by what it is or by its name; walls and water are not', () => {
@@ -39,6 +39,15 @@ test('glass gets the rooms assigned to it, lit for the time of day; walls are le
   assert.match(shader.fragmentShader, /vec3 size = vec3\(4\.00, 3\.00, 4\.00\)/);
   assert.match(shader.fragmentShader, /abs\(N\.y\) > 0\.6\) return vec3\(0\.0\)/);
   assert.match(shader.vertexShader, /vRtaWorld = \(modelMatrix \* rtaW\)\.xyz;/);
+});
+
+test('walking inside a unit takes the rooms off the glass, and puts them back after', () => {
+  const glass = Object.assign(new THREE.MeshStandardMaterial(), {name: 'Glass'}), pane = new THREE.Mesh(new THREE.BoxGeometry(), glass), root = new THREE.Group(); root.add(pane);
+  setRoomLibrary([{id: 'w', day: tex(), depth: 1}]); pane.userData.rta_rooms = ['w']; setWindowGlow(THREE, root, 0);
+  const shader = shaderOf(glass); assert.equal(shader.uniforms.rtaRoomOn.value, 1);
+  pauseRooms(true); assert.equal(shader.uniforms.rtaRoomOn.value, 0, 'plain glass while walking');
+  setWindowGlow(THREE, root, 0); assert.equal(shader.uniforms.rtaRoomOn.value, 0, 'the light changing keeps it off');
+  pauseRooms(false); assert.equal(shader.uniforms.rtaRoomOn.value, 1, 'the rooms are back');
 });
 
 test('glass surfaces sharing a material keep their own maps', () => {

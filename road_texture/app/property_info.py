@@ -127,6 +127,10 @@ def clean_units(raw):
             v=number(u.get(key),0,high)
             if v is not None:q[key]=round(v,2)
         if isinstance(u.get('color'),str) and re.fullmatch(r'#[0-9a-fA-F]{6}',u['color']):q['color']=u['color'].lower()
+        # walkthrough start pins inside the unit
+        if isinstance(u.get('pins'),list):
+            pins=[[round(float(p[0]),3),round(float(p[1]),3)] for p in u['pins'][:10] if isinstance(p,list) and len(p)==2 and all(isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and abs(v)<=50000 for v in p)]
+            if pins:q['pins']=pins
         if isinstance(u.get('nodes'),list):
             nodes=[n for n in u['nodes'][:2000] if isinstance(n,int) and not isinstance(n,bool) and 0<=n<=1000000]
             if nodes:q['nodes']=sorted(set(nodes))

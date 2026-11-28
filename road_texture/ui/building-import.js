@@ -155,7 +155,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     const units = props.units || [];
     entry.units.on = !!props.units_on || units.length > 0;
     for (const u of units) {
-      const details = {status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery || []};
+      const details = {status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery || [], pins: u.pins || []};
       if (u.nodes?.length) { const part = partOf[u.nodes[0]]; if (part) entry.units.auto[part] = {name: u.name || u.number, color: u.color || PALETTE[0], ...details}; }
       else if (u.polygon) entry.units.manual.push({id: u.id, floor: u.floor, name: u.name || ('Unit ' + u.number), color: u.color || PALETTE[0], polygon: u.polygon, ...details});
     }
@@ -327,33 +327,52 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   }
   function unitsBar(entry) {
     const wrap = document.createElement('div');
-    wrap.innerHTML = `<div class="bi-units"><label class="bi-check"><input type="checkbox" data-units ${entry.units.on ? 'checked' : ''}> Units</label>${entry.tab === 'manual' && entry.units.on ? '<button type="button" class="bi-btn" data-draw-units>Draw units…</button>' : ''}</div>`;
+    wrap.innerHTML = `<div class="bi-units"><label class="bi-check"><input type="checkbox" data-units ${entry.units.on ? 'checked' : ''}> Units</label>${entry.units.on ? '<button type="button" class="bi-btn" data-draw-units>Units setup…</button>' : ''}</div>`;
     const warning = unitsWarning(entry); if (warning) wrap.insertAdjacentHTML('beforeend', `<p class="bi-note warn" role="note">${esc(warning)}</p>`);
     wrap.querySelector('[data-units]').onchange = e => { entry.units.on = e.target.checked; renderSide(); paint(); };
     const draw = wrap.querySelector('[data-draw-units]'); if (draw) draw.onclick = () => drawUnits(entry);
     return wrap;
   }
   async function drawUnits(entry) {
+    if (entry.tab === 'auto') return autoUnitsSetup(entry);
     const {bands} = manualBands(entry.manual, entry.height);
     const floors = bands.map((b, i) => ({number: b.number, name: entry.manual.rows[i]?.name || 'Floor ' + b.number, elevation_m: entry.base + b.from, height_m: b.to - b.from}));
     const part = new THREE.Group(); for (const p of entry.tree.parts) for (const m of meshesOf.get(p) || []) { const c = m.clone(false); m.updateWorldMatrix(true, false); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); part.add(c); }
-    const result = await openUnitDrawing({root: part, floors, units: entry.units.manual.filter(u => u.floor <= floors.length), title: 'Units · ' + entry.name, start: Math.max(0, focusRow)});
+    const result = await openUnitDrawing({root: part, floors, units: entry.units.manual.filter(u => u.floor <= floors.length), title: 'Units setup · ' + entry.name, start: Math.max(0, focusRow)});
     if (result) { entry.units.manual = result; renderSide(); paint(); }
+  }
+  // Auto: the units are the objects inside the floor groups, shown by their outline from above; here
+  // they get their walkthrough pins (and can be renamed and recoloured)
+  const buildingModel = entry => { const part = new THREE.Group(); for (const p of entry.tree.parts) for (const m of meshesOf.get(p) || []) { const c = m.clone(false); m.updateWorldMatrix(true, false); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); part.add(c); } return part; };
+  async function autoUnitsSetup(entry) {
+    const floors = entry.auto.rows.slice(0, entry.auto.count).map((row, k) => {
+      const parts = sourceOf(entry, row)?.parts || [], lo = Math.min(...parts.map(p => partInfo[p]?.base ?? entry.base)), hi = Math.max(...parts.map(p => partInfo[p]?.top ?? entry.base + entry.height));
+      return {number: k + 1, name: sourceOf(entry, row)?.name || 'Floor ' + (k + 1), elevation_m: lo, height_m: Math.max(.05, hi - lo)};
+    });
+    const units = autoUnits(entry).map(u => ({id: 'a:' + u.part, floor: u.floor, name: u.ref.name, color: u.ref.color, polygon: partOutline(u.part), pins: structuredClone(u.ref.pins || [])}));   // every unit found, even one with no outline from above (it takes no pins)
+    const result = await openUnitDrawing({root: buildingModel(entry), floors, units, title: 'Units setup · ' + entry.name, start: Math.max(0, focusRow), drawable: false});
+    if (!result) return;
+    for (const r of result) { const u = entry.units.auto[r.id.slice(2)]; if (u) Object.assign(u, {name: r.name, color: r.color, pins: r.pins || []}); }
+    renderSide(); paint();
   }
   // ---------------------------------------------------------------- Building info survey
   // a unit's area from above: the outline of its object (Auto) or as drawn (Manual)
-  const hullArea = points => {
-    if (points.length < 3) return 0;
+  const hull = points => {
+    if (points.length < 3) return [];
     points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), half = list => { const h = []; for (const p of list) { while (h.length > 1 && cross(h.at(-2), h.at(-1), p) <= 0) h.pop(); h.push(p); } return h; };
-    const lo = half(points), hi = half(points.slice().reverse()), hull = [...lo.slice(0, -1), ...hi.slice(0, -1)];
-    return Math.abs(hull.reduce((s, p, i) => { const q = hull[(i + 1) % hull.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+    const lo = half(points), hi = half(points.slice().reverse());
+    return [...lo.slice(0, -1), ...hi.slice(0, -1)];
   };
-  const partArea = part => {
+  const hullArea = points => { const h = hull(points); return h.length < 3 ? 0 : Math.abs(h.reduce((s, p, i) => { const q = h[(i + 1) % h.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2); };
+  const partPoints = part => {
     const pts = [], v = new THREE.Vector3();
     for (const m of meshesOf.get(part) || []) { m.updateWorldMatrix(true, false); const a = m.geometry.attributes.position, step = Math.max(1, Math.floor(a.count / 4000)); for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); pts.push([v.x, v.z]); } }
-    return hullArea(pts);
+    return pts;
   };
+  const partArea = part => hullArea(partPoints(part));
+  // an Auto unit's outline from above (the same convex outline the server keeps), in the window's coordinates
+  const partOutline = part => hull(partPoints(part)).map(p => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
   const polygonArea = poly => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
   const round2 = v => Math.round(v * 100) / 100;
   const floorCount = e => e.tab === 'auto' ? e.auto.count : e.manual.count;
@@ -514,7 +533,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   // ---------------------------------------------------------------- result
   function unitsSpec(e) {
     if (!e.units.on) return {on: false};
-    const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery});
+    const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery, pins: u.pins || []});
     if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: [u.part], name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
     return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(u => ({id: u.id, floor: u.floor, name: u.name, color: u.color, polygon: u.polygon, ...details(u)}))};
   }
