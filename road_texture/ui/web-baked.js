@@ -72,9 +72,11 @@ export function transferUVs(THREE,geometry,tri,uv,{tolerance=null}={}){
     const d00=e0x*e0x+e0y*e0y+e0z*e0z,d01=e0x*e1x+e0y*e1y+e0z*e1z,d11=e1x*e1x+e1y*e1y+e1z*e1z,d20=qx*e0x+qy*e0y+qz*e0z,d21=qx*e1x+qy*e1y+qz*e1z,den=d00*d11-d01*d01;
     if(Math.abs(den)<1e-30)return false;const v=(d11*d20-d01*d21)/den,w=(d00*d21-d01*d20)/den;bary[0]=1-v-w;bary[1]=v;bary[2]=w;return true;};
   const seen=new Set();
-  const find=(px,py,pz,nx,ny,nz)=>{
+  // facing the same way (a mirrored object in 3ds Max comes with its faces turned: the second try)
+  const find=(px,py,pz,nx,ny,nz)=>{const t=look(px,py,pz,nx,ny,nz,1);return t>=0?t:look(px,py,pz,nx,ny,nz,-1);};
+  const look=(px,py,pz,nx,ny,nz,facing)=>{
     let best=-1,score=Infinity;seen.clear();
-    const test=t=>{if(seen.has(t))return;seen.add(t);const o=t*9,mx=normal[t*3],my=normal[t*3+1],mz=normal[t*3+2];if(nx*mx+ny*my+nz*mz<.5)return;
+    const test=t=>{if(seen.has(t))return;seen.add(t);const o=t*9,mx=normal[t*3],my=normal[t*3+1],mz=normal[t*3+2];if((nx*mx+ny*my+nz*mz)*facing<.5)return;
       const d=Math.abs((px-tri[o])*mx+(py-tri[o+1])*my+(pz-tri[o+2])*mz);if(d>tol)return;if(!weights(t,px,py,pz))return;
       const outside=Math.max(0,-Math.min(bary[0],bary[1],bary[2]));const s=d+outside*cell*4;if(s<score){score=s;best=t;}};
     const cx=cellOf(px),cy=cellOf(py),cz=cellOf(pz);
