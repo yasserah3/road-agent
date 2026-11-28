@@ -120,7 +120,16 @@ export function transferUVs(THREE,geometry,tri,uv,{tolerance=null}={}){
 // ------------------------------------------------------------ the look while baked
 // complete: the finished look from 3ds Max; otherwise the object's own colours (or the baked
 // diffuse) under the baked light (lighting, else shadows) and ambient occlusion. Lit by nothing else.
-export function bakedMaterial(THREE,original,maps){
+// The bake already holds the finished light as 3ds Max rendered it: the screen should show it as it
+// is, whatever the viewer's exposure and tone curve (AgX) do to live light. The baked colour is
+// sent through the inverse of that curve, so after it the screen shows the baked colour.
+// display: {exposure:{value}, mode:{value}}  mode 0: no tone mapping, 1: AgX, 2: another curve.
+const DISPLAY_GLSL=`uniform float rtaExposure;uniform int rtaToneMode;
+float rtaAgxCurve(float x){float x2=x*x,x4=x2*x2;return 15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+.4298*x2+.1191*x-.00232;}
+float rtaAgxInverse(float y){float p=pow(clamp(y,0.,.999),1./2.2),lo=0.,hi=1.;for(int i=0;i<16;i++){float m=.5*(lo+hi);if(rtaAgxCurve(m)<p)lo=m;else hi=m;}return exp2(.5*(lo+hi)*16.499999-12.47393);}
+vec3 rtaDisplay(vec3 c){if(rtaToneMode==0)return c;if(rtaToneMode==2)return c/max(rtaExposure,1e-6);return vec3(rtaAgxInverse(c.r),rtaAgxInverse(c.g),rtaAgxInverse(c.b))/max(rtaExposure,1e-6);}
+`;
+export function bakedMaterial(THREE,original,maps,display=null){
   const m=original||{},complete=maps.complete,light=maps.lighting||maps.shadows;
   const out=new THREE.MeshBasicMaterial({name:(m.name||'')+' (baked)',color:complete?0xffffff:(m.color?.clone?.()||0xffffff),map:complete||maps.diffuse||m.map||null,
     transparent:!!m.transparent,opacity:m.opacity??1,alphaMap:m.alphaMap||null,alphaTest:m.alphaTest||0,side:m.side??THREE.FrontSide,depthWrite:m.depthWrite??true,vertexColors:!complete&&!!m.vertexColors});
@@ -128,6 +137,11 @@ export function bakedMaterial(THREE,original,maps){
   if(!complete&&light){out.lightMap=light;out.lightMapIntensity=Math.PI;}
   if(!complete&&maps.ambient_occlusion){out.aoMap=maps.ambient_occlusion;out.aoMapIntensity=1;}
   out.userData={rtaBaked:true};
+  if(display){
+    out.onBeforeCompile=shader=>{shader.uniforms.rtaExposure=display.exposure;shader.uniforms.rtaToneMode=display.mode;
+      shader.fragmentShader=DISPLAY_GLSL+shader.fragmentShader.replace('#include <opaque_fragment>','outgoingLight=rtaDisplay(outgoingLight);\n#include <opaque_fragment>');};
+    out.customProgramCacheKey=()=>'rta-baked-display';
+  }
   return out;
 }
 
@@ -150,7 +164,10 @@ function keysOf(mesh,stop){
 // the building's), hash} or null. apply() lays a floor's bake on the meshes under root; restore()
 // takes it off (the meshes get their own geometry and materials back).
 export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}={}){
-  const swapped=new Map();   // mesh -> {geometry, material}
+  const swapped=new Map();   // mesh -> {geometry, material, onBeforeRender}
+  const display={exposure:{value:1},mode:{value:0}};
+  // each baked mesh, just before it is drawn, reads the viewer's exposure and tone curve
+  const follow=renderer=>{display.exposure.value=renderer.toneMappingExposure??1;display.mode.value=renderer.toneMapping===THREE.NoToneMapping?0:renderer.toneMapping===THREE.AgXToneMapping?1:2;};
   let current=null,serial=0;  // the floor whose data is kept: {id, ert, placement, objects, textures, geometries}
   const textures=async(entry,index)=>{
     const object=entry.ert.manifest.objects[index],key=index;if(entry.textures.has(key))return entry.textures.get(key);
@@ -185,15 +202,15 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
     let entry;try{entry=await open(objectId,floor);}catch(error){onStatus('Baked light could not be opened: '+error.message);return {applied:0,error:error.message};}
     if(!entry||token!==serial)return {applied:0};
     const toBuilding=frame.clone().invert(),jobs=[],meshes=[];
-    root.updateWorldMatrix(true,true);
-    root.traverse(n=>{if(n.isMesh&&!n.isInstancedMesh&&!n.isSkinnedMesh&&n.geometry?.getAttribute?.('position')&&!n.userData?.rtaOverlay)meshes.push(n);});
+    const roots=[].concat(root).filter(Boolean);
+    for(const r of roots){r.updateWorldMatrix(true,true);r.traverse(n=>{if(n.isMesh&&!n.isInstancedMesh&&!n.isSkinnedMesh&&n.geometry?.getAttribute?.('position')&&!n.userData?.rtaOverlay)meshes.push(n);});}
     let applied=0,triangles=0,covered=0;
     for(const mesh of meshes){
       if(swapped.has(mesh))continue;
       if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
       const box=mesh.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(toBuilding,mesh.matrixWorld));
       if(within&&!within(box))continue;
-      const match=objectFor(entry,mesh,root,box);if(!match)continue;
+      const match=objectFor(entry,mesh,roots.find(r=>{for(let n=mesh;n;n=n.parent)if(n===r)return true;return false;}),box);if(!match)continue;
       jobs.push((async()=>{
         let done=entry.geometries.get(mesh.uuid);
         if(done===undefined){
@@ -205,9 +222,10 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
         if(!done||token!==serial||swapped.has(mesh))return;
         const maps=await textures(entry,match.index);if(token!==serial||swapped.has(mesh))return;
         // the floor's cut (its clipping plane) stays on the baked look
-        const materials=[].concat(mesh.material).map(m=>{const k=match.index+':'+(m?.uuid||'');let b=entry.materials.get(k);if(!b){b=bakedMaterial(THREE,m,maps);entry.materials.set(k,b);}if(b.clippingPlanes!==(m?.clippingPlanes||null)){b.clippingPlanes=m?.clippingPlanes||null;b.needsUpdate=true;}return b;});
-        swapped.set(mesh,{geometry:mesh.geometry,material:mesh.material});
+        const materials=[].concat(mesh.material).map(m=>{const k=match.index+':'+(m?.uuid||'');let b=entry.materials.get(k);if(!b){b=bakedMaterial(THREE,m,maps,display);entry.materials.set(k,b);}if(b.clippingPlanes!==(m?.clippingPlanes||null)){b.clippingPlanes=m?.clippingPlanes||null;b.needsUpdate=true;}return b;});
+        const own=mesh.onBeforeRender;swapped.set(mesh,{geometry:mesh.geometry,material:mesh.material,onBeforeRender:own});
         mesh.geometry=done.geometry;mesh.material=Array.isArray(mesh.material)?materials:materials[0];
+        mesh.onBeforeRender=function(renderer,...rest){follow(renderer);return own.call(this,renderer,...rest);};
         applied++;triangles+=done.total;covered+=done.matched;
       })().catch(error=>console.warn('Baked light:',match.object.name,error)));
     }
@@ -219,7 +237,7 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
   function restore(root=null){
     for(const [mesh,was] of [...swapped]){
       if(root){let inside=false;for(let n=mesh;n;n=n.parent)if(n===root){inside=true;break;}if(!inside)continue;}
-      mesh.geometry=was.geometry;mesh.material=was.material;swapped.delete(mesh);
+      mesh.geometry=was.geometry;mesh.material=was.material;mesh.onBeforeRender=was.onBeforeRender;swapped.delete(mesh);
     }
   }
   const cancel=()=>{serial++;};

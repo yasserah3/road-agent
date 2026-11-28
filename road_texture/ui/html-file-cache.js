@@ -103,7 +103,7 @@ export async function readCachedWebState(doc,decode,options={}){
  if(!result){status('Opening scene…');result=await decode(doc);if(folder&&key){status('Saving HTML cache…');try{const saved=await cache.write(folder,key,result);cacheMessage=saved?.saved?'HTML cache saved · two files maximum':'Cache not saved: '+(saved?.reason||'Storage unavailable.');}catch(e){cacheMessage='Cache not saved: '+e.message;}}}
  // Loading always succeeds without cache permission; the folder choice needs a click.
  if(env.showDirectoryPicker){
-  const button=doc.createElement('button');button.type='button';button.dataset.roadInternal='';button.textContent=cacheMessage;button.title='Choose the folder containing this HTML. Only two Road Agent cache files are retained, with a bounded total size.';
+  const button=doc.createElement('button');button.type='button';button.dataset.roadInternal='';button.textContent=cacheMessage;button.title='Choose the folder containing this HTML. Only two Road Agent cache files are retained, with a bounded total size; baked light files (Baked ERT) go in a folder of their own beside them.';
   button.onclick=async()=>{button.disabled=true;try{const filename=options.filename||(env.location?.protocol==='file:'?decodeURIComponent((env.location.pathname||'').split('/').pop()):null);folder=await cache.choose(identity,filename);key=await fingerprint();const fresh=await decode(doc);const saved=await cache.write(folder,key,fresh);button.textContent=saved.saved?'HTML cache saved · two files maximum':saved.reason;}catch(e){if(e.name!=='AbortError')button.textContent=e.message;}finally{button.disabled=false;}};
   (doc.querySelector?.('footer')||doc.body).append(button);
  }

@@ -70,7 +70,7 @@ class Format(unittest.TestCase):
 
     def test_plugin_copy_is_identical(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual((root / 'plugins/3dsmax/RoadAgentERT/ert_format.py').read_bytes(), (root / 'road_texture/app/ert_format.py').read_bytes())
+        self.assertEqual((root / 'plugins/3dsmax/RoadAgentERT.bundle/Contents/scripts/RoadAgentERT/ert_format.py').read_bytes(), (root / 'road_texture/app/ert_format.py').read_bytes())
 
 
 class Placing(unittest.TestCase):

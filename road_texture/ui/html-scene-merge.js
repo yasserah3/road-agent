@@ -16,9 +16,10 @@ export function mergeHTMLAssets(base,incoming,root,key){
  for(const [id,entry] of Object.entries(incoming.floorCatalog||{})){
   const copied={...entry,floors:(entry.floors||[]).map(floor=>({...floor,...(floor.scene?{scene:{...floor.scene,images:(floor.scene.images||[]).map(image=>({...image,...(typeof image.url==='string'&&image.url.startsWith('floor-image:')?{url:'floor-image:'+(imageKeys.get(image.url.slice(12))||image.url.slice(12))}:{})}))}}:{})}))};
   let target=id;if(result.floorCatalog[id]&&JSON.stringify(result.floorCatalog[id])!==JSON.stringify(copied))target=key+'_'+id;
-  result.floorCatalog[target]=copied;if(target!==id)root.traverse(n=>{if(n.userData.road_object?.object_id===id){n.userData.road_object.source_object_id=id;n.userData.road_object.object_id=target;}});
+  result.floorCatalog[target]=copied;if(incoming.bakedErt?.[id])(result.bakedErt||={...base.bakedErt})[target]=incoming.bakedErt[id];if(target!==id)root.traverse(n=>{if(n.userData.road_object?.object_id===id){n.userData.road_object.source_object_id=id;n.userData.road_object.object_id=target;}});
  }
  for(const sky of incoming.skies||[]){const old=result.skies.find(s=>s.id===sky.id);if(!old)result.skies.push(sky);else if(JSON.stringify(old)!==JSON.stringify(sky))result.skies.push({...sky,id:key+'_'+sky.id,name:sky.name+' · imported'});}
+ if(!result.bakedErt&&base.bakedErt)result.bakedErt={...base.bakedErt};
  return result;
 }
 export function sceneMapObjects(THREE,roots){

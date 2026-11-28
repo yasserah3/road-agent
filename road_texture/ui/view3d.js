@@ -47,7 +47,7 @@ import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
 import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
-import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
+import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews, embedBakedLight,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
 import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, previewBake, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
@@ -3531,7 +3531,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const exportedCopies=new Set();const collectCopies=node=>{if(node.userData?.road_object?.copy_id)exportedCopies.add(node.userData.road_object.copy_id);for(const child of node.children||[])collectCopies(child);};collectCopies(state.scene.object);
     if(expectedCopies.some(id=>!exportedCopies.has(id)))throw new Error('Some visible building layers have no exported identity. Reopen the saved scene or Update view before exporting.');
     state.exportStats.expectedBuildingCopies=expectedCopies;
-    Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages}});
+    Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages},bakedErt:{...htmlAssets.bakedErt}});
     state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, windowLevel: (TIMES[time]?.lamps || 0) * LIGHT.lamps, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
@@ -3557,7 +3557,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
-    if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));}
+    if(state.floorsIncluded){status.textContent='Embedding published building floors and plans…';await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));status.textContent='Embedding baked light (Baked ERT)…';await embedBakedLight(state);}
     const skipCompression=$('#btnSkipTextureCompression');let skipTextures=false;skipCompression.hidden=false;skipCompression.onclick=()=>{skipTextures=true;skipCompression.disabled=true;};
     let textureReport;try{textureReport=await compressStateTextures(state,{enabled:$('#webTextureCompression').value!=='off',quality:$('#webTextureCompression').value==='small'?'small':'high',sources:exportTextureSources(exportWorld),maxSize:Number($('#webTextureSize').value),budgetMs:30000,progress:message=>{status.textContent=message;},cancelled:()=>skipTextures});}finally{skipCompression.hidden=true;skipCompression.disabled=false;}
     const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
@@ -4181,7 +4181,7 @@ const linkedStudio=setupHTMLStudio({
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
     if(SKY.id!=='physical'&&state.skies.some(s=>s.id===SKY.id))state.initialHDRI={id:SKY.id,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};else if(SKY.id!=='physical'){state.skyCurrent='physical';state.initialPhysical=true;}
     state.floorsIncluded=$('#webExportFloors').checked;if(!state.floorsIncluded){state.floorCatalog={};state.floorImages={};}
-    await packWebMeshes(state);await embedPropertyImages(state);if(state.floorsIncluded)await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));
+    await packWebMeshes(state);await embedPropertyImages(state);if(state.floorsIncluded){await embedFloorViews(THREE,state,url=>new GLTFLoader().loadAsync(url));state.bakedErt=base.bakedErt||{};await embedBakedLight(state);}else state.bakedErt={};
     const activeIds=new Set();const ids=node=>{if(node.userData?.road_object?.object_id)activeIds.add(node.userData.road_object.object_id);for(const child of node.children||[])ids(child);};ids(state.scene.object);for(const id of Object.keys(state.floorCatalog))if(!activeIds.has(id))delete state.floorCatalog[id];
     const usedImages=new Set();for(const entry of Object.values(state.floorCatalog))for(const floor of entry.floors||[])for(const image of floor.scene?.images||[])if(image.url?.startsWith('floor-image:'))usedImages.add(image.url.slice(12));for(const id of Object.keys(state.floorImages))if(!usedImages.has(id))delete state.floorImages[id];return state;
   },
@@ -4230,7 +4230,7 @@ async function bakeFloorView(v){
   if(v.walk){
     // the unit's objects only: what stands on its outline, on this floor
     const pts=v.walk.room.points,xs=pts.map(p=>p[0]),zs=pts.map(p=>p[1]),lo=[Math.min(...xs),Math.min(...zs)],hi=[Math.max(...xs),Math.max(...zs)];
-    const within=b=>b.max.x>=lo[0]-.05&&b.min.x<=hi[0]+.05&&b.max.z>=lo[1]-.05&&b.min.z<=hi[1]+.05&&b.max.y>=item.elevation_m-.05&&b.min.y<=item.elevation_m+item.height_m+.05;
+    const within=b=>b.max.x>lo[0]+.05&&b.min.x<hi[0]-.05&&b.max.z>lo[1]+.05&&b.min.z<hi[1]-.05&&b.max.y>item.elevation_m+.05&&b.min.y<item.elevation_m+item.height_m-.05;
     return bakedLight.apply({objectId:info.object_id,floor:item.number,root:v.node,frame:v.group.matrixWorld,within});
   }
   return bakedLight.apply({objectId:info.object_id,floor:item.number,root:item.root,frame:v.group.matrixWorld});
