@@ -327,7 +327,38 @@
         "purpose": "Fold, tab underline, pop-up and page entrance."
       }
     ],
-    "breakpoints": []
+    "breakpoints": [],
+    "hostSurfaces": [
+      {
+        "name": "3ds Max: Road Agent ERT window",
+        "source": "plugins/3dsmax/RoadAgentERT.bundle/Contents/scripts/RoadAgentERT/ui.py",
+        "neutrals": "Read from the host palette (dark or light theme): window = ground, base = field; surface, raised, line and text steps derived.",
+        "fallbackNeutrals": {
+          "ground": "#363636",
+          "surface": "#3e3e3e",
+          "raised": "#484848",
+          "field": "#2a2a2a",
+          "line": "#565656",
+          "ink": "#e8e8ec",
+          "muted": "#a9abb3"
+        },
+        "accents": {
+          "focus": "#818cf8",
+          "selection": "#6366f1 / #a5b4fc outline",
+          "mainActionAndProgress": "grad-btn",
+          "done": "#22d3ee",
+          "failed": "#f87171",
+          "warning": "#fbbf24"
+        },
+        "type": "IBM Plex Sans shipped with the plugin, 11-13px (12px body, 13px/600 title, 11px meta)",
+        "icons": "Drawn, one stroke 1.6px, round caps and joins, no fill",
+        "disabled": {
+          "mainAction": "1px dashed #a5b4fc on rgba(99,102,241,.12), indigo text",
+          "plain": "1px dashed hairline, no fill, faint text"
+        },
+        "shapes": "6px controls, 8px floor cards, 1px borders, no shadow"
+      }
+    ]
   },
   "components": [
     {
@@ -417,6 +448,14 @@
       "description": "Folds or opens a whole group of panels; shows how many are open.",
       "html": "<button class=\"ds-group\">Roads &amp; generate <span>3/3</span></button>",
       "css": ".ds-group{display:flex;align-items:center;gap:8px;width:270px;padding:4px;border:0;background:none;cursor:pointer;color:#7d8bb0;font:600 11px/1.2 'IBM Plex Sans',Inter,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;text-align:left;transition:color 220ms cubic-bezier(.22,.8,.24,1)}.ds-group::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,rgba(129,140,248,.45),transparent)}.ds-group span{order:2;font-weight:500;letter-spacing:.02em;text-transform:none;color:#64748b}.ds-group:hover{color:#c7d2fe}.ds-group:focus-visible{outline:2px solid #818cf8;outline-offset:2px}"
+    },
+    {
+      "name": "Level Marker",
+      "kind": "custom",
+      "refersTo": "host-level-marker",
+      "description": "3ds Max ERT window: one section line from the top floor's datum to a hatched ground; a baking floor's segment fills with the gradient.",
+      "html": "<div class=\"ds-levels\"><svg width=\"28\" height=\"150\" viewBox=\"0 0 28 150\" fill=\"none\" stroke-linecap=\"round\"><line x1=\"14\" y1=\"20\" x2=\"14\" y2=\"130\" stroke=\"#565656\" stroke-width=\"1.4\"/><defs><linearGradient id=\"dsg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#4f46e5\"/><stop offset=\".55\" stop-color=\"#2563eb\"/><stop offset=\"1\" stop-color=\"#0e7490\"/></linearGradient></defs><line x1=\"14\" y1=\"55\" x2=\"14\" y2=\"75\" stroke=\"url(#dsg)\" stroke-width=\"2.6\"/><g stroke-width=\"1.4\"><line x1=\"7\" y1=\"20\" x2=\"21\" y2=\"20\" stroke=\"#22d3ee\"/><polygon points=\"9.5,13 18.5,13 14,19.2\" fill=\"#22d3ee\" stroke=\"#22d3ee\"/><line x1=\"7\" y1=\"55\" x2=\"21\" y2=\"55\" stroke=\"#a5b4fc\"/><polygon points=\"9.5,48 18.5,48 14,54.2\" fill=\"#a5b4fc\" stroke=\"#a5b4fc\"/><line x1=\"7\" y1=\"90\" x2=\"21\" y2=\"90\" stroke=\"#f87171\"/><polygon points=\"9.5,83 18.5,83 14,89.2\" fill=\"#363636\" stroke=\"#f87171\"/></g><line x1=\"4\" y1=\"130\" x2=\"24\" y2=\"130\" stroke=\"#a9abb3\" stroke-width=\"1.4\"/><g stroke=\"#565656\" stroke-width=\"1\"><line x1=\"5\" y1=\"131\" x2=\"1.5\" y2=\"135\"/><line x1=\"9.5\" y1=\"131\" x2=\"6\" y2=\"135\"/><line x1=\"14\" y1=\"131\" x2=\"10.5\" y2=\"135\"/><line x1=\"18.5\" y1=\"131\" x2=\"15\" y2=\"135\"/><line x1=\"23\" y1=\"131\" x2=\"19.5\" y2=\"135\"/></g></svg></div>",
+      "css": ".ds-levels{display:inline-block;background:#363636;padding:8px 6px;border-radius:8px}"
     }
   ],
   "narrative": {

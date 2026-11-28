@@ -28,6 +28,7 @@ C = {
     'ground': '#363636', 'surface': '#3e3e3e', 'raised': '#484848', 'field': '#2a2a2a', 'line': '#565656', 'line_soft': '#444444',
     'ink': '#e8e8ec', 'muted': '#a9abb3', 'faint': '#8d8f98',
     'indigo': '#6366f1', 'indigo_ink': '#a5b4fc', 'focus': '#818cf8', 'cyan': '#22d3ee', 'coral': '#f87171', 'amber': '#fbbf24',
+    'coral_text': '#fca5a5',      # coral words: 4.5:1 or more on the cards (the marker keeps #f87171)
 }
 
 
@@ -41,6 +42,9 @@ def adopt_host_palette(palette):
     C.update(ground=window.name(), surface=step(window, 12).name(), raised=step(window, 28).name(), field=base.name(),
              line=step(window, 52).name(), line_soft=step(window, 26).name(), ink=text.name(),
              muted=QtGui.QColor(text).darker(150 if dark else 60).name(), faint=QtGui.QColor(text).darker(190 if dark else 40).name())
+    if not dark:
+        # a light theme: the accents' darker steps, so words in them stay at 4.5:1 or more
+        C.update(indigo_ink='#4338ca', focus='#4f46e5', cyan='#0e7490', coral='#dc2626', coral_text='#b91c1c', amber='#b45309')
 
 
 GRADIENT = 'qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #4f46e5, stop:0.55 #2563eb, stop:1 #0e7490)'
@@ -60,7 +64,7 @@ QLabel[role="label"] { color: %(muted)s; }
 #floorMeta { color: %(muted)s; font-size: 11px; }
 #floorMeta[state="baking"] { color: %(indigo_ink)s; }
 #floorMeta[state="baked"] { color: %(ink)s; }
-#floorMeta[state="failed"] { color: %(coral)s; }
+#floorMeta[state="failed"] { color: %(coral_text)s; }
 #floorWarn { color: %(amber)s; font-size: 11px; }
 #floorCard { background: %(surface)s; border: 1px solid %(line_soft)s; border-radius: 8px; }
 #floorCard[open="true"] { border-color: %(line)s; }
@@ -104,7 +108,7 @@ QToolTip { background: %(field)s; color: %(ink)s; border: 1px solid %(line)s; bo
 #footer { border-top: 1px solid %(line_soft)s; }
 #progressText { color: %(indigo_ink)s; font-size: 11px; }
 #statusText { color: %(muted)s; font-size: 11px; }
-#statusText[bad="true"] { color: %(coral)s; }
+#statusText[bad="true"] { color: %(coral_text)s; }
 """
 
 
