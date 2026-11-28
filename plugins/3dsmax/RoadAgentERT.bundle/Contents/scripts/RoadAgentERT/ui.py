@@ -29,7 +29,7 @@ C = {
     'ink': '#e8e8ec', 'muted': '#a9abb3', 'faint': '#8d8f98',
     'indigo': '#6366f1', 'indigo_ink': '#a5b4fc', 'focus': '#818cf8', 'cyan': '#22d3ee', 'coral': '#f87171', 'amber': '#fbbf24',
     'coral_text': '#fca5a5',      # coral words: 4.5:1 or more on the cards (the marker keeps #f87171)
-    'amber_line': '#6b5a2a',
+    'amber_line': '#8e732d',      # amber 55 % towards the ground (as guard_contrast derives it)
 }
 TEXT_ON = {   # each colour used for words, and the surfaces it is drawn on
     'ink': ('ground', 'surface', 'raised', 'field'), 'muted': ('ground', 'surface', 'field'),
