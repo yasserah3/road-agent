@@ -104,7 +104,7 @@ export function buildingInfoRows(props={},{floors=0,units=[]}={}){
 }
 // Prices in another currency: daily rates from free services (no key), the first that answers:
 // the Exchange API on jsDelivr, its Cloudflare mirror, then open.er-api.com. Kept 24 hours on the
-// visitor's device; the listed price stays in the building's currency.
+// visitor's device; until a rate is known the price stays in the building's currency.
 export const CURRENCIES=['USD','EUR','GBP','EGP','SAR','AED','QAR','KWD','BHD','OMR','JOD','TRY','MAD','INR','CNY','JPY','CAD','AUD','CHF'];
 export const RATE_SOURCES=[
   {name:'Exchange API',url:b=>`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${b}.json`,read:(d,b)=>d&&d[b]&&{date:d.date,rates:d[b]}},
@@ -133,9 +133,9 @@ export function unitInfoRows(u,props={},floorName='',view=null){
   const rows=[{label:'Floor',value:floorName||('Floor '+u.floor)},{label:'Availability',value:u.status==='unavailable'?'Not available':'Available'}];
   const base=props.currency||'USD',listed=formatPrice(u.price,base);
   if(listed){
+    // one price, in the currency the visitor picked (the building's own until the rate arrives)
     const to=view?.currency,converted=to&&to!==base&&view.rates?convertPrice(u.price,base,to,view.rates.rates):null;
-    if(converted!==null){rows.push({label:'Price',value:'≈ '+formatPrice(converted,to)});rows.push({label:'Listed price',value:listed});rows.push({label:'Rate',value:`1 ${base} = ${Number(view.rates.rates[to.toLowerCase()].toPrecision(4))} ${to}`+(view.rates.date?' · '+view.rates.date:'')});}
-    else{rows.push({label:'Price',value:listed});if(to&&to!==base)rows.push({label:'Rate',value:view.loading?'Loading the rate…':`Not available now · shown in ${base}`});}
+    rows.push({label:'Price',value:converted!==null?formatPrice(converted,to):listed});
   }
   if(area(u.area_m2))rows.push({label:'Area',value:area(u.area_m2)});
   rows.push({label:'Rooms',value:u.room_count??0});

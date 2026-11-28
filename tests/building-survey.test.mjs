@@ -52,11 +52,13 @@ test('exchange rates: the first service that answers, kept a day, an older rate 
   assert.equal(er.rates.usd, 0.0203); assert.match(er.date, /^\d{4}-\d{2}-\d{2}$/);
 });
 
-test('a unit price is shown in the chosen currency, with the listed price and the rate', () => {
+test('a unit price is shown only in the chosen currency', () => {
   assert.equal(convertPrice(3000000, 'EGP', 'USD', {usd: 0.0203}), 60900); assert.equal(convertPrice(5, 'EGP', 'EGP', {}), 5); assert.equal(convertPrice(5, 'EGP', 'XXX', {}), null);
   const u = {floor: 1, status: 'available', price: 3000000, area_m2: 90, room_count: 3};
   const rows = Object.fromEntries(unitInfoRows(u, {currency: 'EGP'}, 'Ground floor', {currency: 'USD', rates: {date: '2026-11-27', rates: {usd: 0.0203}}}).map(r => [r.label, r.value]));
-  assert.equal(rows.Price, '≈ $60,900.00'); assert.equal(rows['Listed price'], formatPrice(3000000, 'EGP')); assert.equal(rows.Rate, '1 EGP = 0.0203 USD · 2026-11-27');
-  const offline = Object.fromEntries(unitInfoRows(u, {currency: 'EGP'}, '', {currency: 'USD', rates: null}).map(r => [r.label, r.value]));
-  assert.equal(offline.Price, formatPrice(3000000, 'EGP')); assert.match(offline.Rate, /shown in EGP/);
+  assert.equal(rows.Price, formatPrice(60900, 'USD')); assert.equal(rows.Price, '$60,900.00');
+  assert.equal(rows['Listed price'], undefined); assert.equal(rows.Rate, undefined, 'only the price, in the chosen currency');
+  const offline = unitInfoRows(u, {currency: 'EGP'}, '', {currency: 'USD', rates: null});
+  assert.equal(Object.fromEntries(offline.map(r => [r.label, r.value])).Price, formatPrice(3000000, 'EGP'), 'the building currency until a rate is known');
+  assert.deepEqual(offline.map(r => r.label), ['Floor', 'Availability', 'Price', 'Area', 'Rooms']);
 });
