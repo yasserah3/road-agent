@@ -10,3 +10,6 @@ node_modules/
 road_texture/workspace/
 road_texture/workspace-backup-*.zip
 .dev-workspace/
+
+# Impeccable review captures (working material)
+.impeccable/review/
