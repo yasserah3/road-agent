@@ -353,8 +353,8 @@
         "type": "IBM Plex Sans shipped with the plugin, 11-13px (12px body, 13px/600 title, 11px meta)",
         "icons": "Drawn, one stroke 1.6px, round caps and joins, no fill",
         "disabled": {
-          "mainAction": "1px dashed #a5b4fc on rgba(99,102,241,.12), indigo text",
-          "plain": "1px dashed hairline, no fill, faint text"
+          "mainActionWhileBaking": "1px solid #a5b4fc on rgba(99,102,241,.12), indigo text",
+          "plain": "1px solid soft hairline on the card surface, faint text (also the main action when blocked or idle)"
         },
         "shapes": "6px controls, 8px floor cards, 1px borders, no shadow"
       }

@@ -355,9 +355,11 @@ variables (`theme.css`) and the night base apply to the web app only.
   gradient as it progresses.
 - **Icons:** drawn in code, one stroke at 1.6px with round caps and joins, no fill; never an icon
   font or glyph.
-- **Disabled:** the main action keeps its place as a dashed Indigo Ink outline on a faint indigo
-  tint (`rgba(99,102,241,.12)`) with indigo text; any other disabled button is a dashed hairline
-  on no fill with faint text.
+- **Disabled:** dimmed the way the host dims its own buttons: a solid soft hairline on the card
+  surface with faint text (a dashed outline reads as keyboard focus on Windows). Only while a bake
+  runs does the main action keep its place as a solid Indigo Ink outline on a faint indigo tint
+  (`rgba(99,102,241,.12)`) with indigo text, waiting; blocked or with nothing to do, it dims like
+  the rest.
 - **Shapes at host scale:** 6px corners on controls, 8px on floor cards, 1px borders; no shadow.
 
 ## Do's and Don'ts

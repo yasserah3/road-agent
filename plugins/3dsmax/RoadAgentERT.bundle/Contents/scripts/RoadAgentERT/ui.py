@@ -32,6 +32,11 @@ C = {
 }
 
 
+def mix(a, b, k):
+    """a blended k of the way towards b (secondary text: the ink faded towards the ground)."""
+    return QtGui.QColor(int(a.red() + (b.red() - a.red()) * k), int(a.green() + (b.green() - a.green()) * k), int(a.blue() + (b.blue() - a.blue()) * k)).name()
+
+
 def adopt_host_palette(palette):
     """The neutrals from 3ds Max's own palette (its dark or light theme); the Road Agent accents stay."""
     window = palette.color(QtGui.QPalette.Window)
@@ -41,7 +46,7 @@ def adopt_host_palette(palette):
     step = lambda c, k: c.lighter(int(100 + k)) if dark else c.darker(int(100 + k))
     C.update(ground=window.name(), surface=step(window, 12).name(), raised=step(window, 28).name(), field=base.name(),
              line=step(window, 52).name(), line_soft=step(window, 26).name(), ink=text.name(),
-             muted=QtGui.QColor(text).darker(150 if dark else 60).name(), faint=QtGui.QColor(text).darker(190 if dark else 40).name())
+             muted=mix(text, window, .38), faint=mix(text, window, .55))
     if not dark:
         # a light theme: the accents' darker steps, so words in them stay at 4.5:1 or more
         C.update(indigo_ink='#4338ca', focus='#4f46e5', cyan='#0e7490', coral='#dc2626', coral_text='#b91c1c', amber='#b45309')
@@ -75,10 +80,11 @@ QPushButton { background: %(raised)s; border: 1px solid %(line)s; border-radius:
 QPushButton:hover { border-color: %(indigo_ink)s; }
 QPushButton:pressed { background: %(field)s; }
 QPushButton:focus { outline: none; border: 2px solid %(focus)s; padding: 3px 9px; }
-QPushButton:disabled { color: %(faint)s; background: transparent; border: 1px dashed %(line)s; }
+QPushButton:disabled { color: %(faint)s; background: %(surface)s; border: 1px solid %(line_soft)s; }
 QPushButton[kind="primary"] { background: %(gradient)s; border: 1px solid #4f46e5; color: white; font-weight: 600; padding: 6px 16px; }
 QPushButton[kind="primary"]:hover { background: %(gradient_hover)s; }
-QPushButton[kind="primary"]:disabled { background: rgba(99,102,241,.12); border: 1px dashed %(indigo_ink)s; color: %(indigo_ink)s; }
+QPushButton[kind="primary"]:disabled { background: %(surface)s; border: 1px solid %(line_soft)s; color: %(faint)s; }
+QPushButton[kind="primary"][waiting="true"]:disabled { background: rgba(99,102,241,.12); border: 1px solid %(indigo_ink)s; color: %(indigo_ink)s; }
 QPushButton[kind="small"] { padding: 2px 8px; font-size: 11px; min-height: 16px; }
 QPushButton[kind="small"]:focus { padding: 1px 7px; }
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 2px; }
@@ -109,6 +115,7 @@ QToolTip { background: %(field)s; color: %(ink)s; border: 1px solid %(line)s; bo
 #progressText { color: %(indigo_ink)s; font-size: 11px; }
 #statusText { color: %(muted)s; font-size: 11px; }
 #statusText[bad="true"] { color: %(coral_text)s; }
+#statusText[warn="true"] { color: %(amber)s; }
 """
 
 
@@ -524,7 +531,7 @@ class FloorCard(QtWidgets.QFrame):
             'ready': objects + ' · Not baked',
             'baking': f.message or 'Baking…',
             'baked': objects + ' · Baked ' + when(f.baked_at) if f.baked_at else objects + ' · Baked',
-            'failed': 'Stopped · not baked' if stopped else 'Bake failed',
+            'failed': objects + (' · Stopped' if stopped else ' · Bake failed'),
         }[state]
         self.meta.setText(text)
         self.meta.setToolTip(f.message if state == 'failed' and not stopped else text)
@@ -759,6 +766,8 @@ class ERTWindow(QtWidgets.QWidget):
         baked = [f for f in self.project.floors if f.state == 'baked']
         bakeable = [f for f in self.project.floors if f.count]
         self.bake_all.setEnabled(bool(bakeable) and not self.busy and not self.blocked)
+        self.bake_all.setProperty('waiting', 'true' if self.busy else 'false')
+        restyle(self.bake_all)
         self.bake_all.setToolTip(self.blocked or 'Bake every floor that has objects, one after another (you choose the maps first)')
         self.bake_all.setText('Bake all' if len(bakeable) != 1 else 'Bake 1 floor')
         self.download_all.setEnabled(bool(baked) and not self.busy)
@@ -773,7 +782,7 @@ class ERTWindow(QtWidgets.QWidget):
         self.renderer.setToolTip(self.blocked or 'Bakes with the current renderer, its lights and materials')
         restyle(self.renderer)
         if self.blocked:
-            self.say(self.blocked, bad=True)
+            self.say(self.blocked, warn=True)
         elif self.status.property('renderer'):
             self.say('')
         self.status.setProperty('renderer', bool(self.blocked))
@@ -788,9 +797,10 @@ class ERTWindow(QtWidgets.QWidget):
         except Exception as error:
             self.say('The floors could not be saved in the scene: %s' % error, bad=True)
 
-    def say(self, text, bad=False):
+    def say(self, text, bad=False, warn=False):
         self.status.setText(text)
         self.status.setProperty('bad', 'true' if bad else 'false')
+        self.status.setProperty('warn', 'true' if warn else 'false')
         restyle(self.status)
         self.status.setVisible(bool(text))
 
@@ -882,7 +892,7 @@ class ERTWindow(QtWidgets.QWidget):
                 def report(done, count, name, floor=floor, base=done_before, k=k):
                     floor.progress = done / float(max(1, count))
                     floor.message = 'Baking %d of %d · %s' % (min(done + 1, count), count, name) if name else 'Writing the .ert file…'
-                    self.progress_text.setText(('%s · floor %d of %d · object %d of %d' % (floor.name, k, floors_total, min(done + 1, count), count)) if name else '%s · writing its .ert file' % floor.name)
+                    self.progress_text.setText(('%d of %d floors · %s' % (k, floors_total, floor.name)) if name else '%s · writing its .ert file' % floor.name)
                     self.bar.setValue(int(1000 * (base + done) / float(max(1, total))))
                     self.bar.setMaximum(1000)
                     self.refresh()
