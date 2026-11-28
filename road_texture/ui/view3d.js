@@ -3481,6 +3481,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
   const temporary = [];
   document.getElementById('webExportSizeReport')?.remove();document.getElementById('webExportMobileDownload')?.remove();
   const previewWasOn = !!bakePreview; hideBakePreview();             // the export reads the scene's own meshes
+  const floorBack = floorViewAside();                                  // the HTML stands alone: a floor or walk open here is not part of it
   try {
     // Light: Baked bakes now when this scene has no current bake for these settings (Stop baking ends it)
     const lightBake = wantsBake(lightKind) && !PATCHES ? await ensureLightBake(lightKind, status) : null;
@@ -3597,6 +3598,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     });
     geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose()); textures.forEach(t => t.dispose());
     busy = false; webExporting = false; trafficAt = 0; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = false; $('#btnScene3d').disabled = false; $('#btnScene3dUpdate').disabled = !world;
+    floorBack();
     if (previewWasOn) showBakePreview();
   }
   if (chainPhone) await exportWebScene('mobile', {fileSuffix: '-mobile'});
@@ -4206,6 +4208,15 @@ const FLOOR_CUT=.2;let floorView=null;
 function flyCamera(position,target,ms=1400){
   return new Promise(resolve=>{const p0=camera.position.clone(),t0=controls.target.clone(),start=performance.now(),still=matchMedia('(prefers-reduced-motion: reduce)').matches;
     const step=now=>{const k=still?1:Math.min(1,(now-start)/ms),e=k*k*k*(k*(k*6-15)+10);camera.position.lerpVectors(p0,position,e);controls.target.lerpVectors(t0,target,e);controls.update();if(k<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});
+}
+// The export takes the scene as it is without the 3D tab's floor view: the building whole, its glass
+// with its rooms, the camera from before the floor was opened. Returns what puts the view back.
+function floorViewAside(){
+  const v=floorView;if(!v)return ()=>{};
+  const keep={node:v.node.visible,group:v.group.visible,position:camera.position.clone(),target:controls.target.clone(),quaternion:camera.quaternion.clone(),near:camera.near};
+  v.node.visible=v.wasVisible;v.group.visible=false;if(v.walk)pauseRooms(false);
+  if(v.saved){camera.position.copy(v.saved.position);controls.target.copy(v.saved.target);if(v.walk)camera.near=v.walk.saved.near;camera.updateProjectionMatrix();camera.lookAt(controls.target);camera.updateMatrixWorld();}
+  return ()=>{if(floorView!==v)return;v.node.visible=keep.node;v.group.visible=keep.group;if(v.walk)pauseRooms(true);camera.position.copy(keep.position);controls.target.copy(keep.target);camera.quaternion.copy(keep.quaternion);camera.near=keep.near;camera.updateProjectionMatrix();camera.updateMatrixWorld();};
 }
 function closeFloorView(fly=true){
   if(!floorView)return;const v=floorView;
