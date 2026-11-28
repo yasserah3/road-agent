@@ -1,8 +1,10 @@
-// Units drawing page (Manual floors): the building's floors as layers on the left with their units
-// under them, the selected floor from above on the right (cut 20 cm under its top). Draw a unit:
-// click its corners, click the first corner again, confirm, and it is added under its floor with a
-// colour of its own. Right-click a corner (or Backspace) deletes it; Esc stops drawing.
-// Save and exit returns every unit; Cancel returns null.
+// Units setup page: the building's floors as layers on the left with their units under them, the
+// selected floor from above on the right (cut 20 cm under its top).
+// Manual floors: Draw unit - click its corners, click the first corner again, confirm, and it is added
+// under its floor with a colour of its own. Right-click a corner (or Backspace) deletes it.
+// Auto floors (drawable false): the units are the file's objects, shown by their outline.
+// Both: Drop pin - click inside a unit to mark where a walkthrough of it starts (right-click a pin
+// to delete it). Esc stops a tool. Save and exit returns every unit with its pins; Cancel returns null.
 import * as THREE from 'three';
 
 const BASE = ['#60a5fa', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#22d3ee', '#fb7185', '#a3e635', '#fbbf24', '#38bdf8', '#c084fc', '#4ade80'];
@@ -17,6 +19,8 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&
 const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 const segmentsCross = (a, b, c, d) => cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
 const inside = (p, poly) => { let r = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) r = !r; } return r; };
+export const pointInUnit = inside;
+export const PINS_MAX = 10;
 const area = poly => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
 // why an outline cannot be a unit: crossing itself, too small, or overlapping another unit of the floor
 export function unitOutlineProblem(points, others = []) {
@@ -49,12 +53,14 @@ const CSS = `
 #unitDrawing .ud-floor>button span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #unitDrawing .ud-floor>button small{font:500 11px "IBM Plex Mono",monospace;color:var(--faint)}
 #unitDrawing .ud-units{list-style:none;margin:6px 0 10px;padding:0 0 0 18px;display:grid;gap:5px;border-left:1px solid var(--line);margin-left:14px}
-#unitDrawing .ud-unit{display:grid;grid-template-columns:34px 1fr 30px;align-items:center;gap:6px}
+#unitDrawing .ud-unit{display:grid;grid-template-columns:34px 1fr auto 30px;align-items:center;gap:6px}
 #unitDrawing .ud-unit input[type=text]{box-sizing:border-box;width:100%;height:32px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);font:13px inherit;font-family:inherit}
 #unitDrawing .ud-unit input[type=text]:focus{outline:none;border-color:#818cf8;box-shadow:0 0 0 3px rgba(129,140,248,.25)}
 #unitDrawing .ud-unit input[type=color]{width:34px;height:30px;padding:2px;border-radius:8px;border:1px solid var(--line);background:var(--field);cursor:pointer}
 #unitDrawing .ud-unit button{width:30px;height:30px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--line);background:none;color:var(--muted);cursor:pointer}
 #unitDrawing .ud-unit button:hover{border-color:#f87171;color:#fca5a5}
+#unitDrawing .ud-unit small{font:500 11px "IBM Plex Mono",monospace;color:var(--faint);white-space:nowrap}
+#unitDrawing .ud-unit.fixed{grid-template-columns:34px 1fr auto}
 #unitDrawing .ud-empty{margin:4px 0 8px 32px;font-size:12.5px;color:var(--faint)}
 #unitDrawing .ud-view{position:relative;min-width:0;min-height:0;background:radial-gradient(120% 90% at 60% 30%,#16233d,#0b1120)}
 #unitDrawing .ud-view canvas{display:block;width:100%;height:100%;touch-action:none}
@@ -80,21 +86,22 @@ const CSS = `
 
 const icon = d => `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 
-export function openUnitDrawing({root, floors, units = [], title = 'Units', start = 0}) {
+export function openUnitDrawing({root, floors, units = [], title = 'Units setup', start = 0, drawable = true}) {
   const style = document.createElement('style'); style.textContent = CSS; document.head.append(style);
   const list = structuredClone(units);
-  let current = Math.min(Math.max(0, start), floors.length - 1), drawing = false, points = [], hoverPoint = -1, hoverUnit = null, closed = false;
+  let current = Math.min(Math.max(0, start), floors.length - 1), drawing = false, pinning = false, points = [], hoverPoint = -1, hoverUnit = null, closed = false;
   const dialog = document.createElement('dialog'); dialog.id = 'unitDrawing'; dialog.setAttribute('aria-labelledby', 'unitDrawingTitle');
   dialog.innerHTML = `<header class="ud-head"><h2 id="unitDrawingTitle"></h2></header>
     <div class="ud-body"><nav class="ud-side" aria-label="Floors and units"><h3>Floors</h3><div data-id="layers"></div></nav>
       <section class="ud-view" data-id="view">
-        <div class="ud-tools"><button type="button" class="ud-tool" data-id="draw" aria-pressed="false">${icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>')}Draw unit</button>
-          <button type="button" class="ud-tool" data-id="undo" disabled>${icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')}Delete last point</button></div>
+        <div class="ud-tools">${drawable ? `<button type="button" class="ud-tool" data-id="draw" aria-pressed="false">${icon('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>')}Draw unit</button>
+          <button type="button" class="ud-tool" data-id="undo" disabled>${icon('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>')}Delete last point</button>` : ''}
+          <button type="button" class="ud-tool" data-id="pin" aria-pressed="false">${icon('<path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/>')}Drop pin</button></div>
         <div class="ud-ask" data-id="ask" hidden role="alertdialog" aria-labelledby="udAskText"><b id="udAskText">Close the unit selection?</b><button type="button" class="ud-btn" data-id="no">No</button><button type="button" class="ud-btn main" data-id="yes">Yes</button></div>
         <p class="ud-hint" data-id="hint"></p></section></div>
     <footer class="ud-foot"><p data-id="note" role="status"></p><button type="button" class="ud-btn" data-id="cancel">Cancel</button><button type="button" class="ud-btn main" data-id="save">Save and exit</button></footer>`;
   document.body.append(dialog); dialog.showModal();
-  const $ = id => dialog.querySelector(`[data-id="${id}"]`);
+  const $ = id => dialog.querySelector(`[data-id="${id}"]`) || {set disabled(v) {}, setAttribute() {}, set onclick(v) {}};
   dialog.querySelector('#unitDrawingTitle').textContent = title;
   const note = (text, bad = false) => { $('note').textContent = text; $('note').classList.toggle('bad', bad); };
 
@@ -116,10 +123,16 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
   const flat = (pts, y) => pts.map(p => new THREE.Vector3(p[0], y, p[1]));
   function drawMarks(pointer = null) {
     disposeMarks(); const f = floors[current], y = f.elevation_m + .05, px = span / (view.clientHeight || 600);
-    for (const u of list.filter(u => u.floor === f.number)) {
+    for (const u of list.filter(u => u.floor === f.number && u.polygon?.length >= 3)) {
       const colour = new THREE.Color(u.color), shape = new THREE.Shape(u.polygon.map(p => new THREE.Vector2(p[0], p[1]))), g = new THREE.ShapeGeometry(shape); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
       const fill = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color: colour, transparent: true, opacity: u === hoverUnit ? .6 : .38, depthTest: false, side: THREE.DoubleSide})); fill.renderOrder = 10; marks.add(fill);
       const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(flat(u.polygon, y + .01)), new THREE.LineBasicMaterial({color: colour, depthTest: false})); line.renderOrder = 11; marks.add(line);
+    }
+    for (const u of list.filter(u => u.floor === f.number)) for (const q of u.pins || []) {
+      const r = Math.max(.25, px * 9), ring = new THREE.Mesh(new THREE.CircleGeometry(r * 1.3, 32), new THREE.MeshBasicMaterial({color: 0xffffff, depthTest: false}));
+      ring.rotation.x = -Math.PI / 2; ring.position.set(q[0], y + .04, q[1]); ring.renderOrder = 14; marks.add(ring);
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(r, 32), new THREE.MeshBasicMaterial({color: new THREE.Color(u.color), depthTest: false}));
+      dot.rotation.x = -Math.PI / 2; dot.position.set(q[0], y + .05, q[1]); dot.renderOrder = 15; marks.add(dot);
     }
     if (drawing && points.length) {
       const path = pointer && hoverPoint < 0 ? [...points, pointer] : points;
@@ -133,7 +146,9 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
   function showFloor() {
     const f = floors[current]; clip.constant = f.elevation_m + f.height_m - .2;   // cut 20 cm under the floor's top
     place(); drawMarks(); layers();
-    $('hint').textContent = drawing ? 'Click to add corners · click the first corner to close · right-click a corner to delete it · Esc stops' : 'Draw unit, then click its corners on the floor · Scroll to zoom · Shift or middle drag to pan';
+    $('hint').textContent = drawing ? 'Click to add corners · click the first corner to close · right-click a corner to delete it · Esc stops'
+      : pinning ? 'Click inside a unit to drop a pin where its walkthrough starts · right-click a pin to delete it · Esc stops'
+      : (drawable ? 'Draw unit, then click its corners on the floor · ' : '') + 'Drop pin, then click inside a unit · Scroll to zoom · Shift or middle drag to pan';
   }
 
   // ---------------------------------------------------------------- the floors and their units
@@ -148,17 +163,17 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
       if (own.length) {
         const ul = document.createElement('ul'); ul.className = 'ud-units';
         for (const u of own) {
-          const li = document.createElement('li'); li.className = 'ud-unit';
-          li.innerHTML = `<input type="color" aria-label="Colour of ${esc(u.name)}"><input type="text" maxlength="100" aria-label="Name of unit"><button type="button" aria-label="Delete ${esc(u.name)}" title="Delete unit">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button>`;
+          const li = document.createElement('li'); li.className = 'ud-unit' + (drawable ? '' : ' fixed'); const pins = (u.pins || []).length;
+          li.innerHTML = `<input type="color" aria-label="Colour of ${esc(u.name)}"><input type="text" maxlength="100" aria-label="Name of unit"><small title="Walkthrough start pins">${pins} pin${pins === 1 ? '' : 's'}</small>${drawable ? `<button type="button" aria-label="Delete ${esc(u.name)}" title="Delete unit">${icon('<path d="M6 6l12 12M18 6 6 18"/>')}</button>` : ''}`;
           const [colour, name] = li.querySelectorAll('input'); colour.value = u.color; name.value = u.name;
           colour.oninput = () => { u.color = colour.value; drawMarks(); }; name.oninput = () => { u.name = name.value; };
           name.onblur = () => { if (!u.name.trim()) { u.name = defaultName(f.number); name.value = u.name; } };
-          li.querySelector('button').onclick = () => { list.splice(list.indexOf(u), 1); hoverUnit = null; layers(); drawMarks(); note(`${u.name} deleted.`); };
+          if (drawable) li.querySelector('button').onclick = () => { list.splice(list.indexOf(u), 1); hoverUnit = null; layers(); drawMarks(); note(`${u.name} deleted.`); };
           li.onmouseenter = () => { if (i === current) { hoverUnit = u; drawMarks(); } }; li.onmouseleave = () => { hoverUnit = null; drawMarks(); };
           ul.append(li);
         }
         wrap.append(ul);
-      } else if (i === current) { const p = document.createElement('p'); p.className = 'ud-empty'; p.textContent = 'No units yet: Draw unit.'; wrap.append(p); }
+      } else if (i === current) { const p = document.createElement('p'); p.className = 'ud-empty'; p.textContent = drawable ? 'No units yet: Draw unit.' : 'No units on this floor.'; wrap.append(p); }
       host.append(wrap);
     });
   }
@@ -168,7 +183,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const floorPoint = e => { const r = renderer.domElement.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera); const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -floors[current].elevation_m), new THREE.Vector3()); return p && [Math.round(p.x * 1000) / 1000, Math.round(p.z * 1000) / 1000]; };
   const near = q => { const px = span / (view.clientHeight || 600) * 11; return points.findIndex(p => Math.hypot(p[0] - q[0], p[1] - q[1]) < px); };
-  function startDrawing() { drawing = true; points = []; $('draw').setAttribute('aria-pressed', 'true'); $('undo').disabled = true; showFloor(); note(`Drawing a unit on ${floors[current].name}.`); }
+  function startDrawing() { stopPinning(); drawing = true; points = []; $('draw').setAttribute('aria-pressed', 'true'); $('undo').disabled = true; showFloor(); note(`Drawing a unit on ${floors[current].name}.`); }
   function stopDrawing() { drawing = false; points = []; hoverPoint = -1; $('ask').hidden = true; $('draw').setAttribute('aria-pressed', 'false'); $('undo').disabled = true; drawMarks(); }
   function askClose() {
     const problem = unitOutlineProblem(points, list.filter(u => u.floor === floors[current].number));
@@ -182,6 +197,17 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
   };
   $('no').onclick = () => { $('ask').hidden = true; note('Keep drawing: add, move away from or delete corners.'); };
   $('draw').onclick = () => drawing ? stopDrawing() : startDrawing();
+  // ---------------------------------------------------------------- walkthrough pins
+  function startPinning() { if (drawing) stopDrawing(); pinning = true; $('pin').setAttribute('aria-pressed', 'true'); showFloor(); note(`Click inside a unit on ${floors[current].name} to drop a pin.`); }
+  function stopPinning() { if (!pinning) return; pinning = false; $('pin').setAttribute('aria-pressed', 'false'); renderer.domElement.style.cursor = ''; showFloor(); }
+  $('pin').onclick = () => pinning ? stopPinning() : startPinning();
+  const nearPin = q => { const px = span / (view.clientHeight || 600) * 12, f = floors[current]; for (const u of list) if (u.floor === f.number) { const k = (u.pins || []).findIndex(p => Math.hypot(p[0] - q[0], p[1] - q[1]) < Math.max(.3, px)); if (k >= 0) return {u, k}; } return null; };
+  function dropPin(p) {
+    const u = list.find(u => u.floor === floors[current].number && u.polygon?.length >= 3 && inside(p, u.polygon));
+    if (!u) { note('Drop the pin inside a unit.', true); return; }
+    u.pins ||= []; if (u.pins.length >= PINS_MAX) { note(`A unit has at most ${PINS_MAX} pins.`, true); return; }
+    u.pins.push(p); layers(); drawMarks(); note(`Pin ${u.pins.length} dropped in ${u.name}: a walkthrough of it starts here.`);
+  }
   $('undo').onclick = () => { points.pop(); $('undo').disabled = !points.length; drawMarks(); };
   let press = null, panStart = null;
   renderer.domElement.addEventListener('pointerdown', e => {
@@ -190,12 +216,14 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
   });
   renderer.domElement.addEventListener('pointermove', e => {
     if (panStart) { const k = span / (view.clientHeight || 600); pan.set(panStart.pan.x - (e.clientX - panStart.x) * k, panStart.pan.y - (e.clientY - panStart.y) * k); place(); drawMarks(); return; }
+    if (pinning) { const p = floorPoint(e); renderer.domElement.style.cursor = p && (nearPin(p) || list.some(u => u.floor === floors[current].number && u.polygon?.length >= 3 && inside(p, u.polygon))) ? 'copy' : 'not-allowed'; return; }
     if (!drawing) { renderer.domElement.style.cursor = ''; return; }
     const p = floorPoint(e); if (!p) return; hoverPoint = near(p); renderer.domElement.style.cursor = hoverPoint === 0 && points.length >= 3 ? 'pointer' : 'crosshair'; drawMarks(p);
   });
   renderer.domElement.addEventListener('pointerup', e => {
     if (panStart) { panStart = null; return; }
     if (!press || e.button !== 0 || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 5) { press = null; return; } press = null;
+    if (pinning) { const p = floorPoint(e); if (p && !nearPin(p)) dropPin(p); return; }
     if (!drawing || !$('ask').hidden) return;
     const p = floorPoint(e); if (!p) return; const i = near(p);
     if (i === 0 && points.length >= 3) { askClose(); return; }
@@ -204,13 +232,15 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
     points.push(p); $('undo').disabled = false; note(`${points.length} corner${points.length === 1 ? '' : 's'}.`); drawMarks(p);
   });
   renderer.domElement.addEventListener('contextmenu', e => {
-    e.preventDefault(); if (!drawing) return; const p = floorPoint(e), i = p ? near(p) : -1;
+    e.preventDefault();
+    if (!drawing) { const p = floorPoint(e), hit = p && nearPin(p); if (hit) { hit.u.pins.splice(hit.k, 1); layers(); drawMarks(); note(`Pin deleted from ${hit.u.name}.`); } return; }
+    const p = floorPoint(e), i = p ? near(p) : -1;
     if (i >= 0) { points.splice(i, 1); hoverPoint = -1; $('undo').disabled = !points.length; drawMarks(); note('Corner deleted.'); }
   });
   renderer.domElement.addEventListener('wheel', e => { e.preventDefault(); span = Math.min(Math.max(size.x, size.z) * 6 + 20, Math.max(1, span * Math.exp(e.deltaY * .0012))); resize(); drawMarks(); }, {passive: false});
   dialog.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT') return;
-    if (e.key === 'Escape') { e.preventDefault(); if (!$('ask').hidden) $('ask').hidden = true; else if (drawing) stopDrawing(); }
+    if (e.key === 'Escape') { e.preventDefault(); if (!$('ask').hidden) $('ask').hidden = true; else if (drawing) stopDrawing(); else if (pinning) stopPinning(); }
     if (e.key === 'Backspace' && drawing && points.length) { e.preventDefault(); points.pop(); $('undo').disabled = !points.length; drawMarks(); }
   });
 
@@ -220,9 +250,9 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units', star
     if (closed) return; closed = true; renderer.setAnimationLoop(null); observer.disconnect(); disposeMarks(); floorMat.dispose();
     renderer.dispose(); renderer.forceContextLoss(); dialog.close(); dialog.remove(); style.remove(); finish(value);
   };
-  dialog.addEventListener('cancel', e => { e.preventDefault(); if (drawing) { stopDrawing(); return; } cleanup(null); });
+  dialog.addEventListener('cancel', e => { e.preventDefault(); if (drawing) { stopDrawing(); return; } if (pinning) { stopPinning(); return; } cleanup(null); });
   $('cancel').onclick = () => cleanup(null);
   $('save').onclick = () => { if (drawing && points.length) { note('Close or stop the unit you are drawing first.', true); return; } list.forEach(u => { if (!String(u.name).trim()) u.name = defaultName(u.floor); }); cleanup(list); };
-  showFloor(); note(list.length ? `${list.length} unit${list.length === 1 ? '' : 's'} in this building.` : 'Pick a floor on the left, then Draw unit.');
+  showFloor(); note(list.length ? `${list.length} unit${list.length === 1 ? '' : 's'} in this building. Drop pin marks where a unit's walkthrough starts.` : drawable ? 'Pick a floor on the left, then Draw unit.' : 'No units: units are the objects inside the floor groups.');
   return done;
 }

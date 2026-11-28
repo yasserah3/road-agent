@@ -1,4 +1,4 @@
-import { buildingInfoRows, unitInfoRows, unitLabel } from './web-floors.js';
+import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, walkStart, insidePolygon } from './web-floors.js';
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
@@ -6,7 +6,7 @@ import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import { createParallaxMaps } from './parallax-maps.js';
 import {createSceneDepthController} from './web-navigation.js';
-import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT} from './web-lighting.js';
+import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT,pauseRooms} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 // Scene-layer material overrides are persisted by the layer inspector and applied after each imported GLB loads.
@@ -333,7 +333,7 @@ function centrePivot(){
 
 function onWheel(e){
   e.preventDefault();
-  if(!renderer) return;
+  if(!renderer || floorView?.walk) return;
   if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
   const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
   const notches = THREE.MathUtils.clamp(-dy / 100, -4, 4);              // wheel up (forward): closer
@@ -366,6 +366,7 @@ function onWheel(e){
 }
 
 function onDoubleClick(e){
+  if(floorView?.walk) return;
   const p = onGround(rayAt(e.clientX, e.clientY));
   if(!p) return;
   if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
@@ -392,6 +393,8 @@ document.addEventListener('visibilitychange',()=>{keys.clear();trafficAt=0;if(!d
 function walk(){
   const now = performance.now(), dt = Math.min(0.1, (now - (walkedAt || now)) / 1000);
   walkedAt = now;
+  floorGlow(now, dt);
+  if(floorView?.walk){ walkUnit(dt); return; }
   if(![...keys].some(k => k !== 'shift')) return;
   if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
   const fwd = camera.getWorldDirection(new THREE.Vector3()).setY(0);
@@ -3327,7 +3330,7 @@ function loop(){
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
   { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); }
-  if(!(photo && photo.on)) controls.update();                        // the photo's camera stays exactly put
+  if(!(photo && photo.on) && !floorView?.walk) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
   reflectionProbeEditor?.tick();
   dotsTick();
   plants?.update(camera);
@@ -3934,7 +3937,7 @@ window.view3dState = () => renderer ? { children: scene.children.length, width: 
   denoised: photo && photo.on && photo.clean ? { at: photo.clean.at, ms: Math.round(photo.clean.ms || 0), ...photo.clean.info } : null,
   bake: { busy: BAKE.busy, on: BAKE.on, shown: !!BAKE.shown, list: BAKE.list.map(b => ({ time: b.time, area: b.area, w: b.map.width, h: b.map.height,
           mpp: b.mpp, samples: b.samples, seconds: b.seconds })) } } : null;
-window.view3dControl = { world: () => world, setTime: n => setTime(n), tune: (n, patch) => { Object.assign(TIMES[n], patch); if(patch.candela) LAMP.candela = patch.candela; setTime(n); }, view: (pos, tgt) => { camera.position.set(...pos); controls.target.set(...tgt); controls.update(); poolAt = null; },
+window.view3dControl = { world: () => world, camera: () => camera, setTime: n => setTime(n), tune: (n, patch) => { Object.assign(TIMES[n], patch); if(patch.candela) LAMP.candela = patch.candela; setTime(n); }, view: (pos, tgt) => { camera.position.set(...pos); controls.target.set(...tgt); controls.update(); poolAt = null; },
   photo: startPhoto, stop: stopPhoto,
   bake: (area, samples, walls) => {
     if(area) $('#bakeArea').value = area;
@@ -4205,35 +4208,104 @@ function flyCamera(position,target,ms=1400){
     const step=now=>{const k=still?1:Math.min(1,(now-start)/ms),e=k*k*k*(k*(k*6-15)+10);camera.position.lerpVectors(p0,position,e);controls.target.lerpVectors(t0,target,e);controls.update();if(k<1)requestAnimationFrame(step);else resolve();};requestAnimationFrame(step);});
 }
 function closeFloorView(fly=true){
-  if(!floorView)return;const v=floorView;floorView=null;
+  if(!floorView)return;const v=floorView;
+  if(v.walk)leaveUnit(false);floorView=null;
   scene.remove(v.group);v.group.traverse(n=>{n.geometry?.dispose();[].concat(n.material||[]).forEach(m=>{Object.values(m).forEach(x=>x?.isTexture&&x.dispose());m.dispose();});});
   if(v.node)v.node.visible=v.wasVisible;
   if(fly&&v.saved)flyCamera(v.saved.position,v.saved.target);
 }
-// the floor's units, each in its colour: an outline on the floor, and an Auto unit's own object tinted;
-// pointing at one brightens it, a click names it
+// The floor's units as see-through boxes from the floor to under the cut: white when available, red
+// when not; pointing at one makes it glow, a click shows its card. Its walkthrough pins are circles in
+// the unit's colour: a click walks inside the unit from there.
 function floorUnits(v,item){
   if(v.units){v.group.remove(v.units);v.units.traverse(n=>{n.geometry?.dispose();n.material?.dispose?.();});}
-  v.units=new THREE.Group();v.units.name='Floor units';v.group.add(v.units);v.hover=null;
+  const lift=c=>new THREE.Color(c).multiplyScalar(1.6/Math.max(renderer.toneMappingExposure||1,.05));
+  v.units=new THREE.Group();v.units.name='Floor units';v.group.add(v.units);v.hover=null;v.boxes=new Map();v.pins=[];
+  const records=v.node.userData.road_object?.properties?.units||[],tall=Math.max(.3,item.height_m-FLOOR_CUT-.03);
   for(const room of item.plan?.rooms||[]){
-    // the view is tone mapped after this: the colour is lifted by the exposure so the unit keeps it
-    const colour=new THREE.Color(room.color||'#60a5fa'),shown=colour.clone().multiplyScalar(1.6/Math.max(renderer.toneMappingExposure||1,.05)),shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],p[1]))),geometry=new THREE.ShapeGeometry(shape);
-    geometry.rotateX(Math.PI/2);geometry.translate(0,item.elevation_m+.03,0);
-    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:shown,transparent:true,opacity:.6,side:THREE.DoubleSide,depthWrite:false,depthTest:false}));mesh.userData.unit=room;mesh.renderOrder=30;v.units.add(mesh);
-    item.root.traverse(n=>{if(n.isMesh&&n.name==='rtaunit-'+room.id&&!n.userData.unitTinted){n.userData.unitTinted=true;n.material=[].concat(n.material).map(m=>{const x=m.clone();x.emissive?.copy(colour);if(x.emissive)x.emissiveIntensity=.35;return x;});if(n.material.length===1)n.material=n.material[0];}});
+    const u=records.find(x=>x.id===room.id)||{id:room.id,name:room.name,status:'available'},colour=unitBoxColour(u);
+    const shape=new THREE.Shape(room.points.map(p=>new THREE.Vector2(p[0],-p[1])));for(const h of room.holes||[])shape.holes.push(new THREE.Path(h.map(p=>new THREE.Vector2(p[0],-p[1]))));
+    const geometry=new THREE.ExtrudeGeometry(shape,{depth:tall,bevelEnabled:false});geometry.rotateX(-Math.PI/2);geometry.translate(0,item.elevation_m+.02,0);
+    const fill=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:lift(colour),transparent:true,opacity:.07,depthWrite:false,depthTest:false}));fill.userData.unit=room;fill.renderOrder=30;
+    const edge=new THREE.LineSegments(new THREE.EdgesGeometry(geometry,30),new THREE.LineBasicMaterial({color:lift(colour),transparent:true,opacity:.45,depthWrite:false,depthTest:false}));edge.renderOrder=31;edge.raycast=()=>{};
+    v.units.add(fill,edge);v.boxes.set(room.id,{fill,edge,level:0});
+    for(const pin of u.pins||[]){
+      const disc=new THREE.Group(),r=.32,
+        ring=new THREE.Mesh(new THREE.CircleGeometry(r*1.28,40),new THREE.MeshBasicMaterial({color:lift(0xffffff),transparent:true,opacity:.95,depthTest:false,depthWrite:false})),
+        dot=new THREE.Mesh(new THREE.CircleGeometry(r,40),new THREE.MeshBasicMaterial({color:lift(u.color||room.color||'#60a5fa'),depthTest:false,depthWrite:false}));
+      ring.rotation.x=dot.rotation.x=-Math.PI/2;dot.position.y=.005;ring.renderOrder=32;dot.renderOrder=33;disc.add(ring,dot);disc.position.set(pin[0],item.elevation_m+.06,pin[1]);
+      disc.traverse(n=>n.userData.walkPin={room,u,pin});v.units.add(disc);v.pins.push(disc);
+    }
   }
   v.group.updateMatrixWorld(true);
 }
-function unitUnderPointer(e){
-  if(!floorView?.units?.children.length)return null;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
-  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);return ray.intersectObjects(floorView.units.children,false)[0]?.object||null;
+// each frame: the boxes ease towards their glow (the one pointed at, or chosen), the pin pointed at grows
+function floorGlow(now,dt){
+  const v=floorView;if(!v?.boxes)return;
+  for(const [id,b] of v.boxes){const want=id===v.hover?.userData.unit?.id||id===v.lit?1:0;b.level+=(want-b.level)*Math.min(1,dt*10);if(Math.abs(want-b.level)<.002)b.level=want;const look=unitBoxLook(b.level,now);b.fill.material.opacity=look.fill;b.edge.material.opacity=look.edge;}
+  for(const d of v.pins){const k=d===v.hotPin?1.2:1;d.scale.setScalar(d.scale.x+(k-d.scale.x)*Math.min(1,dt*12));}
 }
-addEventListener('pointermove',e=>{if(!floorView||e.target!==renderer?.domElement)return;const hit=unitUnderPointer(e);if(hit===floorView.hover)return;
-  for(const m of floorView.units.children)m.material.opacity=m===hit?.88:.6;floorView.hover=hit;renderer.domElement.style.cursor=hit?'pointer':'';});
-let unitPress=null;addEventListener('pointerdown',e=>{if(floorView&&e.target===renderer?.domElement)unitPress=[e.clientX,e.clientY];});
-addEventListener('pointerup',e=>{if(!floorView||!unitPress||e.target!==renderer?.domElement)return;const moved=Math.hypot(e.clientX-unitPress[0],e.clientY-unitPress[1]);unitPress=null;if(moved>5)return;
+function rayFrom(e){const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);return ray;}
+function unitUnderPointer(e){
+  if(!floorView?.units?.children.length||floorView.walk)return null;return rayFrom(e).intersectObjects([...floorView.boxes.values()].map(b=>b.fill),false)[0]?.object||null;
+}
+function pinUnderPointer(e){
+  if(!floorView?.pins?.length||floorView.walk)return null;const hit=rayFrom(e).intersectObjects(floorView.pins,true)[0];let n=hit?.object;while(n&&!floorView.pins.includes(n))n=n.parent;return n||null;
+}
+addEventListener('pointermove',e=>{if(!floorView||floorView.walk||e.target!==renderer?.domElement)return;const pin=pinUnderPointer(e),hit=pin?null:unitUnderPointer(e);floorView.hotPin=pin;floorView.lit=pin?.userData.walkPin.room.id||null;
+  floorView.hover=hit;renderer.domElement.style.cursor=pin||hit?'pointer':'';});
+let unitPress=null;addEventListener('pointerdown',e=>{if(floorView&&!floorView.walk&&e.target===renderer?.domElement)unitPress=[e.clientX,e.clientY];});
+addEventListener('pointerup',e=>{if(!floorView||floorView.walk||!unitPress||e.target!==renderer?.domElement)return;const moved=Math.hypot(e.clientX-unitPress[0],e.clientY-unitPress[1]);unitPress=null;if(moved>5)return;
+  const pin=pinUnderPointer(e);if(pin){walkInUnit(pin.userData.walkPin);return;}
   const hit=unitUnderPointer(e);if(!hit)return;const room=hit.userData.unit,info=floorView.node.userData.road_object||{},u=(info.properties?.units||[]).find(x=>x.id===room.id)||{name:room.name,floor:floorView.floor?.number,area_m2:room.area_m2};
   note(unitLabel(u));showInfoCard(unitLabel(u),unitInfoRows(u,info.properties,floorView.floor?.name),u.gallery||[]);});
+// Walking inside a unit (from one of its pins): the whole building again (its ceilings, walls and
+// interiors), plain glass (no parallax rooms), eye height; W A S D or the arrows walk, a drag looks
+// round, Esc or Leave walkthrough goes back to the floor. The walk stays inside the unit, and walls and
+// furniture stop it.
+function walkButton(show,name=''){
+  let b=document.getElementById('unitWalkExit3d');
+  if(!b&&show){b=document.createElement('div');b.id='unitWalkExit3d';b.innerHTML='<span></span><button type="button">Leave walkthrough</button>';
+    const style=document.createElement('style');style.textContent=`#unitWalkExit3d{position:absolute;top:14px;left:50%;transform:translateX(-50%);z-index:21;display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:999px;border:1px solid var(--line);background:rgba(17,26,46,.92);color:var(--ink);box-shadow:var(--shadow);font:13px/1.4 "IBM Plex Sans",system-ui,sans-serif}
+#unitWalkExit3d[hidden]{display:none}#unitWalkExit3d button{height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel-2);color:var(--ink);font:inherit;font-weight:550;cursor:pointer}#unitWalkExit3d button:hover{border-color:var(--blue)}`;
+    document.head.append(style);b.querySelector('button').onclick=()=>leaveUnit();(host.parentElement||document.body).append(b);}
+  if(!b)return;b.hidden=!show;if(show)b.querySelector('span').textContent=name+' · W A S D to walk · drag to look · Esc to leave';
+}
+async function walkInUnit({room,u,pin}){
+  const v=floorView;if(!v||v.walk||v.flying)return;const item=v.floor,start=walkStart({rooms:[room],pins:[pin]},pin);if(!start)return;
+  const eye=Math.min(1.65,item.height_m-.25),at=(x,y,z)=>new THREE.Vector3(x,y,z).applyMatrix4(v.group.matrixWorld);
+  const position=at(start.point[0],item.elevation_m+eye,start.point[1]),target=at(start.point[0]+start.look[0],item.elevation_m+eye,start.point[1]+start.look[1]);
+  hideInfoCard();v.hotPin=null;v.hover=null;renderer.domElement.style.cursor='';const saved={near:camera.near,position:camera.position.clone(),target:controls.target.clone(),enabled:controls.enabled};
+  v.flying=true;controls.enabled=false;await flyCamera(position,target,1100);v.flying=false;if(floorView!==v)return;
+  v.walk={room,unit:u,item,eye,saved};camera.near=Math.min(camera.near,.035);camera.updateProjectionMatrix();camera.position.copy(position);camera.lookAt(target);
+  v.node.visible=true;v.group.visible=false;pauseRooms(true);keys.clear();
+  walkButton(true,unitLabel(u));note('Inside '+unitLabel(u)+'. W A S D to walk, drag to look, Esc to leave.');
+}
+function leaveUnit(fly=true){
+  const v=floorView,w=v?.walk;if(!w)return;v.walk=null;pauseRooms(false);v.node.visible=false;v.group.visible=true;
+  camera.near=w.saved.near;camera.updateProjectionMatrix();controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()));controls.enabled=w.saved.enabled;walkButton(false);keys.clear();
+  if(fly)flyCamera(w.saved.position,w.saved.target);
+}
+function walkUnit(dt){
+  const v=floorView,w=v.walk,fwd=camera.getWorldDirection(new THREE.Vector3()).setY(0);if(fwd.lengthSq()<1e-6)return;fwd.normalize();
+  const right=new THREE.Vector3().crossVectors(fwd,camera.up).normalize(),m=new THREE.Vector3();
+  if(keys.has('w')||keys.has('arrowup'))m.add(fwd);if(keys.has('s')||keys.has('arrowdown'))m.sub(fwd);if(keys.has('d')||keys.has('arrowright'))m.add(right);if(keys.has('a')||keys.has('arrowleft'))m.sub(right);
+  if(!m.lengthSq())return;if(photo&&photo.on)stopPhoto('The camera moved: back to the live view.');
+  m.normalize().multiplyScalar(dt*1.6*(keys.has('shift')?1.8:1));const steps=Math.max(1,Math.ceil(m.length()/.08));m.divideScalar(steps);
+  const toLocal=v.group.matrixWorld.clone().invert(),knee=new THREE.Vector3(0,w.eye-.5,0).transformDirection(v.group.matrixWorld).multiplyScalar(w.eye-.5);
+  const inUnit=p=>insidePolygon(p,w.room.points)&&!(w.room.holes||[]).some(h=>insidePolygon(p,h));
+  for(let i=0;i<steps;i++)for(const axis of ['x','z']){
+    const step=new THREE.Vector3();step[axis]=m[axis];if(!step.lengthSq())continue;const next=camera.position.clone().add(step),p=next.clone().applyMatrix4(toLocal);
+    if(!inUnit([p.x,p.z]))continue;
+    const dir=step.clone().normalize(),blocked=[camera.position.clone(),camera.position.clone().sub(knee)].some(from=>new THREE.Raycaster(from,dir,0,step.length()+.15).intersectObject(w.item.root,true).some(h=>Math.abs(h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).y:0)<.7));
+    if(blocked)continue;camera.position.copy(next);
+  }
+}
+let walkLook=null;
+addEventListener('pointerdown',e=>{if(!floorView?.walk||e.target!==renderer?.domElement||e.button!==0)return;walkLook={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture?.(e.pointerId);e.stopPropagation();},true);
+addEventListener('pointermove',e=>{if(!floorView?.walk||!walkLook)return;const a=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ');a.y-=(e.clientX-walkLook.x)*.003;a.x=THREE.MathUtils.clamp(a.x-(e.clientY-walkLook.y)*.003,-1.4,1.4);a.z=0;camera.quaternion.setFromEuler(a);walkLook={x:e.clientX,y:e.clientY};},true);
+addEventListener('pointerup',()=>{walkLook=null;},true);
+addEventListener('keydown',e=>{if(e.key==='Escape'&&floorView?.walk&&!e.target.closest?.('dialog')){e.preventDefault();leaveUnit();}});
 // The info card of the 3D tab: the building's survey when a building is clicked, a unit's when a unit
 // of the shown floor is clicked (the same rows as the HTML export).
 function infoCard(){
@@ -4262,6 +4334,7 @@ function showBuildingCard(info){
   showInfoCard(props.name||info.name||'Building',buildingInfoRows(props,{floors,units:props.units||[]}));
 }
 window.viewBuildingFloor=async(layerId,number)=>{
+  if(floorView?.walk)leaveUnit(false);
   let node=null;world?.traverse(n=>{if(!node&&n.userData?.road_object?.copy_id===layerId)node=n;});
   if(number==null||!node){closeFloorView();return false;}
   const info=node.userData.road_object;

@@ -174,6 +174,17 @@ def building_floors(spec,parts,building_parts,base_y,height):
 UNIT_COLOURS=['#60a5fa','#f59e0b','#34d399','#f472b6','#a78bfa','#22d3ee','#fb7185','#a3e635','#fbbf24','#38bdf8','#c084fc','#4ade80']
 
 
+PINS_MAX=10
+def unit_pins(raw,shape,offset=(0.,0.)):
+    """Walkthrough start pins [[x,z],...] inside the unit's outline (5 cm of slack at its edge)."""
+    from shapely.geometry import Point
+    out=[];area=shape.buffer(.05)
+    for p in (raw if isinstance(raw,list) else [])[:PINS_MAX]:
+        try:x,z=float(p[0])-offset[0],float(p[1])-offset[1]
+        except (TypeError,ValueError,IndexError,OverflowError):continue
+        if math.isfinite(x) and math.isfinite(z) and area.contains(Point(x,z)):out.append([round(x,3),round(z,3)])
+    return out
+
 def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
     """The units of one building from the floors window (only when its Units box is checked).
     auto:   rows [{floor, part_ids:[one object], name, color}] - an object inside the floor's group;
@@ -227,6 +238,9 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
             if math.isfinite(v) and 0<=v<=high:unit[key]=round(v,2)
         unit.setdefault('area_m2',round(shape.area,2))
         if isinstance(row.get('gallery'),list):unit['gallery']=list(dict.fromkeys(g for g in row['gallery'][:20] if isinstance(g,str) and re.fullmatch(r'[0-9a-f]{64}',g)))
+        # where a walkthrough of the unit starts (pins dropped in the Units setup page, the window's
+        # coordinates like a drawn outline); a pin outside the unit is left out
+        unit['pins']=unit_pins(row.get('pins'),shape,offset)
         units.append(unit)
     return units
 

@@ -153,6 +153,23 @@ class BuildingFloorsImport(RestoredBaseline):
         saved = self.client.post(f'/api/objects/{oid}', json={'properties': props}); self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()['properties']['units'][0]['color'], '#ff0000')
 
+    def test_walkthrough_pins_are_kept_inside_their_unit(self):
+        layer = self.auto_tower_with_units(); oid = layer['object_id']
+        square = [[-2, -2], [2, -2], [2, 2], [-2, 2]]
+        r = self.client.post(f'/api/objects/{oid}/floors-setup', json={'floors': {'mode': 'manual', 'count': 3, 'height_m': 3},
+                             'units': {'on': True, 'rows': [{'floor': 2, 'name': 'Flat A', 'polygon': square, 'pins': [[0, 0], [1.5, -1], [9, 9], ['x', 1]]}]}})
+        self.assertEqual(r.status_code, 200, r.text); unit = r.json()['properties']['units'][0]
+        self.assertEqual(unit['pins'], [[0, 0], [1.5, -1]], 'a pin outside the unit, or not a point, is left out')
+        saved = self.client.post(f'/api/objects/{oid}', json={'properties': r.json()['properties']}).json()['properties']
+        self.assertEqual(saved['units'][0]['pins'], [[0, 0], [1.5, -1]], 'the pins survive Building properties')
+        # Auto units keep theirs too (inside the object's outline)
+        setup = self.client.get(f'/api/objects/{oid}/floors-setup').json()
+        from app import imported_building as IB
+        from shapely.geometry import Polygon
+        self.assertEqual(IB.unit_pins([[1, 1], [50, 50]], Polygon(square), (1, 1)), [[0, 0]], 'the window coordinates are moved to the building')
+        self.assertEqual(len(IB.unit_pins([[0, 0]] * 20, Polygon(square))), IB.PINS_MAX)
+        self.assertTrue(setup['properties']['units'])
+
     def test_building_and_unit_survey_are_saved(self):
         sid, st = self.stage(tower())
         top = st['tree'][0]; levels = sorted((c for c in top['children'] if c['name'].startswith('Level')), key=lambda c: c['name'])

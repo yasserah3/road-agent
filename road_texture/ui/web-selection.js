@@ -16,7 +16,8 @@ export function sanitizeProperties(raw) {
     gallery:(Array.isArray(u.gallery)?u.gallery:[]).slice(0,20).filter(v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)),plan_image:typeof u.plan_image==='string'&&/^[0-9a-f]{64}$/.test(u.plan_image)?u.plan_image:'',
     // set in the floors window and the Building info survey
     ...(u.name?{name:String(u.name).trim().slice(0,100)}:{}),...(typeof u.color==='string'&&/^#[0-9a-f]{6}$/i.test(u.color)?{color:u.color}:{}),
-    ...surveyNumber(u,'price',1e12),...surveyNumber(u,'area_m2',1e6)}));
+    ...surveyNumber(u,'price',1e12),...surveyNumber(u,'area_m2',1e6),
+    ...(Array.isArray(u.pins)?{pins:u.pins.slice(0,10).filter(p=>Array.isArray(p)&&p.length===2&&p.every(v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=50000)).map(p=>[p[0],p[1]])}:{})}));
   // the Building info survey
   if(raw.location)out.location=String(raw.location).trim().slice(0,300);
   if(typeof raw.location_url==='string'&&/^https?:\/\/[^\s<>"]+$/.test(raw.location_url.trim()))out.location_url=raw.location_url.trim().slice(0,1000);

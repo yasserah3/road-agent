@@ -365,7 +365,7 @@ export const WINDOW_GLOW = {color: 0xffb46e, intensity: 2.4};
 // same. Glass with no map shows no room. The facade's direction comes from the glass itself, so
 // any building at any angle works; flat glass (roofs, skylights) shows no room.
 export const ROOM_MAPS_MAX = 4;
-export const INTERIOR = {room: [4.0, 3.0, 4.0], light: {value: 0}, renderer: null,
+export const INTERIOR = {room: [4.0, 3.0, 4.0], light: {value: 0}, renderer: null, paused: false,
   // the room maps known here: id -> {day, night, depth} (textures; depth in window widths, S 1, M 1.75, L 3.25)
   library: new Map(),
   // which cut-outs show: furniture 1, furniture 2, people, curtains
@@ -487,7 +487,7 @@ function setRooms(material, ids) {
   const s = roomsOf(material), maps = ids.map(id => INTERIOR.library.get(id)).filter(m => m && (m.day || m.night)).slice(0, ROOM_MAPS_MAX);
   if (maps.length !== s.maps.length) material.needsUpdate = true;
   s.ids = [...ids]; s.maps = maps;
-  s.u.rtaRoomOn.value = maps.length ? 1 : 0; s.u.rtaMapCount.value = maps.length;
+  s.u.rtaRoomOn.value = maps.length && !INTERIOR.paused ? 1 : 0; s.u.rtaMapCount.value = maps.length;
   s.u.rtaMapDepth.value = [0, 1, 2, 3].map(i => maps[i]?.depth || 1);
   const first = maps[0]?.day || maps[0]?.night;
   s.u.rtaTexelsPerMetre.value = first?.image?.width ? first.image.width / 3 / INTERIOR.room[0] : 128;
@@ -504,6 +504,12 @@ export function setRoomLibrary(entries = [], layers = null) {
   INTERIOR.library = new Map(entries.filter(e => e && e.id && (e.day || e.night)).map(e => [e.id, {day: e.day || null, night: e.night || null, depth: e.depth || 1}]));
   if (layers) setRoomLayers(layers);
   for (const material of interiorMaterials) setRooms(material, roomsOf(material).ids);
+}
+// Walking inside a unit: the rooms behind the glass are taken away (the glass is plain glass), and
+// put back after.
+export function pauseRooms(on) {
+  INTERIOR.paused = !!on;
+  for (const material of interiorMaterials) { const s = roomsOf(material); s.u.rtaRoomOn.value = s.maps.length && !INTERIOR.paused ? 1 : 0; }
 }
 export function setRoomLayers(layers) { INTERIOR.layers.value = [+!!layers.furniture1, +!!layers.furniture2, +!!layers.people, +!!layers.curtains]; }
 // the glass surfaces of a scene: meshes with a glass material, in scene order
