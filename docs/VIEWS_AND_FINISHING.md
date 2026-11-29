@@ -48,12 +48,26 @@ as it is.
   frame at its own time, so the video is smooth whatever the computer's speed.
 - **Stop video** ends it and saves what is there.
 
+## Sharp when still (3D tab › View)
+- **What it does:** when the camera rests, the next 16 frames are each drawn from a slightly
+  different point within every pixel and averaged. Edges, thin lines and shadow steps come out
+  smooth, like a supersampled render. Any move (mouse, wheel, keys, a changed setting) starts it
+  again, so moving costs nothing extra.
+- **When it is off:** while traffic runs, in floor view and while a video or photo is made. With
+  moving water it keeps a rolling average instead of stopping.
+- **In the HTML:** exported with the scene (desktop). It pauses while the hero walks, while traffic
+  runs and while the tab is hidden.
+
 ## 4K still (3D tab › Photo render)
-- **What it does:** **Save 4K still** runs the photo render at 3840 × 2160 to the **4K quality**'s
-  samples: Fast 64, Good 128 (default), Best 256 or Very high 512. It denoises the result (when
-  Denoise is on) and saves a PNG, with the Look and straight verticals.
-- **Tiles:** it traces in 40 tiles, a few at a time, and waits for the graphics card between them,
-  as Bake light does. The page keeps drawing, the picture sharpens on screen, and the note shows the
+- **Method:**
+  - **AI from 1080p** (default, fast): traces at 1920 × 1080, denoises, then an AI network (ESRGAN
+    Medium ×2, on the graphics card through TensorFlow.js) doubles it to 3840 × 2160. The network
+    (2.7 MB) loads the first time only.
+  - **Full 4K trace:** traces every one of the 3840 × 2160 pixels. Slower, and the truest result.
+- **Samples:** 64, 128 (default), 256 or 512. It denoises the result (when Denoise is on) and saves
+  a PNG, with the Look and straight verticals.
+- **Tiles:** it traces in tiles, a few at a time, and waits for the graphics card between them, as
+  Bake light does. The page keeps drawing, the picture sharpens on screen, and the note shows the
   percent done and the time left.
 - **Stop and save:** keeps it as it is at that moment.
 - **The size:** the canvas keeps its place on the page, and the view comes back after.
