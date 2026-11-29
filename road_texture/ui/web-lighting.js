@@ -606,8 +606,11 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   const baked = !!data.bake;
   const setBake = on => {
     if (uniforms) uniforms.bakeOn.value = on ? 1 : 0;
-    $('bakedLight').checked = !!on; $('bakedLight').disabled = !baked || lightDirty;
-    $('lightingStatus').textContent = on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (baked ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live lighting. Bake light in Road Agent before exporting to include a saved bake.');
+    // a file exported with Baked light (export window): its light maps are always on, the sun live
+    const maps = !baked && !!data.phoneBake;
+    $('bakedLight').checked = !!on || maps; $('bakedLight').disabled = !baked || lightDirty;
+    $('lightingStatus').textContent = maps ? 'Baked light from the export: the sky\'s light, soft shadows and light bounced off walls are saved in this file. The sun stays live, so it can still be moved.'
+      : on ? 'Saved baked light. Change a light to use live lighting; Restore exported light brings the bake back.' : (baked ? 'Live lighting. Restore exported light to use the saved bake.' : 'Live lighting. Bake light in Road Agent before exporting to include a saved bake.');
   };
   // Phone bake (phone-bake.js): the sky's light, with its occlusion and bounce, comes from the
   // light map instead of the live sky, scaled with the sky's strength now; the sun stays live
@@ -727,7 +730,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       renderer.toneMappingExposure = exposure; scene.fog = new THREE.FogExp2(fog, mode === 'night' ? 0.0005 : 0.00035);
       fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
       generated = {bg, env};
-      applyStrength();trimPhysicalCache();$('lightingStatus').textContent='Live lighting.';
+      applyStrength();trimPhysicalCache();setBake(false);
     } catch (error) {if(token===revision)$('lightingStatus').textContent = 'Could not update sky: ' + error.message; console.error(error);}
   };
   const restore = () => {

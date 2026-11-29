@@ -3567,7 +3567,10 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages},bakedErt:{...htmlAssets.bakedErt}});
     state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, windowLevel: (TIMES[time]?.lamps || 0) * LIGHT.lamps, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
-    state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, BAKE.shown, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    // the bake made for the light as it is now (shown or not); a bake for another light is left out, and the note says so
+    const bakeNow = BAKE.shown || BAKE.list.find(x => x.key === bakeKey()) || null;
+    state.bake = includeCurrentSky && !useBake ? captureBakedLight(THREE, renderer, bakeNow, BAKE_WORLD_VERT, BAKE_FRAG) : null;
+    const bakeNote = useBake || state.bake || !BAKE.list.length ? '' : !bakeNow ? 'Your Bake light result was not included: the light changed after baking (time of day, sun, lamps or sky). Bake again with this light, then export. ' : 'Your Bake light result was not included: its sky is not among the exported skies. ';
     if(useBake) state.phoneBake = {pages: lightBake.result.pages, density: lightBake.result.density, samples: lightBake.result.samples, envIntensity: lightBake.result.envIntensity, withSun: lightBake.result.withSun, target: lightKind};
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
     if(includeCurrentSky && sourceSky !== 'physical')state.initialHDRI={id:sourceSky,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};
@@ -3596,7 +3599,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
     if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
-    const textureNote=textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'';
+    const textureNote=bakeNote+(textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'');
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
       const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+fileSuffix+'.html',mb=(phone.size/1048576).toFixed(1);

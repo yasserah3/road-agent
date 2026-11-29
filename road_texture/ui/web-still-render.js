@@ -8,7 +8,8 @@
 // The tracer (three-gpu-pathtracer) does not trace instanced meshes: the plants and lamps nearest
 // the camera are added as ordinary meshes for it, up to a triangle budget.
 
-const STILL_MS = 650;                 // the camera at rest this long: rendering starts (desktop)
+const STILL_MS = 650;
+const LIGHT_SETTLE_MS = 900;          // after a change of the light: this much longer (1.55 s in all)                 // the camera at rest this long: rendering starts (desktop)
 const FIRST_STILL_MS = 1500;          // the first time (the ray-tracing structure is built then, once)
 
 // Only what the visitor changes counts (layers hidden or shown, floors, clip). What the viewer
@@ -246,8 +247,8 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
   function frame(now) {
     camera.updateMatrixWorld();
     const moved = !last.equals(camera.matrixWorld);
-    if (moved) { last.copy(camera.matrixWorld); stillSince = now; if (active || preparing) stop(); return false; }
-    if (busy()) { if (active) stop(); return false; }
+    if (moved) { last.copy(camera.matrixWorld); stillSince = Math.max(stillSince, now); if (active || preparing) stop(); return false; }
+    if (busy() || held.size) { if (active) stop(); if (held.size) stillSince = now; return false; }
     if (!active) {
       if (settings.auto && enabled && !preparing && !failed && now - stillSince > (builtKey ? STILL_MS : FIRST_STILL_MS)) start();
       return false;
@@ -262,10 +263,16 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
   const sampleCap = () => { if (pt) pt.pausePathTracing = active && pt.samples >= settings.target; };
 
   // anything the visitor does returns to the live view; a change of the light also updates it
-  const interrupt = () => { stillSince = performance.now(); if (active || preparing) stop(); };
-  for (const type of ['pointerdown', 'wheel', 'keydown']) addEventListener(type, e => { if (button && e.target === button) return; interrupt(); }, {capture: true, passive: true});
+  // A slider being dragged (a pointer held down) never starts it, and after a change of the light
+  // it waits LIGHT_SETTLE_MS more: the picture does not swap between the live and the traced light
+  // while the sun is being moved (that was a flicker).
+  const held = new Set();
+  const interrupt = (extra = 0) => { stillSince = Math.max(stillSince, performance.now() + extra); if (active || preparing) stop(); };
+  for (const type of ['pointerdown', 'wheel', 'keydown']) addEventListener(type, e => { if (button && e.target === button) return; if (type === 'pointerdown') held.add(e.pointerId); interrupt(); }, {capture: true, passive: true});
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => { held.delete(e.pointerId); }, {capture: true, passive: true});
+  addEventListener('blur', () => held.clear());
   // (a change that hides or moves meshes is found by keyOfScene when rendering starts again)
-  for (const type of ['input', 'change']) document.addEventListener(type, () => { lightsDirty = true; interrupt(); }, true);
+  for (const type of ['input', 'change']) document.addEventListener(type, () => { lightsDirty = true; interrupt(LIGHT_SETTLE_MS); }, true);
 
   return {
     frame(now) { sampleCap(); return frame(now); },
