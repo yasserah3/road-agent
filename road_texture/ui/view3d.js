@@ -1,4 +1,4 @@
-import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, walkStart, insidePolygon } from './web-floors.js';
+import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, walkStart, insidePolygon, walkPinMarker, WALK_PIN_HOVER } from './web-floors.js';
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
@@ -4540,11 +4540,9 @@ function floorUnits(v,item){
     const edge=new THREE.LineSegments(new THREE.EdgesGeometry(geometry,30),new THREE.LineBasicMaterial({color:lift(colour),transparent:true,opacity:.45,depthWrite:false,depthTest:false}));edge.renderOrder=31;edge.raycast=()=>{};
     v.units.add(fill,edge);v.boxes.set(room.id,{fill,edge,level:0});
     for(const pin of u.pins||[]){
-      const disc=new THREE.Group(),r=.32,
-        ring=new THREE.Mesh(new THREE.CircleGeometry(r*1.28,40),new THREE.MeshBasicMaterial({color:lift(0xffffff),transparent:true,opacity:.95,depthTest:false,depthWrite:false})),
-        dot=new THREE.Mesh(new THREE.CircleGeometry(r,40),new THREE.MeshBasicMaterial({color:lift(u.color||room.color||'#60a5fa'),transparent:true,opacity:1,depthTest:false,depthWrite:false}));
-      ring.rotation.x=dot.rotation.x=-Math.PI/2;dot.position.y=.005;ring.renderOrder=32;dot.renderOrder=33;disc.add(ring,dot);disc.position.set(pin[0],item.elevation_m+.06,pin[1]);
-      disc.traverse(n=>n.userData.walkPin={room,u,pin});v.units.add(disc);v.pins.push(disc);
+      // floating a little above the floor, facing the camera (any side), the same size on screen
+      const disc=walkPinMarker(THREE,u.color||room.color||'#60a5fa',lift(0xffffff));disc.position.set(pin[0],item.elevation_m+Math.min(.9,item.height_m*.3),pin[1]);
+      const walkPin={room,u,pin};disc.traverse(n=>n.userData.walkPin=walkPin);v.units.add(disc);v.pins.push(disc);
     }
   }
   v.group.updateMatrixWorld(true);
@@ -4553,7 +4551,7 @@ function floorUnits(v,item){
 function floorGlow(now,dt){
   const v=floorView;if(!v?.boxes)return;
   for(const [id,b] of v.boxes){const want=id===v.hover?.userData.unit?.id||id===v.lit?1:0;b.level+=(want-b.level)*Math.min(1,dt*10);if(Math.abs(want-b.level)<.002)b.level=want;const look=unitBoxLook(b.level,now);b.fill.material.opacity=look.fill;b.edge.material.opacity=look.edge;}
-  for(const d of v.pins){const k=d===v.hotPin?1.2:1;d.scale.setScalar(d.scale.x+(k-d.scale.x)*Math.min(1,dt*12));}
+  for(const d of v.pins){const k=d===v.hotPin?WALK_PIN_HOVER:1;d.scale.setScalar(d.scale.x+(k-d.scale.x)*Math.min(1,dt*12));}
 }
 function rayFrom(e){const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);return ray;}
 function unitUnderPointer(e){
