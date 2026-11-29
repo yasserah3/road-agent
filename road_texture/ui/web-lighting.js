@@ -588,6 +588,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       s.position.fromArray(d.head); s.target.position.fromArray(d.head).addScaledVector(new THREE.Vector3().fromArray(d.dir),2).setY(d.foot[1]-1); s.target.updateMatrixWorld();});
   };
   const direction = saved.position.clone().sub(saved.target).normalize();
+  const savedPhysical = !data.initialHDRI && (!data.skyCurrent || data.skyCurrent === 'physical');   // the file opens in Road Agent's physical sky
   let initialAzimuth = (THREE.MathUtils.radToDeg(Math.atan2(direction.x, -direction.z)) + 360) % 360;
   let initialElevation = THREE.MathUtils.radToDeg(Math.asin(direction.y));
   const settings = {mode: 'saved', azimuth: initialAzimuth, elevation: initialElevation, rotation: 0, sun: 100, sky: 0, lamps: 100};
@@ -735,7 +736,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     sun.intensity = base.sun * settings.sun / 100 * (skyAffectsSun ? Math.pow(2,settings.sky) : 1);
     scene.environmentIntensity = base.env * Math.pow(2, settings.sky); scene.backgroundIntensity = base.bg * Math.pow(2, settings.sky);
     // Physical skies are generated once at north, then rotated to the current bearing.
-    const rotate = THREE.MathUtils.degToRad(settings.rotation-(activeSky?.physical?settings.azimuth:0));
+    const rotate = THREE.MathUtils.degToRad(settings.rotation-(activeSky?.physical?settings.azimuth:settings.mode==='saved'&&savedPhysical?settings.azimuth-initialAzimuth:0));
     scene.backgroundRotation.y = (settings.mode === 'saved' ? saved.br.y : 0) + rotate;
     scene.environmentRotation.y = (settings.mode === 'saved' ? saved.er.y : 0) + rotate;
     const level = (settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'golden' ? 0 : settings.mode === 'saved' ? (data.lighting && data.lighting.lampLevel || 0) : 0) * settings.lamps / 100;
@@ -849,7 +850,14 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
         settings.mode = 'hdri'; activeSky = {...savedHDRIControls.activeSky};
         settings.rotation = savedHDRIControls.rotation; settings.sun = savedHDRIControls.sun;
         settings.sky = savedHDRIControls.sky; settings.lamps = savedHDRIControls.lamps;
-      } else settings.mode = 'day';
+      } else if (key === 'elevation' || !savedPhysical) {
+        // a new height needs the sky worked out again: the exported time of day, with the exported
+        // sun, lamp and sky strengths (Road Agent's sky strength brightens its physical sun too)
+        const ed = data.editorLight || {}, es = data.editorSky || {}, ev = Number(es.strength) || 0;
+        settings.mode = ['dawn', 'golden', 'day', 'night'].includes(data.lighting?.time) ? data.lighting.time : 'day';
+        settings.sun = Math.round((ed.sun ?? 1) * Math.pow(2, ev) * 100); settings.lamps = Math.round((ed.lamps ?? 1) * 100); settings.sky = ev;
+      }
+      // a new direction alone keeps the exported sky and light: the sun moves, the sky turns with it
     }
     // Any lighting edit invalidates the saved bake, including rotation and strength.
     setBake(false); $('bakedLight').disabled = true; applyStrength();
