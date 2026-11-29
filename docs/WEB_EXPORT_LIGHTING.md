@@ -6,7 +6,7 @@ Physical maps are generated facing north and reused by elevation. Sun direction 
 
 During rapid changes the worker runs one calculation and retains only the latest pending calculation. Superseded results cannot replace a newer preset, HDRI choice or restored exported lighting. Failures/timeouts keep the current sky and report an error; there is no synchronous fallback that could freeze the viewer. Worker resources are released when leaving the page, while browser back/forward caching preserves a live page.
 
-HDRI presets, saved baked light, Sun/Moon labels, sky strength, street lamps and Restore exported light keep their existing controls. Lighting changes invalidate the saved bake as before. The authoring app's separate lighting implementation is unchanged.
+HDRI presets, Sun/Moon labels, sky strength and street lamps keep their controls. The saved baked light has no switch: it is on whenever the light is the one it was baked for, and a lighting change uses live light. The authoring app's separate lighting implementation is unchanged.
 
 Performance was checked with the imported 26-floor FBX preview. The previous first Day change produced a 3,336 ms frame gap and a 1,933 ms main-thread task. The worker preview's first Day change peaked around 117 ms (72 ms main-thread task); repeated preset/rotation changes around 100 ms with no observed long task. These are local diagnostic measurements, not a frame-rate guarantee for every GPU or scene. Initial shader/environment upload work can still vary by hardware.
 
