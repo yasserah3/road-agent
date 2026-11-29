@@ -149,7 +149,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     format: 'road-agent-web', version: 1, units: 'metres', up: 'Y',
     scene: packImages(withPackedSources(snapshot.toJSON(), packedSources)),
     camera: {position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, near: camera.near, far: camera.far, clip,
-      navigation: {groundY: 0, maxDistance: Number.isFinite(controls.maxDistance) ? controls.maxDistance : 2500}},
+      navigation: {groundY: 0, maxDistance: Math.max(2500, Number.isFinite(controls.maxDistance) ? controls.maxDistance : 0)}},   // never limited to a building close-up
     exposure: renderer.toneMappingExposure,
     rendering: {depthMode:renderer.capabilities?.reversedDepthBuffer?'reversed':'standard'},
     notes: 'Interactive scene snapshot. Photo rendering, editor effects and custom surface shader effects are not included.'
@@ -315,6 +315,8 @@ export async function embedPropertyImages(state, fetcher=globalThis.fetch) {
 // This function is embedded verbatim. Keep it independent of the editor and module scope.
 async function viewerRuntime() {
   const status = document.getElementById('status');
+  // the loading screen's bar moves on with each loading step (and shows it)
+  {const bar=document.getElementById('loadBar'),text=document.getElementById('loadText');let done=4;if(bar&&status&&typeof MutationObserver==='function')new MutationObserver(()=>{done+=(95-done)*.18;bar.style.width=done.toFixed(1)+'%';if(text)text.textContent=status.textContent;}).observe(status,{childList:true,characterData:true,subtree:true});}
   // road-scene-mobile.html sets this: the phone and tablet version (libs.mobile, web-mobile.js)
   const MOBILE = !!window.__roadMobile;
   try {
@@ -664,6 +666,8 @@ async function viewerRuntime() {
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };
+    // the loading screen goes once the viewer is ready
+    {const bar=document.getElementById('loadBar'),screen=document.getElementById('loadScreen');if(screen){bar.style.width='100%';requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{screen.style.transition='opacity .4s';screen.style.opacity='0';setTimeout(()=>screen.remove(),450);},250)));}}
     window.roadViewer = {prepareTextures:async values=>{Object.assign(libs,values);await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);},actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     const expectedCopies=data.exportStats?.expectedBuildingCopies||[],actualCopies=new Set(selection.list().map(info=>info.copy_id));
     if(!data.progressivePackage&&expectedCopies.some(id=>!actualCopies.has(id)))throw new Error('The exported building index is incomplete. Re-export after updating the scene.');
@@ -731,6 +735,7 @@ body #buildingInfoPanel{left:18px;right:auto;top:88px;width:320px;max-height:cal
 </style>
 <div id="loading" class="glass" role="status">Opening your scene…</div>
 <style>footer{width:max-content;flex-wrap:wrap;justify-content:center}footer #status{flex-basis:100%;text-align:center}</style>
+<div id="loadScreen" style="position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#0b1220;color:#e2e8f0;font:14px system-ui,sans-serif"><div style="width:min(420px,80vw);text-align:center"><div style="font-weight:600;margin-bottom:14px">Loading the scene…</div><div style="height:8px;border-radius:999px;background:#1e293b;overflow:hidden"><div id="loadBar" style="height:100%;width:4%;background:linear-gradient(90deg,#3b82f6,#60a5fa);transition:width .3s"></div></div><div id="loadText" style="margin-top:10px;font-size:12px;color:#94a3b8"></div></div></div>
 <footer class="glass"><span id="status" role="status">Loading…</span><label title="Mouse-wheel zoom sensitivity in both camera modes.">Scroll speed <input id="scrollSpeed" type="range" min="0.25" max="4" step="0.25" value="1" aria-label="Scroll speed multiplier"><output id="scrollSpeedValue" for="scrollSpeed">1×</output></label><label title="WASD and Q/E movement in Free camera. Mouse-wheel zoom is independent.">Walk speed <input id="speed" type="range" min="1" max="100" value="12" aria-label="Walk speed in metres per second" disabled><output id="speedValue" for="speed">12 m/s</output></label></footer>
 <script id="road-scene" type="application/json">${scriptJSON(state)}</script>
 <script id="road-libraries" type="application/json">${scriptJSON(libraries)}</script>
