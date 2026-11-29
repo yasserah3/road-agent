@@ -153,6 +153,16 @@ export function canWalkUnit(plan,unit,point){
 }
 // A unit on a shown floor is a see-through box: white when it is available, red when it is not.
 export const UNIT_BOX={available:0xffffff,unavailable:0xff3b3b};
+// The floor under a point, for a walk: the world height of the lowest surface facing up on the line
+// from top down to bottom (world points), in those roots; the lowest, so a table or a bed over it is
+// not taken for the floor. A floor whose faces point down counts if there is no other. null: none.
+export function floorUnder(THREE,roots,top,bottom){
+  const dir=bottom.clone().sub(top),far=dir.length();if(!(far>0))return null;
+  const ray=new THREE.Raycaster(top,dir.normalize(),0,far);ray.firstHitOnly=false;
+  const level=ray.intersectObjects(roots,true).filter(h=>h.face).map(h=>({y:h.point.y,up:h.face.normal.clone().transformDirection(h.object.matrixWorld).y}));
+  const up=level.filter(h=>h.up>.5),any=up.length?up:level.filter(h=>Math.abs(h.up)>.5);
+  return any.length?Math.min(...any.map(h=>h.y)):null;
+}
 // A walk-start pin: a round marker that always faces the camera, the same size on screen, drawn over
 // everything, so it can be seen and clicked from any side: the unit's colour in a white ring, with a
 // small figure (walk from here). In a group, so pointing at it can grow it.
@@ -409,11 +419,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const floorsUnder=()=>items.filter(v=>v===chosen||v.elevation_m<chosen.elevation_m).map(v=>v.root);
   const groundAt=p=>{
     if(info.format==='building')return world(p[0],chosen.elevation_m,p[1]).y;
-    const top=world(p[0],chosen.elevation_m+Math.max(.5,chosen.height_m-.3),p[1]),bottom=world(p[0],chosen.elevation_m-Math.max(.3,chosen.height_m*.2),p[1]),dir=bottom.clone().sub(top),far=dir.length();if(!(far>0))return null;
-    const ray=new THREE.Raycaster(top,dir.normalize(),0,far);ray.firstHitOnly=false;
-    const level=ray.intersectObjects(floorsUnder(),true).filter(h=>h.face).map(h=>({y:h.point.y,up:h.face.normal.clone().transformDirection(h.object.matrixWorld).y}));
-    const up=level.filter(h=>h.up>.5),any=up.length?up:level.filter(h=>Math.abs(h.up)>.5);   // a floor whose faces point down still counts, if there is no other
-    return any.length?Math.min(...any.map(h=>h.y)):null;
+    return floorUnder(THREE,floorsUnder(),world(p[0],chosen.elevation_m+Math.max(.5,chosen.height_m-.3),p[1]),world(p[0],chosen.elevation_m-Math.max(.3,chosen.height_m*.2),p[1]));
   };
   const hasImportedGround=p=>groundAt(p)!==null;
   // eyes 1.65 m over the floor, in the scene's own scale
