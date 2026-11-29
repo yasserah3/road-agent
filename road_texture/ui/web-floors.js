@@ -381,7 +381,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   // a pin's circle: walk inside its unit from there
   const walkFrom=({unit:u,pin})=>{if(moving||walking)return;unit=u;panel.scrollTop=0;highlightUnit(u);renderPanel();enterUnit(pin);};
   const selectUnit=u=>{if(moving||walking)return;unit=u;panel.scrollTop=0;highlightUnit(u);renderPanel();if(unitsForFloor(chosen,info,items.indexOf(chosen)).length===1)enterUnit();};
-  const hasImportedGround=p=>{if(info.format==='building')return true;const start=world(p[0],chosen.elevation_m+Math.min(1.65,chosen.height_m-.25),p[1]),ray=new THREE.Raycaster(start,new THREE.Vector3(0,-1,0),0,Math.max(.4,1.9*floorScale(info)[1]));return ray.intersectObject(chosen.root,true).some(h=>Math.abs(h.face?.normal?.y||0)>.5);};
+  const hasImportedGround=p=>{if(info.format==='building')return true;const start=world(p[0],chosen.elevation_m+Math.min(1.65,chosen.height_m-.25),p[1]),ray=new THREE.Raycaster(start,new THREE.Vector3(0,-1,0),0,Math.max(.4,1.9*floorScale(info)[1]));return ray.intersectObject(chosen.root,true).some(h=>h.face&&Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y)>.5);};   // world up: models from Unreal/3ds Max are Z-up inside, turned upright by their node
   // Inside a unit: the whole building again (its ceilings, walls and interiors) instead of the cut
   // floors, no unit boxes, and plain glass (the parallax rooms are taken away until the walk ends).
   const inside=on=>{

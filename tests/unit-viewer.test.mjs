@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {setupWebFloors} from '../road_texture/ui/web-floors.js';
 
-test('floor cutaway releases orbit, unit entry walks at eye height, and exit restores the building',async()=>{
+const walkCase=async(zUp=false)=>{
   const saved={innerWidth:globalThis.innerWidth,innerHeight:globalThis.innerHeight,document:globalThis.document,window:globalThis.window,performance:globalThis.performance,requestAnimationFrame:globalThis.requestAnimationFrame,matchMedia:globalThis.matchMedia};
   globalThis.innerWidth=1280;globalThis.innerHeight=720;
   let clock=0;const frames=[],elements=new Map(),events=new Map();
@@ -20,10 +20,11 @@ test('floor cutaway releases orbit, unit entry walks at eye height, and exit res
   const pump=async()=>{for(let i=0;i<120;i++){await Promise.resolve();await Promise.resolve();if(frames.length){clock+=100;const pending=frames.splice(0);for(const fn of pending)fn(clock);}}};
   try{
     const plan={bounds:[0,0,10,8],rooms:[{id:'living',name:'Living',points:[[.1,.1],[4.9,.1],[4.9,7.9],[.1,7.9]],holes:[],label:[2,4],area_m2:37},{id:'bed',name:'Bedroom',points:[[5.1,.1],[9.9,.1],[9.9,7.9],[5.1,7.9]],holes:[],label:[7,4],area_m2:37}],walls:[],openings:[],holes:[]};
-    const catalog=[0,1,2].map(i=>{const root=new THREE.Group(),mesh=new THREE.Mesh(new THREE.BoxGeometry(10,.2,8),new THREE.MeshStandardMaterial());mesh.position.set(5,i*3,4);root.add(mesh);return {id:'floor_'+i,name:'Floor '+(i+1),elevation_m:i*3,height_m:3,plan,scene:root.toJSON()};});
+    const catalog=[0,1,2].map(i=>{const root=new THREE.Group(),mesh=new THREE.Mesh(zUp?new THREE.BoxGeometry(10,8,.2):new THREE.BoxGeometry(10,.2,8),new THREE.MeshStandardMaterial());if(zUp)mesh.rotation.x=-Math.PI/2;   // Z-up inside, turned upright by its node (as Unreal/3ds Max models come)
+mesh.position.set(5,i*3,4);root.add(mesh);root.updateMatrixWorld(true);return {id:'floor_'+i,name:'Floor '+(i+1),elevation_m:i*3,height_m:3,plan,scene:root.toJSON()};});
     const object=new THREE.Group();for(const f of catalog){const root=await new THREE.ObjectLoader().parseAsync(f.scene);object.add(root);}
     const scene=new THREE.Scene();scene.add(object);scene.updateMatrixWorld(true);
-    const info={id:'copy',object_id:'source',name:'Test apartments',format:'building',floor_scale:[1,1,1],floor_origin:[0,0,0],floor_pose:{position:[0,0,0],quaternion:[0,0,0,1]},properties:{units:[{id:'a',number:'201',floor_id:'floor_1',room_ids:['living'],status:'available',gallery:[]},{id:'b',number:'202',floor_id:'floor_1',room_ids:['bed'],status:'unavailable',gallery:[]}]}};
+    const info={id:'copy',object_id:'source',name:'Test apartments',format:zUp?'imported':'building',floor_scale:[1,1,1],floor_origin:[0,0,0],floor_pose:{position:[0,0,0],quaternion:[0,0,0,1]},properties:{units:[{id:'a',number:'201',floor_id:'floor_1',room_ids:['living'],status:'available',gallery:[]},{id:'b',number:'202',floor_id:'floor_1',room_ids:['bed'],status:'unavailable',gallery:[]}]}};
     const selection={selected:info,isFocusing:false,roots:()=>[object],bounds:()=>new THREE.Box3().setFromObject(object),setInteractive(value){this.interactive=value;}};
     const camera=new THREE.PerspectiveCamera(45,1,.2,1000);camera.position.set(30,30,30);
     const controls=new THREE.EventDispatcher();Object.assign(controls,{target:new THREE.Vector3(5,3,4),enabled:true,enableZoom:false,maxDistance:200,mouseButtons:{LEFT:null},update(){camera.lookAt(this.target);}});
@@ -46,4 +47,6 @@ test('floor cutaway releases orbit, unit entry walks at eye height, and exit res
     info.properties.units=[];const ground=api.selectFloor('floor_0');await pump();await ground;
     api.selectUnit('floor_0_unit');await pump();assert.equal(api.isWalking,true);api.close();
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
-});
+};
+test('floor cutaway releases orbit, unit entry walks at eye height, and exit restores the building',()=>walkCase(false));
+test('a Z-up imported model (Unreal, 3ds Max): the floor under the entry point is found and the walk starts',()=>walkCase(true));
