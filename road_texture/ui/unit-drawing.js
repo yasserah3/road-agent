@@ -128,7 +128,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0005; sun.shadow.normalBias = .04;
   Object.assign(sun.shadow.camera, {left: -reach - 2, right: reach + 2, top: reach + 2, bottom: -reach - 2, near: .1}); sun.shadow.camera.updateProjectionMatrix();
   lightAt ||= [box.min.x - reach * .15, box.min.z - reach * .15];
-  const bulb = new THREE.Group();
+  const bulb = new THREE.Group(); bulb.renderOrder = 20;
   const glow = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({color: 0xfde68a, transparent: true, opacity: .35, depthTest: false})), core = new THREE.Mesh(new THREE.CircleGeometry(.55, 40), new THREE.MeshBasicMaterial({color: 0xfbbf24, depthTest: false}));
   for (const m of [glow, core]) { m.rotation.x = -Math.PI / 2; m.renderOrder = 20; bulb.add(m); } core.renderOrder = 21; scene.add(bulb);
   // outside the floor: a point inside its outline is pushed out past the nearest side
@@ -155,7 +155,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), capMat); cap.rotation.x = -Math.PI / 2; cap.scale.set(Math.max(size.x, 1) * 3, Math.max(size.z, 1) * 3, 1); cap.position.set(centre.x, 0, centre.z); cap.renderOrder = 2;
   cap.onAfterRender = r => r.clearStencil(); scene.add(cap);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 1e5); camera.up.set(0, 0, -1);
-  const marks = new THREE.Group(); scene.add(marks);
+  const marks = new THREE.Group(); marks.renderOrder = 10; scene.add(marks);   // drawn after the building (its group draws at 3): units, outlines and pins stay on top
   let span = Math.max(size.x, size.z) * 1.15 + 2, pan = new THREE.Vector2(centre.x, centre.z);
   const resize = () => { const w = view.clientWidth, h = view.clientHeight; if (!w || !h) return; renderer.setSize(w, h); const a = w / h; camera.left = -span * a / 2; camera.right = span * a / 2; camera.top = span / 2; camera.bottom = -span / 2; camera.updateProjectionMatrix(); };
   const place = () => { const f = floors[current]; camera.position.set(pan.x, f.elevation_m + Math.max(50, size.y * 3), pan.y); camera.lookAt(pan.x, f.elevation_m, pan.y); resize(); };
