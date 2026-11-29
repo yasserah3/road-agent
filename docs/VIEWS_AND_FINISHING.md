@@ -49,10 +49,14 @@ as it is.
 - **Stop video** ends it and saves what is there.
 
 ## 4K still (3D tab › Photo render)
-- **What it does:** **Save 4K still** is one click. It runs the photo render at 3840 × 2160 to 512
-  samples, denoises it (when Denoise is on) and saves a PNG, with the Look and straight verticals.
-- **While it works:** the canvas keeps its place on the page and the view comes back after.
-  **Stop and save** keeps what is there.
+- **What it does:** **Save 4K still** runs the photo render at 3840 × 2160 to the **4K quality**'s
+  samples: Fast 64, Good 128 (default), Best 256 or Very high 512. It denoises the result (when
+  Denoise is on) and saves a PNG, with the Look and straight verticals.
+- **Tiles:** it traces in 40 tiles, a few at a time, and waits for the graphics card between them,
+  as Bake light does. The page keeps drawing, the picture sharpens on screen, and the note shows the
+  percent done and the time left.
+- **Stop and save:** keeps it as it is at that moment.
+- **The size:** the canvas keeps its place on the page, and the view comes back after.
 
 ## Verification
 - **Tests:** `tests/views-and-finish.test.mjs` covers:

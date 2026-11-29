@@ -4290,32 +4290,62 @@ const shotsPanel = setupShotsPanel({after: document.getElementById('viewVertical
     const name = fileStem() + '_flythrough.webm'; download(blob, name); return name;
   },
 }});
-// 4K still: Render photo at 3840 x 2160, traced to many samples, denoised, saved as a PNG
-const STILL_SAMPLES = 512;
+// 4K still: Render photo at 3840 x 2160, traced to the chosen samples, denoised, saved as a PNG.
+// Traced in small tiles, a few at a time, waiting for the graphics card between them (as Bake light
+// does), so the page keeps drawing: the picture sharpens on screen, with progress and time left.
 async function still4k(){
   const button = $('#btnStill4k');
-  if(CAPTURE.busy){ CAPTURE.stop = true; return; }
+  if(CAPTURE.busy){ CAPTURE.stop = true; button.textContent = 'Saving…'; return; }
   if(!renderer || !world || busy || BAKE.busy) return;
   if(photo?.on) stopPhoto();
+  const target = Math.max(16, +($('#still4kSamples')?.value) || 128);
+  const job = window.trackJob ? window.trackJob('4K still') : null;
+  const say = text => { $('#photoNote').textContent = text; job?.set(text); };
   button.textContent = 'Stop and save';
+  let pt = null, keepTiles = null;
   try{
     await withRenderSize(3840, 2160, async () => {
+      say('4K still: building the ray-tracing structure of the scene…');
       await startPhoto();
       if(!photo?.on) throw new Error('the photo render did not start');
-      while(photo.on && photo.pt.samples < STILL_SAMPLES && !CAPTURE.stop){
-        draw();
-        $('#photoNote').textContent = `4K still: ${Math.floor(photo.pt.samples)} of ${STILL_SAMPLES} samples (3840 × 2160). Stop and save keeps what is there.`;
-        await new Promise(r => setTimeout(r, 0));
+      pt = photo.pt; keepTiles = pt.tiles.clone();
+      pt.tiles.set(8, 5);                                               // 40 tiles of about 480 x 430 pixels
+      const gl = renderer.getContext(), pause = ms => new Promise(r => setTimeout(r, ms)), started = performance.now();
+      let k = 1, tracing = 0;
+      while(photo.on && pt.samples < target && !CAPTURE.stop){
+        if(pt.isCompiling || pt.samples === 0 && !tracing){
+          draw(); say(`4K still: preparing the path tracer for this graphics card… ${Math.round((performance.now() - started) / 1000)} s (the first time can take a minute).`);
+          if(pt.samples > 0 || !pt.isCompiling) tracing = performance.now();
+          await pause(250); continue;
+        }
+        const t = performance.now();
+        for(let i = 0; i < k && pt.samples < target; i++) draw();
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+        while(gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) await pause(4);
+        gl.deleteSync(sync);
+        const dt = performance.now() - t;
+        k = dt < 25 ? Math.min(k * 2, 64) : dt > 70 ? Math.max(1, k >> 1) : k;   // about 30 to 70 ms of work a frame
+        const done = Math.min(1, pt.samples / target), spent = (performance.now() - tracing) / 1000, left = done > 0.02 ? spent * (1 - done) / done : null;
+        say(`4K still: ${Math.round(done * 100)} % (${Math.floor(pt.samples)} of ${target} samples)` + (left !== null ? ` · about ${left < 90 ? Math.ceil(left) + ' s' : Math.ceil(left / 60) + ' min'} left` : '') + ' · Stop and save keeps it as it is now.');
+        await new Promise(r => requestAnimationFrame(() => r()));         // let the page show it
       }
       if(!photo.on) throw new Error('the photo render stopped');
-      if(DENOISE && photo.pt.samples >= 1) await denoisePhoto(Math.floor(photo.pt.samples));
+      if(pt.samples < 1) throw new Error('stopped before the first sample');
+      say('4K still: clearing the grain (denoise)…');
+      if(DENOISE) await denoisePhoto(Math.floor(pt.samples));
       draw();
       const blob = await new Promise(r => renderer.domElement.toBlob(r, 'image/png'));
       download(blob, `${fileStem()}_4k_${time}.png`);
-      $('#photoNote').textContent = `4K still saved (${Math.floor(photo.pt.samples)} samples${DENOISE ? ', denoised' : ''}).`;
+      say(`4K still saved: 3840 × 2160, ${Math.floor(pt.samples)} samples${DENOISE ? ', denoised' : ''}.`);
+      pt.tiles.copy(keepTiles); keepTiles = null;
       stopPhoto();
     });
-  }catch(e){ if(photo?.on) stopPhoto(); $('#photoNote').textContent = 'The 4K still could not be made: ' + e.message; }
+    job?.done(true);
+  }catch(e){
+    if(pt && keepTiles) pt.tiles.copy(keepTiles);
+    if(photo?.on) stopPhoto();
+    say('The 4K still could not be made: ' + e.message); job?.done(false, e.message);
+  }
   button.textContent = 'Save 4K still';
 }
 $('#btnStill4k')?.addEventListener('click', still4k);

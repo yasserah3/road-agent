@@ -75,7 +75,7 @@ def find_assets_folder(scene_path, search_root=None):
 def extract_package(archive,destination):
     """Safely unpack a Datasmith ZIP with one scene and its relative assets."""
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-    total=0;limit=max(1,int(os.environ.get("RTA_MAX_DATASMITH_PACKAGE_MB","4096")))*1048576
+    total=0;limit=max(1,int(os.environ.get("RTA_MAX_DATASMITH_PACKAGE_MB","65536")))*1048576
     scenes=[]
     try:
         with zipfile.ZipFile(archive) as z:

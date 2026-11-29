@@ -6,7 +6,7 @@ same uploader. Files are checked for completeness before a loader sees them;
 these paths no longer depend on the operating system's multipart temporary files.
 The original imported source remains in its import folder.
 
-The former fixed 256 MB model limit is replaced by a **2 GB default**, configurable
+The former fixed 256 MB model limit is replaced by a **32 GB default** (an upload is also refused when the disk lacks room for it), configurable
 with `RTA_MAX_IMPORT_MB`. Layout real geometry accepts **10 million triangles** by
 default, configurable with `RTA_MAX_IMPORT_TRIANGLES`. The Layout dialog displays
 the server's current limits. Parallax baking retains its separate three-million-
