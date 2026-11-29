@@ -519,7 +519,9 @@ async function viewerRuntime() {
       try {
         const {createStillRender} = await import(moduleURL(libs.still));
         still = createStillRender(THREE, {renderer, scene, camera, present, mobile: MOBILE, focus: () => controls.target, grade: () => grade,
-          busy: () => !!traffic?.settings?.enabled || !!floors?.isOpen || !!floors?.handlesCamera || heroMoving || keys.size > 0,
+          // not while the Sun & sky panel is open: the light is being set, and tracing each pause
+          // would swap the live and the traced light back and forth
+          busy: () => !!traffic?.settings?.enabled || !!floors?.isOpen || !!floors?.handlesCamera || heroMoving || keys.size > 0 || document.getElementById('lightingPanel')?.hidden === false,
           load: async () => {
             const [tracer, denoise] = await Promise.all([import(moduleURL(libs.pathtracer)), import(moduleURL(libs.denoise))]);
             return {WebGLPathTracer: tracer.WebGLPathTracer, Denoiser: denoise.Denoiser, weightsURL: 'data:application/octet-stream;base64,' + libs.oidn};
