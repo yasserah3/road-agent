@@ -1,4 +1,4 @@
-import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, walkStart, insidePolygon, walkPinMarker, WALK_PIN_HOVER } from './web-floors.js';
+import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, walkStart, insidePolygon, walkPinMarker, WALK_PIN_HOVER, floorUnder } from './web-floors.js';
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
@@ -4583,9 +4583,15 @@ async function walkInUnit({room,u,pin}){
   const v=floorView;if(!v||v.walk||v.flying)return;const item=v.floor,start=walkStart({rooms:[room],pins:[pin]},pin);if(!start)return;
   const eye=Math.min(1.65,item.height_m-.25),at=(x,y,z)=>new THREE.Vector3(x,y,z).applyMatrix4(v.group.matrixWorld);
   const position=at(start.point[0],item.elevation_m+eye,start.point[1]),target=at(start.point[0]+start.look[0],item.elevation_m+eye,start.point[1]+start.look[1]);
+  // standing on the real floor under the pin (the slices need not meet the floor levels): the
+  // chosen floor and those under it (a slab cut at a set height often lands with the floor below)
+  const under=v.items.filter(i=>i===item||i.elevation_m<item.elevation_m).map(i=>i.root);
+  const groundAt=(x,z)=>floorUnder(THREE,under,at(x,item.elevation_m+Math.max(.5,item.height_m-.3),z),at(x,item.elevation_m-Math.max(.3,item.height_m*.2),z));
+  const eyeW=at(0,eye,0).y-at(0,0,0).y,ground=groundAt(start.point[0],start.point[1]);
+  if(ground!==null){const dy=ground+eyeW-position.y;position.y+=dy;target.y+=dy;}
   hideInfoCard();v.hotPin=null;v.hover=null;renderer.domElement.style.cursor='';const saved={near:camera.near,position:camera.position.clone(),target:controls.target.clone(),enabled:controls.enabled};
   v.flying=true;controls.enabled=false;await flyCamera(position,target,1100);v.flying=false;if(floorView!==v)return;
-  v.walk={room,unit:u,item,eye,saved};camera.near=Math.min(camera.near,.035);camera.updateProjectionMatrix();camera.position.copy(position);camera.lookAt(target);
+  v.walk={room,unit:u,item,eye,saved,eyeW,groundAt:ground!==null?groundAt:null};camera.near=Math.min(camera.near,.035);camera.updateProjectionMatrix();camera.position.copy(position);camera.lookAt(target);
   v.node.visible=true;v.group.visible=false;pauseRooms(true);keys.clear();bakeFloorView(v);
   walkButton(true,unitLabel(u));note('Inside '+unitLabel(u)+'. W A S D to walk, drag to look, Esc to leave.');
 }
@@ -4601,13 +4607,17 @@ function walkUnit(dt){
   if(!m.lengthSq())return;if(photo&&photo.on)stopPhoto('The camera moved: back to the live view.');
   m.normalize().multiplyScalar(dt*1.6*(keys.has('shift')?1.8:1));const steps=Math.max(1,Math.ceil(m.length()/.08));m.divideScalar(steps);
   const toLocal=v.group.matrixWorld.clone().invert(),knee=new THREE.Vector3(0,w.eye-.5,0).transformDirection(v.group.matrixWorld).multiplyScalar(w.eye-.5);
-  const inUnit=p=>insidePolygon(p,w.room.points)&&!(w.room.holes||[]).some(h=>insidePolygon(p,h));
+  const inUnit=p=>insidePolygon(p,w.room.points)&&!(w.room.holes||[]).some(h=>insidePolygon(p,h));let rise=0;
   for(let i=0;i<steps;i++)for(const axis of ['x','z']){
     const step=new THREE.Vector3();step[axis]=m[axis];if(!step.lengthSq())continue;const next=camera.position.clone().add(step),p=next.clone().applyMatrix4(toLocal);
     if(!inUnit([p.x,p.z]))continue;
+    // the floor under the next step: none, or more than half a metre up or down, stops it
+    let ground=null;if(w.groundAt){ground=w.groundAt(p.x,p.z);if(ground===null||Math.abs(ground+w.eyeW-camera.position.y)>.5*(w.eyeW/1.65)+Math.abs(rise))continue;}
     const dir=step.clone().normalize(),blocked=[camera.position.clone(),camera.position.clone().sub(knee)].some(from=>new THREE.Raycaster(from,dir,0,step.length()+.15).intersectObject(w.item.root,true).some(h=>Math.abs(h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).y:0)<.7));
-    if(blocked)continue;camera.position.copy(next);
+    if(blocked)continue;camera.position.copy(next);if(ground!==null)rise=ground+w.eyeW-camera.position.y;
   }
+  // the eyes ease to their height over the floor
+  if(rise)camera.position.y+=rise*Math.min(1,dt*10);
 }
 let walkLook=null;
 addEventListener('pointerdown',e=>{if(!floorView?.walk||e.target!==renderer?.domElement||e.button!==0)return;walkLook={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture?.(e.pointerId);e.stopPropagation();},true);
