@@ -158,16 +158,22 @@ def building_floors(spec,parts,building_parts,base_y,height):
         if not 0<=count<=200:raise ValueError('Use 0 to 200 floors.')
         if count==0:return 'none',[],None
         if not (math.isfinite(step) and .5<=step<=100) or not (math.isfinite(roof_step) and .5<=roof_step<=100):raise ValueError('Slice heights must be between 0.5 and 100 m.')
-        last=(count-1)*step;top=last+roof_step if roof else height
+        # the building runs from start_m to end_m (over its lowest point; end defaults to its top)
+        try:start=float(spec.get('start_m',0) or 0);end=float(spec.get('end_m',height) if spec.get('end_m') is not None else height)
+        except (TypeError,ValueError,OverflowError):raise ValueError('Use numbers for where the building starts and ends.')
+        if not (math.isfinite(start) and math.isfinite(end)):raise ValueError('Use numbers for where the building starts and ends.')
+        start=max(0.,min(start,height));end=max(start,min(end,height))
+        if end-start<.5:raise ValueError('The building must end at least 0.5 m above where it starts.')
+        last=start+(count-1)*step;top=last+roof_step if roof else end;height=end
         if top-last<.5 or (roof and top>height+.05):raise ValueError(f'{count} floors of {step:g} m'+(f' and a {roof_step:g} m top floor' if roof else '')+f' do not fit in this building ({height:.2f} m high). Lower the slice height or the number of floors.')
         floors=[]
         for k in range(1,count+1):
             row=rows[k-1] if k-1<len(rows) else {}
-            floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round((k-1)*step,3),'height_m':round(step if k<count else top-last,3)}
+            floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round(start+(k-1)*step,3),'height_m':round(step if k<count else top-last,3)}
             if colour(row):floor['color']=colour(row)
             floors.append(floor)
         if roof and height-top>=.05:floors.append({'number':count+1,'name':'Roof','kind':'roof','elevation_m':round(top,3),'height_m':round(min(100,height-top),3)})
-        return mode,floors,{'count':count,'height_m':step,'roof':roof,'roof_height_m':roof_step}
+        return mode,floors,{'count':count,'height_m':step,'roof':roof,'roof_height_m':roof_step,'start_m':round(start,3),'end_m':round(end,3)}
     return 'none',[],None
 
 
