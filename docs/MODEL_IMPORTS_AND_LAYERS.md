@@ -77,3 +77,17 @@ Run automated regressions from the repository root:
 PYTHONPATH=tests .venv/bin/python -m unittest model_uploads_test layout_bake_test imported_scene_api_test imported_scene_rework_test studio_updates_test gltf_buffers_test
 node --test tests/*.test.mjs
 ```
+
+
+## Datasmith: Unreal's disk space and memory
+
+Unreal converts a Datasmith scene in a folder of its own beside the import, inside the Road Agent
+workspace (or in `RTA_UNREAL_WORK` when set), and its mesh cache (DerivedDataCache, Zen) is kept
+there too, not in `%LOCALAPPDATA%` on drive C:. The folder is removed after each import.
+
+- **Before Unreal starts:** the import checks that drive has room: about four times the scene's
+  size, and at least 20 GB. If not, it stops at once and says how much is free and how much is
+  needed.
+- **When Unreal fails:** the error names the cause from Unreal's log: disk full (with the drive),
+  out of memory (with how much it used; a full C: also stops Windows from growing its paging file),
+  or a missing GLTFExporter plugin.

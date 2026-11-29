@@ -136,6 +136,47 @@ def build_unreal_command(executable, project, script):
     ]
 
 
+def failure_reason(log, work_dir):
+    """What Unreal's log says went wrong, in plain words (None when it says nothing we know)."""
+    text = log or ""
+    drive = Path(work_dir).anchor or str(work_dir)
+    if re.search(r"not enough space on the disk|Error 0x00000070|Insufficient Storage \(507\)|disk is full", text, re.I):
+        where = re.search(r"([A-Za-z]:)[/\\]Users[/\\][^/\\]+[/\\]AppData", text)
+        on = where.group(1) if where else drive
+        return (f"Unreal ran out of disk space (drive {on}) while building the scene's meshes. Free space on {on} "
+                f"(Unreal's mesh cache can need many gigabytes for a large scene), or set RTA_UNREAL_WORK to a folder on a drive with room, then import again.")
+    if re.search(r"Ran out of memory|paging file is too small|out of memory", text, re.I):
+        used = re.search(r"UsedPhysical \d+ \(([\d.]+ GiB)\)", text)
+        return ("Unreal ran out of memory" + (f" (it was using {used.group(1)})" if used else "") + " while building the scene. "
+                "Close other programs and import again. If drive C: is nearly full, Windows cannot grow its paging file: free space on C: first, "
+                "or split the Datasmith scene into smaller parts.")
+    if re.search(r"GLTFExporter", text) and re.search(r"(plugin|module).{0,80}(not found|could not be found|failed to load|missing)", text, re.I):
+        return "Unreal's GLTFExporter plugin is missing or failed to load. Enable it (Edit > Plugins > glTF Exporter) in this Unreal installation."
+    return None
+
+
+def unreal_environment(work):
+    """Unreal's caches inside this import's own folder (removed with it), never in the user's AppData on C:."""
+    env = dict(os.environ)
+    ddc = Path(work) / "DerivedDataCache"
+    ddc.mkdir(parents=True, exist_ok=True)
+    env["UE-LocalDataCachePath"] = str(ddc)
+    env["UE-ZenSubprocessDataPath"] = str(Path(work) / "Zen")
+    env["UE-SharedDataCachePath"] = "None"
+    return env
+
+
+def check_room(folder, source):
+    """Unreal needs room for its mesh cache and the export: about four times the scene, 20 GB at least."""
+    import shutil
+    size = sum(f.stat().st_size for f in Path(source).parent.rglob("*") if f.is_file()) if Path(source).is_file() else 0
+    need = max(20 * 1024 ** 3, 4 * size)
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise ValueError(f"Not enough free disk space for Unreal to convert this Datasmith scene: {free / 1024 ** 3:.1f} GB free on "
+                         f"{Path(folder).anchor or folder}, about {need / 1024 ** 3:.0f} GB needed. Free space there, or set RTA_UNREAL_WORK to a folder on a drive with room.")
+
+
 def convert(source,target_glb):
     metadata=inspect_file(source);target=Path(target_glb).resolve();target.parent.mkdir(parents=True,exist_ok=True)
     detected=[]
@@ -149,7 +190,10 @@ def convert(source,target_glb):
     if executable is None:raise ValueError(" ".join(errors))
     # Resolve the Datasmith sidecar explicitly for deterministic texture recovery.
     assets_folder=find_assets_folder(source)
-    with tempfile.TemporaryDirectory(prefix="rta-datasmith-") as temp:
+    # Unreal works in a folder of its own beside the import (or RTA_UNREAL_WORK), not in %TEMP% on C:
+    work_root=Path(os.environ.get("RTA_UNREAL_WORK","").strip() or target.parent);work_root.mkdir(parents=True,exist_ok=True)
+    check_room(work_root,source)
+    with tempfile.TemporaryDirectory(prefix="rta-datasmith-",dir=str(work_root)) as temp:
         temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
         project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"DatasmithContent","Enabled":true},{"Name":"GLTFExporter","Enabled":true}]}',encoding="utf-8")
         script=temp/"import_export.py"
@@ -157,7 +201,7 @@ def convert(source,target_glb):
         assets=str(assets_folder.resolve()).replace("\\","\\\\")
         script.write_text(UE_SCRIPT.replace("__SOURCE__",src).replace("__OUTPUT__",dst).replace("__ASSETS__",assets),encoding="utf-8")
         cmd=build_unreal_command(executable,project,script)
-        result=subprocess.run(cmd,capture_output=True,text=True,timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
+        result=subprocess.run(cmd,capture_output=True,text=True,env=unreal_environment(temp),timeout=max(60,int(os.environ.get("RTA_DATASMITH_TIMEOUT","1800"))))
         log=result.stdout+"\n"+result.stderr
         log_dir=temp/"Saved"/"Logs"
         if log_dir.is_dir():
@@ -166,7 +210,10 @@ def convert(source,target_glb):
                 except OSError: pass
         log=log[-30000:]
         if result.returncode or not target.is_file() or target.stat().st_size<20:
-            raise ValueError(f"Datasmith translation/glTF export failed in Unreal {version} (exit code {result.returncode}; GLB exists: {target.is_file()}). Confirm the GLTFExporter plugin is available in this Unreal installation. Full Unreal startup/import log follows:\n{log}")
+            reason=failure_reason(log,work_root)
+            raise ValueError(f"Datasmith translation/glTF export failed in Unreal {version} (exit code {result.returncode}; GLB exists: {target.is_file()}). "
+                             +(reason or "Unreal's log below says why; if it mentions GLTFExporter, confirm that plugin is enabled in this Unreal installation.")
+                             +f" Full Unreal startup/import log follows:\n{log}")
     return {"engine_version":version,"metadata":metadata,"glb":str(target)}
 
 UE_SCRIPT=r'''import unreal, os, traceback, json, struct, re

@@ -377,8 +377,11 @@ async function viewerRuntime() {
     // The look exported from the 3D tab (film, grade, LUT): applied after every frame and
     // independent of the lighting, so changing the sun, sky or exposure keeps it.
     let grade = null;
-    const setLook = async look => {grade?.dispose(); grade = null; if ((!look && !data.dof?.on) || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
+    const setLook = async look => {grade?.dispose(); grade = null; if ((!look && !data.dof?.on) || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null, sharp: data.camera?.sharp === false ? null : () => !floors?.handlesCamera && !heroMoving && !traffic?.settings?.enabled && !document.hidden});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
     await setLook(data.look);
+    // sharp when still: anything the visitor does starts the picture's averaging again
+    for (const type of ['pointerdown','pointerup','wheel','keydown','keyup','input','change','resize']) addEventListener(type, () => grade?.markDirty?.(), true);
+    addEventListener('pointermove', () => grade?.markDirty?.(), true);   // hover highlights change the picture too
     let levelCamera = null;   // straight verticals (web-navigation.js), when the 3D tab exported them
     const present = () => { const back = data.camera?.vertical && levelCamera && !floors?.isWalking ? levelCamera(THREE, camera) : null; try { grade ? grade.render(scene, camera) : renderer.render(scene, camera); } finally { back?.(); } };
     renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = mobileQ ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;

@@ -91,3 +91,44 @@ class DatasmithBridgeTests(unittest.TestCase):
    with zipfile.ZipFile(z,"w") as package:package.writestr("../escape.udatasmith","<x/>")
    with self.assertRaisesRegex(ValueError,"unsafe path"):extract_package(z,out)
 if __name__=="__main__":unittest.main()
+
+
+class UnrealFailures(unittest.TestCase):
+    """A failed Unreal conversion names its real cause; Unreal's caches stay off drive C:."""
+
+    def test_disk_full_and_out_of_memory_are_named(self):
+        from app import datasmith_bridge as D
+        full = ("LogDerivedDataCache: Warning: C:/Users/someone/AppData/Local/UnrealEngine/Common/DerivedDataCache: Failed to write to temp file ... Error 0x00000070. "
+                "ZenLocal: Error response received from PutCacheValues RPC -> Insufficient Storage (507).")
+        self.assertIn('ran out of disk space (drive C:)', D.failure_reason(full, 'D:/work'))
+        memory = ("LogMemory: Warning: MemoryStats: AvailablePhysical 3440099328 (3.20 GiB) UsedPhysical 50858512384 (47.37 GiB) "
+                  "Ran out of memory allocating 5385822 (5.1 MiB) bytes. Last error msg: The paging file is too small for this operation to complete.")
+        self.assertIn('ran out of memory (it was using 47.37 GiB)', D.failure_reason(memory, 'D:/work'))
+        self.assertIn('GLTFExporter plugin is missing', D.failure_reason("Plugin 'GLTFExporter' failed to load because module could not be found", 'D:/'))
+        self.assertIsNone(D.failure_reason('LogInit: Display: all fine', 'D:/'))
+
+    def test_caches_inside_the_import_folder(self):
+        import tempfile
+        from pathlib import Path
+        from app import datasmith_bridge as D
+        with tempfile.TemporaryDirectory() as work:
+            env = D.unreal_environment(work)
+            self.assertTrue(env['UE-LocalDataCachePath'].startswith(work))
+            self.assertTrue(env['UE-ZenSubprocessDataPath'].startswith(work))
+            self.assertEqual(env['UE-SharedDataCachePath'], 'None')
+            self.assertTrue(Path(env['UE-LocalDataCachePath']).is_dir())
+
+    def test_too_little_room_is_refused_before_unreal_starts(self):
+        import tempfile, shutil
+        from collections import namedtuple
+        from pathlib import Path
+        from unittest import mock
+        from app import datasmith_bridge as D
+        usage = namedtuple('usage', 'total used free')
+        with tempfile.TemporaryDirectory() as work:
+            scene = Path(work) / 'scene.udatasmith'; scene.write_text('<DatasmithUnrealScene/>')
+            with mock.patch.object(shutil, 'disk_usage', return_value=usage(100, 99, 5 * 1024 ** 3)):
+                with self.assertRaisesRegex(ValueError, 'Not enough free disk space .* 5.0 GB free .* about 20 GB needed'):
+                    D.check_room(work, scene)
+            with mock.patch.object(shutil, 'disk_usage', return_value=usage(100, 1, 200 * 1024 ** 3)):
+                D.check_room(work, scene)

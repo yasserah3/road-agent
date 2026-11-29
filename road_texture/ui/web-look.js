@@ -172,6 +172,57 @@ export function findSun(scene){
   return best;
 }
 
+// Sharp when still: while the camera rests, each frame is drawn shifted by a fraction of a pixel
+// (a Halton pattern) and averaged into the picture, so after `frames` frames it is supersampled:
+// thin lines, railings, fine textures and the edges inside surfaces come out clean. Then it is shown
+// as it is, without drawing the scene again, until something moves. rolling: keep blending (an
+// animated scene, such as water), at a 1/frames share a frame.
+const ACC_VERT = 'precision highp float; in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const ACC_FRAG = 'precision highp float; uniform sampler2D prev, cur; uniform float k; in vec2 vUv; out vec4 outColor; void main(){ outColor = mix(texture(prev, vUv), texture(cur, vUv), k); }';
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+export function createAccumulator(THREE, {frames = 16} = {}){
+  const make = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  let a = make(), b = make(), n = 0, key = '', keep = null;
+  const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: ACC_VERT, fragmentShader: ACC_FRAG, depthTest: false, depthWrite: false,
+    uniforms: { prev: { value: null }, cur: { value: null }, k: { value: 1 } } });
+  const quad = new THREE.Mesh(new THREE.BufferGeometry(), mat), screen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  quad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3)); quad.frustumCulled = false;
+  const draw = (target, prev, cur, k) => { mat.uniforms.prev.value = prev; mat.uniforms.cur.value = cur; mat.uniforms.k.value = k; const was = renderer0.getRenderTarget(); renderer0.setRenderTarget(target); renderer0.render(quad, screen); renderer0.setRenderTarget(was); };
+  let renderer0 = null;
+  return {
+    frames, rolling: false,
+    get index(){ return n; }, get done(){ return !this.rolling && n >= frames; },
+    // where things stand: anything moved or changed (dirty) starts again
+    check(camera, size, dirty){
+      camera.updateMatrixWorld();
+      const k = camera.matrixWorld.elements.map(v => v.toFixed(5)).join() + '|' + camera.projectionMatrix.elements.map(v => v.toFixed(6)).join() + '|' + size.x + 'x' + size.y;
+      if (dirty || k !== key) { n = 0; key = k; }
+      return n;
+    },
+    // this frame's shift (none for the first): onto the projection itself, so other projection
+    // changes (straight verticals) keep
+    jitter(camera, size){
+      keep = camera.projectionMatrix.clone();
+      if (n === 0) return;
+      const i = (n % 64) + 1, x = halton(i, 2) - .5, y = halton(i, 3) - .5;
+      camera.projectionMatrix.elements[8] += 2 * x / size.x; camera.projectionMatrix.elements[9] += 2 * y / size.y;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    },
+    unjitter(camera){ if (keep) { camera.projectionMatrix.copy(keep); camera.projectionMatrixInverse.copy(keep).invert(); keep = null; } },
+    // the frame's finished picture, added in
+    add(renderer, texture, size){
+      renderer0 = renderer;
+      if (a.width !== size.x || a.height !== size.y) { a.setSize(size.x, size.y); b.setSize(size.x, size.y); n = 0; }
+      const k = n === 0 ? 1 : this.rolling ? Math.max(1 / frames, 1 / (n + 1)) : 1 / (n + 1);
+      draw(b, a.texture, texture, k); const t = a; a = b; b = t; n++;
+    },
+    // the picture to the screen
+    present(renderer){ renderer0 = renderer; draw(null, a.texture, a.texture, 0); },
+    reset(){ n = 0; },
+    dispose(){ a.dispose(); b.dispose(); mat.dispose(); quad.geometry.dispose(); },
+  };
+}
+
 export function lookDefines(film, lut){
   const name = { agx: 'LOOK_AGX', neutral: 'LOOK_NEUTRAL', aces: 'LOOK_ACES' }[film] || 'LOOK_AGX';
   return lut ? { [name]: '', USE_LUT: '' } : { [name]: '' };
@@ -228,7 +279,7 @@ void main(){
   outColor=vec4(sum/weight,1.0);
 }`;
 
-export function createWebLook(THREE, renderer, look, {mobile = false, dof = null} = {}){
+export function createWebLook(THREE, renderer, look, {mobile = false, dof = null, sharp = null} = {}){
   const dofEnabled = !!dof?.on && !mobile;
   if(!look?.settings && !dofEnabled) return null;
   const uniforms = lookUniforms(), settings = applyLookSettings(uniforms, look?.settings || {});
@@ -261,11 +312,21 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
   const dofScreen = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const dofTarget = dofEnabled ? new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false}) : null;
   if(dofQuad){dofQuad.geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,3,0,-1,-1,0,3,-1,0],3));dofQuad.geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,2,0,0,2,0],2));dofQuad.frustumCulled=false;}
-  let frame = 0, sun = null;
+  let frame = 0, sun = null, dirty = true;
+  // sharp when still (desktop): sharp() -> whether it may run now (nothing animating)
+  const acc = sharp && !mobile ? createAccumulator(THREE, {frames: 16}) : null, ldr = acc ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }) : null;
   return {
     settings,
+    markDirty(){ dirty = true; },
     render(scene, camera){
       renderer.getDrawingBufferSize(size);
+      const still = acc && sharp();
+      if (still) {
+        acc.check(camera, size, dirty); dirty = false;
+        if (acc.done) { acc.present(renderer); return; }
+        acc.jitter(camera, size);
+        if (ldr.width !== size.x || ldr.height !== size.y) ldr.setSize(size.x, size.y);
+      } else if (acc) dirty = true;
       if(target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
       if(dofTarget && (dofTarget.width !== size.x || dofTarget.height !== size.y)) dofTarget.setSize(size.x,size.y);
       const keep = renderer.getRenderTarget();
@@ -287,6 +348,7 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
       uniforms.texel.value.set(1 / size.x, 1 / size.y); uniforms.aspect.value = size.x / size.y;
       uniforms.seed.value = (frame++ % 997) + 1;
       if(uniforms.shafts.value > 0){ if(!sun || !sun.parent || frame % 120 === 0) sun = findSun(scene); placeSun(uniforms, sun, camera); }
+      if (still) { uniforms.seed.value = 1; renderer.setRenderTarget(ldr); renderer.render(quad, screen); acc.unjitter(camera); acc.add(renderer, ldr.texture, size); acc.present(renderer); renderer.setRenderTarget(keep); return; }
       renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
     },
     // A picture already rendered (linear light, e.g. the path traced one of Render when still)
@@ -299,6 +361,6 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
       uniforms.seed.value = (frame++ % 997) + 1;
       const keep = renderer.getRenderTarget(); renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
     },
-    dispose(){ target.dispose(); dofTarget?.dispose(); dofMaterial?.dispose(); dofQuad?.geometry.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
+    dispose(){ acc?.dispose(); ldr?.dispose(); target.dispose(); dofTarget?.dispose(); dofMaterial?.dispose(); dofQuad?.geometry.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
   };
 }
