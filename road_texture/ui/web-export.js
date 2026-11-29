@@ -528,6 +528,9 @@ async function viewerRuntime() {
           }});
       } catch (error) { console.warn('Render when still could not start:', error); }
     }
+    const lightSun = scene.children.find(o => o.isDirectionalLight && (o.castShadow || o.userData.sunCascades));
+    const lightSignature = () => [lightSun?.position.x, lightSun?.position.y, lightSun?.position.z, lightSun?.intensity, lightSun?.color.getHex(), scene.environment?.uuid, scene.environmentIntensity, scene.background?.uuid, scene.backgroundIntensity, scene.environmentRotation?.y, renderer.toneMappingExposure].join();
+    let lastLightSig = '';
     renderer.setAnimationLoop(now => {
       if(document.hidden){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
@@ -554,6 +557,9 @@ async function viewerRuntime() {
       depth.update();
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
+      // Sharp when still: any change of the light (the sun turned, a sky built in the background, a
+      // strength) starts its picture again, so a finished picture never stays up in the old light
+      if(grade){const sig=lightSignature();if(sig!==lastLightSig){lastLightSig=sig;grade.markDirty?.();}}
       // Adaptive DPR changes resize (and clear) the WebGL drawing buffer. Apply them before
       // presenting this frame so the canvas is never left blank until the next animation tick.
       mobileKit?.frame(now);
@@ -628,7 +634,7 @@ async function viewerRuntime() {
       }});
     };
     const baked=await setupBakedLight().catch(error=>{console.warn('Baked light unavailable:',error);return null;});
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
@@ -643,7 +649,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
@@ -654,7 +660,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };
