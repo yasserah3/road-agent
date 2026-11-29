@@ -114,7 +114,7 @@ def build_imported(folder,meta):
         shell_meshes=[m for m in meshes if ref['nodes'][m['index']] not in taken]
     floors=[]
     for definition in sorted(definitions,key=lambda f:f['elevation_m']):
-        if definition.get('kind')=='roof':continue
+        # the roof (Manual: from the roof slice up) is a floor of its own: shown, selectable, no units
         number=definition['number'];own=[u for u in units if u['floor']==number];base=definition['elevation_m'];height=definition['height_m'];output=[];slabs=[]
         if definition.get('nodes') and native is not None:
             # an Auto floor: the file's own objects for this floor, whole, and the building's shell
