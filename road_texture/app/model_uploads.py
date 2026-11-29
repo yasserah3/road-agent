@@ -13,7 +13,7 @@ _lock = threading.RLock()
 
 
 def limit_bytes():
-    return max(1, int(os.environ.get('RTA_MAX_IMPORT_MB', '2048'))) * 1048576
+    return max(1, int(os.environ.get('RTA_MAX_IMPORT_MB', '32768'))) * 1048576
 
 
 def folder_for(work, identity):
