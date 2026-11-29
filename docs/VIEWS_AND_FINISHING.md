@@ -1,0 +1,68 @@
+# Views, video, stills and finishing touches
+
+## Look presets (3D tab › Look)
+Three presets join the list:
+- **Archviz clean:** clean daylight, softer highlights, open shadows, a little sharpening.
+- **Warm dusk:** the golden light after sunset, warm highlights, purple shadows, more glow, light
+  shafts.
+- **Blue hour:** a deep blue sky against warm lit windows.
+
+Each is one click and can be adjusted and saved like any look. The exported HTML takes the look
+as it is.
+
+## Light shafts (3D tab › Look › Light shafts)
+- **What they are:** the sun's rays through the haze, where the sky shows between buildings and
+  trees, with the sun in the picture.
+- **How they're drawn:** the bright sky round the sun is gathered along the line from each pixel to
+  the sun, so a building or a tree in front breaks the rays.
+- **When they show:** they fade as the sun leaves the picture or sets, and are off with the sun
+  behind the camera.
+- **Where:** they're part of the look, so the HTML export has them too. Warm dusk turns them on.
+
+## Straight verticals (3D tab › View)
+- **What it does:** keeps the walls of buildings upright in low shots, as an architect's camera does
+  with lens shift. The picture is taken with the camera held level and the view shifted up or down,
+  so what is in the middle stays there.
+- **When it applies:** fully up to 25° of tilt, fading out by 35°. Looking down on the city is left
+  as it is, and walking inside a unit is left as it is.
+- **Where:** the live view, Render photo and the 4K still. It is exported with the scene, so the
+  HTML keeps it.
+
+## Views (3D tab › Views)
+- **Saving and using views:**
+  - **Save this view** keeps where the camera stands, what it looks at and its lens, by name
+    (rename in the list).
+  - **Go** flies back to it.
+  - The arrows set the order, and × deletes.
+  - Views are kept per scene in this browser.
+- **In the HTML:** the views go out with the export. A **Views** button lists them, and a click
+  flies there.
+
+## Fly-through video (3D tab › Views)
+- **The path:** **Make fly-through video** glides the camera through the saved views in order, on
+  smooth curves. Each view gets the set seconds (a longer way a little more, a short one less),
+  easing out of the first view and into the last.
+- **The frames:** 30 a second, at 1280 × 720, 1920 × 1080 or 3840 × 2160, with the live light, the
+  Look and straight verticals.
+- **The file:** encoded by the browser's video encoder (VP9 in a WebM file; Chrome or Edge), each
+  frame at its own time, so the video is smooth whatever the computer's speed.
+- **Stop video** ends it and saves what is there.
+
+## 4K still (3D tab › Photo render)
+- **What it does:** **Save 4K still** is one click. It runs the photo render at 3840 × 2160 to 512
+  samples, denoises it (when Denoise is on) and saves a PNG, with the Look and straight verticals.
+- **While it works:** the canvas keeps its place on the page and the view comes back after.
+  **Stop and save** keeps what is there.
+
+## Verification
+- **Tests:** `tests/views-and-finish.test.mjs` covers:
+  - the fly-through path (through every view, no jumps);
+  - the WebM file's structure (header, track, a cluster per key frame, frames in order);
+  - straight verticals (camera level, the middle kept, vertical edges vertical, put back after);
+  - the views' cleaning;
+  - light shafts finding the sun (and not behind the camera);
+  - the presets;
+  - Baked ERT brightness.
+
+  `tests/baked_ert_test.py` covers the brightness endpoint.
+- **In the browser:** the views, the video and the HTML's Views button.
