@@ -164,6 +164,17 @@ class BakedFloors(RestoredBaseline):
         self.assertEqual(self.client.post(f'/api/objects/{oid}/baked-ert/2/delete').json(), {'removed': True})
         self.assertIsNone(self.client.get(f'/api/objects/{oid}/baked-ert').json()['floors'][1]['baked'])
 
+    def test_brightness_is_kept_with_the_floor_and_its_next_bake(self):
+        sid, doc, oid = self.building()
+        self.assertEqual(self.client.post(f'/api/objects/{oid}/baked-ert/1/brightness', json={'exposure': .5}).status_code, 404)
+        self.client.post(f'/api/objects/{oid}/baked-ert/1', content=self.file())
+        r = self.client.post(f'/api/objects/{oid}/baked-ert/1/brightness', json={'exposure': -1.25})
+        self.assertEqual((r.status_code, r.json()['exposure']), (200, -1.25))
+        self.assertEqual(self.client.post(f'/api/objects/{oid}/baked-ert/1/brightness', json={'exposure': 9}).status_code, 400)
+        self.assertEqual(self.client.get(f'/api/objects/{oid}/baked-ert').json()['floors'][0]['baked']['exposure'], -1.25)
+        again = self.client.post(f'/api/objects/{oid}/baked-ert/1', content=self.file(turned=False)).json()
+        self.assertEqual(again['exposure'], -1.25, 'a new bake of the floor keeps the brightness')
+
     def test_bad_files_are_refused_and_nothing_is_kept(self):
         sid, doc, oid = self.building()
         r = self.client.post(f'/api/objects/{oid}/baked-ert/1', content=b'not a bake')

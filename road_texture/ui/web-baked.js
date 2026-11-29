@@ -126,10 +126,10 @@ export function transferUVs(THREE,geometry,tri,uv,{tolerance=null}={}){
 // is, whatever the viewer's exposure and tone curve (AgX) do to live light. The baked colour is
 // sent through the inverse of that curve, so after it the screen shows the baked colour.
 // display: {exposure:{value}, mode:{value}}  mode 0: no tone mapping, 1: AgX, 2: another curve.
-const DISPLAY_GLSL=`uniform float rtaExposure;uniform int rtaToneMode;
+const DISPLAY_GLSL=`uniform float rtaExposure,rtaGain;uniform int rtaToneMode;
 float rtaAgxCurve(float x){float x2=x*x,x4=x2*x2;return 15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+.4298*x2+.1191*x-.00232;}
 float rtaAgxInverse(float y){float p=pow(clamp(y,0.,.999),1./2.2),lo=0.,hi=1.;for(int i=0;i<16;i++){float m=.5*(lo+hi);if(rtaAgxCurve(m)<p)lo=m;else hi=m;}return exp2(.5*(lo+hi)*16.499999-12.47393);}
-vec3 rtaDisplay(vec3 c){if(rtaToneMode==0)return c;if(rtaToneMode==2)return c/max(rtaExposure,1e-6);return vec3(rtaAgxInverse(c.r),rtaAgxInverse(c.g),rtaAgxInverse(c.b))/max(rtaExposure,1e-6);}
+vec3 rtaDisplay(vec3 c){c*=rtaGain;if(rtaToneMode==0)return c;if(rtaToneMode==2)return c/max(rtaExposure,1e-6);return vec3(rtaAgxInverse(c.r),rtaAgxInverse(c.g),rtaAgxInverse(c.b))/max(rtaExposure,1e-6);}
 `;
 export function bakedMaterial(THREE,original,maps,display=null){
   const m=original||{},complete=maps.complete,light=maps.lighting||maps.shadows;
@@ -140,7 +140,7 @@ export function bakedMaterial(THREE,original,maps,display=null){
   if(!complete&&maps.ambient_occlusion){out.aoMap=maps.ambient_occlusion;out.aoMapIntensity=1;}
   out.userData={rtaBaked:true};
   if(display){
-    out.onBeforeCompile=shader=>{shader.uniforms.rtaExposure=display.exposure;shader.uniforms.rtaToneMode=display.mode;
+    out.onBeforeCompile=shader=>{shader.uniforms.rtaExposure=display.exposure;shader.uniforms.rtaToneMode=display.mode;shader.uniforms.rtaGain=display.gain||{value:1};
       shader.fragmentShader=DISPLAY_GLSL+shader.fragmentShader.replace('#include <opaque_fragment>','outgoingLight=rtaDisplay(outgoingLight);\n#include <opaque_fragment>');};
     out.customProgramCacheKey=()=>'rta-baked-display';
   }
@@ -167,7 +167,7 @@ function keysOf(mesh,stop){
 // takes it off (the meshes get their own geometry and materials back).
 export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}={}){
   const swapped=new Map();   // mesh -> {geometry, material, onBeforeRender}
-  const display={exposure:{value:1},mode:{value:0}};
+  const display={exposure:{value:1},mode:{value:0},gain:{value:1}};   // gain: the floor's brightness (2^stops)
   // each baked mesh, just before it is drawn, reads the viewer's exposure and tone curve
   const follow=renderer=>{display.exposure.value=renderer.toneMappingExposure??1;display.mode.value=renderer.toneMapping===THREE.NoToneMapping?0:renderer.toneMapping===THREE.AgXToneMapping?1:2;};
   let current=null,serial=0;  // the floor whose data is kept: {id, ert, placement, objects, textures, geometries}
@@ -178,14 +178,15 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
   };
   const drop=entry=>{if(!entry)return;for(const job of entry.textures.values())job.then(set=>Object.values(set).forEach(t=>{t.image?.close?.();t.dispose();})).catch(()=>{});for(const g of entry.geometries.values())g?.geometry?.dispose();for(const m of entry.materials.values())m.dispose();};
   const open=async(objectId,floor)=>{
-    const id=objectId+':'+floor;if(current?.id===id)return current;
+    const id=objectId+':'+floor;if(current?.id===id){display.gain.value=Math.pow(2,current.exposure);return current;}
     const got=await load(objectId,floor);if(!got)return null;
     const ert=await parseERT(got.bytes||got.buffer);
     const placement=new THREE.Matrix4();if(Array.isArray(got.placement)&&got.placement.length===16)placement.fromArray(got.placement);
     // each object's box in the building's coordinates (where the file's object should be)
     const objects=ert.manifest.objects.map((o,i)=>{const box=new THREE.Box3(new THREE.Vector3(...o.bounds[0]),new THREE.Vector3(...o.bounds[1])).applyMatrix4(placement);return {index:i,object:o,key:nameKey(o.name),box,centre:box.getCenter(new THREE.Vector3()),size:box.getSize(new THREE.Vector3())};});
     const byKey=new Map();for(const o of objects){if(!byKey.has(o.key))byKey.set(o.key,[]);byKey.get(o.key).push(o);}
-    const entry={id,ert,placement,objects,byKey,hash:got.hash||'',textures:new Map(),geometries:new Map(),materials:new Map(),file:new Map()};
+    display.gain.value=Math.pow(2,Math.min(3,Math.max(-3,+got.exposure||0)));
+    const entry={id,ert,placement,objects,byKey,hash:got.hash||'',exposure:+got.exposure||0,textures:new Map(),geometries:new Map(),materials:new Map(),file:new Map()};
     if(current?.id!==id){restore();drop(current);}current=entry;return entry;
   };
   // the file's object for a mesh: by name (the nearest when a name repeats), or for a mesh renamed by
@@ -244,5 +245,7 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
   }
   const cancel=()=>{serial++;};
   const dispose=()=>{cancel();restore();drop(current);current=null;};
-  return {apply,restore,cancel,dispose,get active(){return swapped.size;},get floor(){return current?.id||null;}};
+  // the shown floor's brightness changed (stops): at once, without reading the file again
+  const setExposure=(objectId,floor,stops)=>{if(current?.id===objectId+':'+floor){current.exposure=Math.min(3,Math.max(-3,+stops||0));display.gain.value=Math.pow(2,current.exposure);}};
+  return {apply,restore,cancel,dispose,setExposure,get active(){return swapped.size;},get floor(){return current?.id||null;}};
 }

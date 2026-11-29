@@ -49,6 +49,22 @@ export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=900
   return {setScene,update,setClip,get clip(){return {mode,near:manualNear,far:manualFar};},get bounds(){return bounds.clone();}};
 }
 
+// Straight verticals (as an architectural camera's lens shift): the picture is taken with the camera
+// held level and the view shifted up or down instead of the camera tilted, so a building's walls stay
+// upright in a low shot. Full up to 25° of tilt, faded out by 35° (looking down on a city is left
+// as it is). Applied only while drawing: returns what puts the camera back, or null.
+export function levelCamera(THREE, camera) {
+  if (!camera?.isPerspectiveCamera) return null;
+  const e = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ'), pitch = e.x, a = Math.abs(pitch);
+  const k = 1 - THREE.MathUtils.smoothstep(a, THREE.MathUtils.degToRad(25), THREE.MathUtils.degToRad(35));
+  if (k <= 0 || a < THREE.MathUtils.degToRad(.3)) return null;
+  const q = camera.quaternion.clone(), p = camera.projectionMatrix.clone(), pi = camera.projectionMatrixInverse.clone(), shifted = pitch * k;
+  e.x = pitch - shifted; camera.quaternion.setFromEuler(e); camera.updateMatrixWorld(true);
+  camera.projectionMatrix.elements[9] += Math.tan(shifted) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  return () => { camera.quaternion.copy(q); camera.updateMatrixWorld(true); camera.projectionMatrix.copy(p); camera.projectionMatrixInverse.copy(pi); };
+}
+
 export function createWebNavigation(THREE, camera, controls, settings = {}) {
   let groundY = Number.isFinite(settings.groundY) ? settings.groundY : 0;
   const eyeHeight = 1.6, minimumHeight = 0.6;

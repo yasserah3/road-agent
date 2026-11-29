@@ -18,7 +18,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 export const NEUTRAL = {
   film: 'agx', exposure: 0, contrast: 0, brightness: 0, highlights: 0, shadows: 0, saturation: 1,
   warmth: 0, tint: 0, split: 0, split_shadows: '#2f6f86', split_highlights: '#f2a65a',
-  fade: 0, vignette: 0, sharpen: 0, grain: 0, glow: 1, lut: null, lut_mix: 1,
+  fade: 0, vignette: 0, sharpen: 0, grain: 0, glow: 1, lut: null, lut_mix: 1, shafts: 0,
 };
 export const PRESETS = [
   { id: 'neutral', name: 'Neutral', settings: {} },
@@ -32,11 +32,19 @@ export const PRESETS = [
   { id: 'faded', name: 'Faded film', settings: { contrast: -0.2, fade: 0.4, saturation: 0.8, warmth: 0.1, grain: 0.35, vignette: 0.2,
       split: 0.2, split_shadows: '#3a5a6a', split_highlights: '#f0d9a0' } },
   { id: 'vivid', name: 'Vivid', settings: { film: 'neutral', contrast: 0.25, saturation: 1.35, sharpen: 0.3, highlights: -0.1 } },
+  // architectural visualisation: clean daylight; the golden light after sunset; the blue hour,
+  // lit windows against a deep blue sky
+  { id: 'archviz', name: 'Archviz clean', settings: { contrast: 0.08, highlights: -0.3, shadows: 0.22, saturation: 1.04, warmth: 0.04,
+      sharpen: 0.3, vignette: 0.08, glow: 1.1 } },
+  { id: 'dusk', name: 'Warm dusk', settings: { exposure: -0.2, warmth: 0.5, tint: 0.06, contrast: 0.16, highlights: -0.2, shadows: 0.08,
+      saturation: 1.12, split: 0.25, split_shadows: '#4b3f6b', split_highlights: '#ffa95e', vignette: 0.28, glow: 1.6, shafts: 0.6 } },
+  { id: 'bluehour', name: 'Blue hour', settings: { exposure: 0.15, warmth: -0.38, tint: -0.03, contrast: 0.14, highlights: -0.1, shadows: 0.2,
+      saturation: 1.1, split: 0.3, split_shadows: '#1d3f78', split_highlights: '#ffc27a', vignette: 0.22, glow: 1.7 } },
   { id: 'bw', name: 'Black and white', settings: { saturation: 0, contrast: 0.25, sharpen: 0.15, grain: 0.2, vignette: 0.2 } },
 ];
 
 // ----------------------------------------------------------------- the pass
-import { LOOK_VERT as VERT, LOOK_FRAG as FRAG, lookUniforms, applyLookSettings, lookDefines, lutTexture } from './web-look.js';
+import { LOOK_VERT as VERT, LOOK_FRAG as FRAG, lookUniforms, applyLookSettings, lookDefines, lutTexture, placeSun } from './web-look.js';
 
 
 
@@ -76,6 +84,9 @@ export class GradePass extends Pass {
     this.material.defines = lookDefines(this.settings.film, !!this.lut);
     this.material.needsUpdate = true;
   }
+
+  // where the sun is in the picture, for the light shafts (each frame, before the render)
+  setSun(light, camera){ placeSun(this.uniforms, light, camera); }
 
   // the picture's brightness: the time of day's exposure, then the look's (in stops)
   exposureOf(base){ return base * Math.pow(2, this.settings.exposure); }
@@ -216,6 +227,7 @@ const SLIDERS = [
   ['vignette', 'Vignette', 0, 100, 100, v => Math.round(v * 100) + '%', 'Darker towards the corners'],
   ['sharpen', 'Sharpen', 0, 100, 100, v => Math.round(v * 100) + '%', 'Crisper fine detail'],
   ['grain', 'Film grain', 0, 100, 100, v => Math.round(v * 100) + '%', 'Grain like film, mostly in the middle tones'],
+  ['shafts', 'Light shafts', 0, 200, 100, v => Math.round(v * 100) + '%', 'The sun\'s rays through the haze, where the sky shows between buildings and trees (with the sun in the picture)'],
   ['glow', 'Glow', 0, 300, 100, v => Math.round(v * 100) + '%', 'The glow round bright lights (lamps, the sun on glass and water), from the time of day\'s own: 100%'],
   ['lut_mix', 'LUT strength', 0, 100, 100, v => Math.round(v * 100) + '%', 'How much of the LUT is applied'],
 ];

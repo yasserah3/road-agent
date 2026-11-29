@@ -1268,6 +1268,7 @@
         <div class="panel-h">Photo render</div>
         <div class="panel-b">
           <button class="btn" id="btnPhoto" disabled title="Trace the light for a photo-like still of this view">Render photo</button>
+          <button class="btn secondary" id="btnStill4k" title="One click: the photo render at 3840 × 2160, traced to 512 samples, denoised and saved as a PNG (the Look and straight verticals included). Takes a while; Stop and save keeps what is there">Save 4K still</button>
           <button class="btn secondary" id="btnSaveImg" disabled title="Save what the view shows now as a PNG">Save image</button>
           <div class="field"><label for="photoDenoise">Denoise</label><input type="checkbox" id="photoDenoise" checked style="justify-self:start;accent-color:var(--blue)" title="Ticked: the photo's grain is cleared by Intel Open Image Denoise (as in Blender and Cycles), after 4 samples and again each time the samples grow four times over. Unticked: the raw samples"></div>
           <div class="note" id="photoNote">Render photo traces the light through the scene (bounces, soft shadows, the sky's light): a still of this view that gets sharper for as long as the camera stays put, its grain cleared by Open Image Denoise. Moving the camera goes back to the live view. Save image keeps the view as a PNG.</div>
@@ -1340,6 +1341,7 @@
         <div class="panel-h">View</div>
         <div class="panel-b">
           <button class="btn secondary" id="btnView3dReset">Reset view</button>
+          <div class="field"><label for="viewVertical">Straight verticals</label><input type="checkbox" id="viewVertical" style="justify-self:start;accent-color:var(--blue)" title="Keep the walls of buildings upright in low shots, as an architect's camera does with lens shift: the camera stays level and the view shifts up or down. Up to 25° of tilt, fading out by 35° (looking down on the city is left as it is). Also in the HTML export."></div>
           <div class="note">Wheel: zoom towards the mouse. Left drag: orbit round the middle of the view. Right drag (or Shift + drag): pan.
             W A S D or the arrows: walk; Q / E: down / up; hold Shift: faster. Double-click: bring that spot to the middle.
             B: baked light on / off.</div>
