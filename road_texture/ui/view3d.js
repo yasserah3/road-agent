@@ -62,6 +62,7 @@ import { setupBakedErtPanel } from './baked-ert-panel.js';
 import { setupShotsPanel } from './shots-panel.js';
 import { cameraPath, recordVideo } from './web-video.js';
 import { upscaleCanvas } from './ai-upscale.js';
+import { tracerUvSets } from './web-still-render.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -2037,7 +2038,7 @@ async function startPhoto(){
     photo.cam = await photoCamera();
     photo.lens = DOF.on ? { radius: camera.getFocalLength() / DOF.fstop / 2000, focus: focusDistance(true) } : null;
     wetForPhoto(true);
-    { const back = VIEW.vertical ? levelCamera(THREE, photo.cam) : null; try{ photo.pt.setScene(scene, photo.cam); } finally { back?.(); } }
+    { const back = VIEW.vertical ? levelCamera(THREE, photo.cam) : null, ownUv = tracerUvSets(THREE, scene); try{ photo.pt.setScene(scene, photo.cam); } finally { ownUv(); back?.(); } }
     photo.on = true; photo.started = performance.now();
     note(`Rendering the photo (set up in ${((performance.now() - t0) / 1000).toFixed(1)} s). It gets sharper while the camera stays put; Save image keeps it.`);
     $('#btnPhoto').textContent = 'Back to live view';
@@ -3299,7 +3300,8 @@ async function bakeOne(label = ''){
       pt.synchronizeRenderSize = false;
       pt._pathTracer.setSize(a.w, a.h);
       pt.tiles.set(Math.ceil(a.w / 512), Math.ceil(a.h / 512));
-      pt.setScene(scene, a.cam);
+      const ownUv = tracerUvSets(THREE, scene);
+      try{ pt.setScene(scene, a.cam); } finally { ownUv(); }
     }finally{
       for(const [m, v] of matt){
         m.metalness = v.metalness; m.metalnessMap = v.metalnessMap;
