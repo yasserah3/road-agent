@@ -17,6 +17,31 @@ const FIRST_STILL_MS = 1500;          // the first time (the ray-tracing structu
 // the phone's hiding of what is out of view, selection outlines. Counting those rebuilt the
 // tracer's scene (a freeze of seconds) every time the camera came to rest.
 const viewerManaged = o => { for (let n = o; n; n = n.parent) if (n.userData?.rta_foliage || n.userData?.rta_runtime || n.userData?.webSelectionOverlay || n.userData?.rta_lod_pair || /^LOD\d+$/.test(n.name) || n.name === 'Impostor') return true; return false; };
+// three-gpu-pathtracer reads every texture with a mesh's first UV set, while three.js reads each
+// texture's own channel (models from 3ds Max often put a material's maps on map channel 2). For the
+// tracer's scene build only, such a mesh gets a stand-in geometry that shares all its data and has
+// that UV set as its first. Returns the function that puts the meshes' own geometry back.
+const TRACED_MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'transmissionMap', 'clearcoatMap', 'sheenColorMap', 'specularColorMap', 'iridescenceMap'];
+export function tracerUvSets(THREE, scene) {
+  const swapped = [];
+  scene.traverse(o => {
+    if (!o.isMesh || !o.geometry?.isBufferGeometry) return;
+    let channel = 0;
+    for (const m of [].concat(o.material || [])) {
+      for (const key of TRACED_MAPS) { const t = m?.[key]; if (t?.isTexture && t.channel) { channel = t.channel; break; } }
+      if (channel) break;
+    }
+    const g = o.geometry, set = channel && g.getAttribute('uv' + channel);
+    if (!set) return;
+    const stand = new THREE.BufferGeometry();
+    stand.index = g.index; Object.assign(stand.attributes, g.attributes, {uv: set});
+    Object.assign(stand, {morphAttributes: g.morphAttributes, morphTargetsRelative: g.morphTargetsRelative, groups: g.groups, drawRange: g.drawRange,
+      boundingBox: g.boundingBox, boundingSphere: g.boundingSphere, userData: g.userData});
+    o.geometry = stand; swapped.push([o, g]);
+  });
+  return () => { for (const [o, g] of swapped) o.geometry = g; };
+}
+
 export function sceneKey(scene, extra = null) {
   let h = 2166136261; const mix = v => { h ^= v | 0; h = Math.imul(h, 16777619); };
   const shown = o => { for (let n = o; n; n = n.parent) if (!n.visible && !n.userData?.rta_culled) return false; return true; };
@@ -163,7 +188,8 @@ export function createStillRender(THREE, {renderer, scene, camera, present, load
         const unhidden = []; scene.traverse(o => { if (o.userData?.rta_culled && !o.visible) { o.visible = true; unhidden.push(o); } });
         // camera culling: meshes beyond the region are left out of the tracer's scene
         const culled = []; scene.traverseVisible(o => { if (o.isMesh && !o.isInstancedMesh && o.parent !== extra && outside(o)) { o.visible = false; culled.push(o); } });
-        try { pt.setScene(scene, camera); } finally { extra.visible = false; for (const o of unhidden) o.visible = false; for (const o of culled) o.visible = true; }
+        const ownUv = tracerUvSets(THREE, scene);
+        try { pt.setScene(scene, camera); } finally { ownUv(); extra.visible = false; for (const o of unhidden) o.visible = false; for (const o of culled) o.visible = true; }
         builtKey = keyOfScene(); lightsDirty = false;
       } else {
         pt.updateCamera();
