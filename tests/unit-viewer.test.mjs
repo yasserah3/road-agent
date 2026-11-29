@@ -19,7 +19,7 @@ const walkCase=async(zUp=false)=>{
   const emit=(type,event)=>{for(const fn of events.get(type)||[])fn(event);};
   const pump=async()=>{for(let i=0;i<120;i++){await Promise.resolve();await Promise.resolve();if(frames.length){clock+=100;const pending=frames.splice(0);for(const fn of pending)fn(clock);}}};
   try{
-    const plan={bounds:[0,0,10,8],rooms:[{id:'living',name:'Living',points:[[.1,.1],[4.9,.1],[4.9,7.9],[.1,7.9]],holes:[],label:[2,4],area_m2:37},{id:'bed',name:'Bedroom',points:[[5.1,.1],[9.9,.1],[9.9,7.9],[5.1,7.9]],holes:[],label:[7,4],area_m2:37}],walls:[],openings:[],holes:[]};
+    const plan={bounds:[0,0,10,8],rooms:[{id:'living',name:'Living',points:[[.1,.1],[4.9,.1],[4.9,7.9],[.1,7.9]],holes:[],label:[2,4],area_m2:37},{id:'bed',name:'Bedroom',points:[[5.1,.1],[9.9,.1],[9.9,7.9],[5.1,7.9]],holes:[],label:[7,4],area_m2:37}],walls:[],openings:[],holes:zUp?[[0,5,0,8]]:[]};   // imported: a rough traced plan that marks the whole room unwalkable (slicing can)
     const catalog=[0,1,2].map(i=>{const root=new THREE.Group(),mesh=new THREE.Mesh(zUp?new THREE.BoxGeometry(10,8,.2):new THREE.BoxGeometry(10,.2,8),new THREE.MeshStandardMaterial());if(zUp)mesh.rotation.x=-Math.PI/2;   // Z-up inside, turned upright by its node (as Unreal/3ds Max models come)
 mesh.position.set(5,i*3,4);root.add(mesh);root.updateMatrixWorld(true);return {id:'floor_'+i,name:'Floor '+(i+1),elevation_m:i*3,height_m:3,plan,scene:root.toJSON()};});
     const object=new THREE.Group();for(const f of catalog){const root=await new THREE.ObjectLoader().parseAsync(f.scene);object.add(root);}
