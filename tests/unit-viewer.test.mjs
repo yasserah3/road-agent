@@ -46,9 +46,11 @@ mesh.position.set(5,i*3,4);root.add(mesh);
     assert(camera.position.distanceTo(before)>.5);assert(camera.position.z>=.1);assert.equal(camera.position.y,4.65);
     emit('keyup',{key:'w'});api.exitUnit();await pump();assert.equal(api.isWalking,false);assert.equal(controls.enabled,true);
     api.close();assert.equal(object.visible,true);assert.equal(selection.interactive,true);assert.equal(api.handlesCamera,false);assert.equal(controls.enableZoom,false);assert.equal(camera.near,.2);
-    // A floor with a single default unit enters directly on the unit click.
+    // A unit click only chooses the unit (its information shows), even the only one on a floor; the
+    // walk starts from one of its pins or Explore unit.
     info.properties.units=[];const ground=api.selectFloor('floor_0');await pump();await ground;
-    api.selectUnit('floor_0_unit');await pump();assert.equal(api.isWalking,true);api.close();
+    api.selectUnit('floor_0_unit');await pump();assert.equal(api.selectedUnit.id,'floor_0_unit');assert.equal(api.isWalking,false);
+    const walk=api.enterUnit();await pump();await walk;assert.equal(api.isWalking,true);api.close();
   }finally{for(const [key,value] of Object.entries(saved)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}}
 };
 test('floor cutaway releases orbit, unit entry walks at eye height, and exit restores the building',()=>walkCase(false));
