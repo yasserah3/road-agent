@@ -316,16 +316,61 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     cutFloor(item);showUnits(item);bakedInside=null;bake(false);
     await hero();
   };
+  // The floors of the building chosen, read in the background once it is in view (desktop), so the
+  // first click on a floor opens it at once instead of reading every floor then. One building's at a time.
+  let warm=null;
+  const readFloors=async entry=>{const out=[];for(const floor of entry.floors){out.push({...floor,root:await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})))});await new Promise(r=>setTimeout(r,0));}return out;};
+  // ...and made ready for the graphics card: their textures uploaded and their shaders built, whole and
+  // cut as the floor view draws them (into the Look's picture when the page has one), so the first
+  // floor opened does not stop to do it
+  const keptShaders=[];
+  const prime=async list=>{
+    const r=city.renderer;if(!r?.compileAsync)return list;
+    try{
+      for(const i of list)i.root.traverse(n=>{for(const m of [].concat(n.material||[]))for(const v of Object.values(m))if(v?.isTexture&&!v.isRenderTargetTexture)r.initTexture?.(v);});
+      const g=new THREE.Group(),probe=city.offscreen?.()?new THREE.WebGLRenderTarget(1,1):null,plane=[new THREE.Plane(new THREE.Vector3(0,-1,0),0)],mats=new Set();
+      list.forEach(i=>g.add(i.root));g.traverse(n=>{for(const m of [].concat(n.material||[]))mats.add(m);});
+      // the unit boxes' fill and edges, and the pins, drawn over the floor (as showUnits makes them)
+      const box=new THREE.BoxGeometry(.01,.01,.01),marks=[new THREE.Mesh(box,new THREE.MeshBasicMaterial({transparent:true,opacity:.07,depthWrite:false,depthTest:false})),new THREE.LineSegments(new THREE.EdgesGeometry(box),new THREE.LineBasicMaterial({transparent:true,opacity:.45,depthWrite:false,depthTest:false}))];
+      marks.forEach(m=>{m.userData.webSelectionOverlay=true;g.add(m);});
+      r.localClippingEnabled=true;
+      const build=()=>{const keep=r.getRenderTarget();if(probe)r.setRenderTarget(probe);try{return r.compileAsync(g,city.camera,city.scene);}finally{if(probe)r.setRenderTarget(keep);}};
+      await build();
+      // The cut versions: three.js builds a shader's clipping only when drawing, so the floors are
+      // drawn once, cut, into a 1 px picture: on a layer of their own (the scene's lights join it),
+      // nothing else drawn. Only where the page draws into the Look's picture (the same shaders).
+      if(probe){
+        const LAYER=31,cam=city.camera.clone(),lit=[],before=new Map([...mats].map(m=>[m,m.clippingPlanes]));   // the floors' own materials only
+        cam.layers.set(LAYER);city.scene.traverse(o=>{if(o.isLight){lit.push([o,o.layers.mask]);o.layers.enable(LAYER);}});
+        g.traverse(o=>o.layers.enable(LAYER));city.scene.add(g);
+        for(const m of mats){m.clippingPlanes=plane;m.needsUpdate=true;}
+        const keep=r.getRenderTarget(),autoShadows=r.shadowMap.autoUpdate;
+        try{r.shadowMap.autoUpdate=false;r.setRenderTarget(probe);r.render(city.scene,cam);}
+        finally{r.setRenderTarget(keep);r.shadowMap.autoUpdate=autoShadows;city.scene.remove(g);g.traverse(o=>o.layers.disable(LAYER));for(const [o,mask] of lit)o.layers.mask=mask;for(const [m,c] of before){m.clippingPlanes=c;m.needsUpdate=true;}}
+      }
+      list.forEach(i=>g.remove(i.root));probe?.dispose();for(const m of marks){g.remove(m);keptShaders.push(m.material);}   // kept: disposing them would free the shaders just built
+    }catch(error){console.warn('Floors could not be prepared ahead:',error);}
+    return list;
+  };
+  const dropWarm=()=>{if(warm){const w=warm;warm=null;w.promise.then(list=>list?.forEach(i=>dispose(i.root,true)));}};
+  const warmUp=record=>{
+    if(coarse()||!record)return;const entry=catalog[record.object_id];
+    if(!entry?.floors?.length||kept?.id===record.id||warm?.id===record.id||(info?.id===record.id&&items.length))return;
+    dropWarm();if(kept&&kept.id!==record.id)forget();
+    warm={id:record.id,promise:readFloors(entry).then(prime).catch(()=>null)};
+  };
   const prepare=async detail=>{
     if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;
     if(info?.id===detail.id&&items.length){await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);return;}
     close(false);const token=++serial;info=selection.selected;const entry=catalog[info?.object_id];if(!entry?.floors?.length)return;
     if(kept?.id===info.id){({items,group,origin}=kept);kept=null;panel.hidden=false;$('buildingInfoPanel').hidden=true;city.scene.add(group);group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();for(const i of items){const o=document.createElement('option');o.value=i.id;o.textContent=i.name;$('floorExplorerSelect').append(o);}
       try{await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);}catch(error){$('floorExplorerStatus').textContent='Could not open floors: '+error.message;moving=false;selection.setInteractive?.(true);}return;}
-    forget();
-    panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading floors…';const loaded=[];
+    forget();if(warm&&warm.id!==info.id)dropWarm();
+    panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading floors…';
     try{
-      for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})));loaded.push({...floor,root});if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}}
+      let loaded=null;if(warm?.id===info.id){const w=warm;warm=null;loaded=await w.promise;}   // read in the background already
+      if(!loaded)loaded=await readFloors(entry);
+      if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}
       items=loaded;group=new THREE.Group();items.forEach(i=>group.add(i.root));const box=new THREE.Box3().setFromObject(group),center=box.getCenter(new THREE.Vector3());origin=info.floor_origin||[center.x,box.min.y,center.z];
       items.forEach(i=>i.root.position.sub(new THREE.Vector3(...origin)));group.scale.fromArray(floorScale(info));if(info.floor_pose){group.position.fromArray(info.floor_pose.position);group.quaternion.fromArray(info.floor_pose.quaternion);}else {const bounds=selection.bounds(info.id),c=bounds.getCenter(new THREE.Vector3());group.position.set(c.x,bounds.min.y,c.z);}
       city.scene.add(group);group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();for(const i of items){const o=document.createElement('option');o.value=i.id;o.textContent=i.name;$('floorExplorerSelect').append(o);}
@@ -430,6 +475,6 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
   $('buildingFloorsOpen').onclick=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('buildingFloorChoice').onchange=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);
   $('floorExplorerBack').onclick=()=>close();$('floorExplorerClose').onclick=()=>close();$('floorExploreAction').onclick=()=>hero();$('unitExploreAction').onclick=()=>enterUnit();$('unitExitAction').onclick=exitUnit;$('unitBackAction').onclick=()=>{unit=null;removeOverlay();renderPanel();hero();};$('unitGalleryClose').onclick=()=>$('unitGalleryDialog').close();listen($('unitGalleryDialog'),'close',()=>{clearKeys();if(walking)canvas.focus();});listen($('unitGalleryDialog'),'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   $('floorExplorerDownload').onclick=()=>{const a=document.createElement('a');a.href=$('floorPlanRender').src;const type=a.href.match(/^data:image\/(png|jpeg|webp)/)?.[1],extension=type==='jpeg'?'jpg':type||'svg';a.download=(unit?'unit-'+unit.number:chosen.name)+'-plan.'+extension;a.click();};
-  listen(window,'road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focused=null;close(false);info=null;available();renderBuilding();return;}available();prepare(detail);});listen(window,'road-building-focused',e=>{focused=e.detail.id;available();renderBuilding();});listen(window,'road-building-cleared',()=>{close(false);info=null;focused=null;available();});available();
-  return {dispose:()=>{close(false);forget();glowMaterials.forEach(m=>m.dispose());glowMaterials.clear();unlisten();},close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id||String(u.number)===String(id));if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
+  listen(window,'road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focused=null;close(false);info=null;available();renderBuilding();return;}available();prepare(detail);});listen(window,'road-building-focused',e=>{focused=e.detail.id;setTimeout(()=>{if(focused===e.detail.id&&selection.selected?.id===e.detail.id)warmUp(selection.selected);},250);available();renderBuilding();});listen(window,'road-building-cleared',()=>{close(false);info=null;focused=null;available();});available();
+  return {dispose:()=>{close(false);forget();dropWarm();keptShaders.splice(0).forEach(m=>m.dispose());glowMaterials.forEach(m=>m.dispose());glowMaterials.clear();unlisten();},close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id||String(u.number)===String(id));if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
 }

@@ -628,7 +628,7 @@ async function viewerRuntime() {
       }});
     };
     const baked=await setupBakedLight().catch(error=>{console.warn('Baked light unavailable:',error);return null;});
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
@@ -643,7 +643,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
@@ -654,7 +654,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };
