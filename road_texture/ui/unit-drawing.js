@@ -1,5 +1,6 @@
 // Units setup page: the building's floors as layers on the left with their units under them, the
-// selected floor from above on the right (cut 20 cm under its top).
+// selected floor from above on the right (cut 20 cm under its top), the walls filled dark where a
+// plan cuts them (1.2 m above the floor).
 // Manual floors: Draw unit - click its corners, click the first corner again, confirm, and it is added
 // under its floor with a colour of its own. Right-click a corner (or Backspace) deletes it.
 // Auto floors (drawable false): the units are the file's objects, shown by their outline.
@@ -106,12 +107,23 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   const note = (text, bad = false) => { $('note').textContent = text; $('note').classList.toggle('bad', bad); };
 
   // ---------------------------------------------------------------- the floor from above
-  const view = $('view'), renderer = new THREE.WebGLRenderer({antialias: true, alpha: true}); renderer.setClearColor(0, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.localClippingEnabled = true;
+  const view = $('view'), renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, stencil: true}); renderer.setClearColor(0, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.localClippingEnabled = true;
   view.prepend(renderer.domElement); renderer.domElement.setAttribute('aria-label', 'Floor seen from above');
   const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xf1f5ff, 0x4b5563, 2.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 40, 20); scene.add(sun);
   const clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), floorMat = new THREE.MeshStandardMaterial({color: 0xd7dde6, roughness: .9, side: THREE.DoubleSide, clippingPlanes: [clip]});
-  const model = root.clone(true); model.traverse(n => { if (n.isMesh) n.material = floorMat; }); scene.add(model);
+  const model = root.clone(true); model.traverse(n => { if (n.isMesh) n.material = floorMat; }); model.renderOrder = 3; scene.add(model);
   const box = new THREE.Box3().setFromObject(model), centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  // the walls filled dark as on a plan, found at the plan's cut (1.2 m up, under slabs and ceilings):
+  // the model counted into the stencil
+  // (all back faces up first, then front faces down, never below 0), then a cap at the cut drawn wherever the count says "inside"
+  const planCut = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+  const counter = side => new THREE.MeshBasicMaterial({side, clippingPlanes: [planCut], depthWrite: false, depthTest: false, colorWrite: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc,
+    stencilFail: side === THREE.BackSide ? THREE.IncrementStencilOp : THREE.DecrementStencilOp, stencilZFail: side === THREE.BackSide ? THREE.IncrementStencilOp : THREE.DecrementStencilOp, stencilZPass: side === THREE.BackSide ? THREE.IncrementStencilOp : THREE.DecrementStencilOp});
+  const backCount = counter(THREE.BackSide), frontCount = counter(THREE.FrontSide), counted = [];
+  for (const mat of [backCount, frontCount]) { const c = root.clone(true); c.traverse(n => { if (n.isMesh) { n.material = mat; n.renderOrder = mat === backCount ? 1 : 1.5; } }); scene.add(c); counted.push(c); }
+  const capMat = new THREE.MeshBasicMaterial({color: 0x3d4a5e, stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp});
+  const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), capMat); cap.rotation.x = -Math.PI / 2; cap.scale.set(Math.max(size.x, 1) * 3, Math.max(size.z, 1) * 3, 1); cap.position.set(centre.x, 0, centre.z); cap.renderOrder = 2;
+  cap.onAfterRender = r => r.clearStencil(); scene.add(cap);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 1e5); camera.up.set(0, 0, -1);
   const marks = new THREE.Group(); scene.add(marks);
   let span = Math.max(size.x, size.z) * 1.15 + 2, pan = new THREE.Vector2(centre.x, centre.z);
@@ -145,6 +157,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   }
   function showFloor() {
     const f = floors[current]; clip.constant = f.elevation_m + f.height_m - .2;   // cut 20 cm under the floor's top
+    cap.position.y = clip.constant; planCut.constant = f.elevation_m + Math.min(1.2, Math.max(.05, f.height_m - .2));
     place(); drawMarks(); layers();
     $('hint').textContent = drawing ? 'Click to add corners · click the first corner to close · right-click a corner to delete it · Esc stops'
       : pinning ? 'Click inside a unit to drop a pin where its walkthrough starts · right-click a pin to delete it · Esc stops'
@@ -247,7 +260,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   // ---------------------------------------------------------------- the end
   let finish; const done = new Promise(r => finish = r);
   const cleanup = value => {
-    if (closed) return; closed = true; renderer.setAnimationLoop(null); observer.disconnect(); disposeMarks(); floorMat.dispose();
+    if (closed) return; closed = true; renderer.setAnimationLoop(null); observer.disconnect(); disposeMarks(); floorMat.dispose(); backCount.dispose(); frontCount.dispose(); capMat.dispose(); cap.geometry.dispose();
     renderer.dispose(); renderer.forceContextLoss(); dialog.close(); dialog.remove(); style.remove(); finish(value);
   };
   dialog.addEventListener('cancel', e => { e.preventDefault(); if (drawing) { stopDrawing(); return; } if (pinning) { stopPinning(); return; } cleanup(null); });
