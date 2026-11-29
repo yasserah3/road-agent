@@ -21,7 +21,10 @@ const walkCase=async(zUp=false)=>{
   try{
     const plan={bounds:[0,0,10,8],rooms:[{id:'living',name:'Living',points:[[.1,.1],[4.9,.1],[4.9,7.9],[.1,7.9]],holes:[],label:[2,4],area_m2:37},{id:'bed',name:'Bedroom',points:[[5.1,.1],[9.9,.1],[9.9,7.9],[5.1,7.9]],holes:[],label:[7,4],area_m2:37}],walls:[],openings:[],holes:zUp?[[0,5,0,8]]:[]};   // imported: a rough traced plan that marks the whole room unwalkable (slicing can)
     const catalog=[0,1,2].map(i=>{const root=new THREE.Group(),mesh=new THREE.Mesh(zUp?new THREE.BoxGeometry(10,8,.2):new THREE.BoxGeometry(10,.2,8),new THREE.MeshStandardMaterial());if(zUp)mesh.rotation.x=-Math.PI/2;   // Z-up inside, turned upright by its node (as Unreal/3ds Max models come)
-mesh.position.set(5,i*3,4);root.add(mesh);root.updateMatrixWorld(true);return {id:'floor_'+i,name:'Floor '+(i+1),elevation_m:i*3,height_m:3,plan,scene:root.toJSON()};});
+mesh.position.set(5,i*3,4);root.add(mesh);
+      // cut at set heights, a model's slabs end up with the floor below: floor i holds the slab of floor i+1 (and the ground floor its own)
+      if(zUp){mesh.position.y=(i+1)*3;if(i===0){const ground=mesh.clone();ground.position.y=0;root.add(ground);}}
+      root.updateMatrixWorld(true);return {id:'floor_'+i,name:'Floor '+(i+1),elevation_m:i*3,height_m:3,plan,scene:root.toJSON()};});
     const object=new THREE.Group();for(const f of catalog){const root=await new THREE.ObjectLoader().parseAsync(f.scene);object.add(root);}
     const scene=new THREE.Scene();scene.add(object);scene.updateMatrixWorld(true);
     const info={id:'copy',object_id:'source',name:'Test apartments',format:zUp?'imported':'building',floor_scale:[1,1,1],floor_origin:[0,0,0],floor_pose:{position:[0,0,0],quaternion:[0,0,0,1]},properties:{units:[{id:'a',number:'201',floor_id:'floor_1',room_ids:['living'],status:'available',gallery:[]},{id:'b',number:'202',floor_id:'floor_1',room_ids:['bed'],status:'unavailable',gallery:[]}]}};

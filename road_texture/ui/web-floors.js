@@ -384,7 +384,10 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   // a floor under the point: a ray from eye height down to below the floor, measured in the scene
   // itself (whatever the model's scale), meeting a surface that faces up in the world
   const hasImportedGround=p=>{if(info.format==='building')return true;const eye=Math.min(1.65,chosen.height_m-.25),start=world(p[0],chosen.elevation_m+eye,p[1]),end=world(p[0],chosen.elevation_m-Math.max(.3,chosen.height_m*.2),p[1]),dir=end.clone().sub(start),far=dir.length();if(!(far>0))return false;
-    return new THREE.Raycaster(start,dir.normalize(),0,far).intersectObject(chosen.root,true).some(h=>h.face&&Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y)>.5);};
+    // the chosen floor and those under it: cutting a model into floors at set heights leaves a
+    // floor's slab right on the cut, often with the floor below
+    const under=items.filter(v=>v===chosen||v.elevation_m<chosen.elevation_m).map(v=>v.root);
+    return new THREE.Raycaster(start,dir.normalize(),0,far).intersectObjects(under,true).some(h=>h.face&&Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y)>.5);};
   // where one may stand: generated buildings by their plan; imported models inside the unit over a
   // floor (their traced plan is rough; the walk meets their real walls instead)
   const standable=p=>info.format==='building'?canWalkUnit(chosen.plan,unit,p):unitContains(unit,p)&&hasImportedGround(p);
