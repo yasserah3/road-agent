@@ -53,6 +53,7 @@ import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, previewBake, 
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
+import { createAccumulator } from './web-look.js';
 import { captureLook } from './web-look.js';
 import { packedReliefMaps, packedSourceURL, applyHeightBump } from './packed-relief.js';
 import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot, collectEditableObjects } from './road-material-scope.js';
@@ -60,6 +61,7 @@ import { createBakedLight } from './web-baked.js';
 import { setupBakedErtPanel } from './baked-ert-panel.js';
 import { setupShotsPanel } from './shots-panel.js';
 import { cameraPath, recordVideo } from './web-video.js';
+import { upscaleCanvas } from './ai-upscale.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -118,7 +120,7 @@ const look = new GradePass();
 const dof = new DofPass();
 const DOF = { on: false, fstop: 2.8, focus: 'auto', distance: 25, lens: 0 };
 // View: straight verticals (kept in this browser, and exported with the scene)
-const VIEW = { vertical: false };
+const VIEW = { vertical: false, sharp: true };
 // a 4K still or a fly-through video being made (the live loop waits, the size is held)
 const CAPTURE = { busy: false, stop: false };
 try{ Object.assign(VIEW, JSON.parse(localStorage.getItem('rta.view3d.view') || '{}')); }catch(e){}
@@ -2166,8 +2168,25 @@ function draw(){
   look.setSun(sun, camera);
   // straight verticals (View): drawn with the camera held level and the view shifted
   const back = VIEW.vertical && !floorView?.walk ? levelCamera(THREE, camera) : null;
-  try { composer.render(); } finally { back?.(); }
+  try {
+    // sharp when still (View): the resting view averaged over sub-pixel shifts (web-look.js)
+    if(VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
+      const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+      ACC.rolling = waterTextures.size > 0;                             // water keeps moving: keep blending
+      ACC.check(camera, size, accDirty); accDirty = false;
+      if(ACC.done){ ACC.present(renderer); return; }
+      ACC.jitter(camera, size);
+      composer.renderToScreen = false; look.uniforms.seed.value = 1;
+      try{ composer.render(); } finally { composer.renderToScreen = true; ACC.unjitter(camera); }
+      ACC.add(renderer, composer.readBuffer.texture, size); ACC.present(renderer);
+    } else { accDirty = true; composer.render(); }
+  } finally { back?.(); }
 }
+const ACC = createAccumulator(THREE, { frames: 16 });
+let accDirty = true;
+const trafficOn = () => !!trafficPanel?.traffic?.settings?.enabled;
+// anything done in the page starts the averaging again (sliders, the time of day, a click…)
+for(const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown', 'keyup', 'input', 'change']) addEventListener(type, () => { accDirty = true; }, true);
 
 // ----------------------------------------------------------------- photo health
 // Is there any light in the photo? On some graphics cards the path tracer can come out
@@ -3532,6 +3551,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
       environment: skyNow ? skyNow.plain : scene.background,
       extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
+    state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
     state.shadowQuality = $('#webShadowQuality')?.value || 'medium';
     state.stillRender = forMobile ? stillPhone : stillDesktop;
@@ -3949,6 +3969,7 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
 }));
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
+{const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 window.view3dState = () => renderer ? { children: scene.children.length, width: host.clientWidth, height: host.clientHeight,
   camera: camera.position.toArray().map(v => Math.round(v)), time, lamps: lamps ? lamps.items.length : 0,
   world: !!world, photo: !!(photo && photo.on), samples: photo && photo.on ? photo.pt.samples : 0,
@@ -4191,6 +4212,7 @@ const linkedStudio=setupHTMLStudio({
     if(!world||!renderer)throw new Error('Open the linked scene first.');if(BAKE.busy||photo?.on)throw new Error('Finish the current bake or photo render before updating HTML.');
     const state=captureWebScene(THREE,{scene,world,camera,controls,renderer,clip:sceneDepth.clip,environment:time==='hdri'?hdri?.env:skyNow?.plain||scene.environment,includeSky:true,extra:[ground.visible?ground:null,lamps?.group]});state.look=captureLook(look.settings,look.lut);state.dof={on:DOF.on,fstop:DOF.fstop,focusDistance:DOF.on?focusDistance(true):DOF.distance};state.weather={...WEATHER};state.traffic=trafficPanel?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
+    state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
@@ -4299,17 +4321,19 @@ async function still4k(){
   if(!renderer || !world || busy || BAKE.busy) return;
   if(photo?.on) stopPhoto();
   const target = Math.max(16, +($('#still4kSamples')?.value) || 128);
+  // AI upscale: traced at 1920 x 1080 (a quarter of the work), then doubled by the ESRGAN network
+  const ai = ($('#still4kMethod')?.value || 'ai') === 'ai', [traceW, traceH] = ai ? [1920, 1080] : [3840, 2160];
   const job = window.trackJob ? window.trackJob('4K still') : null;
   const say = text => { $('#photoNote').textContent = text; job?.set(text); };
   button.textContent = 'Stop and save';
   let pt = null, keepTiles = null;
   try{
-    await withRenderSize(3840, 2160, async () => {
+    await withRenderSize(traceW, traceH, async () => {
       say('4K still: building the ray-tracing structure of the scene…');
       await startPhoto();
       if(!photo?.on) throw new Error('the photo render did not start');
       pt = photo.pt; keepTiles = pt.tiles.clone();
-      pt.tiles.set(8, 5);                                               // 40 tiles of about 480 x 430 pixels
+      pt.tiles.set(ai ? 4 : 8, ai ? 3 : 5);                              // tiles of about 480 x 430 pixels
       const gl = renderer.getContext(), pause = ms => new Promise(r => setTimeout(r, ms)), started = performance.now();
       let k = 1, tracing = 0;
       while(photo.on && pt.samples < target && !CAPTURE.stop){
@@ -4334,9 +4358,16 @@ async function still4k(){
       say('4K still: clearing the grain (denoise)…');
       if(DENOISE) await denoisePhoto(Math.floor(pt.samples));
       draw();
-      const blob = await new Promise(r => renderer.domElement.toBlob(r, 'image/png'));
+      let picture = renderer.domElement;
+      if(ai){
+        // a copy of the traced picture (drawn this moment), then the network doubles it
+        const copy = document.createElement('canvas'); copy.width = traceW; copy.height = traceH; copy.getContext('2d').drawImage(renderer.domElement, 0, 0);
+        say('4K still: AI upscaling to 3840 × 2160 (loading the network the first time)…');
+        picture = await upscaleCanvas(copy, {progress: (i, n) => say(`4K still: AI upscaling to 3840 × 2160 · ${Math.round(100 * i / n)} %`)});
+      }
+      const blob = await new Promise(r => picture.toBlob(r, 'image/png'));
       download(blob, `${fileStem()}_4k_${time}.png`);
-      say(`4K still saved: 3840 × 2160, ${Math.floor(pt.samples)} samples${DENOISE ? ', denoised' : ''}.`);
+      say(`4K still saved: 3840 × 2160, ${Math.floor(pt.samples)} samples${DENOISE ? ', denoised' : ''}${ai ? ', AI upscaled from 1920 × 1080' : ''}.`);
       pt.tiles.copy(keepTiles); keepTiles = null;
       stopPhoto();
     });
