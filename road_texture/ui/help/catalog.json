@@ -685,5 +685,8 @@
  },
  "mobileExportStill": {
   "text": "Adds a Render this view button to the phone file: it path traces the view and clears its noise, as the desktop file does when the camera rests. Heavy for a phone: it can take a minute and warm it up. Any touch returns to the live view. Adds about 2.5 MB."
+ },
+ "panel:bakedErtPanel": {
+  "text": "Light baked in 3ds Max with the Road Agent ERT plugin, one .ert file per floor. Upload each file on its floor: its objects are found by name in this building and checked against it (not found, changed shape or on another floor are listed). The bake shows only inside: with the floor open from above (that floor's objects) or walking through a unit (that unit's objects). Outside, the building keeps the live sun. The files are kept in a folder of their own in the workspace and are deleted with the scene; they go into the HTML export with the floors."
  }
 }

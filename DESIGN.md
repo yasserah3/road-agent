@@ -327,6 +327,41 @@ in response to hover, press or a running state. Static surfaces get only the neu
 - Uppercase 11px/600 labels with wide tracking and a fading indigo rule. Clicking one folds or
   opens the whole group, and the heading shows how many of its panels are open.
 
+### Host-embedded surfaces
+A surface that lives inside another program wears that program's neutrals and keeps Road
+Agent's accents. First case: the Road Agent ERT window, a Qt panel docked in 3ds Max
+(`plugins/3dsmax/RoadAgentERT.bundle/Contents/scripts/RoadAgentERT/ui.py`). The night base,
+the glass and the glows of the web app do not travel there; the rules for the app's own
+variables (`theme.css`) and the night base apply to the web app only.
+
+- **Neutrals:** read from the host's own palette at start (3ds Max's dark or light theme): its
+  window colour is the ground, its base colour the fields, and the surface, raised, line and
+  text steps are derived from them. Outside the host (the preview) the fallback greys are ground
+  `#363636`, surface `#3e3e3e`, raised `#484848`, field `#2a2a2a`, line `#565656`, ink `#e8e8ec`,
+  muted `#a9abb3`.
+- **Accents stay:** survey-indigo for focus (2px Focus Indigo border) and selection (checked
+  boxes, a selected segment's Indigo Ink outline, text highlight); the indigo→cyan gradient on the
+  one main action of each window (Bake all in the footer, Bake in the maps dialog) and on progress;
+  Signal Cyan for done, Alert Coral for failed, Caution Amber for warnings. Text in an accent still
+  meets 4.5:1 on the host's surface it sits on.
+- **Type:** IBM Plex Sans shipped with the plugin (Regular, Medium, SemiBold), at 11–13px: 12px
+  body, 13px/600 title, 11px for meta, notes, tooltips and small buttons.
+- **Level marker (signature):** the floors stand as a building's section. One continuous 1.4px
+  section line runs down a 28px gutter from the top floor's marker to a ground line with five
+  hatch strokes under it. Floors stack top first and rest on the footer. Each floor's marker is
+  the architect's datum: a short line with a small triangle above it, Indigo Ink while waiting,
+  filled Signal Cyan when baked, Alert Coral when failed, faint when empty or stopped. While a
+  floor bakes, its segment of the line (from its marker to the floor below) fills with the
+  gradient as it progresses.
+- **Icons:** drawn in code, one stroke at 1.6px with round caps and joins, no fill; never an icon
+  font or glyph.
+- **Disabled:** dimmed the way the host dims its own buttons: a solid soft hairline on the card
+  surface with faint text (a dashed outline reads as keyboard focus on Windows). Only while a bake
+  runs does the main action keep its place as a solid Indigo Ink outline on a faint indigo tint
+  (`rgba(99,102,241,.12)`) with indigo text, waiting; blocked or with nothing to do, it dims like
+  the rest.
+- **Shapes at host scale:** 6px corners on controls, 8px on floor cards, 1px borders; no shadow.
+
 ## Do's and Don'ts
 
 ### Do:

@@ -223,13 +223,13 @@ export async function stillRenderLibraries() {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17],culling:texts[18]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17],culling:texts[18],baked:texts[19]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -267,6 +267,27 @@ export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.f
     }
   }
   return state;
+}
+
+// Baked ERT: the .ert file of each baked floor of the scene's buildings, as it is (base64), with
+// where its coordinates sit in the building's. Read by the viewer only when its floor is opened.
+export async function embedBakedLight(state,fetcher=globalThis.fetch){
+  const ids=new Set(Object.keys(state.floorCatalog||{})),out={},previous=state.bakedErt||{};
+  for(const id of ids){
+    if(!/^[0-9a-f]{12}$/.test(id)){if(previous[id])out[id]=previous[id];continue;}   // a merged HTML's own: kept as it came
+    let list;try{const r=await fetcher(new URL('/api/objects/'+id+'/baked-ert',import.meta.url));if(!r.ok){if(previous[id])out[id]=previous[id];continue;}list=await r.json();}catch{if(previous[id])out[id]=previous[id];continue;}
+    for(const floor of list.floors||[]){
+      const baked=floor.baked;if(!baked?.hash)continue;
+      const old=previous[id]?.floors?.[floor.number];let text=old?.hash===baked.hash?old.data:null;
+      if(!text){
+        const r=await fetcher(new URL('/api/objects/'+id+'/baked-ert/'+floor.number+'/file?hash='+baked.hash,import.meta.url));
+        if(!r.ok)throw new Error('The baked light of '+(floor.name||'a floor')+' could not be read. Open the Baked ERT section and upload it again.');
+        const bytes=new Uint8Array(await r.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));text=btoa(binary);
+      }
+      (out[id]||={floors:{}}).floors[floor.number]={name:floor.name||'',hash:baked.hash,bytes:baked.bytes,placement:baked.report?.placement||null,maps:baked.maps||[],data:text};
+    }
+  }
+  state.bakedErt=out;return state;
 }
 
 function propertyImageIds(state) {
@@ -559,7 +580,35 @@ async function viewerRuntime() {
     await setupMobileCulling();
     let search=setupBuildingSearch({selection,onFocus:()=>{}});
     const {setupWebFloors}=await import(moduleURL(libs.floors));
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    // Baked ERT: light baked in 3ds Max for some floors (data.bakedErt), read only when its floor is
+    // opened. With the HTML cache on, each file is also kept in a folder of its own beside the cache
+    // files (road-agent-baked-light), read from there next time; files no longer in the scene go.
+    const bakedFolder=async()=>{
+      try{if(!window.indexedDB)return null;const identity=location.origin+location.pathname;
+        const db=await new Promise((ok,no)=>{const r=indexedDB.open('road-agent-html-cache-folders',1);r.onupgradeneeded=()=>r.result.createObjectStore('folders');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
+        const folder=await new Promise((ok,no)=>{const tx=db.transaction('folders','readonly'),r=tx.objectStore('folders').get(identity);r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error);tx.oncomplete=()=>db.close();});
+        if(!folder||await folder.queryPermission({mode:'readwrite'})!=='granted')return null;
+        return await folder.getDirectoryHandle('road-agent-baked-light',{create:true});
+      }catch{return null;}
+    };
+    const setupBakedLight=async()=>{
+      if(!libs.baked||!data.bakedErt||!Object.keys(data.bakedErt).length)return null;
+      const {createBakedLight}=await import(moduleURL(libs.baked));let pruned=false;
+      const decode=text=>{const binary=atob(text),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes;};
+      return createBakedLight(THREE,{load:async(oid,number)=>{
+        const record=data.bakedErt?.[oid]?.floors?.[number];if(!record?.data)return null;
+        const name=String(record.hash||'').replace(/[^0-9a-f]/g,'').slice(0,64)+'.ert',folder=name.length>4?await bakedFolder():null;
+        if(folder){
+          if(!pruned){pruned=true;const keep=new Set(Object.values(data.bakedErt).flatMap(e=>Object.values(e.floors||{}).map(f=>String(f.hash)+'.ert')));try{for await(const [key] of folder.entries())if(!keep.has(key))await folder.removeEntry(key);}catch{}}
+          try{const file=await (await folder.getFileHandle(name)).getFile();if(file.size===record.bytes)return {bytes:new Uint8Array(await file.arrayBuffer()),placement:record.placement,hash:record.hash};}catch{}
+        }
+        const bytes=decode(record.data);
+        if(folder){try{const handle=await folder.getFileHandle(name,{create:true}),w=await handle.createWritable();await w.write(bytes);await w.close();}catch{}}
+        return {bytes,placement:record.placement,hash:record.hash};
+      }});
+    };
+    const baked=await setupBakedLight().catch(error=>{console.warn('Baked light unavailable:',error);return null;});
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
@@ -574,7 +623,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
@@ -585,7 +634,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };

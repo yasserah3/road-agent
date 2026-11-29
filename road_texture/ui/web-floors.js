@@ -166,7 +166,7 @@ export function walkStart(unit,pin=null){
 }
 export function unitFloorPlan(floor,unit){const walls=new Set(unit.rooms.flatMap(r=>r.wall_ids||[]));return {...floor.plan,bounds:unit.bounds,walls:(floor.plan.walls||[]).filter(w=>!walls.size||walls.has(w.id)),rooms:unit.rooms.map(r=>({...r,name:r.name||'Unit '+unit.number,label:r.label||[(unit.bounds[0]+unit.bounds[2])/2,(unit.bounds[1]+unit.bounds[3])/2],area_m2:r.area_m2||0}))};}
 
-export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls,selection,data,city,onOpen=()=>{},onClose=()=>{}}) {
+export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls,selection,data,city,baked=null,onOpen=()=>{},onClose=()=>{}}) {
   const listeners=[];const listen=(target,...args)=>{target.addEventListener(...args);listeners.push(()=>target.removeEventListener(...args));};const unlisten=()=>listeners.splice(0).forEach(off=>off());
   const $=id=>document.getElementById(id),catalog=data.floorCatalog||{},images=data.propertyImages||{};
   let hot=null,info=null,items=[],group=null,chosen=null,unit=null,walking=false,moving=false,focused=null,serial=0,flight=null,saved=null,roots=[],ghost=null,outline=null,keys=new Set(),last=0,press=null,look=null,origin=[0,0,0],hoverKey='',hoverTime=0;
@@ -247,6 +247,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(done&&flight===controller){clearGhost();moving=false;orbitSettings();settleOrbit();renderPanel();}
   };
   const reset=()=>{
+    baked?.dispose();bakedInside=null;
     flight?.abort();if(walking)city.pauseRooms?.(false);moving=false;walking=false;walkStick(false);clearKeys();removeOverlay();clearGhost();clearUnits();canvas.style.cursor='';$('floorHover').hidden=true;$('status').textContent='Drag to orbit under cursor · Scroll towards cursor · Click a building for info';$('speed').disabled=true;$('scrollSpeed').disabled=false;city.controls.zoomSpeed=1;
     for(const [root,visible] of roots)root.visible=visible;roots=[];if(group)group.visible=false;selection.setInteractive?.(true);
     city.controls.enabled=true;city.controls.enableZoom=false;city.controls.mouseButtons.LEFT=null;city.controls.maxPolarAngle=Math.PI;city.controls.minDistance=0;city.camera.clearViewOffset();
@@ -304,7 +305,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     // 20 cm under its top so its inside is seen from above.
     if(!roots.length)roots=selection.roots(info.id).map(r=>[r,r.visible]);roots.forEach(([r])=>r.visible=false);group.visible=true;
     items.forEach(v=>v.root.visible=v.elevation_m<=item.elevation_m);group.updateMatrixWorld(true);selection.setInteractive?.(false);
-    cutFloor(item);showUnits(item);
+    cutFloor(item);showUnits(item);bakedInside=null;bake(false);
     await hero();
   };
   const prepare=async detail=>{
@@ -328,7 +329,18 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   // floors, no unit boxes, and plain glass (the parallax rooms are taken away until the walk ends).
   const inside=on=>{
     for(const [root] of roots)root.visible=!!on;if(group)group.visible=!on;if(unitsLayer)unitsLayer.visible=!on;
-    city.pauseRooms?.(!!on);
+    city.pauseRooms?.(!!on);bake(!!on);
+  };
+  // Baked ERT (light baked in 3ds Max, ui/web-baked.js): the shown floor's objects, or inside a unit
+  // the unit's own (what stands on its outline, on this floor); off outside the building
+  let bakedInside=null;
+  const bake=(walk=false)=>{
+    if(!baked||!chosen||!info||!group)return;if(bakedInside===walk&&baked.active)return;bakedInside=walk;baked.restore();
+    const frame=group.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(-origin[0],-origin[1],-origin[2]));
+    if(!walk){baked.apply({objectId:info.object_id,floor:chosen.number,root:chosen.root,frame});return;}
+    const pts=(unit?.rooms||[]).flatMap(r=>r.points||[]);if(!pts.length)return;
+    const lo=[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1]))],hi=[Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],y0=chosen.elevation_m,y1=chosen.elevation_m+chosen.height_m;
+    baked.apply({objectId:info.object_id,floor:chosen.number,root:roots.map(([r])=>r),frame,within:b=>b.max.x>lo[0]+.05&&b.min.x<hi[0]-.05&&b.max.z>lo[1]+.05&&b.min.z<hi[1]-.05&&b.max.y>y0+.05&&b.min.y<y1-.05});
   };
   const enterUnit=async(pin=null)=>{
     if(!unit||moving||walking)return;
