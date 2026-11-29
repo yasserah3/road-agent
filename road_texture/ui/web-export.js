@@ -121,7 +121,7 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
       }
       if (m.userData?.water_surface) c.userData.water_surface = true;
       // a phone bake's light map (phone-bake.js): the viewer lights these from it
-      if(m.userData?.rta_phone_bake)c.userData.rta_phone_bake=true;
+      if(m.userData?.rta_phone_bake){c.userData.rta_phone_bake=true;if(Number.isInteger(m.userData.rta_phone_page)&&Array.isArray(m.userData.rta_phone_rect)){c.userData.rta_phone_page=m.userData.rta_phone_page;c.userData.rta_phone_rect=m.userData.rta_phone_rect.map(Number);}}
       // A library replacement stays recognisable, so the Materials editor can restore the slot later.
       const om=m.userData?.object_material;if(om&&typeof om.id==='string'&&/^([a-f0-9]{12}|plain)$/.test(om.id))c.userData.object_material={id:om.id,kind:['standard','udim','plain'].includes(om.kind)?om.kind:'standard',...(Number.isFinite(om.columns)&&Number.isFinite(om.rows)?{columns:om.columns,rows:om.rows}:{})};
       if(m.userData?.original_material?.key)c.userData.original_material={key:String(m.userData.original_material.key)};

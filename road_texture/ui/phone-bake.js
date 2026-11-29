@@ -586,7 +586,8 @@ export function bakedCopy(THREE, root, bake) {
     const e = byMesh.get(o); if (!e) return;
     const c = copies[i], [x, y, w, h] = e.rect, map = textures[e.page].clone();
     map.offset.set(x / PAGE, y / PAGE); map.repeat.set(w / PAGE, h / PAGE); map.updateMatrix();
-    const one = m => { const n = m.clone(); n.lightMap = map; n.lightMapIntensity = bake.scale; n.userData = {...m.userData, rta_phone_bake: true}; return n; };
+    // its page and its place on it: the exported viewer lays another light's pages on the same way
+    const one = m => { const n = m.clone(); n.lightMap = map; n.lightMapIntensity = bake.scale; n.userData = {...m.userData, rta_phone_bake: true, rta_phone_page: e.page, rta_phone_rect: [x, y, w, h]}; return n; };
     c.geometry = e.kind.geometry; c.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); baked++;
   });
   copy.userData = {...copy.userData};

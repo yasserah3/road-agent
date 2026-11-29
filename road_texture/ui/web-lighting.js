@@ -611,7 +611,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   let bakeHere = data.bake || null;                                     // the bake of the light shown now
   // a picked time or sky with a bake: its light set as baked (sky turn and strength, sun, lamps)
   const pickBake = c => {
-    bakeHere = findBake(c);
+    bakeHere = findBake(c); phone?.use?.(c);
     if (bakeHere) { const l = bakeHere.light; settings.rotation = l.rotation || 0; settings.sky = l.strength || 0; settings.sun = Math.round((l.sun ?? 1) * 100); settings.lamps = Math.round((l.lamps ?? 1) * 100); }
     lightDirty = !bakeHere; return bakeHere;
   };
@@ -627,11 +627,11 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     on = !!on && !!bakeHere;
     if (uniforms) { if (on) showBake(bakeHere); uniforms.bakeOn.value = on ? 1 : 0; }
     // a file exported with Baked light (export window): its light maps are always on, the sun live
-    const maps = !allBakes.length && !!data.phoneBake;
+    const maps = !allBakes.length && !!data.phoneBake, mapNames = [data.phoneBake, ...(data.phoneBakes || [])].map(x => x?.light?.name).filter(Boolean);
     $('bakedLight').checked = on || maps; $('bakedLight').disabled = !bakeHere || lightDirty;
     const others = allBakes.filter(b => b !== bakeHere).map(b => b.light?.name).filter(Boolean);
     const hint = others.length ? ` Also baked in this file: ${others.join(', ')}. Pick that time or sky to use its bake.` : '';
-    $('lightingStatus').textContent = maps ? 'Baked light from the export: the sky\'s light, soft shadows and light bounced off walls are saved in this file. The sun stays live, so it can still be moved.'
+    $('lightingStatus').textContent = maps ? 'Baked light from the export: the sky\'s light, soft shadows and light bounced off walls are saved in this file. The sun stays live, so it can still be moved.' + (mapNames.length > 1 ? ` Light maps for ${mapNames.join(', ')}: pick that time or sky to use its own.` : '')
       : (on ? `Saved baked light${bakeHere.light?.name ? ' (' + bakeHere.light.name + ')' : ''}. Change a light to use live lighting.` + (bakeHere === data.bake ? ' Restore exported light brings the bake back.' : '')
         : bakeHere && !lightDirty ? 'Live lighting. Tick Use exported baked light to use the saved bake.' : baked ? 'Live lighting. Restore exported light to use the saved bake.' : allBakes.length ? 'Live lighting.' : 'Live lighting. Bake light in Road Agent before exporting to include a saved bake.') + hint;
   };
@@ -640,7 +640,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   // (with the static shadow of web-export's viewer), so it can still be turned and moved.
   let phone = null;
   if (data.phoneBake) {
-    const base = data.phoneBake.envIntensity || 1, withSun = !!data.phoneBake.withSun;
+    let base = data.phoneBake.envIntensity || 1; const withSun = !!data.phoneBake.withSun;
     phone = {rtaSkyScale: {value: 1}, update() { this.rtaSkyScale.value = withSun ? 1 : Math.min(4, Math.max(0, (scene.environmentIntensity ?? base) / base)); }};
     const maps = THREE.ShaderChunk.lights_fragment_maps
       .replace('irradiance += lightMapIrradiance;', 'irradiance += lightMapIrradiance * rtaSkyScale;')
@@ -658,6 +658,34 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       };
       material.customProgramCacheKey = () => cacheKey + (withSun ? 'rta-phone-bake-sun-v1' : 'rta-phone-bake-sky-v1'); material.needsUpdate = true;
     }
+    // Light maps of other lights (Bake now's window): the pages of the time or sky picked, laid on
+    // each material where the bake put it (its page and place); the file's own maps for its light
+    const sets = [{...data.phoneBake, primary: true}, ...(data.phoneBakes || [])];
+    const own = new Map([...materials].map(m => [m, {map: m.lightMap, intensity: m.lightMapIntensity}])), loaded = new Map();
+    let setNow = sets[0];
+    const pagesOf = set => {
+      if (!loaded.has(set)) loaded.set(set, Promise.all(set.pages.map(url => new Promise((ok, no) => {
+        const image = new Image(); image.onerror = () => no(new Error('a light map could not be read'));
+        image.onload = () => { const t = new THREE.Texture(image); t.colorSpace = THREE.SRGBColorSpace; t.channel = 1; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; ok(t); };
+        image.src = url;
+      }))));
+      return loaded.get(set);
+    };
+    phone.sets = sets;
+    phone.use = async c => {
+      const set = c ? sets.find(x => x.light && x.light.sky === c.sky && (c.sky !== 'physical' || x.light.time === c.time)) : sets[0];
+      if (!set || set === setNow) return;
+      setNow = set; let pages = null;
+      if (!set.primary) { try { pages = await pagesOf(set); } catch (error) { console.warn(error); return; } if (setNow !== set) return; }
+      for (const m of materials) {
+        if (set.primary) { const o = own.get(m); m.lightMap = o.map; m.lightMapIntensity = o.intensity; continue; }
+        const page = m.userData.rta_phone_page, rect = m.userData.rta_phone_rect, size = set.size || 1024;
+        if (!Number.isInteger(page) || !Array.isArray(rect) || !pages[page]) continue;
+        const t = pages[page].clone(); t.offset.set(rect[0] / size, rect[1] / size); t.repeat.set(rect[2] / size, rect[3] / size); t.updateMatrix();
+        m.lightMap = t; m.lightMapIntensity = set.scale ?? own.get(m).intensity;
+      }
+      base = set.envIntensity || 1; phone.update();
+    };
   }
   if (allBakes.length) {
     const texture = decodeMap;
@@ -767,7 +795,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     fills.forEach((o,i) => o.intensity = savedFills[i]);
     if (stars) stars.visible = starsVisible;
     lamps.forEach(({o, visible, intensity, emissive, opacity}) => {o.visible = visible; if (intensity !== undefined) o.intensity = intensity; if (emissive !== undefined) o.material.emissiveIntensity = emissive; if (opacity !== undefined) o.material.opacity = opacity;});
-    skyLabel(data.skyCurrent || 'physical');bakeHere = data.bake || (data.initialPhysical ? findBake({sky: 'physical', time: 'day'}) : null);setBake(!!bakeHere); sync();
+    skyLabel(data.skyCurrent || 'physical');bakeHere = data.bake || (data.initialPhysical ? findBake({sky: 'physical', time: 'day'}) : null);phone?.use?.(null);setBake(!!bakeHere); sync();
     setWindowGlow(THREE, scene, data.lighting?.windowLevel ?? data.lighting?.lampLevel ?? 0);   // the rooms behind the glass, lit as exported
   };
   const selectSky = async id => {
