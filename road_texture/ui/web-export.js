@@ -666,6 +666,9 @@ async function viewerRuntime() {
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };
+    // Sharp when still starts its picture again as the scene arrives (it must not keep a picture
+    // finished while the scene was still loading, until the first click)
+    {let n=0;const again=()=>{grade?.markDirty?.();if(++n<20)setTimeout(again,250);};again();}
     // the loading screen goes once the viewer is ready
     {const bar=document.getElementById('loadBar'),screen=document.getElementById('loadScreen');if(screen){bar.style.width='100%';requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{screen.style.transition='opacity .4s';screen.style.opacity='0';setTimeout(()=>screen.remove(),450);},250)));}}
     window.roadViewer = {prepareTextures:async values=>{Object.assign(libs,values);await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);},actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
