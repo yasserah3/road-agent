@@ -528,6 +528,9 @@ async function viewerRuntime() {
           }});
       } catch (error) { console.warn('Render when still could not start:', error); }
     }
+    const lightSun = scene.children.find(o => o.isDirectionalLight && (o.castShadow || o.userData.sunCascades));
+    const lightSignature = () => [lightSun?.position.x, lightSun?.position.y, lightSun?.position.z, lightSun?.intensity, lightSun?.color.getHex(), scene.environment?.uuid, scene.environmentIntensity, scene.background?.uuid, scene.backgroundIntensity, scene.environmentRotation?.y, renderer.toneMappingExposure].join();
+    let lastLightSig = '';
     renderer.setAnimationLoop(now => {
       if(document.hidden){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
@@ -554,6 +557,9 @@ async function viewerRuntime() {
       depth.update();
       if (lighting) lighting.tick();
       shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});
+      // Sharp when still: any change of the light (the sun turned, a sky built in the background, a
+      // strength) starts its picture again, so a finished picture never stays up in the old light
+      if(grade){const sig=lightSignature();if(sig!==lastLightSig){lastLightSig=sig;grade.markDirty?.();}}
       // Adaptive DPR changes resize (and clear) the WebGL drawing buffer. Apply them before
       // presenting this frame so the canvas is never left blank until the next animation tick.
       mobileKit?.frame(now);

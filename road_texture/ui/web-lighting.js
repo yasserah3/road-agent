@@ -310,6 +310,7 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  // Fit and redraw the cascades once the camera has been still for cameraSettleMs.
  const cameraSettleMs=Math.max(0,Number(options.cameraSettleMs)||0),nowOf=typeof options.now==='function'?options.now:()=>performance.now();
  const lastCamera=new THREE.Matrix4();let cameraSeen=false,lastCameraChange=-Infinity;
+ const sunSeen=new THREE.Vector3(),lastSunSeen=new THREE.Vector3();
  // A caller may set dynamicInterval (ms); desktop keeps its original every-frame behavior.
  const dynamicInterval=Math.max(0,Number(options.dynamicInterval)||0);
  // Objects loaded later (patches, linked scenes) are checked when the shadows are invalidated.
@@ -318,7 +319,11 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
   if(!cameraSeen){lastCamera.copy(camera.matrixWorld);cameraSeen=true;lastCameraChange=now-cameraSettleMs;}
   else if(!lastCamera.equals(camera.matrixWorld)){lastCamera.copy(camera.matrixWorld);lastCameraChange=now;}
   const cameraSettled=now-lastCameraChange>=cameraSettleMs;
-  const changed=cameraSettled&&cascadeUpdateDue(now)?cascades.update():false;
+  // A turned sun is followed in this very frame: lit from the new direction but shadowed from the
+  // old one (every other frame at 60 fps under the throttle) flickered while the sun was dragged.
+  sunSeen.subVectors(sun.target.position,sun.position).normalize();const sunTurned=!sunSeen.equals(lastSunSeen);
+  const due=cameraSettled&&cascadeUpdateDue(now),changed=(due||sunTurned)?cascades.update():false;
+  if(sunTurned)lastSunSeen.copy(sunSeen);
   const dynamicDue=cameraSettled&&dynamic&&(!dynamicInterval||now-lastDynamicDraw>=dynamicInterval);
   // Do not let the dynamic-object path bypass the camera settle gate: it redraws
   // every cascade and otherwise makes building shadows pop onto streets during orbit.
