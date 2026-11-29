@@ -112,9 +112,9 @@ viewer once the camera rests for about 0.65 s:
   samples, and fades in over the live view.
 - Any drag, scroll, key or change of the light returns to the live view at once. It doesn't run
   while traffic plays or a building tour moves the camera.
-- It doesn't start while a mouse button or finger is held (dragging a slider), and after a change of
-  the light it waits about 1.5 s, so moving the sun doesn't flicker between the live and the traced
-  light.
+- It doesn't start while the **Sun & sky** panel is open, or while a mouse button or finger is held
+  (dragging a slider), and after a change of the light it waits about 1.5 s. Setting the sun doesn't
+  flicker between the live and the traced light; the trace starts once the panel is closed.
 - Plants and lamps (instanced) are traced as ordinary meshes, the nearest first, up to 2 million
   triangles.
 
