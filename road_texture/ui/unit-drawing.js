@@ -8,6 +8,8 @@
 // to delete it). Esc stops a tool. Save and exit returns every unit with its pins; Cancel returns null.
 import * as THREE from 'three';
 
+const PLAN_SHADES = [0xb9c8de, 0xdcc39c, 0xaecba9, 0xc8b5dc, 0xdcaeae, 0xa5c6d8, 0xd6cf9f];
+let lightAt = null;   // where the plan's light stands, kept while the page is open
 const BASE = ['#60a5fa', '#f59e0b', '#34d399', '#f472b6', '#a78bfa', '#22d3ee', '#fb7185', '#a3e635', '#fbbf24', '#38bdf8', '#c084fc', '#4ade80'];
 // a colour no other unit of the building has (the base set, then golden-angle hues)
 export function nextUnitColour(used) {
@@ -109,10 +111,38 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   // ---------------------------------------------------------------- the floor from above
   const view = $('view'), renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, stencil: true}); renderer.setClearColor(0, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.localClippingEnabled = true;
   view.prepend(renderer.domElement); renderer.domElement.setAttribute('aria-label', 'Floor seen from above');
-  const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xf1f5ff, 0x4b5563, 2.4)); const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(10, 40, 20); scene.add(sun);
-  const clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), floorMat = new THREE.MeshStandardMaterial({color: 0xd7dde6, roughness: .9, side: THREE.DoubleSide, clippingPlanes: [clip]});
-  const model = root.clone(true); model.traverse(n => { if (n.isMesh) n.material = floorMat; }); model.renderOrder = 3; scene.add(model);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xf1f5ff, 0x4b5563, 1.25));
+  // the floor in soft colours: floors and slabs (flat, wide) in one, every other object in one of a
+  // few shades, so walls, furniture and fittings tell apart. Only faces turned up are drawn: the
+  // underside of the slab above (a ceiling, often just under the cut) would cover the whole floor.
+  const clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0), shade = c => new THREE.MeshStandardMaterial({color: c, roughness: .9, side: THREE.FrontSide, clippingPlanes: [clip], clipShadows: true, shadowSide: THREE.FrontSide});
+  const floorMat = shade(0xe6eaf0), shades = PLAN_SHADES.map(shade);
+  const model = root.clone(true); model.updateMatrixWorld(true); let k = 0; const part = new THREE.Box3(), extent = new THREE.Vector3();
+  model.traverse(n => { if (!n.isMesh) return; part.setFromObject(n).getSize(extent); n.material = extent.y < .35 && extent.x * extent.z > 4 ? floorMat : shades[k++ % shades.length]; n.castShadow = n.receiveShadow = true; });
+  model.renderOrder = 3; scene.add(model);
   const box = new THREE.Box3().setFromObject(model), centre = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  // a small light outside the floor, dragged anywhere round it: it shines towards the middle, lower
+  // (longer shadows) the further it is
+  const reach = Math.max(2, Math.hypot(size.x, size.z) / 2), sun = new THREE.DirectionalLight(0xfff4e0, 2.6); sun.castShadow = true; scene.add(sun, sun.target);
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -.0005; sun.shadow.normalBias = .04;
+  Object.assign(sun.shadow.camera, {left: -reach - 2, right: reach + 2, top: reach + 2, bottom: -reach - 2, near: .1}); sun.shadow.camera.updateProjectionMatrix();
+  lightAt ||= [box.min.x - reach * .15, box.min.z - reach * .15];
+  const bulb = new THREE.Group();
+  const glow = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({color: 0xfde68a, transparent: true, opacity: .35, depthTest: false})), core = new THREE.Mesh(new THREE.CircleGeometry(.55, 40), new THREE.MeshBasicMaterial({color: 0xfbbf24, depthTest: false}));
+  for (const m of [glow, core]) { m.rotation.x = -Math.PI / 2; m.renderOrder = 20; bulb.add(m); } core.renderOrder = 21; scene.add(bulb);
+  // outside the floor: a point inside its outline is pushed out past the nearest side
+  const outside = ([x, z]) => {
+    const m = reach * .08; if (x < box.min.x - m || x > box.max.x + m || z < box.min.z - m || z > box.max.z + m) return [x, z];
+    const d = [x - box.min.x + m, box.max.x + m - x, z - box.min.z + m, box.max.z + m - z], i = d.indexOf(Math.min(...d));
+    return [i === 0 ? box.min.x - m : i === 1 ? box.max.x + m : x, i === 2 ? box.min.z - m : i === 3 ? box.max.z + m : z];
+  };
+  const placeLight = () => {
+    const f = floors[current], y0 = f.elevation_m; lightAt = outside(lightAt);
+    sun.target.position.set(centre.x, y0, centre.z); sun.position.set(lightAt[0], y0 + reach * 2, lightAt[1]);
+    sun.shadow.camera.far = sun.position.distanceTo(sun.target.position) + reach * 3 + size.y; sun.shadow.camera.updateProjectionMatrix();
+    const r = Math.max(.3, span / (view.clientHeight || 600) * 11); bulb.scale.setScalar(r); bulb.position.set(lightAt[0], clip.constant + .2, lightAt[1]);
+  };
   // the walls filled dark as on a plan, found at the plan's cut (1.2 m up, under slabs and ceilings):
   // the model counted into the stencil
   // (all back faces up first, then front faces down, never below 0), then a cap at the cut drawn wherever the count says "inside"
@@ -120,7 +150,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   const counter = side => new THREE.MeshBasicMaterial({side, clippingPlanes: [planCut], depthWrite: false, depthTest: false, colorWrite: false, stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc,
     stencilFail: side === THREE.BackSide ? THREE.IncrementStencilOp : THREE.DecrementStencilOp, stencilZFail: side === THREE.BackSide ? THREE.IncrementStencilOp : THREE.DecrementStencilOp, stencilZPass: side === THREE.BackSide ? THREE.IncrementStencilOp : THREE.DecrementStencilOp});
   const backCount = counter(THREE.BackSide), frontCount = counter(THREE.FrontSide), counted = [];
-  for (const mat of [backCount, frontCount]) { const c = root.clone(true); c.traverse(n => { if (n.isMesh) { n.material = mat; n.renderOrder = mat === backCount ? 1 : 1.5; } }); scene.add(c); counted.push(c); }
+  for (const mat of [backCount, frontCount]) { const c = root.clone(true); c.traverse(n => { if (n.isMesh) { n.material = mat; n.castShadow = n.receiveShadow = false; n.renderOrder = mat === backCount ? 1 : 1.5; } }); scene.add(c); counted.push(c); }
   const capMat = new THREE.MeshBasicMaterial({color: 0x3d4a5e, stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp});
   const cap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), capMat); cap.rotation.x = -Math.PI / 2; cap.scale.set(Math.max(size.x, 1) * 3, Math.max(size.z, 1) * 3, 1); cap.position.set(centre.x, 0, centre.z); cap.renderOrder = 2;
   cap.onAfterRender = r => r.clearStencil(); scene.add(cap);
@@ -157,11 +187,11 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   }
   function showFloor() {
     const f = floors[current]; clip.constant = f.elevation_m + f.height_m - .2;   // cut 20 cm under the floor's top
-    cap.position.y = clip.constant; planCut.constant = f.elevation_m + Math.min(1.2, Math.max(.05, f.height_m - .2));
+    cap.position.y = clip.constant; placeLight(); planCut.constant = f.elevation_m + Math.min(1.2, Math.max(.05, f.height_m - .2));
     place(); drawMarks(); layers();
     $('hint').textContent = drawing ? 'Click to add corners · click the first corner to close · right-click a corner to delete it · Esc stops'
       : pinning ? 'Click inside a unit to drop a pin where its walkthrough starts · right-click a pin to delete it · Esc stops'
-      : (drawable ? 'Draw unit, then click its corners on the floor · ' : '') + 'Drop pin, then click inside a unit · Scroll to zoom · Shift or middle drag to pan';
+      : (drawable ? 'Draw unit, then click its corners on the floor · ' : '') + 'Drop pin, then click inside a unit · Drag the light to move the shadows · Scroll to zoom · Shift or middle drag to pan';
   }
 
   // ---------------------------------------------------------------- the floors and their units
@@ -222,18 +252,23 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
     u.pins.push(p); layers(); drawMarks(); note(`Pin ${u.pins.length} dropped in ${u.name}: a walkthrough of it starts here.`);
   }
   $('undo').onclick = () => { points.pop(); $('undo').disabled = !points.length; drawMarks(); };
-  let press = null, panStart = null;
+  let press = null, panStart = null, dragLight = false;
+  const onLight = e => { const p = floorPoint(e); return p && Math.hypot(p[0] - lightAt[0], p[1] - lightAt[1]) < bulb.scale.x * 1.3; };
   renderer.domElement.addEventListener('pointerdown', e => {
     if (e.button === 1 || (e.button === 0 && e.shiftKey)) { panStart = {x: e.clientX, y: e.clientY, pan: pan.clone()}; renderer.domElement.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+    if (e.button === 0 && onLight(e)) { dragLight = true; renderer.domElement.setPointerCapture(e.pointerId); renderer.domElement.style.cursor = 'grabbing'; e.preventDefault(); return; }
     if (e.button === 0) press = [e.clientX, e.clientY];
   });
   renderer.domElement.addEventListener('pointermove', e => {
+    if (dragLight) { const p = floorPoint(e); if (p) { lightAt = p; placeLight(); } return; }
+    if (!drawing && !pinning) renderer.domElement.style.cursor = onLight(e) ? 'grab' : '';
     if (panStart) { const k = span / (view.clientHeight || 600); pan.set(panStart.pan.x - (e.clientX - panStart.x) * k, panStart.pan.y - (e.clientY - panStart.y) * k); place(); drawMarks(); return; }
     if (pinning) { const p = floorPoint(e); renderer.domElement.style.cursor = p && (nearPin(p) || list.some(u => u.floor === floors[current].number && u.polygon?.length >= 3 && inside(p, u.polygon))) ? 'copy' : 'not-allowed'; return; }
-    if (!drawing) { renderer.domElement.style.cursor = ''; return; }
+    if (!drawing) return;
     const p = floorPoint(e); if (!p) return; hoverPoint = near(p); renderer.domElement.style.cursor = hoverPoint === 0 && points.length >= 3 ? 'pointer' : 'crosshair'; drawMarks(p);
   });
   renderer.domElement.addEventListener('pointerup', e => {
+    if (dragLight) { dragLight = false; renderer.domElement.style.cursor = 'grab'; note('Light moved.'); return; }
     if (panStart) { panStart = null; return; }
     if (!press || e.button !== 0 || Math.hypot(e.clientX - press[0], e.clientY - press[1]) > 5) { press = null; return; } press = null;
     if (pinning) { const p = floorPoint(e); if (p && !nearPin(p)) dropPin(p); return; }
@@ -250,7 +285,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
     const p = floorPoint(e), i = p ? near(p) : -1;
     if (i >= 0) { points.splice(i, 1); hoverPoint = -1; $('undo').disabled = !points.length; drawMarks(); note('Corner deleted.'); }
   });
-  renderer.domElement.addEventListener('wheel', e => { e.preventDefault(); span = Math.min(Math.max(size.x, size.z) * 6 + 20, Math.max(1, span * Math.exp(e.deltaY * .0012))); resize(); drawMarks(); }, {passive: false});
+  renderer.domElement.addEventListener('wheel', e => { e.preventDefault(); span = Math.min(Math.max(size.x, size.z) * 6 + 20, Math.max(1, span * Math.exp(e.deltaY * .0012))); resize(); placeLight(); drawMarks(); }, {passive: false});
   dialog.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT') return;
     if (e.key === 'Escape') { e.preventDefault(); if (!$('ask').hidden) $('ask').hidden = true; else if (drawing) stopDrawing(); else if (pinning) stopPinning(); }
@@ -260,7 +295,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   // ---------------------------------------------------------------- the end
   let finish; const done = new Promise(r => finish = r);
   const cleanup = value => {
-    if (closed) return; closed = true; renderer.setAnimationLoop(null); observer.disconnect(); disposeMarks(); floorMat.dispose(); backCount.dispose(); frontCount.dispose(); capMat.dispose(); cap.geometry.dispose();
+    if (closed) return; closed = true; renderer.setAnimationLoop(null); observer.disconnect(); disposeMarks(); floorMat.dispose(); shades.forEach(m => m.dispose()); for (const m of [glow, core]) { m.geometry.dispose(); m.material.dispose(); } sun.shadow.map?.dispose(); backCount.dispose(); frontCount.dispose(); capMat.dispose(); cap.geometry.dispose();
     renderer.dispose(); renderer.forceContextLoss(); dialog.close(); dialog.remove(); style.remove(); finish(value);
   };
   dialog.addEventListener('cancel', e => { e.preventDefault(); if (drawing) { stopDrawing(); return; } if (pinning) { stopPinning(); return; } cleanup(null); });
