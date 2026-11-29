@@ -205,7 +205,7 @@ def check(manifest, reader, meshes, floor, floors, node_of=None):
 
 
 def summary(record):
-    keep = ('number', 'name', 'file', 'hash', 'bytes', 'uploaded_at', 'source_name', 'floor_in_file', 'maps', 'report', 'generator', 'triangles')
+    keep = ('number', 'name', 'file', 'hash', 'bytes', 'uploaded_at', 'source_name', 'floor_in_file', 'maps', 'report', 'generator', 'triangles', 'exposure')
     return {k: record[k] for k in keep if k in record}
 
 
@@ -228,10 +228,26 @@ def store(work, oid, number, data, source_name, building_meshes, floor, floors, 
               'uploaded_at': time.time(), 'source_name': str(source_name or '')[:200], 'floor_in_file': manifest.get('floor'),
               'maps': list(manifest.get('maps') or []), 'generator': manifest.get('generator') if isinstance(manifest.get('generator'), dict) else {},
               'triangles': sum(o['triangles'] for o in manifest['objects']), 'report': report}
+    if old and isinstance(old.get('exposure'), (int, float)):
+        record['exposure'] = old['exposure']          # a new bake of the floor keeps the brightness set
     doc['floors'][str(number)] = record
     write_index(work, oid, doc)
     if old and old.get('file') != name:
         (folder / old['file']).unlink(missing_ok=True)
+    return summary(record)
+
+
+def set_exposure(work, oid, number, stops):
+    """The floor's baked light brighter or darker, in stops (-3 to +3): how it shows in Road Agent."""
+    stops = float(stops)
+    if not math.isfinite(stops) or not -3 <= stops <= 3:
+        raise ValueError('Brightness must be between -3 and +3 stops.')
+    doc = read_index(work, oid)
+    record = doc['floors'].get(str(number))
+    if not record:
+        return None
+    record['exposure'] = round(stops, 2)
+    write_index(work, oid, doc)
     return summary(record)
 
 
@@ -337,6 +353,18 @@ def register(app, work, objects, lock, meta_for):
         if not path:
             raise HTTPException(404, 'No baked light for this floor.')
         return summary(record)
+
+    @app.post('/api/objects/{oid}/baked-ert/{number}/brightness')
+    def baked_brightness(oid: str, number: int, payload: dict):
+        building(oid)
+        try:
+            with lock:
+                record = set_exposure(work, oid, number, payload.get('exposure', 0))
+        except (TypeError, ValueError) as error:
+            raise HTTPException(400, str(error))
+        if not record:
+            raise HTTPException(404, 'No baked light for this floor.')
+        return record
 
     @app.post('/api/objects/{oid}/baked-ert/{number}/delete')
     def delete_baked(oid: str, number: int):

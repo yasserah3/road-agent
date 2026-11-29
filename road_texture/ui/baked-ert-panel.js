@@ -40,6 +40,8 @@ const CSS=`#bakedErtPanel .be-empty{color:var(--muted);font-size:12.5px;margin:0
 #bakedErtPanel .be-report{grid-column:1/3;font-size:11.5px;line-height:1.4;margin:4px 0 0;padding:0;list-style:none}
 #bakedErtPanel .be-report li{margin-top:3px;padding-left:9px;border-left:2px solid var(--line);color:var(--muted)}
 #bakedErtPanel .be-report li[data-kind=bad]{border-color:var(--red);color:#fecaca}#bakedErtPanel .be-report li[data-kind=warn]{border-color:var(--amber)}
+#bakedErtPanel .be-bright{grid-column:1/3;display:grid;grid-template-columns:auto 1fr 52px;gap:8px;align-items:center;margin-top:6px;font-size:11.5px;color:var(--muted)}
+#bakedErtPanel .be-bright input{width:100%;accent-color:var(--blue)}#bakedErtPanel .be-bright output{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
 #bakedErtPanel .be-bar{grid-column:1/3;height:3px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:5px}#bakedErtPanel .be-bar i{display:block;height:100%;width:0;background:var(--grad)}`;
 
 export function setupBakedErtPanel({host,after=null,world=()=>window.view3dControl?.world?.(),fetcher=fetch}={}){
@@ -77,7 +79,22 @@ export function setupBakedErtPanel({host,after=null,world=()=>window.view3dContr
     up.onclick=()=>{pending={b,f,el};input.value='';input.click();};
     remove.onclick=async()=>{remove.disabled=up.disabled=true;try{const r=await fetcher('/api/objects/'+b.id+'/baked-ert/'+f.number+'/delete',{method:'POST'});if(!r.ok)throw new Error((await r.json()).detail||'Could not remove it.');changed(b.id,f.number);await render();}catch(e){report(el,[{kind:'bad',text:e.message}]);remove.disabled=up.disabled=false;}};
     const problems=bakedProblems(f.baked);if(problems.length)report(el,problems);
+    if(f.baked)el.append(brightness(b,f));
     return el;
+  }
+  // the floor's baked light brighter or darker, in stops, when it doesn't match 3ds Max's
+  function brightness(b,f){
+    const row=document.createElement('label');row.className='be-bright';
+    const value=+f.baked.exposure||0,shown=v=>(v>0?'+':'')+v.toFixed(1)+' EV';
+    row.innerHTML='<span>Brightness</span><input type="range" min="-3" max="3" step="0.1"><output></output>';
+    const input=row.querySelector('input'),out=row.querySelector('output');input.value=value;out.textContent=shown(value);
+    input.title='Brighter or darker than 3ds Max rendered it, in stops (double-click: as baked). Shows at once on the open floor; goes out with the HTML export';
+    input.setAttribute('aria-label','Brightness of the baked light of '+(f.name||'this floor'));
+    let timer=null;
+    const send=v=>{clearTimeout(timer);timer=setTimeout(async()=>{try{const r=await fetcher('/api/objects/'+b.id+'/baked-ert/'+f.number+'/brightness',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({exposure:v})});if(!r.ok)throw new Error((await r.json()).detail||'Not saved.');f.baked.exposure=v;}catch(e){out.textContent='Not saved';}},250);};
+    const set=v=>{out.textContent=shown(v);window.dispatchEvent(new CustomEvent('rta-baked-ert-brightness',{detail:{object_id:b.id,floor:f.number,exposure:v}}));send(v);};
+    input.oninput=()=>set(+input.value);input.ondblclick=()=>{input.value=0;set(0);};
+    return row;
   }
   function report(el,items){el.querySelector('.be-report')?.remove();if(!items.length)return;const ul=document.createElement('ul');ul.className='be-report';for(const i of items){const li=document.createElement('li');li.dataset.kind=i.kind;li.textContent=i.text;ul.append(li);}el.append(ul);}
   const changed=(id,number)=>window.dispatchEvent(new CustomEvent('rta-baked-ert-changed',{detail:{object_id:id,floor:number}}));

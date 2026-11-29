@@ -17,6 +17,7 @@ uniform sampler2D tDiffuse;
 uniform vec2 texel;
 uniform vec3 wb;
 uniform float sharpen, contrast, brightness, highlights, shadows, saturation, split, fade, vignette, grain, seed, aspect;
+uniform float shafts, sunSeen; uniform vec2 sunUv; uniform vec3 shaftTint;
 uniform vec3 splitShadows, splitHighlights;
 #ifdef USE_LUT
 uniform sampler3D tLut; uniform float lutSize, lutMix; uniform vec3 lutMin, lutMax;
@@ -47,9 +48,31 @@ vec3 src(vec2 at){
   return clamp(c, 0.0, 6.0e4);
 }
 float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// light shafts: the sun's rays through the haze, where the sky shows between buildings and trees.
+// The bright sky round the sun, gathered along the line from each pixel to the sun (light scattering
+// in screen space), falls off away from it; what blocks the sky (a building, a tree) breaks the rays.
+vec3 shaftLight(){
+  vec2 d = sunUv - vUv;
+  const int N = 64;
+  vec2 stepUv = d / float(N);
+  // a fixed, evenly spread offset per pixel (interleaved gradient noise): no grain, no crawl
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 at = vUv + stepUv * j;
+  vec3 sum = vec3(0.0); float w = 1.0, wsum = 0.0;
+  for(int i = 0; i < N; i++){
+    vec3 s = src(at);
+    float l = dot(s, LUMA) * toneMappingExposure;
+    sum += min(s, vec3(8.0 / max(toneMappingExposure, 1e-4))) * smoothstep(0.9, 2.6, l) * w;
+    wsum += w; w *= 0.975; at += stepUv;
+  }
+  float fall = exp(-2.2 * length(d * vec2(aspect, 1.0)));
+  return sum / wsum * fall * shafts * sunSeen * shaftTint * 0.45;
+}
 
 void main(){
-  vec3 c = film(src(vUv));
+  vec3 lin = src(vUv);
+  if(shafts > 0.0 && sunSeen > 0.0) lin += shaftLight();
+  vec3 c = film(lin);
   if(sharpen > 0.0){
     vec3 n = film(src(vUv + vec2(texel.x, 0.0))) + film(src(vUv - vec2(texel.x, 0.0)))
            + film(src(vUv + vec2(0.0, texel.y))) + film(src(vUv - vec2(0.0, texel.y)));
@@ -89,7 +112,7 @@ void main(){
 export const LOOK_NEUTRAL = {
   film: 'agx', exposure: 0, contrast: 0, brightness: 0, highlights: 0, shadows: 0, saturation: 1,
   warmth: 0, tint: 0, split: 0, split_shadows: '#2f6f86', split_highlights: '#f2a65a',
-  fade: 0, vignette: 0, sharpen: 0, grain: 0, glow: 1, lut: null, lut_mix: 1,
+  fade: 0, vignette: 0, sharpen: 0, grain: 0, glow: 1, lut: null, lut_mix: 1, shafts: 0,
 };
 const hex = h => new THREE.Color().setStyle(h, THREE.SRGBColorSpace).getRGB(new THREE.Color(), THREE.SRGBColorSpace);
 
@@ -99,6 +122,7 @@ export function lookUniforms(){
     sharpen: { value: 0 }, contrast: { value: 0 }, brightness: { value: 0 }, highlights: { value: 0 }, shadows: { value: 0 },
     saturation: { value: 1 }, split: { value: 0 }, splitShadows: { value: new THREE.Vector3() }, splitHighlights: { value: new THREE.Vector3() },
     fade: { value: 0 }, vignette: { value: 0 }, grain: { value: 0 }, seed: { value: 0 }, aspect: { value: 1 },
+    shafts: { value: 0 }, sunSeen: { value: 0 }, sunUv: { value: new THREE.Vector2(0.5, 0.5) }, shaftTint: { value: new THREE.Vector3(1, 0.92, 0.8) },
     tLut: { value: null }, lutSize: { value: 2 }, lutMix: { value: 1 }, lutMin: { value: new THREE.Vector3(0, 0, 0) }, lutMax: { value: new THREE.Vector3(1, 1, 1) },
   };
 }
@@ -123,8 +147,31 @@ export function applyLookSettings(u, s){
     u.vignette.value = Math.min(1, Math.max(0, L.vignette)) * 0.85;
     u.grain.value = Math.max(0, L.grain);
     u.lutMix.value = Math.min(1, Math.max(0, L.lut_mix));
+    u.shafts.value = Math.min(2, Math.max(0, +L.shafts || 0));
   return L;
 }
+// Where the sun is on the screen (for the light shafts): light the directional light that is the
+// sun (its position towards its target), camera: the view. sunSeen fades out as the sun leaves the
+// picture or goes behind the camera, and at night.
+const sunDir = new THREE.Vector3(), sunAt = new THREE.Vector3(), camDir = new THREE.Vector3();
+export function placeSun(u, light, camera){
+  if(!light || !camera || !(u.shafts.value > 0)){ u.sunSeen.value = 0; return; }
+  light.updateMatrixWorld(); light.target?.updateMatrixWorld?.();
+  sunDir.setFromMatrixPosition(light.matrixWorld).sub(sunAt.setFromMatrixPosition(light.target ? light.target.matrixWorld : new THREE.Matrix4())).normalize();
+  camera.getWorldDirection(camDir);
+  const facing = sunDir.dot(camDir);
+  if(facing <= 0.05 || sunDir.y < -0.02 || !(light.intensity > 0)){ u.sunSeen.value = 0; return; }
+  sunAt.copy(camera.position).addScaledVector(sunDir, Math.max(100, camera.far * 0.5)).project(camera);
+  u.sunUv.value.set(sunAt.x * 0.5 + 0.5, sunAt.y * 0.5 + 0.5);
+  const off = Math.max(Math.abs(sunAt.x), Math.abs(sunAt.y));
+  u.sunSeen.value = THREE.MathUtils.smoothstep(facing, 0.05, 0.35) * (1 - THREE.MathUtils.smoothstep(off, 1.0, 2.2)) * THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.08);
+  const c = light.color; u.shaftTint.value.set(c.r, c.g, c.b).multiplyScalar(1 / Math.max(c.r, c.g, c.b, 1e-3));
+}
+export function findSun(scene){
+  let best = null; scene?.traverse(o => { if(o.isDirectionalLight && o.visible && (!best || o.intensity > best.intensity)) best = o; });
+  return best;
+}
+
 export function lookDefines(film, lut){
   const name = { agx: 'LOOK_AGX', neutral: 'LOOK_NEUTRAL', aces: 'LOOK_ACES' }[film] || 'LOOK_AGX';
   return lut ? { [name]: '', USE_LUT: '' } : { [name]: '' };
@@ -214,7 +261,7 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
   const dofScreen = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const dofTarget = dofEnabled ? new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false}) : null;
   if(dofQuad){dofQuad.geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,3,0,-1,-1,0,3,-1,0],3));dofQuad.geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,2,0,0,2,0],2));dofQuad.frustumCulled=false;}
-  let frame = 0;
+  let frame = 0, sun = null;
   return {
     settings,
     render(scene, camera){
@@ -239,6 +286,7 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
       uniforms.toneMappingExposure.value = renderer.toneMappingExposure * Math.pow(2, settings.exposure);
       uniforms.texel.value.set(1 / size.x, 1 / size.y); uniforms.aspect.value = size.x / size.y;
       uniforms.seed.value = (frame++ % 997) + 1;
+      if(uniforms.shafts.value > 0){ if(!sun || !sun.parent || frame % 120 === 0) sun = findSun(scene); placeSun(uniforms, sun, camera); }
       renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
     },
     // A picture already rendered (linear light, e.g. the path traced one of Render when still)

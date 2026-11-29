@@ -688,5 +688,8 @@
  },
  "panel:bakedErtPanel": {
   "text": "Light baked in 3ds Max with the Road Agent ERT plugin, one .ert file per floor. Upload each file on its floor: its objects are found by name in this building and checked against it (not found, changed shape or on another floor are listed). The bake shows only inside: with the floor open from above (that floor's objects) or walking through a unit (that unit's objects). Outside, the building keeps the live sun. The files are kept in a folder of their own in the workspace and are deleted with the scene; they go into the HTML export with the floors."
+ },
+ "panel:shotsPanel": {
+  "text": "Save camera views by name: where the camera stands and what it looks at. Go flies back to one; the arrows set their order. Views go out with the HTML export, where visitors jump between them with the Views button. Make fly-through video glides through the views in order and saves a WebM video, drawn frame by frame at 30 frames a second with the live light and the Look, so it is smooth on any computer (Chrome or Edge)."
  }
 }

@@ -53,6 +53,11 @@ While baked, an object shows the baked light alone (no sun, no sky):
 The viewer's exposure and tone curve (AgX) are undone for baked objects, so they show the light as
 3ds Max rendered it.
 
+**Brightness.** Each baked floor has a **Brightness** slider (−3 to +3 stops; double-click: as
+baked) for when the baked rooms look brighter or darker in Road Agent than in 3ds Max. It changes
+the open floor at once, is saved with the floor (a new bake of the floor keeps it) and goes out
+with the HTML export.
+
 **How the maps find the object's triangles.** The model in Road Agent is not the mesh 3ds Max
 baked: the FBX or GLB export, the floor cut and the phone's simplified meshes all change its
 triangles. Each triangle of Road Agent's mesh takes, at each corner, the UV of the file's triangle
