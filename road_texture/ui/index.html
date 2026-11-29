@@ -1695,6 +1695,21 @@
     </div>
   </div>
 </div>
+<div id="bakePop" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="bakeTitle">
+  <div class="modal-card">
+    <div class="mp-h"><b id="bakeTitle">Bake light for</b><button type="button" class="mp-x" id="bakeClose" title="Close (Esc)">×</button></div>
+    <div class="note">Tick the lights to bake. They are baked one after another with the area, quality and walls chosen in the Light panel, and its sun, lamps and sky settings. The view returns to its own light after. The HTML export carries every bake whose sky goes into the file, and the visitor's page uses it when that time or sky is picked.</div>
+    <b style="display:block;margin:8px 0 2px">Physical sky</b>
+    <div class="ds-list" id="bakePhysical"></div>
+    <b style="display:block;margin:8px 0 2px">HDRI skies</b>
+    <div class="ds-list" id="bakeHdris"></div>
+    <div class="note" id="bakeWhere"></div>
+    <div class="btn-row">
+      <button type="button" class="btn secondary" id="bakeCancel">Cancel</button>
+      <button type="button" class="btn" id="bakeGo">Bake</button>
+    </div>
+  </div>
+</div>
 <div id="bgTasks" class="bg-tasks" hidden>
   <div class="bg-panel" id="bgPanel" hidden></div>
   <button type="button" class="bg-bar" id="bgBar" title="Show or hide each task's progress">

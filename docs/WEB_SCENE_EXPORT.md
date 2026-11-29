@@ -3,7 +3,7 @@
 ## Use
 
 1. Build your road scene in the **3D** tab (or open a building's road preview).
-2. Choose the lighting and starting camera view. Use **Update view** first if you want pending editor changes included. To include baked sunlight/sky illumination, run **Bake light** and keep **Baked light** enabled for the current lighting before exporting.
+2. Choose the lighting and starting camera view. Use **Update view** first if you want pending editor changes included. To include baked sunlight/sky illumination, run **Bake light** before exporting and leave the lighting as it was baked. The bake made for the current lighting is included, even with **Baked light** switched off; if the light changed after baking (time of day, sun, lamps or sky), the export note says the bake was left out.
 3. Open **Export skies** under the GLB download area and check the HDRIs to include. Built-in and imported skies are listed. **Select all** includes every listed HDRI; **Physical only** clears all checks. Physical sky is always available. Initially the current HDRI is checked, or no HDRIs if Physical sky is active.
 4. Click **Export web scene**.
 5. Save `road-scene.html`. Open it in a current desktop browser, or upload it to a static website host. The export does not publish anything automatically.
@@ -26,7 +26,7 @@ If you uncheck the current HDRI, its background/environment pixels and its assoc
 
 Each selected HDRI includes a background up to 1024 × 512, an environment up to 512 × 256, a thumbnail and available attribution. Model texture resolution is unchanged. Extra HDRIs increase file size; check only the ones your viewer needs. A missing/broken selected sky fails the export visibly instead of silently omitting it.
 
-If an active bake was exported, **Use exported baked light** toggles it at the original lighting. Editing any lighting setting disables that bake and switches to live lighting. Restore exported light re-enables it. The viewer does not calculate new path-traced bakes: make a new bake in Road Agent and export again for a different fixed lighting setup. Export includes only the current active bake, not every cached time-of-day bake.
+If an active bake was exported, **Use exported baked light** toggles it at the original lighting. Editing any lighting setting disables that bake and switches to live lighting. Restore exported light re-enables it. The viewer does not calculate new path-traced bakes: make a new bake in Road Agent and export again for a different fixed lighting setup. Export includes only the current active bake, not every cached time-of-day bake. A file exported with **Baked light** chosen in the export window keeps its light maps on all the time (the sun stays live): the panel says so, with **Use exported baked light** ticked and greyed.
 
 Navigation matches the editor's road-level safeguards: wheel zoom stops descending at 1.6 m above road level and continues forward along the street; keyboard movement and panning keep at least 0.6 m clearance. Orbit stays above its target and zoom-out uses the exported editor distance limit. Scrolling works in both Orbit and Free camera. These are ground-plane and zoom safeguards, with no wall collision, gravity, horizontal property fence or automatic terrain following. Keyboard movement is intended for desktop use; a mobile walking joystick is future work.
 

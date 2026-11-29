@@ -339,7 +339,9 @@ await test('global illumination and indirect light are preserved in the live vie
   assert.match(web, /desktopBake \? liveShadowOptions/, 'a desktop bake keeps the live sun cascades');
 
   assert.match(lighting, /export function captureBakedLight/, 'the path-traced GI bake can be serialized');
-  assert.match(lighting, /if \(data\.bake\)/, 'HTML viewers restore the path-traced GI bake');
+  assert.match(lighting, /const allBakes = \[data\.bake, \.\.\.\(data\.bakes \|\| \[\]\)\]/, 'HTML viewers restore the path-traced GI bake and the bakes of other lights');
+  assert.match(lighting, /if \(allBakes\.length\)/, 'the bake shader is set up whenever the file carries a bake');
+  assert.match(view, /state\.bakes = useBake \? \[\] : BAKE\.list\.filter/, 'the bakes of the other lights go into desktop exports with live light');
   assert.match(view, /reflectedLight\.indirectDiffuse = mix/, 'the baked result replaces the live indirect diffuse contribution');
   assert.match(lighting, /bake\.fragment/, 'the HTML viewer restores the serialized indirect-light shader');
   assert.match(lighting, /if \(data\.phoneBake\)/, 'HTML viewers also restore the full-scene mobile light maps');

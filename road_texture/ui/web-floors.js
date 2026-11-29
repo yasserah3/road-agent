@@ -172,7 +172,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   let hot=null,info=null,items=[],group=null,chosen=null,unit=null,walking=false,moving=false,focused=null,serial=0,flight=null,saved=null,roots=[],ghost=null,outline=null,keys=new Set(),last=0,press=null,look=null,origin=[0,0,0],hoverKey='',hoverTime=0;
   const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
   const dispose=(root,textures=false)=>{const gs=new Set(),ms=new Set(),ts=new Set();root?.traverse(n=>{if(n.geometry)gs.add(n.geometry);for(const m of [].concat(n.material||[])){ms.add(m);if(textures)Object.values(m).forEach(v=>{if(v?.isTexture)ts.add(v);});}});gs.forEach(v=>v.dispose());ms.forEach(v=>v.dispose());ts.forEach(v=>v.dispose());};
-  const removeOverlay=()=>{hoverKey='';hot=null;if(outline){city.scene.remove(outline);dispose(outline);outline=null;}};
+  // the glow shares the building's own geometry (nothing copied or uploaded) and one of two kept
+  // materials (whole building, or one floor between two planes), so pointing compiles nothing new
+  const removeOverlay=()=>{hoverKey='';hot=null;if(outline){city.scene.remove(outline);outline=null;}};
   const clearGhost=()=>{if(ghost){city.scene.remove(ghost.root);ghost.dispose();ghost=null;}};
   const world=(x,y,z)=>group.localToWorld(new THREE.Vector3(x-origin[0],y-origin[1],z-origin[2]));
   const local=point=>group.worldToLocal(point.clone()).add(new THREE.Vector3(...origin));
@@ -207,9 +209,12 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   };
   if(!city){listen(window,'road-building-selected',available);listen(window,'road-building-cleared',available);available();return {close(){},get isOpen(){return false;},get isLocked(){return false;}};}
   const canvas=city.renderer.domElement,panel=$('floorExplorer');
+  const glowMaterials=new Map();
   const glow=(root,color=0x69bdff,planes=[])=>{
     removeOverlay();outline=new THREE.Group();outline.userData.webSelectionOverlay=true;root.updateWorldMatrix(true,true);
-    root.traverse(source=>{if(!source.isMesh||source.userData.webSelectionOverlay)return;const m=source.clone(false);m.geometry=source.geometry.clone();m.material=new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.1,transparent:true,opacity:.25,depthWrite:false,toneMapped:false,clippingPlanes:planes,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});m.matrixAutoUpdate=false;m.matrix.copy(source.matrixWorld);m.userData={webSelectionOverlay:true};outline.add(m);});city.scene.add(outline);
+    let material=glowMaterials.get(planes.length);if(!material){material=new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:1.1,transparent:true,opacity:.25,depthWrite:false,toneMapped:false,clippingPlanes:planes.map(p=>p.clone()),polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});glowMaterials.set(planes.length,material);}
+    material.color.set(color);material.emissive.set(color);planes.forEach((p,i)=>material.clippingPlanes[i].copy(p));
+    root.traverse(source=>{if(!source.isMesh||source.userData.webSelectionOverlay)return;const m=source.clone(false);m.material=material;m.matrixAutoUpdate=false;m.matrix.copy(source.matrixWorld);m.userData={webSelectionOverlay:true};outline.add(m);});city.scene.add(outline);
   };
   // pointing at a unit (or choosing it) makes its box glow
   const highlightUnit=u=>{removeOverlay();hot=u?.id??null;};
@@ -253,7 +258,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     city.controls.enabled=true;city.controls.enableZoom=false;city.controls.mouseButtons.LEFT=null;city.controls.maxPolarAngle=Math.PI;city.controls.minDistance=0;city.camera.clearViewOffset();
     if(saved){Object.assign($('speed'),{min:saved.speed.min,max:saved.speed.max,step:saved.speed.step,value:saved.speed.value});$('speedValue').textContent=$('speed').value+' m/s';city.camera.near=saved.near;city.camera.updateProjectionMatrix();city.controls.maxDistance=saved.maxDistance;city.camera.position.copy(saved.position);city.controls.target.copy(saved.target);city.controls.update();}chosen=null;unit=null;lockMode();
   };
-  const close=(showBuilding=true)=>{serial++;reset();if(group){city.scene.remove(group);items.forEach(i=>dispose(i.root,true));group=null;}items=[];panel.hidden=true;$('unitGallerySection').hidden=true;if(showBuilding&&selection.selected)$('buildingInfoPanel').hidden=false;saved=null;onClose(false);};
+  // the last building's floors, kept after closing (not on phones, where memory is short)
+  let kept=null;const forget=()=>{if(kept){kept.items.forEach(i=>dispose(i.root,true));kept=null;}};
+  const close=(showBuilding=true)=>{serial++;reset();if(group){city.scene.remove(group);if(!coarse()&&info?.id){forget();kept={id:info.id,items,group,origin};}else items.forEach(i=>dispose(i.root,true));group=null;}items=[];panel.hidden=true;$('unitGallerySection').hidden=true;if(showBuilding&&selection.selected)$('buildingInfoPanel').hidden=false;saved=null;onClose(false);};
   // the chosen floor cut at 20 cm under its top (world height), the others whole
   const FLOOR_CUT=.2;
   // every unit of the chosen floor as a see-through box (white available, red not), from its floor to
@@ -292,10 +299,11 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     for(const d of pins){const k=d.userData.hot?1.2:1;d.userData.k=(d.userData.k??1)+(k-(d.userData.k??1))*Math.min(1,dt*12);d.scale.copy(d.userData.base).multiplyScalar(d.userData.k);}
   };
   const pinAt=event=>{if(!pins.length)return null;const hit=pick(event).intersectObjects(pins,true)[0];return hit?.object.userData.walkPin||null;};
+  const cutPlane=new THREE.Plane(new THREE.Vector3(0,-1,0),0),cutPlanes=[cutPlane];
   const cutFloor=item=>{
     city.renderer.localClippingEnabled=true;
-    const plane=item?new THREE.Plane(new THREE.Vector3(0,-1,0),world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y):null;
-    for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=v===item&&plane?[plane]:null;if((m.clippingPlanes?.length||0)!==(own?1:0)||own){m.clippingPlanes=own;m.needsUpdate=true;}}});
+    if(item)cutPlane.constant=world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y;
+    for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=v===item&&item?cutPlanes:null;if((m.clippingPlanes?.length||0)!==(own?1:0)){m.clippingPlanes=own;m.needsUpdate=true;}else if(own)m.clippingPlanes=own;}});
   };
   const choose=async id=>{
     const item=items.find(i=>i.id===id);if(!item||moving)return;
@@ -312,6 +320,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;
     if(info?.id===detail.id&&items.length){await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);return;}
     close(false);const token=++serial;info=selection.selected;const entry=catalog[info?.object_id];if(!entry?.floors?.length)return;
+    if(kept?.id===info.id){({items,group,origin}=kept);kept=null;panel.hidden=false;$('buildingInfoPanel').hidden=true;city.scene.add(group);group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();for(const i of items){const o=document.createElement('option');o.value=i.id;o.textContent=i.name;$('floorExplorerSelect').append(o);}
+      try{await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);}catch(error){$('floorExplorerStatus').textContent='Could not open floors: '+error.message;moving=false;selection.setInteractive?.(true);}return;}
+    forget();
     panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading floors…';const loaded=[];
     try{
       for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})));loaded.push({...floor,root});if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}}
@@ -420,5 +431,5 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
   $('floorExplorerBack').onclick=()=>close();$('floorExplorerClose').onclick=()=>close();$('floorExploreAction').onclick=()=>hero();$('unitExploreAction').onclick=()=>enterUnit();$('unitExitAction').onclick=exitUnit;$('unitBackAction').onclick=()=>{unit=null;removeOverlay();renderPanel();hero();};$('unitGalleryClose').onclick=()=>$('unitGalleryDialog').close();listen($('unitGalleryDialog'),'close',()=>{clearKeys();if(walking)canvas.focus();});listen($('unitGalleryDialog'),'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   $('floorExplorerDownload').onclick=()=>{const a=document.createElement('a');a.href=$('floorPlanRender').src;const type=a.href.match(/^data:image\/(png|jpeg|webp)/)?.[1],extension=type==='jpeg'?'jpg':type||'svg';a.download=(unit?'unit-'+unit.number:chosen.name)+'-plan.'+extension;a.click();};
   listen(window,'road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focused=null;close(false);info=null;available();renderBuilding();return;}available();prepare(detail);});listen(window,'road-building-focused',e=>{focused=e.detail.id;available();renderBuilding();});listen(window,'road-building-cleared',()=>{close(false);info=null;focused=null;available();});available();
-  return {dispose:()=>{close(false);unlisten();},close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id||String(u.number)===String(id));if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
+  return {dispose:()=>{close(false);forget();glowMaterials.forEach(m=>m.dispose());glowMaterials.clear();unlisten();},close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id||String(u.number)===String(id));if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
 }
