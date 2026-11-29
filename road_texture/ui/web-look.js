@@ -53,18 +53,20 @@ float hash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx 
 // in screen space), falls off away from it; what blocks the sky (a building, a tree) breaks the rays.
 vec3 shaftLight(){
   vec2 d = sunUv - vUv;
-  const int N = 36;
+  const int N = 64;
   vec2 stepUv = d / float(N);
-  vec2 at = vUv + stepUv * hash(gl_FragCoord.xy + seed);
-  vec3 sum = vec3(0.0); float w = 1.0;
+  // a fixed, evenly spread offset per pixel (interleaved gradient noise): no grain, no crawl
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec2 at = vUv + stepUv * j;
+  vec3 sum = vec3(0.0); float w = 1.0, wsum = 0.0;
   for(int i = 0; i < N; i++){
     vec3 s = src(at);
     float l = dot(s, LUMA) * toneMappingExposure;
-    sum += s * smoothstep(0.85, 2.4, l) * w;
-    w *= 0.955; at += stepUv;
+    sum += min(s, vec3(8.0 / max(toneMappingExposure, 1e-4))) * smoothstep(0.9, 2.6, l) * w;
+    wsum += w; w *= 0.975; at += stepUv;
   }
-  float fall = exp(-1.8 * length(d * vec2(aspect, 1.0)));
-  return sum / float(N) * fall * shafts * sunSeen * shaftTint * 0.9;
+  float fall = exp(-2.2 * length(d * vec2(aspect, 1.0)));
+  return sum / wsum * fall * shafts * sunSeen * shaftTint * 0.45;
 }
 
 void main(){
