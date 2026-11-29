@@ -337,7 +337,8 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   // first click on a floor opens it at once instead of reading every floor then. One building's at a time.
   let warm=null,warmTimer=0;
   // in the background it pauses between floors, so the page keeps drawing
-  const readFloors=async(entry,background=false)=>{const out=[];for(const floor of entry.floors){out.push({...floor,root:await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})))});if(background)await new Promise(r=>setTimeout(r,0));}return out;};
+  // each floor gets the city's fast ray index (picking, and the walk's floor and wall tests)
+  const readFloors=async(entry,background=false)=>{const out=[];for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})));try{await city.prepareFloor?.(root);}catch{}out.push({...floor,root});if(background)await new Promise(r=>setTimeout(r,0));}return out;};
   // ...and made ready for the graphics card: their textures uploaded and their shaders built, whole and
   // cut as the floor view draws them (into the Look's picture when the page has one), so the first
   // floor opened does not stop to do it
@@ -401,13 +402,22 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const selectUnit=u=>{if(moving||walking)return;unit=u;panel.scrollTop=0;highlightUnit(u);renderPanel();};
   // a floor under the point: a ray from eye height down to below the floor, measured in the scene
   // itself (whatever the model's scale), meeting a surface that faces up in the world
-  const hasImportedGround=p=>{if(info.format==='building')return true;const eye=Math.min(1.65,chosen.height_m-.25),start=world(p[0],chosen.elevation_m+eye,p[1]),end=world(p[0],chosen.elevation_m-Math.max(.3,chosen.height_m*.2),p[1]),dir=end.clone().sub(start),far=dir.length();if(!(far>0))return false;
-    // the chosen floor and those under it: cutting a model into floors at set heights leaves a
-    // floor's slab right on the cut, often with the floor below
-    const under=items.filter(v=>v===chosen||v.elevation_m<chosen.elevation_m).map(v=>v.root);
-    return new THREE.Raycaster(start,dir.normalize(),0,far).intersectObjects(under,true).some(h=>h.face&&Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y)>.5);};
-  // where one may stand: generated buildings by their plan; imported models inside the unit over a
-  // floor (their traced plan is rough; the walk meets their real walls instead)
+  // The floor under a point (plan coordinates): the world height of the lowest surface facing up
+  // between under the ceiling and below the band's bottom, in the chosen floor and those under it
+  // (cut at set heights, a slab often lands with the floor below); the lowest, so a table or a bed
+  // over it is not taken for the floor. null: none. Generated buildings stand on their band's bottom.
+  const floorsUnder=()=>items.filter(v=>v===chosen||v.elevation_m<chosen.elevation_m).map(v=>v.root);
+  const groundAt=p=>{
+    if(info.format==='building')return world(p[0],chosen.elevation_m,p[1]).y;
+    const top=world(p[0],chosen.elevation_m+Math.max(.5,chosen.height_m-.3),p[1]),bottom=world(p[0],chosen.elevation_m-Math.max(.3,chosen.height_m*.2),p[1]),dir=bottom.clone().sub(top),far=dir.length();if(!(far>0))return null;
+    const ray=new THREE.Raycaster(top,dir.normalize(),0,far);ray.firstHitOnly=false;
+    const level=ray.intersectObjects(floorsUnder(),true).filter(h=>h.face).map(h=>({y:h.point.y,up:h.face.normal.clone().transformDirection(h.object.matrixWorld).y}));
+    const up=level.filter(h=>h.up>.5),any=up.length?up:level.filter(h=>Math.abs(h.up)>.5);   // a floor whose faces point down still counts, if there is no other
+    return any.length?Math.min(...any.map(h=>h.y)):null;
+  };
+  const hasImportedGround=p=>groundAt(p)!==null;
+  // eyes 1.65 m over the floor, in the scene's own scale
+  const eyeOver=()=>world(0,Math.min(1.65,chosen.height_m-.25),0).y-world(0,0,0).y;
   const standable=p=>info.format==='building'?canWalkUnit(chosen.plan,unit,p):unitContains(unit,p)&&hasImportedGround(p);
   // Inside a unit: the whole building again (its ceilings, walls and interiors) instead of the cut
   // floors, no unit boxes, and plain glass (the parallax rooms are taken away until the walk ends).
@@ -433,6 +443,8 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     else{const candidates=unit.rooms.flatMap(r=>[r.label,...r.points.map(p=>[(p[0]+r.label[0])/2,(p[1]+r.label[1])/2])]).filter(p=>p&&standable(p)&&hasImportedGround(p));point=candidates[0];}
     if(!point){const probe=start?.point||unit.rooms[0]?.label;$('floorExplorerStatus').textContent=!probe?'This unit has no rooms to stand in. Draw it again in Units setup.':!unitContains(unit,probe)?'The walk-start pin is outside this unit. Move it in Units setup.':!hasImportedGround(probe)?'No floor was found under the walk-start point of this unit.':'The walk-start point of this unit is in a wall on its floor plan. Move the pin in Units setup.';return;}
     removeOverlay();city.camera.clearViewOffset();city.camera.near=.035;city.camera.updateProjectionMatrix();const eye=Math.min(1.65,chosen.height_m-.25),position=world(point[0],chosen.elevation_m+eye,point[1]),target=world(point[0]+look[0],chosen.elevation_m+eye,point[1]+look[1]);
+    // standing on the floor found under the point (the slices need not meet the real floor levels)
+    const ground=groundAt(point);if(ground!==null){const y=ground+eyeOver();target.y+=y-position.y;position.y=y;}
     flight?.abort();flight=new AbortController();moving=true;city.controls.enabled=false;renderPanel();
     const done=await animateFloorCamera({camera:city.camera,controls:city.controls,position,target,duration:reduced()?0:1100,signal:flight.signal,onUpdate:ease=>{if(ease>.82&&group?.visible)inside(true);}});
     if(done){inside(true);moving=false;walking=true;$('speed').disabled=false;$('speed').min=.5;$('speed').max=6;$('speed').step=.1;$('speed').value=2;$('speedValue').textContent='2 m/s';$('status').textContent=coarse()?'Stick to walk · Drag to look · Stay inside the selected unit':'WASD walk · Drag to look · Stay inside the selected unit · Escape exits';canvas.tabIndex=0;canvas.focus();city.controls.enabled=false;last=performance.now();renderPanel();}
@@ -446,14 +458,21 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     // the phone's stick: how far it is pushed is how fast (keys walk at full pace)
     let pace=1;if(!delta.lengthSq()&&(joy.x||joy.y)){delta.addScaledVector(forward,-joy.y).addScaledVector(right,joy.x);pace=Math.min(1,Math.hypot(joy.x,joy.y));}
     if(!delta.lengthSq())return;delta.normalize().multiplyScalar(pace*dt*Math.max(.5,Math.min(6,Number($('speed').value)||2))*(keys.has('shift')?1.5:1));const steps=Math.max(1,Math.ceil(delta.length()/.08));delta.divideScalar(steps);
-    for(let i=0;i<steps;i++)for(const axis of ['x','z']){const step=new THREE.Vector3();step[axis]=delta[axis];const next=city.camera.position.clone().add(step),p=local(next);if(!standable([p.x,p.z])||!hasImportedGround([p.x,p.z]))continue;
-      if(info.format!=='building'&&step.lengthSq()){
+    const eyeH=eyeOver();let rise=0;
+    for(let i=0;i<steps;i++)for(const axis of ['x','z']){const step=new THREE.Vector3();step[axis]=delta[axis];if(!step.lengthSq())continue;const next=city.camera.position.clone().add(step),p=local(next);
+      if(!(info.format==='building'?canWalkUnit(chosen.plan,unit,[p.x,p.z]):unitContains(unit,[p.x,p.z])))continue;
+      const ground=groundAt([p.x,p.z]);if(ground===null)continue;
+      // no step up or down more than half a metre (a terrace edge, a gap in the floor)
+      if(info.format!=='building'&&Math.abs(ground+eyeH-city.camera.position.y)>.5*(eyeH/1.65)+Math.abs(rise))continue;
+      if(info.format!=='building'){
         // walls and furniture stop the walk: a ray at eye height and one at knee height
-        const dir=step.clone().normalize(),knee=city.camera.position.clone().sub(world(0,Math.min(1.65,chosen.height_m-.25)-.5,0).sub(world(0,0,0)));
+        const dir=step.clone().normalize(),knee=city.camera.position.clone();knee.y-=eyeH*.7;
         const blocked=[city.camera.position,knee].some(from=>new THREE.Raycaster(from,dir,0,step.length()+.15).intersectObject(chosen.root,true).some(h=>Math.abs(h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).y:0)<.7));
         if(blocked)continue;}
-      city.camera.position.copy(next);city.controls.target.add(step);
+      city.camera.position.copy(next);city.controls.target.add(step);rise=ground+eyeH-city.camera.position.y;
     }
+    // the eyes ease to their height over the floor (no jolt at a threshold or a rug)
+    if(rise){const dy=rise*Math.min(1,dt*10);city.camera.position.y+=dy;city.controls.target.y+=dy;}
   };
   // Phones: a small stick at the bottom left walks while inside a unit (drag anywhere else to look).
   const joy={x:0,y:0};let stick=null;

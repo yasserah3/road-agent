@@ -360,8 +360,8 @@ async function viewerRuntime() {
     // the loader copied every mesh's arrays: a phone drops the unpacked copies it no longer needs
     if (release) for (const g of data.scene.geometries || []) if (g.data) g.data = null;
     let pickingModules;
-    const preparePicking=async root=>{if(libs.bvh&&libs.picking){
-      status.textContent='Preparing high-poly navigation and selection…';
+    const preparePicking=async (root,quiet=false)=>{if(libs.bvh&&libs.picking){
+      if(!quiet)status.textContent='Preparing high-poly navigation and selection…';
       const [bvh,picking]=await (pickingModules??=Promise.all([import(bvhURL),import(moduleURL(libs.picking))]));
       // phones: a mesh's index is built the first time a touch reaches it, not all at load
       await picking.accelerateWebPicking(root,bvh,MOBILE?{lazy:true}:undefined);
@@ -634,7 +634,7 @@ async function viewerRuntime() {
       }});
     };
     const baked=await setupBakedLight().catch(error=>{console.warn('Baked light unavailable:',error);return null;});
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
@@ -649,7 +649,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
@@ -660,7 +660,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       Object.assign(window.roadViewer,{selection,search,floors});
     };

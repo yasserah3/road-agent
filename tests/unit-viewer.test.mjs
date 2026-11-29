@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../road_texture/ui/vendor/three/three.module.min.js';
 import {setupWebFloors} from '../road_texture/ui/web-floors.js';
 
-const walkCase=async(zUp=false)=>{
+const walkCase=async(zUp=false,raised=0)=>{
   const saved={innerWidth:globalThis.innerWidth,innerHeight:globalThis.innerHeight,document:globalThis.document,window:globalThis.window,performance:globalThis.performance,requestAnimationFrame:globalThis.requestAnimationFrame,matchMedia:globalThis.matchMedia};
   globalThis.innerWidth=1280;globalThis.innerHeight=720;
   let clock=0;const frames=[],elements=new Map(),events=new Map();
@@ -23,7 +23,7 @@ const walkCase=async(zUp=false)=>{
     const catalog=[0,1,2].map(i=>{const root=new THREE.Group(),mesh=new THREE.Mesh(zUp?new THREE.BoxGeometry(10,8,.2):new THREE.BoxGeometry(10,.2,8),new THREE.MeshStandardMaterial());if(zUp)mesh.rotation.x=-Math.PI/2;   // Z-up inside, turned upright by its node (as Unreal/3ds Max models come)
 mesh.position.set(5,i*3,4);root.add(mesh);
       // cut at set heights, a model's slabs end up with the floor below: floor i holds the slab of floor i+1 (and the ground floor its own)
-      if(zUp){mesh.position.y=(i+1)*3;if(i===0){const ground=mesh.clone();ground.position.y=0;root.add(ground);}}
+      if(zUp){mesh.position.y=(i+1)*3+raised;if(i===0){const ground=mesh.clone();ground.position.y=0;root.add(ground);}}
       root.updateMatrixWorld(true);return {id:'floor_'+i,name:'Floor '+(i+1),elevation_m:i*3,height_m:3,plan,scene:root.toJSON()};});
     const object=new THREE.Group();for(const f of catalog){const root=await new THREE.ObjectLoader().parseAsync(f.scene);object.add(root);}
     const scene=new THREE.Scene();scene.add(object);scene.updateMatrixWorld(true);
@@ -40,10 +40,10 @@ mesh.position.set(5,i*3,4);root.add(mesh);
     assert.equal(el('floorUnitFields').children.map(n=>n.textContent).includes('Units available'),true);
     api.selectUnit('a');assert.equal(api.selectedUnit.number,'201');assert.equal(api.isWalking,false);
     const entering=api.enterUnit();await pump();await entering;
-    assert.equal(api.isWalking,true);assert.equal(controls.enabled,false);assert(Math.abs(camera.position.y-4.65)<1e-6);
+    assert.equal(api.isWalking,true);assert.equal(controls.enabled,false);const eyeY=zUp?3.1+raised+1.65:4.65;assert(Math.abs(camera.position.y-eyeY)<1e-6,'eyes 1.65 m over the floor (an imported model: over its real floor, the slab top at 3.1 m)');
     const before=camera.position.clone();emit('keydown',{key:'w',target:canvas,preventDefault(){},stopImmediatePropagation(){}});
     for(let i=0;i<250;i++){clock+=50;api.tick(clock);}
-    assert(camera.position.distanceTo(before)>.5);assert(camera.position.z>=.1);assert.equal(camera.position.y,4.65);
+    assert(camera.position.distanceTo(before)>.5);assert(camera.position.z>=.1);assert(Math.abs(camera.position.y-eyeY)<1e-6);
     emit('keyup',{key:'w'});api.exitUnit();await pump();assert.equal(api.isWalking,false);assert.equal(controls.enabled,true);
     api.close();assert.equal(object.visible,true);assert.equal(selection.interactive,true);assert.equal(api.handlesCamera,false);assert.equal(controls.enableZoom,false);assert.equal(camera.near,.2);
     // A unit click only chooses the unit (its information shows), even the only one on a floor; the
@@ -55,3 +55,4 @@ mesh.position.set(5,i*3,4);root.add(mesh);
 };
 test('floor cutaway releases orbit, unit entry walks at eye height, and exit restores the building',()=>walkCase(false));
 test('a Z-up imported model (Unreal, 3ds Max): the floor under the entry point is found and the walk starts',()=>walkCase(true));
+test('slices that miss the real floor levels: the walk stands 1.65 m over the real floor, not over the slice',()=>walkCase(true,1));
