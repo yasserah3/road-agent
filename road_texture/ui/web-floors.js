@@ -318,8 +318,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   };
   // The floors of the building chosen, read in the background once it is in view (desktop), so the
   // first click on a floor opens it at once instead of reading every floor then. One building's at a time.
-  let warm=null;
-  const readFloors=async entry=>{const out=[];for(const floor of entry.floors){out.push({...floor,root:await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})))});await new Promise(r=>setTimeout(r,0));}return out;};
+  let warm=null,warmTimer=0;
+  // in the background it pauses between floors, so the page keeps drawing
+  const readFloors=async(entry,background=false)=>{const out=[];for(const floor of entry.floors){out.push({...floor,root:await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})))});if(background)await new Promise(r=>setTimeout(r,0));}return out;};
   // ...and made ready for the graphics card: their textures uploaded and their shaders built, whole and
   // cut as the floor view draws them (into the Look's picture when the page has one), so the first
   // floor opened does not stop to do it
@@ -355,9 +356,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const dropWarm=()=>{if(warm){const w=warm;warm=null;w.promise.then(list=>list?.forEach(i=>dispose(i.root,true)));}};
   const warmUp=record=>{
     if(coarse()||!record)return;const entry=catalog[record.object_id];
-    if(!entry?.floors?.length||kept?.id===record.id||warm?.id===record.id||(info?.id===record.id&&items.length))return;
+    if(!entry?.floors?.length||kept?.id===record.id||warm?.id===record.id||info?.id===record.id)return;   // already read, or opening
     dropWarm();if(kept&&kept.id!==record.id)forget();
-    warm={id:record.id,promise:readFloors(entry).then(prime).catch(()=>null)};
+    warm={id:record.id,promise:readFloors(entry,true).then(prime).catch(()=>null)};
   };
   const prepare=async detail=>{
     if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;
@@ -475,6 +476,6 @@ body.rta-unit-walk #rtaStick,body.rta-unit-walk #rtaLift{display:none!important}
   $('buildingFloorsOpen').onclick=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('buildingFloorChoice').onchange=()=>prepare({...selection.selected,floor_choice:$('buildingFloorChoice').value});$('floorExplorerSelect').onchange=()=>choose($('floorExplorerSelect').value);
   $('floorExplorerBack').onclick=()=>close();$('floorExplorerClose').onclick=()=>close();$('floorExploreAction').onclick=()=>hero();$('unitExploreAction').onclick=()=>enterUnit();$('unitExitAction').onclick=exitUnit;$('unitBackAction').onclick=()=>{unit=null;removeOverlay();renderPanel();hero();};$('unitGalleryClose').onclick=()=>$('unitGalleryDialog').close();listen($('unitGalleryDialog'),'close',()=>{clearKeys();if(walking)canvas.focus();});listen($('unitGalleryDialog'),'keydown',e=>{if(e.key==='Escape')e.stopPropagation();});
   $('floorExplorerDownload').onclick=()=>{const a=document.createElement('a');a.href=$('floorPlanRender').src;const type=a.href.match(/^data:image\/(png|jpeg|webp)/)?.[1],extension=type==='jpeg'?'jpg':type||'svg';a.download=(unit?'unit-'+unit.number:chosen.name)+'-plan.'+extension;a.click();};
-  listen(window,'road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focused=null;close(false);info=null;available();renderBuilding();return;}available();prepare(detail);});listen(window,'road-building-focused',e=>{focused=e.detail.id;setTimeout(()=>{if(focused===e.detail.id&&selection.selected?.id===e.detail.id)warmUp(selection.selected);},250);available();renderBuilding();});listen(window,'road-building-cleared',()=>{close(false);info=null;focused=null;available();});available();
-  return {dispose:()=>{close(false);forget();dropWarm();keptShaders.splice(0).forEach(m=>m.dispose());glowMaterials.forEach(m=>m.dispose());glowMaterials.clear();unlisten();},close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id||String(u.number)===String(id));if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
+  listen(window,'road-building-selected',e=>{const detail=e?.detail||selection.selected;if(!detail?.floors_ready){focused=null;close(false);info=null;available();renderBuilding();return;}available();prepare(detail);});listen(window,'road-building-focused',e=>{focused=e.detail.id;clearTimeout(warmTimer);warmTimer=setTimeout(()=>{if(focused===e.detail.id&&selection.selected?.id===e.detail.id)warmUp(selection.selected);},250);available();renderBuilding();});listen(window,'road-building-cleared',()=>{close(false);info=null;focused=null;available();});available();
+  return {dispose:()=>{clearTimeout(warmTimer);close(false);forget();dropWarm();keptShaders.splice(0).forEach(m=>m.dispose());glowMaterials.forEach(m=>m.dispose());glowMaterials.clear();unlisten();},close,selectFloor:id=>prepare({...selection.selected,floor_choice:id}),selectUnit:id=>{const u=chosen&&unitsForFloor(chosen,info,items.indexOf(chosen)).find(u=>u.id===id||String(u.number)===String(id));if(u)selectUnit(u);},enterUnit,exitUnit,tick,get selectedUnit(){return unit;},get selectedFloor(){return chosen;},get isOpen(){return false;},get handlesCamera(){return !!chosen;},get isWalking(){return walking;},get isLocked(){return moving||walking;}};
 }
