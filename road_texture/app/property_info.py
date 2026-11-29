@@ -28,6 +28,9 @@ def clean(raw):
     if isinstance(slices,dict):
         try:
             clean={'count':max(0,min(200,int(slices.get('count',0)))),'height_m':float(slices.get('height_m',3)),'roof':bool(slices.get('roof')),'roof_height_m':float(slices.get('roof_height_m',3))}
+            for key in ('start_m','end_m'):
+                v=slices.get(key)
+                if v is not None and math.isfinite(float(v)) and 0<=float(v)<=10000:clean[key]=float(v)
             if all(math.isfinite(v) and .1<=v<=100 for v in (clean['height_m'],clean['roof_height_m'])):out['floor_slices']=clean
         except (TypeError,ValueError,OverflowError):pass
     out.update(clean_building_info(raw))

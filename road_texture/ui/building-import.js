@@ -33,12 +33,31 @@ export function detectFloorSources(entry, partInfo) {
 }
 
 // the floors of a Manual building, as the server will cut them (heights from the building's ground)
-export function manualBands({count, height, roof, roofHeight}, total) {
+// The building runs from start to end (m over its lowest point; end defaults to its top): below the
+// first slice is the ground floor, between two slices a floor, and with Roof the band from the roof
+// slice up to the end is the roof (its own floor in the 3D view and the HTML).
+export function manualBands({count, height, roof, roofHeight, start = 0, end = null}, total) {
   if (count <= 0) return {bands: [], error: ''};
-  const last = (count - 1) * height, top = roof ? last + roofHeight : total, bands = [];
-  for (let k = 1; k <= count; k++) bands.push({number: k, from: (k - 1) * height, to: k < count ? k * height : top});
-  const error = top - last < .5 || (roof && top > total + .05) ? `${count} floors of ${fixed(height)} m${roof ? ` and a ${fixed(roofHeight)} m top floor` : ''} do not fit in this building (${fixed(total)} m high).` : '';
-  return {bands, roofAt: roof ? top : null, error};
+  const top0 = Math.min(total, end ?? total), last = start + (count - 1) * height, top = roof ? last + roofHeight : top0, bands = [];
+  for (let k = 1; k <= count; k++) bands.push({number: k, from: start + (k - 1) * height, to: k < count ? start + k * height : top});
+  const error = !(top0 - start >= .5) ? 'The building must end at least 0.5 m above where it starts.'
+    : top - last < .5 || (roof && top > top0 + .05) ? `${count} floors of ${fixed(height)} m${roof ? ` and a ${fixed(roofHeight)} m top floor` : ''} do not fit between ${fixed(start)} m and ${fixed(top0)} m.` : '';
+  return {bands, roofAt: roof ? top : null, roofTo: roof && top0 - top >= .05 ? top0 : null, error};
+}
+// the floor levels of a model: heights (over its lowest point) of the large surfaces facing up
+export function floorLevels(meshes, base, minArea = 4) {
+  const area = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (const mesh of meshes) {
+    const g = mesh.geometry, pos = g?.attributes?.position; if (!pos) continue; mesh.updateWorldMatrix(true, false);
+    const idx = g.index, count = idx ? idx.count : pos.count;
+    for (let i = 0; i < count; i += 3) {
+      const i0 = idx ? idx.getX(i) : i, i1 = idx ? idx.getX(i + 1) : i + 1, i2 = idx ? idx.getX(i + 2) : i + 2;
+      a.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld); b.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld); c.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+      n.subVectors(b, a).cross(c.clone().sub(a)); const s = n.length() / 2; if (s < 1e-6 || n.y / (2 * s) < .95) continue;
+      const key = Math.round(((a.y + b.y + c.y) / 3 - base) / .05); area.set(key, (area.get(key) || 0) + s);
+    }
+  }
+  return [...area].filter(([, s]) => s >= minArea).map(([k]) => k * .05).sort((x, y) => x - y);
 }
 
 const CSS = `
@@ -129,7 +148,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     return {i, tree: t, name: t.name, base, height, sources, choice: 'floors', parallax: true, buildingsParallax: {},
       tab: autoOK ? 'auto' : 'manual',
       auto: {count: autoOK ? auto.list.length : 0, rows: auto.list.map(s => ({type: auto.type, id: s.id}))},
-      manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, rows: []},
+      manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, start: 0, end: fixed(height), snap: true, rows: []},
       // units: Auto (objects inside floor groups: part id -> {name, color}) and Manual (drawn outlines)
       units: {on: false, auto: {}, manual: []},
       // the Building info survey: this building's (Floors), and each separate building's (Buildings)
@@ -150,7 +169,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       });
     } else if (props.floors_mode === 'manual' && props.floor_slices) {
       const s = props.floor_slices; entry.tab = 'manual';
-      entry.manual = {count: s.count, height: s.height_m, roof: !!s.roof, roofHeight: s.roof_height_m, rows: floors.map(f => ({name: f.name, color: f.color || PALETTE[(f.number - 1) % PALETTE.length]}))};
+      entry.manual = {count: s.count, height: s.height_m, roof: !!s.roof, roofHeight: s.roof_height_m, start: s.start_m || 0, end: s.end_m ?? entry.height, snap: true, rows: floors.map(f => ({name: f.name, color: f.color || PALETTE[(f.number - 1) % PALETTE.length]}))};
     } else { if (entry.tab === 'auto') entry.auto.count = 0; else entry.manual.count = 0; }
     const units = props.units || [];
     entry.units.on = !!props.units_on || units.length > 0;
@@ -232,6 +251,10 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     for (let k = 1; k < bands.length; k++) slice(entry.base + bands[k].from, '#e2e8f0');
     if (bands.length > 1) arrow(entry.base + bands[1].from, '#93c5fd', 'height');
     if (roofAt !== null && roofAt !== undefined) { slice(entry.base + roofAt, ROOF, .4); arrow(entry.base + roofAt, ROOF, 'roof'); }
+    const {roofTo} = manualBands(m, entry.height);
+    if (roofTo) { const h = Math.max(.02, roofTo - roofAt - .04), band = new THREE.Mesh(new THREE.BoxGeometry(w * .995, h, d * .995), new THREE.MeshBasicMaterial({color: ROOF, transparent: true, opacity: .2, depthWrite: false})); band.position.set(c.x, entry.base + roofAt + .02 + h / 2, c.z); band.renderOrder = 5; overlay.add(band); }
+    if (bands.length && m.start > .01) slice(entry.base + m.start, '#94a3b8', .25);
+    if (bands.length && (m.end ?? entry.height) < entry.height - .01) slice(entry.base + m.end, '#94a3b8', .25);
     // the units drawn on each floor, in their colours
     if (entry.units.on) for (const u of entry.units.manual) {
       const b = bands[u.floor - 1]; if (!b) continue; const y = entry.base + b.from + .06, colour = new THREE.Color(u.color);
@@ -254,9 +277,12 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     if (step !== 2) return; pointer(e);
     if (!drag) { renderer.domElement.style.cursor = entries[current]?.tab === 'manual' && ray.intersectObjects(handles, true).length ? 'ns-resize' : ''; return; }
     const p = ray.ray.intersectPlane(drag.plane, new THREE.Vector3()); if (!p) return;
-    const entry = entries[current], m = entry.manual, y = p.y - entry.base;
-    if (drag.kind === 'height') m.height = Math.max(.5, Math.min(100, round(y)));
-    else m.roofHeight = Math.max(.5, Math.min(100, round(y - (m.count - 1) * m.height)));
+    const entry = entries[current], m = entry.manual;let y = p.y - entry.base;
+    // Snap to floors: the slice jumps to the nearest floor surface of the model within 40 cm
+    if (m.snap) { entry.levels ||= floorLevels(entry.tree.parts.flatMap(q => meshesOf.get(q) || []), entry.base); const near = entry.levels.reduce((best, l) => Math.abs(l - y) < Math.abs(best - y) ? l : best, Infinity); if (Math.abs(near - y) < .4) y = near; }
+    const s0 = m.start || 0;
+    if (drag.kind === 'height') m.height = Math.max(.5, Math.min(100, m.snap ? fixed(y - s0) : round(y - s0)));
+    else m.roofHeight = Math.max(.5, Math.min(100, m.snap ? fixed(y - s0 - (m.count - 1) * m.height) : round(y - s0 - (m.count - 1) * m.height)));
     renderSide(true); drawSlices(entry);
   });
   const endDrag = () => { if (!drag) return; drag = null; controls.enabled = true; renderSide(); };
@@ -455,7 +481,10 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
         } else {
           const m = entry.manual;
           panel.innerHTML = field('Floors', 'count', `min="0" max="200" step="1" value="${m.count}"`)
+            + field('Building starts at (m)', 'start', `min="0" max="${fixed(entry.height)}" step="0.05" value="${fixed(m.start || 0)}"`)
+            + field('Building ends at (m)', 'end', `min="0.5" max="${fixed(entry.height)}" step="0.05" value="${fixed(m.end ?? entry.height)}"`)
             + field('Slice height (m)', 'height', `min="0.5" max="100" step="0.05" value="${fixed(m.height)}"`)
+            + `<label class="bi-check"><input type="checkbox" data-f="snap" ${m.snap !== false ? 'checked' : ''}> Snap slices to floors</label>`
             + `<label class="bi-check"><input type="checkbox" data-f="roof" ${m.roof ? 'checked' : ''}> Roof included</label>`
             + (m.roof ? field('Roof slice height (m)', 'roofHeight', `min="0.5" max="100" step="0.05" value="${fixed(m.roofHeight)}"`) : '')
             + (m.count ? `<table><thead><tr><th>Floor</th><th>Group name</th><th>Colour</th></tr></thead><tbody></tbody></table>` : '<p class="bi-note">0 floors: the building is selected as a whole, with no floors.</p>');
@@ -473,11 +502,11 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
         }
         panel.querySelectorAll('[data-f]').forEach(input => {
           const key = input.dataset.f, t = entry.tab === 'auto' ? entry.auto : entry.manual;
-          const read = () => { const v = Number(input.value); if (input.value === '' || !Number.isFinite(v)) return false; t[key] = key === 'count' ? Math.max(0, Math.min(Number(input.max) || 200, Math.round(v))) : Math.max(.5, Math.min(100, v)); return true; };
+          const read = () => { const v = Number(input.value); if (input.value === '' || !Number.isFinite(v)) return false; t[key] = key === 'count' ? Math.max(0, Math.min(Number(input.max) || 200, Math.round(v))) : key === 'start' || key === 'end' ? Math.max(0, Math.min(entry.height, v)) : Math.max(.5, Math.min(100, v)); return true; };
           // typing a height moves the slices at once; the rows follow when the field is left or stepped
           if (key === 'height' || key === 'roofHeight') input.oninput = () => { if (read()) { drawSlices(entry); note(); } };
           input.onchange = () => {
-            if (key === 'roof') t.roof = input.checked; else if (!read()) return;
+            if (key === 'roof' || key === 'snap') t[key] = input.checked; else if (!read()) return;
             syncRows(entry); renderSide(); paint();
             const again = $('side').querySelector(`[data-f="${key}"]`); again?.focus();
           };
@@ -543,7 +572,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       if (e.choice === 'buildings') { for (const t of e.tree.children) buildings.push({name: t.name, part_ids: t.parts, floors: {mode: 'none'}, parallax: e.buildingsParallax[t.node ?? t.name] !== false, info: e.childInfo[t.node ?? t.name] || null}); continue; }
       let floors;
       if (e.tab === 'auto') floors = e.auto.count ? {mode: 'auto', rows: e.auto.rows.slice(0, e.auto.count).map(r => { const s = sourceOf(e, r); return {type: r.type, label: s.name, part_ids: s.parts}; })} : {mode: 'none'};
-      else floors = {mode: 'manual', count: e.manual.count, height_m: e.manual.height, roof: e.manual.roof, roof_height_m: e.manual.roofHeight, rows: e.manual.rows.slice(0, e.manual.count)};
+      else floors = {mode: 'manual', count: e.manual.count, height_m: e.manual.height, roof: e.manual.roof, roof_height_m: e.manual.roofHeight, start_m: e.manual.start || 0, end_m: e.manual.end ?? e.height, rows: e.manual.rows.slice(0, e.manual.count)};
       buildings.push({name: e.name, part_ids: e.tree.parts, floors, parallax: e.parallax, units: unitsSpec(e), info: e.info});
     }
     return {buildings};

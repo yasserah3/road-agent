@@ -106,7 +106,7 @@ class BuildingFloorsImport(RestoredBaseline):
         self.assertEqual(r.status_code, 200, r.text)
         props = r.json()['layers'][0]['object']['properties']
         self.assertEqual(props['floors_mode'], 'manual'); self.assertEqual(len(props['floors']), 3); self.assertFalse(props['parallax'])
-        self.assertEqual(props['floor_slices'], {'count': 3, 'height_m': 3.0, 'roof': False, 'roof_height_m': 3.0})
+        self.assertEqual(props['floor_slices'], {'count': 3, 'height_m': 3.0, 'roof': False, 'roof_height_m': 3.0, 'start_m': 0.0, 'end_m': 9.0})
         sid2, st2 = self.stage(tower())
         level_parts = [c['parts'] for c in st2['tree'][0]['children']]
         r = self.client.post(f"/api/imported-scenes/{sid2}/imports/{st2['id']}/apply-buildings", json={'revision': st2['revision'], 'buildings': [{'name': f'B{i}', 'part_ids': p, 'floors': {'mode': 'none'}} for i, p in enumerate(level_parts)]})
