@@ -49,7 +49,7 @@ import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
 import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews, embedBakedLight,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
-import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, previewBake, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS } from './phone-bake.js';
+import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, previewBake, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS, PAGE as PHONE_PAGE } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
 import { selectedExportSkies, captureWebSky } from './web-skies.js';
 import { GradePass, lookPanel, DofPass } from './look.js';
@@ -3200,19 +3200,32 @@ async function traceBake(pt, samples, progress){
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PHYSICAL_TIMES = [['dawn', 'Dawn'], ['golden', 'Golden hour'], ['day', 'Day'], ['night', 'Night']];
 const lightFor = choice => ({ ...lightNow(), sky: choice.sky, time: choice.sky === 'physical' ? choice.time : 'hdri' });
+let bakePopFor = 'view';                                              // 'view': Bake light · 'export': Bake now (the export's light maps)
+const EXPORT_BAKE_MAX = 4;                                            // light maps for 4 lights at most (each a full set in memory and in the file)
+const choiceNow = () => SKY.id === 'physical' ? { sky: 'physical', time } : { sky: SKY.id, time: 'hdri' };
+const choiceName = c => c.sky === 'physical' ? PHYSICAL_TIMES.find(t => t[0] === c.time)[1] : (skyList.find(e => e.id === c.sky)?.name || 'HDRI sky');
 function bakeLight(){
   if(BAKE.busy || BAKE.series){ BAKE.cancel = true; return; }        // the button stops it
   if(!world || busy) return;
-  const now = SKY.id === 'physical' ? { sky: 'physical', time } : { sky: SKY.id, time: 'hdri' };
-  const has = c => BAKE.list.some(b => b.key === keyOfLight(lightFor(c))) ? '<small>baked</small>' : '';
+  openBakePop('view');
+}
+function openBakePop(kind){
+  bakePopFor = kind;
+  const max = kind === 'export' ? EXPORT_BAKE_MAX : BAKE_KEEP, sets = LIGHT_BAKES.desktop.sets;
+  $('#bakeTitle').textContent = kind === 'export' ? 'Bake light maps for' : 'Bake light for';
+  $('#bakePop .note').textContent = kind === 'export'
+    ? 'Tick the lights to bake light maps for (sky light and bounce; the sun stays live), with the size and quality chosen. Each light adds a full set of light maps to the file and its own bake time. The view returns to its own light after; the visitor\'s page switches the light maps when that time or sky is picked.'
+    : 'Tick the lights to bake. They are baked one after another with the area, quality and walls chosen in the Light panel, and its sun, lamps and sky settings. The view returns to its own light after. The HTML export carries every bake whose sky goes into the file, and the visitor\'s page uses it when that time or sky is picked.';
+  const now = choiceNow();
+  const has = c => (kind === 'export' ? [...(sets?.values() || [])].some(s => s.choice.sky === c.sky && s.choice.time === c.time) : BAKE.list.some(b => b.key === keyOfLight(lightFor(c)))) ? '<small>baked</small>' : '';
   const row = (c, label) => `<label class="ds-row"><input type="checkbox" data-sky="${esc(c.sky)}" data-time="${esc(c.time)}"${c.sky === now.sky && c.time === now.time ? ' checked' : ''}><span>${esc(label)}</span>${has(c)}</label>`;
   $('#bakePhysical').innerHTML = PHYSICAL_TIMES.map(([t, label]) => row({ sky: 'physical', time: t }, label)).join('');
   $('#bakeHdris').innerHTML = skyList.length ? skyList.map(e => row({ sky: e.id, time: 'hdri' }, e.name)).join('') : '<div class="note">No HDRI skies in the list.</div>';
   const boxes = () => [...$('#bakePop').querySelectorAll('input[type=checkbox]')];
   const count = () => {
     const n = boxes().filter(b => b.checked).length;
-    $('#bakeGo').disabled = !n || n > BAKE_KEEP; $('#bakeGo').textContent = n > 1 ? `Bake ${n} lights` : 'Bake';
-    $('#bakeWhere').textContent = n > BAKE_KEEP ? `At most ${BAKE_KEEP} at once: untick ${n - BAKE_KEEP}.` : n > 1 ? `${n} bakes, one after another: about ${n} times as long as one. Stop baking ends it.` : '';
+    $('#bakeGo').disabled = !n || n > max; $('#bakeGo').textContent = n > 1 ? `Bake ${n} lights` : 'Bake';
+    $('#bakeWhere').textContent = n > max ? `At most ${max} at once: untick ${n - max}.` : n > 1 ? `${n} bakes, one after another: about ${n} times as long as one. Stop baking ends it.` : '';
   };
   boxes().forEach(b => b.addEventListener('change', count)); count();
   $('#bakePop').hidden = false; $('#bakeGo').focus();
@@ -3223,7 +3236,7 @@ $('#bakeCancel').addEventListener('click', closeBakePop);
 addEventListener('keydown', e => { if(e.key === 'Escape' && !$('#bakePop').hidden) closeBakePop(); });
 $('#bakeGo').addEventListener('click', () => {
   const chosen = [...$('#bakePop').querySelectorAll('input:checked')].map(b => ({ sky: b.dataset.sky, time: b.dataset.time }));
-  closeBakePop(); if(chosen.length) bakeSeries(chosen);
+  closeBakePop(); if(chosen.length) (bakePopFor === 'export' ? bakeExportSeries : bakeSeries)(chosen);
 });
 // the 3D tab in a light: a time of the physical sky, or an HDRI sky (loaded the first time)
 async function lightTo(c){
@@ -3550,11 +3563,30 @@ $('#btnBakeNow')?.addEventListener('click', async () => {
   const note = $('#desktopBakeNote'), button = $('#btnBakeNow');
   if(!world || !renderer){ note.textContent = 'Generate or open a 3D scene first.'; return; }
   if(busy || BAKE.busy || webExporting || lightBakeBusy || (photo && photo.on)){ note.textContent = 'Finish the current build, export or photo render first.'; return; }
-  button.disabled = true;
-  try{ await ensureLightBake('desktop', note); $('#bakePreview').checked = true; showBakePreview(); lightBakeState('desktop'); }
-  catch(error){ note.textContent = error.message === 'Baking stopped.' ? 'Baking stopped.' : 'Could not bake: ' + error.message; }
-  finally{ button.disabled = false; bakePreviewState(); }
+  openBakePop('export');
 });
+// Bake now's lights, one after another: each one's light maps kept (LIGHT_BAKES.desktop.sets) for the
+// export, the view back in its own light after
+async function bakeExportSeries(chosen){
+  const note = $('#desktopBakeNote'), button = $('#btnBakeNow'), b = LIGHT_BAKES.desktop, back = choiceNow();
+  b.sets ||= new Map(); button.disabled = true; let made = 0, stopped = false;
+  try{
+    for(let i = 0; i < chosen.length; i++){
+      const c = chosen[i], name = choiceName(c);
+      note.textContent = `Light ${i + 1} of ${chosen.length}: ${name}. Setting the light…`;
+      if(!(c.sky === back.sky && c.time === back.time) || chosen.length > 1) await lightTo(c);
+      if(c.sky !== 'physical' && SKY.id !== c.sky){ note.textContent = `${name} could not be loaded: skipped.`; continue; }
+      const bake = await ensureLightBake('desktop', note);
+      if(bake){ for(const [k, s] of b.sets) if(s.choice.sky === c.sky && s.choice.time === c.time) b.sets.delete(k); b.sets.set(bake.key, {choice: c, light: lightNow(), name, bake}); made++; }
+    }
+  }catch(error){ stopped = error.message === 'Baking stopped.'; note.textContent = stopped ? 'Baking stopped.' : 'Could not bake: ' + error.message; }
+  finally{
+    if(chosen.length > 1 || chosen[0].sky !== back.sky || chosen[0].time !== back.time) await lightTo(back);
+    const here = [...b.sets.values()].find(s => s.bake.key === lightBakeKey('desktop')); if(here) b.bake = here.bake;
+    button.disabled = false; $('#bakePreview').checked = !!currentBake('desktop'); showBakePreview(); lightBakeState('desktop'); bakePreviewState();
+  }
+  if(chosen.length > 1) note.textContent = `${made} of ${chosen.length} lights baked${stopped ? ' (stopped)' : ''}. The export carries each set of light maps, and the page switches to it when that time or sky is picked.`;
+}
 // One line on the phone file: what was made lighter, and how much memory a phone needs to open it.
 function phoneSummary(lite,bytes){
   const p=lite.phone||{},mb=phoneMemoryMB(bytes),parts=[];
@@ -3648,6 +3680,17 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const bakeNote = (useBake || state.bake || !BAKE.list.length ? '' : !bakeNow ? 'No bake for the light the file opens with: the light changed after baking (time of day, sun, lamps or sky). ' : 'The bake of this light was left out: its sky is not among the exported skies. ')
       + (state.bakes.length ? `Baked lights in the file: ${bakedNames.join(', ')} (used when the visitor picks that time or sky). ` : '');
     if(useBake) state.phoneBake = {pages: lightBake.result.pages, density: lightBake.result.density, samples: lightBake.result.samples, envIntensity: lightBake.result.envIntensity, withSun: lightBake.result.withSun, target: lightKind};
+    // Bake now's other lights (desktop): their light map pages, when laid out as the main bake's
+    if(useBake){
+      const sets = lightKind === 'desktop' ? [...(LIGHT_BAKES.desktop.sets?.values() || [])] : [], layoutOf = r => JSON.stringify(r.layout.entries.map(e => [e.page, ...e.rect]));
+      const mainSet = sets.find(s => s.bake === lightBake), mainLayout = layoutOf(lightBake.result);
+      state.phoneBake.light = mainSet ? {...mainSet.choice, name: mainSet.name} : {...choiceNow(), name: choiceName(choiceNow())};
+      state.phoneBake.scale = lightBake.result.scale;
+      const skyGoesHere = id => id === 'physical' || exportEntries.some(e => e.id === id) || (includeCurrentSky && id === sourceSky);
+      state.phoneBakes = sets.filter(s => s.bake !== lightBake && skyGoesHere(s.choice.sky) && layoutOf(s.bake.result) === mainLayout).map(s => ({
+        light: {...s.choice, name: s.name}, scale: s.bake.result.scale, envIntensity: s.bake.result.envIntensity, withSun: s.bake.result.withSun, size: PHONE_PAGE,
+        pages: s.bake.result.canvases.map(c => { const url = c.toDataURL('image/webp', .92); return url.startsWith('data:image/webp') ? url : c.toDataURL('image/png'); })}));
+    }
     state.skyCurrent = includeCurrentSky ? sourceSky : 'physical'; state.initialPhysical = !includeCurrentSky; state.skies = [];
     if(includeCurrentSky && sourceSky !== 'physical')state.initialHDRI={id:sourceSky,rotation:SKY.rotation,strength:SKY.strength,sun:LIGHT.sun*100,lamps:LIGHT.lamps*100};
     for(let i=0;i<exportEntries.length;i++){
