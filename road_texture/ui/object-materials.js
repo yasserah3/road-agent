@@ -83,3 +83,53 @@ export function importMaterial(kind='standard'){
  });
 }
 window.openObjectMaterials=openObjectMaterials;
+
+export async function openObjectMaterialPackage(object,{onSaved=()=>{}}={}){
+ const d=document.createElement('dialog');d.className='studio-dialog';d.style.width='760px';
+ d.innerHTML=`<header><h2>Material package · <span data-name></span></h2><button data-close aria-label="Close material package">×</button></header>
+ <div style="padding:14px;display:flex;flex-direction:column;gap:12px">
+   <p class="hint" style="margin:0">Optional: upload or pick standard or UDIM materials to bundle with this object. Clients can swap between the original material and these packaged options in the exported HTML Client Editor.</p>
+   <div class="studio-actions"><button type="button" data-standard>Import standard material</button><button type="button" data-udim>Import UDIM material</button></div>
+   <div data-library class="material-library" style="max-height:46vh;overflow:auto"></div>
+   <p class="studio-status" data-status role="status" style="margin:0"></p>
+   <div class="studio-actions" style="justify-content:flex-end"><button type="button" data-cancel>Cancel</button><button type="button" data-save class="primary">Save package</button></div>
+ </div>`;
+ const $=s=>d.querySelector(s);$('[data-name]').textContent=object.name||object.id;document.body.append(d);d.showModal();
+ const selected=new Set(Array.isArray(object.properties?.material_package)?object.properties.material_package:[]);
+ let busy=false;const status=t=>$('[data-status]').textContent=t;
+ const close=()=>{if(busy)return;d.close();d.remove();};
+ $('[data-close]').onclick=$('[data-cancel]').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
+ async function renderLibrary(){
+  const data=await materialRequest('/api/object-materials');const host=$('[data-library]');host.replaceChildren();
+  if(!data.materials.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No materials in library yet. Import a standard or UDIM material above.';host.append(empty);return;}
+  for(const m of data.materials){
+   const card=document.createElement('label');card.className='material-card';card.style.cssText='display:flex;flex-direction:column;align-items:stretch;gap:6px;cursor:pointer;padding:8px';
+   const top=document.createElement('div');top.style.cssText='display:flex;align-items:center;gap:6px';
+   const check=document.createElement('input');check.type='checkbox';check.checked=selected.has(m.id);
+   check.onchange=()=>{if(check.checked)selected.add(m.id);else selected.delete(m.id);};
+   const title=document.createElement('span');title.textContent=m.name+' · '+m.kind;title.style.fontSize='12px';
+   top.append(check,title);
+   const img=document.createElement('img');img.src=m.thumb;img.alt='';img.style.cssText='width:100%;height:72px;object-fit:cover;border-radius:4px';
+   card.append(img,top);host.append(card);
+  }
+ }
+ async function addNew(kind){
+  if(busy)return;const created=await importMaterial(kind);if(!created)return;
+  selected.add(created.id);await renderLibrary();status('Added “'+created.name+'” to this object\'s material package.');
+ }
+ $('[data-standard]').onclick=()=>addNew('standard');
+ $('[data-udim]').onclick=()=>addNew('udim');
+ $('[data-save]').onclick=async()=>{
+  if(busy)return;busy=true;$('[data-save]').disabled=true;
+  try{
+   status('Saving material package…');const ids=[...selected];
+   const nextProps={...(object.properties||{}),material_package:ids};
+   await post('/api/objects/'+object.id,{properties:nextProps});
+   object.properties=nextProps;
+   await onSaved(ids);
+   busy=false;close();
+  }catch(e){status(e.message);busy=false;$('[data-save]').disabled=false;}
+ };
+ try{await renderLibrary();status(selected.size?selected.size+' material(s) packaged with this object.':'No materials packaged yet.');}catch(e){status(e.message);}
+}
+window.openObjectMaterialPackage=openObjectMaterialPackage;

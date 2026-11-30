@@ -3649,9 +3649,69 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const useBake = !!lightBake && !PATCHES && exportWorld === world;
     let exportGround = ground;
     if(useBake){ exportWorld = bakedCopy(THREE, world, lightBake.result).root; exportGround = bakedCopy(THREE, ground, lightBake.result).root; }
+    let exportMaterialPackages = null;
+    {
+      const pkgMap = new Map();
+      exportWorld.traverse(n => {
+        const ro = n.userData?.road_object;
+        const oid = ro?.object_id || ro?.id;
+        const pkg = ro?.properties?.material_package;
+        if (oid && Array.isArray(pkg) && pkg.length && !pkgMap.has(oid)) pkgMap.set(oid, [...new Set(pkg)]);
+      });
+      if (pkgMap.size) {
+        const res = await fetch('/api/object-materials');
+        if (res.ok) {
+          const lib = await res.json();
+          const byId = new Map((lib.materials || []).map(m => [m.id, m]));
+          const neededIds = [...new Set([...pkgMap.values()].flat())].filter(id => byId.has(id));
+          if (neededIds.length) {
+            const loader = new THREE.TextureLoader();
+            const loadCh = async (meta, ch, srgb = false) => {
+              if (!meta.channels?.includes(ch)) return null;
+              const t = await loader.loadAsync('/api/object-materials/' + meta.id + '/' + ch + (meta.revision ? '?v=' + meta.revision : ''));
+              t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+              t.wrapS = t.wrapT = meta.kind === 'udim' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+              return t;
+            };
+            const builtMats = new Map();
+            await Promise.all(neededIds.map(async id => {
+              const meta = byId.get(id);
+              const [map, normalMap, mr, specularColorMap, aoMap, bumpMap] = await Promise.all([
+                loadCh(meta, 'base_color', true), loadCh(meta, 'normal'), loadCh(meta, 'metallic_roughness'),
+                loadCh(meta, 'specular', true), loadCh(meta, 'ambient_occlusion'), loadCh(meta, 'height')
+              ]);
+              const mat = new THREE.MeshPhysicalMaterial({
+                name: meta.name, map, normalMap, roughnessMap: mr, metalnessMap: mr,
+                metalness: meta.metallic ? 1 : 0, bumpMap, roughness: 1, specularColorMap, aoMap,
+                transparent: (meta.has_alpha || meta.input_channels?.includes('opacity') || false) && !meta.unlinked?.includes('alpha'),
+                side: THREE.DoubleSide
+              });
+              mat.userData.object_material = { id: meta.id, kind: meta.kind, ...(meta.kind === 'udim' ? { columns: meta.columns, rows: meta.rows } : {}) };
+              builtMats.set(id, { meta, mat });
+            }));
+            exportMaterialPackages = new THREE.Group();
+            exportMaterialPackages.name = '__rta_material_packages__';
+            exportMaterialPackages.visible = false;
+            const emptyGeo = new THREE.BufferGeometry();
+            for (const [oid, ids] of pkgMap) {
+              for (const id of ids) {
+                const entry = builtMats.get(id);
+                if (!entry) continue;
+                const holder = new THREE.Mesh(emptyGeo, entry.mat);
+                holder.visible = false;
+                holder.userData = { rta_package_for: oid, rta_package_mat: { id: entry.meta.id, name: entry.meta.name, kind: entry.meta.kind, columns: entry.meta.columns, rows: entry.meta.rows } };
+                exportMaterialPackages.add(holder);
+              }
+            }
+            if (!exportMaterialPackages.children.length) exportMaterialPackages = null;
+            else temporary.push(exportMaterialPackages);
+          }
+        }
+      }
+    }
     const state = captureWebScene(THREE, {scene, world: exportWorld, camera, controls, renderer, clip: sceneDepth.clip, includeSky:sourceSky === 'physical',
       environment: skyNow ? skyNow.plain : scene.background,
-      extra: [exportGround, exportLamps, stars && stars.parent === scene ? stars : null]});
+      extra: [exportGround, exportLamps, exportMaterialPackages, stars && stars.parent === scene ? stars : null]});
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)

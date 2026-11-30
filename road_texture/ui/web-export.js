@@ -663,6 +663,7 @@ async function viewerRuntime() {
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
+      clientEditor?.refreshMaterials?.();
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
     };
     const refreshObjects=async()=>{
@@ -674,6 +675,7 @@ async function viewerRuntime() {
       search=setupBuildingSearch({selection,onFocus:()=>{}});
       floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
+      clientEditor?.refreshMaterials?.();
       Object.assign(window.roadViewer,{selection,search,floors});
     };
     // Sharp when still starts its picture again as the scene arrives (it must not keep a picture
@@ -681,7 +683,7 @@ async function viewerRuntime() {
     {let n=0;const again=()=>{grade?.markDirty?.();if(++n<20)setTimeout(again,250);};again();}
     // the loading screen goes once the viewer is ready
     // (a folder package first loads its scene patches and details: the screen stays until they are in)
-    {const bar=document.getElementById('loadBar'),screen=document.getElementById('loadScreen'),go=()=>{if(!screen?.isConnected)return;bar.style.width='100%';grade?.markDirty?.();requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{screen.style.transition='opacity .4s';screen.style.opacity='0';setTimeout(()=>screen.remove(),450);},250)));};
+    {const bar=document.getElementById('loadBar'),screen=document.getElementById('loadScreen'),go=()=>{clientEditor?.refreshMaterials?.();if(!screen?.isConnected)return;bar.style.width='100%';grade?.markDirty?.();requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{screen.style.transition='opacity .4s';screen.style.opacity='0';setTimeout(()=>screen.remove(),450);},250)));};
      if(screen){if(data.progressivePackage){addEventListener('road-package-ready',go,{once:true});addEventListener('road-package-failed',go,{once:true});}else go();}}
     window.roadViewer = {prepareTextures:async values=>{Object.assign(libs,values);await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);},actionTargets:()=>selection.list().map(b=>({...b,floors:data.floorCatalog?.[b.object_id]?.floors||[]})),THREE, scene, camera, renderer, controls, navigation, depth, lighting, selection, search, floors,refreshObjects,mergeDetails:async(kind,value)=>{if(!['floorCatalog','floorImages','propertyImages'].includes(kind))throw new Error('Unsupported package details');Object.assign(data[kind]??={},value);},invalidate:()=>{depth.setScene(scene);shadows.invalidate();},updateState, metadata: {format: data.format, version: data.version, units: data.units}, home, setFree};
     const expectedCopies=data.exportStats?.expectedBuildingCopies||[],actualCopies=new Set(selection.list().map(info=>info.copy_id));
@@ -779,6 +781,7 @@ export function buildWebHTML(state, libraries) {
 </div>
 <div data-ce-pane="materials" hidden>
   <label>Object material<select id="ceMatSelect" aria-label="Scene material"></select></label>
+  <label id="ceMatPackageRow" hidden>Material package<select id="ceMatPackage" aria-label="Object material package"></select></label>
   <label>Base color<input id="ceMatColor" type="color" value="#ffffff" aria-label="Material base color"></label>
   <label>Roughness<span id="ceMatRoughnessVal">0.50</span><input id="ceMatRoughness" type="range" min="0" max="1" step="0.02" value="0.5"></label>
   <label>Metalness<span id="ceMatMetalnessVal">0.00</span><input id="ceMatMetalness" type="range" min="0" max="1" step="0.02" value="0"></label>
