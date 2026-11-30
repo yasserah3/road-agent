@@ -5,11 +5,11 @@
   ProductCode="{1FD997EA-FD87-4C30-92B3-9402D1A8F36A}" UpgradeCode="{97C2B7FE-3324-4A76-A656-DE4C17FE03EA}">
   <CompanyDetails Name="Road Agent" />
   <Components Description="post-start-up scripts parts">
-    <RuntimeRequirements OS="Win64" Platform="3ds Max" SeriesMin="2025" SeriesMax="2030" />
+    <RuntimeRequirements OS="Win64" Platform="3ds Max" SeriesMin="2022" SeriesMax="2030" />
     <ComponentEntry ModuleName="./Contents/scripts/RoadAgentERT_startup.ms" />
   </Components>
   <Components Description="macroscripts parts">
-    <RuntimeRequirements OS="Win64" Platform="3ds Max" SeriesMin="2025" SeriesMax="2030" />
+    <RuntimeRequirements OS="Win64" Platform="3ds Max" SeriesMin="2022" SeriesMax="2030" />
     <ComponentEntry ModuleName="./Contents/macroscripts/RoadAgentERT.mcr" />
   </Components>
 </ApplicationPackage>
