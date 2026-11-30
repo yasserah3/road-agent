@@ -14,6 +14,30 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   };
   toggle.onclick = () => { setOpen(panel.hidden); toggle.blur(); };
   $('clientEditorClose').onclick = () => setOpen(false);
+  const titleBar = panel.querySelector('h2');
+  if (titleBar) {
+    let drag = null;
+    titleBar.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      const r = panel.getBoundingClientRect();
+      panel.style.left = r.left + 'px';
+      panel.style.top = r.top + 'px';
+      panel.style.transform = 'none';
+      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+      titleBar.style.cursor = 'grabbing';
+      titleBar.setPointerCapture?.(e.pointerId);
+    });
+    titleBar.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const x = Math.max(8, Math.min(window.innerWidth - panel.offsetWidth - 8, e.clientX - drag.dx));
+      const y = Math.max(8, Math.min(window.innerHeight - panel.offsetHeight - 8, e.clientY - drag.dy));
+      panel.style.left = x + 'px';
+      panel.style.top = y + 'px';
+    });
+    const endDrag = () => { drag = null; titleBar.style.cursor = 'grab'; };
+    titleBar.addEventListener('pointerup', endDrag);
+    titleBar.addEventListener('pointercancel', endDrag);
+  }
 
   // Section tabs inside Client Editor (one active section at a time keeps the UI clean & uncluttered)
   const tabs = [...panel.querySelectorAll('[data-ce-tab]')];
