@@ -4355,8 +4355,9 @@ const linkedStudio=setupHTMLStudio({
   reloadObject:async node=>{
     const info=node.userData.road_object,source=await new GLTFLoader().loadAsync('/api/objects/'+info.object_id+'/materials/model?revision='+Date.now()),replacement=source.scene;replacement.name=node.name;replacement.userData.road_object=info;
     const pose=info.floor_pose;if(pose){replacement.position.fromArray(pose.position);replacement.quaternion.fromArray(pose.quaternion);replacement.scale.fromArray(info.floor_scale||[1,1,1]);}
-    const wrapper=new THREE.Group();wrapper.name=node.name;wrapper.userData.road_object=info;delete replacement.userData.road_object;wrapper.add(replacement);wrapper.position.copy(node.position);wrapper.quaternion.copy(node.quaternion);wrapper.scale.copy(node.scale);prepare(wrapper);const parent=node.parent;parent.add(wrapper);parent.remove(node);delete linkedStudio.project?.state.floorCatalog?.[info.object_id];linkedStudio.refreshObjects();
+    const wrapper=new THREE.Group();wrapper.name=node.name;wrapper.userData.road_object=info;delete replacement.userData.road_object;wrapper.add(replacement);wrapper.position.copy(node.position);wrapper.quaternion.copy(node.quaternion);wrapper.scale.copy(node.scale);prepare(wrapper);const parent=node.parent;parent.add(wrapper);parent.remove(node);delete htmlAssets.floorCatalog?.[info.object_id];delete linkedStudio.project?.state.floorCatalog?.[info.object_id];linkedStudio.refreshObjects();
   },
+  invalidateFloorCatalog:id=>{delete htmlAssets.floorCatalog?.[id];},
   setSkyExport:(id,on)=>{if(on)webSkySelection.add(id);else webSkySelection.delete(id);showWebSkyChoices();},
   close:()=>{linkedFov=null;if(linkedTimes){Object.assign(TIMES,linkedTimes);linkedTimes=null;}note('Linked project closed.');}
 });
@@ -4667,8 +4668,8 @@ window.viewBuildingFloor=async(layerId,number)=>{
   }
   const v=floorView,item=v.items.find(i=>i.number===number);if(!item)throw new Error('Floor '+number+' not found.');v.floor=item;hideInfoCard();
   v.node.visible=false;renderer.localClippingEnabled=true;
-  const at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
-  for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=i===item?[plane]:null;m.needsUpdate=true;}});}
+  const clip=item.kind!=='roof',at=y=>new THREE.Vector3(0,y,0).applyMatrix4(v.group.matrixWorld).y,plane=new THREE.Plane(new THREE.Vector3(0,-1,0),at(item.elevation_m+item.height_m-FLOOR_CUT));
+  for(const i of v.items){i.root.visible=i.elevation_m<=item.elevation_m;i.root.traverse(n=>{for(const m of [].concat(n.material||[])){m.clippingPlanes=clip&&i===item?[plane]:null;m.needsUpdate=true;}});}
   floorUnits(v,item);bakeFloorView(v);
   const box=new THREE.Box3().setFromObject(item.root),c=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3()),r=Math.max(6,Math.max(size.x,size.z)/Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*.62);
   await flyCamera(new THREE.Vector3(c.x+r*.03,c.y+r,c.z+r*.08),c);

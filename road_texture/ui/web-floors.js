@@ -329,8 +329,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   const cutPlane=new THREE.Plane(new THREE.Vector3(0,-1,0),0),cutPlanes=[cutPlane];
   const cutFloor=item=>{
     city.renderer.localClippingEnabled=true;
-    if(item)cutPlane.constant=world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y;
-    for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=v===item&&item?cutPlanes:null;if((m.clippingPlanes?.length||0)!==(own?1:0)){m.clippingPlanes=own;m.needsUpdate=true;}else if(own)m.clippingPlanes=own;}});
+    const clip=item&&item.kind!=='roof';
+    if(clip)cutPlane.constant=world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y;
+    for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=clip&&v===item?cutPlanes:null;if((m.clippingPlanes?.length||0)!==(own?1:0)){m.clippingPlanes=own;m.needsUpdate=true;}else if(own)m.clippingPlanes=own;}});
   };
   const choose=async id=>{
     const item=items.find(i=>i.id===id);if(!item||moving)return;

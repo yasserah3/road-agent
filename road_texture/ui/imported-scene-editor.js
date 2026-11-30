@@ -118,10 +118,10 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   if(layer.role==='building'){
     // the floors window again: Auto / Manual floors, units and parallax, saved to this building
     button('Floors & units…',()=>run(async()=>{window.viewBuildingFloor?.(layer.id,null);const saved=await openBuildingFloors(layer.object.id);if(!saved)return;await show(await request('/api/imported-scenes/'+current.id),true);status('Floors and units saved for '+layer.name+'.');}));
-    // its floors (set at import): a floor is seen from above, cut 20 cm under its top, the floors above hidden
-    const floors=(layer.object?.properties?.floors||[]).filter(f=>f.kind!=='roof');
+    // its floors (set at import): a floor is seen from above, cut 20 cm under its top (or whole for the roof), the floors above hidden
+    const floors=(layer.object?.properties?.floors||[]).slice().sort((a,b)=>(a.elevation_m??0)-(b.elevation_m??0));
     if(floors.length){const wrap=document.createElement('label'),pick=document.createElement('select');wrap.textContent='Floor';pick.className='scene-field';pick.setAttribute('aria-label','Show a floor of '+layer.name);
-     pick.append(new Option('Whole building',''),...floors.map(f=>new Option(f.name||('Floor '+f.number),String(f.number))));
+     pick.append(new Option('Whole building',''),...floors.map(f=>new Option(f.name||(f.kind==='roof'?'Roof':'Floor '+f.number),String(f.number))));
      pick.onchange=async()=>{pick.disabled=true;try{await window.viewBuildingFloor?.(layer.id,pick.value?Number(pick.value):null);status(pick.value?pick.selectedOptions[0].textContent+' of '+layer.name+' · from above, cut 20 cm under its top.':'Whole building.');}catch(e){status(e.message);pick.value='';}finally{pick.disabled=false;}};
      wrap.append(pick);card.append(wrap);}
    button('Building properties / units',()=>{const m=layer.object;window.createBuildingPropertyEditor().open({object:m,title:layer.name,properties:m.properties||{},note:'This building has its own identity in the imported scene and HTML export.',onSave:async properties=>{await post('/api/objects/'+m.id,{properties});const items=structuredClone(current.items);if(properties.name)items.find(i=>i.id===layer.id).name=properties.name;await save(items);}});});
