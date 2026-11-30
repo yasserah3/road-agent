@@ -418,7 +418,8 @@ async function viewerRuntime() {
     let clientEditor = null;
     if (libs.clientEditor) {
       try {
-        const {setupClientEditor} = await import(moduleURL(libs.clientEditor));
+        const clientCode = lookURL ? libs.clientEditor.replaceAll('./web-look.js', lookURL) : libs.clientEditor;
+        const {setupClientEditor} = await import(moduleURL(clientCode));
         clientEditor = setupClientEditor({THREE, scene, camera, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home});
       } catch (error) { console.warn('Client editor could not start:', error); }
     }
@@ -689,6 +690,7 @@ async function viewerRuntime() {
     window.dispatchEvent(new CustomEvent('road-viewer-ready', {detail: window.roadViewer}));
     document.getElementById('loading').hidden = true;
   } catch (error) {
+    document.getElementById('loadScreen')?.remove();
     document.getElementById('loading').textContent = 'Could not open this scene: ' + error.message;
     status.textContent = 'Use a current browser with WebGL enabled.';
     console.error(error);
