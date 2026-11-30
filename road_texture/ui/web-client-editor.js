@@ -10,6 +10,7 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   const setOpen = open => {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
+    if (open && $('lightingPanel')) $('lightingPanel').hidden = false;
   };
   toggle.onclick = () => { setOpen(panel.hidden); toggle.blur(); };
   $('clientEditorClose').onclick = () => setOpen(false);

@@ -108,7 +108,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   let allowed=null,lastHitPoint=null,focusing=false,selectToken=0;const culled=new Set();
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
-    if(on){if($('lightingPanel'))$('lightingPanel').hidden=true;if($('lightingToggle'))$('lightingToggle').setAttribute('aria-expanded','false');if($('clientEditorPanel'))$('clientEditorPanel').hidden=true;if($('clientEditorToggle'))$('clientEditorToggle').setAttribute('aria-expanded','false');}
+    if(on){const ce=$('clientEditorPanel'),lp=$('lightingPanel');if(ce){ce.hidden=true;$('clientEditorToggle')?.setAttribute('aria-expanded','false');}if(lp&&!ce?.contains?.(lp))lp.hidden=true;$('lightingToggle')?.setAttribute('aria-expanded','false');}
   };
   const clear=()=>{selectToken++;focusing=false;selected=null;highlight.clear();setOpen(false);events.dispatchEvent(new EventType('road-building-cleared',{detail:null}));};
   const field=(label,value,target=fields)=>{
