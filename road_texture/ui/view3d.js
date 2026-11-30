@@ -944,10 +944,35 @@ function glowTexture(){
   return t;
 }
 
-let baseLampDefs = [];
+let baseLampDefs = [], lampBvhPending = false;
 function buildLamps(list){
   baseLampDefs = list || [];
-  const merged = [...baseLampDefs, ...lampDefinitionsForAssets(window.roadSceneAssets || [])];
+  const customAssets = window.roadSceneAssets || [];
+  let surfaceAt = null;
+  if(world && customAssets.some(it => it.autoY)){
+    if(bvhFor === world){
+      world.updateWorldMatrix(true, true);
+      const meshes = [], box = new THREE.Box3();
+      const hiddenAbove = n => { for(let p = n; p && p !== world; p = p.parent) if(!p.visible || p.userData?.rta_foliage || p.userData?.rta_runtime) return true; return false; };
+      world.traverse(n => {
+        if(!n.isMesh || n.isInstancedMesh || !n.visible || hiddenAbove(n) || !n.geometry?.attributes?.position) return;
+        meshes.push(n); box.expandByObject(n);
+      });
+      if(meshes.length){
+        const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+        const top = box.max.y + 10, floor = box.min.y;
+        surfaceAt = (x, z) => {
+          ray.set(new THREE.Vector3(x, top, z), new THREE.Vector3(0, -1, 0));
+          const hit = ray.intersectObjects(meshes, false)[0];
+          return hit ? hit.point.y : floor;
+        };
+      }
+    }else if(!lampBvhPending){
+      lampBvhPending = true;
+      indexScene().then(() => { lampBvhPending = false; buildLamps(baseLampDefs); }).catch(() => { lampBvhPending = false; });
+    }
+  }
+  const merged = [...baseLampDefs, ...lampDefinitionsForAssets(customAssets, surfaceAt)];
   if(lamps){ scene.remove(lamps.group); lamps.group.traverse(o => { if(o.geometry) o.geometry.dispose(); }); }
   lamps = null;
   if(!merged.length) return;
@@ -3642,6 +3667,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
         if (!response.ok) throw new Error('Could not read the lights for a map patch.');
         allLamps.push(...((await response.json()).lamps || []));
       }
+      allLamps.push(...lampDefinitionsForAssets(window.roadSceneAssets || []));
       exportLamps = webExportLampGeometry(allLamps); if (exportLamps) temporary.push(exportLamps);
       lampItems = allLamps.map(([x,y,z,dx,dz]) => ({head:[x+dx*(LAMP.arm-0.15),y+LAMP.height-0.2,z+dz*(LAMP.arm-0.15)],foot:[x,y,z],dir:[dx,0,dz]}));
     }
