@@ -63,7 +63,7 @@ import { setupShotsPanel } from './shots-panel.js';
 import { cameraPath, recordVideo } from './web-video.js';
 import { upscaleCanvas } from './ai-upscale.js';
 import { tracerUvSets } from './web-still-render.js';
-import { ASSET_KINDS, scatterArray, scatterAlongSpline, sampleSpline2D, lampDefinitionsForAssets } from './asset-scatter.js';
+import { ASSET_KINDS, scatterArray, scatterAlongSpline, sampleSpline2D, createAssetLayer, recomputeLayerItems, flattenAssetLayers, lampDefinitionsForAssets } from './asset-scatter.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -4740,13 +4740,15 @@ $('#clipMode')?.addEventListener('change',()=>{const mode=$('#clipMode').value;s
 $('#clipNear')?.addEventListener('change',()=>setClip({near:+$('#clipNear').value}));
 $('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value}));
 
-// --- 3D Tab Scene assets (Individual / Array / Spline on layout or generated scene) ---
+// --- 3D Tab Scene assets (Individual / Array / Spline layers on layout or generated scene) ---
 {
-  const STORAGE_KEY = 'rta.sceneAssets';
+  const LAYER_KEY = 'rta.assetLayers';
   let v3Active = false, v3ArrayStart = null, v3Spline = [], v3Down = null, previewGroup = null;
-  const syncAssets = list => {
-    window.roadSceneAssets = list;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
+  const commitLayers = (layers, selectId = window.roadSelectedAssetLayer) => {
+    window.roadAssetLayers = layers;
+    window.roadSelectedAssetLayer = layers.some(l => l.id === selectId) ? selectId : (layers[0]?.id || null);
+    window.roadSceneAssets = flattenAssetLayers(layers);
+    try { localStorage.setItem(LAYER_KEY, JSON.stringify(layers)); } catch {}
     window.dispatchEvent(new CustomEvent('road-assets-changed'));
   };
   const drawSplinePreview = () => {
@@ -4768,19 +4770,54 @@ $('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value})
   const syncV3UI = () => {
     const mode = $('#v3ScatterMode')?.value || 'individual';
     if ($('#v3AssetCountRow')) $('#v3AssetCountRow').hidden = mode === 'individual';
-    if ($('#v3AssetGapRow')) $('#v3AssetGapRow').hidden = mode === 'individual';
+    if ($('#v3AssetGapRow')) $('#v3AssetGapRow').hidden = mode !== 'array';
+    if ($('#v3AssetGap')) $('#v3AssetGap').disabled = mode !== 'array';
     if ($('#btnV3AssetPlace')) {
       $('#btnV3AssetPlace').setAttribute('aria-pressed', String(v3Active));
       $('#btnV3AssetPlace').textContent = v3Active ? (mode === 'spline' ? 'Drawing spline…' : 'Placing… (click 3D)') : 'Place / Draw on layout';
     }
     if ($('#btnV3AssetFinish')) $('#btnV3AssetFinish').hidden = !(v3Active && mode === 'spline' && v3Spline.length >= 2);
+    const layers = window.roadAssetLayers || [];
     const n = (window.roadSceneAssets || []).length;
-    if ($('#v3AssetCountLabel')) $('#v3AssetCountLabel').textContent = n ? `${n} placed` : '';
+    if ($('#v3AssetCountLabel')) $('#v3AssetCountLabel').textContent = layers.length ? `${layers.length} layer${layers.length === 1 ? '' : 's'} · ${n}` : '';
     if ($('#v3AssetNote')) $('#v3AssetNote').textContent = v3Active
       ? (mode === 'individual' ? 'Click on the 3D layout to place an asset.'
         : mode === 'array' ? (v3ArrayStart ? 'Click a second point on the layout to set array direction.' : 'Click the start point on the layout.')
         : `Click points along the path (${v3Spline.length} points), then press Finish spline.`)
-      : (n ? `${n} placed asset${n === 1 ? '' : 's'} active in scene & HTML export.` : '');
+      : '';
+    const listEl = $('#v3LayerList');
+    if (listEl) {
+      listEl.replaceChildren(...layers.map(l => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'bd-item';
+        b.setAttribute('aria-pressed', String(l.id === window.roadSelectedAssetLayer));
+        b.innerHTML = `<span>${l.name}</span><small>${(l.items || []).length}</small>`;
+        b.onclick = () => { window.roadSelectedAssetLayer = l.id; syncV3UI(); window.dispatchEvent(new CustomEvent('road-assets-changed')); };
+        return b;
+      }));
+    }
+    const sel = layers.find(l => l.id === window.roadSelectedAssetLayer);
+    const editBox = $('#v3LayerEdit');
+    if (editBox) {
+      editBox.hidden = !sel;
+      if (sel) {
+        $('#v3EditName').value = sel.name || '';
+        $('#v3EditKind').value = sel.kind || 'street_lamp';
+        $('#v3EditCountRow').hidden = sel.mode === 'individual';
+        $('#v3EditGapRow').hidden = sel.mode !== 'array';
+        $('#v3EditGap').disabled = sel.mode !== 'array';
+        $('#v3EditCount').value = sel.count || 1;
+        $('#v3EditGap').value = sel.gap || 18;
+        $('#v3EditRot').value = sel.rotationDeg || 0;
+        $('#v3EditOffX').value = sel.offsetX || 0;
+        $('#v3EditOffZ').value = sel.offsetZ || 0;
+        $('#v3EditY').value = sel.y || 0;
+      }
+    }
+  };
+  const updateSelected = patch => {
+    const layers = (window.roadAssetLayers || []).map(l => l.id === window.roadSelectedAssetLayer ? recomputeLayerItems({ ...l, ...patch }) : l);
+    commitLayers(layers, window.roadSelectedAssetLayer);
   };
   window.addEventListener('road-assets-changed', () => {
     buildLamps(baseLampDefs);
@@ -4791,19 +4828,31 @@ $('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value})
   $('#btnV3AssetFinish')?.addEventListener('click', () => {
     if (v3Spline.length < 2) return;
     const y = v3Spline[0][2] || 0;
-    const items = scatterAlongSpline(v3Spline.map(p => [p[0], p[1]]), {
-      kind: $('#v3AssetKind').value, count: Number($('#v3AssetCount').value) || 0, gap: Number($('#v3AssetGap').value) || 18, y,
+    const layer = createAssetLayer({
+      kind: $('#v3AssetKind').value, mode: 'spline',
+      count: Number($('#v3AssetCount').value) || 5,
+      points: v3Spline.map(p => [p[0], p[1]]), y,
     });
     v3Spline = []; v3Active = false; drawSplinePreview();
-    syncAssets([...(window.roadSceneAssets || []), ...items]);
+    commitLayers([...(window.roadAssetLayers || []), layer], layer.id);
   });
   $('#btnV3AssetUndo')?.addEventListener('click', () => {
-    const list = (window.roadSceneAssets || []).slice(0, -1);
-    syncAssets(list);
+    commitLayers((window.roadAssetLayers || []).slice(0, -1), null);
   });
   $('#btnV3AssetClear')?.addEventListener('click', () => {
     v3ArrayStart = null; v3Spline = []; v3Active = false; drawSplinePreview();
-    syncAssets([]);
+    commitLayers([], null);
+  });
+  $('#v3EditName')?.addEventListener('input', () => updateSelected({ name: $('#v3EditName').value }));
+  $('#v3EditKind')?.addEventListener('change', () => updateSelected({ kind: $('#v3EditKind').value }));
+  $('#v3EditCount')?.addEventListener('change', () => updateSelected({ count: Math.max(1, Math.min(500, Math.round(Number($('#v3EditCount').value) || 1))) }));
+  $('#v3EditGap')?.addEventListener('change', () => updateSelected({ gap: Math.max(0.5, Number($('#v3EditGap').value) || 18) }));
+  $('#v3EditRot')?.addEventListener('change', () => updateSelected({ rotationDeg: Number($('#v3EditRot').value) || 0 }));
+  $('#v3EditOffX')?.addEventListener('change', () => updateSelected({ offsetX: Number($('#v3EditOffX').value) || 0 }));
+  $('#v3EditOffZ')?.addEventListener('change', () => updateSelected({ offsetZ: Number($('#v3EditOffZ').value) || 0 }));
+  $('#v3EditY')?.addEventListener('change', () => updateSelected({ y: Number($('#v3EditY').value) || 0 }));
+  $('#btnV3DeleteLayer')?.addEventListener('click', () => {
+    commitLayers((window.roadAssetLayers || []).filter(l => l.id !== window.roadSelectedAssetLayer), null);
   });
   const rayHit = e => {
     if (!renderer) return null;
@@ -4825,15 +4874,17 @@ $('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value})
     const pt = rayHit(e); if (!pt) return;
     const mode = $('#v3ScatterMode').value, kind = $('#v3AssetKind').value;
     if (mode === 'individual') {
-      syncAssets([...(window.roadSceneAssets || []), { kind, x: pt.x, y: pt.y, z: pt.z, dx: 1, dz: 0, angle: 0 }]);
+      const layer = createAssetLayer({ kind, mode: 'individual', points: [[pt.x, pt.z]], y: pt.y });
+      commitLayers([...(window.roadAssetLayers || []), layer], layer.id);
     } else if (mode === 'array') {
       if (!v3ArrayStart) { v3ArrayStart = [pt.x, pt.z, pt.y]; syncV3UI(); }
       else {
-        const items = scatterArray([v3ArrayStart[0], v3ArrayStart[1]], [pt.x - v3ArrayStart[0], pt.z - v3ArrayStart[1]], {
-          kind, count: Number($('#v3AssetCount').value) || 5, gap: Number($('#v3AssetGap').value) || 18, y: v3ArrayStart[2],
+        const layer = createAssetLayer({
+          kind, mode: 'array', count: Number($('#v3AssetCount').value) || 5, gap: Number($('#v3AssetGap').value) || 18,
+          points: [[v3ArrayStart[0], v3ArrayStart[1]], [pt.x, pt.z]], y: v3ArrayStart[2],
         });
         v3ArrayStart = null; v3Active = false;
-        syncAssets([...(window.roadSceneAssets || []), ...items]);
+        commitLayers([...(window.roadAssetLayers || []), layer], layer.id);
       }
     } else if (mode === 'spline') {
       v3Spline.push([pt.x, pt.z, pt.y]);

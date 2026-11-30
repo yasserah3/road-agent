@@ -2270,12 +2270,21 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const m = S.gen.mask; if(!m) return;
     const sc = mppMask(), hw = m.width / 2, hh = m.height / 2;
     const toPx = (x, z) => [(x / sc + hw) * v.k + v.ox, (z / sc + hh) * v.k + v.oy];
-    const items = window.roadSceneAssets || [];
+    const items = window.roadSceneAssets || [], kinds = window.AssetScatter?.ASSET_KINDS || {};
+    const selId = window.roadSelectedAssetLayer;
     for(const it of items){
+      const spec = kinds[it.kind] || { radius: 0.75 };
+      const rPx = Math.max(2 * v.dpr, Math.min(11 * v.dpr, ((spec.radius || 0.75) / sc) * v.k));
       const [px, py] = toPx(it.x, it.z);
-      ctx.beginPath(); ctx.arc(px, py, Math.max(3.5 * v.dpr, v.hr * 0.45), 0, Math.PI * 2);
+      const isSel = selId && it.layerId === selId;
+      ctx.beginPath(); ctx.arc(px, py, rPx, 0, Math.PI * 2);
       ctx.fillStyle = it.kind === 'bollard' ? '#38bdf8' : '#fbbf24'; ctx.fill();
-      ctx.lineWidth = Math.max(1.2, v.dpr); ctx.strokeStyle = '#0f172a'; ctx.stroke();
+      ctx.lineWidth = Math.max(1.2, isSel ? 2.2 * v.dpr : v.dpr);
+      ctx.strokeStyle = isSel ? '#22d3ee' : '#0f172a'; ctx.stroke();
+      if(it.dx !== undefined && it.dz !== undefined){
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + it.dx * rPx * 1.4, py + it.dz * rPx * 1.4);
+        ctx.strokeStyle = isSel ? '#22d3ee' : '#ffffffcc'; ctx.lineWidth = Math.max(1, v.dpr); ctx.stroke();
+      }
     }
     const pts = window.__gaSpline || [];
     if(pts.length){
@@ -2285,7 +2294,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = Math.max(2, 1.5 * v.dpr); ctx.stroke();
       for(const p of pts){
         const [px, py] = toPx(p[0], p[1]);
-        ctx.beginPath(); ctx.arc(px, py, Math.max(4 * v.dpr, v.hr * 0.5), 0, Math.PI * 2);
+        ctx.beginPath(); ctx.arc(px, py, Math.max(3 * v.dpr, Math.min(6 * v.dpr, v.hr * 0.35)), 0, Math.PI * 2);
         ctx.fillStyle = '#22d3ee'; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.stroke();
       }
     }
@@ -6703,74 +6712,137 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   scope:project=>{const mask=S.gen.mask;if(!mask)return null;const p=project.patches.find(p=>p.id===mask.large_area?.patch);if(mask.large_area?.project===project.id&&p)return {patch:p.id,origin_m:p.m.slice(0,2),mpp:+$('#scale').value};if(mask.id===project.source_mask)return {origin_m:[0,0],mpp:+$('#scale').value};return null;},
   useMask:async(mask,mpp)=>{$('#scale').value=mpp;mask.img=await loadImage(mask.url);await useGenMask(mask);document.querySelector('[data-tab="generate"]').click();},
   enableExport:()=>{$('#btn3d').disabled=false;},log};
-  // --- Scene assets (Street lamps & lights: Individual / Array / Spline) ---
+  // --- Scene assets (Street lamps & lights: Individual / Array / Spline layers) ---
   {
-    const STORAGE_KEY = 'rta.sceneAssets';
-    const loadAssets = () => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } };
-    window.roadSceneAssets = loadAssets();
+    const LAYER_KEY = 'rta.assetLayers';
+    const loadLayers = () => { try { return JSON.parse(localStorage.getItem(LAYER_KEY) || '[]'); } catch { return []; } };
+    window.roadAssetLayers = loadLayers();
+    window.roadSelectedAssetLayer = window.roadAssetLayers[0]?.id || null;
+    window.roadSceneAssets = window.AssetScatter ? window.AssetScatter.flattenAssetLayers(window.roadAssetLayers) : [];
     window.__gaSpline = [];
     let gaActive = false, gaArrayStart = null;
+
+    const commitLayers = (layers, selectId = window.roadSelectedAssetLayer) => {
+      window.roadAssetLayers = layers;
+      window.roadSelectedAssetLayer = layers.some(l => l.id === selectId) ? selectId : (layers[0]?.id || null);
+      window.roadSceneAssets = window.AssetScatter ? window.AssetScatter.flattenAssetLayers(layers) : [];
+      try { localStorage.setItem(LAYER_KEY, JSON.stringify(layers)); } catch {}
+      window.dispatchEvent(new CustomEvent('road-assets-changed'));
+      syncGaUI();
+      drawOverlay();
+    };
+
     const syncGaUI = () => {
       const mode = $('#gaScatterMode')?.value || 'individual';
       if ($('#gaCountRow')) $('#gaCountRow').hidden = mode === 'individual';
-      if ($('#gaGapRow')) $('#gaGapRow').hidden = mode === 'individual';
+      if ($('#gaGapRow')) $('#gaGapRow').hidden = mode !== 'array';
+      if ($('#gaGap')) $('#gaGap').disabled = mode !== 'array';
       if ($('#btnGaStart')) {
         $('#btnGaStart').setAttribute('aria-pressed', String(gaActive));
         $('#btnGaStart').textContent = gaActive ? (mode === 'spline' ? 'Drawing spline…' : 'Placing… (click map)') : 'Place / Draw';
       }
       if ($('#btnGaFinish')) $('#btnGaFinish').hidden = !(gaActive && mode === 'spline' && window.__gaSpline.length >= 2);
-      const n = window.roadSceneAssets.length;
-      if ($('#gaCountLabel')) $('#gaCountLabel').textContent = n ? `${n} placed` : '';
+      const layers = window.roadAssetLayers || [];
+      const n = (window.roadSceneAssets || []).length;
+      if ($('#gaCountLabel')) $('#gaCountLabel').textContent = layers.length ? `${layers.length} layer${layers.length === 1 ? '' : 's'} · ${n}` : '';
       if ($('#gaInfo')) $('#gaInfo').textContent = gaActive
         ? (mode === 'individual' ? 'Click on the map to place one asset.'
           : mode === 'array' ? (gaArrayStart ? 'Click a second point to set the array direction.' : 'Click the start point on the map.')
           : `Click points along the path (${window.__gaSpline.length} points), then press Finish spline.`)
-        : (n ? `${n} asset${n === 1 ? '' : 's'} placed (synced with 3D tab).` : '');
+        : '';
+      const listEl = $('#gaLayerList');
+      if (listEl) {
+        listEl.replaceChildren(...layers.map(l => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'bd-item';
+          b.setAttribute('aria-pressed', String(l.id === window.roadSelectedAssetLayer));
+          b.innerHTML = `<span>${l.name}</span><small>${(l.items || []).length}</small>`;
+          b.onclick = () => { window.roadSelectedAssetLayer = l.id; syncGaUI(); drawOverlay(); window.dispatchEvent(new CustomEvent('road-assets-changed')); };
+          return b;
+        }));
+      }
+      const sel = layers.find(l => l.id === window.roadSelectedAssetLayer);
+      const editBox = $('#gaLayerEdit');
+      if (editBox) {
+        editBox.hidden = !sel;
+        if (sel) {
+          $('#gaEditName').value = sel.name || '';
+          $('#gaEditKind').value = sel.kind || 'street_lamp';
+          $('#gaEditCountRow').hidden = sel.mode === 'individual';
+          $('#gaEditGapRow').hidden = sel.mode !== 'array';
+          $('#gaEditGap').disabled = sel.mode !== 'array';
+          $('#gaEditCount').value = sel.count || 1;
+          $('#gaEditGap').value = sel.gap || 18;
+          $('#gaEditRot').value = sel.rotationDeg || 0;
+          $('#gaEditOffX').value = sel.offsetX || 0;
+          $('#gaEditOffZ').value = sel.offsetZ || 0;
+        }
+      }
     };
-    const commitAssets = list => {
-      window.roadSceneAssets = list;
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
-      window.dispatchEvent(new CustomEvent('road-assets-changed'));
-      syncGaUI();
-      drawOverlay();
+
+    const updateSelected = patch => {
+      const layers = (window.roadAssetLayers || []).map(l => {
+        if (l.id !== window.roadSelectedAssetLayer) return l;
+        const next = { ...l, ...patch };
+        return window.AssetScatter ? window.AssetScatter.recomputeLayerItems(next) : next;
+      });
+      commitLayers(layers, window.roadSelectedAssetLayer);
     };
+
     window.addEventListener('road-assets-changed', () => { syncGaUI(); drawOverlay(); });
     if ($('#gaScatterMode')) $('#gaScatterMode').onchange = () => { gaArrayStart = null; window.__gaSpline = []; syncGaUI(); drawOverlay(); };
-    if ($('#btnGaStart')) $('#btnGaStart').onclick = () => {
-      gaActive = !gaActive; gaArrayStart = null; window.__gaSpline = [];
-      syncGaUI(); drawOverlay();
-    };
+    if ($('#btnGaStart')) $('#btnGaStart').onclick = () => { gaActive = !gaActive; gaArrayStart = null; window.__gaSpline = []; syncGaUI(); drawOverlay(); };
     if ($('#btnGaFinish')) $('#btnGaFinish').onclick = () => {
       if (window.__gaSpline.length < 2 || !window.AssetScatter) return;
-      const items = window.AssetScatter.scatterAlongSpline(window.__gaSpline, {
-        kind: $('#gaAssetKind').value,
-        count: Number($('#gaCount').value) || 0,
-        gap: Number($('#gaGap').value) || 18,
+      const layer = window.AssetScatter.createAssetLayer({
+        kind: $('#gaAssetKind').value, mode: 'spline',
+        count: Number($('#gaCount').value) || 5, points: window.__gaSpline,
       });
       window.__gaSpline = []; gaActive = false;
-      commitAssets([...window.roadSceneAssets, ...items]);
+      commitLayers([...window.roadAssetLayers, layer], layer.id);
     };
-    if ($('#btnGaClear')) $('#btnGaClear').onclick = () => {
-      gaArrayStart = null; window.__gaSpline = []; gaActive = false;
-      commitAssets([]);
+    if ($('#btnGaClear')) $('#btnGaClear').onclick = () => { gaArrayStart = null; window.__gaSpline = []; gaActive = false; commitLayers([], null); };
+    if ($('#gaEditName')) $('#gaEditName').oninput = () => updateSelected({ name: $('#gaEditName').value });
+    if ($('#gaEditKind')) $('#gaEditKind').onchange = () => updateSelected({ kind: $('#gaEditKind').value });
+    if ($('#gaEditCount')) $('#gaEditCount').onchange = () => updateSelected({ count: Math.max(1, Math.min(500, Math.round(Number($('#gaEditCount').value) || 1))) });
+    if ($('#gaEditGap')) $('#gaEditGap').onchange = () => updateSelected({ gap: Math.max(0.5, Number($('#gaEditGap').value) || 18) });
+    if ($('#gaEditRot')) $('#gaEditRot').onchange = () => updateSelected({ rotationDeg: Number($('#gaEditRot').value) || 0 });
+    if ($('#gaEditOffX')) $('#gaEditOffX').onchange = () => updateSelected({ offsetX: Number($('#gaEditOffX').value) || 0 });
+    if ($('#gaEditOffZ')) $('#gaEditOffZ').onchange = () => updateSelected({ offsetZ: Number($('#gaEditOffZ').value) || 0 });
+    if ($('#btnGaDeleteLayer')) $('#btnGaDeleteLayer').onclick = () => {
+      commitLayers((window.roadAssetLayers || []).filter(l => l.id !== window.roadSelectedAssetLayer), null);
     };
+
     $('#genVp').addEventListener('pointerdown', e => {
-      if (!gaActive || e.button !== 0 || !S.gen.mask || !window.AssetScatter) return;
-      e.stopPropagation(); e.preventDefault();
+      if (!S.gen.mask || !window.AssetScatter) return;
       const [mx, my] = toMask(e), sc = mppMask();
       const wx = (mx - S.gen.mask.width / 2) * sc, wz = (my - S.gen.mask.height / 2) * sc;
+      if (!gaActive) {
+        if (e.button === 0 && (window.roadSceneAssets || []).length) {
+          let best = null, bestD = Math.max(3, 10 * sc);
+          for (const it of window.roadSceneAssets) {
+            const d = Math.hypot(it.x - wx, it.z - wz);
+            if (d < bestD) { bestD = d; best = it.layerId; }
+          }
+          if (best) { window.roadSelectedAssetLayer = best; syncGaUI(); drawOverlay(); }
+        }
+        return;
+      }
+      if (e.button !== 0) return;
+      e.stopPropagation(); e.preventDefault();
       const mode = $('#gaScatterMode').value, kind = $('#gaAssetKind').value;
       if (mode === 'individual') {
-        commitAssets([...window.roadSceneAssets, { kind, x: wx, y: 0, z: wz, dx: 1, dz: 0, angle: 0 }]);
+        const layer = window.AssetScatter.createAssetLayer({ kind, mode: 'individual', points: [[wx, wz]] });
+        commitLayers([...window.roadAssetLayers, layer], layer.id);
       } else if (mode === 'array') {
         if (!gaArrayStart) { gaArrayStart = [wx, wz]; syncGaUI(); }
         else {
-          const dir = [wx - gaArrayStart[0], wz - gaArrayStart[1]];
-          const items = window.AssetScatter.scatterArray(gaArrayStart, dir, {
-            kind, count: Number($('#gaCount').value) || 5, gap: Number($('#gaGap').value) || 18,
+          const layer = window.AssetScatter.createAssetLayer({
+            kind, mode: 'array', count: Number($('#gaCount').value) || 5, gap: Number($('#gaGap').value) || 18,
+            points: [gaArrayStart, [wx, wz]],
           });
           gaArrayStart = null; gaActive = false;
-          commitAssets([...window.roadSceneAssets, ...items]);
+          commitLayers([...window.roadAssetLayers, layer], layer.id);
         }
       } else if (mode === 'spline') {
         window.__gaSpline.push([wx, wz]);

@@ -702,14 +702,26 @@
             <div class="note" style="margin-top:2px">Place light-emitting street lamps or bollards individually, as an array (count + gap), or along a drawn spline.</div>
             <div class="field"><label for="gaAssetKind">Asset</label><select id="gaAssetKind"><option value="street_lamp">Street lamp</option><option value="double_lamp">Double street lamp</option><option value="bollard">Bollard light</option></select></div>
             <div class="field"><label for="gaScatterMode">Scatter</label><select id="gaScatterMode"><option value="individual">Individual</option><option value="array">Array (count &amp; gap)</option><option value="spline">Spline (draw path)</option></select></div>
-            <div class="field" id="gaCountRow" hidden><label for="gaCount">Number</label><input type="number" id="gaCount" value="5" min="0" max="500" step="1" title="0 in Spline mode fills the whole spline by Gap"></div>
+            <div class="field" id="gaCountRow" hidden><label for="gaCount">Number</label><input type="number" id="gaCount" value="5" min="1" max="500" step="1"></div>
             <div class="field" id="gaGapRow" hidden><label for="gaGap">Gap (m)</label><input type="number" id="gaGap" value="18" min="0.5" max="500" step="0.5"></div>
             <div class="btn-row">
               <button class="btn secondary toggle" id="btnGaStart" aria-pressed="false" title="Click on the map to place assets or draw a spline">Place / Draw</button>
               <button class="btn secondary" id="btnGaFinish" hidden>Finish spline</button>
-              <button class="btn secondary" id="btnGaClear">Clear</button>
+              <button class="btn secondary" id="btnGaClear">Clear all</button>
             </div>
             <div class="note" id="gaInfo"></div>
+            <div id="gaLayerList" class="bd-list" style="margin-top:6px"></div>
+            <div id="gaLayerEdit" hidden style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+              <div style="font-size:12px;font-weight:600;margin-bottom:4px">Edit selected layer</div>
+              <div class="field"><label for="gaEditName">Name</label><input type="text" class="txt" id="gaEditName" maxlength="80"></div>
+              <div class="field"><label for="gaEditKind">Asset</label><select id="gaEditKind"><option value="street_lamp">Street lamp</option><option value="double_lamp">Double street lamp</option><option value="bollard">Bollard light</option></select></div>
+              <div class="field" id="gaEditCountRow"><label for="gaEditCount">Number</label><input type="number" id="gaEditCount" min="1" max="500" step="1"></div>
+              <div class="field" id="gaEditGapRow"><label for="gaEditGap">Gap (m)</label><input type="number" id="gaEditGap" min="0.5" max="500" step="0.5"></div>
+              <div class="field"><label for="gaEditRot">Rotation (°)</label><input type="number" id="gaEditRot" step="5" value="0"></div>
+              <div class="field"><label for="gaEditOffX">Offset X (m)</label><input type="number" id="gaEditOffX" step="0.5" value="0"></div>
+              <div class="field"><label for="gaEditOffZ">Offset Z (m)</label><input type="number" id="gaEditOffZ" step="0.5" value="0"></div>
+              <button class="btn secondary" id="btnGaDeleteLayer">Delete layer</button>
+            </div>
           </div>
           <div id="objPlHost"><div id="plBox" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
             <div style="font-size:12.5px;font-weight:600;margin-bottom:6px" id="plTitle">Placement</div>
@@ -1230,7 +1242,7 @@
           <div class="note" style="margin:0 0 6px">Scatter light-emitting street lamps on the scene or imported layout individually, in an array, or along a drawn spline.</div>
           <div class="field"><label for="v3AssetKind">Asset</label><select id="v3AssetKind"><option value="street_lamp">Street lamp</option><option value="double_lamp">Double street lamp</option><option value="bollard">Bollard light</option></select></div>
           <div class="field"><label for="v3ScatterMode">Scatter</label><select id="v3ScatterMode"><option value="individual">Individual</option><option value="array">Array (count &amp; gap)</option><option value="spline">Spline (draw path)</option></select></div>
-          <div class="field" id="v3AssetCountRow" hidden><label for="v3AssetCount">Number</label><input type="number" id="v3AssetCount" value="5" min="0" max="500" step="1" title="0 in Spline mode fills the whole spline by Gap"></div>
+          <div class="field" id="v3AssetCountRow" hidden><label for="v3AssetCount">Number</label><input type="number" id="v3AssetCount" value="5" min="1" max="500" step="1"></div>
           <div class="field" id="v3AssetGapRow" hidden><label for="v3AssetGap">Gap (m)</label><input type="number" id="v3AssetGap" value="18" min="0.5" max="500" step="0.5"></div>
           <div class="btn-row">
             <button class="btn secondary toggle" id="btnV3AssetPlace" aria-pressed="false" title="Click on the 3D layout to place assets or draw a spline">Place / Draw on layout</button>
@@ -1238,9 +1250,22 @@
           </div>
           <div class="btn-row">
             <button class="btn secondary" id="btnV3AssetUndo">Undo</button>
-            <button class="btn secondary" id="btnV3AssetClear">Clear</button>
+            <button class="btn secondary" id="btnV3AssetClear">Clear all</button>
           </div>
           <div class="note" id="v3AssetNote"></div>
+          <div id="v3LayerList" class="bd-list" style="margin-top:6px"></div>
+          <div id="v3LayerEdit" hidden style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
+            <div style="font-size:12px;font-weight:600;margin-bottom:4px">Edit selected layer</div>
+            <div class="field"><label for="v3EditName">Name</label><input type="text" class="txt" id="v3EditName" maxlength="80"></div>
+            <div class="field"><label for="v3EditKind">Asset</label><select id="v3EditKind"><option value="street_lamp">Street lamp</option><option value="double_lamp">Double street lamp</option><option value="bollard">Bollard light</option></select></div>
+            <div class="field" id="v3EditCountRow"><label for="v3EditCount">Number</label><input type="number" id="v3EditCount" min="1" max="500" step="1"></div>
+            <div class="field" id="v3EditGapRow"><label for="v3EditGap">Gap (m)</label><input type="number" id="v3EditGap" min="0.5" max="500" step="0.5"></div>
+            <div class="field"><label for="v3EditRot">Rotation (°)</label><input type="number" id="v3EditRot" step="5" value="0"></div>
+            <div class="field"><label for="v3EditOffX">Offset X (m)</label><input type="number" id="v3EditOffX" step="0.5" value="0"></div>
+            <div class="field"><label for="v3EditOffZ">Offset Z (m)</label><input type="number" id="v3EditOffZ" step="0.5" value="0"></div>
+            <div class="field"><label for="v3EditY">Height Y (m)</label><input type="number" id="v3EditY" step="0.2" value="0"></div>
+            <button class="btn secondary" id="btnV3DeleteLayer">Delete layer</button>
+          </div>
         </div>
       </section>
       <section class="panel">
