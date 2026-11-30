@@ -1926,6 +1926,10 @@ async function pathTracer(){
   const { WebGLPathTracer } = await import('three-gpu-pathtracer');
   if(!photo){
     const pt = new WebGLPathTracer(renderer);
+    try{
+      const { createBVHWorker } = await import('./bvh-worker.js');
+      pt.setBVHWorker(createBVHWorker());
+    }catch(_){}
     pt.renderDelay = 0; pt.fadeDuration = 0; pt.minSamples = 0;
     pt.rasterizeScene = false; pt.dynamicLowRes = false;
     pt.bounces = 5; pt.filterGlossyFactor = 0.5;
@@ -1991,7 +1995,7 @@ function stage({ lampMeshes = true, around = controls.target, lampCount = PHOTO_
   // every picture the tracer holds (colour, bump, roughness…) at one size: full while they fit
   const textures = new Set();
   world.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) for(const k of TEXTURE_SLOTS) if(m[k]) textures.add(m[k]); });
-  const tsize = textures.size > 48 ? 512 : 1024;
+  const tsize = textures.size > 160 ? 256 : textures.size > 48 ? 512 : 1024;
   photo.pt.textureSize.set(tsize, tsize);
   return st;
 }
@@ -2052,7 +2056,7 @@ function unstage(st){
   if(st.cube){ st.cube.dispose(); st.cube = null; }
 }
 
-async function startPhoto(){
+async function startPhoto(onProgress = null){
   if(!world || busy || BAKE.busy) return;
   if(photo && photo.on){ stopPhoto(); return; }
   if(DOTS && DOTS.group){ DOTS.group.visible = false; DOTS.suspended = true; groundVis(); }
@@ -2069,7 +2073,24 @@ async function startPhoto(){
     photo.cam = await photoCamera();
     photo.lens = DOF.on ? { radius: camera.getFocalLength() / DOF.fstop / 2000, focus: focusDistance(true) } : null;
     wetForPhoto(true);
-    { const back = VIEW.vertical ? levelCamera(THREE, photo.cam) : null, ownUv = tracerUvSets(THREE, scene); try{ photo.pt.setScene(scene, photo.cam); } finally { ownUv(); back?.(); } }
+    {
+      const back = VIEW.vertical ? levelCamera(THREE, photo.cam) : null, ownUv = tracerUvSets(THREE, scene);
+      try{
+        if(photo.pt.setSceneAsync && photo.pt._generator?._bvhWorker){
+          try{
+            await photo.pt.setSceneAsync(scene, photo.cam, { onProgress: p => {
+              const pct = Math.round((p || 0) * 100);
+              note(`Preparing the photo render: building ray-tracing structure… ${pct} %`);
+              onProgress?.(p || 0);
+            }});
+          }catch(_){
+            photo.pt.setScene(scene, photo.cam);
+          }
+        }else{
+          photo.pt.setScene(scene, photo.cam);
+        }
+      } finally { ownUv(); back?.(); }
+    }
     photo.on = true; photo.started = performance.now();
     note(`Rendering the photo (set up in ${((performance.now() - t0) / 1000).toFixed(1)} s). It gets sharper while the camera stays put; Save image keeps it.`);
     $('#btnPhoto').textContent = 'Back to live view';
@@ -4546,7 +4567,7 @@ async function still4k(){
   try{
     await withRenderSize(traceW, traceH, async () => {
       say('4K still: building the ray-tracing structure of the scene…');
-      await startPhoto();
+      await startPhoto(p => say(`4K still: building the ray-tracing structure of the scene… ${Math.round(p * 100)} %`));
       if(!photo?.on) throw new Error('the photo render did not start');
       pt = photo.pt; keepTiles = pt.tiles.clone();
       pt.tiles.set(ai ? 4 : 8, ai ? 3 : 5);                              // tiles of about 480 x 430 pixels
