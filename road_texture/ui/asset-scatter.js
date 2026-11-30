@@ -1,10 +1,10 @@
-// Pure math and 3D helpers for Individual, Array (count + gap), and Spline asset scattering.
+// Pure math and layer helpers for Individual, Array (count + gap), and Spline asset scattering.
 // Used by both the Generate tab (2D map) and the 3D tab (viewport raycast placement).
 
 export const ASSET_KINDS = {
-  street_lamp: { label: 'Street lamp', height: 6.5, arm: 1.5, double: false, light: true },
-  double_lamp: { label: 'Double street lamp', height: 6.5, arm: 1.5, double: true, light: true },
-  bollard: { label: 'Bollard light', height: 1.1, arm: 0.0, double: false, light: true },
+  street_lamp: { label: 'Street lamp', height: 6.5, arm: 1.5, radius: 0.75, double: false, light: true },
+  double_lamp: { label: 'Double street lamp', height: 6.5, arm: 1.5, radius: 0.9, double: true, light: true },
+  bollard: { label: 'Bollard light', height: 1.1, arm: 0.0, radius: 0.35, double: false, light: true },
 };
 
 export function catmullRomPoint(p0, p1, p2, p3, t) {
@@ -27,9 +27,10 @@ export function sampleSpline2D(points, stepsPerSpan = 16) {
   }
   const out = [];
   for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)], p1 = points[i], p2 = points[i + 1], p3 = points[Math.min(points.length - 1, i + 2)];
+    const p0 = points[Math.max(0, i - 1)], p1 = points[i], p2 = points[i + 1], p3 = Math.min(points.length - 1, i + 2);
+    const q3 = points[p3];
     const start = i === 0 ? 0 : 1;
-    for (let s = start; s <= stepsPerSpan; s++) out.push(catmullRomPoint(p0, p1, p2, p3, s / stepsPerSpan));
+    for (let s = start; s <= stepsPerSpan; s++) out.push(catmullRomPoint(p0, p1, p2, q3, s / stepsPerSpan));
   }
   return out;
 }
@@ -48,7 +49,7 @@ export function scatterArray(start, dir, { count = 5, gap = 15, kind = 'street_l
   return items;
 }
 
-export function scatterAlongSpline(points, { count = 0, gap = 15, kind = 'street_lamp', y = 0 } = {}) {
+export function scatterAlongSpline(points, { count = 5, kind = 'street_lamp', y = 0 } = {}) {
   const samples = sampleSpline2D(points, 20);
   if (samples.length < 2) return [];
   const cum = [0];
@@ -58,19 +59,9 @@ export function scatterAlongSpline(points, { count = 0, gap = 15, kind = 'street
   const total = cum[cum.length - 1];
   if (total < 1e-4) return [];
 
-  const nReq = Math.round(Number(count) || 0);
-  const g = Math.max(0.5, Number(gap) || 15);
-  const distances = [];
-  if (nReq > 0) {
-    if (nReq === 1) distances.push(0);
-    else if (Number(gap) > 0 && (nReq - 1) * g <= total + 1e-3) {
-      for (let i = 0; i < nReq; i++) distances.push(i * g);
-    } else {
-      for (let i = 0; i < nReq; i++) distances.push((total * i) / (nReq - 1));
-    }
-  } else {
-    for (let d = 0; d <= total + 1e-3; d += g) distances.push(Math.min(total, d));
-  }
+  // Spline always places `count` objects evenly from start to end of the spline.
+  const n = Math.max(1, Math.min(500, Math.round(Number(count) || 5)));
+  const distances = n === 1 ? [0] : Array.from({ length: n }, (_, i) => (total * i) / (n - 1));
 
   const atDist = d => {
     let idx = 1;
@@ -93,6 +84,66 @@ export function scatterAlongSpline(points, { count = 0, gap = 15, kind = 'street
   return distances.map(atDist);
 }
 
+export function recomputeLayerItems(layer) {
+  const kind = layer.kind || 'street_lamp';
+  const y = Number(layer.y) || 0;
+  const ox = Number(layer.offsetX) || 0, oz = Number(layer.offsetZ) || 0;
+  const rotRad = (Number(layer.rotationDeg) || 0) * Math.PI / 180;
+  let base = [];
+  if (layer.mode === 'individual') {
+    const p = layer.points?.[0] || [0, 0];
+    base = [{ kind, x: p[0], y, z: p[1], dx: 1, dz: 0, angle: 0 }];
+  } else if (layer.mode === 'array') {
+    const p0 = layer.points?.[0] || [0, 0], p1 = layer.points?.[1] || [p0[0] + 1, p0[1]];
+    base = scatterArray(p0, [p1[0] - p0[0], p1[1] - p0[1]], { count: layer.count, gap: layer.gap, kind, y });
+  } else if (layer.mode === 'spline') {
+    base = scatterAlongSpline(layer.points || [], { count: layer.count, kind, y });
+  }
+  const cos = Math.cos(rotRad), sin = Math.sin(rotRad);
+  layer.items = base.map(it => {
+    const dx = it.dx * cos - it.dz * sin;
+    const dz = it.dx * sin + it.dz * cos;
+    return {
+      ...it,
+      kind,
+      x: it.x + ox,
+      y,
+      z: it.z + oz,
+      dx,
+      dz,
+      angle: Math.atan2(-dz, dx),
+    };
+  });
+  return layer;
+}
+
+export function createAssetLayer({ id, name, kind = 'street_lamp', mode = 'individual', count = 5, gap = 18, points = [], y = 0, rotationDeg = 0, offsetX = 0, offsetZ = 0 }) {
+  const label = (ASSET_KINDS[kind] || ASSET_KINDS.street_lamp).label;
+  const layer = {
+    id: id || ('asset_' + Math.random().toString(36).slice(2, 9)),
+    name: name || (mode === 'individual' ? label : `${label} · ${mode === 'spline' ? 'Spline' : 'Array'} (${count})`),
+    kind,
+    mode,
+    count: Math.max(1, Math.min(500, Math.round(Number(count) || (mode === 'individual' ? 1 : 5)))),
+    gap: Math.max(0.5, Number(gap) || 18),
+    points: points.map(p => [Number(p[0]) || 0, Number(p[1]) || 0]),
+    y: Number(y) || 0,
+    rotationDeg: Number(rotationDeg) || 0,
+    offsetX: Number(offsetX) || 0,
+    offsetZ: Number(offsetZ) || 0,
+    items: [],
+  };
+  return recomputeLayerItems(layer);
+}
+
+export function flattenAssetLayers(layers) {
+  const out = [];
+  for (const l of layers || []) {
+    for (const it of l.items || []) out.push({ ...it, layerId: l.id });
+  }
+  return out;
+}
+
 export function lampDefinitionsForAssets(items) {
   const out = [];
   for (const it of items || []) {
@@ -106,5 +157,5 @@ export function lampDefinitionsForAssets(items) {
 }
 
 if (typeof window !== 'undefined') {
-  window.AssetScatter = { ASSET_KINDS, catmullRomPoint, sampleSpline2D, scatterArray, scatterAlongSpline, lampDefinitionsForAssets };
+  window.AssetScatter = { ASSET_KINDS, catmullRomPoint, sampleSpline2D, scatterArray, scatterAlongSpline, createAssetLayer, recomputeLayerItems, flattenAssetLayers, lampDefinitionsForAssets };
 }

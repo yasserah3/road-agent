@@ -7,7 +7,7 @@ register(`data:text/javascript,export async function resolve(s,c,n){if(s==='thre
 
 const { kelvinToRGB } = await import('../road_texture/ui/web-lighting.js');
 const { LOOK_PRESETS } = await import('../road_texture/ui/web-look.js');
-const { scatterArray, scatterAlongSpline, sampleSpline2D, lampDefinitionsForAssets } = await import('../road_texture/ui/asset-scatter.js');
+const { scatterArray, scatterAlongSpline, sampleSpline2D, lampDefinitionsForAssets, createAssetLayer, recomputeLayerItems, flattenAssetLayers } = await import('../road_texture/ui/asset-scatter.js');
 const { buildWebHTML } = await import('../road_texture/ui/web-export.js');
 
 test('kelvinToRGB converts 2000K-10000K accurately', () => {
@@ -35,14 +35,44 @@ test('scatterArray places exact count spaced by gap with perpendicular normals',
   assert.equal(lamps.length, 4);
 });
 
-test('scatterAlongSpline samples smooth curve and double_lamp emits two light definitions', () => {
+test('scatterAlongSpline distributes evenly from start to end ignoring gap and double_lamp emits two light definitions', () => {
   const pts = [[0, 0], [20, 10], [40, 0], [60, 10]];
   const smooth = sampleSpline2D(pts, 8);
   assert.ok(smooth.length > pts.length);
-  const items = scatterAlongSpline(pts, { count: 5, gap: 12, kind: 'double_lamp' });
+  const items = scatterAlongSpline(pts, { count: 5, gap: 999, kind: 'double_lamp' });
   assert.equal(items.length, 5);
+  assert.ok(Math.hypot(items[0].x - 0, items[0].z - 0) < 1e-6);
+  assert.ok(Math.hypot(items[4].x - 60, items[4].z - 10) < 1e-6);
   const lamps = lampDefinitionsForAssets(items);
   assert.equal(lamps.length, 10);
+});
+
+test('createAssetLayer, recomputeLayerItems, and flattenAssetLayers support editing layers', () => {
+  const layer = createAssetLayer({
+    name: 'Boulevard Lamps',
+    kind: 'single_lamp',
+    mode: 'spline',
+    count: 3,
+    gap: 50,
+    points: [[0, 0], [10, 0], [20, 0]],
+    y: 0.5,
+  });
+  assert.equal(layer.items.length, 3);
+  assert.equal(layer.items[0].x, 0);
+  assert.equal(layer.items[2].x, 20);
+
+  layer.count = 5;
+  layer.kind = 'double_lamp';
+  layer.offsetX = 2;
+  recomputeLayerItems(layer);
+  assert.equal(layer.items.length, 5);
+  assert.equal(layer.items[0].x, 2);
+  assert.equal(layer.items[4].x, 22);
+  assert.equal(layer.items[0].kind, 'double_lamp');
+
+  const flat = flattenAssetLayers([layer]);
+  assert.equal(flat.length, 5);
+  assert.equal(flat[0].layerId, layer.id);
 });
 
 test('buildWebHTML includes Client Editor drawer with Sky, Weather, Lamps (2000K-10000K), Look/LUT, Materials, and Camera', () => {
