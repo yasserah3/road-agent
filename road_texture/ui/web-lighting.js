@@ -589,7 +589,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   if (lampGroup) lampGroup.traverse(o => lamps.push({o, visible: o.visible, intensity: o.intensity, emissive: o.material && o.material.emissiveIntensity, opacity: o.material && o.material.opacity}));
   const definitions = data.lighting && data.lighting.lamps || [];
   const pool = lamps.filter(item => item.o.isSpotLight).map(item => item.o);
-  if (lampGroup && !pool.length) for (let i = 0; i < Math.min(12, definitions.length); i++) {
+  if (lampGroup && !pool.length) for (let i = 0; i < Math.min(32, definitions.length); i++) {
     const s = new THREE.SpotLight(0xffcf96, 0, 60, 1.15, 0.85, 2); s.visible = false;
     lampGroup.add(s, s.target); pool.push(s); lamps.push({o:s, visible:false, intensity:0});
   }
@@ -797,6 +797,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       if (o.material && o.material.emissive) {o.material.emissive.setRGB(lr, lg, lb); o.material.emissiveIntensity = 30 * Math.min(level, 1.5);}
       if (o.material && o.material.transparent && o.material.map) {o.material.color.setRGB(lr, lg, lb); o.material.opacity = Math.min(0.3 * level, 0.9); o.visible = level > 0 && !(uniforms && uniforms.bakeOn.value);}
     }
+    if (level > 0) { poolAt = null; tick(); }
     moveSun(); sync();
   };
   const makeNight = () => {

@@ -553,9 +553,10 @@ function setTime(name, render = true){
   const st = starField();
   if(t.sky) scene.remove(st); else scene.add(st);
   hemi.intensity = t.sky ? 0 : 0.06;
+  if(name === 'night' && LIGHT.lamps <= 0){ LIGHT.lamps = 1; showLight(); saveLight(); }
   if(lamps) lampLevel(t.lamps);
   applyBake();                                                        // this time's bake, if there is one
-  if(render) poolAt = null;
+  if(render){ poolAt = null; assignPool(); }
   if(t.hdri && hdri){
     // an HDRI sky: its picture, its light from all round, its sun, turned and as strong as set
     const h = hdri, s = h.scale * Math.pow(2, SKY.strength), r = THREE.MathUtils.degToRad(SKY.rotation);
@@ -972,7 +973,8 @@ function buildLamps(list){
   items.forEach((it, i) => glows.setMatrixAt(i, m.makeTranslation(it.ground.x, it.ground.y, it.ground.z)));
   // the nearest lamps light the scene for real; the others show a soft pool of light
   const pool = [];
-  for(let i = 0; i < LAMP.pool; i++){
+  const poolCount = Math.min(32, Math.max(LAMP.pool, n));
+  for(let i = 0; i < poolCount; i++){
     const s = new THREE.SpotLight(LIGHT.colour, 0, 60, 1.15, 0.85, 2);
     s.castShadow = false;
     pool.push(s);
