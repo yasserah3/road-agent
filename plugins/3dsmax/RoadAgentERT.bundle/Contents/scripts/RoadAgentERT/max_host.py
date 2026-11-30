@@ -30,7 +30,16 @@ VERSION = '1.0.0'
 
 MXS = r'''
 global raErtHasClass
-fn raErtHasClass n = (local c = try (execute n) catch undefined; c != undefined and classOf c == MAXClass)
+fn raErtHasClass n = (
+  local c = try (execute n) catch undefined
+  if c != undefined and classOf c == MAXClass then true
+  else (
+    local want = toLower n, hit = false
+    for cls in BakeElement.classes while not hit do (if toLower (cls as string) == want do hit = true)
+    if not hit do for cls in textureMap.classes while not hit do (if toLower (cls as string) == want do hit = true)
+    hit
+  )
+)
 
 global raErtArea
 fn raErtArea node = (
