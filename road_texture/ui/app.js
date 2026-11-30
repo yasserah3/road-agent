@@ -2237,7 +2237,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const labels=[];for(const object of data.objects){const b=object.bounds,p=data.projectPoint([b[0],b[1]],frame),q=data.projectPoint([b[2],b[3]],frame);if(!inView(v,[...p,...q]))continue;const x=p[0]*v.k+v.ox,y=p[1]*v.k+v.oy,w=(q[0]-p[0])*v.k,h=(q[1]-p[1])*v.k;ctx.fillStyle='rgba(67,191,235,.23)';ctx.strokeStyle='#63d3ff';ctx.lineWidth=Math.max(1,v.dpr);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);if(w>35*v.dpr&&h>16*v.dpr)labels.push([x+w/2,y+h/2,Math.max(9*v.dpr,Math.min(13*v.dpr,w/8)),object.name,'#e8f9ff']);}overlayLabels(ctx,labels,.2);
   }
   function drawOverlay(){
-    const want = !!(SURF.canvas && S.gen.mask?.plan) || linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
+    const gaHas = (window.roadSceneAssets?.length || 0) > 0 || (window.__gaSpline?.length || 0) > 0;
+    const want = gaHas || !!(SURF.canvas && S.gen.mask?.plan) || linkedMapVisible&&!!window.linkedSceneMap?.objects?.length&&(!!S.gen.mask||linkedPlanShown) || !!S.gen.mask && ((ISLS.data && (ISLS.show || ISLS.pick >= 0 || AUTO.pick >= 0)) || (LANES.on && LANES.streets) || hasAuto()
                                   || (PAREA.data && (PAREA.on || PAREA.sel.size > 0)) || layShown());
     ovl.hidden = !want;
     if(!want) return;
@@ -2263,6 +2264,31 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     drawHighwayGroups(ctx, v);
     drawHTMLObjects(ctx,v);
     drawSurfaceIslands(ctx,v);
+    drawSceneAssetsOn(ctx, v);
+  }
+  function drawSceneAssetsOn(ctx, v){
+    const m = S.gen.mask; if(!m) return;
+    const sc = mppMask(), hw = m.width / 2, hh = m.height / 2;
+    const toPx = (x, z) => [(x / sc + hw) * v.k + v.ox, (z / sc + hh) * v.k + v.oy];
+    const items = window.roadSceneAssets || [];
+    for(const it of items){
+      const [px, py] = toPx(it.x, it.z);
+      ctx.beginPath(); ctx.arc(px, py, Math.max(3.5 * v.dpr, v.hr * 0.45), 0, Math.PI * 2);
+      ctx.fillStyle = it.kind === 'bollard' ? '#38bdf8' : '#fbbf24'; ctx.fill();
+      ctx.lineWidth = Math.max(1.2, v.dpr); ctx.strokeStyle = '#0f172a'; ctx.stroke();
+    }
+    const pts = window.__gaSpline || [];
+    if(pts.length){
+      const smooth = pts.length >= 2 && window.AssetScatter ? window.AssetScatter.sampleSpline2D(pts, 16) : pts;
+      ctx.beginPath();
+      smooth.forEach((p, idx) => { const [px, py] = toPx(p[0], p[1]); if(idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+      ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = Math.max(2, 1.5 * v.dpr); ctx.stroke();
+      for(const p of pts){
+        const [px, py] = toPx(p[0], p[1]);
+        ctx.beginPath(); ctx.arc(px, py, Math.max(4 * v.dpr, v.hr * 0.5), 0, Math.PI * 2);
+        ctx.fillStyle = '#22d3ee'; ctx.fill(); ctx.strokeStyle = '#0f172a'; ctx.stroke();
+      }
+    }
   }
   // a line (mask pixels) as a path on the overlay, its points closer than half a pixel there left out
   function tracePath(ctx, v, pts, close){
@@ -6677,5 +6703,82 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   scope:project=>{const mask=S.gen.mask;if(!mask)return null;const p=project.patches.find(p=>p.id===mask.large_area?.patch);if(mask.large_area?.project===project.id&&p)return {patch:p.id,origin_m:p.m.slice(0,2),mpp:+$('#scale').value};if(mask.id===project.source_mask)return {origin_m:[0,0],mpp:+$('#scale').value};return null;},
   useMask:async(mask,mpp)=>{$('#scale').value=mpp;mask.img=await loadImage(mask.url);await useGenMask(mask);document.querySelector('[data-tab="generate"]').click();},
   enableExport:()=>{$('#btn3d').disabled=false;},log};
+  // --- Scene assets (Street lamps & lights: Individual / Array / Spline) ---
+  {
+    const STORAGE_KEY = 'rta.sceneAssets';
+    const loadAssets = () => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; } };
+    window.roadSceneAssets = loadAssets();
+    window.__gaSpline = [];
+    let gaActive = false, gaArrayStart = null;
+    const syncGaUI = () => {
+      const mode = $('#gaScatterMode')?.value || 'individual';
+      if ($('#gaCountRow')) $('#gaCountRow').hidden = mode === 'individual';
+      if ($('#gaGapRow')) $('#gaGapRow').hidden = mode === 'individual';
+      if ($('#btnGaStart')) {
+        $('#btnGaStart').setAttribute('aria-pressed', String(gaActive));
+        $('#btnGaStart').textContent = gaActive ? (mode === 'spline' ? 'Drawing spline…' : 'Placing… (click map)') : 'Place / Draw';
+      }
+      if ($('#btnGaFinish')) $('#btnGaFinish').hidden = !(gaActive && mode === 'spline' && window.__gaSpline.length >= 2);
+      const n = window.roadSceneAssets.length;
+      if ($('#gaCountLabel')) $('#gaCountLabel').textContent = n ? `${n} placed` : '';
+      if ($('#gaInfo')) $('#gaInfo').textContent = gaActive
+        ? (mode === 'individual' ? 'Click on the map to place one asset.'
+          : mode === 'array' ? (gaArrayStart ? 'Click a second point to set the array direction.' : 'Click the start point on the map.')
+          : `Click points along the path (${window.__gaSpline.length} points), then press Finish spline.`)
+        : (n ? `${n} asset${n === 1 ? '' : 's'} placed (synced with 3D tab).` : '');
+    };
+    const commitAssets = list => {
+      window.roadSceneAssets = list;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
+      window.dispatchEvent(new CustomEvent('road-assets-changed'));
+      syncGaUI();
+      drawOverlay();
+    };
+    window.addEventListener('road-assets-changed', () => { syncGaUI(); drawOverlay(); });
+    if ($('#gaScatterMode')) $('#gaScatterMode').onchange = () => { gaArrayStart = null; window.__gaSpline = []; syncGaUI(); drawOverlay(); };
+    if ($('#btnGaStart')) $('#btnGaStart').onclick = () => {
+      gaActive = !gaActive; gaArrayStart = null; window.__gaSpline = [];
+      syncGaUI(); drawOverlay();
+    };
+    if ($('#btnGaFinish')) $('#btnGaFinish').onclick = () => {
+      if (window.__gaSpline.length < 2 || !window.AssetScatter) return;
+      const items = window.AssetScatter.scatterAlongSpline(window.__gaSpline, {
+        kind: $('#gaAssetKind').value,
+        count: Number($('#gaCount').value) || 0,
+        gap: Number($('#gaGap').value) || 18,
+      });
+      window.__gaSpline = []; gaActive = false;
+      commitAssets([...window.roadSceneAssets, ...items]);
+    };
+    if ($('#btnGaClear')) $('#btnGaClear').onclick = () => {
+      gaArrayStart = null; window.__gaSpline = []; gaActive = false;
+      commitAssets([]);
+    };
+    $('#genVp').addEventListener('pointerdown', e => {
+      if (!gaActive || e.button !== 0 || !S.gen.mask || !window.AssetScatter) return;
+      e.stopPropagation(); e.preventDefault();
+      const [mx, my] = toMask(e), sc = mppMask();
+      const wx = (mx - S.gen.mask.width / 2) * sc, wz = (my - S.gen.mask.height / 2) * sc;
+      const mode = $('#gaScatterMode').value, kind = $('#gaAssetKind').value;
+      if (mode === 'individual') {
+        commitAssets([...window.roadSceneAssets, { kind, x: wx, y: 0, z: wz, dx: 1, dz: 0, angle: 0 }]);
+      } else if (mode === 'array') {
+        if (!gaArrayStart) { gaArrayStart = [wx, wz]; syncGaUI(); }
+        else {
+          const dir = [wx - gaArrayStart[0], wz - gaArrayStart[1]];
+          const items = window.AssetScatter.scatterArray(gaArrayStart, dir, {
+            kind, count: Number($('#gaCount').value) || 5, gap: Number($('#gaGap').value) || 18,
+          });
+          gaArrayStart = null; gaActive = false;
+          commitAssets([...window.roadSceneAssets, ...items]);
+        }
+      } else if (mode === 'spline') {
+        window.__gaSpline.push([wx, wz]);
+        syncGaUI(); drawOverlay();
+      }
+    }, true);
+    syncGaUI();
+  }
+
   renderPairs(); renderInfo(); updateGen(); updatePrime(); boot();
 })();

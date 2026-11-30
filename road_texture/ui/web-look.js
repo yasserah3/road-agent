@@ -114,6 +114,15 @@ export const LOOK_NEUTRAL = {
   warmth: 0, tint: 0, split: 0, split_shadows: '#2f6f86', split_highlights: '#f2a65a',
   fade: 0, vignette: 0, sharpen: 0, grain: 0, glow: 1, lut: null, lut_mix: 1, shafts: 0,
 };
+export const LOOK_PRESETS = {
+  neutral: { label: 'Neutral', settings: { ...LOOK_NEUTRAL } },
+  warm_archviz: { label: 'Warm ArchViz', settings: { ...LOOK_NEUTRAL, warmth: 0.28, contrast: 0.12, highlights: -0.1, shadows: 0.12, saturation: 1.08, vignette: 0.15 } },
+  cool_modern: { label: 'Cool Modern', settings: { ...LOOK_NEUTRAL, warmth: -0.22, tint: -0.05, contrast: 0.16, saturation: 0.94, sharpen: 0.18, vignette: 0.12 } },
+  golden_film: { label: 'Golden Film', settings: { ...LOOK_NEUTRAL, film: 'aces', warmth: 0.35, contrast: 0.18, saturation: 1.15, split: 0.35, split_shadows: '#1f4b6e', split_highlights: '#f6b26b', fade: 0.08, vignette: 0.25 } },
+  crisp_day: { label: 'Crisp Daylight', settings: { ...LOOK_NEUTRAL, contrast: 0.14, brightness: 0.05, saturation: 1.1, sharpen: 0.25, highlights: -0.15, shadows: 0.15 } },
+  night_cinema: { label: 'Night Cinema', settings: { ...LOOK_NEUTRAL, film: 'aces', warmth: -0.15, contrast: 0.22, saturation: 1.05, split: 0.4, split_shadows: '#1a3a5c', split_highlights: '#ffaa5e', vignette: 0.35, fade: 0.06 } },
+  high_contrast: { label: 'High Contrast', settings: { ...LOOK_NEUTRAL, contrast: 0.35, highlights: 0.1, shadows: -0.15, saturation: 1.12, vignette: 0.2 } },
+};
 const hex = h => new THREE.Color().setStyle(h, THREE.SRGBColorSpace).getRGB(new THREE.Color(), THREE.SRGBColorSpace);
 
 export function lookUniforms(){
@@ -318,6 +327,15 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
   return {
     settings,
     markDirty(){ dirty = true; },
+    update(patch = {}){
+      Object.assign(settings, patch);
+      applyLookSettings(uniforms, settings);
+      if (patch.film !== undefined) {
+        material.defines = lookDefines(settings.film, !!lut);
+        material.needsUpdate = true;
+      }
+      dirty = true;
+    },
     render(scene, camera){
       renderer.getDrawingBufferSize(size);
       const still = acc && sharp();
