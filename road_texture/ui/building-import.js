@@ -148,7 +148,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     return {i, tree: t, name: t.name, base, height, sources, choice: 'floors', parallax: true, buildingsParallax: {},
       tab: autoOK ? 'auto' : 'manual',
       auto: {count: autoOK ? auto.list.length : 0, rows: auto.list.map(s => ({type: auto.type, id: s.id}))},
-      manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, start: 0, end: fixed(height), snap: true, rows: []},
+      manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, roofName: 'Roof', roofColor: ROOF, start: 0, end: fixed(height), snap: true, rows: []},
       // units: Auto (objects inside floor groups: part id -> {name, color}) and Manual (drawn outlines)
       units: {on: false, auto: {}, manual: []},
       // the Building info survey: this building's (Floors), and each separate building's (Buildings)
@@ -157,7 +157,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   if (reopen) restore(entries[0], reopen);
   // the building's saved setup back into the window (reopened after import)
   function restore(entry, setup) {
-    const props = setup.properties || {}, partOf = setup.part_of_node || {}, floors = (props.floors || []).filter(f => f.kind !== 'roof').sort((a, b) => a.number - b.number);
+    const props = setup.properties || {}, partOf = setup.part_of_node || {}, allFloors = (props.floors || []).slice().sort((a, b) => a.number - b.number), roofFloor = allFloors.find(f => f.kind === 'roof'), floors = allFloors.filter(f => f.kind !== 'roof');
     entry.parallax = !!props.parallax;
     entry.info = {name: setup.name, ...Object.fromEntries(['location', 'location_url', 'floors_count', 'area_m2', 'currency', 'units_count'].filter(k => props[k] != null).map(k => [k, props[k]]))};
     if (props.floors_mode === 'auto' && floors.length) {
@@ -169,7 +169,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       });
     } else if (props.floors_mode === 'manual' && props.floor_slices) {
       const s = props.floor_slices; entry.tab = 'manual';
-      entry.manual = {count: s.count, height: s.height_m, roof: !!s.roof, roofHeight: s.roof_height_m, start: s.start_m || 0, end: s.end_m ?? entry.height, snap: true, rows: floors.map(f => ({name: f.name, color: f.color || PALETTE[(f.number - 1) % PALETTE.length]}))};
+      entry.manual = {count: s.count, height: s.height_m, roof: !!s.roof, roofHeight: s.roof_height_m, roofName: roofFloor?.name || 'Roof', roofColor: roofFloor?.color || ROOF, start: s.start_m || 0, end: s.end_m ?? entry.height, snap: true, rows: floors.map(f => ({name: f.name, color: f.color || PALETTE[(f.number - 1) % PALETTE.length]}))};
     } else { if (entry.tab === 'auto') entry.auto.count = 0; else entry.manual.count = 0; }
     const units = props.units || [];
     entry.units.on = !!props.units_on || units.length > 0;
@@ -250,9 +250,10 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     };
     for (let k = 1; k < bands.length; k++) slice(entry.base + bands[k].from, '#e2e8f0');
     if (bands.length > 1) arrow(entry.base + bands[1].from, '#93c5fd', 'height');
-    if (roofAt !== null && roofAt !== undefined) { slice(entry.base + roofAt, ROOF, .4); arrow(entry.base + roofAt, ROOF, 'roof'); }
+    const roofColour = m.roofColor || ROOF;
+    if (roofAt !== null && roofAt !== undefined) { slice(entry.base + roofAt, roofColour, .4); arrow(entry.base + roofAt, roofColour, 'roof'); }
     const {roofTo} = manualBands(m, entry.height);
-    if (roofTo) { const h = Math.max(.02, roofTo - roofAt - .04), band = new THREE.Mesh(new THREE.BoxGeometry(w * .995, h, d * .995), new THREE.MeshBasicMaterial({color: ROOF, transparent: true, opacity: .2, depthWrite: false})); band.position.set(c.x, entry.base + roofAt + .02 + h / 2, c.z); band.renderOrder = 5; overlay.add(band); }
+    if (roofTo) { const h = Math.max(.02, roofTo - roofAt - .04), band = new THREE.Mesh(new THREE.BoxGeometry(w * .995, h, d * .995), new THREE.MeshBasicMaterial({color: roofColour, transparent: true, opacity: .2, depthWrite: false})); band.position.set(c.x, entry.base + roofAt + .02 + h / 2, c.z); band.renderOrder = 5; overlay.add(band); }
     if (bands.length && m.start > .01) slice(entry.base + m.start, '#94a3b8', .25);
     if (bands.length && (m.end ?? entry.height) < entry.height - .01) slice(entry.base + m.end, '#94a3b8', .25);
     // the units drawn on each floor, in their colours
@@ -498,6 +499,14 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
             body.append(tr);
             if (entry.units.on) manualUnitRows(entry, k).forEach(r => body.append(r));
           });
+          if (m.count && m.roof) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td class="bi-n" title="Roof">R</td><td><input type="text" maxlength="100" data-roof-name aria-label="Roof group name"></td><td><input type="color" data-roof-colour aria-label="Roof colour in this view"></td>`;
+            tr.querySelector('[data-roof-name]').value = m.roofName || 'Roof'; tr.querySelector('[data-roof-colour]').value = m.roofColor || ROOF;
+            tr.querySelector('[data-roof-name]').oninput = e => { m.roofName = e.target.value; };
+            tr.querySelector('[data-roof-colour]').oninput = e => { m.roofColor = e.target.value; drawSlices(entry); };
+            body.append(tr);
+          }
           if (m.count) panel.append(unitsBar(entry));
         }
         panel.querySelectorAll('[data-f]').forEach(input => {
@@ -572,7 +581,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       if (e.choice === 'buildings') { for (const t of e.tree.children) buildings.push({name: t.name, part_ids: t.parts, floors: {mode: 'none'}, parallax: e.buildingsParallax[t.node ?? t.name] !== false, info: e.childInfo[t.node ?? t.name] || null}); continue; }
       let floors;
       if (e.tab === 'auto') floors = e.auto.count ? {mode: 'auto', rows: e.auto.rows.slice(0, e.auto.count).map(r => { const s = sourceOf(e, r); return {type: r.type, label: s.name, part_ids: s.parts}; })} : {mode: 'none'};
-      else floors = {mode: 'manual', count: e.manual.count, height_m: e.manual.height, roof: e.manual.roof, roof_height_m: e.manual.roofHeight, start_m: e.manual.start || 0, end_m: e.manual.end ?? e.height, rows: e.manual.rows.slice(0, e.manual.count)};
+      else floors = {mode: 'manual', count: e.manual.count, height_m: e.manual.height, roof: e.manual.roof, roof_height_m: e.manual.roofHeight, roof_name: e.manual.roofName || 'Roof', roof_color: e.manual.roofColor || ROOF, start_m: e.manual.start || 0, end_m: e.manual.end ?? e.height, rows: e.manual.rows.slice(0, e.manual.count)};
       buildings.push({name: e.name, part_ids: e.tree.parts, floors, parallax: e.parallax, units: unitsSpec(e), info: e.info});
     }
     return {buildings};

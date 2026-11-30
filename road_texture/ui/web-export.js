@@ -259,7 +259,7 @@ export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.f
           if(!images.has(image.url)){const key='floor_image_'+images.size;images.set(image.url,key);state.floorImages[key]=image.url;}
           image.url='floor-image:'+images.get(image.url);
         }
-        state.floorCatalog[id].floors.push({id:floor.id,number:floor.number,name:floor.name,elevation_m:floor.elevation_m,height_m:floor.height_m,plan:floor.plan,scene});
+        state.floorCatalog[id].floors.push({id:floor.id,number:floor.number,kind:floor.kind||'floor',name:floor.name,elevation_m:floor.elevation_m,height_m:floor.height_m,plan:floor.plan,scene});
       }finally{
         const geometries=new Set(),materials=new Set(),textures=new Set();root.traverse(node=>{if(node.geometry)geometries.add(node.geometry);for(const material of [].concat(node.material||[])){materials.add(material);for(const value of Object.values(material))if(value?.isTexture)textures.add(value);}});
         geometries.forEach(value=>value.dispose());materials.forEach(value=>value.dispose());textures.forEach(value=>value.dispose());

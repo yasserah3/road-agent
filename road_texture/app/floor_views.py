@@ -129,12 +129,13 @@ def build_imported(folder,meta):
             identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images);NG.retain_material_resources(path,native,native_binary)
             bounds=[-meta['width_m']/2,-meta['depth_m']/2,meta['width_m']/2,meta['depth_m']/2]
             rooms=[unit_room(u) for u in own if u.get('polygon')]
-            floors.append({'id':identity,'number':number,'name':definition.get('name') or ('Ground floor' if number==1 else 'Floor '+str(number)),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':[],'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
+            floors.append({'id':identity,'number':number,'kind':definition.get('kind','floor'),'name':definition.get('name') or ('Ground floor' if number==1 else 'Floor '+str(number)),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':[],'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
             continue
+        top_cut=base+height+(.05 if definition.get('kind')=='roof' else -.06)
         for mesh in meshes:
             prims=[]
             for primitive in mesh['primitives']:
-                q=section(primitive,base-.03,base+height-.06,definition.get('outline'))
+                q=section(primitive,base-.03,top_cut,definition.get('outline'))
                 if q is not None:
                     prims.append(q)
                     if not own:
@@ -146,7 +147,7 @@ def build_imported(folder,meta):
             if prims:output.append({'name':mesh['name'],'primitives':prims})
         if definition.get('wall_thickness_m') and definition.get('outline'):
             capmat=len(materials);materials.append({'name':'Interior wall and section cap','doubleSided':True,'pbrMetallicRoughness':{'baseColorFactor':[.75,.73,.68,1],'roughnessFactor':.85,'metallicFactor':0}})
-            output.append({'name':'Solid floor shell','primitives':[solid_shell(definition['outline'],base,base+height-.06,definition['wall_thickness_m'],capmat,add_floor=not bool(slabs))]})
+            output.append({'name':'Solid floor shell','primitives':[solid_shell(definition['outline'],base,top_cut,definition['wall_thickness_m'],capmat,add_floor=not bool(slabs))]})
         if not output:raise ValueError('Floor '+str(number)+' contains no imported geometry. Adjust its elevation, height or outline.')
         identity='floor_import_'+str(number);path=target/(identity+'.glb');M3.write_glb_scene(path,output,materials,images)
         if native is not None:NG.retain_material_resources(path,native,native_binary)
@@ -161,5 +162,5 @@ def build_imported(folder,meta):
             for polygon in ([footprint] if footprint.geom_type=='Polygon' else getattr(footprint,'geoms',[])):
                 if polygon.geom_type=='Polygon':outlines.append({'points':list(polygon.exterior.coords)[:-1],'holes':[list(r.coords)[:-1] for r in polygon.interiors]})
         if definition.get('outline'):bounds=list(Polygon(definition['outline']).bounds)
-        floors.append({'id':identity,'number':number,'name':definition.get('name') or ('Ground floor' if number==1 else 'Floor '+str(number)),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':outlines,'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
+        floors.append({'id':identity,'number':number,'kind':definition.get('kind','floor'),'name':definition.get('name') or ('Ground floor' if number==1 else 'Floor '+str(number)),'elevation_m':base,'height_m':height,'plan':{'bounds':bounds,'rooms':rooms,'outlines':outlines,'units_defined':bool(own),'walls':[],'openings':[],'holes':[],'columns':[],'interior':True},'bytes':path.stat().st_size})
     doc={'available':True,'revision':meta.get('content_revision',''),'source_revision':-1,'floors':floors,'version':VERSION};manifest.write_text(json.dumps(doc));return target,doc

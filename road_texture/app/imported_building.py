@@ -172,7 +172,12 @@ def building_floors(spec,parts,building_parts,base_y,height):
             floor={'number':k,'name':name(row,k),'kind':'floor','elevation_m':round(start+(k-1)*step,3),'height_m':round(step if k<count else top-last,3)}
             if colour(row):floor['color']=colour(row)
             floors.append(floor)
-        if roof and height-top>=.05:floors.append({'number':count+1,'name':'Roof','kind':'roof','elevation_m':round(top,3),'height_m':round(min(100,height-top),3)})
+        if roof and height-top>=.05:
+            roof_name=str(spec.get('roof_name') or '').strip()[:100] or 'Roof'
+            roof_floor={'number':count+1,'name':roof_name,'kind':'roof','elevation_m':round(top,3),'height_m':round(min(100,height-top),3)}
+            roof_col=colour({'color':spec.get('roof_color')})
+            if roof_col:roof_floor['color']=roof_col
+            floors.append(roof_floor)
         return mode,floors,{'count':count,'height_m':step,'roof':roof,'roof_height_m':roof_step,'start_m':round(start,3),'end_m':round(end,3)}
     return 'none',[],None
 
