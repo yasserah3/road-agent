@@ -843,6 +843,9 @@ class ERTWindow(QtWidgets.QWidget):
             self.say('The floors could not be saved in the scene: %s' % error, bad=True)
 
     def say(self, text, bad=False, warn=False):
+        if not bad and not warn and self.blocked:
+            text = self.blocked
+            warn = True
         self.status.setText(text)
         self.status.setProperty('bad', 'true' if bad else 'false')
         self.status.setProperty('warn', 'true' if warn else 'false')
