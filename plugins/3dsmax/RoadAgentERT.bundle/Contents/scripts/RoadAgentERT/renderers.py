@@ -31,11 +31,11 @@ ELEMENTS = {
         'diffuse': 'VRayDiffuseFilterMap',
     },
     'corona': {
-        'complete': 'CShading_Beauty',
-        'lighting': 'CShading_RawComponent',
-        'shadows': 'CShading_Shadows',
-        'ambient_occlusion': ('CESSENTIAL_Texmap', 'CoronaAO'),
-        'diffuse': 'CShading_Albedo',
+        'complete': 'Corona_Beauty',
+        'lighting': 'Corona_Light',
+        'shadows': 'Corona_Shadows',
+        'ambient_occlusion': 'Corona_AO',
+        'diffuse': 'Corona_DiffuseColor',
     },
     'scanline': {
         'complete': 'CompleteMap',
