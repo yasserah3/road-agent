@@ -45,6 +45,8 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
   })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
  };
  window.__roadInitial=initial;
+ // the loading screen shows the patches and details loading (its bar from 60 % to 98 %)
+ const onScreen=(text,part)=>{const t=document.getElementById('loadText'),b=document.getElementById('loadBar');if(t)t.textContent=text;if(b)b.style.width=(60+38*Math.min(1,part)).toFixed(1)+'%';};
  // The regular viewer creates the controls/UI first; geometry patches follow it.
  window.addEventListener('road-viewer-ready',async()=>{try{
   const viewer=window.roadViewer;THREE=viewer.THREE;loader=new THREE.ObjectLoader();
@@ -53,7 +55,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
   let loaded=0;
   for(const path of manifest.patches){
    await visible();
-   loading.hidden=false;loading.style.top='auto';loading.style.bottom='100px';loading.textContent=`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;
+   loading.textContent=`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;onScreen(loading.textContent,loaded/(manifest.patches.length+manifest.details.length));
    const patch=(await read(path)).value;
    for(const item of patch){
     const visit=async node=>{if(node.geometry)await ensure('geometries/'+node.geometry);for(const uuid of [].concat(node.material||[]))await ensure('materials/'+uuid);for(const child of node.children||[])await visit(child);};await visit(item.object);
@@ -64,7 +66,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
    window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
    await new Promise(resolve=>setTimeout(resolve,16));
   }
-  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.hidden=false;loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);}
+  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;onScreen(loading.textContent,(manifest.patches.length+i)/(manifest.patches.length+manifest.details.length));await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);}
   if(manifest.details.length)await viewer.refreshObjects();
   const actual=viewer.selection.list().length,expected=manifest.selectableObjects;
   if(expected!=null&&actual!==expected)throw new Error(`Expected ${expected} selectable objects; loaded ${actual}.`);
@@ -72,7 +74,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
   viewer.packageLoaded=true;loading.hidden=true;status.textContent=`Loaded ${loaded} patches · ${actual} selectable buildings / objects`;
   await cached.finish();viewer.packageCache=cached.stats();
   window.dispatchEvent(new CustomEvent('road-package-ready',{detail:{patches:loaded,selectableObjects:actual}}));
- }catch(error){loading.hidden=false;loading.textContent='Could not load the complete scene: '+error.message;console.error(error);}} ,{once:true});
+ }catch(error){loading.hidden=false;loading.textContent='Could not load the complete scene: '+error.message;console.error(error);window.dispatchEvent(new CustomEvent('road-package-failed'));}} ,{once:true});
  // Restore background only once its image resource has been decoded.
  if(typeof initial.scene.object.background==='string')delete initial.scene.object.background;
  delete initial.scene.object.environment;
