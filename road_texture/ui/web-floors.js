@@ -334,7 +334,22 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=clip&&v===item?cutPlanes:null;if((m.clippingPlanes?.length||0)!==(own?1:0)){m.clippingPlanes=own;m.needsUpdate=true;}else if(own)m.clippingPlanes=own;}});
   };
   const choose=async id=>{
-    const item=items.find(i=>i.id===id);if(!item||moving)return;
+    let item=items.find(i=>i.id===id);if(!item||moving)return;
+    if(item._pending){
+      const entry=catalog[info?.object_id]?.floors?.find(f=>f.id===id);
+      if(entry){
+        $('floorExplorerStatus').textContent='Loading floor…';
+        const real=await readOneFloor(entry);
+        if(item._pending){
+          real.root.position.sub(new THREE.Vector3(...origin));
+          const idx=items.indexOf(item);
+          if(idx>=0)items[idx]=real;
+          group.remove(item.root);group.add(real.root);
+          item._pending=false;
+          item=real;
+        }else{dispose(real.root,true);item=items.find(i=>i.id===id)||item;}
+      }
+    }
     flight?.abort();walking=false;clearKeys();removeOverlay();clearGhost();unit=null;chosen=item;panel.scrollTop=0;onOpen();
     saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),maxDistance:city.controls.maxDistance,near:city.camera.near,speed:{value:$('speed').value,min:$('speed').min,max:$('speed').max,step:$('speed').step}};
     // The floors above disappear; this floor and those under it stay, and this floor is cut
@@ -349,45 +364,29 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   let warm=null,warmTimer=0;
   // in the background it pauses between floors, so the page keeps drawing
   // each floor gets the city's fast ray index (picking, and the walk's floor and wall tests)
-  const readFloors=async(entry,background=false)=>{const out=[];for(const floor of entry.floors){const root=await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})));try{await city.prepareFloor?.(root);}catch{}out.push({...floor,root});if(background)await new Promise(r=>setTimeout(r,0));}return out;};
-  // ...and made ready for the graphics card: their textures uploaded and their shaders built, whole and
-  // cut as the floor view draws them (into the Look's picture when the page has one), so the first
-  // floor opened does not stop to do it
+  const readOneFloor=async floor=>{const root=await new THREE.ObjectLoader().parseAsync(await unpackScene(restoreFloorScene(floor.scene,data.floorImages||{})));try{await city.prepareFloor?.(root);}catch{}return {...floor,root};};
+  const readFloors=async(entry,background=false)=>{const out=[];for(const floor of entry.floors){out.push(await readOneFloor(floor));if(background)await new Promise(r=>setTimeout(r,0));}return out;};
   const keptShaders=[];
   const prime=async list=>{
     const r=city.renderer;if(!r?.compileAsync)return list;
     try{
       for(const i of list)i.root.traverse(n=>{for(const m of [].concat(n.material||[]))for(const v of Object.values(m))if(v?.isTexture&&!v.isRenderTargetTexture)r.initTexture?.(v);});
-      const g=new THREE.Group(),probe=city.offscreen?.()?new THREE.WebGLRenderTarget(1,1):null,plane=[new THREE.Plane(new THREE.Vector3(0,-1,0),0)],mats=new Set();
-      list.forEach(i=>g.add(i.root));g.traverse(n=>{for(const m of [].concat(n.material||[]))mats.add(m);});
-      // the unit boxes' fill and edges, and the pins, drawn over the floor (as showUnits makes them)
+      const g=new THREE.Group();
+      list.forEach(i=>g.add(i.root));
       const box=new THREE.BoxGeometry(.01,.01,.01),marks=[new THREE.Mesh(box,new THREE.MeshBasicMaterial({transparent:true,opacity:.07,depthWrite:false,depthTest:false})),new THREE.LineSegments(new THREE.EdgesGeometry(box),new THREE.LineBasicMaterial({transparent:true,opacity:.45,depthWrite:false,depthTest:false}))];
       marks.forEach(m=>{m.userData.webSelectionOverlay=true;g.add(m);});
       r.localClippingEnabled=true;
-      const build=()=>{const keep=r.getRenderTarget();if(probe)r.setRenderTarget(probe);try{return r.compileAsync(g,city.camera,city.scene);}finally{if(probe)r.setRenderTarget(keep);}};
-      await build();
-      // The cut versions: three.js builds a shader's clipping only when drawing, so the floors are
-      // drawn once, cut, into a 1 px picture: on a layer of their own (the scene's lights join it),
-      // nothing else drawn. Only where the page draws into the Look's picture (the same shaders).
-      if(probe){
-        const LAYER=31,cam=city.camera.clone(),lit=[],before=new Map([...mats].map(m=>[m,m.clippingPlanes]));   // the floors' own materials only
-        cam.layers.set(LAYER);city.scene.traverse(o=>{if(o.isLight){lit.push([o,o.layers.mask]);o.layers.enable(LAYER);}});
-        g.traverse(o=>o.layers.enable(LAYER));city.scene.add(g);
-        for(const m of mats){m.clippingPlanes=plane;m.needsUpdate=true;}
-        const keep=r.getRenderTarget(),autoShadows=r.shadowMap.autoUpdate;
-        try{r.shadowMap.autoUpdate=false;r.setRenderTarget(probe);r.render(city.scene,cam);}
-        finally{r.setRenderTarget(keep);r.shadowMap.autoUpdate=autoShadows;city.scene.remove(g);g.traverse(o=>o.layers.disable(LAYER));for(const [o,mask] of lit)o.layers.mask=mask;for(const [m,c] of before){m.clippingPlanes=c;m.needsUpdate=true;}}
-      }
-      list.forEach(i=>g.remove(i.root));probe?.dispose();for(const m of marks){g.remove(m);keptShaders.push(m.material);}   // kept: disposing them would free the shaders just built
+      await r.compileAsync(g,city.camera,city.scene);
+      list.forEach(i=>g.remove(i.root));for(const m of marks){g.remove(m);keptShaders.push(m.material);}
     }catch(error){console.warn('Floors could not be prepared ahead:',error);}
     return list;
   };
   const dropWarm=()=>{if(warm){const w=warm;warm=null;w.promise.then(list=>list?.forEach(i=>dispose(i.root,true)));}};
   const warmUp=record=>{
     if(coarse()||!record)return;const entry=catalog[record.object_id];
-    if(!entry?.floors?.length||kept?.id===record.id||warm?.id===record.id||info?.id===record.id)return;   // already read, or opening
+    if(!entry?.floors?.length||kept?.id===record.id||warm?.id===record.id||info?.id===record.id)return;
     dropWarm();if(kept&&kept.id!==record.id)forget();
-    warm={id:record.id,promise:readFloors(entry,true).then(prime).catch(()=>null)};
+    warm={id:record.id,done:false,promise:readFloors(entry,true).then(prime).then(list=>{if(warm?.id===record.id)warm.done=true;return list;}).catch(()=>null)};
   };
   const prepare=async detail=>{
     if(!canSelectBuildingFloor(detail?.id,focused,selection.isFocusing))return;
@@ -398,10 +397,43 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     forget();if(warm&&warm.id!==info.id)dropWarm();
     panel.hidden=false;$('buildingInfoPanel').hidden=true;$('floorExplorerStatus').textContent='Loading floors…';
     try{
-      let loaded=null;if(warm?.id===info.id){const w=warm;warm=null;loaded=await w.promise;}   // read in the background already
-      if(!loaded)loaded=await readFloors(entry);
-      if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}
-      items=loaded;group=new THREE.Group();items.forEach(i=>group.add(i.root));const box=new THREE.Box3().setFromObject(group),center=box.getCenter(new THREE.Vector3());origin=info.floor_origin||[center.x,box.min.y,center.z];
+      let loaded=null;
+      if(warm?.id===info.id&&warm.done){const w=warm;warm=null;loaded=await w.promise;}
+      if(loaded){
+        if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}
+        items=loaded;
+      }else if(info.floor_origin){
+        if(warm?.id===info.id)dropWarm();
+        const target=detail.floor_choice?entry.floors.find(f=>f.id===detail.floor_choice)||entry.floors[0]:floorAtHeight(entry.floors,info,detail.hit_y,selection.bounds(info.id).min.y);
+        const first=await readOneFloor(target);
+        if(token!==serial){dispose(first.root,true);return;}
+        const others=entry.floors.filter(f=>f.id!==target.id).map(f=>({...f,root:new THREE.Group(),_pending:true}));
+        items=entry.floors.map(f=>f.id===target.id?first:others.find(o=>o.id===f.id));
+        const bgLoad=async()=>{
+          for(const slot of others){
+            if(token!==serial)return;
+            if(!slot._pending)continue;
+            const real=await readOneFloor(entry.floors.find(f=>f.id===slot.id));
+            if(token!==serial){dispose(real.root,true);return;}
+            if(slot._pending){
+              real.root.position.sub(new THREE.Vector3(...origin));
+              real.root.visible=chosen?.id===slot.id;
+              const idx=items.indexOf(slot);
+              if(idx>=0)items[idx]=real;
+              group.remove(slot.root);group.add(real.root);
+              slot._pending=false;
+            }else{dispose(real.root,true);}
+            await new Promise(r=>setTimeout(r,16));
+          }
+        };
+        setTimeout(bgLoad,16);
+      }else{
+        if(warm?.id===info.id){const w=warm;warm=null;loaded=await w.promise;}
+        if(!loaded)loaded=await readFloors(entry);
+        if(token!==serial){loaded.forEach(i=>dispose(i.root,true));return;}
+        items=loaded;
+      }
+      group=new THREE.Group();items.forEach(i=>group.add(i.root));const box=new THREE.Box3().setFromObject(group),center=box.getCenter(new THREE.Vector3());origin=info.floor_origin||[center.x,box.min.y,center.z];
       items.forEach(i=>i.root.position.sub(new THREE.Vector3(...origin)));group.scale.fromArray(floorScale(info));if(info.floor_pose){group.position.fromArray(info.floor_pose.position);group.quaternion.fromArray(info.floor_pose.quaternion);}else {const bounds=selection.bounds(info.id),c=bounds.getCenter(new THREE.Vector3());group.position.set(c.x,bounds.min.y,c.z);}
       city.scene.add(group);group.updateMatrixWorld(true);$('floorExplorerSelect').replaceChildren();for(const i of items){const o=document.createElement('option');o.value=i.id;o.textContent=i.name;$('floorExplorerSelect').append(o);}
       await choose(detail.floor_choice||floorAtHeight(items,info,detail.hit_y,selection.bounds(info.id).min.y).id);
