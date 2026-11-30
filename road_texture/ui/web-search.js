@@ -44,7 +44,7 @@ export function setupBuildingSearch({selection,onFocus}) {
   let state={query:'',category:null,status:null},matches=rows,page=0,timer=null;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
-    if(on && window.innerWidth<=900){selection.clear();$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
+    if(on && window.innerWidth<=900){selection.clear();if($('lightingPanel'))$('lightingPanel').hidden=true;if($('lightingToggle'))$('lightingToggle').setAttribute('aria-expanded','false');if($('clientEditorPanel'))$('clientEditorPanel').hidden=true;if($('clientEditorToggle'))$('clientEditorToggle').setAttribute('aria-expanded','false');}
     if(on)$('buildingSearchInput').focus();
   };
   for(const [key,id,label] of [['category','buildingCategoryFilter','categories'],['status','buildingStatusFilter','statuses']]){
@@ -87,7 +87,7 @@ export function setupBuildingSearch({selection,onFocus}) {
   toggle.onclick=()=>setOpen(panel.hidden);
   listen(window,'road-building-selected',()=>{if(window.innerWidth<=900)setOpen(false);});
   listen(window,'keydown',event=>{if(event.key==='Escape')setOpen(false);});
-  for(const id of ['lightingToggle','buildingInfoToggle'])listen($(id),'click',()=>{if(window.innerWidth<=900)setOpen(false);});
+  for(const id of ['lightingToggle','clientEditorToggle','buildingInfoToggle']){const el=$(id);if(el)listen(el,'click',()=>{if(window.innerWidth<=900)setOpen(false);});}
   render();
   return {dispose:()=>{clearTimeout(timer);unlisten();},clear,setQuery:(patch={})=>{
       const next={...state,query:String(patch.query??state.query).slice(0,200)};

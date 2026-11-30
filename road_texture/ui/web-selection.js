@@ -108,7 +108,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
   let allowed=null,lastHitPoint=null,focusing=false,selectToken=0;const culled=new Set();
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
-    if(on){$('lightingPanel').hidden=true;$('lightingToggle').setAttribute('aria-expanded','false');}
+    if(on){if($('lightingPanel'))$('lightingPanel').hidden=true;if($('lightingToggle'))$('lightingToggle').setAttribute('aria-expanded','false');if($('clientEditorPanel'))$('clientEditorPanel').hidden=true;if($('clientEditorToggle'))$('clientEditorToggle').setAttribute('aria-expanded','false');}
   };
   const clear=()=>{selectToken++;focusing=false;selected=null;highlight.clear();setOpen(false);events.dispatchEvent(new EventType('road-building-cleared',{detail:null}));};
   const field=(label,value,target=fields)=>{
@@ -176,7 +176,7 @@ export function setupWebSelection({THREE,scene,camera,renderer,propertyImages={}
     $('buildingInfoHint').textContent=index.size ? 'Click a building or placed object in the scene to see its information.' : 'No selectable objects. Update view in Road Agent, then export a new HTML file to include object information.';
     setOpen(true);
   };
-  listen($('lightingToggle'),'click',clear);
+  for(const id of ['lightingToggle','clientEditorToggle']){const el=$(id);if(el)listen(el,'click',clear);}
   return {dispose:()=>{clear();unlisten();scene.remove(highlight.group);},select,clear,setInteractive:value=>{interactive=!!value;press=null;},roots:id=>index.get(id)?.roots||[],transform:id=>index.get(id)?.roots[0]?.matrixWorld.clone(),list:()=>[...index.values()].map(entity=>({...entity.info})),
     bounds:id=>index.has(id)?objectBounds(THREE,index.get(id)):null,
     filter:ids=>{allowed=ids===null?null:new Set(ids);if(selected && allowed && !allowed.has(selected.info.id))clear();
