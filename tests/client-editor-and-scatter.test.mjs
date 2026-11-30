@@ -7,7 +7,7 @@ register(`data:text/javascript,export async function resolve(s,c,n){if(s==='thre
 
 const { kelvinToRGB } = await import('../road_texture/ui/web-lighting.js');
 const { LOOK_PRESETS } = await import('../road_texture/ui/web-look.js');
-const { scatterArray, scatterAlongSpline, sampleSpline2D, lampDefinitionsForAssets, createAssetLayer, recomputeLayerItems, flattenAssetLayers } = await import('../road_texture/ui/asset-scatter.js');
+const { scatterArray, scatterAlongSpline, sampleSpline2D, lampDefinitionsForAssets, createAssetLayer, recomputeLayerItems, flattenAssetLayers, maskToWorldXZ, worldToMaskXZ } = await import('../road_texture/ui/asset-scatter.js');
 const { buildWebHTML } = await import('../road_texture/ui/web-export.js');
 
 test('kelvinToRGB converts 2000K-10000K accurately', () => {
@@ -77,8 +77,24 @@ test('createAssetLayer, recomputeLayerItems, and flattenAssetLayers support edit
 
 test('buildWebHTML includes Client Editor drawer with Sky, Weather, Lamps (2000K-10000K), Look/LUT, Materials, and Camera', () => {
   const html = buildWebHTML({ version: 1, scene: { object: {} }, camera: { fov: 50, near: 0.1, far: 1000, position: [0, 10, 10], target: [0, 0, 0], navigation: {} } }, {});
-  for (const id of ['clientEditorToggle', 'clientEditorPanel', 'lightingPanel', 'skyPreset', 'ceWeatherMode', 'ceWeatherDensity', 'lampPower', 'ceLampTemp', 'ceLookPreset', 'ceMatSelect', 'ceCamFov']) {
+  for (const id of ['clientEditorToggle', 'clientEditorPanel', 'lightingPanel', 'skyPreset', 'ceWeatherMode', 'ceWeatherDensity', 'lampPower', 'ceLampTemp', 'ceLookPreset', 'ceMatSelect', 'ceMatPackage', 'ceCamFov']) {
     assert.ok(html.includes(`id="${id}"`), `expected #${id} in exported HTML`);
   }
   assert.ok(html.includes('min="2000" max="10000"'), 'expected 2000K-10000K range on Kelvin slider');
+});
+
+test('maskToWorldXZ and worldToMaskXZ preserve exact imported scene plan origin (x0, z0) and autoY snaps to surface', () => {
+  const planMask = { width: 1000, height: 800, plan: { x0: -120, z0: 45, mpp: 0.5 } };
+  const [wx, wz] = maskToWorldXZ(300, 200, planMask, 1.1);
+  assert.equal(wx, -120 + 300 * 0.5);
+  assert.equal(wz, 45 + 200 * 0.5);
+  assert.deepEqual(worldToMaskXZ(wx, wz, planMask, 1.1), [300, 200]);
+
+  const roadMask = { width: 400, height: 200 };
+  assert.deepEqual(maskToWorldXZ(250, 100, roadMask, 2.0), [100, 0]);
+  assert.deepEqual(worldToMaskXZ(100, 0, roadMask, 2.0), [250, 100]);
+
+  const layer = createAssetLayer({ kind: 'street_lamp', mode: 'individual', autoY: true, y: 0.2, points: [[wx, wz]] });
+  const defs = lampDefinitionsForAssets(flattenAssetLayers([layer]), () => 3.5);
+  assert.deepEqual(defs[0].slice(0, 3), [wx, 3.7, wz]);
 });

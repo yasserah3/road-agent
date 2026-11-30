@@ -2233,7 +2233,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   addEventListener('html-scene-map',()=>{const count=window.linkedSceneMap?.objects?.length||0;htmlMapPanel.hidden=!count;htmlMapPanel.querySelector('[data-count]').textContent=count;if(!S.gen.mask&&count)showLinkedPlan();else{linkedPlanShown=false;scheduleOverlay();}});
   function drawHTMLObjects(ctx,v){
     if(!linkedMapVisible)return;const data=window.linkedSceneMap;if(!data)return;
-    const frame=S.gen.mask?{x:-S.gen.mask.width*mppMask()/2,z:-S.gen.mask.height*mppMask()/2,width:S.gen.mask.width*mppMask(),depth:S.gen.mask.height*mppMask(),pixelsW:S.gen.mask.width,pixelsH:S.gen.mask.height}:linkedPlanFrame;if(!frame)return;
+    const m=S.gen.mask,sc=mppMask();
+    const frame=m?(m.plan?{x:m.plan.x0,z:m.plan.z0,width:m.width*m.plan.mpp,depth:m.height*m.plan.mpp,pixelsW:m.width,pixelsH:m.height}:{x:-m.width*sc/2,z:-m.height*sc/2,width:m.width*sc,depth:m.height*sc,pixelsW:m.width,pixelsH:m.height}):linkedPlanFrame;if(!frame)return;
     const labels=[];for(const object of data.objects){const b=object.bounds,p=data.projectPoint([b[0],b[1]],frame),q=data.projectPoint([b[2],b[3]],frame);if(!inView(v,[...p,...q]))continue;const x=p[0]*v.k+v.ox,y=p[1]*v.k+v.oy,w=(q[0]-p[0])*v.k,h=(q[1]-p[1])*v.k;ctx.fillStyle='rgba(67,191,235,.23)';ctx.strokeStyle='#63d3ff';ctx.lineWidth=Math.max(1,v.dpr);ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);if(w>35*v.dpr&&h>16*v.dpr)labels.push([x+w/2,y+h/2,Math.max(9*v.dpr,Math.min(13*v.dpr,w/8)),object.name,'#e8f9ff']);}overlayLabels(ctx,labels,.2);
   }
   function drawOverlay(){
@@ -2267,9 +2268,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     drawSceneAssetsOn(ctx, v);
   }
   function drawSceneAssetsOn(ctx, v){
-    const m = S.gen.mask; if(!m) return;
-    const sc = mppMask(), hw = m.width / 2, hh = m.height / 2;
-    const toPx = (x, z) => [(x / sc + hw) * v.k + v.ox, (z / sc + hh) * v.k + v.oy];
+    const m = S.gen.mask, lf = !m && linkedPlanShown ? linkedPlanFrame : null;
+    if(!m && !lf) return;
+    if(!window.AssetScatter?.worldToMaskXZ) return;
+    const sc = m ? mppMask() : (lf.width / lf.pixelsW);
+    const toPx = (x, z) => {
+      const mp = window.AssetScatter.worldToMaskXZ(x, z, m, sc, lf) || [0, 0];
+      return [mp[0] * v.k + v.ox, mp[1] * v.k + v.oy];
+    };
     const items = window.roadSceneAssets || [], kinds = window.AssetScatter?.ASSET_KINDS || {};
     const selId = window.roadSelectedAssetLayer;
     for(const it of items){
@@ -6795,7 +6801,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     if ($('#btnGaFinish')) $('#btnGaFinish').onclick = () => {
       if (window.__gaSpline.length < 2 || !window.AssetScatter) return;
       const layer = window.AssetScatter.createAssetLayer({
-        kind: $('#gaAssetKind').value, mode: 'spline',
+        kind: $('#gaAssetKind').value, mode: 'spline', autoY: true,
         count: Number($('#gaCount').value) || 5, points: window.__gaSpline,
       });
       window.__gaSpline = []; gaActive = false;
@@ -6814,9 +6820,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     };
 
     $('#genVp').addEventListener('pointerdown', e => {
-      if (!S.gen.mask || !window.AssetScatter) return;
-      const [mx, my] = toMask(e), sc = mppMask();
-      const wx = (mx - S.gen.mask.width / 2) * sc, wz = (my - S.gen.mask.height / 2) * sc;
+      const m = S.gen.mask, lf = !m && linkedPlanShown ? linkedPlanFrame : null;
+      if ((!m && !lf) || !window.AssetScatter?.maskToWorldXZ) return;
+      const [mx, my] = toMask(e), sc = m ? mppMask() : (lf.width / lf.pixelsW);
+      const wp = window.AssetScatter.maskToWorldXZ(mx, my, m, sc, lf);
+      if (!wp) return;
+      const [wx, wz] = wp;
       if (!gaActive) {
         if (e.button === 0 && (window.roadSceneAssets || []).length) {
           let best = null, bestD = Math.max(3, 10 * sc);
@@ -6832,13 +6841,13 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       e.stopPropagation(); e.preventDefault();
       const mode = $('#gaScatterMode').value, kind = $('#gaAssetKind').value;
       if (mode === 'individual') {
-        const layer = window.AssetScatter.createAssetLayer({ kind, mode: 'individual', points: [[wx, wz]] });
+        const layer = window.AssetScatter.createAssetLayer({ kind, mode: 'individual', autoY: true, points: [[wx, wz]] });
         commitLayers([...window.roadAssetLayers, layer], layer.id);
       } else if (mode === 'array') {
         if (!gaArrayStart) { gaArrayStart = [wx, wz]; syncGaUI(); }
         else {
           const layer = window.AssetScatter.createAssetLayer({
-            kind, mode: 'array', count: Number($('#gaCount').value) || 5, gap: Number($('#gaGap').value) || 18,
+            kind, mode: 'array', autoY: true, count: Number($('#gaCount').value) || 5, gap: Number($('#gaGap').value) || 18,
             points: [gaArrayStart, [wx, wz]],
           });
           gaArrayStart = null; gaActive = false;

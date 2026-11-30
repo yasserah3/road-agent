@@ -109,6 +109,7 @@ export function recomputeLayerItems(layer) {
       x: it.x + ox,
       y,
       z: it.z + oz,
+      autoY: !!layer.autoY,
       dx,
       dz,
       angle: Math.atan2(-dz, dx),
@@ -117,7 +118,7 @@ export function recomputeLayerItems(layer) {
   return layer;
 }
 
-export function createAssetLayer({ id, name, kind = 'street_lamp', mode = 'individual', count = 5, gap = 18, points = [], y = 0, rotationDeg = 0, offsetX = 0, offsetZ = 0 }) {
+export function createAssetLayer({ id, name, kind = 'street_lamp', mode = 'individual', count = 5, gap = 18, points = [], y = 0, autoY = false, rotationDeg = 0, offsetX = 0, offsetZ = 0 }) {
   const label = (ASSET_KINDS[kind] || ASSET_KINDS.street_lamp).label;
   const layer = {
     id: id || ('asset_' + Math.random().toString(36).slice(2, 9)),
@@ -128,6 +129,7 @@ export function createAssetLayer({ id, name, kind = 'street_lamp', mode = 'indiv
     gap: Math.max(0.5, Number(gap) || 18),
     points: points.map(p => [Number(p[0]) || 0, Number(p[1]) || 0]),
     y: Number(y) || 0,
+    autoY: !!autoY,
     rotationDeg: Number(rotationDeg) || 0,
     offsetX: Number(offsetX) || 0,
     offsetZ: Number(offsetZ) || 0,
@@ -139,23 +141,59 @@ export function createAssetLayer({ id, name, kind = 'street_lamp', mode = 'indiv
 export function flattenAssetLayers(layers) {
   const out = [];
   for (const l of layers || []) {
-    for (const it of l.items || []) out.push({ ...it, layerId: l.id });
+    for (const it of l.items || []) out.push({ ...it, autoY: it.autoY ?? !!l.autoY, layerId: l.id });
   }
   return out;
 }
 
-export function lampDefinitionsForAssets(items) {
+export function maskToWorldXZ(mx, my, mask, mppFallback = 1.1, linkedFrame = null) {
+  if (mask?.plan) {
+    return [mask.plan.x0 + mx * mask.plan.mpp, mask.plan.z0 + my * mask.plan.mpp];
+  }
+  if (mask) {
+    const sc = Number(mppFallback) || 1.1;
+    return [(mx - mask.width / 2) * sc, (my - mask.height / 2) * sc];
+  }
+  if (linkedFrame) {
+    return [
+      linkedFrame.x + (mx / linkedFrame.pixelsW) * linkedFrame.width,
+      linkedFrame.z + (my / linkedFrame.pixelsH) * linkedFrame.depth,
+    ];
+  }
+  return null;
+}
+
+export function worldToMaskXZ(wx, wz, mask, mppFallback = 1.1, linkedFrame = null) {
+  if (mask?.plan) {
+    return [(wx - mask.plan.x0) / mask.plan.mpp, (wz - mask.plan.z0) / mask.plan.mpp];
+  }
+  if (mask) {
+    const sc = Number(mppFallback) || 1.1;
+    return [wx / sc + mask.width / 2, wz / sc + mask.height / 2];
+  }
+  if (linkedFrame) {
+    return [
+      ((wx - linkedFrame.x) / linkedFrame.width) * linkedFrame.pixelsW,
+      ((wz - linkedFrame.z) / linkedFrame.depth) * linkedFrame.pixelsH,
+    ];
+  }
+  return null;
+}
+
+export function lampDefinitionsForAssets(items, surfaceAt = null) {
   const out = [];
   for (const it of items || []) {
     const spec = ASSET_KINDS[it.kind] || ASSET_KINDS.street_lamp;
     if (!spec.light) continue;
     const dx = it.dx ?? Math.cos(it.angle || 0), dz = it.dz ?? -Math.sin(it.angle || 0);
-    out.push([it.x, it.y || 0, it.z, dx, dz]);
-    if (spec.double) out.push([it.x, it.y || 0, it.z, -dx, -dz]);
+    const baseY = it.autoY && typeof surfaceAt === 'function' ? surfaceAt(it.x, it.z) : 0;
+    const y = baseY + (it.y || 0);
+    out.push([it.x, y, it.z, dx, dz]);
+    if (spec.double) out.push([it.x, y, it.z, -dx, -dz]);
   }
   return out;
 }
 
 if (typeof window !== 'undefined') {
-  window.AssetScatter = { ASSET_KINDS, catmullRomPoint, sampleSpline2D, scatterArray, scatterAlongSpline, createAssetLayer, recomputeLayerItems, flattenAssetLayers, lampDefinitionsForAssets };
+  window.AssetScatter = { ASSET_KINDS, catmullRomPoint, sampleSpline2D, scatterArray, scatterAlongSpline, createAssetLayer, recomputeLayerItems, flattenAssetLayers, maskToWorldXZ, worldToMaskXZ, lampDefinitionsForAssets };
 }
