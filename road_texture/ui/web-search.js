@@ -44,7 +44,7 @@ export function setupBuildingSearch({selection,onFocus}) {
   let state={query:'',category:null,status:null},matches=rows,page=0,timer=null;
   const setOpen=on=>{
     panel.hidden=!on;toggle.setAttribute('aria-expanded',String(on));
-    if(on && window.innerWidth<=900){selection.clear();if($('lightingPanel'))$('lightingPanel').hidden=true;if($('lightingToggle'))$('lightingToggle').setAttribute('aria-expanded','false');if($('clientEditorPanel'))$('clientEditorPanel').hidden=true;if($('clientEditorToggle'))$('clientEditorToggle').setAttribute('aria-expanded','false');}
+    if(on && window.innerWidth<=900){selection.clear();const ce=$('clientEditorPanel'),lp=$('lightingPanel');if(ce){ce.hidden=true;$('clientEditorToggle')?.setAttribute('aria-expanded','false');}if(lp&&!ce?.contains?.(lp))lp.hidden=true;$('lightingToggle')?.setAttribute('aria-expanded','false');}
     if(on)$('buildingSearchInput').focus();
   };
   for(const [key,id,label] of [['category','buildingCategoryFilter','categories'],['status','buildingStatusFilter','statuses']]){
