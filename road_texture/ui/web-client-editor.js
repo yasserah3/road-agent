@@ -18,9 +18,11 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   // Section tabs inside Client Editor (one active section at a time keeps the UI clean & uncluttered)
   const tabs = [...panel.querySelectorAll('[data-ce-tab]')];
   const panes = [...panel.querySelectorAll('[data-ce-pane]')];
+  let onMaterialsShown = null;
   const showTab = name => {
     for (const b of tabs) b.setAttribute('aria-pressed', String(b.dataset.ceTab === name));
     for (const p of panes) p.hidden = p.dataset.cePane !== name;
+    if (name === 'materials') onMaterialsShown?.();
   };
   for (const b of tabs) b.onclick = () => showTab(b.dataset.ceTab);
   showTab('sky');
@@ -105,19 +107,52 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   if (lookReset) lookReset.onclick = () => { if (lookSelect) lookSelect.value = 'neutral'; applyLookPatch(initialLook); };
   syncLookUI();
 
-  // --- Materials ---
-  const matSelect = $('ceMatSelect'), matColor = $('ceMatColor'), matRough = $('ceMatRoughness'),
+  // --- Materials & Per-Object Material Packages ---
+  const matSelect = $('ceMatSelect'), matPkgRow = $('ceMatPackageRow'), matPkgSelect = $('ceMatPackage'),
+    matColor = $('ceMatColor'), matRough = $('ceMatRoughness'),
     matMetal = $('ceMatMetalness'), matEmissive = $('ceMatEmissive'), matReset = $('ceMatReset');
   const materials = [];
   const originals = new WeakMap();
+  const baseMeshes = new WeakMap();
+  const origUVs = new WeakMap();
+  const activePackageChoice = new Map();
+  let packagesByObject = new Map();
+
+  const findRoadObject = node => {
+    for (let p = node; p; p = p.parent) {
+      if (p.userData?.road_object) return p.userData.road_object;
+    }
+    return null;
+  };
+  const collectPackages = () => {
+    packagesByObject = new Map();
+    const pkgRoot = scene.getObjectByName('__rta_material_packages__');
+    if (!pkgRoot) return;
+    pkgRoot.traverse(n => {
+      const oid = n.userData?.rta_package_for;
+      const meta = n.userData?.rta_package_mat;
+      const mat = Array.isArray(n.material) ? n.material[0] : n.material;
+      if (!oid || !meta || !mat) return;
+      if (!packagesByObject.has(oid)) packagesByObject.set(oid, []);
+      packagesByObject.get(oid).push({ ...meta, mat });
+    });
+  };
   const collectMaterials = () => {
+    collectPackages();
     materials.length = 0;
     const seen = new Set();
+    const pkgRoot = scene.getObjectByName('__rta_material_packages__');
     scene.traverse(o => {
       if (!o.isMesh || o.userData?.webSelectionOverlay || o.name === 'WeatherRain') return;
-      for (const m of [].concat(o.material || [])) {
-        if (!m || seen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) continue;
-        seen.add(m);
+      if (pkgRoot && (o === pkgRoot || pkgRoot.contains(o))) return;
+      const ro = findRoadObject(o);
+      const objectId = ro?.object_id || ro?.id || '';
+      const objName = (ro?.properties?.name || ro?.name || o.name || '').trim();
+      const arr = Array.isArray(o.material) ? o.material : [o.material];
+      arr.forEach((m, slotIdx) => {
+        if (!m || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial || m.color)) return;
+        const baseMat = baseMeshes.get(m) || m;
+        const key = `${objectId}::${baseMat.uuid}`;
         if (!originals.has(m)) {
           originals.set(m, {
             color: m.color ? m.color.getHex() : 0xffffff,
@@ -126,9 +161,16 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
             emissiveIntensity: m.emissiveIntensity ?? 0,
           });
         }
-        const label = (m.name || o.name || 'Material').trim();
-        materials.push({ m, label });
-      }
+        let entry = seen.has(key) ? materials.find(x => x.key === key) : null;
+        if (!entry) {
+          const matName = (m.name || 'Material').trim();
+          const label = objName && objName !== matName ? `${objName} · ${matName}` : matName;
+          entry = { key, m, baseMat, objectId, label, refs: [] };
+          seen.add(key);
+          materials.push(entry);
+        }
+        entry.refs.push({ mesh: o, slotIdx, isArray: Array.isArray(o.material), originalMat: baseMat });
+      });
     });
     if (matSelect) {
       const prev = matSelect.value;
@@ -142,21 +184,81 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
       if (prev && Number(prev) < materials.length) matSelect.value = prev;
     }
   };
+  const applyPackageToEntry = (entry, pkgId) => {
+    if (!entry) return;
+    const pkgs = entry.objectId ? (packagesByObject.get(entry.objectId) || []) : [];
+    const chosen = pkgId ? pkgs.find(p => p.id === pkgId) : null;
+    const nextMat = chosen ? chosen.mat.clone() : entry.baseMat;
+    if (!originals.has(nextMat)) {
+      originals.set(nextMat, {
+        color: nextMat.color ? nextMat.color.getHex() : 0xffffff,
+        roughness: nextMat.roughness ?? 0.5,
+        metalness: nextMat.metalness ?? 0,
+        emissiveIntensity: nextMat.emissiveIntensity ?? 0,
+      });
+    }
+    if (chosen) baseMeshes.set(nextMat, entry.baseMat);
+    for (const ref of entry.refs) {
+      const geo = ref.mesh.geometry;
+      const uv = geo?.getAttribute?.('uv');
+      if (uv) {
+        if (!origUVs.has(geo)) origUVs.set(geo, new Float32Array(uv.array));
+        const baseArr = origUVs.get(geo);
+        if (chosen?.kind === 'udim' && chosen.columns && chosen.rows) {
+          const groups = geo.groups?.length ? geo.groups : [{ start: 0, count: uv.count, materialIndex: 0 }];
+          uv.array.set(baseArr);
+          for (const g of groups) {
+            if (g.materialIndex !== ref.slotIdx) continue;
+            const end = Math.min(uv.count, g.start + g.count);
+            for (let i = g.start; i < end; i++) {
+              uv.setXY(i, baseArr[i * 2] / chosen.columns, (baseArr[i * 2 + 1] + chosen.rows - 1) / chosen.rows);
+            }
+          }
+          uv.needsUpdate = true;
+        } else {
+          uv.array.set(baseArr);
+          uv.needsUpdate = true;
+        }
+      }
+      if (ref.isArray) ref.mesh.material[ref.slotIdx] = nextMat;
+      else ref.mesh.material = nextMat;
+    }
+    entry.m = nextMat;
+    activePackageChoice.set(entry.key, pkgId || '');
+  };
   const syncMatUI = () => {
     const entry = materials[Number(matSelect?.value || 0)];
     const m = entry?.m;
     const disabled = !m;
     for (const el of [matColor, matRough, matMetal, matEmissive, matReset]) if (el) el.disabled = disabled;
+    if (matPkgRow && matPkgSelect) {
+      const pkgs = entry?.objectId ? (packagesByObject.get(entry.objectId) || []) : [];
+      matPkgRow.hidden = !pkgs.length;
+      if (pkgs.length) {
+        matPkgSelect.replaceChildren(new Option('Original material', ''), ...pkgs.map(p => new Option(`${p.name} (${p.kind})`, p.id)));
+        matPkgSelect.value = activePackageChoice.get(entry.key) || '';
+      }
+    }
     if (!m) return;
     if (matColor && m.color) matColor.value = '#' + m.color.getHexString();
     if (matRough) { matRough.value = m.roughness ?? 0.5; $('ceMatRoughnessVal').textContent = Number(matRough.value).toFixed(2); }
     if (matMetal) { matMetal.value = m.metalness ?? 0; $('ceMatMetalnessVal').textContent = Number(matMetal.value).toFixed(2); }
     if (matEmissive) { matEmissive.value = m.emissiveIntensity ?? 0; $('ceMatEmissiveVal').textContent = Number(matEmissive.value).toFixed(2); }
   };
+  onMaterialsShown = () => { collectMaterials(); syncMatUI(); };
   if (matSelect) {
     collectMaterials();
     syncMatUI();
     matSelect.onchange = syncMatUI;
+    if (matPkgSelect) {
+      matPkgSelect.onchange = () => {
+        const entry = materials[Number(matSelect.value)];
+        if (!entry) return;
+        applyPackageToEntry(entry, matPkgSelect.value);
+        syncMatUI();
+        onGradeChange?.();
+      };
+    }
     matColor.oninput = () => {
       const m = materials[Number(matSelect.value)]?.m;
       if (m?.color) { m.color.set(matColor.value); m.needsUpdate = true; onGradeChange?.(); }
@@ -174,7 +276,10 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
       if (m) { m.emissiveIntensity = Number(matEmissive.value); $('ceMatEmissiveVal').textContent = Number(matEmissive.value).toFixed(2); onGradeChange?.(); }
     };
     matReset.onclick = () => {
-      const m = materials[Number(matSelect.value)]?.m, orig = m && originals.get(m);
+      const entry = materials[Number(matSelect.value)];
+      if (!entry) return;
+      if (activePackageChoice.get(entry.key)) applyPackageToEntry(entry, '');
+      const m = entry.m, orig = m && originals.get(m);
       if (!m || !orig) return;
       if (m.color) m.color.setHex(orig.color);
       m.roughness = orig.roughness; m.metalness = orig.metalness; m.emissiveIntensity = orig.emissiveIntensity;
