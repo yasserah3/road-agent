@@ -63,6 +63,7 @@ import { setupShotsPanel } from './shots-panel.js';
 import { cameraPath, recordVideo } from './web-video.js';
 import { upscaleCanvas } from './ai-upscale.js';
 import { tracerUvSets } from './web-still-render.js';
+import { ASSET_KINDS, scatterArray, scatterAlongSpline, sampleSpline2D, lampDefinitionsForAssets } from './asset-scatter.js';
 
 const $ = s => document.querySelector(s);
 const host = $('#view3d'), msg = $('#view3dMsg');
@@ -942,11 +943,14 @@ function glowTexture(){
   return t;
 }
 
+let baseLampDefs = [];
 function buildLamps(list){
+  baseLampDefs = list || [];
+  const merged = [...baseLampDefs, ...lampDefinitionsForAssets(window.roadSceneAssets || [])];
   if(lamps){ scene.remove(lamps.group); lamps.group.traverse(o => { if(o.geometry) o.geometry.dispose(); }); }
   lamps = null;
-  if(!list || !list.length) return;
-  const n = list.length, { metal, head } = lampGeometry();
+  if(!merged.length) return;
+  const n = merged.length, { metal, head } = lampGeometry();
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x3b3f44, metalness: 0.7, roughness: 0.45 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffd49a, emissiveIntensity: 0, roughness: 0.3 });
   bakePatch(metalMat); bakePatch(headMat);                            // the walls' bake lights them too
@@ -957,7 +961,7 @@ function buildLamps(list){
   const glows = new THREE.InstancedMesh(new THREE.PlaneGeometry(18, 18).rotateX(-Math.PI / 2), glowMat, n);
   glows.renderOrder = 2;
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const items = list.map(([x, y, z, dx, dz], i) => {
+  const items = merged.map(([x, y, z, dx, dz], i) => {
     q.setFromAxisAngle(up, Math.atan2(-dz, dx));                    // the arm (local +X) reaches over the road
     m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
     poles.setMatrixAt(i, m); heads.setMatrixAt(i, m);
@@ -4735,3 +4739,106 @@ function setClip(change){
 $('#clipMode')?.addEventListener('change',()=>{const mode=$('#clipMode').value;setClip(mode==='manual'&&sceneDepth.clip.mode==='auto'?{mode,near:+camera.near.toFixed(3)||1,far:Math.round(camera.far)}:{mode});});
 $('#clipNear')?.addEventListener('change',()=>setClip({near:+$('#clipNear').value}));
 $('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value}));
+
+// --- 3D Tab Scene assets (Individual / Array / Spline on layout or generated scene) ---
+{
+  const STORAGE_KEY = 'rta.sceneAssets';
+  let v3Active = false, v3ArrayStart = null, v3Spline = [], v3Down = null, previewGroup = null;
+  const syncAssets = list => {
+    window.roadSceneAssets = list;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
+    window.dispatchEvent(new CustomEvent('road-assets-changed'));
+  };
+  const drawSplinePreview = () => {
+    if (previewGroup) { scene.remove(previewGroup); previewGroup.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); previewGroup = null; }
+    if (!v3Spline.length) return;
+    previewGroup = new THREE.Group(); previewGroup.name = 'AssetSplinePreview';
+    const dotGeo = new THREE.SphereGeometry(0.45, 12, 8), dotMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+    for (const p of v3Spline) {
+      const d = new THREE.Mesh(dotGeo, dotMat); d.position.set(p[0], (p[2] || 0) + 0.35, p[1]); previewGroup.add(d);
+    }
+    if (v3Spline.length >= 2) {
+      const pts2d = sampleSpline2D(v3Spline.map(p => [p[0], p[1]]), 16);
+      const yBase = v3Spline[0][2] || 0;
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts2d.map(q => new THREE.Vector3(q[0], yBase + 0.25, q[1])));
+      previewGroup.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x22d3ee })));
+    }
+    scene.add(previewGroup);
+  };
+  const syncV3UI = () => {
+    const mode = $('#v3ScatterMode')?.value || 'individual';
+    if ($('#v3AssetCountRow')) $('#v3AssetCountRow').hidden = mode === 'individual';
+    if ($('#v3AssetGapRow')) $('#v3AssetGapRow').hidden = mode === 'individual';
+    if ($('#btnV3AssetPlace')) {
+      $('#btnV3AssetPlace').setAttribute('aria-pressed', String(v3Active));
+      $('#btnV3AssetPlace').textContent = v3Active ? (mode === 'spline' ? 'Drawing spline…' : 'Placing… (click 3D)') : 'Place / Draw on layout';
+    }
+    if ($('#btnV3AssetFinish')) $('#btnV3AssetFinish').hidden = !(v3Active && mode === 'spline' && v3Spline.length >= 2);
+    const n = (window.roadSceneAssets || []).length;
+    if ($('#v3AssetCountLabel')) $('#v3AssetCountLabel').textContent = n ? `${n} placed` : '';
+    if ($('#v3AssetNote')) $('#v3AssetNote').textContent = v3Active
+      ? (mode === 'individual' ? 'Click on the 3D layout to place an asset.'
+        : mode === 'array' ? (v3ArrayStart ? 'Click a second point on the layout to set array direction.' : 'Click the start point on the layout.')
+        : `Click points along the path (${v3Spline.length} points), then press Finish spline.`)
+      : (n ? `${n} placed asset${n === 1 ? '' : 's'} active in scene & HTML export.` : '');
+  };
+  window.addEventListener('road-assets-changed', () => {
+    buildLamps(baseLampDefs);
+    syncV3UI();
+  });
+  $('#v3ScatterMode')?.addEventListener('change', () => { v3ArrayStart = null; v3Spline = []; drawSplinePreview(); syncV3UI(); });
+  $('#btnV3AssetPlace')?.addEventListener('click', () => { v3Active = !v3Active; v3ArrayStart = null; v3Spline = []; drawSplinePreview(); syncV3UI(); });
+  $('#btnV3AssetFinish')?.addEventListener('click', () => {
+    if (v3Spline.length < 2) return;
+    const y = v3Spline[0][2] || 0;
+    const items = scatterAlongSpline(v3Spline.map(p => [p[0], p[1]]), {
+      kind: $('#v3AssetKind').value, count: Number($('#v3AssetCount').value) || 0, gap: Number($('#v3AssetGap').value) || 18, y,
+    });
+    v3Spline = []; v3Active = false; drawSplinePreview();
+    syncAssets([...(window.roadSceneAssets || []), ...items]);
+  });
+  $('#btnV3AssetUndo')?.addEventListener('click', () => {
+    const list = (window.roadSceneAssets || []).slice(0, -1);
+    syncAssets(list);
+  });
+  $('#btnV3AssetClear')?.addEventListener('click', () => {
+    v3ArrayStart = null; v3Spline = []; v3Active = false; drawSplinePreview();
+    syncAssets([]);
+  });
+  const rayHit = e => {
+    if (!renderer) return null;
+    const r = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera({ x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1 }, camera);
+    const targets = [world, ground].filter(Boolean);
+    const hit = ray.intersectObjects(targets, true)[0];
+    if (hit) return hit.point;
+    const pt = new THREE.Vector3();
+    return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), pt);
+  };
+  document.querySelector('#pane-view3d')?.addEventListener('pointerdown', e => {
+    if (v3Active && e.target === renderer?.domElement && e.button === 0) v3Down = [e.clientX, e.clientY];
+  });
+  document.querySelector('#pane-view3d')?.addEventListener('pointerup', e => {
+    if (!v3Active || !v3Down || e.target !== renderer?.domElement) return;
+    const [sx, sy] = v3Down; v3Down = null;
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 5) return;
+    const pt = rayHit(e); if (!pt) return;
+    const mode = $('#v3ScatterMode').value, kind = $('#v3AssetKind').value;
+    if (mode === 'individual') {
+      syncAssets([...(window.roadSceneAssets || []), { kind, x: pt.x, y: pt.y, z: pt.z, dx: 1, dz: 0, angle: 0 }]);
+    } else if (mode === 'array') {
+      if (!v3ArrayStart) { v3ArrayStart = [pt.x, pt.z, pt.y]; syncV3UI(); }
+      else {
+        const items = scatterArray([v3ArrayStart[0], v3ArrayStart[1]], [pt.x - v3ArrayStart[0], pt.z - v3ArrayStart[1]], {
+          kind, count: Number($('#v3AssetCount').value) || 5, gap: Number($('#v3AssetGap').value) || 18, y: v3ArrayStart[2],
+        });
+        v3ArrayStart = null; v3Active = false;
+        syncAssets([...(window.roadSceneAssets || []), ...items]);
+      }
+    } else if (mode === 'spline') {
+      v3Spline.push([pt.x, pt.z, pt.y]);
+      drawSplinePreview(); syncV3UI();
+    }
+  });
+  syncV3UI();
+}

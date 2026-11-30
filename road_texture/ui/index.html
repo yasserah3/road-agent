@@ -697,6 +697,20 @@
             <div id="pkgList"></div>
             <button class="btn secondary" id="btnCreatePkg">Create package</button>
           </div>
+          <div id="genAssetScatter" style="margin-top:12px;border-top:1px solid var(--line);padding-top:8px">
+            <div style="font-size:12.5px;font-weight:600">Scene assets <small id="gaCountLabel" style="color:var(--muted);font-weight:400"></small></div>
+            <div class="note" style="margin-top:2px">Place light-emitting street lamps or bollards individually, as an array (count + gap), or along a drawn spline.</div>
+            <div class="field"><label for="gaAssetKind">Asset</label><select id="gaAssetKind"><option value="street_lamp">Street lamp</option><option value="double_lamp">Double street lamp</option><option value="bollard">Bollard light</option></select></div>
+            <div class="field"><label for="gaScatterMode">Scatter</label><select id="gaScatterMode"><option value="individual">Individual</option><option value="array">Array (count &amp; gap)</option><option value="spline">Spline (draw path)</option></select></div>
+            <div class="field" id="gaCountRow" hidden><label for="gaCount">Number</label><input type="number" id="gaCount" value="5" min="0" max="500" step="1" title="0 in Spline mode fills the whole spline by Gap"></div>
+            <div class="field" id="gaGapRow" hidden><label for="gaGap">Gap (m)</label><input type="number" id="gaGap" value="18" min="0.5" max="500" step="0.5"></div>
+            <div class="btn-row">
+              <button class="btn secondary toggle" id="btnGaStart" aria-pressed="false" title="Click on the map to place assets or draw a spline">Place / Draw</button>
+              <button class="btn secondary" id="btnGaFinish" hidden>Finish spline</button>
+              <button class="btn secondary" id="btnGaClear">Clear</button>
+            </div>
+            <div class="note" id="gaInfo"></div>
+          </div>
           <div id="objPlHost"><div id="plBox" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px">
             <div style="font-size:12.5px;font-weight:600;margin-bottom:6px" id="plTitle">Placement</div>
             <div id="autoBox" hidden>
@@ -1208,6 +1222,25 @@
           <div class="note" id="mobileExportNote" role="status"></div>
           <div id="mobileExportResult" hidden style="display:grid;grid-template-columns:auto 1fr auto;gap:6px 8px;align-items:center;margin-top:6px;font-size:12px"><b>URL :</b><code id="mobileUrl" style="overflow-wrap:anywhere;user-select:all"></code><button class="btn secondary" type="button" id="mobileCopyUrl">Copy</button><b>Path :</b><code id="mobilePath" style="overflow-wrap:anywhere;user-select:all"></code><button class="btn secondary" type="button" id="mobileCopyPath">Copy</button></div>
           <div class="note" id="scene3dNote">Builds the last generated texture in 3D: streets and inner streets, sidewalks and kerbs, blocks and your objects, with the 3D model settings of the Generate tab, and street lamps along the sidewalks.</div>
+        </div>
+      </section>
+      <section class="panel" id="view3dAssetPanel">
+        <div class="panel-h">Scene assets <small id="v3AssetCountLabel"></small></div>
+        <div class="panel-b">
+          <div class="note" style="margin:0 0 6px">Scatter light-emitting street lamps on the scene or imported layout individually, in an array, or along a drawn spline.</div>
+          <div class="field"><label for="v3AssetKind">Asset</label><select id="v3AssetKind"><option value="street_lamp">Street lamp</option><option value="double_lamp">Double street lamp</option><option value="bollard">Bollard light</option></select></div>
+          <div class="field"><label for="v3ScatterMode">Scatter</label><select id="v3ScatterMode"><option value="individual">Individual</option><option value="array">Array (count &amp; gap)</option><option value="spline">Spline (draw path)</option></select></div>
+          <div class="field" id="v3AssetCountRow" hidden><label for="v3AssetCount">Number</label><input type="number" id="v3AssetCount" value="5" min="0" max="500" step="1" title="0 in Spline mode fills the whole spline by Gap"></div>
+          <div class="field" id="v3AssetGapRow" hidden><label for="v3AssetGap">Gap (m)</label><input type="number" id="v3AssetGap" value="18" min="0.5" max="500" step="0.5"></div>
+          <div class="btn-row">
+            <button class="btn secondary toggle" id="btnV3AssetPlace" aria-pressed="false" title="Click on the 3D layout to place assets or draw a spline">Place / Draw on layout</button>
+            <button class="btn secondary" id="btnV3AssetFinish" hidden>Finish spline</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn secondary" id="btnV3AssetUndo">Undo</button>
+            <button class="btn secondary" id="btnV3AssetClear">Clear</button>
+          </div>
+          <div class="note" id="v3AssetNote"></div>
         </div>
       </section>
       <section class="panel">
@@ -1785,6 +1818,7 @@
 } }
 </script>
 <link rel="stylesheet" href="studio.css">
+<script type="module" src="asset-scatter.js"></script>
 <script type="module" src="large-areas.js"></script>
 <script type="module" src="view3d.js"></script>
 <script type="module" src="foliage-optimizer.js"></script>

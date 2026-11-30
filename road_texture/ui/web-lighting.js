@@ -559,11 +559,26 @@ export function setWindowGlow(THREE, root, level = 0) {
   return applyRooms(root);
 }
 
+export function kelvinToRGB(kelvin = 3200) {
+  const t = Math.max(2000, Math.min(10000, Number(kelvin) || 3200)) / 100;
+  let r, g, b;
+  if (t <= 66) {
+    r = 255;
+    g = Math.max(0, Math.min(255, 99.4708025861 * Math.log(t) - 161.1195681661));
+    b = t <= 19 ? 0 : Math.max(0, Math.min(255, 138.5177312231 * Math.log(t - 10) - 305.0447927307));
+  } else {
+    r = Math.max(0, Math.min(255, 329.698727446 * Math.pow(t - 60, -0.1332047592)));
+    g = Math.max(0, Math.min(255, 288.1221695283 * Math.pow(t - 60, -0.0755148492)));
+    b = 255;
+  }
+  return [r / 255, g / 255, b / 255];
+}
+
 export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL,skyScheduler}) {
   const $ = id => document.getElementById(id);
   setInteriorRenderer(renderer);
   const sun = scene.children.find(o => o.isDirectionalLight);
-  if (!sun) { $('lightingToggle').hidden = true; return null; }
+  if (!sun) { if ($('lightingToggle')) $('lightingToggle').hidden = true; return null; }
   const saved = {background: scene.background, environment: scene.environment, bg: scene.backgroundIntensity, env: scene.environmentIntensity,
     br: scene.backgroundRotation.clone(), er: scene.environmentRotation.clone(), exposure: renderer.toneMappingExposure, fog: scene.fog && scene.fog.clone(),
     sun: sun.intensity, color: sun.color.clone(), position: sun.position.clone(), target: sun.target.position.clone()};
@@ -578,9 +593,40 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     const s = new THREE.SpotLight(0xffcf96, 0, 60, 1.15, 0.85, 2); s.visible = false;
     lampGroup.add(s, s.target); pool.push(s); lamps.push({o:s, visible:false, intensity:0});
   }
-  let poolAt = null;
+  let poolAt = null, rain = null, baseFog = saved.fog ? { color: saved.fog.color.clone(), density: saved.fog.density ?? 0.00035 } : { color: new THREE.Color('#b6d4e4'), density: 0.00035 };
+  const weather = { mode: ['sky','clear','haze','dust','fog','dense','rain'].includes(data.weather?.mode) ? data.weather.mode : 'sky', density: Number.isFinite(+data.weather?.density) ? Math.max(0, Math.min(200, +data.weather.density)) : 100 };
+  const WEATHER_PRESETS = { sky: { mult: 1, tint: null }, clear: { mult: 0, tint: null }, haze: { mult: 2.2, tint: 0xd8e2ec }, dust: { mult: 3.0, tint: 0xd9b38c }, fog: { mult: 5.5, tint: 0xcbd5e1 }, dense: { mult: 12.0, tint: 0x94a3b8 }, rain: { mult: 4.5, tint: 0x7c8ea3 } };
+  const ensureRain = () => {
+    if (rain) return rain;
+    const count = 900, pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) { pos[i * 3] = (Math.random() - 0.5) * 90; pos[i * 3 + 1] = Math.random() * 45; pos[i * 3 + 2] = (Math.random() - 0.5) * 90; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xcbe3ff, size: 0.22, transparent: true, opacity: 0.45, depthWrite: false });
+    rain = new THREE.Points(geo, mat); rain.name = 'WeatherRain'; rain.frustumCulled = false; rain.visible = false; scene.add(rain);
+    return rain;
+  };
+  const applyWeather = () => {
+    const preset = WEATHER_PRESETS[weather.mode] || WEATHER_PRESETS.sky;
+    const d = baseFog.density * preset.mult * (weather.density / 100);
+    if (d <= 0) scene.fog = null;
+    else {
+      const col = preset.tint != null ? baseFog.color.clone().lerp(new THREE.Color(preset.tint), 0.55) : baseFog.color.clone();
+      scene.fog = new THREE.FogExp2(col, d);
+    }
+    if (weather.mode === 'rain' && weather.density > 0) { const r = ensureRain(); r.visible = true; r.material.opacity = Math.min(0.65, 0.25 + 0.3 * (weather.density / 100)); }
+    else if (rain) rain.visible = false;
+  };
   const tick = () => {
     phone?.update();
+    if (rain && rain.visible) {
+      const attr = rain.geometry.attributes.position, arr = attr.array, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i + 1] -= 0.75;
+        if (arr[i + 1] < cy - 12) arr[i + 1] = cy + 32;
+      }
+      rain.position.set(cx, 0, cz);
+      attr.needsUpdate = true;
+    }
     if (!definitions.length || (poolAt && poolAt.distanceToSquared(camera.position) < 16)) return;
     poolAt = camera.position.clone();
     const nearest = definitions.map(d => ({d, distance: new THREE.Vector3().fromArray(d.foot).distanceToSquared(camera.position)})).sort((a,b) => a.distance - b.distance);
@@ -591,7 +637,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   const savedPhysical = !data.initialHDRI && (!data.skyCurrent || data.skyCurrent === 'physical');   // the file opens in Road Agent's physical sky
   let initialAzimuth = (THREE.MathUtils.radToDeg(Math.atan2(direction.x, -direction.z)) + 360) % 360;
   let initialElevation = THREE.MathUtils.radToDeg(Math.asin(direction.y));
-  const settings = {mode: 'saved', azimuth: initialAzimuth, elevation: initialElevation, rotation: 0, sun: 100, sky: 0, lamps: 100};
+  const settings = {mode: 'saved', azimuth: initialAzimuth, elevation: initialElevation, rotation: 0, sun: 100, sky: 0, lamps: 100, lampTemp: Number(data.lighting?.lampTemp) || 3200};
   const ids = {azimuth: 'sunAzimuth', elevation: 'sunElevation', rotation: 'skyRotate', sun: 'sunPower', sky: 'skyPower', lamps: 'lampPower'};
   let uniforms = null, activeSky = null, generated = null, timer = null, revision = 0, lightDirty = false, scheduler=skyScheduler;
   const physicalCache=new Map();
@@ -744,11 +790,12 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     const windows = settings.mode === 'hdri' ? activeSky.lamps : settings.mode === 'night' ? 1 : settings.mode === 'dawn' ? 0.6 : settings.mode === 'saved' ? (data.lighting?.windowLevel ?? data.lighting?.lampLevel ?? 0) : 0;
     setWindowGlow(THREE, scene, windows * settings.lamps / 100);
     if (stars) stars.visible = settings.mode === 'saved' ? starsVisible : settings.mode === 'night';
+    const [lr, lg, lb] = kelvinToRGB(settings.lampTemp);
     for (const item of lamps) {
       const o = item.o;
-      if (o.isSpotLight) {o.visible = level > 0; o.intensity = 320 * level;}
-      if (o.material && o.material.emissive) o.material.emissiveIntensity = 30 * Math.min(level, 1.5);
-      if (o.material && o.material.transparent && o.material.map) {o.material.opacity = Math.min(0.3 * level, 0.9); o.visible = level > 0 && !(uniforms && uniforms.bakeOn.value);}
+      if (o.isSpotLight) {o.visible = level > 0; o.intensity = 320 * level; o.color.setRGB(lr, lg, lb);}
+      if (o.material && o.material.emissive) {o.material.emissive.setRGB(lr, lg, lb); o.material.emissiveIntensity = 30 * Math.min(level, 1.5);}
+      if (o.material && o.material.transparent && o.material.map) {o.material.color.setRGB(lr, lg, lb); o.material.opacity = Math.min(0.3 * level, 0.9); o.visible = level > 0 && !(uniforms && uniforms.bakeOn.value);}
     }
     moveSun(); sync();
   };
@@ -785,7 +832,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       ({bg,env,color,base,fog}=cached);
       exposure=mode==='night'?NIGHT.exposure:(mode==='dawn'?.7:mode==='golden'?.85:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
       scene.background = bg; scene.environment = env; sun.color.copy(color); activeSky = base;
-      renderer.toneMappingExposure = exposure; scene.fog = new THREE.FogExp2(fog, mode === 'night' ? 0.0005 : 0.00035);
+      renderer.toneMappingExposure = exposure; baseFog = { color: fog.clone(), density: mode === 'night' ? 0.0005 : 0.00035 }; applyWeather();
       fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
       generated = {bg, env};
       applyStrength();trimPhysicalCache();setBake(!!uniforms && uniforms.bakeOn.value === 1);
@@ -796,7 +843,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     revision++; clearTimeout(timer); settings.mode = 'saved'; settings.azimuth = initialAzimuth; settings.elevation = initialElevation;
     settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0; activeSky = null;
     scene.background = saved.background; scene.environment = saved.environment; scene.backgroundIntensity = saved.bg; scene.environmentIntensity = saved.env;
-    scene.backgroundRotation.copy(saved.br); scene.environmentRotation.copy(saved.er); scene.fog = saved.fog && saved.fog.clone();
+    scene.backgroundRotation.copy(saved.br); scene.environmentRotation.copy(saved.er); baseFog = saved.fog ? { color: saved.fog.color.clone(), density: saved.fog.density ?? 0.00035 } : { color: new THREE.Color('#b6d4e4'), density: 0.00035 }; applyWeather();
     renderer.toneMappingExposure = saved.exposure; sun.color.copy(saved.color); sun.intensity = saved.sun; sun.position.copy(saved.position); sun.target.position.copy(saved.target);
     fills.forEach((o,i) => o.intensity = savedFills[i]);
     if (stars) stars.visible = starsVisible;
@@ -826,23 +873,46 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     sun.color.setRGB(entry.sun.rgb[0]/y,entry.sun.rgb[1]/y,entry.sun.rgb[2]/y,THREE.LinearSRGBColorSpace);
     activeSky={sun:settings.elevation>-1 ? entry.sun.Y*scale : 0,env:scale,bg:scale,lamps:kind.lamps,kind:entry.kind};
     renderer.toneMappingExposure=kind.exposure || kind.bias*Math.PI/Math.max(entry.level*scale,1e-6);
-    scene.fog=new THREE.FogExp2(new THREE.Color().fromArray(entry.horizon).multiplyScalar(scale),kind.fog);
+    baseFog={color:new THREE.Color().fromArray(entry.horizon).multiplyScalar(scale),density:kind.fog};applyWeather();
     fills.forEach(o=>o.intensity=0);pickBake({sky:id});setBake(!!bakeHere);applyStrength();
   };
   $('skyPreset').onchange=()=>selectSky($('skyPreset').value).catch(error=>{$('lightingStatus').textContent=error.message;});
-  $('lightingToggle').onclick = () => {$('lightingPanel').hidden = !$('lightingPanel').hidden; $('lightingToggle').setAttribute('aria-expanded', String(!$('lightingPanel').hidden));};
-  $('lightingClose').onclick = () => {$('lightingPanel').hidden = true; $('lightingToggle').setAttribute('aria-expanded','false');};
+  if ($('lightingToggle')) $('lightingToggle').onclick = () => {$('lightingPanel').hidden = !$('lightingPanel').hidden; $('lightingToggle').setAttribute('aria-expanded', String(!$('lightingPanel').hidden));};
+  if ($('lightingClose')) $('lightingClose').onclick = () => {$('lightingPanel').hidden = true; if ($('lightingToggle')) $('lightingToggle').setAttribute('aria-expanded','false');};
+  let animRaf = 0;
+  const stopAnim = () => { if (animRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animRaf); animRaf = 0; };
+  const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   for (const button of document.querySelectorAll('[data-light-time]')) button.onclick = () => {
     const mode = button.dataset.lightTime;
+    stopAnim();
     if (mode === 'saved') {restore(); return;}
     skyLabel('physical');
     lightDirty = true;
-    settings.mode = mode; settings.elevation = mode === 'dawn' ? 4 : mode === 'golden' ? 10 : mode === 'night' ? 38 : 52; settings.azimuth = mode === 'dawn' ? 100 : mode === 'golden' ? 255 : mode === 'night' ? 300 : 215;
-    settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0;
+    const toEl = mode === 'dawn' ? 4 : mode === 'golden' ? 10 : mode === 'night' ? 38 : 52;
+    const toAz = mode === 'dawn' ? 100 : mode === 'golden' ? 255 : mode === 'night' ? 300 : 215;
+    const fromEl = settings.elevation, fromAz = settings.azimuth;
+    let dAz = ((toAz - fromAz + 540) % 360) - 180;
+    settings.mode = mode; settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0;
     pickBake({sky: 'physical', time: mode});
-    clearTimeout(timer); setBake(!!bakeHere); sync(); rebuildSky(++revision);
+    clearTimeout(timer); setBake(!!bakeHere);
+    const token = ++revision;
+    if (reducedMotion() || typeof requestAnimationFrame !== 'function') {
+      settings.elevation = toEl; settings.azimuth = toAz; sync(); rebuildSky(token); return;
+    }
+    const start = performance.now(), duration = 850;
+    const step = now => {
+      if (token !== revision) return;
+      const t = Math.min(1, (now - start) / duration), ease = 1 - Math.pow(1 - t, 3);
+      settings.elevation = fromEl + (toEl - fromEl) * ease;
+      settings.azimuth = (fromAz + dAz * ease + 360) % 360;
+      applyStrength();
+      if (t < 1) animRaf = requestAnimationFrame(step);
+      else { settings.elevation = toEl; settings.azimuth = toAz; sync(); rebuildSky(token); }
+    };
+    animRaf = requestAnimationFrame(step);
   };
   for (const [key, id] of Object.entries(ids)) $(id).oninput = () => {
+    stopAnim();
     settings[key] = Number($(id).value);
     lightDirty = true;
     if ((key === 'azimuth' || key === 'elevation') && settings.mode === 'saved') {
@@ -881,6 +951,12 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     if(data.bake)for(const item of lamps)if(item.o.material&&item.o.material.transparent&&item.o.material.map)item.visible=false;
     generated=null;restore();
   }
-  const dispose=()=>{revision++;clearTimeout(timer);scheduler?.dispose();uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
-  return {settings, restore, tick, selectSky,dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]').click(), hasBake: baked};
+  applyWeather();
+  const dispose=()=>{stopAnim();revision++;clearTimeout(timer);scheduler?.dispose();if(rain){scene.remove(rain);rain.geometry.dispose();rain.material.dispose();rain=null;}uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
+  return {settings, restore, tick, selectSky, dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]')?.click(), hasBake: baked,
+    setLampTemp: k => { settings.lampTemp = Math.max(2000, Math.min(10000, Number(k) || 3200)); applyStrength(); return settings.lampTemp; },
+    getLampTemp: () => settings.lampTemp,
+    setWeather: (patch = {}) => { if (patch.mode && WEATHER_PRESETS[patch.mode]) weather.mode = patch.mode; if (patch.density !== undefined) weather.density = Math.max(0, Math.min(200, Number(patch.density) || 0)); applyWeather(); return {...weather}; },
+    getWeather: () => ({...weather}),
+    kelvinToRGB};
 }
