@@ -291,8 +291,16 @@ def shrinkable(widget):
 
 
 def restyle(widget):
-    widget.style().unpolish(widget)
-    widget.style().polish(widget)
+    try:
+        s = widget.style()
+        if s is not None:
+            s.unpolish(widget)
+        s = widget.style()
+        if s is not None:
+            s.polish(widget)
+    except RuntimeError:
+        widget.setStyleSheet(widget.styleSheet())
+    widget.update()
 
 
 def when(stamp):
