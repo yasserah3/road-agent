@@ -2,22 +2,70 @@
 import { LOOK_PRESETS, LOOK_NEUTRAL } from './web-look.js';
 
 export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, onGradeChange, home }) {
-  const $ = id => document.getElementById(id);
+  const $ = id => document.getElementById(id) || window.__roadClientDoc?.getElementById(id);
   const panel = $('clientEditorPanel');
   const toggle = $('clientEditorToggle');
   if (!panel || !toggle) return null;
+  const homeParent = panel.parentElement, homeNext = panel.nextSibling;
+  const popBtn = $('clientEditorPopout');
+  let popup = null;
+
+  const dockBack = () => {
+    window.__roadClientDoc = null;
+    if (panel.ownerDocument !== document && homeParent) {
+      document.adoptNode(panel);
+      if (homeNext && homeNext.parentNode === homeParent) homeParent.insertBefore(panel, homeNext);
+      else homeParent.appendChild(panel);
+    }
+    panel.classList.remove('ce-popped');
+    panel.style.position = ''; panel.style.left = ''; panel.style.top = ''; panel.style.transform = '';
+    panel.style.width = ''; panel.style.height = ''; panel.style.maxHeight = '';
+    if (popBtn) { popBtn.textContent = '↗'; popBtn.title = 'Open in separate window (move to another screen)'; }
+    popup = null;
+  };
 
   const setOpen = open => {
+    if (!open && popup && !popup.closed) { popup.close(); dockBack(); }
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     if (open && $('lightingPanel')) $('lightingPanel').hidden = false;
   };
-  toggle.onclick = () => { setOpen(panel.hidden); toggle.blur(); };
+  toggle.onclick = () => {
+    if (popup && !popup.closed) { popup.focus(); return; }
+    setOpen(panel.hidden); toggle.blur();
+  };
   $('clientEditorClose').onclick = () => setOpen(false);
+  if (popBtn) {
+    popBtn.onclick = () => {
+      if (popup && !popup.closed) { popup.close(); dockBack(); return; }
+      const w = window.open('', 'roadClientEditor', 'width=460,height=600,resizable=yes,scrollbars=yes');
+      if (!w) return;
+      popup = w;
+      w.document.open();
+      w.document.write('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Road Agent · Client Editor</title></head><body></body></html>');
+      w.document.close();
+      for (const s of document.querySelectorAll('style')) w.document.head.appendChild(w.document.importNode(s, true));
+      const popStyle = w.document.createElement('style');
+      popStyle.textContent = 'html,body{margin:0;height:100%;background:#0e1720;color:#f7f9fc;overflow:auto}#clientEditorPanel{position:static!important;transform:none!important;left:auto!important;top:auto!important;width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;border:none!important;border-radius:0!important;box-shadow:none!important;box-sizing:border-box}#clientEditorPanel h2{cursor:default!important}';
+      w.document.head.appendChild(popStyle);
+      window.__roadClientDoc = w.document;
+      w.document.adoptNode(panel);
+      w.document.body.appendChild(panel);
+      panel.hidden = false;
+      panel.classList.add('ce-popped');
+      if ($('lightingPanel')) $('lightingPanel').hidden = false;
+      popBtn.textContent = '↙';
+      popBtn.title = 'Dock back into scene window';
+      toggle.setAttribute('aria-expanded', 'true');
+      w.addEventListener('beforeunload', dockBack);
+      window.addEventListener('beforeunload', () => { try { if (popup && !popup.closed) popup.close(); } catch (_) {} }, { once: true });
+    };
+  }
   const titleBar = panel.querySelector('h2');
   if (titleBar) {
     let drag = null;
     titleBar.addEventListener('pointerdown', e => {
+      if (popup && !popup.closed) return;
       if (e.target.closest('button')) return;
       const r = panel.getBoundingClientRect();
       panel.style.left = r.left + 'px';

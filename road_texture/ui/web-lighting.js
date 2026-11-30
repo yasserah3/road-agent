@@ -575,7 +575,7 @@ export function kelvinToRGB(kelvin = 3200) {
 }
 
 export async function setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL,skyScheduler}) {
-  const $ = id => document.getElementById(id);
+  const $ = id => document.getElementById(id) || (typeof window !== 'undefined' ? window.__roadClientDoc?.getElementById(id) : null);
   setInteriorRenderer(renderer);
   const sun = scene.children.find(o => o.isDirectionalLight);
   if (!sun) { if ($('lightingToggle')) $('lightingToggle').hidden = true; return null; }
@@ -754,7 +754,8 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
         previous.call(material,shader);
         Object.assign(shader.uniforms, uniforms);
         shader.vertexShader = 'varying vec3 vBakeWorld;\nvarying float vBakeUp;\nvarying vec3 vBakeN;\n' + shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + bake.vertex + '\nvBakeN = normalize((vec4(transformedNormal,0.0)*viewMatrix).xyz); vBakeUp = vBakeN.y;');
-        shader.fragmentShader = 'uniform highp sampler2D bakeMap; uniform mat4 bakeMatrix; uniform float bakeOn; uniform vec4 bakeTol;\nuniform highp sampler2D vbMap; uniform float vbOn; uniform int vbN; uniform vec3 vbPos; uniform mat4 vbMat[4]; uniform vec4 vbRect[4];\nvarying vec3 vBakeWorld; varying float vBakeUp; varying vec3 vBakeN;\n' + shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + bake.fragment);
+        const bakeFrag = bake.fragment.replace('bakeOn > 0.5', 'bakeOn > 0.001').replace('float tw = vw + bw * ( 1.0 - vw );', 'float tw = (vw + bw * ( 1.0 - vw )) * clamp(bakeOn, 0.0, 1.0);');
+        shader.fragmentShader = 'uniform highp sampler2D bakeMap; uniform mat4 bakeMatrix; uniform float bakeOn; uniform vec4 bakeTol;\nuniform highp sampler2D vbMap; uniform float vbOn; uniform int vbN; uniform vec3 vbPos; uniform mat4 vbMat[4]; uniform vec4 vbRect[4];\nvarying vec3 vBakeWorld; varying float vBakeUp; varying vec3 vBakeN;\n' + shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + bakeFrag);
       };
       material.customProgramCacheKey = () => cacheKey+'road-web-bake-v1'; material.needsUpdate = true;
     }
@@ -880,10 +881,42 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   $('skyPreset').onchange=()=>selectSky($('skyPreset').value).catch(error=>{$('lightingStatus').textContent=error.message;});
   if ($('lightingToggle')) $('lightingToggle').onclick = () => {$('lightingPanel').hidden = !$('lightingPanel').hidden; $('lightingToggle').setAttribute('aria-expanded', String(!$('lightingPanel').hidden));};
   if ($('lightingClose')) $('lightingClose').onclick = () => {$('lightingPanel').hidden = true; if ($('lightingToggle')) $('lightingToggle').setAttribute('aria-expanded','false');};
+  const preparePhysicalSky = async (mode, rawEl) => {
+    const elevation = Math.round(rawEl * 10) / 10;
+    const key = mode === 'night' ? 'night' : 'physical:' + elevation;
+    let cached = physicalCache.get(key);
+    if (!cached && mode === 'night') {
+      const texture = makeNight();
+      cached = { bg: texture, env: texture, color: new THREE.Color(0xa8c0ff), base: { sun: NIGHT.moon, env: NIGHT.env, bg: 1, physical: true }, fog: new THREE.Color(NIGHT.fog) };
+      physicalCache.set(key, cached);
+    }
+    if (!cached && libs.sky) {
+      scheduler ||= createSkyScheduler({ source: libs.sky, moduleURL });
+      const sky = await scheduler.request({ elevation: THREE.MathUtils.degToRad(elevation), azimuth: 0, width: 256, height: 128, discScale: 1e-3 });
+      if (!sky) return null;
+      const tex = pixels => { const t = new THREE.DataTexture(pixels, sky.width, sky.height, THREE.RGBAFormat, THREE.HalfFloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.LinearSRGBColorSpace; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+      const bg = tex(sky.disc), env = tex(sky.plain), color = new THREE.Color().fromArray(sky.sun.color);
+      const base = { sun: sky.sun.irradiance, env: 1, bg: 1, physical: true };
+      const Y = sky.skyIrradiance[0] * 0.2126 + sky.skyIrradiance[1] * 0.7152 + sky.skyIrradiance[2] * 0.0722;
+      const fog = new THREE.Color().fromArray(sky.horizon);
+      cached = { bg, env, color, base, fog, irradiance: Y };
+      physicalCache.set(key, cached);
+    }
+    return cached || null;
+  };
+  if (typeof setTimeout === 'function' && libs.sky) {
+    setTimeout(async () => {
+      try {
+        for (const [m, el] of [['night', 38], ['day', 52], ['dawn', 4], ['golden', 10]]) {
+          await preparePhysicalSky(m, el);
+        }
+      } catch (_) {}
+    }, 350);
+  }
   let animRaf = 0;
   const stopAnim = () => { if (animRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animRaf); animRaf = 0; };
   const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  for (const button of document.querySelectorAll('[data-light-time]')) button.onclick = () => {
+  for (const button of document.querySelectorAll('[data-light-time]')) button.onclick = async () => {
     const mode = button.dataset.lightTime;
     stopAnim();
     if (mode === 'saved') {restore(); return;}
@@ -892,23 +925,51 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     const toEl = mode === 'dawn' ? 4 : mode === 'golden' ? 10 : mode === 'night' ? 38 : 52;
     const toAz = mode === 'dawn' ? 100 : mode === 'golden' ? 255 : mode === 'night' ? 300 : 215;
     const fromEl = settings.elevation, fromAz = settings.azimuth;
+    const fromColor = sun.color.clone(), fromExp = renderer.toneMappingExposure;
+    const fromFogColor = baseFog.color.clone(), fromFogDensity = baseFog.density;
+    const fromBake = uniforms ? uniforms.bakeOn.value : 0;
     let dAz = ((toAz - fromAz + 540) % 360) - 180;
+    clearTimeout(timer);
+    const token = ++revision;
+    const target = await preparePhysicalSky(mode, toEl);
+    if (token !== revision) return;
     settings.mode = mode; settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0;
     pickBake({sky: 'physical', time: mode});
-    clearTimeout(timer); setBake(!!bakeHere);
-    const token = ++revision;
+    const toBake = bakeHere ? 1 : 0;
+    if (uniforms && toBake > 0) showBake(bakeHere);
     if (reducedMotion() || typeof requestAnimationFrame !== 'function') {
-      settings.elevation = toEl; settings.azimuth = toAz; sync(); rebuildSky(token); return;
+      settings.elevation = toEl; settings.azimuth = toAz; sync(); await rebuildSky(token); setBake(!!bakeHere); return;
     }
-    const start = performance.now(), duration = 850;
+    const toExp = target ? (mode === 'night' ? NIGHT.exposure : (mode === 'dawn' ? .7 : mode === 'golden' ? .85 : 1) * Math.PI / Math.max(target.base.sun * Math.sin(THREE.MathUtils.degToRad(toEl)) + target.irradiance, 1e-6)) : fromExp;
+    const toFogDensity = mode === 'night' ? 0.0005 : 0.00035;
+    let skySwapped = false;
+    const start = performance.now(), duration = 900;
     const step = now => {
       if (token !== revision) return;
-      const t = Math.min(1, (now - start) / duration), ease = 1 - Math.pow(1 - t, 3);
+      const t = Math.min(1, (now - start) / duration);
+      const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
       settings.elevation = fromEl + (toEl - fromEl) * ease;
       settings.azimuth = (fromAz + dAz * ease + 360) % 360;
+      if (target) {
+        sun.color.copy(fromColor).lerp(target.color, ease);
+        renderer.toneMappingExposure = fromExp + (toExp - fromExp) * ease;
+        baseFog = { color: fromFogColor.clone().lerp(target.fog, ease), density: fromFogDensity + (toFogDensity - fromFogDensity) * ease };
+        applyWeather();
+        if (!skySwapped && ease >= 0.45) {
+          skySwapped = true;
+          scene.background = target.bg; scene.environment = target.env;
+          activeSky = target.base;
+          fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
+          generated = { bg: target.bg, env: target.env };
+        }
+      }
+      if (uniforms) uniforms.bakeOn.value = fromBake + (toBake - fromBake) * ease;
       applyStrength();
       if (t < 1) animRaf = requestAnimationFrame(step);
-      else { settings.elevation = toEl; settings.azimuth = toAz; sync(); rebuildSky(token); }
+      else {
+        settings.elevation = toEl; settings.azimuth = toAz; sync();
+        rebuildSky(token).then(() => { if (token === revision) setBake(!!bakeHere); });
+      }
     };
     animRaf = requestAnimationFrame(step);
   };

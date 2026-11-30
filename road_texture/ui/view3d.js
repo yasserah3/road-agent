@@ -2537,7 +2537,7 @@ const BAKE_WORLD_VERT = `{
   vBakeWorld = ( modelMatrix * bp ).xyz;
 }`;
 const BAKE_FRAG = `
-if( bakeOn > 0.5 ){
+if( bakeOn > 0.001 ){
   vec3 bE = vec3( 0.0 );
   float bw = 0.0;
   // the four texels round this point, each counting only if it was traced on this
@@ -2609,7 +2609,7 @@ if( bakeOn > 0.5 ){
       }
     }
   }
-  float tw = vw + bw * ( 1.0 - vw );
+  float tw = (vw + bw * ( 1.0 - vw )) * clamp(bakeOn, 0.0, 1.0);
   if( tw > 0.0 ){
     vec3 E = ( vE * vw + bE * bw * ( 1.0 - vw ) ) / tw;
     reflectedLight.directDiffuse *= 1.0 - tw;
