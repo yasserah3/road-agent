@@ -94,8 +94,15 @@ def apply_overrides(doc, binary, folder):
             if change is None:
                 parent.pop(keys[-1], None); continue
             # Only filenames created by this module are accepted, never arbitrary paths.
-            if not re.fullmatch(r'[a-f0-9]{12}\.png', change): raise ValueError('Invalid map reference.')
-            data = (Path(folder) / 'original-material-maps' / change).read_bytes()
+            if isinstance(change, str) and change.startswith('shared:'):
+                sname = change[7:]
+                if not re.fullmatch(r'[a-f0-9]{12}\.png', sname): raise ValueError('Invalid shared map reference.')
+                shared_path = Path(folder).parent.parent / 'shared-material-maps' / sname
+                local_path = Path(folder) / 'original-material-maps' / sname
+                data = (shared_path if shared_path.exists() else local_path).read_bytes()
+            else:
+                if not re.fullmatch(r'[a-f0-9]{12}\.png', change): raise ValueError('Invalid map reference.')
+                data = (Path(folder) / 'original-material-maps' / change).read_bytes()
             blob.extend(b'\0' * (-len(blob) % 4)); start = len(blob); blob.extend(data)
             vi = len(doc.setdefault('bufferViews', [])); doc['bufferViews'].append({'buffer': 0, 'byteOffset': start, 'byteLength': len(data)})
             ii = len(doc.setdefault('images', [])); doc['images'].append({'bufferView': vi, 'mimeType': 'image/png'})
@@ -262,20 +269,27 @@ def register(app, work, objects, lock, meta_for):
 
                 applied_ids = [folder.name]
                 if apply_all:
+                    shared_dir = Path(work) / 'shared-material-maps'; shared_dir.mkdir(exist_ok=True)
+                    shared_maps = {}
+                    for ch, mname in maps.items():
+                        if mname is None: shared_maps[ch] = None
+                        elif isinstance(mname, str):
+                            raw_name = mname[7:] if mname.startswith('shared:') else mname
+                            if not (shared_dir / raw_name).exists() and (mapfolder / raw_name).exists():
+                                shutil.copy2(mapfolder / raw_name, shared_dir / raw_name)
+                            shared_maps[ch] = 'shared:' + raw_name
+                    shared_edit = {'values': slot_edit['values'], 'maps': shared_maps}
+                    if shared_maps != maps:
+                        edits[str(slot)] = copy.deepcopy(shared_edit); OM.save_json(path, edits)
+                        prune_maps(folder, edits)
                     targets = [tf for tf in matching_folders(oid, slot, doc) if tf != folder]
-                    original_tuple = None if fast else NG.read((folder / OM.source_ref(folder)['source']).resolve())
                     for tf in targets:
                         t_edits_path = tf / 'original-material-edits.json'
                         t_edits = json.loads(t_edits_path.read_text(encoding='utf-8')) if t_edits_path.exists() else {}
-                        t_mapfolder = tf / 'original-material-maps'; t_mapfolder.mkdir(exist_ok=True)
-                        for mname in maps.values():
-                            if isinstance(mname, str) and (mapfolder / mname).exists():
-                                shutil.copy2(mapfolder / mname, t_mapfolder / mname)
-                        t_edits[str(slot)] = copy.deepcopy(slot_edit); OM.save_json(t_edits_path, t_edits)
+                        t_edits[str(slot)] = copy.deepcopy(shared_edit); OM.save_json(t_edits_path, t_edits)
                         t_over = tf / 'material-overrides.json'
                         if not t_over.exists(): OM.save_json(t_over, {})
-                        if fast: OM.save_json(tf / 'original-material-pending.json', {'pending': True})
-                        else: OM.rebuild(tf, library, original_tuple)
+                        OM.save_json(tf / 'original-material-pending.json', {'pending': True})
                         t_meta = meta_for(tf.name)
                         if t_meta:
                             t_meta['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(tf / 'meta.json', t_meta)
@@ -312,7 +326,6 @@ def register(app, work, objects, lock, meta_for):
                 applied_ids = [folder.name]
                 if apply_all:
                     targets = [tf for tf in matching_folders(oid, slot, doc) if tf != folder]
-                    original_tuple = NG.read((folder / OM.source_ref(folder)['source']).resolve())
                     for tf in targets:
                         tp = tf / 'original-material-edits.json'
                         te = json.loads(tp.read_text(encoding='utf-8')) if tp.exists() else {}
@@ -320,7 +333,7 @@ def register(app, work, objects, lock, meta_for):
                         to = tf / 'material-overrides.json'
                         tr = json.loads(to.read_text(encoding='utf-8')) if to.exists() else {}
                         tr.pop(str(slot), None); OM.save_json(to, tr)
-                        OM.rebuild(tf, library, original_tuple)
+                        OM.save_json(tf / 'original-material-pending.json', {'pending': True})
                         tm = meta_for(tf.name)
                         if tm:
                             tm['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(tf / 'meta.json', tm)
