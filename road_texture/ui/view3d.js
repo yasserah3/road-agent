@@ -13,6 +13,8 @@ import {setupImportedScenes} from './imported-scene-editor.js';
 import {setupHTMLStudio} from './html-studio.js';
 import {physicalSkyPose} from './physical-sky-controls.js';
 import {createScenePlants} from './plants-3d.js';
+import {createSceneDecals3D} from './decals-3d.js';
+import {installPanelSearch} from './panel-search.js';
 import {surfaceSlots,slotIslands} from './scene-islands.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
@@ -151,7 +153,7 @@ try{ Object.assign(DOF, JSON.parse(localStorage.getItem('rta.view3d.dof') || '{}
 const saveDof = () => { try{ localStorage.setItem('rta.view3d.dof', JSON.stringify(DOF)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, trafficAt = 0, webExporting = false;
+let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, trafficAt = 0, webExporting = false;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -255,6 +257,7 @@ function init(){
   // Plants: optimised plants as instanced fields with levels of detail (ui/plants-3d.js)
   try{plants=createScenePlants(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,onChange:()=>sunCascades?.refresh()});}catch(e){console.error('Plants:',e);}
   try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
+  try{decals3D=createSceneDecals3D(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,camera,renderer,world:()=>world,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',onChange:()=>sunCascades?.refresh()});}catch(e){console.error('Decals 3D:',e);}
   reflectionProbeEditor=createReflectionProbeEditor({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left'),sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',skies:()=>skyList,loadSky:async entry=>{
     const h=await buildHdri(entry,512,false);try{const src=h.env.image,w=Math.min(512,src.width),height=Math.round(src.height*w/src.width),pixels=new src.data.constructor(w*height*4);for(let y=0;y<height;y++)for(let x=0;x<w;x++){const from=(Math.min(src.height-1,Math.floor(y*src.height/height))*src.width+Math.min(src.width-1,Math.floor(x*src.width/w)))*4;pixels.set(src.data.subarray(from,from+4),(y*w+x)*4);}const bytes=new Uint8Array(pixels.buffer);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {width:w,height,array:pixels.constructor.name,type:THREE.HalfFloatType,pixels:btoa(binary)};}finally{dropHdri(h);}
   }});
@@ -1097,7 +1100,7 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.id?'/api/imported-scenes/'+result.id+'/download.glb':result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
-    trafficPanel?.setScene('imported_'+result.id,[]);
+    trafficPanel?.setScene('imported_'+result.id,[]);decals3D?.reload();
     note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Floors are set when a building is imported; choose one in Scene layers to see it from above.':'This scene is empty. Use Import objects… to add models to it.');
     // the page's look layer (polish.js) ends its "opening" state on this, empty scenes included
     window.dispatchEvent(new CustomEvent('rta-scene-shown',{detail:{id:result.id,name:result.name,objects:result.objects||0}}));
@@ -4841,19 +4844,70 @@ window.applySceneLayerPatch=async(layer,basePose=null)=>{
  }
  return false;
 };
+window.applySceneMaterialFromObject=async({objectId,slot,originalKey,all=false})=>{
+ if(!world||!objectId)return false;
+ const targetRoot=roadShown()?roadObjects.root:world;
+ if(!targetRoot)return false;
+ try{
+  const gltf=await new GLTFLoader().loadAsync('/api/objects/'+objectId+'/materials/model?revision='+Date.now());
+  await loadRelief(gltf);
+  prepare(gltf.scene);
+  let sharedMat=null;
+  gltf.scene.traverse(n=>{
+   if(sharedMat||!n.isMesh)return;
+   const mats=[].concat(n.material||[]);
+   for(const m of mats){
+    const matchSlot=slot!==undefined&&(m.userData?.preview_slot??n.geometry?.userData?.material_slot)===slot;
+    const matchKey=originalKey&&m.userData?.original_material?.key===originalKey;
+    if(matchSlot||matchKey){sharedMat=m;break;}
+   }
+  });
+  if(!sharedMat)return false;
+  if(originalKey){
+   sharedMat.userData={...sharedMat.userData,original_material:{...(sharedMat.userData?.original_material||{}),key:originalKey}};
+  }
+  let replaced=0;
+  function visit(node,owner){
+   owner=node.userData?.road_object?.object_id||owner;
+   if(node.isMesh&&(owner===objectId||(all&&originalKey))){
+    const wasArray=Array.isArray(node.material);
+    const list=[].concat(node.material||[]);
+    let touched=false;
+    const next=list.map(src=>{
+     const keyMatch=originalKey&&(src.userData?.original_material?.key===originalKey||src.uuid===originalKey);
+     const slotMatch=owner===objectId&&slot!==undefined&&(src.userData?.preview_slot??node.geometry?.userData?.material_slot)===slot;
+     if(all?keyMatch||slotMatch:slotMatch||keyMatch){
+      touched=true;replaced++;return sharedMat;
+     }
+     return src;
+    });
+    if(touched)node.material=wasArray?next:next[0];
+   }
+   for(const ch of node.children||[])visit(ch,owner);
+  }
+  visit(targetRoot,null);
+  if(replaced){
+   reflectionProbeEditor?.refresh?.();dropBakes();applyBake();
+   return true;
+  }
+  return false;
+ }catch{return false;}
+};
 window.reloadSceneObject=async oid=>{
  if(!world||!importedScene||busy)return false;
- const wrappers=[];world.traverse(n=>{if(n.userData.road_object?.object_id===oid&&n.userData.road_object.floor_pose)wrappers.push(n);});
+ const wrappers=[];world.traverse(n=>{if(n.userData.road_object?.object_id===oid)wrappers.push(n);});
  if(!wrappers.length)return false;
  const gltf=await new GLTFLoader().loadAsync('/api/objects/'+oid+'/materials/model?revision='+Date.now());await loadRelief(gltf);
  const old=new THREE.Group();
  wrappers.forEach((w,i)=>{
   const info=w.userData.road_object,pose=info.floor_pose,copy=i?gltf.scene.clone(true):gltf.scene;
-  w.position.set(0,0,0);w.quaternion.identity();w.scale.set(1,1,1);w.updateMatrix();
-  w.userData._baseLocalMatrix=w.matrix.clone();
-  const qy=pose.quaternion?.[1]||0,qw=pose.quaternion?.[3]??1;
-  w.userData._basePose={position:[...pose.position],rotation_deg:Math.atan2(2*qy*qw,1-2*qy*qy)*180/Math.PI,scale:(info.floor_scale||[1])[0]||1};
-  copy.position.fromArray(pose.position);copy.quaternion.fromArray(pose.quaternion);copy.scale.fromArray(info.floor_scale||[1,1,1]);
+  if(pose){
+   w.position.set(0,0,0);w.quaternion.identity();w.scale.set(1,1,1);w.updateMatrix();
+   w.userData._baseLocalMatrix=w.matrix.clone();
+   const qy=pose.quaternion?.[1]||0,qw=pose.quaternion?.[3]??1;
+   w.userData._basePose={position:[...pose.position],rotation_deg:Math.atan2(2*qy*qw,1-2*qy*qy)*180/Math.PI,scale:(info.floor_scale||[1])[0]||1};
+   copy.position.fromArray(pose.position);copy.quaternion.fromArray(pose.quaternion);copy.scale.fromArray(info.floor_scale||[1,1,1]);
+  }
   for(const child of [...w.children]){w.remove(child);old.add(child);}
   w.add(copy);prepare(w);
   const lyr=importedScene?.layers?.find(l=>l.id===info.copy_id);
@@ -5080,3 +5134,8 @@ $('#clipFar')?.addEventListener('change',()=>setClip({far:+$('#clipFar').value})
   });
   syncV3UI();
 }
+
+queueMicrotask(() => {
+  installPanelSearch(document.querySelector('#pane-generate > aside.left'), 'Search Generate features…');
+  installPanelSearch(document.querySelector('#pane-view3d > aside.left'), 'Search 3D features…');
+});

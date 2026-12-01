@@ -258,6 +258,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   const oeBtn=button(pkgCount?'Object editor ('+pkgCount+' pkg)…':'Object editor…',()=>openObjectEditor(layer.object,{
     onChange:async(change)=>{
       if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;
+      if(change?.materialFromObject&&await window.applySceneMaterialFromObject?.(change.materialFromObject).catch(()=>false))return;
       if(Array.isArray(change?.objectIds)&&change.objectIds.length&&window.reloadSceneObject){
         const uniq=[...new Set(change.objectIds)];
         let ok=true;
