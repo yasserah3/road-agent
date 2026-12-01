@@ -281,6 +281,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   let editMode = 'face'; // 'vertex' | 'edge' | 'face'
   let uvMode = 'face';   // 'vertex' | 'edge' | 'face'
   let selectedIds = new Set();
+  let allTopos = [];
   let topo = null;
   const undoStack = [];
 
@@ -290,6 +291,23 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     if (!m) { topo = null; return; }
     ensureUVAttribute(THREE, m.geometry);
     topo = extractTopology(m.geometry);
+    allTopos[activeMeshIdx] = topo;
+  };
+  const applyPreviewPolygonOffset = root => {
+    if (!root) return;
+    root.traverse(n => {
+      if (!n.isMesh || !n.material) return;
+      const wasArray = Array.isArray(n.material);
+      const mats = wasArray ? n.material : [n.material];
+      const cloned = mats.map(mat => {
+        const c = mat.clone();
+        c.polygonOffset = true;
+        c.polygonOffsetFactor = 1;
+        c.polygonOffsetUnits = 1;
+        return c;
+      });
+      n.material = wasArray ? cloned : cloned[0];
+    });
   };
 
   // --- Shared 3D viewport factory (isolated object only) ---
@@ -362,85 +380,131 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   let editRoot = null, uvRoot = null;
 
   function renderHighlight3D(vp, rootClone, mode) {
-    if (!vp || !rootClone || !topo) return;
+    if (!vp || !rootClone) return;
     while (vp.overlayGroup.children.length) {
       const c = vp.overlayGroup.children.pop();
       c.geometry?.dispose();
       c.material?.dispose();
     }
-    const mesh = collectEditableMeshes(rootClone)[activeMeshIdx];
-    if (!mesh) return;
-    mesh.updateWorldMatrix(true, false);
-    const mw = mesh.matrixWorld;
-    const pos = mesh.geometry.attributes.position;
+    const meshes = collectEditableMeshes(rootClone);
+    for (let idx = 0; idx < meshes.length; idx++) {
+      const mesh = meshes[idx];
+      const t = allTopos[idx];
+      if (!mesh || !t) continue;
+      mesh.updateWorldMatrix(true, false);
+      const mw = mesh.matrixWorld;
+      const pos = mesh.geometry.attributes.position;
+      const isActive = idx === activeMeshIdx;
 
-    if (mode === 'vertex') {
-      const allPts = [], selPts = [];
-      for (const v of topo.vertices) {
-        const arr = selectedIds.has(v.id) ? selPts : allPts;
-        arr.push(v.x, v.y, v.z);
-      }
-      if (allPts.length) {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(allPts, 3));
-        const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x64748b, size: 5, sizeAttenuation: false, depthTest: false }));
-        pts.applyMatrix4(mw); pts.renderOrder = 9;
-        vp.overlayGroup.add(pts);
-      }
-      if (selPts.length) {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(selPts, 3));
-        const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x38bdf8, size: 9, sizeAttenuation: false, depthTest: false }));
-        pts.applyMatrix4(mw); pts.renderOrder = 10;
-        vp.overlayGroup.add(pts);
-      }
-    } else if (mode === 'edge') {
-      const basePos = [], selPos = [];
-      for (const e of topo.edges) {
-        const va = topo.vertices[e.v0], vb = topo.vertices[e.v1];
-        const dst = selectedIds.has(e.id) ? selPos : basePos;
+      // Always draw clean wireframe edges across the entire object (Blender Edit Mode style)
+      const baseEdges = [], selEdges = [];
+      for (const e of t.edges) {
+        const va = t.vertices[e.v0], vb = t.vertices[e.v1];
+        const dst = (isActive && mode === 'edge' && selectedIds.has(e.id)) ? selEdges : baseEdges;
         dst.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
       }
-      if (basePos.length) {
+      if (baseEdges.length) {
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(basePos, 3));
-        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 }));
+        g.setAttribute('position', new THREE.Float32BufferAttribute(baseEdges, 3));
+        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({
+          color: 0x94a3b8,
+          transparent: true,
+          opacity: mode === 'edge' ? 0.68 : 0.42,
+          depthTest: true,
+        }));
         ls.applyMatrix4(mw); ls.renderOrder = 8;
         vp.overlayGroup.add(ls);
       }
-      if (selPos.length) {
+      if (selEdges.length) {
         const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(selPos, 3));
-        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xfbbf24, depthTest: false }));
-        ls.applyMatrix4(mw); ls.renderOrder = 10;
+        g.setAttribute('position', new THREE.Float32BufferAttribute(selEdges, 3));
+        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xff9f1c, depthTest: false }));
+        ls.applyMatrix4(mw); ls.renderOrder = 11;
         vp.overlayGroup.add(ls);
       }
-    } else if (mode === 'face') {
-      const selTri = [];
-      for (const fid of selectedIds) {
-        const f = topo.faces[fid];
-        if (!f) continue;
-        for (const c of f.corners) selTri.push(pos.getX(c), pos.getY(c), pos.getZ(c));
-      }
-      if (selTri.length) {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(selTri, 3));
-        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthTest: false }));
-        m.applyMatrix4(mw); m.renderOrder = 10;
-        vp.overlayGroup.add(m);
+
+      if (mode === 'vertex') {
+        const allPts = [], selPts = [];
+        for (const v of t.vertices) {
+          const arr = (isActive && selectedIds.has(v.id)) ? selPts : allPts;
+          arr.push(v.x, v.y, v.z);
+        }
+        if (allPts.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(allPts, 3));
+          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 5, sizeAttenuation: false, depthTest: true }));
+          pts.applyMatrix4(mw); pts.renderOrder = 9;
+          vp.overlayGroup.add(pts);
+        }
+        if (selPts.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(selPts, 3));
+          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xff9f1c, size: 10, sizeAttenuation: false, depthTest: false }));
+          pts.applyMatrix4(mw); pts.renderOrder = 12;
+          vp.overlayGroup.add(pts);
+        }
+      } else if (mode === 'face') {
+        const allDots = [], selDots = [], selTri = [];
+        for (const f of t.faces) {
+          const [c0, c1, c2] = f.corners;
+          const cx = (pos.getX(c0) + pos.getX(c1) + pos.getX(c2)) / 3;
+          const cy = (pos.getY(c0) + pos.getY(c1) + pos.getY(c2)) / 3;
+          const cz = (pos.getZ(c0) + pos.getZ(c1) + pos.getZ(c2)) / 3;
+          if (isActive && selectedIds.has(f.id)) {
+            selDots.push(cx, cy, cz);
+            for (const c of f.corners) selTri.push(pos.getX(c), pos.getY(c), pos.getZ(c));
+          } else {
+            allDots.push(cx, cy, cz);
+          }
+        }
+        if (allDots.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(allDots, 3));
+          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 3.5, sizeAttenuation: false, depthTest: true }));
+          pts.applyMatrix4(mw); pts.renderOrder = 9;
+          vp.overlayGroup.add(pts);
+        }
+        if (selTri.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(selTri, 3));
+          const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff9f1c, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthTest: false }));
+          m.applyMatrix4(mw); m.renderOrder = 10;
+          vp.overlayGroup.add(m);
+        }
+        if (selDots.length) {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(selDots, 3));
+          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xff9f1c, size: 7, sizeAttenuation: false, depthTest: false }));
+          pts.applyMatrix4(mw); pts.renderOrder = 12;
+          vp.overlayGroup.add(pts);
+        }
       }
     }
   }
 
   function pickOn3D(rootClone, mode, ndc, shift, cam) {
-    const mesh = collectEditableMeshes(rootClone)[activeMeshIdx];
-    if (!mesh || !topo) return;
-    mesh.updateWorldMatrix(true, false);
+    const meshes = collectEditableMeshes(rootClone);
+    if (!meshes.length) return;
+    for (const m of meshes) m.updateWorldMatrix(true, false);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, cam);
-    const hit = ray.intersectObject(mesh, false)[0];
+    const hit = ray.intersectObjects(meshes, false)[0];
     if (!hit) { if (!shift) selectedIds.clear(); syncAllViews(); return; }
-    const inv = mesh.matrixWorld.clone().invert();
+
+    const hitIdx = meshes.indexOf(hit.object);
+    if (hitIdx !== -1 && hitIdx !== activeMeshIdx) {
+      activeMeshIdx = hitIdx;
+      const am = activeMesh();
+      if (am) {
+        ensureUVAttribute(THREE, am.geometry);
+        topo = allTopos[activeMeshIdx] || extractTopology(am.geometry);
+        allTopos[activeMeshIdx] = topo;
+      }
+      selectedIds.clear();
+    }
+    if (!topo) return;
+
+    const inv = hit.object.matrixWorld.clone().invert();
     const localPt = hit.point.clone().applyMatrix4(inv);
     const fid = hit.faceIndex;
     const face = topo.faces[fid];
@@ -470,6 +534,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     if (shift && selectedIds.has(pickedId)) selectedIds.delete(pickedId);
     else selectedIds.add(pickedId);
     syncAllViews();
+    const partLabel = hit.object.name || `part ${activeMeshIdx + 1}`;
+    status(`Selected ${selectedIds.size} ${mode}(s) on ${partLabel}.`);
   }
 
   // --- 2D UV Canvas ---
@@ -895,10 +961,15 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   const applyToLiveScene = async () => {
     const liveRoot = object.root || window.sceneObjectRoot?.(object.id);
     const liveMeshes = liveRoot ? collectEditableMeshes(liveRoot) : [];
-    const src = activeMesh();
-    if (liveMeshes[activeMeshIdx] && src) {
-      liveMeshes[activeMeshIdx].geometry.dispose();
-      liveMeshes[activeMeshIdx].geometry = src.geometry.clone();
+    let updated = 0;
+    for (let i = 0; i < editableMeshes.length; i++) {
+      if (liveMeshes[i] && editableMeshes[i]) {
+        liveMeshes[i].geometry.dispose();
+        liveMeshes[i].geometry = editableMeshes[i].geometry.clone();
+        updated++;
+      }
+    }
+    if (updated) {
       status('Applied geometry & UV changes to “' + (object.name || object.id) + '” in scene.');
     } else {
       status('Updated local preview mesh.');
@@ -940,14 +1011,20 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     try {
       objectRoot = await loadObjectScene(object);
       editableMeshes = collectEditableMeshes(objectRoot);
-      rebuildTopo();
+      allTopos = editableMeshes.map(m => {
+        ensureUVAttribute(THREE, m.geometry);
+        return extractTopology(m.geometry);
+      });
+      topo = allTopos[activeMeshIdx] || null;
 
       editRoot = objectRoot.clone(true);
+      applyPreviewPolygonOffset(editRoot);
       editVP = makeViewport($('[data-edit-viewport]'), (ndc, shift, cam) => pickOn3D(editRoot, editMode, ndc, shift, cam));
       editVP.scene.add(editRoot);
       editVP.frame(editRoot);
 
       uvRoot = objectRoot.clone(true);
+      applyPreviewPolygonOffset(uvRoot);
       uvVP = makeViewport($('[data-uv-viewport]'), (ndc, shift, cam) => pickOn3D(uvRoot, uvMode, ndc, shift, cam));
       uvVP.scene.add(uvRoot);
       uvVP.frame(uvRoot);
@@ -956,7 +1033,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       setUVMode('face');
       syncGridUI();
       showTab(initialTab);
-      status(`Loaded ${object.name || object.id} (${topo ? topo.faces.length : 0} faces, ${topo ? topo.vertices.length : 0} vertices).`);
+      const totalFaces = allTopos.reduce((s, t) => s + t.faces.length, 0);
+      const totalVerts = allTopos.reduce((s, t) => s + t.vertices.length, 0);
+      status(`Loaded ${object.name || object.id} (${totalFaces} faces, ${totalVerts} vertices, ${editableMeshes.length} part${editableMeshes.length === 1 ? '' : 's'}).`);
     } catch (err) {
       status('Could not load object geometry: ' + err.message);
     }
