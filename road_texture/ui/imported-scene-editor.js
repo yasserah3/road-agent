@@ -128,12 +128,62 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  // the scene that holds the objects on top of the generated road: the one there is, or a new one
  const roadScene=async()=>{let doc=road?.doc?.();if(!doc){const d=await request('/api/imported-scenes'),hit=(d.scenes||[]).filter(x=>x.attach==='road').at(-1);doc=hit?await request('/api/imported-scenes/'+hit.id):await post('/api/imported-scenes',{name:'Road objects',attach:'road'});}current=doc;$('importedSceneName').value=doc.name;renderLayers();await refreshList();return doc;};
  const layerWindow=createSceneLayerWindow({
-  onSelect:id=>{selectedLayer=id;layerWindow.select(id);},onFrame:frameLayer,
+  onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();},onFrame:frameLayer,
   onVisibility:async(id,visible)=>{const lyr=current?.layers?.find(l=>l.id===id);if(lyr)applySingleLayerEdit(lyr,{visible},{immediate:true});},
-  renderInspector:renderLayerInspector
+  onSelectionChange:ids=>window.highlightSceneLayers?.(ids),
+  renderInspector:renderLayerInspector,
+  renderMultiInspector
  });
  $('openSceneLayers').onclick=()=>layerWindow.open();
  function renderLayers(){renderPlants();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setLayers(layers);$('importedSceneLayerCount').textContent=layers.length+' objects · use Scene layers to select, hide or edit.';}
+ function renderMultiInspector(layers,list){
+  const card=document.createElement('details');card.open=true;
+  const summary=document.createElement('summary');summary.textContent=`${layers.length} objects selected (Shift+click to toggle)`;card.append(summary);
+  const names=document.createElement('p');names.className='note';names.style.margin='6px 0';
+  const preview=layers.slice(0,6).map(l=>l.name).join(', ');
+  names.textContent=layers.length>6?`${preview} (+${layers.length-6} more)`:preview;
+  card.append(names);
+
+  const visibleWrap=document.createElement('label'),visible=document.createElement('input');visible.type='checkbox';
+  const allVis=layers.every(l=>l.visible),someVis=layers.some(l=>l.visible);
+  visible.checked=allVis;visible.indeterminate=someVis&&!allVis;
+  visibleWrap.append(visible,document.createTextNode(' Visible / included in export (all selected)'));card.append(visibleWrap);
+  visible.addEventListener('change',()=>{
+   for(const l of layers)applySingleLayerEdit(l,{visible:visible.checked},{immediate:true});
+  });
+
+  const transforms=document.createElement('div');transforms.className='scene-transform';
+  const makeOffset=(labelText,initial,onDelta)=>{
+   const wrap=document.createElement('label'),input=document.createElement('input');
+   wrap.textContent=labelText;input.type='number';input.step='any';input.className='scene-field';input.value=initial;
+   let prev=Number(initial);
+   input.addEventListener('input',()=>{
+    const raw=input.value.trim();if(!raw.length||raw==='-'||raw==='.'||raw==='-.')return;
+    const next=Number(raw);if(!Number.isFinite(next))return;
+    const delta=next-prev;if(!delta)return;prev=next;onDelta(delta,next);
+   });
+   wrap.append(input);transforms.append(wrap);return input;
+  };
+  makeOffset('Move ΔX (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0]+d,l.position[1],l.position[2]]},{immediate:false});});
+  makeOffset('Move ΔY (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0],l.position[1]+d,l.position[2]]},{immediate:false});});
+  makeOffset('Move ΔZ (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0],l.position[1],l.position[2]+d]},{immediate:false});});
+  makeOffset('Rotate Δ (°)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{rotation_deg:(Number(l.rotation_deg)||0)+d},{immediate:false});});
+  card.append(transforms);
+
+  const buttons=document.createElement('div');buttons.className='btn-row';
+  const button=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};
+  button('Frame selected',()=>frameLayer(layers.map(l=>l.id)));
+  button('Clear selection',()=>layerWindow.clearSelection());
+  button(`Delete selected (${layers.length})`,()=>run(async()=>{
+   for(const l of layers){
+    const doc=await post('/api/imported-scenes/'+current.id+'/layers/'+l.id+'/delete',{revision:current.revision});
+    current=doc;
+   }
+   layerWindow.clearSelection();
+   await show(current,true);
+  }));
+  card.append(buttons);list.append(card);
+ }
  function renderLayerInspector(layer,list){
   const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;const summary=document.createElement('summary');summary.textContent=layer.name+' · '+(roleNames[layer.role]||layer.role);card.append(summary);
   const field=(label,value,type='text')=>{const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type=type;input.className='scene-field';if(type==='number')input.step='any';input.value=value;wrap.append(input);card.append(wrap);return input;};
@@ -206,7 +256,17 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   // Only the changed object is reloaded in 3D; the whole scene is re-rendered only as a fallback.
   const pkgCount=Array.isArray(layer.object?.properties?.material_package)?layer.object.properties.material_package.length:0;
   const oeBtn=button(pkgCount?'Object editor ('+pkgCount+' pkg)…':'Object editor…',()=>openObjectEditor(layer.object,{
-    onChange:async(change)=>{if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;await show(await request('/api/imported-scenes/'+current.id),true);},
+    onChange:async(change)=>{
+      if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;
+      if(Array.isArray(change?.objectIds)&&change.objectIds.length&&window.reloadSceneObject){
+        const uniq=[...new Set(change.objectIds)];
+        let ok=true;
+        for(const oid of uniq){if(!await window.reloadSceneObject(oid).catch(()=>false)){ok=false;break;}}
+        if(ok)return;
+      }
+      if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;
+      await show(await request('/api/imported-scenes/'+current.id),true);
+    },
     onSaved:async ids=>{oeBtn.textContent=ids.length?'Object editor ('+ids.length+' pkg)…':'Object editor…';status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}
   }));
   button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
@@ -334,7 +394,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
     if(role==='building'&&staged.native&&staged.tree?.length){status('Set the buildings and their floors.');const chosen=await reviewBuildingImport(staged);if(!chosen){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+chosen.buildings.length+' building'+(chosen.buildings.length===1?'':'s')+'…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply-buildings',{revision:current.revision,buildings:chosen.buildings}),false);layerWindow.open();return;}
     status('Review the import groups.');const groups=await reviewSceneImport(staged);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};
  }
- const select=id=>{selectedLayer=id;layerWindow.select(id);};
+ const select=(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();};
+ const clearSelection=()=>{layerWindow.clearSelection();selectedLayer=null;};
  const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
- $('retryImportedSceneServer').onclick=connect;connect();return {open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},select,get selected(){return selectedLayer;},removeSelected:()=>{if(selectedLayer&&current)run(async()=>{await show(await post('/api/imported-scenes/'+current.id+'/layers/'+selectedLayer+'/delete',{revision:current.revision}),true);selectedLayer=null;});},refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),get current(){return current;}};
+ $('retryImportedSceneServer').onclick=connect;connect();return {open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},select,clearSelection,get selected(){return selectedLayer;},get selectedIds(){return layerWindow.getSelectedIds();},removeSelected:()=>{const ids=layerWindow.getSelectedIds();if(!ids.length&&selectedLayer)ids.push(selectedLayer);if(ids.length&&current)run(async()=>{for(const lid of ids){current=await post('/api/imported-scenes/'+current.id+'/layers/'+lid+'/delete',{revision:current.revision});}clearSelection();await show(current,true);});},refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),get current(){return current;}};
 }

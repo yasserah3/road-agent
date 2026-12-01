@@ -6,6 +6,7 @@ import io
 import json
 import math
 import re
+import shutil
 import struct
 import uuid
 from PIL import Image, ImageOps
@@ -192,11 +193,24 @@ def register(app, work, objects, lock, meta_for):
             return Response(data, media_type=image.get('mimeType', 'image/png'), headers={'Cache-Control': 'no-store'})
         except (ValueError, KeyError, IndexError, OSError) as e: raise HTTPException(400, str(e))
 
+    def matching_folders(oid, slot, doc):
+        source = (Path(objects) / oid / OM.source_ref(Path(objects) / oid)['source']).resolve()
+        targets = []
+        for f in Path(objects).iterdir():
+            if not (f / 'native-ref.json').exists() or not (f / 'meta.json').exists(): continue
+            r = OM.source_ref(f)
+            if (f / r['source']).resolve() != source: continue
+            meshes = [doc['nodes'][ni].get('mesh') for ni in r['nodes'] if ni < len(doc['nodes'])]
+            if any(p.get('material', -1) == slot for m in meshes if m is not None for p in doc['meshes'][m]['primitives']):
+                targets.append(f)
+        return targets
+
     @app.post('/api/objects/{oid}/materials/{slot}/original')
     def save_original(oid: str, slot: int, payload: str = Form(...), files: list[UploadFile] = File(default=[]), upload_ids: str = Form('')):
         created = []
         try:
             request = json.loads(payload); values = clean_values(request.get('values', {})); changes = request.get('maps', {})
+            apply_all = bool(request.get('apply_all'))
             if not isinstance(changes, dict) or any(c not in MAP_PATHS for c in changes) or len(files) > 6: raise ValueError('Invalid map changes.')
             identities=json.loads(upload_ids) if upload_ids else []
             if not isinstance(identities,list) or len(identities)>6 or (identities and files): raise ValueError('Choose one set of up to six maps.')
@@ -217,7 +231,7 @@ def register(app, work, objects, lock, meta_for):
                     if image.width * image.height > 64 * 1048576: raise ValueError('Map exceeds 64 megapixels.')
                     image.thumbnail((4096, 4096)); uploads.append(image.convert('RGBA'))
             with lock:
-                folder, meta, _, _ = read(oid, slot,False)
+                folder, meta, doc, _ = read(oid, slot,False)
                 if request.get('revision') != meta.get('content_revision'): raise HTTPException(409, 'Object changed. Reopen Materials before saving.')
                 path = folder / 'original-material-edits.json'; old = path.read_bytes() if path.exists() else None
                 edits = json.loads(old) if old else {}; previous = edits.get(str(slot), {}); maps = dict(previous.get('maps', {}))
@@ -230,7 +244,8 @@ def register(app, work, objects, lock, meta_for):
                     if channel == 'normal' and change.get('convention') == 'directx':
                         r, g, b, a = image.split(); image = Image.merge('RGBA', (r, ImageOps.invert(g), b, a))
                     name = uuid.uuid4().hex[:12] + '.png'; image.save(mapfolder / name); created.append(mapfolder / name); maps[channel] = name
-                edits[str(slot)] = {'values': {**previous.get('values', {}), **values}, 'maps': maps}; OM.save_json(path, edits)
+                slot_edit = {'values': {**previous.get('values', {}), **values}, 'maps': maps}
+                edits[str(slot)] = slot_edit; OM.save_json(path, edits)
                 overrides = folder / 'material-overrides.json'
                 if not overrides.exists(): OM.save_json(overrides, {})
                 fast=request.get('values_only') is True and not changes and not files and not identities
@@ -244,7 +259,29 @@ def register(app, work, objects, lock, meta_for):
                 meta['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(folder / 'meta.json', meta)
                 # Prune replaced map files only after the derived model was saved successfully.
                 prune_maps(folder, edits)
-                return {**result(oid, slot),'values_only':fast}
+
+                applied_ids = [folder.name]
+                if apply_all:
+                    targets = [tf for tf in matching_folders(oid, slot, doc) if tf != folder]
+                    original_tuple = None if fast else NG.read((folder / OM.source_ref(folder)['source']).resolve())
+                    for tf in targets:
+                        t_edits_path = tf / 'original-material-edits.json'
+                        t_edits = json.loads(t_edits_path.read_text(encoding='utf-8')) if t_edits_path.exists() else {}
+                        t_mapfolder = tf / 'original-material-maps'; t_mapfolder.mkdir(exist_ok=True)
+                        for mname in maps.values():
+                            if isinstance(mname, str) and (mapfolder / mname).exists():
+                                shutil.copy2(mapfolder / mname, t_mapfolder / mname)
+                        t_edits[str(slot)] = copy.deepcopy(slot_edit); OM.save_json(t_edits_path, t_edits)
+                        t_over = tf / 'material-overrides.json'
+                        if not t_over.exists(): OM.save_json(t_over, {})
+                        if fast: OM.save_json(tf / 'original-material-pending.json', {'pending': True})
+                        else: OM.rebuild(tf, library, original_tuple)
+                        t_meta = meta_for(tf.name)
+                        if t_meta:
+                            t_meta['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(tf / 'meta.json', t_meta)
+                        prune_maps(tf, t_edits)
+                        applied_ids.append(tf.name)
+                return {**result(oid, slot),'values_only':fast,'object_ids':applied_ids,'applied_count':len(applied_ids)}
         except HTTPException: raise
         except (ValueError, TypeError, KeyError, IndexError, OSError, Image.DecompressionBombError) as e:
             for path in created: path.unlink(missing_ok=True)
@@ -254,8 +291,9 @@ def register(app, work, objects, lock, meta_for):
     def reset_original(oid: str, slot: int, payload: dict):
         try:
             with lock:
-                folder, meta, _, _ = read(oid, slot,False)
+                folder, meta, doc, _ = read(oid, slot,False)
                 if payload.get('revision') != meta.get('content_revision'): raise HTTPException(409, 'Object changed. Reopen Materials before resetting.')
+                apply_all = bool(payload.get('apply_all'))
                 path = folder / 'original-material-edits.json'; old = path.read_bytes() if path.exists() else None
                 edits = json.loads(old) if old else {}; edits.pop(str(slot), None); OM.save_json(path, edits)
                 overrides = folder / 'material-overrides.json'
@@ -270,6 +308,24 @@ def register(app, work, objects, lock, meta_for):
                     raise
                 meta['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(folder / 'meta.json', meta)
                 prune_maps(folder, edits)
-                return result(oid, slot)
+
+                applied_ids = [folder.name]
+                if apply_all:
+                    targets = [tf for tf in matching_folders(oid, slot, doc) if tf != folder]
+                    original_tuple = NG.read((folder / OM.source_ref(folder)['source']).resolve())
+                    for tf in targets:
+                        tp = tf / 'original-material-edits.json'
+                        te = json.loads(tp.read_text(encoding='utf-8')) if tp.exists() else {}
+                        te.pop(str(slot), None); OM.save_json(tp, te)
+                        to = tf / 'material-overrides.json'
+                        tr = json.loads(to.read_text(encoding='utf-8')) if to.exists() else {}
+                        tr.pop(str(slot), None); OM.save_json(to, tr)
+                        OM.rebuild(tf, library, original_tuple)
+                        tm = meta_for(tf.name)
+                        if tm:
+                            tm['content_revision'] = uuid.uuid4().hex[:12]; OM.save_json(tf / 'meta.json', tm)
+                        prune_maps(tf, te)
+                        applied_ids.append(tf.name)
+                return {**result(oid, slot), 'object_ids': applied_ids, 'applied_count': len(applied_ids)}
         except HTTPException: raise
         except (ValueError, KeyError, OSError) as e: raise HTTPException(400, str(e))

@@ -4256,7 +4256,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
              scale: hdri ? hdri.scale : null, exposure: renderer.toneMappingExposure, skies: skyList.map(e => e.id) };
   } };
 
-const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,road:{kind:()=>sceneKind(),show:d=>showRoadObjects(d),doc:()=>roadObjects.doc},onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const bounds=new THREE.Box3();world.traverse(n=>{if(n.userData.road_object?.copy_id===id)bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
+const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,road:{kind:()=>sceneKind(),show:d=>showRoadObjects(d),doc:()=>roadObjects.doc},onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const ids=new Set(Array.isArray(id)?id:[id]);const bounds=new THREE.Box3();world.traverse(n=>{if(ids.has(n.userData.road_object?.copy_id))bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
 
 const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new WeakMap();let htmlAssets={};
 function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.traverse(n=>{if(n.userData.road_object?.floor_pose&&!htmlPoseBase.has(n))htmlPoseBase.set(n,n.matrixWorld.clone());});}}
@@ -4883,9 +4883,30 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest('input,textarea,select')){e.preventDefault();linkedStudio.removeSelected();}});
 
+let selectionHighlightGroup=null;
+window.highlightSceneLayers=(ids=[])=>{
+ if(selectionHighlightGroup){
+  selectionHighlightGroup.traverse(c=>{c.geometry?.dispose();c.material?.dispose();});
+  selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;
+ }
+ if(!scene||!world||!Array.isArray(ids)||!ids.length)return;
+ const idSet=new Set(ids);
+ const group=new THREE.Group();group.name='_selectionHelpers';
+ world.traverse(n=>{
+  const cid=n.userData.road_object?.copy_id;
+  if(!cid||!idSet.has(cid))return;
+  const box=new THREE.Box3().setFromObject(n);
+  if(box.isEmpty())return;
+  const helper=new THREE.Box3Helper(box,0xff9f1c);
+  helper.renderOrder=20;
+  group.add(helper);
+ });
+ if(group.children.length){scene.add(group);selectionHighlightGroup=group;}
+};
+
 let importedPickStart=null;
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0)importedPickStart=[e.clientX,e.clientY];});
-document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id);note('Selected '+n.userData.road_object.name+'. Edit or Delete object in its open layer.');if(!floorView)showBuildingCard(n.userData.road_object);}else hideInfoCard();});
+document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);let n=ray.intersectObject(world,true)[0]?.object;while(n&&!n.userData.road_object)n=n.parent;if(n){importedSceneUI.select(n.userData.road_object.copy_id,e.shiftKey);const count=importedSceneUI.selectedIds?.length||1;note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+n.userData.road_object.name+'. Hold Shift+click to select multiple objects.');if(!floorView&&count===1)showBuildingCard(n.userData.road_object);else hideInfoCard();}else if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
