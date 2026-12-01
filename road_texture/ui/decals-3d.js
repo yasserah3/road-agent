@@ -106,6 +106,41 @@ export function createSceneDecals3D(THREE, {
     renderList();
   }
 
+  const presetUrlCache = new Map();
+  async function loadPresetDecalEntry(key, spec) {
+    const P = spec.presets?.[key];
+    if (!P) return null;
+    const id = 'preset:' + key;
+    if (presetUrlCache.has(id)) return presetUrlCache.get(id);
+    const values = {};
+    for (const f of P.fields || []) {
+      values[f.key] = typeof f.guide === 'number' ? f.guide : (f.min ?? 1);
+    }
+    const opts = {};
+    for (const o of P.opts || []) opts[o.key] = o.default;
+    const layer = { preset: key, values, opts };
+    try {
+      const r = await fetch('/api/marks/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layer, colours: 'guide' }),
+      });
+      if (!r.ok) return null;
+      const url = URL.createObjectURL(await r.blob());
+      const dims = await new Promise(resolve => {
+        const im = new Image();
+        im.onload = () => resolve({ width: im.naturalWidth || 256, height: im.naturalHeight || 256 });
+        im.onerror = () => resolve({ width: 256, height: 256 });
+        im.src = url;
+      });
+      const entry = { id, name: P.label || key, url, width: dims.width, height: dims.height, isPreset: true };
+      presetUrlCache.set(id, entry);
+      return entry;
+    } catch {
+      return null;
+    }
+  }
+
   function syncPreview() {
     const d = decals.find(x => x.id === $('[data-decal-choice]').value);
     if (!d) {
@@ -122,12 +157,19 @@ export function createSceneDecals3D(THREE, {
 
   async function refreshDecals() {
     try {
-      const r = await fetch('/api/decals');
-      const d = await r.json();
-      decals = d.decals || [];
+      const [decRes, specRes] = await Promise.all([
+        fetch('/api/decals').then(r => r.ok ? r.json() : { decals: [] }).catch(() => ({ decals: [] })),
+        fetch('/api/marks/spec').then(r => r.ok ? r.json() : null).catch(() => null),
+      ]);
+      const imported = decRes.decals || [];
+      let presets = [];
+      if (specRes?.order?.length) {
+        presets = (await Promise.all(specRes.order.map(k => loadPresetDecalEntry(k, specRes)))).filter(Boolean);
+      }
+      decals = [...imported, ...presets];
       const sel = $('[data-decal-choice]');
       const prev = sel.value;
-      sel.replaceChildren(...decals.map(x => new Option(x.name, x.id)));
+      sel.replaceChildren(...decals.map(x => new Option(x.isPreset ? `${x.name} (Preset)` : x.name, x.id)));
       if (decals.some(x => x.id === prev)) sel.value = prev;
       syncPreview();
       rebuildMeshes();
