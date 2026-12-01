@@ -10,7 +10,179 @@ const ICONS = {
   dup: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   trash: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
   folder: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  layer: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
 };
+
+function ensureDecals3DStyles() {
+  if (document.getElementById('decals3d-outliner-css')) return;
+  const st = document.createElement('style');
+  st.id = 'decals3d-outliner-css';
+  st.textContent = `
+    #sceneDecals3DPanel .d3d-outliner {
+      margin-top: 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      overflow: hidden;
+      background: rgba(8, 12, 20, 0.55);
+    }
+    #sceneDecals3DPanel .d3d-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+    #sceneDecals3DPanel .d3d-hdr-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      color: var(--ink);
+    }
+    #sceneDecals3DPanel .d3d-hdr-tools {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: nowrap;
+    }
+    #sceneDecals3DPanel .d3d-tool-btn,
+    #sceneDecals3DPanel .d3d-icon-btn {
+      width: auto;
+      min-width: 0;
+      margin: 0;
+      padding: 4px 6px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      background: var(--panel-2);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+      line-height: 1;
+    }
+    #sceneDecals3DPanel .d3d-tool-btn:hover,
+    #sceneDecals3DPanel .d3d-icon-btn:hover {
+      border-color: var(--blue);
+    }
+    #sceneDecals3DPanel .d3d-tool-btn[aria-pressed="true"] {
+      background: rgba(70, 130, 220, 0.32);
+      border-color: var(--blue);
+      color: #fff;
+    }
+    #sceneDecals3DPanel .d3d-icon-btn {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      background: transparent;
+      border-color: transparent;
+      color: var(--ink);
+    }
+    #sceneDecals3DPanel .d3d-icon-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: var(--line);
+    }
+    #sceneDecals3DPanel .d3d-tree {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-height: 72px;
+      max-height: 260px;
+      overflow-y: auto;
+      padding: 5px;
+    }
+    #sceneDecals3DPanel .d3d-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 28px;
+      padding: 2px 5px;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    #sceneDecals3DPanel .d3d-row:hover {
+      background: rgba(255, 255, 255, 0.05);
+    }
+    #sceneDecals3DPanel .d3d-row.is-selected {
+      background: rgba(34, 167, 224, 0.2);
+      border-color: #22a7e0;
+    }
+    #sceneDecals3DPanel .d3d-row.is-child {
+      margin-left: 14px;
+      padding-left: 6px;
+      border-left: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    #sceneDecals3DPanel .d3d-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 28px;
+      padding: 2px 5px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+      border-radius: 5px;
+      font-size: 12px;
+    }
+    #sceneDecals3DPanel .d3d-name-btn {
+      flex: 1 1 auto;
+      min-width: 0;
+      width: auto;
+      margin: 0;
+      padding: 2px 4px;
+      background: transparent;
+      border: none;
+      color: inherit;
+      text-align: left;
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    #sceneDecals3DPanel .d3d-name-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      width: auto;
+      margin: 0;
+      padding: 2px 5px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid #38bdf8;
+      border-radius: 4px;
+      color: var(--ink);
+      font-size: 12px;
+      outline: none;
+    }
+    #sceneDecals3DPanel .d3d-badge {
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--faint);
+      flex-shrink: 0;
+    }
+    #sceneDecals3DPanel .d3d-inspector {
+      padding: 8px;
+      border-top: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.02);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+  `;
+  document.head.appendChild(st);
+}
 
 // Manual individual & array placement of Generate-tab decals inside the 3D tab.
 export function createSceneDecals3D(THREE, {
@@ -23,6 +195,7 @@ export function createSceneDecals3D(THREE, {
   sceneKey = () => 'default',
   onChange = () => {},
 } = {}) {
+  ensureDecals3DStyles();
   const panel = document.createElement('section');
   panel.className = 'panel';
   panel.id = 'sceneDecals3DPanel';
@@ -59,18 +232,18 @@ export function createSceneDecals3D(THREE, {
       </div>
       <p class="note" data-status role="status" style="margin-top:6px">Choose a decal and click Place in 3D.</p>
 
-      <div style="margin-top:10px;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:rgba(0,0,0,.15)">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:rgba(255,255,255,.04);border-bottom:1px solid var(--line)">
-          <span style="font-size:11.5px;font-weight:600">Decal layers</span>
-          <div style="display:flex;align-items:center;gap:4px">
-            <button type="button" class="btn secondary toggle" data-gizmo="select" aria-pressed="true" title="Select decal in 3D" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center">${ICONS.select}</button>
-            <button type="button" class="btn secondary toggle" data-gizmo="translate" aria-pressed="false" title="Move decal in 3D (gizmo)" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center">${ICONS.move}</button>
-            <button type="button" class="btn secondary toggle" data-gizmo="rotate" aria-pressed="false" title="Rotate decal in 3D (gizmo)" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center">${ICONS.rotate}</button>
-            <button type="button" class="btn secondary" data-new-group title="Create decal group" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center;gap:4px;font-size:11px">${ICONS.folder}<span>Group</span></button>
+      <div class="d3d-outliner">
+        <div class="d3d-hdr">
+          <span class="d3d-hdr-title">Decal layers</span>
+          <div class="d3d-hdr-tools">
+            <button type="button" class="d3d-tool-btn" data-gizmo="select" aria-pressed="true" title="Select decal in 3D">${ICONS.select}</button>
+            <button type="button" class="d3d-tool-btn" data-gizmo="translate" aria-pressed="false" title="Move decal in 3D (gizmo)">${ICONS.move}</button>
+            <button type="button" class="d3d-tool-btn" data-gizmo="rotate" aria-pressed="false" title="Rotate decal in 3D (gizmo)">${ICONS.rotate}</button>
+            <button type="button" class="d3d-tool-btn" data-new-group title="Create decal group">${ICONS.folder}<span>Group</span></button>
           </div>
         </div>
-        <div data-placed-list style="display:flex;flex-direction:column;gap:4px;max-height:190px;overflow:auto;padding:6px"></div>
-        <div data-layer-inspector hidden style="padding:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px"></div>
+        <div class="d3d-tree" data-placed-list></div>
+        <div class="d3d-inspector" data-layer-inspector hidden></div>
       </div>
     </div>
   `;
@@ -342,51 +515,91 @@ export function createSceneDecals3D(THREE, {
     status(`Duplicated “${entry.name || 'Decal'}”.`);
   }
 
+  function startInlineRename(entry, nameBtn) {
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'd3d-name-input';
+    inp.value = entry.name || 'Decal';
+    inp.setAttribute('aria-label', 'Rename layer');
+    nameBtn.replaceWith(inp);
+    inp.focus();
+    inp.select();
+    let done = false;
+    const commit = save => {
+      if (done) return;
+      done = true;
+      if (save) {
+        const next = inp.value.trim();
+        if (next) entry.name = next;
+        saveState();
+        renderInspector();
+      }
+      renderList();
+    };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+    };
+    inp.onblur = () => commit(true);
+    inp.onclick = e => e.stopPropagation();
+  }
+
   function makeLayerRow(entry, indented = false) {
     const d = decals.find(x => x.id === entry.decalId);
     const row = document.createElement('div');
     const isSel = entry.id === selectedId;
-    row.style.cssText = `display:flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid ${isSel ? '#22a7e0' : 'var(--line)'};background:${isSel ? 'rgba(34,167,224,0.18)' : 'transparent'};border-radius:5px;font-size:12px;${indented ? 'margin-left:14px;' : ''}`;
-
-    const eyeBtn = document.createElement('button');
-    eyeBtn.type = 'button';
-    eyeBtn.className = 'btn secondary';
-    eyeBtn.innerHTML = entry.visible !== false ? ICONS.eye : ICONS.eyeOff;
-    eyeBtn.title = entry.visible !== false ? 'Hide layer' : 'Show layer';
-    eyeBtn.style.cssText = `padding:2px 5px;min-width:0;display:inline-flex;align-items:center;opacity:${entry.visible !== false ? '1' : '0.45'}`;
-    eyeBtn.onclick = e => {
-      e.stopPropagation();
-      entry.visible = entry.visible === false;
-      saveState(); rebuildMeshes(); renderList();
-    };
-
-    const nameBtn = document.createElement('button');
-    nameBtn.type = 'button';
-    nameBtn.style.cssText = 'flex:1;min-width:0;text-align:left;background:transparent;border:none;color:inherit;padding:2px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px';
-    const cnt = (entry.points || []).length;
-    nameBtn.textContent = entry.name || `${d?.name || 'Decal'}${cnt > 1 ? ` (${cnt})` : ''}`;
-    nameBtn.title = nameBtn.textContent;
-    nameBtn.onclick = () => {
+    row.className = `d3d-row${isSel ? ' is-selected' : ''}${indented ? ' is-child' : ''}`;
+    row.onclick = () => {
       selectedId = entry.id;
       attachGizmoToSelected();
       renderList();
       renderInspector();
     };
 
+    const eyeBtn = document.createElement('button');
+    eyeBtn.type = 'button';
+    eyeBtn.className = 'd3d-icon-btn';
+    eyeBtn.innerHTML = entry.visible !== false ? ICONS.eye : ICONS.eyeOff;
+    eyeBtn.title = entry.visible !== false ? 'Hide layer' : 'Show layer';
+    eyeBtn.style.opacity = entry.visible !== false ? '1' : '0.4';
+    eyeBtn.onclick = e => {
+      e.stopPropagation();
+      entry.visible = entry.visible === false;
+      saveState(); rebuildMeshes(); renderList();
+    };
+
+    const typeIcon = document.createElement('span');
+    typeIcon.innerHTML = ICONS.layer;
+    typeIcon.style.cssText = 'display:inline-flex;align-items:center;opacity:0.65;flex-shrink:0';
+
+    const nameBtn = document.createElement('button');
+    nameBtn.type = 'button';
+    nameBtn.className = 'd3d-name-btn';
+    const cnt = (entry.points || []).length;
+    const label = entry.name || `${d?.name || 'Decal'}${cnt > 1 ? ` (${cnt})` : ''}`;
+    nameBtn.textContent = label;
+    nameBtn.title = `${label} (double-click to rename)`;
+    nameBtn.ondblclick = e => { e.stopPropagation(); startInlineRename(entry, nameBtn); };
+
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'd3d-icon-btn';
+    renameBtn.innerHTML = ICONS.edit;
+    renameBtn.title = 'Rename layer';
+    renameBtn.onclick = e => { e.stopPropagation(); startInlineRename(entry, nameBtn); };
+
     const dupBtn = document.createElement('button');
     dupBtn.type = 'button';
-    dupBtn.className = 'btn secondary';
+    dupBtn.className = 'd3d-icon-btn';
     dupBtn.innerHTML = ICONS.dup;
     dupBtn.title = 'Duplicate layer';
-    dupBtn.style.cssText = 'padding:2px 5px;min-width:0;display:inline-flex;align-items:center';
     dupBtn.onclick = e => { e.stopPropagation(); duplicateEntry(entry); };
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'btn secondary';
+    delBtn.className = 'd3d-icon-btn';
     delBtn.innerHTML = ICONS.trash;
     delBtn.title = 'Delete layer';
-    delBtn.style.cssText = 'padding:2px 5px;min-width:0;display:inline-flex;align-items:center';
     delBtn.onclick = e => {
       e.stopPropagation();
       entries = entries.filter(x => x.id !== entry.id);
@@ -394,7 +607,14 @@ export function createSceneDecals3D(THREE, {
       saveState(); rebuildMeshes(); renderList(); renderInspector();
     };
 
-    row.append(eyeBtn, nameBtn, dupBtn, delBtn);
+    row.append(eyeBtn, typeIcon, nameBtn);
+    if (cnt > 1) {
+      const badge = document.createElement('span');
+      badge.className = 'd3d-badge';
+      badge.textContent = `×${cnt}`;
+      row.append(badge);
+    }
+    row.append(renameBtn, dupBtn, delBtn);
     return row;
   }
 
@@ -404,6 +624,7 @@ export function createSceneDecals3D(THREE, {
     if (!entries.length && !groups.length) {
       const empty = document.createElement('span');
       empty.className = 'note';
+      empty.style.padding = '6px';
       empty.textContent = 'No 3D decals placed yet.';
       box.append(empty);
       return;
@@ -411,34 +632,45 @@ export function createSceneDecals3D(THREE, {
 
     for (const grp of groups) {
       const hdr = document.createElement('div');
-      hdr.style.cssText = 'display:flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--line);background:rgba(255,255,255,0.05);border-radius:5px;font-size:12px';
+      hdr.className = 'd3d-group';
+
+      const foldBtn = document.createElement('button');
+      foldBtn.type = 'button';
+      foldBtn.className = 'd3d-icon-btn';
+      foldBtn.textContent = grp.collapsed ? '▸' : '▾';
+      foldBtn.title = grp.collapsed ? 'Expand group' : 'Collapse group';
+      foldBtn.onclick = () => { grp.collapsed = !grp.collapsed; saveState(); renderList(); };
 
       const eyeBtn = document.createElement('button');
       eyeBtn.type = 'button';
-      eyeBtn.className = 'btn secondary';
+      eyeBtn.className = 'd3d-icon-btn';
       eyeBtn.innerHTML = grp.visible !== false ? ICONS.eye : ICONS.eyeOff;
       eyeBtn.title = grp.visible !== false ? 'Hide group' : 'Show group';
-      eyeBtn.style.cssText = `padding:2px 5px;min-width:0;display:inline-flex;align-items:center;opacity:${grp.visible !== false ? '1' : '0.45'}`;
+      eyeBtn.style.opacity = grp.visible !== false ? '1' : '0.4';
       eyeBtn.onclick = () => {
         grp.visible = grp.visible === false;
         saveState(); rebuildMeshes(); renderList();
       };
 
+      const folderIcon = document.createElement('span');
+      folderIcon.innerHTML = ICONS.folder;
+      folderIcon.style.cssText = 'display:inline-flex;align-items:center;opacity:0.8;flex-shrink:0';
+
       const nameIn = document.createElement('input');
       nameIn.type = 'text';
+      nameIn.className = 'd3d-name-input';
+      nameIn.style.cssText = 'background:transparent;border-color:transparent;font-weight:600';
       nameIn.value = grp.name || 'Decal group';
       nameIn.ariaLabel = 'Group name';
-      nameIn.style.cssText = 'flex:1;min-width:0;background:transparent;border:1px solid transparent;color:inherit;font-size:12px;font-weight:600;padding:1px 4px;border-radius:4px';
-      nameIn.onfocus = () => { nameIn.style.borderColor = '#38bdf8'; };
-      nameIn.onblur = () => { nameIn.style.borderColor = 'transparent'; };
+      nameIn.onfocus = () => { nameIn.style.borderColor = '#38bdf8'; nameIn.style.background = 'rgba(0,0,0,0.35)'; };
+      nameIn.onblur = () => { nameIn.style.borderColor = 'transparent'; nameIn.style.background = 'transparent'; };
       nameIn.oninput = () => { grp.name = nameIn.value.trim() || 'Decal group'; saveState(); renderInspector(); };
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'btn secondary';
+      delBtn.className = 'd3d-icon-btn';
       delBtn.innerHTML = ICONS.trash;
       delBtn.title = 'Delete group (keeps layers individually)';
-      delBtn.style.cssText = 'padding:2px 5px;min-width:0;display:inline-flex;align-items:center';
       delBtn.onclick = () => {
         // Delete only the group; ungroup its layers so they remain individually in the layer list
         for (const e of entries) if (e.groupId === grp.id) e.groupId = null;
@@ -447,10 +679,12 @@ export function createSceneDecals3D(THREE, {
         status(`Deleted group “${grp.name}”; layers restored individually.`);
       };
 
-      hdr.append(eyeBtn, nameIn, delBtn);
+      hdr.append(foldBtn, eyeBtn, folderIcon, nameIn, delBtn);
       box.append(hdr);
-      for (const e of entries.filter(x => x.groupId === grp.id)) {
-        box.append(makeLayerRow(e, true));
+      if (!grp.collapsed) {
+        for (const e of entries.filter(x => x.groupId === grp.id)) {
+          box.append(makeLayerRow(e, true));
+        }
       }
     }
 
