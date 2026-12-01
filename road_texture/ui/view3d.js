@@ -2,7 +2,7 @@ import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, 
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
-import {applySceneLayerMaterialOverrides} from './scene-layer-material-overrides.js';
+import {applySceneLayerMaterialOverrides,applySceneLayerLivePatch,rememberSceneLayerPoses} from './scene-layer-material-overrides.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import { createParallaxMaps } from './parallax-maps.js';
 import {createSceneDepthController, levelCamera} from './web-navigation.js';
@@ -1090,12 +1090,12 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
-    $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
+    $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.id?'/api/imported-scenes/'+result.id+'/download.glb':result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
     trafficPanel?.setScene('imported_'+result.id,[]);
     note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Floors are set when a building is imported; choose one in Scene layers to see it from above.':'This scene is empty. Use Import objects… to add models to it.');
@@ -4290,7 +4290,7 @@ async function showRoadObjects(doc){
   if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
   const old=roadObjects.root;roadObjects.doc=doc||null;roadObjects.checked=true;
   let root=null;
-  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);applySceneLayerMaterialOverrides(root,doc.layers);}
+  if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);rememberSceneLayerPoses(root,doc.layers);applySceneLayerMaterialOverrides(root,doc.layers);}
   if(old){old.removeFromParent();disposeAreaModel(old);}
   roadObjects.root=root;attachRoadObjects();
   if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);
@@ -4790,6 +4790,57 @@ window.viewBuildingFloor=async(layerId,number)=>{
 };
 window.sceneObjectRoot=oid=>{let root=null;world?.traverse(n=>{if(!root&&n.userData?.road_object?.object_id===oid)root=n;});return root;};
 window.applySceneMaterialValues=change=>{if(!world)return false;const changed=applyOriginalMaterialValues(THREE,world,change);if(changed){reflectionProbeEditor?.refresh();dropBakes();}return changed>0;};
+const loadingSceneLayers=new Set();
+window.applySceneLayerPatch=async(layer,basePose=null)=>{
+ if(!world||!layer)return false;
+ let targetRoot=roadShown()?roadObjects.root:world;
+ if(roadShown()&&!targetRoot&&layer.visible){
+  targetRoot=new THREE.Group();targetRoot.name='Road objects';roadObjects.root=targetRoot;attachRoadObjects();
+ }
+ if(!targetRoot)return false;
+ const syncCachedDoc=doc=>{
+  if(!doc)return;
+  const item=doc.items?.find(i=>i.id===layer.id);if(item)Object.assign(item,{name:layer.name,role:layer.role,visible:layer.visible,position:[...layer.position],rotation_deg:layer.rotation_deg,scale:layer.scale,material_override:layer.material_override});
+  const lyr=doc.layers?.find(l=>l.id===layer.id);if(lyr)Object.assign(lyr,layer);
+ };
+ syncCachedDoc(importedScene);syncCachedDoc(roadObjects.doc);
+ const res=applySceneLayerLivePatch(targetRoot,layer,basePose);
+ if(res.found>0){
+  reflectionProbeEditor?.refresh?.();dropBakes();return true;
+ }
+ if(layer.visible&&layer.object_id&&!loadingSceneLayers.has(layer.id)){
+  loadingSceneLayers.add(layer.id);
+  try{
+   const gltf=await new GLTFLoader().loadAsync('/api/objects/'+layer.object_id+'/materials/model?revision='+Date.now());
+   await loadRelief(gltf);
+   const wrapper=new THREE.Group();wrapper.name=layer.name||'Scene object';
+   const a=(Number(layer.rotation_deg)||0)*Math.PI/180,k=Number(layer.scale)||1;
+   gltf.scene.position.fromArray(layer.position||[0,0,0]);
+   gltf.scene.quaternion.set(0,Math.sin(a/2),0,Math.cos(a/2));
+   gltf.scene.scale.setScalar(k);
+   wrapper.add(gltf.scene);
+   wrapper.userData.road_object={
+    id:layer.object_id+':'+layer.id,object_id:layer.object_id,copy_id:layer.id,name:layer.name,
+    kind:layer.role==='building'?'building':'object',scene_role:layer.role,
+    format:layer.object?.format||'glb',properties:layer.object?.properties||{},
+    floor_scale:[k,k,k],floor_origin:[0,0,0],
+    floor_pose:{position:[...(layer.position||[0,0,0])],quaternion:[0,Math.sin(a/2),0,Math.cos(a/2)]}
+   };
+   if(importedScene)markImportedSceneRoot(wrapper);
+   prepare(wrapper);
+   wrapper.updateMatrix();
+   wrapper.userData._baseLocalMatrix=wrapper.matrix.clone();
+   wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k};
+   targetRoot.add(wrapper);
+   const latest=(importedScene?.layers||roadObjects.doc?.layers||[]).find(l=>l.id===layer.id)||layer;
+   applySceneLayerLivePatch(targetRoot,latest);
+   reflectionProbeEditor?.refresh?.();dropBakes();
+   return true;
+  }catch{return false;}
+  finally{loadingSceneLayers.delete(layer.id);}
+ }
+ return false;
+};
 window.reloadSceneObject=async oid=>{
  if(!world||!importedScene||busy)return false;
  const wrappers=[];world.traverse(n=>{if(n.userData.road_object?.object_id===oid&&n.userData.road_object.floor_pose)wrappers.push(n);});
@@ -4798,9 +4849,15 @@ window.reloadSceneObject=async oid=>{
  const old=new THREE.Group();
  wrappers.forEach((w,i)=>{
   const info=w.userData.road_object,pose=info.floor_pose,copy=i?gltf.scene.clone(true):gltf.scene;
+  w.position.set(0,0,0);w.quaternion.identity();w.scale.set(1,1,1);w.updateMatrix();
+  w.userData._baseLocalMatrix=w.matrix.clone();
+  const qy=pose.quaternion?.[1]||0,qw=pose.quaternion?.[3]??1;
+  w.userData._basePose={position:[...pose.position],rotation_deg:Math.atan2(2*qy*qw,1-2*qy*qy)*180/Math.PI,scale:(info.floor_scale||[1])[0]||1};
   copy.position.fromArray(pose.position);copy.quaternion.fromArray(pose.quaternion);copy.scale.fromArray(info.floor_scale||[1,1,1]);
   for(const child of [...w.children]){w.remove(child);old.add(child);}
   w.add(copy);prepare(w);
+  const lyr=importedScene?.layers?.find(l=>l.id===info.copy_id);
+  if(lyr)applySceneLayerMaterialOverrides(w,[lyr]);
  });
  disposeAreaModel(old);dropBakes();applyBake();return true;
 };
