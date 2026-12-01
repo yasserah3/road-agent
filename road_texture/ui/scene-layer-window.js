@@ -26,7 +26,7 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, renderI
   for (const layer of filtered.slice(page * pageSize, (page + 1) * pageSize)) {
    const row = document.createElement('div');row.className = 'sl-row';row.dataset.layer = layer.id;row.setAttribute('role', 'option');row.setAttribute('aria-selected', String(layer.id === selected));
    const visible = document.createElement('input');visible.type = 'checkbox';visible.checked = layer.visible;visible.disabled = busy;visible.setAttribute('aria-label', 'Show ' + layer.name);
-   visible.onchange = async () => {visible.disabled = true;try {await onVisibility(layer.id, visible.checked);} catch (error) {$('[data-error]').textContent = error.message;visible.checked = layer.visible;} finally {visible.disabled = busy;}};
+   visible.onchange = async () => {try {$('[data-error]').textContent = '';await onVisibility(layer.id, visible.checked);} catch (error) {$('[data-error]').textContent = error.message;visible.checked = layer.visible;}};
    const name = document.createElement('button');name.className = 'sl-name';name.textContent = layer.name;name.title = layer.name;name.disabled = busy;name.onclick = () => onSelect(layer.id);name.ondblclick = () => onFrame(layer.id);
    const type = document.createElement('span');type.textContent = roleNames[layer.role] || layer.role;
    const frame = document.createElement('button');frame.textContent = 'Frame';frame.disabled = busy;frame.setAttribute('aria-label', 'Frame ' + layer.name);frame.onclick = () => onFrame(layer.id);
@@ -49,6 +49,18 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, renderI
  return {
   open(){host.hidden=false;paint();$('[data-search]').focus();},
   setLayers(value){layers=value;if(!layers.some(l=>l.id===selected))selected=null;paint();},
+  updateRow(id,patch={}){
+   const target=layers.find(l=>l.id===id);if(target)Object.assign(target,patch);
+   const row=host.querySelector(`.sl-row[data-layer="${CSS.escape(String(id))}"]`);
+   if(row){
+    const cb=row.querySelector('input[type="checkbox"]'),nm=row.querySelector('.sl-name'),tp=row.querySelector('span');
+    if(cb&&patch.visible!==undefined)cb.checked=!!patch.visible;
+    if(nm&&patch.name!==undefined){nm.textContent=patch.name;nm.title=patch.name;}
+    if(tp&&patch.role!==undefined)tp.textContent=roleNames[patch.role]||patch.role;
+   }
+   const inspectorChk=host.querySelector(`[data-inspector] details[data-layer="${CSS.escape(String(id))}"] [data-layer-visible]`);
+   if(inspectorChk&&patch.visible!==undefined&&inspectorChk.checked!==!!patch.visible)inspectorChk.checked=!!patch.visible;
+  },
   select(id){selected=id;const filtered=filterSceneLayers(layers,$('[data-search]').value,$('[data-role]').value),index=filtered.findIndex(l=>l.id===id);if(index>=0)page=Math.floor(index/pageSize);paint();},
   setBusy(value){busy=value;host.querySelectorAll('button,input,select').forEach(n=>n.disabled=value);$('[data-close]').disabled=false;if(!value)paint();}
  };
