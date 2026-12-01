@@ -71,3 +71,29 @@ test('applySceneLayerLivePatch updates position, rotation, scale, visibility, an
  assert.ok(Math.abs(worldOriginB.x - -5)<1e-4);
  assert.equal(childB.material.roughness,.5);
 });
+
+import {applyOriginalMaterialValues} from '../road_texture/ui/original-material-values.js';
+
+test('applyOriginalMaterialValues updates all instances sharing originalKey when objectId is omitted',()=>{
+ const root=new THREE.Group();
+ const mk=(oid,key,r)=>{
+  const g=new THREE.Group();g.userData.road_object={object_id:oid};
+  const m=new THREE.MeshStandardMaterial({roughness:r});
+  m.userData={original_material:{key}};
+  g.add(new THREE.Mesh(new THREE.BoxGeometry(),m));
+  return g;
+ };
+ const a=mk('obj1','shared-mat',0.8),b=mk('obj2','shared-mat',0.8),c=mk('obj3','other-mat',0.8);
+ root.add(a,b,c);
+
+ // Single-object edit updates only obj1
+ applyOriginalMaterialValues(THREE,root,{objectId:'obj1',slot:0,originalKey:'shared-mat',values:{roughness:0.25,metallic:0,normal_scale:1,occlusion_strength:1,alpha_mode:'OPAQUE',alpha_cutoff:.5,double_sided:false}});
+ assert.equal(a.children[0].material.roughness,0.25);
+ assert.equal(b.children[0].material.roughness,0.8);
+
+ // Apply-to-all (objectId omitted) updates both obj1 and obj2, leaving obj3 untouched
+ applyOriginalMaterialValues(THREE,root,{slot:0,originalKey:'shared-mat',values:{roughness:0.1,metallic:0,normal_scale:1,occlusion_strength:1,alpha_mode:'OPAQUE',alpha_cutoff:.5,double_sided:false}});
+ assert.equal(a.children[0].material.roughness,0.1);
+ assert.equal(b.children[0].material.roughness,0.1);
+ assert.equal(c.children[0].material.roughness,0.8);
+});
