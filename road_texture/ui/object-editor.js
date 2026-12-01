@@ -293,25 +293,40 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     topo = extractTopology(m.geometry);
     allTopos[activeMeshIdx] = topo;
   };
-  const applyPreviewPolygonOffset = root => {
-    if (!root) return;
-    root.traverse(n => {
-      if (!n.isMesh || !n.material) return;
+  const preparePreviewRoot = srcRoot => {
+    const clone = srcRoot.clone(true);
+    clone.traverse(n => {
+      if (!n.isMesh) return;
+      if (n.geometry) n.geometry = n.geometry.clone();
+      if (!n.material) return;
       const wasArray = Array.isArray(n.material);
       const mats = wasArray ? n.material : [n.material];
       const cloned = mats.map(mat => {
         const c = mat.clone();
         c.polygonOffset = true;
-        c.polygonOffsetFactor = 1;
-        c.polygonOffsetUnits = 1;
+        c.polygonOffsetFactor = 1.5;
+        c.polygonOffsetUnits = 2;
+        c.depthWrite = true;
+        c.depthTest = true;
         return c;
       });
       n.material = wasArray ? cloned : cloned[0];
     });
+    return clone;
+  };
+
+  // Reusable overlay materials (all depthTest: true so occluded geometry is hidden)
+  const overlayMats = {
+    edgeSubtle: new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.55, depthTest: true, depthWrite: false }),
+    edgeMode: new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.82, depthTest: true, depthWrite: false }),
+    edgeSel: new THREE.LineBasicMaterial({ color: 0xff9f1c, depthTest: true, depthWrite: false }),
+    vertBase: new THREE.PointsMaterial({ color: 0xf1f5f9, size: 5.5, sizeAttenuation: false, depthTest: true, depthWrite: false }),
+    vertSel: new THREE.PointsMaterial({ color: 0xff9f1c, size: 9.5, sizeAttenuation: false, depthTest: true, depthWrite: false }),
+    faceSel: new THREE.MeshBasicMaterial({ color: 0xff9f1c, transparent: true, opacity: 0.4, side: THREE.FrontSide, depthTest: true, depthWrite: false }),
   };
 
   // --- Shared 3D viewport factory (isolated object only) ---
-  function makeViewport(hostEl, onPick) {
+  function makeViewport(hostEl, onPick, onCameraChange) {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
     hostEl.prepend(renderer.domElement);
@@ -321,7 +336,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     const dir = new THREE.DirectionalLight(0xffffff, 2.4);
     dir.position.set(25, 45, 30);
     scene.add(dir);
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1e6);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 2000);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     const overlayGroup = new THREE.Group();
@@ -346,12 +361,23 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       if (dist > 5) return;
       const r = renderer.domElement.getBoundingClientRect();
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      onPick(ndc, e.shiftKey, camera);
+      onPick(ndc, e.shiftKey, camera, renderer.domElement);
     });
 
+    const lastCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const lastCamQuat = new THREE.Quaternion();
     renderer.setAnimationLoop(() => {
       if (closed) return;
       controls.update();
+      camera.updateMatrixWorld();
+      if (
+        camera.position.distanceToSquared(lastCamPos) > 1e-7 ||
+        1 - Math.abs(camera.quaternion.dot(lastCamQuat)) > 1e-7
+      ) {
+        lastCamPos.copy(camera.position);
+        lastCamQuat.copy(camera.quaternion);
+        onCameraChange?.();
+      }
       renderer.render(scene, camera);
     });
 
@@ -362,14 +388,22 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
         if (b.isEmpty()) return;
         const c = b.getCenter(new THREE.Vector3());
         const rad = Math.max(1.5, b.getSize(new THREE.Vector3()).length());
+        camera.near = Math.max(0.02, rad * 0.0015);
+        camera.far = Math.max(200, rad * 25);
+        camera.updateProjectionMatrix();
         camera.position.copy(c).add(new THREE.Vector3(0.75 * rad, 0.55 * rad, 0.85 * rad));
         controls.target.copy(c);
         controls.update();
+        camera.updateMatrixWorld();
       },
       dispose() {
         renderer.setAnimationLoop(null);
         ro.disconnect();
         controls.dispose();
+        while (overlayGroup.children.length) {
+          const ch = overlayGroup.children.pop();
+          ch.geometry?.dispose();
+        }
         renderer.dispose();
         renderer.forceContextLoss();
       },
@@ -379,46 +413,73 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   let editVP = null, uvVP = null;
   let editRoot = null, uvRoot = null;
 
+  function computeCameraFacingFaces(mesh, t, camera) {
+    mesh.updateWorldMatrix(true, false);
+    const mw = mesh.matrixWorld;
+    const detSign = mw.determinant() < 0 ? -1 : 1;
+    const localCam = camera.position.clone().applyMatrix4(mw.clone().invert());
+    const facing = new Uint8Array(t.faces.length);
+    for (let f = 0; f < t.faces.length; f++) {
+      const fc = t.faces[f];
+      const [cx, cy, cz] = fc.center;
+      const [nx, ny, nz] = fc.normal;
+      const dot = ((localCam.x - cx) * nx + (localCam.y - cy) * ny + (localCam.z - cz) * nz) * detSign;
+      if (dot > 1e-5) facing[f] = 1;
+    }
+    return { mw, localCam, facing };
+  }
+
   function renderHighlight3D(vp, rootClone, mode) {
     if (!vp || !rootClone) return;
     while (vp.overlayGroup.children.length) {
       const c = vp.overlayGroup.children.pop();
       c.geometry?.dispose();
-      c.material?.dispose();
     }
+    vp.camera.updateMatrixWorld();
     const meshes = collectEditableMeshes(rootClone);
+    const pull = 0.00035; // tiny shift along view ray (zero screen-pixel shift, avoids self-z-fighting)
+
     for (let idx = 0; idx < meshes.length; idx++) {
       const mesh = meshes[idx];
       const t = allTopos[idx];
       if (!mesh || !t) continue;
-      mesh.updateWorldMatrix(true, false);
-      const mw = mesh.matrixWorld;
+      const { mw, localCam, facing } = computeCameraFacingFaces(mesh, t, vp.camera);
       const pos = mesh.geometry.attributes.position;
       const isActive = idx === activeMeshIdx;
+      const pushPulled = (arr, x, y, z) => {
+        arr.push(
+          x + (localCam.x - x) * pull,
+          y + (localCam.y - y) * pull,
+          z + (localCam.z - z) * pull
+        );
+      };
 
-      // Always draw clean wireframe edges across the entire object (Blender Edit Mode style)
+      // Only draw real edges (!isInternal) whose faces are facing the camera
       const baseEdges = [], selEdges = [];
       for (const e of t.edges) {
+        if (e.isInternal) continue;
+        if (!e.faces.some(fid => facing[fid])) continue;
         const va = t.vertices[e.v0], vb = t.vertices[e.v1];
-        const dst = (isActive && mode === 'edge' && selectedIds.has(e.id)) ? selEdges : baseEdges;
-        dst.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+        const isSel = isActive && (
+          mode === 'edge'
+            ? selectedIds.has(e.id)
+            : (mode === 'face' && e.faces.some(fid => selectedIds.has(fid)))
+        );
+        const dst = isSel ? selEdges : baseEdges;
+        pushPulled(dst, va.x, va.y, va.z);
+        pushPulled(dst, vb.x, vb.y, vb.z);
       }
       if (baseEdges.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(baseEdges, 3));
-        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({
-          color: 0x94a3b8,
-          transparent: true,
-          opacity: mode === 'edge' ? 0.68 : 0.42,
-          depthTest: true,
-        }));
+        const ls = new THREE.LineSegments(g, mode === 'edge' ? overlayMats.edgeMode : overlayMats.edgeSubtle);
         ls.applyMatrix4(mw); ls.renderOrder = 8;
         vp.overlayGroup.add(ls);
       }
       if (selEdges.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(selEdges, 3));
-        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xff9f1c, depthTest: false }));
+        const ls = new THREE.LineSegments(g, overlayMats.edgeSel);
         ls.applyMatrix4(mw); ls.renderOrder = 11;
         vp.overlayGroup.add(ls);
       }
@@ -426,116 +487,174 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       if (mode === 'vertex') {
         const allPts = [], selPts = [];
         for (const v of t.vertices) {
-          const arr = (isActive && selectedIds.has(v.id)) ? selPts : allPts;
-          arr.push(v.x, v.y, v.z);
+          if (!v.faces.some(fid => facing[fid])) continue;
+          const dst = (isActive && selectedIds.has(v.id)) ? selPts : allPts;
+          pushPulled(dst, v.x, v.y, v.z);
         }
         if (allPts.length) {
           const g = new THREE.BufferGeometry();
           g.setAttribute('position', new THREE.Float32BufferAttribute(allPts, 3));
-          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 5, sizeAttenuation: false, depthTest: true }));
+          const pts = new THREE.Points(g, overlayMats.vertBase);
           pts.applyMatrix4(mw); pts.renderOrder = 9;
           vp.overlayGroup.add(pts);
         }
         if (selPts.length) {
           const g = new THREE.BufferGeometry();
           g.setAttribute('position', new THREE.Float32BufferAttribute(selPts, 3));
-          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xff9f1c, size: 10, sizeAttenuation: false, depthTest: false }));
+          const pts = new THREE.Points(g, overlayMats.vertSel);
           pts.applyMatrix4(mw); pts.renderOrder = 12;
           vp.overlayGroup.add(pts);
         }
-      } else if (mode === 'face') {
-        const allDots = [], selDots = [], selTri = [];
-        for (const f of t.faces) {
-          const [c0, c1, c2] = f.corners;
-          const cx = (pos.getX(c0) + pos.getX(c1) + pos.getX(c2)) / 3;
-          const cy = (pos.getY(c0) + pos.getY(c1) + pos.getY(c2)) / 3;
-          const cz = (pos.getZ(c0) + pos.getZ(c1) + pos.getZ(c2)) / 3;
-          if (isActive && selectedIds.has(f.id)) {
-            selDots.push(cx, cy, cz);
-            for (const c of f.corners) selTri.push(pos.getX(c), pos.getY(c), pos.getZ(c));
-          } else {
-            allDots.push(cx, cy, cz);
+      } else if (mode === 'face' && isActive && selectedIds.size) {
+        const selTri = [];
+        for (const fid of selectedIds) {
+          if (!facing[fid]) continue;
+          const f = t.faces[fid];
+          if (!f) continue;
+          for (const c of f.corners) {
+            pushPulled(selTri, pos.getX(c), pos.getY(c), pos.getZ(c));
           }
-        }
-        if (allDots.length) {
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.Float32BufferAttribute(allDots, 3));
-          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 3.5, sizeAttenuation: false, depthTest: true }));
-          pts.applyMatrix4(mw); pts.renderOrder = 9;
-          vp.overlayGroup.add(pts);
         }
         if (selTri.length) {
           const g = new THREE.BufferGeometry();
           g.setAttribute('position', new THREE.Float32BufferAttribute(selTri, 3));
-          const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xff9f1c, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthTest: false }));
+          const m = new THREE.Mesh(g, overlayMats.faceSel);
           m.applyMatrix4(mw); m.renderOrder = 10;
           vp.overlayGroup.add(m);
-        }
-        if (selDots.length) {
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.Float32BufferAttribute(selDots, 3));
-          const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xff9f1c, size: 7, sizeAttenuation: false, depthTest: false }));
-          pts.applyMatrix4(mw); pts.renderOrder = 12;
-          vp.overlayGroup.add(pts);
         }
       }
     }
   }
 
-  function pickOn3D(rootClone, mode, ndc, shift, cam) {
+  function pickOn3D(rootClone, mode, ndc, shift, cam, domEl) {
     const meshes = collectEditableMeshes(rootClone);
     if (!meshes.length) return;
+    cam.updateMatrixWorld();
     for (const m of meshes) m.updateWorldMatrix(true, false);
+    const W = domEl?.clientWidth || 800, H = domEl?.clientHeight || 600;
+    const clickPx = ((ndc.x + 1) * 0.5) * W, clickPy = ((1 - ndc.y) * 0.5) * H;
+    const toScreen = (wx, wy, wz) => {
+      const p = new THREE.Vector3(wx, wy, wz).project(cam);
+      return [((p.x + 1) * 0.5) * W, ((1 - p.y) * 0.5) * H, p.z];
+    };
+
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, cam);
-    const hit = ray.intersectObjects(meshes, false)[0];
+    const hits = ray.intersectObjects(meshes, false);
+    let hit = null;
+    if (hits.length) {
+      const first = hits[0];
+      const mIdx = meshes.indexOf(first.object);
+      const t = allTopos[mIdx];
+      if (t && t.faces[first.faceIndex]) {
+        const { facing } = computeCameraFacingFaces(first.object, t, cam);
+        if (facing[first.faceIndex]) hit = first;
+      }
+    }
+
+    // In Vertex mode, allow clicking directly on a visible corner dot (even 1-10px outside silhouette)
+    if (mode === 'vertex') {
+      let bestVid = null, bestMeshIdx = -1, bestPx = 14;
+      const wp = new THREE.Vector3(), dir = new THREE.Vector3();
+      const candidateIndices = hit ? [meshes.indexOf(hit.object)] : meshes.map((_, i) => i);
+      for (const mIdx of candidateIndices) {
+        const mesh = meshes[mIdx], t = allTopos[mIdx];
+        if (!mesh || !t) continue;
+        const { mw, facing } = computeCameraFacingFaces(mesh, t, cam);
+        const vertsToCheck = hit
+          ? (t.polys[t.faces[hit.faceIndex].polyId]?.verts || t.faces[hit.faceIndex].verts).map(id => t.vertices[id])
+          : t.vertices;
+        const maxDist = hit ? Infinity : bestPx;
+        for (const v of vertsToCheck) {
+          if (!v || !v.faces.some(fid => facing[fid])) continue;
+          wp.set(v.x, v.y, v.z).applyMatrix4(mw);
+          const [sx, sy, sz] = toScreen(wp.x, wp.y, wp.z);
+          if (sz < -1 || sz > 1) continue;
+          const d = Math.hypot(sx - clickPx, sy - clickPy);
+          if (d >= maxDist || d >= bestPx && bestVid !== null) continue;
+          // Verify vertex is not occluded behind closer geometry
+          const distToCam = wp.distanceTo(cam.position);
+          dir.copy(wp).sub(cam.position).normalize();
+          ray.set(cam.position, dir);
+          const occl = ray.intersectObjects(meshes, false)[0];
+          if (occl && occl.distance < distToCam * 0.992) continue;
+          bestPx = d;
+          bestVid = v.id;
+          bestMeshIdx = mIdx;
+        }
+      }
+      if (bestVid === null) { if (!shift) selectedIds.clear(); syncAllViews(); return; }
+      if (bestMeshIdx !== activeMeshIdx) {
+        activeMeshIdx = bestMeshIdx;
+        topo = allTopos[activeMeshIdx];
+        selectedIds.clear();
+      }
+      if (!shift) selectedIds.clear();
+      if (shift && selectedIds.has(bestVid)) selectedIds.delete(bestVid);
+      else selectedIds.add(bestVid);
+      syncAllViews();
+      const partLabel = meshes[activeMeshIdx]?.name || `part ${activeMeshIdx + 1}`;
+      status(`Selected ${selectedIds.size} vertex(es) on ${partLabel}.`);
+      return;
+    }
+
     if (!hit) { if (!shift) selectedIds.clear(); syncAllViews(); return; }
 
     const hitIdx = meshes.indexOf(hit.object);
     if (hitIdx !== -1 && hitIdx !== activeMeshIdx) {
       activeMeshIdx = hitIdx;
-      const am = activeMesh();
-      if (am) {
-        ensureUVAttribute(THREE, am.geometry);
-        topo = allTopos[activeMeshIdx] || extractTopology(am.geometry);
-        allTopos[activeMeshIdx] = topo;
-      }
+      topo = allTopos[activeMeshIdx];
       selectedIds.clear();
     }
     if (!topo) return;
 
-    const inv = hit.object.matrixWorld.clone().invert();
-    const localPt = hit.point.clone().applyMatrix4(inv);
+    const { mw, facing } = computeCameraFacingFaces(hit.object, topo, cam);
     const fid = hit.faceIndex;
     const face = topo.faces[fid];
     if (!face) return;
+    const poly = topo.polys[face.polyId];
 
-    let pickedId = fid;
-    if (mode === 'vertex') {
-      let bestD = Infinity;
-      for (const vid of face.verts) {
-        const v = topo.vertices[vid];
-        const d = Math.hypot(v.x - localPt.x, v.y - localPt.y, v.z - localPt.z);
-        if (d < bestD) { bestD = d; pickedId = vid; }
+    if (mode === 'edge') {
+      const candidateEdges = (poly && poly.boundaryEdges.length ? poly.boundaryEdges : face.edges)
+        .filter(eid => !topo.edges[eid].isInternal && topo.edges[eid].faces.some(f => facing[f]));
+      if (!candidateEdges.length) return;
+      let pickedEdge = candidateEdges[0], bestD = Infinity;
+      const wa = new THREE.Vector3(), wb = new THREE.Vector3();
+      for (const eid of candidateEdges) {
+        const e = topo.edges[eid];
+        const va = topo.vertices[e.v0], vb = topo.vertices[e.v1];
+        wa.set(va.x, va.y, va.z).applyMatrix4(mw);
+        wb.set(vb.x, vb.y, vb.z).applyMatrix4(mw);
+        const [ax, ay] = toScreen(wa.x, wa.y, wa.z);
+        const [bx, by] = toScreen(wb.x, wb.y, wb.z);
+        const abx = bx - ax, aby = by - ay, len2 = abx * abx + aby * aby || 1;
+        const tParam = Math.max(0, Math.min(1, ((clickPx - ax) * abx + (clickPy - ay) * aby) / len2));
+        const d = Math.hypot(clickPx - (ax + tParam * abx), clickPy - (ay + tParam * aby));
+        if (d < bestD) { bestD = d; pickedEdge = eid; }
       }
-    } else if (mode === 'edge') {
-      let bestD = Infinity;
-      const p = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), line = new THREE.Line3();
-      for (const eid of face.edges) {
-        const e = topo.edges[eid], va = topo.vertices[e.v0], vb = topo.vertices[e.v1];
-        line.set(a.set(va.x, va.y, va.z), b.set(vb.x, vb.y, vb.z));
-        line.closestPointToPoint(localPt, true, p);
-        const d = p.distanceTo(localPt);
-        if (d < bestD) { bestD = d; pickedId = eid; }
-      }
+      if (!shift) selectedIds.clear();
+      if (shift && selectedIds.has(pickedEdge)) selectedIds.delete(pickedEdge);
+      else selectedIds.add(pickedEdge);
+      syncAllViews();
+      const partLabel = hit.object.name || `part ${activeMeshIdx + 1}`;
+      status(`Selected ${selectedIds.size} edge(s) on ${partLabel}.`);
+      return;
     }
 
+    // Face mode: select the entire real coplanar polygon face (only camera-facing faces)
+    const polyFaces = (poly ? poly.faces : [fid]).filter(pf => facing[pf]);
+    if (!polyFaces.length) return;
     if (!shift) selectedIds.clear();
-    if (shift && selectedIds.has(pickedId)) selectedIds.delete(pickedId);
-    else selectedIds.add(pickedId);
+    const allAlreadySelected = polyFaces.every(pf => selectedIds.has(pf));
+    if (shift && allAlreadySelected) {
+      for (const pf of polyFaces) selectedIds.delete(pf);
+    } else {
+      for (const pf of polyFaces) selectedIds.add(pf);
+    }
     syncAllViews();
+    const selPolys = new Set([...selectedIds].map(id => topo.faces[id]?.polyId)).size;
     const partLabel = hit.object.name || `part ${activeMeshIdx + 1}`;
-    status(`Selected ${selectedIds.size} ${mode}(s) on ${partLabel}.`);
+    status(`Selected ${selPolys} face(s) on ${partLabel}.`);
   }
 
   // --- 2D UV Canvas ---
@@ -549,6 +668,18 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   }
   function pxToUv(px, py, h) {
     return [(px - uvCam.ox) / uvCam.scale, (h - py - uvCam.oy) / uvCam.scale];
+  }
+
+  function isUVSeamOrRealEdge(e, uv) {
+    if (!e.isInternal) return true;
+    if (e.corners.length < 2) return true;
+    const [a0, b0] = e.corners[0];
+    const [a1, b1] = e.corners[1];
+    const matchDirect = Math.hypot(uv.getX(a0) - uv.getX(a1), uv.getY(a0) - uv.getY(a1)) < 1e-4 &&
+      Math.hypot(uv.getX(b0) - uv.getX(b1), uv.getY(b0) - uv.getY(b1)) < 1e-4;
+    const matchFlip = Math.hypot(uv.getX(a0) - uv.getX(b1), uv.getY(a0) - uv.getY(b1)) < 1e-4 &&
+      Math.hypot(uv.getX(b0) - uv.getX(a1), uv.getY(b0) - uv.getY(a1)) < 1e-4;
+    return !(matchDirect || matchFlip);
   }
 
   function drawUVCanvas() {
@@ -583,7 +714,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
 
     // Selected faces fill
     if (uvMode === 'face') {
-      uvCtx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+      uvCtx.fillStyle = 'rgba(255, 159, 28, 0.30)';
       for (const fid of selectedIds) {
         const f = topo.faces[fid]; if (!f) continue;
         uvCtx.beginPath();
@@ -596,22 +727,23 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       }
     }
 
-    // All UV edges
-    uvCtx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
+    // Real & UV-seam edges (hide internal triangulation diagonals inside UV quads)
+    uvCtx.strokeStyle = 'rgba(203, 213, 225, 0.52)';
     uvCtx.lineWidth = 1 * dpr;
     uvCtx.beginPath();
-    for (const f of topo.faces) {
-      const [c0, c1, c2] = f.corners;
-      const [x0, y0] = uvToPx(uv.getX(c0), uv.getY(c0), H);
-      const [x1, y1] = uvToPx(uv.getX(c1), uv.getY(c1), H);
-      const [x2, y2] = uvToPx(uv.getX(c2), uv.getY(c2), H);
-      uvCtx.moveTo(x0, y0); uvCtx.lineTo(x1, y1); uvCtx.lineTo(x2, y2); uvCtx.lineTo(x0, y0);
+    for (const e of topo.edges) {
+      if (!isUVSeamOrRealEdge(e, uv)) continue;
+      for (const [ca, cb] of e.corners) {
+        const [ax, ay] = uvToPx(uv.getX(ca), uv.getY(ca), H);
+        const [bx, by] = uvToPx(uv.getX(cb), uv.getY(cb), H);
+        uvCtx.moveTo(ax, ay); uvCtx.lineTo(bx, by);
+      }
     }
     uvCtx.stroke();
 
     // Selected edges
     if (uvMode === 'edge') {
-      uvCtx.strokeStyle = '#fbbf24';
+      uvCtx.strokeStyle = '#ff9f1c';
       uvCtx.lineWidth = 2.4 * dpr;
       uvCtx.beginPath();
       for (const eid of selectedIds) {
@@ -831,7 +963,11 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   $('[data-edit-all]').onclick = () => {
     if (!topo) return;
     selectedIds.clear();
-    const list = editMode === 'vertex' ? topo.vertices : editMode === 'edge' ? topo.edges : topo.faces;
+    const list = editMode === 'vertex'
+      ? topo.vertices
+      : editMode === 'edge'
+        ? topo.edges.filter(e => !e.isInternal)
+        : topo.faces;
     for (const item of list) selectedIds.add(item.id);
     syncAllViews();
   };
@@ -999,6 +1135,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     closed = true;
     editVP?.dispose();
     uvVP?.dispose();
+    for (const mat of Object.values(overlayMats)) mat.dispose();
     matInst?.dispose?.();
     pkgInst?.dispose?.();
     dialog.close();
@@ -1012,20 +1149,27 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       objectRoot = await loadObjectScene(object);
       editableMeshes = collectEditableMeshes(objectRoot);
       allTopos = editableMeshes.map(m => {
+        m.geometry = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
         ensureUVAttribute(THREE, m.geometry);
         return extractTopology(m.geometry);
       });
       topo = allTopos[activeMeshIdx] || null;
 
-      editRoot = objectRoot.clone(true);
-      applyPreviewPolygonOffset(editRoot);
-      editVP = makeViewport($('[data-edit-viewport]'), (ndc, shift, cam) => pickOn3D(editRoot, editMode, ndc, shift, cam));
+      editRoot = preparePreviewRoot(objectRoot);
+      editVP = makeViewport(
+        $('[data-edit-viewport]'),
+        (ndc, shift, cam, dom) => pickOn3D(editRoot, editMode, ndc, shift, cam, dom),
+        () => { if (activeTab === 'edit') renderHighlight3D(editVP, editRoot, editMode); }
+      );
       editVP.scene.add(editRoot);
       editVP.frame(editRoot);
 
-      uvRoot = objectRoot.clone(true);
-      applyPreviewPolygonOffset(uvRoot);
-      uvVP = makeViewport($('[data-uv-viewport]'), (ndc, shift, cam) => pickOn3D(uvRoot, uvMode, ndc, shift, cam));
+      uvRoot = preparePreviewRoot(objectRoot);
+      uvVP = makeViewport(
+        $('[data-uv-viewport]'),
+        (ndc, shift, cam, dom) => pickOn3D(uvRoot, uvMode, ndc, shift, cam, dom),
+        () => { if (activeTab === 'uv') renderHighlight3D(uvVP, uvRoot, uvMode); }
+      );
       uvVP.scene.add(uvRoot);
       uvVP.frame(uvRoot);
 
@@ -1033,9 +1177,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       setUVMode('face');
       syncGridUI();
       showTab(initialTab);
-      const totalFaces = allTopos.reduce((s, t) => s + t.faces.length, 0);
+      const totalPolys = allTopos.reduce((s, t) => s + t.polys.length, 0);
       const totalVerts = allTopos.reduce((s, t) => s + t.vertices.length, 0);
-      status(`Loaded ${object.name || object.id} (${totalFaces} faces, ${totalVerts} vertices, ${editableMeshes.length} part${editableMeshes.length === 1 ? '' : 's'}).`);
+      status(`Loaded ${object.name || object.id} (${totalPolys} faces, ${totalVerts} vertices, ${editableMeshes.length} part${editableMeshes.length === 1 ? '' : 's'}).`);
     } catch (err) {
       status('Could not load object geometry: ' + err.message);
     }
