@@ -1,4 +1,16 @@
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { scatterArray } from './asset-scatter.js';
+
+const ICONS = {
+  select: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6 1.5L10 20z"/></svg>',
+  move: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>',
+  rotate: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"/></svg>',
+  dup: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+  folder: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+};
 
 // Manual individual & array placement of Generate-tab decals inside the 3D tab.
 export function createSceneDecals3D(THREE, {
@@ -6,6 +18,7 @@ export function createSceneDecals3D(THREE, {
   scene,
   camera,
   renderer,
+  controls,
   world,
   sceneKey = () => 'default',
   onChange = () => {},
@@ -45,7 +58,20 @@ export function createSceneDecals3D(THREE, {
         <button type="button" class="btn secondary" data-clear>Clear all</button>
       </div>
       <p class="note" data-status role="status" style="margin-top:6px">Choose a decal and click Place in 3D.</p>
-      <div data-placed-list style="display:flex;flex-direction:column;gap:4px;max-height:170px;overflow:auto;margin-top:6px"></div>
+
+      <div style="margin-top:10px;border:1px solid var(--line);border-radius:7px;overflow:hidden;background:rgba(0,0,0,.15)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:rgba(255,255,255,.04);border-bottom:1px solid var(--line)">
+          <span style="font-size:11.5px;font-weight:600">Decal layers</span>
+          <div style="display:flex;align-items:center;gap:4px">
+            <button type="button" class="btn secondary toggle" data-gizmo="select" aria-pressed="true" title="Select decal in 3D" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center">${ICONS.select}</button>
+            <button type="button" class="btn secondary toggle" data-gizmo="translate" aria-pressed="false" title="Move decal in 3D (gizmo)" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center">${ICONS.move}</button>
+            <button type="button" class="btn secondary toggle" data-gizmo="rotate" aria-pressed="false" title="Rotate decal in 3D (gizmo)" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center">${ICONS.rotate}</button>
+            <button type="button" class="btn secondary" data-new-group title="Create decal group" style="padding:4px 7px;min-width:0;display:inline-flex;align-items:center;gap:4px;font-size:11px">${ICONS.folder}<span>Group</span></button>
+          </div>
+        </div>
+        <div data-placed-list style="display:flex;flex-direction:column;gap:4px;max-height:190px;overflow:auto;padding:6px"></div>
+        <div data-layer-inspector hidden style="padding:8px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px"></div>
+      </div>
     </div>
   `;
   if (host) host.append(panel);
@@ -58,10 +84,51 @@ export function createSceneDecals3D(THREE, {
 
   let decals = [];
   let entries = [];
+  let groups = [];
+  let selectedId = null;
   let mode = 'single'; // 'single' | 'array'
+  let gizmoMode = 'select'; // 'select' | 'translate' | 'rotate'
   let placing = false;
   let arrayStart = null;
   let pickStart = null;
+  const entryRoots = new Map();
+
+  // TransformControls gizmo for moving/rotating placed decals directly in 3D
+  let transformControls = null;
+  if (camera && renderer?.domElement) {
+    transformControls = new TransformControls(camera, renderer.domElement);
+    transformControls.setSpace('world');
+    const helper = transformControls.getHelper();
+    helper.name = '_decalGizmo';
+    scene.add(helper);
+
+    transformControls.addEventListener('dragging-changed', e => {
+      if (controls) controls.enabled = !e.value;
+    });
+    transformControls.addEventListener('objectChange', () => {
+      const obj = transformControls.object;
+      const entryId = obj?.userData?.decalEntryId;
+      const entry = entries.find(x => x.id === entryId);
+      if (!entry || !obj) return;
+      const dx = obj.position.x - (obj.userData.anchorX || 0);
+      const dy = obj.position.y - (obj.userData.anchorY || 0);
+      const dz = obj.position.z - (obj.userData.anchorZ || 0);
+      const rotDelta = THREE.MathUtils.radToDeg(obj.rotation.y) - (obj.userData.anchorRot || 0);
+      for (const pt of entry.points || []) {
+        pt.x += dx;
+        pt.y += dy;
+        pt.z += dz;
+        pt.rotDeg = (pt.rotDeg ?? entry.rotDeg ?? 0) + rotDelta;
+      }
+      entry.rotDeg = Math.round(((Number(entry.rotDeg) || 0) + rotDelta) * 100) / 100;
+      obj.userData.anchorX = obj.position.x;
+      obj.userData.anchorY = obj.position.y;
+      obj.userData.anchorZ = obj.position.z;
+      obj.userData.anchorRot = THREE.MathUtils.radToDeg(obj.rotation.y);
+      saveState();
+      syncInspectorValues();
+    });
+  }
 
   // Shared texture & material cache per decal ID (loaded once, reused by all placed copies)
   const matCache = new Map();
@@ -92,18 +159,28 @@ export function createSceneDecals3D(THREE, {
     return 'rta.decals3d.' + (sceneKey() || 'default');
   }
 
-  function saveEntries() {
-    try { localStorage.setItem(storageKey(), JSON.stringify(entries)); } catch {}
+  function saveState() {
+    try { localStorage.setItem(storageKey(), JSON.stringify({ entries, groups })); } catch {}
   }
 
   function loadEntries() {
     try {
       const raw = localStorage.getItem(storageKey());
-      entries = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(entries)) entries = [];
-    } catch { entries = []; }
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        entries = parsed;
+        groups = [];
+      } else if (parsed && typeof parsed === 'object') {
+        entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+        groups = Array.isArray(parsed.groups) ? parsed.groups : [];
+      } else {
+        entries = []; groups = [];
+      }
+    } catch { entries = []; groups = []; }
+    if (!entries.some(x => x.id === selectedId)) selectedId = null;
     rebuildMeshes();
     renderList();
+    renderInspector();
   }
 
   const presetUrlCache = new Map();
@@ -174,75 +251,275 @@ export function createSceneDecals3D(THREE, {
       syncPreview();
       rebuildMeshes();
       renderList();
+      renderInspector();
     } catch (e) {
       status('Could not load decals: ' + e.message);
     }
   }
 
+  function isEntryVisible(entry) {
+    if (entry.visible === false) return false;
+    if (entry.groupId) {
+      const grp = groups.find(g => g.id === entry.groupId);
+      if (grp && grp.visible === false) return false;
+    }
+    return true;
+  }
+
   function clearGroup() {
+    transformControls?.detach();
+    entryRoots.clear();
     while (group.children.length) {
       const ch = group.children.pop();
-      ch.geometry?.dispose();
+      ch.traverse?.(n => { if (n.geometry) n.geometry.dispose(); });
+    }
+  }
+
+  function attachGizmoToSelected() {
+    if (!transformControls) return;
+    const root = selectedId ? entryRoots.get(selectedId) : null;
+    if (root && (gizmoMode === 'translate' || gizmoMode === 'rotate')) {
+      transformControls.setMode(gizmoMode);
+      transformControls.attach(root);
+    } else {
+      transformControls.detach();
     }
   }
 
   function rebuildMeshes() {
     clearGroup();
     for (const entry of entries) {
-      if (entry.visible === false) continue;
+      if (!isEntryVisible(entry)) continue;
       const d = decals.find(x => x.id === entry.decalId);
-      if (!d) continue;
+      if (!d || !(entry.points || []).length) continue;
       const mat = getDecalMaterial(d);
-      const w = Math.max(0.1, Number(entry.width_m) || 3);
+      const scale = Math.max(0.05, Number(entry.scale) || 1);
+      const w = Math.max(0.1, (Number(entry.width_m) || 3) * scale);
       const h = w * ((d.height || 1) / (d.width || 1));
       const geo = new THREE.PlaneGeometry(w, h);
       geo.rotateX(-Math.PI / 2);
-      for (const pt of entry.points || []) {
+
+      // Compute centroid anchor so gizmo sits in the middle of the decal / array
+      let cx = 0, cy = 0, cz = 0;
+      for (const pt of entry.points) { cx += pt.x; cy += pt.y; cz += pt.z; }
+      cx /= entry.points.length; cy /= entry.points.length; cz /= entry.points.length;
+
+      const entryGroup = new THREE.Group();
+      entryGroup.position.set(cx, cy, cz);
+      entryGroup.userData.decalEntryId = entry.id;
+      entryGroup.userData.anchorX = cx;
+      entryGroup.userData.anchorY = cy;
+      entryGroup.userData.anchorZ = cz;
+      entryGroup.userData.anchorRot = 0;
+
+      for (const pt of entry.points) {
         const m = new THREE.Mesh(geo, mat);
-        m.position.set(pt.x, pt.y + 0.025, pt.z);
+        m.position.set(pt.x - cx, pt.y - cy + 0.025, pt.z - cz);
         m.rotation.y = THREE.MathUtils.degToRad(pt.rotDeg ?? entry.rotDeg ?? 0);
         m.renderOrder = 3;
-        group.add(m);
+        m.userData.decalEntryId = entry.id;
+        entryGroup.add(m);
       }
+      group.add(entryGroup);
+      entryRoots.set(entry.id, entryGroup);
     }
+    attachGizmoToSelected();
     onChange();
+  }
+
+  function duplicateEntry(entry) {
+    const idx = entries.findIndex(x => x.id === entry.id);
+    const copy = structuredClone(entry);
+    copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    copy.name = (entry.name || 'Decal') + ' copy';
+    copy.points = (copy.points || []).map(pt => ({ ...pt, x: pt.x + 1.5, z: pt.z + 1.5 }));
+    entries.splice(idx >= 0 ? idx + 1 : entries.length, 0, copy);
+    selectedId = copy.id;
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    status(`Duplicated “${entry.name || 'Decal'}”.`);
+  }
+
+  function makeLayerRow(entry, indented = false) {
+    const d = decals.find(x => x.id === entry.decalId);
+    const row = document.createElement('div');
+    const isSel = entry.id === selectedId;
+    row.style.cssText = `display:flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid ${isSel ? '#22a7e0' : 'var(--line)'};background:${isSel ? 'rgba(34,167,224,0.18)' : 'transparent'};border-radius:5px;font-size:12px;${indented ? 'margin-left:14px;' : ''}`;
+
+    const eyeBtn = document.createElement('button');
+    eyeBtn.type = 'button';
+    eyeBtn.className = 'btn secondary';
+    eyeBtn.innerHTML = entry.visible !== false ? ICONS.eye : ICONS.eyeOff;
+    eyeBtn.title = entry.visible !== false ? 'Hide layer' : 'Show layer';
+    eyeBtn.style.cssText = `padding:2px 5px;min-width:0;display:inline-flex;align-items:center;opacity:${entry.visible !== false ? '1' : '0.45'}`;
+    eyeBtn.onclick = e => {
+      e.stopPropagation();
+      entry.visible = entry.visible === false;
+      saveState(); rebuildMeshes(); renderList();
+    };
+
+    const nameBtn = document.createElement('button');
+    nameBtn.type = 'button';
+    nameBtn.style.cssText = 'flex:1;min-width:0;text-align:left;background:transparent;border:none;color:inherit;padding:2px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px';
+    const cnt = (entry.points || []).length;
+    nameBtn.textContent = entry.name || `${d?.name || 'Decal'}${cnt > 1 ? ` (${cnt})` : ''}`;
+    nameBtn.title = nameBtn.textContent;
+    nameBtn.onclick = () => {
+      selectedId = entry.id;
+      attachGizmoToSelected();
+      renderList();
+      renderInspector();
+    };
+
+    const dupBtn = document.createElement('button');
+    dupBtn.type = 'button';
+    dupBtn.className = 'btn secondary';
+    dupBtn.innerHTML = ICONS.dup;
+    dupBtn.title = 'Duplicate layer';
+    dupBtn.style.cssText = 'padding:2px 5px;min-width:0;display:inline-flex;align-items:center';
+    dupBtn.onclick = e => { e.stopPropagation(); duplicateEntry(entry); };
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn secondary';
+    delBtn.innerHTML = ICONS.trash;
+    delBtn.title = 'Delete layer';
+    delBtn.style.cssText = 'padding:2px 5px;min-width:0;display:inline-flex;align-items:center';
+    delBtn.onclick = e => {
+      e.stopPropagation();
+      entries = entries.filter(x => x.id !== entry.id);
+      if (selectedId === entry.id) selectedId = null;
+      saveState(); rebuildMeshes(); renderList(); renderInspector();
+    };
+
+    row.append(eyeBtn, nameBtn, dupBtn, delBtn);
+    return row;
   }
 
   function renderList() {
     const box = $('[data-placed-list]');
     box.replaceChildren();
-    if (!entries.length) {
+    if (!entries.length && !groups.length) {
       const empty = document.createElement('span');
       empty.className = 'note';
       empty.textContent = 'No 3D decals placed yet.';
       box.append(empty);
       return;
     }
-    for (const entry of entries) {
-      const d = decals.find(x => x.id === entry.decalId);
-      const row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;gap:6px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;font-size:12px';
-      const chk = document.createElement('input');
-      chk.type = 'checkbox';
-      chk.checked = entry.visible !== false;
-      chk.title = 'Show/hide';
-      chk.onchange = () => { entry.visible = chk.checked; saveEntries(); rebuildMeshes(); };
-      const label = document.createElement('span');
-      label.style.cssText = 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-      const cnt = (entry.points || []).length;
-      label.textContent = `${d?.name || 'Decal'} (${cnt === 1 ? '1' : `${cnt} array`}, ${entry.width_m}m)`;
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'btn secondary';
-      del.textContent = '×';
-      del.style.cssText = 'padding:2px 7px;min-width:0';
-      del.onclick = () => {
-        entries = entries.filter(x => x.id !== entry.id);
-        saveEntries(); rebuildMeshes(); renderList();
+
+    for (const grp of groups) {
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'display:flex;align-items:center;gap:5px;padding:4px 6px;border:1px solid var(--line);background:rgba(255,255,255,0.05);border-radius:5px;font-size:12px';
+
+      const eyeBtn = document.createElement('button');
+      eyeBtn.type = 'button';
+      eyeBtn.className = 'btn secondary';
+      eyeBtn.innerHTML = grp.visible !== false ? ICONS.eye : ICONS.eyeOff;
+      eyeBtn.title = grp.visible !== false ? 'Hide group' : 'Show group';
+      eyeBtn.style.cssText = `padding:2px 5px;min-width:0;display:inline-flex;align-items:center;opacity:${grp.visible !== false ? '1' : '0.45'}`;
+      eyeBtn.onclick = () => {
+        grp.visible = grp.visible === false;
+        saveState(); rebuildMeshes(); renderList();
       };
-      row.append(chk, label, del);
-      box.append(row);
+
+      const nameIn = document.createElement('input');
+      nameIn.type = 'text';
+      nameIn.value = grp.name || 'Decal group';
+      nameIn.ariaLabel = 'Group name';
+      nameIn.style.cssText = 'flex:1;min-width:0;background:transparent;border:1px solid transparent;color:inherit;font-size:12px;font-weight:600;padding:1px 4px;border-radius:4px';
+      nameIn.onfocus = () => { nameIn.style.borderColor = '#38bdf8'; };
+      nameIn.onblur = () => { nameIn.style.borderColor = 'transparent'; };
+      nameIn.oninput = () => { grp.name = nameIn.value.trim() || 'Decal group'; saveState(); renderInspector(); };
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn secondary';
+      delBtn.innerHTML = ICONS.trash;
+      delBtn.title = 'Delete group (keeps layers individually)';
+      delBtn.style.cssText = 'padding:2px 5px;min-width:0;display:inline-flex;align-items:center';
+      delBtn.onclick = () => {
+        // Delete only the group; ungroup its layers so they remain individually in the layer list
+        for (const e of entries) if (e.groupId === grp.id) e.groupId = null;
+        groups = groups.filter(g => g.id !== grp.id);
+        saveState(); rebuildMeshes(); renderList(); renderInspector();
+        status(`Deleted group “${grp.name}”; layers restored individually.`);
+      };
+
+      hdr.append(eyeBtn, nameIn, delBtn);
+      box.append(hdr);
+      for (const e of entries.filter(x => x.groupId === grp.id)) {
+        box.append(makeLayerRow(e, true));
+      }
     }
+
+    for (const e of entries.filter(x => !x.groupId || !groups.some(g => g.id === x.groupId))) {
+      box.append(makeLayerRow(e, false));
+    }
+  }
+
+  function syncInspectorValues() {
+    const insp = $('[data-layer-inspector]');
+    if (insp.hidden) return;
+    const entry = entries.find(x => x.id === selectedId);
+    if (!entry) return;
+    const rotEl = insp.querySelector('[data-l-rot]');
+    if (rotEl && document.activeElement !== rotEl) rotEl.value = Math.round((Number(entry.rotDeg) || 0) * 100) / 100;
+  }
+
+  function renderInspector() {
+    const insp = $('[data-layer-inspector]');
+    const entry = entries.find(x => x.id === selectedId);
+    if (!entry) { insp.hidden = true; insp.replaceChildren(); return; }
+    insp.hidden = false;
+    insp.style.display = 'flex';
+    insp.innerHTML = `
+      <label class="note" style="margin:0">Layer name<input type="text" data-l-name class="scene-field"></label>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+        <label class="note" style="margin:0">Width (m)<input type="number" data-l-width min="0.1" max="200" step="0.2"></label>
+        <label class="note" style="margin:0">Scale<input type="number" data-l-scale min="0.05" max="20" step="0.1"></label>
+        <label class="note" style="margin:0">Rotate (°)<input type="number" data-l-rot min="-360" max="360" step="5"></label>
+      </div>
+      <label class="note" style="margin:0">Group<select data-l-group class="select-full"></select></label>
+    `;
+    const nameIn = insp.querySelector('[data-l-name]');
+    const widthIn = insp.querySelector('[data-l-width]');
+    const scaleIn = insp.querySelector('[data-l-scale]');
+    const rotIn = insp.querySelector('[data-l-rot]');
+    const grpSel = insp.querySelector('[data-l-group]');
+
+    nameIn.value = entry.name || '';
+    widthIn.value = Number(entry.width_m) || 3;
+    scaleIn.value = Number(entry.scale) || 1;
+    rotIn.value = Number(entry.rotDeg) || 0;
+    grpSel.replaceChildren(new Option('None (ungrouped)', ''), ...groups.map(g => new Option(g.name, g.id)));
+    grpSel.value = entry.groupId || '';
+
+    nameIn.oninput = () => {
+      entry.name = nameIn.value;
+      saveState(); renderList();
+    };
+    widthIn.oninput = () => {
+      const v = Number(widthIn.value);
+      if (Number.isFinite(v) && v >= 0.1) { entry.width_m = v; saveState(); rebuildMeshes(); }
+    };
+    scaleIn.oninput = () => {
+      const v = Number(scaleIn.value);
+      if (Number.isFinite(v) && v >= 0.05) { entry.scale = v; saveState(); rebuildMeshes(); }
+    };
+    rotIn.oninput = () => {
+      const v = Number(rotIn.value);
+      if (!Number.isFinite(v)) return;
+      const delta = v - (Number(entry.rotDeg) || 0);
+      entry.rotDeg = v;
+      for (const pt of entry.points || []) pt.rotDeg = (pt.rotDeg ?? 0) + delta;
+      saveState(); rebuildMeshes();
+    };
+    grpSel.onchange = () => {
+      entry.groupId = grpSel.value || null;
+      saveState(); rebuildMeshes(); renderList();
+    };
   }
 
   function setMode(next) {
@@ -252,6 +529,12 @@ export function createSceneDecals3D(THREE, {
     $('[data-array-opts]').hidden = next !== 'array';
     $('[data-array-opts]').style.display = next === 'array' ? 'grid' : 'none';
     if (placing) status(next === 'array' ? 'Click start point in 3D viewport…' : 'Click on any surface in 3D viewport to place decal…');
+  }
+
+  function setGizmoMode(next) {
+    gizmoMode = next;
+    panel.querySelectorAll('[data-gizmo]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gizmo === next)));
+    attachGizmoToSelected();
   }
 
   function setPlacing(active) {
@@ -284,38 +567,64 @@ export function createSceneDecals3D(THREE, {
     return hit ? hit.point.y : fallbackY;
   }
 
-  // Listen for clicks on the 3D canvas while placing decals
+  // Listen for clicks on the 3D canvas WITHOUT stopping propagation so OrbitControls always releases pointer state cleanly.
   if (renderer?.domElement) {
     const dom = renderer.domElement;
     dom.addEventListener('pointerdown', e => {
-      if (placing && e.button === 0) pickStart = [e.clientX, e.clientY];
+      if (e.button === 0 && !transformControls?.dragging) pickStart = [e.clientX, e.clientY];
     });
     dom.addEventListener('pointerup', e => {
-      if (!placing || !pickStart || e.button !== 0) return;
+      if (!pickStart || e.button !== 0 || transformControls?.dragging) { pickStart = null; return; }
       const [sx, sy] = pickStart;
       pickStart = null;
       if (Math.hypot(e.clientX - sx, e.clientY - sy) > 5) return;
-      e.stopPropagation();
+
       const r = dom.getBoundingClientRect();
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+
+      if (!placing) {
+        // Click a placed decal in 3D viewport to select it and attach Move/Rotate gizmo
+        if (group.children.length && camera) {
+          const ray = new THREE.Raycaster();
+          ray.setFromCamera(ndc, camera);
+          const hit = ray.intersectObject(group, true)[0];
+          if (hit?.object?.userData?.decalEntryId) {
+            selectedId = hit.object.userData.decalEntryId;
+            attachGizmoToSelected();
+            renderList();
+            renderInspector();
+            const entry = entries.find(x => x.id === selectedId);
+            if (entry) status(`Selected decal “${entry.name || 'Decal'}”.`);
+          }
+        }
+        return;
+      }
+
       const hit = raycastSurface(ndc);
       if (!hit) { status('Click on a ground, road, or building surface.'); return; }
 
       const decalId = $('[data-decal-choice]').value;
+      const decalObj = decals.find(x => x.id === decalId);
       const width_m = Math.max(0.1, Number($('[data-width]').value) || 3);
       const rotDeg = Number($('[data-rot]').value) || 0;
 
       if (mode === 'single') {
-        entries.push({
+        const newEntry = {
           id: 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          name: `${decalObj?.name || 'Decal'} ${entries.length + 1}`,
           decalId,
           width_m,
+          scale: 1,
           rotDeg,
           visible: true,
+          groupId: null,
           points: [{ x: hit.point.x, y: hit.point.y, z: hit.point.z, rotDeg }],
-        });
-        saveEntries(); rebuildMeshes(); renderList();
-        status('Placed decal. Click again to place another or press Cancel placing.');
+        };
+        entries.push(newEntry);
+        selectedId = newEntry.id;
+        setPlacing(false);
+        saveState(); rebuildMeshes(); renderList(); renderInspector();
+        status(`Placed “${newEntry.name}”. Orbit normally or click Move/Rotate gizmo.`);
       } else {
         if (!arrayStart) {
           arrayStart = hit.point.clone();
@@ -327,14 +636,13 @@ export function createSceneDecals3D(THREE, {
         const gap = Math.max(0, Number($('[data-gap]').value) || 0);
         const dx = end.x - arrayStart.x, dz = end.z - arrayStart.z;
         const pts = [];
+        const baseYaw = Math.atan2(dx, dz) * 180 / Math.PI;
         if (gap > 0) {
           const placed = scatterArray([arrayStart.x, arrayStart.z], [dx, dz], { count, gap, y: arrayStart.y });
-          const baseYaw = Math.atan2(dx, dz) * 180 / Math.PI;
           for (const p of placed) {
             pts.push({ x: p.x, y: snapY(p.x, p.z, arrayStart.y), z: p.z, rotDeg: rotDeg + baseYaw });
           }
         } else {
-          const baseYaw = Math.atan2(dx, dz) * 180 / Math.PI;
           for (let i = 0; i < count; i++) {
             const t = count === 1 ? 0 : i / (count - 1);
             const px = arrayStart.x + dx * t;
@@ -342,19 +650,25 @@ export function createSceneDecals3D(THREE, {
             pts.push({ x: px, y: snapY(px, pz, arrayStart.y), z: pz, rotDeg: rotDeg + baseYaw });
           }
         }
-        entries.push({
+        const newEntry = {
           id: 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          name: `${decalObj?.name || 'Decal'} Array ${entries.length + 1}`,
           decalId,
           width_m,
+          scale: 1,
           rotDeg,
           visible: true,
+          groupId: null,
           points: pts,
-        });
+        };
+        entries.push(newEntry);
+        selectedId = newEntry.id;
         arrayStart = null;
-        saveEntries(); rebuildMeshes(); renderList();
-        status(`Placed ${pts.length}-decal array. Click a new start point or Cancel placing.`);
+        setPlacing(false);
+        saveState(); rebuildMeshes(); renderList(); renderInspector();
+        status(`Placed “${newEntry.name}” (${pts.length} decals).`);
       }
-    }, true);
+    });
   }
 
   $('[data-decal-choice]').onchange = syncPreview;
@@ -378,14 +692,32 @@ export function createSceneDecals3D(THREE, {
     } catch (e) { status(e.message); }
   };
   panel.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+  panel.querySelectorAll('[data-gizmo]').forEach(b => { b.onclick = () => setGizmoMode(b.dataset.gizmo); });
+  $('[data-new-group]').onclick = () => {
+    const grp = {
+      id: 'dgrp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: `Decal Group ${groups.length + 1}`,
+      visible: true,
+    };
+    groups.push(grp);
+    if (selectedId) {
+      const sel = entries.find(x => x.id === selectedId);
+      if (sel) sel.groupId = grp.id;
+    }
+    saveState(); rebuildMeshes(); renderList(); renderInspector();
+    status(`Created “${grp.name}”.`);
+  };
   $('[data-place]').onclick = () => setPlacing(!placing);
   $('[data-clear]').onclick = () => {
     entries = [];
-    saveEntries(); rebuildMeshes(); renderList();
+    groups = [];
+    selectedId = null;
+    saveState(); rebuildMeshes(); renderList(); renderInspector();
     status('Cleared all 3D decals for this scene.');
   };
 
   setMode('single');
+  setGizmoMode('select');
   refreshDecals().then(loadEntries);
 
   return {
