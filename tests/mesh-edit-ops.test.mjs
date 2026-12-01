@@ -27,12 +27,27 @@ import {
   unwrapFacesToEmptyUdimTile,
 } from '../road_texture/ui/mesh-edit-ops.js';
 
-test('extractTopology finds unique vertices, edges, and faces on a box', () => {
+test('extractTopology finds unique vertices, real edges, and coplanar polygon faces on indexed and non-indexed boxes', () => {
   const box = new THREE.BoxGeometry(2, 2, 2);
+  const indexedTopo = extractTopology(box);
+  assert.equal(indexedTopo.vertices.length, 8);
+  assert.equal(indexedTopo.faces.length, 12);
+  assert.equal(indexedTopo.polys.length, 6);
+  assert.equal(indexedTopo.edges.filter(e => !e.isInternal).length, 12);
+
   const topo = extractTopology(box.toNonIndexed());
   assert.equal(topo.vertices.length, 8);
   assert.equal(topo.faces.length, 12);
   assert.equal(topo.edges.length, 18);
+  assert.equal(topo.polys.length, 6);
+  assert.equal(topo.edges.filter(e => !e.isInternal).length, 12);
+
+  // Extruding a full coplanar quad face omits the internal diagonal wall (6 real faces, 16 outer edges, 0 diagonals shown)
+  const extQuad = extrudeFaces(THREE, box.toNonIndexed(), topo.polys[0].faces, 0.5);
+  const extTopo = extractTopology(extQuad);
+  assert.equal(extTopo.faces.length, 20);
+  assert.equal(extTopo.polys.length, 6);
+  assert.equal(extTopo.edges.filter(e => !e.isInternal).length, 16);
 });
 
 test('moveVertices, mergeVertices, extrudeFaces, insetFaces, subdivideFaces, flipFaceNormals, and deleteFaces update geometry', () => {

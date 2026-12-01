@@ -8,38 +8,45 @@ function ensureNonIndexed(geometry) {
 export function extractTopology(geometry, eps = 1e-4) {
   const pos = geometry.attributes.position;
   const uv = geometry.attributes.uv;
+  const idxAttr = geometry.index;
   const count = pos ? pos.count : 0;
   const vertMap = new Map();
-  const vertices = []; // { id, x, y, z, indices: number[] }
-  const cornerToVert = new Int32Array(count);
+  const vertices = []; // { id, x, y, z, indices: number[], faces: number[] }
+  const cornerToVert = new Int32Array(count).fill(-1);
 
   const keyOf = (x, y, z) =>
     `${Math.round(x / eps)}_${Math.round(y / eps)}_${Math.round(z / eps)}`;
 
-  for (let i = 0; i < count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+  const registerCorner = c => {
+    if (cornerToVert[c] !== -1) return cornerToVert[c];
+    const x = pos.getX(c), y = pos.getY(c), z = pos.getZ(c);
     const k = keyOf(x, y, z);
     let v = vertMap.get(k);
     if (!v) {
-      v = { id: vertices.length, x, y, z, indices: [] };
+      v = { id: vertices.length, x, y, z, indices: [], faces: [] };
       vertMap.set(k, v);
       vertices.push(v);
     }
-    v.indices.push(i);
-    cornerToVert[i] = v.id;
+    v.indices.push(c);
+    cornerToVert[c] = v.id;
+    return v.id;
+  };
+
+  if (!idxAttr) {
+    for (let i = 0; i < count; i++) registerCorner(i);
   }
 
-  const triCount = Math.floor(count / 3);
-  const faces = []; // { id, corners: [c0,c1,c2], verts: [v0,v1,v2], edges: [e0,e1,e2] }
+  const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(count / 3);
+  const faces = []; // { id, corners, verts, edges, normal, center, polyId }
   const edgeMap = new Map();
-  const edges = []; // { id, v0, v1, faces: number[], corners: Array<[c0, c1]> }
+  const edges = []; // { id, v0, v1, faces: number[], corners: Array<[c0, c1]>, isInternal: boolean }
 
   const getEdge = (va, vb, c0, c1, faceId) => {
     const a = Math.min(va, vb), b = Math.max(va, vb);
     const k = `${a}_${b}`;
     let e = edgeMap.get(k);
     if (!e) {
-      e = { id: edges.length, v0: a, v1: b, faces: [], corners: [] };
+      e = { id: edges.length, v0: a, v1: b, faces: [], corners: [], isInternal: false };
       edgeMap.set(k, e);
       edges.push(e);
     }
@@ -49,16 +56,94 @@ export function extractTopology(geometry, eps = 1e-4) {
   };
 
   for (let f = 0; f < triCount; f++) {
-    const c0 = f * 3, c1 = f * 3 + 1, c2 = f * 3 + 2;
-    const v0 = cornerToVert[c0], v1 = cornerToVert[c1], v2 = cornerToVert[c2];
+    const c0 = idxAttr ? idxAttr.getX(f * 3) : f * 3;
+    const c1 = idxAttr ? idxAttr.getX(f * 3 + 1) : f * 3 + 1;
+    const c2 = idxAttr ? idxAttr.getX(f * 3 + 2) : f * 3 + 2;
+    const v0 = registerCorner(c0), v1 = registerCorner(c1), v2 = registerCorner(c2);
     const e0 = getEdge(v0, v1, c0, c1, f);
     const e1 = getEdge(v1, v2, c1, c2, f);
     const e2 = getEdge(v2, v0, c2, c0, f);
-    faces.push({ id: f, corners: [c0, c1, c2], verts: [v0, v1, v2], edges: [e0, e1, e2] });
+
+    const ax = pos.getX(c0), ay = pos.getY(c0), az = pos.getZ(c0);
+    const bx = pos.getX(c1), by = pos.getY(c1), bz = pos.getZ(c1);
+    const cx = pos.getX(c2), cy = pos.getY(c2), cz = pos.getZ(c2);
+    const ux = bx - ax, uy = by - ay, uz = bz - az;
+    const vx = cx - ax, vy = cy - ay, vz = cz - az;
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen > 1e-12) { nx /= nLen; ny /= nLen; nz /= nLen; }
+
+    for (const vid of [v0, v1, v2]) {
+      const vf = vertices[vid].faces;
+      if (vf[vf.length - 1] !== f) vf.push(f);
+    }
+
+    faces.push({
+      id: f,
+      corners: [c0, c1, c2],
+      verts: [v0, v1, v2],
+      edges: [e0, e1, e2],
+      normal: [nx, ny, nz],
+      center: [(ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3],
+      polyId: f,
+    });
+  }
+
+  // Group connected coplanar triangles into real polygon faces (quads / n-gons)
+  // and mark shared coplanar interior edges as internal triangulation diagonals.
+  const COPLANAR_ADJ_DOT = 0.9985;
+  const COPLANAR_SEED_DOT = 0.998;
+  const facePoly = new Int32Array(faces.length).fill(-1);
+  const polys = [];
+  for (let f = 0; f < faces.length; f++) {
+    if (facePoly[f] !== -1) continue;
+    const pid = polys.length;
+    const seedN = faces[f].normal;
+    const seedLen = Math.hypot(seedN[0], seedN[1], seedN[2]);
+    const pFaces = [f];
+    facePoly[f] = pid;
+    if (seedLen > 0.5) {
+      const stack = [f];
+      while (stack.length) {
+        const cur = stack.pop();
+        const curN = faces[cur].normal;
+        for (const eid of faces[cur].edges) {
+          const e = edges[eid];
+          if (e.faces.length !== 2) continue;
+          const nxt = e.faces[0] === cur ? e.faces[1] : e.faces[0];
+          if (facePoly[nxt] !== -1) continue;
+          const nxtN = faces[nxt].normal;
+          const dotAdj = curN[0] * nxtN[0] + curN[1] * nxtN[1] + curN[2] * nxtN[2];
+          const dotSeed = seedN[0] * nxtN[0] + seedN[1] * nxtN[1] + seedN[2] * nxtN[2];
+          if (dotAdj >= COPLANAR_ADJ_DOT && dotSeed >= COPLANAR_SEED_DOT) {
+            facePoly[nxt] = pid;
+            pFaces.push(nxt);
+            stack.push(nxt);
+          }
+        }
+      }
+    }
+    for (const pf of pFaces) faces[pf].polyId = pid;
+    polys.push({ id: pid, faces: pFaces, boundaryEdges: [], verts: [], normal: seedN });
+  }
+
+  for (const e of edges) {
+    e.isInternal = e.faces.length === 2 && faces[e.faces[0]].polyId === faces[e.faces[1]].polyId;
+    if (!e.isInternal) {
+      for (const fid of e.faces) {
+        const poly = polys[faces[fid].polyId];
+        if (poly && !poly.boundaryEdges.includes(e.id)) poly.boundaryEdges.push(e.id);
+      }
+    }
+  }
+  for (const poly of polys) {
+    const vSet = new Set();
+    for (const fid of poly.faces) for (const vid of faces[fid].verts) vSet.add(vid);
+    poly.verts = [...vSet];
   }
 
   const uvCount = uv ? uv.count : 0;
-  return { vertices, edges, faces, cornerToVert, hasUV: uvCount === count };
+  return { vertices, edges, faces, polys, cornerToVert, hasUV: uvCount === count };
 }
 
 function copyCornerAttributes(src, dst, cornerIndices) {
@@ -235,18 +320,60 @@ export function insetFaces(THREE, geometry, faceIds, amount = 0.2) {
     x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k,
     u: a.u + (b.u - a.u) * k, v: a.v + (b.v - a.v) * k,
   });
+
+  // Compute shared centroid per coplanar polygon group inside insetSet
+  const regionCtr = new Map();
+  const visited = new Set();
+  for (const fid of insetSet) {
+    if (visited.has(fid) || !topo.faces[fid]) continue;
+    const polyId = topo.faces[fid].polyId;
+    const group = [fid];
+    visited.add(fid);
+    const stack = [fid];
+    while (stack.length) {
+      const cur = stack.pop();
+      for (const eid of topo.faces[cur].edges) {
+        const e = topo.edges[eid];
+        for (const nb of e.faces) {
+          if (!visited.has(nb) && insetSet.has(nb) && topo.faces[nb].polyId === polyId) {
+            visited.add(nb);
+            group.push(nb);
+            stack.push(nb);
+          }
+        }
+      }
+    }
+    const vertSeen = new Set();
+    let sx = 0, sy = 0, sz = 0, su = 0, sv = 0, n = 0;
+    for (const gf of group) {
+      for (const c of topo.faces[gf].corners) {
+        const vid = topo.cornerToVert[c];
+        if (vertSeen.has(vid)) continue;
+        vertSeen.add(vid);
+        const p = pt(c);
+        sx += p.x; sy += p.y; sz += p.z; su += p.u; sv += p.v; n++;
+      }
+    }
+    const ctr = { x: sx / (n || 1), y: sy / (n || 1), z: sz / (n || 1), u: su / (n || 1), v: sv / (n || 1) };
+    for (const gf of group) regionCtr.set(gf, ctr);
+  }
+
+  const isRegionBoundaryEdge = (eid, fid) => {
+    const e = topo.edges[eid];
+    if (e.faces.length !== 2) return true;
+    const other = e.faces[0] === fid ? e.faces[1] : e.faces[0];
+    return !(insetSet.has(other) && topo.faces[other].polyId === topo.faces[fid].polyId);
+  };
+
   for (const f of topo.faces) {
     const p0 = pt(f.corners[0]), p1 = pt(f.corners[1]), p2 = pt(f.corners[2]);
     if (!insetSet.has(f.id)) { pushTri(p0, p1, p2); continue; }
-    const ctr = {
-      x: (p0.x + p1.x + p2.x) / 3, y: (p0.y + p1.y + p2.y) / 3, z: (p0.z + p1.z + p2.z) / 3,
-      u: (p0.u + p1.u + p2.u) / 3, v: (p0.v + p1.v + p2.v) / 3,
-    };
+    const ctr = regionCtr.get(f.id);
     const q0 = lerpPt(p0, ctr, t), q1 = lerpPt(p1, ctr, t), q2 = lerpPt(p2, ctr, t);
     pushTri(q0, q1, q2);
-    pushTri(p0, p1, q1); pushTri(p0, q1, q0);
-    pushTri(p1, p2, q2); pushTri(p1, q2, q1);
-    pushTri(p2, p0, q0); pushTri(p2, q0, q2);
+    if (isRegionBoundaryEdge(f.edges[0], f.id)) { pushTri(p0, p1, q1); pushTri(p0, q1, q0); }
+    if (isRegionBoundaryEdge(f.edges[1], f.id)) { pushTri(p1, p2, q2); pushTri(p1, q2, q1); }
+    if (isRegionBoundaryEdge(f.edges[2], f.id)) { pushTri(p2, p0, q0); pushTri(p2, q0, q2); }
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
@@ -274,21 +401,24 @@ export function extrudeFaces(THREE, geometry, faceIds, distance = 0.5) {
     x: pos.getX(c), y: pos.getY(c), z: pos.getZ(c),
     u: uv ? uv.getX(c) : 0, v: uv ? uv.getY(c) : 0,
   });
+  const isExtrudeBoundary = (eid, fid) => {
+    const e = topo.edges[eid];
+    if (e.faces.length !== 2) return true;
+    const other = e.faces[0] === fid ? e.faces[1] : e.faces[0];
+    return !(extSet.has(other) && topo.faces[other].polyId === topo.faces[fid].polyId);
+  };
   for (const f of topo.faces) {
     const p0 = pt(f.corners[0]), p1 = pt(f.corners[1]), p2 = pt(f.corners[2]);
     if (!extSet.has(f.id)) { pushTri(p0, p1, p2); continue; }
-    const ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
-    const vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    nx = (nx / len) * distance; ny = (ny / len) * distance; nz = (nz / len) * distance;
+    const [fnx, fny, fnz] = f.normal;
+    const nx = fnx * distance, ny = fny * distance, nz = fnz * distance;
     const q0 = { ...p0, x: p0.x + nx, y: p0.y + ny, z: p0.z + nz };
     const q1 = { ...p1, x: p1.x + nx, y: p1.y + ny, z: p1.z + nz };
     const q2 = { ...p2, x: p2.x + nx, y: p2.y + ny, z: p2.z + nz };
     pushTri(q0, q1, q2);
-    pushTri(p0, p1, q1); pushTri(p0, q1, q0);
-    pushTri(p1, p2, q2); pushTri(p1, q2, q1);
-    pushTri(p2, p0, q0); pushTri(p2, q0, q2);
+    if (isExtrudeBoundary(f.edges[0], f.id)) { pushTri(p0, p1, q1); pushTri(p0, q1, q0); }
+    if (isExtrudeBoundary(f.edges[1], f.id)) { pushTri(p1, p2, q2); pushTri(p1, q2, q1); }
+    if (isExtrudeBoundary(f.edges[2], f.id)) { pushTri(p2, p0, q0); pushTri(p2, q0, q2); }
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
