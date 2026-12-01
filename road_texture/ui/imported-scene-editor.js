@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from './gltf-loader.js';
 import {reviewBuildingImport,openBuildingFloors} from './building-import.js';
-import {openObjectMaterials,openObjectMaterialPackage} from './object-materials.js';
+import {openObjectEditor} from './object-editor.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
 import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
@@ -120,9 +120,11 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   button('Apply object changes',()=>run(async()=>{const items=structuredClone(current.items),item=items.find(i=>i.id===layer.id);Object.assign(item,{name:name.value,role:role.value,visible:visible.checked,position:fields.slice(0,3).map(n=>Number(n.value)),rotation_deg:Number(fields[3].value),scale:Number(fields[4].value),material_override:{enabled:master.checked,specular:{enabled:materialFields.specular.check.checked,value:Number(materialFields.specular.value.value)},roughness:{enabled:materialFields.roughness.check.checked,value:Number(materialFields.roughness.value.value)},metalness:{enabled:materialFields.metalness.check.checked,value:Number(materialFields.metalness.value.value)}}});await save(items);}));
   button('Frame object',()=>frameLayer(layer.id));
   // Only the changed object is reloaded in 3D; the whole scene is re-rendered only as a fallback.
-  button('Materials…',()=>openObjectMaterials(layer.object,{onChange:async(change)=>{if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;await show(await request('/api/imported-scenes/'+current.id),true);}}));
   const pkgCount=Array.isArray(layer.object?.properties?.material_package)?layer.object.properties.material_package.length:0;
-  const pkgBtn=button(pkgCount?'Material package ('+pkgCount+')…':'Material package…',()=>openObjectMaterialPackage(layer.object,{onSaved:async ids=>{pkgBtn.textContent=ids.length?'Material package ('+ids.length+')…':'Material package…';status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}}));
+  const oeBtn=button(pkgCount?'Object editor ('+pkgCount+' pkg)…':'Object editor…',()=>openObjectEditor(layer.object,{
+    onChange:async(change)=>{if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;await show(await request('/api/imported-scenes/'+current.id),true);},
+    onSaved:async ids=>{oeBtn.textContent=ids.length?'Object editor ('+ids.length+' pkg)…':'Object editor…';status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}
+  }));
   button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
   if(layer.role==='building'){
     // the floors window again: Auto / Manual floors, units and parallax, saved to this building
