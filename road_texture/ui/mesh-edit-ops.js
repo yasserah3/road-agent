@@ -444,3 +444,373 @@ export function unwrapFacesToEmptyUdimTile(THREE, geometry, faceIds, { cols = 2,
   uv.needsUpdate = true;
   return { geometry: g, tile: tileInfo };
 }
+
+// --- Additional Blender-style Edit Mode Operations ---
+
+export function smoothVertices(geometry, vertexIds, factor = 0.5) {
+  const g = ensureNonIndexed(geometry);
+  const topo = extractTopology(g);
+  const pos = g.attributes.position;
+  const neighbors = new Map();
+  for (const e of topo.edges) {
+    if (!neighbors.has(e.v0)) neighbors.set(e.v0, new Set());
+    if (!neighbors.has(e.v1)) neighbors.set(e.v1, new Set());
+    neighbors.get(e.v0).add(e.v1);
+    neighbors.get(e.v1).add(e.v0);
+  }
+  const updates = [];
+  for (const vid of vertexIds) {
+    const v = topo.vertices[vid], nb = neighbors.get(vid);
+    if (!v || !nb?.size) continue;
+    let ax = 0, ay = 0, az = 0;
+    for (const n of nb) { ax += topo.vertices[n].x; ay += topo.vertices[n].y; az += topo.vertices[n].z; }
+    ax /= nb.size; ay /= nb.size; az /= nb.size;
+    updates.push([v.indices, v.x + (ax - v.x) * factor, v.y + (ay - v.y) * factor, v.z + (az - v.z) * factor]);
+  }
+  for (const [indices, x, y, z] of updates) {
+    for (const c of indices) pos.setXYZ(c, x, y, z);
+  }
+  pos.needsUpdate = true;
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
+}
+
+export function pokeFaces(THREE, geometry, faceIds) {
+  const g = ensureNonIndexed(geometry);
+  const topo = extractTopology(g);
+  const pokeSet = new Set(faceIds);
+  const pos = g.attributes.position, uv = g.attributes.uv;
+  const newPos = [], newUV = [];
+  const pt = c => ({
+    x: pos.getX(c), y: pos.getY(c), z: pos.getZ(c),
+    u: uv ? uv.getX(c) : 0, v: uv ? uv.getY(c) : 0,
+  });
+  const pushTri = (a, b, c) => {
+    for (const p of [a, b, c]) {
+      newPos.push(p.x, p.y, p.z);
+      if (uv) newUV.push(p.u, p.v);
+    }
+  };
+  for (const f of topo.faces) {
+    const p0 = pt(f.corners[0]), p1 = pt(f.corners[1]), p2 = pt(f.corners[2]);
+    if (!pokeSet.has(f.id)) { pushTri(p0, p1, p2); continue; }
+    const ctr = {
+      x: (p0.x + p1.x + p2.x) / 3, y: (p0.y + p1.y + p2.y) / 3, z: (p0.z + p1.z + p2.z) / 3,
+      u: (p0.u + p1.u + p2.u) / 3, v: (p0.v + p1.v + p2.v) / 3,
+    };
+    pushTri(p0, p1, ctr);
+    pushTri(p1, p2, ctr);
+    pushTri(p2, p0, ctr);
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
+  if (uv) out.setAttribute('uv', new THREE.Float32BufferAttribute(newUV, 2));
+  out.computeVertexNormals();
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
+export function duplicateFaces(THREE, geometry, faceIds, offset = 0.25) {
+  const g = ensureNonIndexed(geometry);
+  const topo = extractTopology(g);
+  const dupSet = new Set(faceIds);
+  const pos = g.attributes.position, uv = g.attributes.uv;
+  const newPos = [], newUV = [];
+  const pt = c => ({
+    x: pos.getX(c), y: pos.getY(c), z: pos.getZ(c),
+    u: uv ? uv.getX(c) : 0, v: uv ? uv.getY(c) : 0,
+  });
+  const pushTri = (a, b, c) => {
+    for (const p of [a, b, c]) {
+      newPos.push(p.x, p.y, p.z);
+      if (uv) newUV.push(p.u, p.v);
+    }
+  };
+  for (const f of topo.faces) {
+    const p0 = pt(f.corners[0]), p1 = pt(f.corners[1]), p2 = pt(f.corners[2]);
+    pushTri(p0, p1, p2);
+    if (dupSet.has(f.id)) {
+      const ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z;
+      const vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx = (nx / len) * offset; ny = (ny / len) * offset; nz = (nz / len) * offset;
+      pushTri(
+        { ...p0, x: p0.x + nx, y: p0.y + ny, z: p0.z + nz },
+        { ...p1, x: p1.x + nx, y: p1.y + ny, z: p1.z + nz },
+        { ...p2, x: p2.x + nx, y: p2.y + ny, z: p2.z + nz }
+      );
+    }
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
+  if (uv) out.setAttribute('uv', new THREE.Float32BufferAttribute(newUV, 2));
+  out.computeVertexNormals();
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
+export function flattenFaces(geometry, faceIds) {
+  const g = ensureNonIndexed(geometry);
+  const topo = extractTopology(g);
+  const pos = g.attributes.position;
+  const fids = [...new Set(faceIds)].filter(id => topo.faces[id]);
+  if (!fids.length) return g;
+  const vertIds = new Set();
+  let nx = 0, ny = 0, nz = 0, cx = 0, cy = 0, cz = 0;
+  for (const fid of fids) {
+    const f = topo.faces[fid];
+    f.verts.forEach(v => vertIds.add(v));
+    const [c0, c1, c2] = f.corners;
+    const ux = pos.getX(c1) - pos.getX(c0), uy = pos.getY(c1) - pos.getY(c0), uz = pos.getZ(c1) - pos.getZ(c0);
+    const vx = pos.getX(c2) - pos.getX(c0), vy = pos.getY(c2) - pos.getY(c0), vz = pos.getZ(c2) - pos.getZ(c0);
+    nx += uy * vz - uz * vy; ny += uz * vx - ux * vz; nz += ux * vy - uy * vx;
+  }
+  const nlen = Math.hypot(nx, ny, nz) || 1;
+  nx /= nlen; ny /= nlen; nz /= nlen;
+  for (const vid of vertIds) {
+    const v = topo.vertices[vid];
+    cx += v.x; cy += v.y; cz += v.z;
+  }
+  cx /= vertIds.size; cy /= vertIds.size; cz /= vertIds.size;
+  for (const vid of vertIds) {
+    const v = topo.vertices[vid];
+    const d = (v.x - cx) * nx + (v.y - cy) * ny + (v.z - cz) * nz;
+    for (const c of v.indices) pos.setXYZ(c, v.x - d * nx, v.y - d * ny, v.z - d * nz);
+  }
+  pos.needsUpdate = true;
+  g.computeVertexNormals();
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
+}
+
+export function bridgeEdges(THREE, geometry, edgeIds) {
+  const g = ensureNonIndexed(geometry);
+  const topo = extractTopology(g);
+  const valid = [...new Set(edgeIds)].filter(id => topo.edges[id]);
+  if (valid.length < 2) return g;
+  const eA = topo.edges[valid[0]], eB = topo.edges[valid[1]];
+  const a0 = topo.vertices[eA.v0], a1 = topo.vertices[eA.v1];
+  const b0 = topo.vertices[eB.v0], b1 = topo.vertices[eB.v1];
+  const dDirect = Math.hypot(a0.x - b0.x, a0.y - b0.y, a0.z - b0.z) + Math.hypot(a1.x - b1.x, a1.y - b1.y, a1.z - b1.z);
+  const dCross = Math.hypot(a0.x - b1.x, a0.y - b1.y, a0.z - b1.z) + Math.hypot(a1.x - b0.x, a1.y - b0.y, a1.z - b0.z);
+  const pB0 = dCross < dDirect ? b1 : b0;
+  const pB1 = dCross < dDirect ? b0 : b1;
+  const pos = g.attributes.position, uv = g.attributes.uv;
+  const newPos = Array.from(pos.array), newUV = uv ? Array.from(uv.array) : null;
+  const push = (p, u, v) => { newPos.push(p.x, p.y, p.z); if (newUV) newUV.push(u, v); };
+  push(a0, 0, 0); push(a1, 1, 0); push(pB1, 1, 1);
+  push(a0, 0, 0); push(pB1, 1, 1); push(pB0, 0, 1);
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(newPos, 3));
+  if (newUV) out.setAttribute('uv', new THREE.Float32BufferAttribute(newUV, 2));
+  out.computeVertexNormals();
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
+export function selectEdgeLoop(geometry, edgeIds) {
+  const topo = extractTopology(geometry);
+  const out = new Set(edgeIds);
+  const vertEdges = new Map();
+  for (const e of topo.edges) {
+    if (!vertEdges.has(e.v0)) vertEdges.set(e.v0, []);
+    if (!vertEdges.has(e.v1)) vertEdges.set(e.v1, []);
+    vertEdges.get(e.v0).push(e);
+    vertEdges.get(e.v1).push(e);
+  }
+  const queue = [...edgeIds];
+  while (queue.length) {
+    const eid = queue.shift(), e = topo.edges[eid];
+    if (!e) continue;
+    const va = topo.vertices[e.v0], vb = topo.vertices[e.v1];
+    const dx = vb.x - va.x, dy = vb.y - va.y, dz = vb.z - va.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const dir = [dx / len, dy / len, dz / len];
+    for (const vid of [e.v0, e.v1]) {
+      let best = null, bestDot = 0.85;
+      for (const cand of (vertEdges.get(vid) || [])) {
+        if (out.has(cand.id)) continue;
+        const otherId = cand.v0 === vid ? cand.v1 : cand.v0;
+        const ov = topo.vertices[otherId], cv = topo.vertices[vid];
+        const cdx = ov.x - cv.x, cdy = ov.y - cv.y, cdz = ov.z - cv.z;
+        const clen = Math.hypot(cdx, cdy, cdz) || 1;
+        const dot = Math.abs((cdx / clen) * dir[0] + (cdy / clen) * dir[1] + (cdz / clen) * dir[2]);
+        if (dot > bestDot) { bestDot = dot; best = cand.id; }
+      }
+      if (best !== null) { out.add(best); queue.push(best); }
+    }
+  }
+  return [...out];
+}
+
+// --- Additional Blender-style UV Operations ---
+
+export function projectCylinderUV(THREE, geometry, faceIds = null) {
+  const g = geometry.clone();
+  const pos = g.attributes.position, uv = ensureUVAttribute(THREE, g);
+  g.computeBoundingBox();
+  const box = g.boundingBox;
+  const cx = (box.min.x + box.max.x) * 0.5, cz = (box.min.z + box.max.z) * 0.5;
+  const sy = Math.max(1e-4, box.max.y - box.min.y);
+  const topo = extractTopology(g);
+  const target = faceIds && faceIds.length ? new Set(faceIds) : null;
+  for (const f of topo.faces) {
+    if (target && !target.has(f.id)) continue;
+    for (const c of f.corners) {
+      const ang = Math.atan2(pos.getZ(c) - cz, pos.getX(c) - cx);
+      uv.setXY(c, (ang + Math.PI) / (2 * Math.PI), (pos.getY(c) - box.min.y) / sy);
+    }
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
+export function projectSphereUV(THREE, geometry, faceIds = null) {
+  const g = geometry.clone();
+  const pos = g.attributes.position, uv = ensureUVAttribute(THREE, g);
+  g.computeBoundingBox();
+  const c = [(g.boundingBox.min.x + g.boundingBox.max.x) * 0.5, (g.boundingBox.min.y + g.boundingBox.max.y) * 0.5, (g.boundingBox.min.z + g.boundingBox.max.z) * 0.5];
+  const topo = extractTopology(g);
+  const target = faceIds && faceIds.length ? new Set(faceIds) : null;
+  for (const f of topo.faces) {
+    if (target && !target.has(f.id)) continue;
+    for (const k of f.corners) {
+      const dx = pos.getX(k) - c[0], dy = pos.getY(k) - c[1], dz = pos.getZ(k) - c[2];
+      const r = Math.hypot(dx, dy, dz) || 1;
+      uv.setXY(k, (Math.atan2(dz, dx) + Math.PI) / (2 * Math.PI), Math.acos(Math.max(-1, Math.min(1, dy / r))) / Math.PI);
+    }
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
+export function packUVIslands(THREE, geometry, margin = 0.02) {
+  const g = geometry.clone();
+  const uv = ensureUVAttribute(THREE, g);
+  const topo = extractTopology(g);
+  const visited = new Uint8Array(topo.faces.length);
+  const islands = [];
+  for (let i = 0; i < topo.faces.length; i++) {
+    if (visited[i]) continue;
+    const queue = [i], faces = [];
+    visited[i] = 1;
+    while (queue.length) {
+      const fid = queue.shift();
+      faces.push(topo.faces[fid]);
+      for (const eid of topo.faces[fid].edges) {
+        for (const nf of (topo.edges[eid]?.faces || [])) {
+          if (!visited[nf]) { visited[nf] = 1; queue.push(nf); }
+        }
+      }
+    }
+    let minU = Infinity, minV = Infinity, maxU = -Infinity, maxV = -Infinity;
+    for (const f of faces) for (const c of f.corners) {
+      const u = uv.getX(c), v = uv.getY(c);
+      if (u < minU) minU = u; if (u > maxU) maxU = u;
+      if (v < minV) minV = v; if (v > maxV) maxV = v;
+    }
+    islands.push({ faces, minU, minV, spanU: Math.max(1e-4, maxU - minU), spanV: Math.max(1e-4, maxV - minV) });
+  }
+  const n = Math.max(1, islands.length);
+  const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+  const cellW = 1 / cols, cellH = 1 / rows;
+  islands.forEach((isl, idx) => {
+    const col = idx % cols, row = Math.floor(idx / cols);
+    const pad = margin * Math.min(cellW, cellH);
+    const scale = Math.min((cellW - 2 * pad) / isl.spanU, (cellH - 2 * pad) / isl.spanV);
+    const ox = col * cellW + pad, oy = row * cellH + pad;
+    for (const f of isl.faces) for (const c of f.corners) {
+      uv.setXY(c, ox + (uv.getX(c) - isl.minU) * scale, oy + (uv.getY(c) - isl.minV) * scale);
+    }
+  });
+  uv.needsUpdate = true;
+  return g;
+}
+
+export function weldUVs(geometry, cornerIndices) {
+  const g = geometry.clone();
+  const uv = g.attributes.uv;
+  if (!uv || !cornerIndices.length) return g;
+  const topo = extractTopology(g);
+  const selVerts = new Set(cornerIndices.map(c => topo.cornerToVert[c]));
+  for (const vid of selVerts) {
+    const v = topo.vertices[vid];
+    if (!v || v.indices.length < 2) continue;
+    let au = 0, av = 0;
+    for (const c of v.indices) { au += uv.getX(c); av += uv.getY(c); }
+    au /= v.indices.length; av /= v.indices.length;
+    for (const c of v.indices) uv.setXY(c, au, av);
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
+export function alignUVs(geometry, cornerIndices, axis = 'u') {
+  const g = geometry.clone();
+  const uv = g.attributes.uv;
+  if (!uv || !cornerIndices.length) return g;
+  const unique = [...new Set(cornerIndices)];
+  let avg = 0;
+  for (const c of unique) avg += axis === 'u' ? uv.getX(c) : uv.getY(c);
+  avg /= unique.length;
+  for (const c of unique) {
+    if (axis === 'u') uv.setX(c, avg);
+    else uv.setY(c, avg);
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
+export function snapUVs(geometry, cornerIndices, divisions = 16) {
+  const g = geometry.clone();
+  const uv = g.attributes.uv;
+  if (!uv || !cornerIndices.length) return g;
+  const d = Math.max(2, divisions);
+  for (const c of new Set(cornerIndices)) {
+    uv.setXY(c, Math.round(uv.getX(c) * d) / d, Math.round(uv.getY(c) * d) / d);
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
+export function relaxUVs(geometry, cornerIndices, factor = 0.5) {
+  const g = geometry.clone();
+  const uv = g.attributes.uv;
+  if (!uv || !cornerIndices.length) return g;
+  const topo = extractTopology(g);
+  const selVerts = new Set(cornerIndices.map(c => topo.cornerToVert[c]));
+  const neighbors = new Map();
+  for (const e of topo.edges) {
+    if (!neighbors.has(e.v0)) neighbors.set(e.v0, new Set());
+    if (!neighbors.has(e.v1)) neighbors.set(e.v1, new Set());
+    neighbors.get(e.v0).add(e.v1);
+    neighbors.get(e.v1).add(e.v0);
+  }
+  const updates = [];
+  for (const vid of selVerts) {
+    const v = topo.vertices[vid], nb = neighbors.get(vid);
+    if (!v || !nb?.size) continue;
+    let au = 0, av = 0, cnt = 0;
+    for (const n of nb) {
+      const nv = topo.vertices[n];
+      if (!nv?.indices.length) continue;
+      au += uv.getX(nv.indices[0]); av += uv.getY(nv.indices[0]); cnt++;
+    }
+    if (!cnt) continue;
+    au /= cnt; av /= cnt;
+    const cu = uv.getX(v.indices[0]), cv = uv.getY(v.indices[0]);
+    updates.push([v.indices, cu + (au - cu) * factor, cv + (av - cv) * factor]);
+  }
+  for (const [indices, nu, nv] of updates) {
+    for (const c of indices) uv.setXY(c, nu, nv);
+  }
+  uv.needsUpdate = true;
+  return g;
+}
