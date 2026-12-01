@@ -1,5 +1,6 @@
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { scatterArray } from './asset-scatter.js';
+import { openDecalEditor } from './decal-editor.js';
 
 const ICONS = {
   select: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6 1.5L10 20z"/></svg>',
@@ -207,6 +208,7 @@ export function createSceneDecals3D(THREE, {
         <button type="button" class="btn secondary" data-import>Import decal…</button>
         <input type="file" data-file accept=".png,.webp,.jpg,.jpeg" hidden>
       </div>
+      <button type="button" class="btn secondary" data-decal-editor style="margin-top:0;margin-bottom:8px">Decal Editor</button>
       <div class="field"><label>Decal</label>
         <select data-decal-choice class="select-full" aria-label="Choose decal"></select>
       </div>
@@ -312,7 +314,8 @@ export function createSceneDecals3D(THREE, {
     const tex = texLoader.load(decal.url, () => { tex.needsUpdate = true; });
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
-    const mat = new THREE.MeshStandardMaterial({
+    const maps = decal.maps || {};
+    const matOpts = {
       map: tex,
       transparent: true,
       alphaTest: 0.04,
@@ -323,7 +326,19 @@ export function createSceneDecals3D(THREE, {
       polygonOffsetUnits: -2,
       depthWrite: false,
       side: THREE.DoubleSide,
-    });
+    };
+    if (maps.normal) {
+      matOpts.normalMap = texLoader.load(maps.normal, t => { t.needsUpdate = true; });
+    }
+    if (maps.roughness) {
+      matOpts.roughnessMap = texLoader.load(maps.roughness, t => { t.needsUpdate = true; });
+      matOpts.roughness = 1.0;
+    }
+    if (maps.height) {
+      matOpts.bumpMap = texLoader.load(maps.height, t => { t.needsUpdate = true; });
+      matOpts.bumpScale = 0.03;
+    }
+    const mat = new THREE.MeshStandardMaterial(matOpts);
     matCache.set(decal.id, mat);
     return mat;
   }
@@ -908,6 +923,14 @@ export function createSceneDecals3D(THREE, {
   $('[data-decal-choice]').onchange = syncPreview;
   $('[data-refresh]').onclick = refreshDecals;
   $('[data-import]').onclick = () => $('[data-file]').click();
+  $('[data-decal-editor]').onclick = () => openDecalEditor(THREE, {
+    onSaved: async created => {
+      await refreshDecals();
+      $('[data-decal-choice]').value = created.id;
+      syncPreview();
+      status(`Saved “${created.name}” from Decal Editor.`);
+    },
+  });
   $('[data-file]').onchange = async () => {
     const f = $('[data-file]').files[0];
     $('[data-file]').value = '';

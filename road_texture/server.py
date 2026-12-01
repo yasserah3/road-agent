@@ -3393,6 +3393,51 @@ def decal_image(did: str):
     return FileResponse(DECALS / f"{did}.png", media_type="image/png")
 
 
+DECAL_MAP_KINDS = ("normal", "height", "roughness", "opacity")
+
+
+@app.post("/api/decals/{did}/maps")
+async def upload_decal_maps(
+    did: str,
+    normal: UploadFile | None = File(None),
+    height: UploadFile | None = File(None),
+    roughness: UploadFile | None = File(None),
+    opacity: UploadFile | None = File(None),
+):
+    if not re.fullmatch(r"[0-9a-f]{12}", did) or not (DECALS / f"{did}.png").exists():
+        raise HTTPException(404, "no such decal")
+    idx = _decal_index()
+    entry = next((d for d in idx if d["id"] == did), None)
+    if not entry:
+        raise HTTPException(404, "no such decal")
+    maps = dict(entry.get("maps") or {})
+    for kind, up in (("normal", normal), ("height", height), ("roughness", roughness), ("opacity", opacity)):
+        if up is None:
+            continue
+        raw = await up.read()
+        try:
+            im = Image.open(__import__("io").BytesIO(raw)).convert("RGBA")
+        except Exception:
+            raise HTTPException(400, f"could not read {kind} map")
+        if max(im.size) > 4096:
+            im.thumbnail((4096, 4096), Image.LANCZOS)
+        im.save(DECALS / f"{did}_{kind}.png", optimize=True)
+        maps[kind] = f"/api/decals/{did}/map/{kind}"
+    entry["maps"] = maps
+    (DECALS / "index.json").write_text(json.dumps(idx, indent=1))
+    return {"ok": True, "maps": maps}
+
+
+@app.get("/api/decals/{did}/map/{kind}")
+def decal_map_image(did: str, kind: str):
+    if kind not in DECAL_MAP_KINDS or not re.fullmatch(r"[0-9a-f]{12}", did):
+        raise HTTPException(404, "no such decal map")
+    p = DECALS / f"{did}_{kind}.png"
+    if not p.exists():
+        raise HTTPException(404, "no such decal map")
+    return FileResponse(p, media_type="image/png")
+
+
 @app.delete("/api/decals/{did}")
 def delete_decal(did: str):
     idx = _decal_index()
@@ -3400,6 +3445,8 @@ def delete_decal(did: str):
         raise HTTPException(404, "no such decal")
     (DECALS / "index.json").write_text(json.dumps([d for d in idx if d["id"] != did], indent=1))
     (DECALS / f"{did}.png").unlink(missing_ok=True)
+    for kind in DECAL_MAP_KINDS:
+        (DECALS / f"{did}_{kind}.png").unlink(missing_ok=True)
     (DECALS / "layers.json").write_text(json.dumps([l for l in _decal_layers() if l.get("decal") != did]))
     return {"ok": True}
 
