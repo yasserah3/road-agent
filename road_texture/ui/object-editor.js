@@ -8,6 +8,7 @@ import {
   moveVertices,
   mergeVertices,
   snapVertices,
+  smoothVertices,
   deleteVertices,
   deleteEdges,
   deleteFaces,
@@ -15,8 +16,20 @@ import {
   subdivideFaces,
   insetFaces,
   extrudeFaces,
+  pokeFaces,
+  duplicateFaces,
+  flattenFaces,
+  bridgeEdges,
+  selectEdgeLoop,
   projectBoxUV,
   projectPlanarUV,
+  projectCylinderUV,
+  projectSphereUV,
+  packUVIslands,
+  weldUVs,
+  alignUVs,
+  snapUVs,
+  relaxUVs,
   transformUVs,
   unwrapFacesToEmptyUdimTile,
   ensureUVAttribute,
@@ -152,11 +165,17 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <button type="button" class="oe-tool" data-for="vertex" data-op="v-up">${ICONS.move}<span>Move +Y (0.25m)</span></button>
             <button type="button" class="oe-tool" data-for="vertex" data-op="v-down">${ICONS.move}<span>Move -Y (0.25m)</span></button>
             <button type="button" class="oe-tool" data-for="vertex" data-op="v-right">${ICONS.move}<span>Move +X (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-left">${ICONS.move}<span>Move -X (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-fwd">${ICONS.move}<span>Move +Z (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-back">${ICONS.move}<span>Move -Z (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-smooth">${ICONS.inset}<span>Smooth vertices</span></button>
             <button type="button" class="oe-tool" data-for="vertex" data-op="v-merge">${ICONS.merge}<span>Merge selected</span></button>
             <button type="button" class="oe-tool" data-for="vertex" data-op="v-snap">${ICONS.snap}<span>Snap to grid</span></button>
             <button type="button" class="oe-tool" data-for="vertex" data-op="v-del">${ICONS.trash}<span>Delete vertices</span></button>
 
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-loop">${ICONS.group}<span>Select edge loop</span></button>
             <button type="button" class="oe-tool" data-for="edge" data-op="e-subdivide">${ICONS.subdivide}<span>Subdivide edge</span></button>
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-bridge">${ICONS.merge}<span>Bridge edges</span></button>
             <button type="button" class="oe-tool" data-for="edge" data-op="e-bevel">${ICONS.inset}<span>Bevel / Inset</span></button>
             <button type="button" class="oe-tool" data-for="edge" data-op="e-extrude">${ICONS.extrude}<span>Extrude edge</span></button>
             <button type="button" class="oe-tool" data-for="edge" data-op="e-flip">${ICONS.flip}<span>Flip connected</span></button>
@@ -165,6 +184,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <button type="button" class="oe-tool" data-for="face" data-op="f-extrude">${ICONS.extrude}<span>Extrude faces</span></button>
             <button type="button" class="oe-tool" data-for="face" data-op="f-inset">${ICONS.inset}<span>Inset faces</span></button>
             <button type="button" class="oe-tool" data-for="face" data-op="f-subdivide">${ICONS.subdivide}<span>Subdivide faces</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-poke">${ICONS.vertex}<span>Poke faces</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-duplicate">${ICONS.face}<span>Duplicate faces</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-flatten">${ICONS.planar}<span>Flatten faces</span></button>
             <button type="button" class="oe-tool" data-for="face" data-op="f-flip">${ICONS.flip}<span>Flip normals</span></button>
             <button type="button" class="oe-tool" data-for="face" data-op="f-del">${ICONS.trash}<span>Delete faces</span></button>
           </aside>
@@ -198,9 +220,19 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
               </div>
               <div class="oe-uv-toolbar-row">
                 <button type="button" class="oe-btn" data-uv-op="box">${ICONS.box}<span>Box unwrap</span></button>
+                <button type="button" class="oe-btn" data-uv-op="cylinder">${ICONS.box}<span>Cylinder unwrap</span></button>
+                <button type="button" class="oe-btn" data-uv-op="sphere">${ICONS.box}<span>Sphere unwrap</span></button>
                 <button type="button" class="oe-btn" data-uv-op="planar-y">${ICONS.planar}<span>Planar Top</span></button>
                 <button type="button" class="oe-btn" data-uv-op="planar-z">${ICONS.planar}<span>Planar Front</span></button>
+                <button type="button" class="oe-btn" data-uv-op="planar-x">${ICONS.planar}<span>Planar Side</span></button>
+                <button type="button" class="oe-btn" data-uv-op="pack">${ICONS.group}<span>Pack islands</span></button>
+                <button type="button" class="oe-btn" data-uv-op="weld">${ICONS.merge}<span>Weld / Stitch</span></button>
+                <button type="button" class="oe-btn" data-uv-op="align-u">${ICONS.planar}<span>Align U</span></button>
+                <button type="button" class="oe-btn" data-uv-op="align-v">${ICONS.planar}<span>Align V</span></button>
+                <button type="button" class="oe-btn" data-uv-op="snap">${ICONS.snap}<span>Snap grid</span></button>
+                <button type="button" class="oe-btn" data-uv-op="relax">${ICONS.inset}<span>Relax UVs</span></button>
                 <button type="button" class="oe-btn" data-uv-op="rot90">${ICONS.rotate}<span>Rotate 90°</span></button>
+                <button type="button" class="oe-btn" data-uv-op="rot-90">${ICONS.rotate}<span>Rotate -90°</span></button>
                 <button type="button" class="oe-btn" data-uv-op="scale-down">${ICONS.scale}<span>Scale 0.9×</span></button>
                 <button type="button" class="oe-btn" data-uv-op="scale-up">${ICONS.scale}<span>Scale 1.1×</span></button>
                 <button type="button" class="oe-btn" data-uv-op="flip-u">${ICONS.flip}<span>Flip U</span></button>
@@ -743,18 +775,30 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     const m = activeMesh();
     if (!m || !topo) return;
     if (!selectedIds.size) { status('Select at least one ' + editMode + ' first.'); return; }
-    pushUndo();
     const ids = [...selectedIds];
+    if (op === 'e-loop') {
+      for (const id of selectEdgeLoop(m.geometry, ids)) selectedIds.add(id);
+      syncAllViews();
+      status(`Selected edge loop (${selectedIds.size} edge(s)).`);
+      return;
+    }
+    pushUndo();
     let nextGeo = m.geometry;
     if (op === 'v-up') nextGeo = moveVertices(m.geometry, ids, [0, 0.25, 0]);
     else if (op === 'v-down') nextGeo = moveVertices(m.geometry, ids, [0, -0.25, 0]);
     else if (op === 'v-right') nextGeo = moveVertices(m.geometry, ids, [0.25, 0, 0]);
+    else if (op === 'v-left') nextGeo = moveVertices(m.geometry, ids, [-0.25, 0, 0]);
+    else if (op === 'v-fwd') nextGeo = moveVertices(m.geometry, ids, [0, 0, 0.25]);
+    else if (op === 'v-back') nextGeo = moveVertices(m.geometry, ids, [0, 0, -0.25]);
+    else if (op === 'v-smooth') nextGeo = smoothVertices(m.geometry, ids, 0.5);
     else if (op === 'v-merge') nextGeo = mergeVertices(m.geometry, ids);
     else if (op === 'v-snap') nextGeo = snapVertices(m.geometry, ids, 0.25);
     else if (op === 'v-del') nextGeo = deleteVertices(THREE, m.geometry, ids);
     else if (op === 'e-subdivide') {
       const fids = [...new Set(ids.flatMap(eid => topo.edges[eid]?.faces || []))];
       nextGeo = subdivideFaces(THREE, m.geometry, fids);
+    } else if (op === 'e-bridge') {
+      nextGeo = bridgeEdges(THREE, m.geometry, ids);
     } else if (op === 'e-bevel') {
       const fids = [...new Set(ids.flatMap(eid => topo.edges[eid]?.faces || []))];
       nextGeo = insetFaces(THREE, m.geometry, fids, 0.18);
@@ -768,6 +812,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     else if (op === 'f-extrude') nextGeo = extrudeFaces(THREE, m.geometry, ids, 0.4);
     else if (op === 'f-inset') nextGeo = insetFaces(THREE, m.geometry, ids, 0.22);
     else if (op === 'f-subdivide') nextGeo = subdivideFaces(THREE, m.geometry, ids);
+    else if (op === 'f-poke') nextGeo = pokeFaces(THREE, m.geometry, ids);
+    else if (op === 'f-duplicate') nextGeo = duplicateFaces(THREE, m.geometry, ids, 0.25);
+    else if (op === 'f-flatten') nextGeo = flattenFaces(m.geometry, ids);
     else if (op === 'f-flip') nextGeo = flipFaceNormals(THREE, m.geometry, ids);
     else if (op === 'f-del') nextGeo = deleteFaces(THREE, m.geometry, ids);
 
@@ -804,17 +851,28 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
         : uvMode === 'edge' ? [...new Set([...selectedIds].flatMap(eid => topo.edges[eid]?.faces || []))]
         : [];
       const corners = selectedUVCorners();
+      const targetCorners = corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()];
       pushUndo();
       let nextGeo = m.geometry;
       try {
         if (op === 'box') nextGeo = projectBoxUV(THREE, m.geometry, fids.length ? fids : null);
+        else if (op === 'cylinder') nextGeo = projectCylinderUV(THREE, m.geometry, fids.length ? fids : null);
+        else if (op === 'sphere') nextGeo = projectSphereUV(THREE, m.geometry, fids.length ? fids : null);
         else if (op === 'planar-y') nextGeo = projectPlanarUV(THREE, m.geometry, fids.length ? fids : null, 'y');
         else if (op === 'planar-z') nextGeo = projectPlanarUV(THREE, m.geometry, fids.length ? fids : null, 'z');
-        else if (op === 'rot90') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { rotDeg: 90 });
-        else if (op === 'scale-down') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: 0.9, scaleV: 0.9 });
-        else if (op === 'scale-up') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: 1.1, scaleV: 1.1 });
-        else if (op === 'flip-u') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: -1, scaleV: 1 });
-        else if (op === 'flip-v') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: 1, scaleV: -1 });
+        else if (op === 'planar-x') nextGeo = projectPlanarUV(THREE, m.geometry, fids.length ? fids : null, 'x');
+        else if (op === 'pack') nextGeo = packUVIslands(THREE, m.geometry, 0.02);
+        else if (op === 'weld') nextGeo = weldUVs(m.geometry, targetCorners);
+        else if (op === 'align-u') nextGeo = alignUVs(m.geometry, targetCorners, 'u');
+        else if (op === 'align-v') nextGeo = alignUVs(m.geometry, targetCorners, 'v');
+        else if (op === 'snap') nextGeo = snapUVs(m.geometry, targetCorners, 16);
+        else if (op === 'relax') nextGeo = relaxUVs(m.geometry, targetCorners, 0.5);
+        else if (op === 'rot90') nextGeo = transformUVs(m.geometry, targetCorners, { rotDeg: 90 });
+        else if (op === 'rot-90') nextGeo = transformUVs(m.geometry, targetCorners, { rotDeg: -90 });
+        else if (op === 'scale-down') nextGeo = transformUVs(m.geometry, targetCorners, { scaleU: 0.9, scaleV: 0.9 });
+        else if (op === 'scale-up') nextGeo = transformUVs(m.geometry, targetCorners, { scaleU: 1.1, scaleV: 1.1 });
+        else if (op === 'flip-u') nextGeo = transformUVs(m.geometry, targetCorners, { scaleU: -1, scaleV: 1 });
+        else if (op === 'flip-v') nextGeo = transformUVs(m.geometry, targetCorners, { scaleU: 1, scaleV: -1 });
         else if (op === 'group-udim') {
           const res = unwrapFacesToEmptyUdimTile(THREE, m.geometry, fids, { cols: uvCols, rows: uvRows });
           nextGeo = res.geometry;
