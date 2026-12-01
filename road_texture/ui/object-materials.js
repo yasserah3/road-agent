@@ -11,11 +11,10 @@ import {applyHeightBump} from './packed-relief.js';
 export async function materialRequest(url,options){const r=await fetch(url,options);const d=await r.json();if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:JSON.stringify(d.detail));return d;}
 const post=(url,data)=>materialRequest(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
 const channels=['base_color','specular','roughness','glossiness','metallic','ambient_occlusion','opacity','normal','height'];
-export async function openObjectMaterials(object,{onChange=()=>{}}={}){
+export function mountObjectMaterials(host,object,{onChange=()=>{},onClose=()=>{}}={}){
  const local=object.root?createLocalMaterialEditor(THREE,object.root):null;
- const dialog=document.createElement('dialog');dialog.className='studio-dialog';dialog.setAttribute('aria-label','Object materials');
- dialog.innerHTML=`<header><h2>Materials · <span data-name></span></h2><button data-close aria-label="Close materials">×</button></header><div class="studio-body"><section class="studio-controls"><h3>Object material slots</h3><div data-slots class="studio-list"></div><div class="studio-actions"><button data-reset title="Back to the material the model came with. If that was not saved with the HTML, the slot becomes plain white.">Restore original slot</button><button data-plain title="A white principled material with no images, so a new material starts from a clean slate.">Plain white</button><button data-original title="Apply this replacement to every object sharing this original source material.">Apply to original material</button><button data-unique title="Give this slot its own copy of its library material, so editing it changes only this object.">Make unique for this object</button><button data-nodes title="Open the selected slot's material in the node editor.">Edit nodes</button></div><h3>Material library</h3><div class="studio-actions"><button data-standard>Import standard material</button><button data-udim>Import UDIM material</button></div><div data-library class="material-library"></div></section><section class="studio-view"><div data-viewport class="studio-canvas" aria-label="Material assignment 3D preview"></div><div style="padding:12px"><label><input type="checkbox" data-highlight checked> Highlight parts assigned to the selected slot</label><p class="hint">Click a slot to highlight its geometry, then choose a library material. Assignments are saved to this object and included in scene and HTML exports.</p></div></section></div><p class="studio-status" data-status role="status"></p>`;
- const $=s=>dialog.querySelector(s);$('[data-name]').textContent=object.name||object.id;document.body.append(dialog);dialog.showModal();let catalog,slot,root,rootShared=false,renderer,rendererLease=null,controls,scene,camera,observer,closed=false,busy=false;
+ host.innerHTML=`<div class="studio-body"><section class="studio-controls"><h3>Object material slots</h3><div data-slots class="studio-list"></div><div class="studio-actions"><button data-reset title="Back to the material the model came with. If that was not saved with the HTML, the slot becomes plain white.">Restore original slot</button><button data-plain title="A white principled material with no images, so a new material starts from a clean slate.">Plain white</button><button data-original title="Apply this replacement to every object sharing this original source material.">Apply to original material</button><button data-unique title="Give this slot its own copy of its library material, so editing it changes only this object.">Make unique for this object</button><button data-nodes title="Open the selected slot's material in the node editor.">Edit nodes</button></div><h3>Material library</h3><div class="studio-actions"><button data-standard>Import standard material</button><button data-udim>Import UDIM material</button></div><div data-library class="material-library"></div></section><section class="studio-view"><div data-viewport class="studio-canvas" aria-label="Material assignment 3D preview"></div><div style="padding:12px"><label><input type="checkbox" data-highlight checked> Highlight parts assigned to the selected slot</label><p class="hint">Click a slot to highlight its geometry, then choose a library material. Assignments are saved to this object and included in scene and HTML exports.</p></div></section></div><p class="studio-status" data-status role="status"></p>`;
+ const $=s=>host.querySelector(s);let catalog,slot,root,rootShared=false,renderer,rendererLease=null,controls,scene,camera,observer,closed=false,busy=false;
  const status=t=>$('[data-status]').textContent=t;
  const originals=new Map();
  function disposeRoot(){if(!root)return;scene?.remove(root);const textures=new Set(),materials=new Set(),geometries=new Set();root.traverse(n=>{if(n.geometry)geometries.add(n.geometry);for(const m of [].concat(n.material||[])){materials.add(m);for(const v of Object.values(m))if(v?.isTexture)textures.add(v);}});if(!local&&!rootShared)textures.forEach(t=>t.dispose());materials.forEach(m=>m.dispose());if(!rootShared)geometries.forEach(g=>g.dispose());originals.clear();root=null;}
@@ -69,9 +68,17 @@ async function removeMaterial(m){
   busy=true;try{status('Restoring original material…');if(local){local.resetOriginal(slot);catalog=local.catalog();}else{await post('/api/objects/'+object.id+'/materials/'+slot+'/original/reset',{revision:catalog.revision});catalog=await materialRequest('/api/objects/'+object.id+'/materials');}slots();await preview();await onChange();status('Original material restored.');}catch(e){status(e.message);}finally{busy=false;}
  }
  $('[data-standard]').onclick=()=>importing('standard');$('[data-udim]').onclick=()=>importing('udim');$('[data-reset]').onclick=restoreOriginal;$('[data-plain]').onclick=()=>assign(PLAIN);$('[data-unique]').onclick=unique;$('[data-nodes]').onclick=edit;$('[data-highlight]').onchange=highlight;
- function close(){if(busy)return;closed=true;renderer?.setAnimationLoop(null);observer?.disconnect();controls?.dispose();disposeRoot();if(rendererLease)rendererLease.release();else{renderer?.dispose();renderer?.forceContextLoss();}dialog.close();dialog.remove();}
- $('[data-close]').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
- try{catalog=local?local.catalog():await materialRequest('/api/objects/'+object.id+'/materials');slot=catalog.slots[0]?.id;slots();await library();try{const host=$('[data-viewport]');if(object.root||window.sceneObjectRoot?.(object.id))rendererLease=window.borrowSceneRenderer?.();renderer=rendererLease?.renderer||new THREE.WebGLRenderer({antialias:true});host.append(renderer.domElement);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));scene=new THREE.Scene();scene.background=new THREE.Color('#182f3e');scene.add(new THREE.HemisphereLight(0xffffff,0x59626b,2));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(30,50,20);scene.add(light);camera=new THREE.PerspectiveCamera(45,1,.01,1e7);controls=new OrbitControls(camera,renderer.domElement);controls.minDistance=.01;observer=new ResizeObserver(()=>{if(!host.clientWidth||!host.clientHeight)return;renderer.setSize(host.clientWidth,host.clientHeight);camera.aspect=host.clientWidth/host.clientHeight;camera.updateProjectionMatrix();});observer.observe(host);renderer.setAnimationLoop(()=>{if(!closed){controls.update();renderer.render(scene,camera);}});await preview(true);status('Select a slot. Edit original slot changes its inputs; choose a library material to replace it.');}catch(e){status('3D preview unavailable: '+e.message+'. Material slots and importing remain available.');}}catch(e){status(e.message);}
+ function close(){if(busy)return;closed=true;renderer?.setAnimationLoop(null);observer?.disconnect();controls?.dispose();disposeRoot();if(rendererLease)rendererLease.release();else{renderer?.dispose();renderer?.forceContextLoss();}onClose();}
+ (async()=>{try{catalog=local?local.catalog():await materialRequest('/api/objects/'+object.id+'/materials');slot=catalog.slots[0]?.id;slots();await library();try{const hostEl=$('[data-viewport]');if(object.root||window.sceneObjectRoot?.(object.id))rendererLease=window.borrowSceneRenderer?.();renderer=rendererLease?.renderer||new THREE.WebGLRenderer({antialias:true});hostEl.append(renderer.domElement);renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));scene=new THREE.Scene();scene.background=new THREE.Color('#182f3e');scene.add(new THREE.HemisphereLight(0xffffff,0x59626b,2));const light=new THREE.DirectionalLight(0xffffff,3);light.position.set(30,50,20);scene.add(light);camera=new THREE.PerspectiveCamera(45,1,.01,1e7);controls=new OrbitControls(camera,renderer.domElement);controls.minDistance=.01;observer=new ResizeObserver(()=>{if(!hostEl.clientWidth||!hostEl.clientHeight)return;renderer.setSize(hostEl.clientWidth,hostEl.clientHeight);camera.aspect=hostEl.clientWidth/hostEl.clientHeight;camera.updateProjectionMatrix();});observer.observe(hostEl);renderer.setAnimationLoop(()=>{if(!closed){controls.update();renderer.render(scene,camera);}});await preview(true);status('Select a slot. Edit original slot changes its inputs; choose a library material to replace it.');}catch(e){status('3D preview unavailable: '+e.message+'. Material slots and importing remain available.');}}catch(e){status(e.message);}})();
+ return {dispose:close,get busy(){return busy;}};
+}
+export async function openObjectMaterials(object,{onChange=()=>{}}={}){
+ const dialog=document.createElement('dialog');dialog.className='studio-dialog';dialog.setAttribute('aria-label','Object materials');
+ dialog.innerHTML=`<header><h2>Materials · <span data-name></span></h2><button data-close aria-label="Close materials">×</button></header><div data-mount></div>`;
+ dialog.querySelector('[data-name]').textContent=object.name||object.id;document.body.append(dialog);dialog.showModal();
+ const inst=mountObjectMaterials(dialog.querySelector('[data-mount]'),object,{onChange,onClose:()=>{dialog.close();dialog.remove();}});
+ dialog.querySelector('[data-close]').onclick=()=>inst.dispose();
+ dialog.addEventListener('cancel',e=>{e.preventDefault();inst.dispose();});
 }
 
 export function importMaterial(kind='standard'){
@@ -84,24 +91,22 @@ export function importMaterial(kind='standard'){
 }
 window.openObjectMaterials=openObjectMaterials;
 
-export async function openObjectMaterialPackage(object,{onSaved=()=>{}}={}){
- const d=document.createElement('dialog');d.className='studio-dialog';d.style.width='760px';
- d.innerHTML=`<header><h2>Material package · <span data-name></span></h2><button data-close aria-label="Close material package">×</button></header>
- <div style="padding:14px;display:flex;flex-direction:column;gap:12px">
+export function mountObjectMaterialPackage(host,object,{onSaved=()=>{},onClose=null}={}){
+ host.innerHTML=`<div style="padding:14px;display:flex;flex-direction:column;gap:12px">
    <p class="hint" style="margin:0">Optional: upload or pick standard or UDIM materials to bundle with this object. Clients can swap between the original material and these packaged options in the exported HTML Client Editor.</p>
    <div class="studio-actions"><button type="button" data-standard>Import standard material</button><button type="button" data-udim>Import UDIM material</button></div>
    <div data-library class="material-library" style="max-height:46vh;overflow:auto"></div>
    <p class="studio-status" data-status role="status" style="margin:0"></p>
-   <div class="studio-actions" style="justify-content:flex-end"><button type="button" data-cancel>Cancel</button><button type="button" data-save class="primary">Save package</button></div>
+   <div class="studio-actions" style="justify-content:flex-end">${onClose?'<button type="button" data-cancel>Cancel</button>':''}<button type="button" data-save class="primary">Save package</button></div>
  </div>`;
- const $=s=>d.querySelector(s);$('[data-name]').textContent=object.name||object.id;document.body.append(d);d.showModal();
+ const $=s=>host.querySelector(s);
  const selected=new Set(Array.isArray(object.properties?.material_package)?object.properties.material_package:[]);
  let busy=false;const status=t=>$('[data-status]').textContent=t;
- const close=()=>{if(busy)return;d.close();d.remove();};
- $('[data-close]').onclick=$('[data-cancel]').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
+ const close=()=>{if(busy)return;onClose?.();};
+ if($('[data-cancel]'))$('[data-cancel]').onclick=close;
  async function renderLibrary(){
-  const data=await materialRequest('/api/object-materials');const host=$('[data-library]');host.replaceChildren();
-  if(!data.materials.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No materials in library yet. Import a standard or UDIM material above.';host.append(empty);return;}
+  const data=await materialRequest('/api/object-materials');const lib=$('[data-library]');lib.replaceChildren();
+  if(!data.materials.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='No materials in library yet. Import a standard or UDIM material above.';lib.append(empty);return;}
   for(const m of data.materials){
    const card=document.createElement('label');card.className='material-card';card.style.cssText='display:flex;flex-direction:column;align-items:stretch;gap:6px;cursor:pointer;padding:8px';
    const top=document.createElement('div');top.style.cssText='display:flex;align-items:center;gap:6px';
@@ -110,7 +115,7 @@ export async function openObjectMaterialPackage(object,{onSaved=()=>{}}={}){
    const title=document.createElement('span');title.textContent=m.name+' · '+m.kind;title.style.fontSize='12px';
    top.append(check,title);
    const img=document.createElement('img');img.src=m.thumb;img.alt='';img.style.cssText='width:100%;height:72px;object-fit:cover;border-radius:4px';
-   card.append(img,top);host.append(card);
+   card.append(img,top);lib.append(card);
   }
  }
  async function addNew(kind){
@@ -127,9 +132,19 @@ export async function openObjectMaterialPackage(object,{onSaved=()=>{}}={}){
    await post('/api/objects/'+object.id,{properties:nextProps});
    object.properties=nextProps;
    await onSaved(ids);
-   busy=false;close();
+   status('Saved '+ids.length+' packaged material(s) for '+(object.name||object.id)+'.');
+   busy=false;onClose?.();
   }catch(e){status(e.message);busy=false;$('[data-save]').disabled=false;}
  };
- try{await renderLibrary();status(selected.size?selected.size+' material(s) packaged with this object.':'No materials packaged yet.');}catch(e){status(e.message);}
+ (async()=>{try{await renderLibrary();status(selected.size?selected.size+' material(s) packaged with this object.':'No materials packaged yet.');}catch(e){status(e.message);}})();
+ return {dispose:()=>{}};
+}
+export async function openObjectMaterialPackage(object,{onSaved=()=>{}}={}){
+ const d=document.createElement('dialog');d.className='studio-dialog';d.style.width='760px';
+ d.innerHTML=`<header><h2>Material package · <span data-name></span></h2><button data-close aria-label="Close material package">×</button></header><div data-mount></div>`;
+ d.querySelector('[data-name]').textContent=object.name||object.id;document.body.append(d);d.showModal();
+ const close=()=>{d.close();d.remove();};
+ d.querySelector('[data-close]').onclick=close;d.addEventListener('cancel',e=>{e.preventDefault();close();});
+ mountObjectMaterialPackage(d.querySelector('[data-mount]'),object,{onSaved,onClose:close});
 }
 window.openObjectMaterialPackage=openObjectMaterialPackage;

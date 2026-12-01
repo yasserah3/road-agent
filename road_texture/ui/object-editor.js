@@ -1,0 +1,909 @@
+// Unified 4-tab hovering Object Editor window: Edit mode, UV, Materials, Material package.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from './gltf-loader.js';
+import { mountObjectMaterials, mountObjectMaterialPackage, materialRequest } from './object-materials.js';
+import {
+  extractTopology,
+  moveVertices,
+  mergeVertices,
+  snapVertices,
+  deleteVertices,
+  deleteEdges,
+  deleteFaces,
+  flipFaceNormals,
+  subdivideFaces,
+  insetFaces,
+  extrudeFaces,
+  projectBoxUV,
+  projectPlanarUV,
+  transformUVs,
+  unwrapFacesToEmptyUdimTile,
+  ensureUVAttribute,
+} from './mesh-edit-ops.js';
+
+const CSS_ID = 'rta-object-editor-css';
+function ensureStyles() {
+  if (document.getElementById(CSS_ID)) return;
+  const s = document.createElement('style');
+  s.id = CSS_ID;
+  s.textContent = `
+    .oe-dialog{--oe-bar:#121b22;--oe-body:#202c36;--oe-card:#18232c;--oe-line:#384b5c;--oe-accent:#22a7e0;width:min(1240px,96vw);height:min(860px,92vh);padding:0;background:var(--oe-body);color:#eef4f8;border:1px solid var(--oe-line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 28px 80px rgba(0,0,0,.65)}
+    .oe-dialog::backdrop{background:rgba(6,10,14,.72);backdrop-filter:blur(4px)}
+    .oe-header{display:flex;align-items:flex-end;gap:14px;background:var(--oe-bar);padding:10px 14px 0;border-bottom:1px solid var(--oe-line);user-select:none}
+    .oe-title{display:flex;align-items:center;gap:8px;padding:0 8px 10px 4px;font-size:13px;font-weight:600;color:#cfe2f0;white-space:nowrap}
+    .oe-tabs{display:flex;align-items:flex-end;gap:4px;flex:1;min-width:0}
+    .oe-tab{position:relative;display:inline-flex;align-items:center;gap:7px;padding:9px 16px;font-size:12.5px;font-weight:500;color:#8aa0b2;background:transparent;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;cursor:pointer;opacity:.68;transition:opacity .18s ease,color .18s ease,background .18s ease}
+    .oe-tab:hover{opacity:.9;color:#d6e6f2;background:rgba(255,255,255,.04)}
+    .oe-tab[aria-selected="true"]{opacity:1;color:#fff;font-weight:600;background:var(--oe-body);border-color:var(--oe-line);margin-bottom:-1px;padding-bottom:10px;z-index:2}
+    .oe-close{margin-bottom:7px;background:transparent;border:1px solid transparent;color:#9eb3c4;border-radius:6px;width:30px;height:30px;font-size:18px;line-height:1;cursor:pointer}
+    .oe-close:hover{background:rgba(255,255,255,.08);color:#fff}
+    .oe-body{flex:1;min-height:0;position:relative;background:var(--oe-body);display:flex;flex-direction:column}
+    .oe-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+    .oe-pane[hidden]{display:none}
+    .oe-subbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;background:var(--oe-card);border-bottom:1px solid var(--oe-line);flex-wrap:wrap}
+    .oe-seg{display:inline-flex;gap:4px;background:#10181f;padding:3px;border-radius:8px;border:1px solid var(--oe-line)}
+    .oe-seg button{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;font-size:12px;border-radius:6px;border:none;background:transparent;color:#93a8b8;cursor:pointer;transition:background .16s ease,color .16s ease}
+    .oe-seg button[aria-pressed="true"]{background:var(--oe-accent);color:#fff;font-weight:600}
+    .oe-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .oe-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;font-size:12px;border-radius:6px;border:1px solid var(--oe-line);background:#243442;color:#e6f0f7;cursor:pointer;transition:background .15s ease,opacity .15s ease}
+    .oe-btn:hover:not(:disabled){background:#2e4456}
+    .oe-btn.primary{background:#127ba5;border-color:#2898c7;color:#fff}
+    .oe-btn:disabled{opacity:.42;cursor:not-allowed}
+    .oe-split{flex:1;min-height:0;display:grid;grid-template-columns:230px 1fr;gap:0}
+    .oe-tools{padding:10px;background:var(--oe-card);border-right:1px solid var(--oe-line);overflow-y:auto;display:flex;flex-direction:column}
+    .oe-tool-group-label{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#7e96aa;margin:4px 2px 8px}
+    .oe-tool{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;margin:0 0 6px;font-size:12px;border-radius:7px;border:1px solid var(--oe-line);background:#22313f;color:#e6f0f7;cursor:pointer;max-height:42px;opacity:1;transform:translateX(0);transition:opacity .22s ease,max-height .24s ease,transform .22s ease,margin .22s ease,padding .22s ease,border-width .22s ease,background .15s ease}
+    .oe-tool:hover:not(:disabled){background:#2c4052;border-color:#54748f}
+    .oe-tool.is-hidden{opacity:0;max-height:0;padding-top:0;padding-bottom:0;margin-bottom:0;border-width:0;transform:translateX(-10px);pointer-events:none;overflow:hidden}
+    .oe-tool svg,.oe-tab svg,.oe-btn svg,.oe-seg svg{width:14px;height:14px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+    .oe-viewport{position:relative;min-height:0;background:#13202b;overflow:hidden}
+    .oe-viewport canvas{display:block;width:100%;height:100%;touch-action:none}
+    .oe-hint-pill{position:absolute;left:12px;bottom:12px;background:rgba(14,23,32,.82);border:1px solid var(--oe-line);color:#bcd0e0;font-size:11.5px;padding:6px 10px;border-radius:8px;pointer-events:none;backdrop-filter:blur(8px)}
+    .oe-uv-split{flex:1;min-height:0;display:grid;grid-template-columns:1.05fr 1fr}
+    .oe-uv-left{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--oe-line);background:var(--oe-card)}
+    .oe-uv-toolbar{padding:10px;border-bottom:1px solid var(--oe-line);display:flex;flex-direction:column;gap:8px}
+    .oe-uv-toolbar-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .oe-uv-toolbar select{background:#14212d;color:#eef4f8;border:1px solid var(--oe-line);border-radius:6px;padding:5px 8px;font-size:12px}
+    .oe-uv-canvas-wrap{flex:1;min-height:220px;position:relative;background:#0f171f;overflow:hidden}
+    .oe-uv-canvas-wrap canvas{display:block;width:100%;height:100%;touch-action:none}
+    .oe-status{padding:6px 12px;font-size:12px;color:#b8cde0;background:var(--oe-bar);border-top:1px solid var(--oe-line);margin:0}
+    .oe-mount{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+    .oe-mount .studio-body{flex:1;min-height:0}
+  `;
+  document.head.appendChild(s);
+}
+
+const ICONS = {
+  edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  uv: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 3v18"/></svg>',
+  mat: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-.5-1.5 0-2 1.5-.5 2.5-.5c2 0 4.5-1.2 4.5-4.5A9 9 0 0 0 12 3z"/></svg>',
+  pkg: '<svg viewBox="0 0 24 24"><path d="m16.5 9.4-9-5.19"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></svg>',
+  vertex: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/></svg>',
+  edge: '<svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg>',
+  face: '<svg viewBox="0 0 24 24"><polygon points="4 6 20 4 18 20 6 18"/></svg>',
+  move: '<svg viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>',
+  merge: '<svg viewBox="0 0 24 24"><path d="M8 6l4 4 4-4M12 10v10M5 17h14"/></svg>',
+  snap: '<svg viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 15h6v6h-6zM9 6h6v6h6"/></svg>',
+  subdivide: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/></svg>',
+  inset: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18"/><rect x="8" y="8" width="8" height="8"/></svg>',
+  extrude: '<svg viewBox="0 0 24 24"><path d="M4 16l8 4 8-4M4 11l8 4 8-4M12 3v9m-3-3 3-3 3 3"/></svg>',
+  flip: '<svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 2v20"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+  box: '<svg viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5zM3.27 6.96 12 12l8.73-5.04M12 22V12"/></svg>',
+  planar: '<svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="M12 2v4M12 18v4"/></svg>',
+  rotate: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
+  scale: '<svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  group: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="M11 7h6v4"/></svg>',
+  undo: '<svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>',
+  save: '<svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/></svg>',
+};
+
+async function loadObjectScene(object) {
+  const shared = object.root || window.sceneObjectRoot?.(object.id);
+  if (shared) return shared.clone(true);
+  const catalog = await materialRequest('/api/objects/' + object.id + '/materials');
+  const gltf = await new GLTFLoader().loadAsync(catalog.url + '?revision=' + catalog.revision);
+  return gltf.scene;
+}
+
+function collectEditableMeshes(root) {
+  const meshes = [];
+  root.traverse(n => {
+    if (n.isMesh && n.geometry?.attributes?.position) meshes.push(n);
+  });
+  return meshes;
+}
+
+export function openObjectEditor(object, { initialTab = 'edit', onChange = () => {}, onSaved = () => {} } = {}) {
+  ensureStyles();
+  const dialog = document.createElement('dialog');
+  dialog.className = 'studio-dialog oe-dialog';
+  dialog.setAttribute('aria-label', 'Object editor');
+  dialog.innerHTML = `
+    <div class="oe-header">
+      <div class="oe-title">${ICONS.box}<span data-obj-name></span></div>
+      <div class="oe-tabs" role="tablist" aria-label="Object editor sections">
+        <button type="button" class="oe-tab" role="tab" data-tab="edit" aria-selected="true">${ICONS.edit}<span>Edit mode</span></button>
+        <button type="button" class="oe-tab" role="tab" data-tab="uv" aria-selected="false">${ICONS.uv}<span>UV</span></button>
+        <button type="button" class="oe-tab" role="tab" data-tab="materials" aria-selected="false">${ICONS.mat}<span>Materials</span></button>
+        <button type="button" class="oe-tab" role="tab" data-tab="package" aria-selected="false">${ICONS.pkg}<span>Material package</span></button>
+      </div>
+      <button type="button" class="oe-close" data-close aria-label="Close object editor">×</button>
+    </div>
+    <div class="oe-body">
+      <section class="oe-pane" data-pane="edit">
+        <div class="oe-subbar">
+          <div class="oe-seg" role="group" aria-label="Selection mode">
+            <button type="button" data-edit-mode="vertex" aria-pressed="false">${ICONS.vertex}<span>Vertex</span></button>
+            <button type="button" data-edit-mode="edge" aria-pressed="false">${ICONS.edge}<span>Edge</span></button>
+            <button type="button" data-edit-mode="face" aria-pressed="true">${ICONS.face}<span>Face</span></button>
+          </div>
+          <div class="oe-actions">
+            <button type="button" class="oe-btn" data-edit-all>Select all</button>
+            <button type="button" class="oe-btn" data-edit-clear>Clear</button>
+            <button type="button" class="oe-btn" data-edit-undo disabled>${ICONS.undo}<span>Undo</span></button>
+            <button type="button" class="oe-btn primary" data-edit-apply>${ICONS.save}<span>Apply to scene</span></button>
+          </div>
+        </div>
+        <div class="oe-split">
+          <aside class="oe-tools" aria-label="Edit tools">
+            <div class="oe-tool-group-label" data-tool-heading>Face tools</div>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-up">${ICONS.move}<span>Move +Y (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-down">${ICONS.move}<span>Move -Y (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-right">${ICONS.move}<span>Move +X (0.25m)</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-merge">${ICONS.merge}<span>Merge selected</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-snap">${ICONS.snap}<span>Snap to grid</span></button>
+            <button type="button" class="oe-tool" data-for="vertex" data-op="v-del">${ICONS.trash}<span>Delete vertices</span></button>
+
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-subdivide">${ICONS.subdivide}<span>Subdivide edge</span></button>
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-bevel">${ICONS.inset}<span>Bevel / Inset</span></button>
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-extrude">${ICONS.extrude}<span>Extrude edge</span></button>
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-flip">${ICONS.flip}<span>Flip connected</span></button>
+            <button type="button" class="oe-tool" data-for="edge" data-op="e-del">${ICONS.trash}<span>Delete edges</span></button>
+
+            <button type="button" class="oe-tool" data-for="face" data-op="f-extrude">${ICONS.extrude}<span>Extrude faces</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-inset">${ICONS.inset}<span>Inset faces</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-subdivide">${ICONS.subdivide}<span>Subdivide faces</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-flip">${ICONS.flip}<span>Flip normals</span></button>
+            <button type="button" class="oe-tool" data-for="face" data-op="f-del">${ICONS.trash}<span>Delete faces</span></button>
+          </aside>
+          <div class="oe-viewport" data-edit-viewport>
+            <div class="oe-hint-pill" data-edit-hint>Click to select · Shift+click to multi-select · Drag to orbit</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="oe-pane" data-pane="uv" hidden>
+        <div class="oe-uv-split">
+          <div class="oe-uv-left">
+            <div class="oe-uv-toolbar">
+              <div class="oe-uv-toolbar-row">
+                <div class="oe-seg" role="group" aria-label="UV selection mode">
+                  <button type="button" data-uv-mode="vertex" aria-pressed="false">${ICONS.vertex}<span>Vertex</span></button>
+                  <button type="button" data-uv-mode="edge" aria-pressed="false">${ICONS.edge}<span>Edge</span></button>
+                  <button type="button" data-uv-mode="face" aria-pressed="true">${ICONS.face}<span>Face</span></button>
+                </div>
+                <label style="font-size:12px;display:inline-flex;align-items:center;gap:6px;margin-left:auto">
+                  UV Space
+                  <select data-uv-grid aria-label="UV tile layout">
+                    <option value="1x1">1:1 (Single)</option>
+                    <option value="2x1">2:1 (UDIM ×2)</option>
+                    <option value="2x2">2:2 (UDIM ×4)</option>
+                    <option value="3x1">3:1 (UDIM ×3)</option>
+                    <option value="4x1">4:1 (UDIM ×4)</option>
+                    <option value="4x2">4:2 (UDIM ×8)</option>
+                  </select>
+                </label>
+              </div>
+              <div class="oe-uv-toolbar-row">
+                <button type="button" class="oe-btn" data-uv-op="box">${ICONS.box}<span>Box unwrap</span></button>
+                <button type="button" class="oe-btn" data-uv-op="planar-y">${ICONS.planar}<span>Planar Top</span></button>
+                <button type="button" class="oe-btn" data-uv-op="planar-z">${ICONS.planar}<span>Planar Front</span></button>
+                <button type="button" class="oe-btn" data-uv-op="rot90">${ICONS.rotate}<span>Rotate 90°</span></button>
+                <button type="button" class="oe-btn" data-uv-op="scale-down">${ICONS.scale}<span>Scale 0.9×</span></button>
+                <button type="button" class="oe-btn" data-uv-op="scale-up">${ICONS.scale}<span>Scale 1.1×</span></button>
+                <button type="button" class="oe-btn" data-uv-op="flip-u">${ICONS.flip}<span>Flip U</span></button>
+                <button type="button" class="oe-btn" data-uv-op="flip-v">${ICONS.flip}<span>Flip V</span></button>
+                <button type="button" class="oe-btn primary" data-uv-op="group-udim" disabled title="Switch UV Space to 2:1 or larger UDIM layout to group faces into an empty UDIM tile">${ICONS.group}<span>Group → Empty UDIM</span></button>
+                <button type="button" class="oe-btn primary" data-uv-apply style="margin-left:auto">${ICONS.save}<span>Apply UV</span></button>
+              </div>
+            </div>
+            <div class="oe-uv-canvas-wrap">
+              <canvas data-uv-canvas></canvas>
+              <div class="oe-hint-pill">Click/Shift-click to select · Drag selected UVs to move · Wheel to zoom · Right-drag to pan</div>
+            </div>
+          </div>
+          <div class="oe-viewport" data-uv-viewport>
+            <div class="oe-hint-pill">3D selection synced with UV editor</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="oe-pane" data-pane="materials" hidden>
+        <div class="oe-mount" data-materials-mount></div>
+      </section>
+
+      <section class="oe-pane" data-pane="package" hidden>
+        <div class="oe-mount" data-package-mount></div>
+      </section>
+    </div>
+    <p class="oe-status" data-status role="status">Loading object…</p>
+  `;
+
+  const $ = s => dialog.querySelector(s);
+  const $$ = s => [...dialog.querySelectorAll(s)];
+  $('[data-obj-name]').textContent = object.name || object.id;
+  document.body.append(dialog);
+  dialog.showModal();
+
+  const status = t => { $('[data-status]').textContent = t; };
+  let activeTab = initialTab;
+  let closed = false;
+  let matInst = null, pkgInst = null;
+
+  // Shared editable mesh state (synced between Edit mode and UV tabs)
+  let objectRoot = null;
+  let editableMeshes = [];
+  let activeMeshIdx = 0;
+  let editMode = 'face'; // 'vertex' | 'edge' | 'face'
+  let uvMode = 'face';   // 'vertex' | 'edge' | 'face'
+  let selectedIds = new Set();
+  let topo = null;
+  const undoStack = [];
+
+  const activeMesh = () => editableMeshes[activeMeshIdx] || null;
+  const rebuildTopo = () => {
+    const m = activeMesh();
+    if (!m) { topo = null; return; }
+    ensureUVAttribute(THREE, m.geometry);
+    topo = extractTopology(m.geometry);
+  };
+
+  // --- Shared 3D viewport factory (isolated object only) ---
+  function makeViewport(hostEl, onPick) {
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    hostEl.prepend(renderer.domElement);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#13202b');
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x4b5863, 1.8));
+    const dir = new THREE.DirectionalLight(0xffffff, 2.4);
+    dir.position.set(25, 45, 30);
+    scene.add(dir);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1e6);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    const overlayGroup = new THREE.Group();
+    scene.add(overlayGroup);
+
+    const ro = new ResizeObserver(() => {
+      if (!hostEl.clientWidth || !hostEl.clientHeight) return;
+      renderer.setSize(hostEl.clientWidth, hostEl.clientHeight);
+      camera.aspect = hostEl.clientWidth / hostEl.clientHeight;
+      camera.updateProjectionMatrix();
+    });
+    ro.observe(hostEl);
+
+    let down = null;
+    renderer.domElement.addEventListener('pointerdown', e => {
+      if (e.button === 0) down = { x: e.clientX, y: e.clientY };
+    });
+    renderer.domElement.addEventListener('pointerup', e => {
+      if (!down || e.button !== 0) return;
+      const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      down = null;
+      if (dist > 5) return;
+      const r = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      onPick(ndc, e.shiftKey, camera);
+    });
+
+    renderer.setAnimationLoop(() => {
+      if (closed) return;
+      controls.update();
+      renderer.render(scene, camera);
+    });
+
+    return {
+      renderer, scene, camera, controls, overlayGroup,
+      frame(root) {
+        const b = new THREE.Box3().setFromObject(root);
+        if (b.isEmpty()) return;
+        const c = b.getCenter(new THREE.Vector3());
+        const rad = Math.max(1.5, b.getSize(new THREE.Vector3()).length());
+        camera.position.copy(c).add(new THREE.Vector3(0.75 * rad, 0.55 * rad, 0.85 * rad));
+        controls.target.copy(c);
+        controls.update();
+      },
+      dispose() {
+        renderer.setAnimationLoop(null);
+        ro.disconnect();
+        controls.dispose();
+        renderer.dispose();
+        renderer.forceContextLoss();
+      },
+    };
+  }
+
+  let editVP = null, uvVP = null;
+  let editRoot = null, uvRoot = null;
+
+  function renderHighlight3D(vp, rootClone, mode) {
+    if (!vp || !rootClone || !topo) return;
+    while (vp.overlayGroup.children.length) {
+      const c = vp.overlayGroup.children.pop();
+      c.geometry?.dispose();
+      c.material?.dispose();
+    }
+    const mesh = collectEditableMeshes(rootClone)[activeMeshIdx];
+    if (!mesh) return;
+    mesh.updateWorldMatrix(true, false);
+    const mw = mesh.matrixWorld;
+    const pos = mesh.geometry.attributes.position;
+
+    if (mode === 'vertex') {
+      const allPts = [], selPts = [];
+      for (const v of topo.vertices) {
+        const arr = selectedIds.has(v.id) ? selPts : allPts;
+        arr.push(v.x, v.y, v.z);
+      }
+      if (allPts.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(allPts, 3));
+        const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x64748b, size: 5, sizeAttenuation: false, depthTest: false }));
+        pts.applyMatrix4(mw); pts.renderOrder = 9;
+        vp.overlayGroup.add(pts);
+      }
+      if (selPts.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(selPts, 3));
+        const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x38bdf8, size: 9, sizeAttenuation: false, depthTest: false }));
+        pts.applyMatrix4(mw); pts.renderOrder = 10;
+        vp.overlayGroup.add(pts);
+      }
+    } else if (mode === 'edge') {
+      const basePos = [], selPos = [];
+      for (const e of topo.edges) {
+        const va = topo.vertices[e.v0], vb = topo.vertices[e.v1];
+        const dst = selectedIds.has(e.id) ? selPos : basePos;
+        dst.push(va.x, va.y, va.z, vb.x, vb.y, vb.z);
+      }
+      if (basePos.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(basePos, 3));
+        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 }));
+        ls.applyMatrix4(mw); ls.renderOrder = 8;
+        vp.overlayGroup.add(ls);
+      }
+      if (selPos.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(selPos, 3));
+        const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xfbbf24, depthTest: false }));
+        ls.applyMatrix4(mw); ls.renderOrder = 10;
+        vp.overlayGroup.add(ls);
+      }
+    } else if (mode === 'face') {
+      const selTri = [];
+      for (const fid of selectedIds) {
+        const f = topo.faces[fid];
+        if (!f) continue;
+        for (const c of f.corners) selTri.push(pos.getX(c), pos.getY(c), pos.getZ(c));
+      }
+      if (selTri.length) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(selTri, 3));
+        const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthTest: false }));
+        m.applyMatrix4(mw); m.renderOrder = 10;
+        vp.overlayGroup.add(m);
+      }
+    }
+  }
+
+  function pickOn3D(rootClone, mode, ndc, shift, cam) {
+    const mesh = collectEditableMeshes(rootClone)[activeMeshIdx];
+    if (!mesh || !topo) return;
+    mesh.updateWorldMatrix(true, false);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, cam);
+    const hit = ray.intersectObject(mesh, false)[0];
+    if (!hit) { if (!shift) selectedIds.clear(); syncAllViews(); return; }
+    const inv = mesh.matrixWorld.clone().invert();
+    const localPt = hit.point.clone().applyMatrix4(inv);
+    const fid = hit.faceIndex;
+    const face = topo.faces[fid];
+    if (!face) return;
+
+    let pickedId = fid;
+    if (mode === 'vertex') {
+      let bestD = Infinity;
+      for (const vid of face.verts) {
+        const v = topo.vertices[vid];
+        const d = Math.hypot(v.x - localPt.x, v.y - localPt.y, v.z - localPt.z);
+        if (d < bestD) { bestD = d; pickedId = vid; }
+      }
+    } else if (mode === 'edge') {
+      let bestD = Infinity;
+      const p = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), line = new THREE.Line3();
+      for (const eid of face.edges) {
+        const e = topo.edges[eid], va = topo.vertices[e.v0], vb = topo.vertices[e.v1];
+        line.set(a.set(va.x, va.y, va.z), b.set(vb.x, vb.y, vb.z));
+        line.closestPointToPoint(localPt, true, p);
+        const d = p.distanceTo(localPt);
+        if (d < bestD) { bestD = d; pickedId = eid; }
+      }
+    }
+
+    if (!shift) selectedIds.clear();
+    if (shift && selectedIds.has(pickedId)) selectedIds.delete(pickedId);
+    else selectedIds.add(pickedId);
+    syncAllViews();
+  }
+
+  // --- 2D UV Canvas ---
+  const uvCanvas = $('[data-uv-canvas]');
+  const uvCtx = uvCanvas.getContext('2d');
+  let uvCols = 1, uvRows = 1;
+  const uvCam = { ox: 40, oy: 40, scale: 280 }; // canvas px per 1.0 UV unit
+
+  function uvToPx(u, v, h) {
+    return [uvCam.ox + u * uvCam.scale, h - (uvCam.oy + v * uvCam.scale)];
+  }
+  function pxToUv(px, py, h) {
+    return [(px - uvCam.ox) / uvCam.scale, (h - py - uvCam.oy) / uvCam.scale];
+  }
+
+  function drawUVCanvas() {
+    const wrap = uvCanvas.parentElement;
+    if (!wrap.clientWidth || !wrap.clientHeight) return;
+    const dpr = devicePixelRatio || 1;
+    const W = Math.round(wrap.clientWidth * dpr), H = Math.round(wrap.clientHeight * dpr);
+    if (uvCanvas.width !== W || uvCanvas.height !== H) { uvCanvas.width = W; uvCanvas.height = H; }
+    uvCtx.setTransform(1, 0, 0, 1, 0, 0);
+    uvCtx.fillStyle = '#0f171f';
+    uvCtx.fillRect(0, 0, W, H);
+
+    // Draw UDIM tile grid
+    for (let r = 0; r < uvRows; r++) {
+      for (let c = 0; c < uvCols; c++) {
+        const [x0, y1] = uvToPx(c, r, H);
+        const [x1, y0] = uvToPx(c + 1, r + 1, H);
+        uvCtx.fillStyle = (c + r) % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.055)';
+        uvCtx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        uvCtx.strokeStyle = '#334859';
+        uvCtx.lineWidth = 1.5 * dpr;
+        uvCtx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+        uvCtx.fillStyle = '#6f8799';
+        uvCtx.font = `${11 * dpr}px system-ui, sans-serif`;
+        uvCtx.fillText(String(1001 + r * 10 + c), x0 + 6 * dpr, y0 + 15 * dpr);
+      }
+    }
+
+    const m = activeMesh();
+    const uv = m?.geometry?.attributes?.uv;
+    if (!uv || !topo) return;
+
+    // Selected faces fill
+    if (uvMode === 'face') {
+      uvCtx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+      for (const fid of selectedIds) {
+        const f = topo.faces[fid]; if (!f) continue;
+        uvCtx.beginPath();
+        f.corners.forEach((c, idx) => {
+          const [px, py] = uvToPx(uv.getX(c), uv.getY(c), H);
+          if (idx === 0) uvCtx.moveTo(px, py); else uvCtx.lineTo(px, py);
+        });
+        uvCtx.closePath();
+        uvCtx.fill();
+      }
+    }
+
+    // All UV edges
+    uvCtx.strokeStyle = 'rgba(203, 213, 225, 0.45)';
+    uvCtx.lineWidth = 1 * dpr;
+    uvCtx.beginPath();
+    for (const f of topo.faces) {
+      const [c0, c1, c2] = f.corners;
+      const [x0, y0] = uvToPx(uv.getX(c0), uv.getY(c0), H);
+      const [x1, y1] = uvToPx(uv.getX(c1), uv.getY(c1), H);
+      const [x2, y2] = uvToPx(uv.getX(c2), uv.getY(c2), H);
+      uvCtx.moveTo(x0, y0); uvCtx.lineTo(x1, y1); uvCtx.lineTo(x2, y2); uvCtx.lineTo(x0, y0);
+    }
+    uvCtx.stroke();
+
+    // Selected edges
+    if (uvMode === 'edge') {
+      uvCtx.strokeStyle = '#fbbf24';
+      uvCtx.lineWidth = 2.4 * dpr;
+      uvCtx.beginPath();
+      for (const eid of selectedIds) {
+        const e = topo.edges[eid]; if (!e) continue;
+        for (const [ca, cb] of e.corners) {
+          const [ax, ay] = uvToPx(uv.getX(ca), uv.getY(ca), H);
+          const [bx, by] = uvToPx(uv.getX(cb), uv.getY(cb), H);
+          uvCtx.moveTo(ax, ay); uvCtx.lineTo(bx, by);
+        }
+      }
+      uvCtx.stroke();
+    }
+
+    // Vertices
+    for (const v of topo.vertices) {
+      const sel = uvMode === 'vertex' && selectedIds.has(v.id);
+      if (uvMode !== 'vertex' && !sel) continue;
+      for (const c of v.indices) {
+        const [px, py] = uvToPx(uv.getX(c), uv.getY(c), H);
+        uvCtx.beginPath();
+        uvCtx.arc(px, py, (sel ? 4.5 : 2.5) * dpr, 0, Math.PI * 2);
+        uvCtx.fillStyle = sel ? '#38bdf8' : '#94a3b8';
+        uvCtx.fill();
+      }
+    }
+  }
+
+  function selectedUVCorners() {
+    const m = activeMesh();
+    if (!m || !topo) return [];
+    const out = [];
+    const mode = activeTab === 'uv' ? uvMode : editMode;
+    if (mode === 'face') {
+      for (const fid of selectedIds) {
+        const f = topo.faces[fid];
+        if (f) out.push(...f.corners);
+      }
+    } else if (mode === 'edge') {
+      for (const eid of selectedIds) {
+        const e = topo.edges[eid];
+        if (e) for (const [ca, cb] of e.corners) out.push(ca, cb);
+      }
+    } else {
+      for (const vid of selectedIds) {
+        const v = topo.vertices[vid];
+        if (v) out.push(...v.indices);
+      }
+    }
+    return [...new Set(out)];
+  }
+
+  // Interactive UV canvas picking, dragging, panning, zooming
+  {
+    let uvDrag = null;
+    uvCanvas.addEventListener('contextmenu', e => e.preventDefault());
+    uvCanvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      uvCam.scale = Math.max(40, Math.min(2000, uvCam.scale * factor));
+      drawUVCanvas();
+    }, { passive: false });
+    uvCanvas.addEventListener('pointerdown', e => {
+      const dpr = devicePixelRatio || 1;
+      const r = uvCanvas.getBoundingClientRect();
+      const px = (e.clientX - r.left) * dpr, py = (e.clientY - r.top) * dpr;
+      if (e.button === 2 || e.button === 1) {
+        uvDrag = { type: 'pan', x: px, y: py, ox: uvCam.ox, oy: uvCam.oy };
+        uvCanvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (e.button !== 0 || !topo) return;
+      const m = activeMesh();
+      const uv = m?.geometry?.attributes?.uv;
+      if (!uv) return;
+      const [u, v] = pxToUv(px, py, uvCanvas.height);
+
+      // Hit test vertex / edge / face in UV space
+      let hitId = null;
+      if (uvMode === 'vertex') {
+        let best = 0.04;
+        for (const vt of topo.vertices) {
+          for (const c of vt.indices) {
+            const d = Math.hypot(uv.getX(c) - u, uv.getY(c) - v);
+            if (d < best) { best = d; hitId = vt.id; }
+          }
+        }
+      } else if (uvMode === 'edge') {
+        let best = 0.04;
+        for (const ed of topo.edges) {
+          for (const [ca, cb] of ed.corners) {
+            const ax = uv.getX(ca), ay = uv.getY(ca), bx = uv.getX(cb), by = uv.getY(cb);
+            const abx = bx - ax, aby = by - ay, len2 = abx * abx + aby * aby || 1;
+            const t = Math.max(0, Math.min(1, ((u - ax) * abx + (v - ay) * aby) / len2));
+            const d = Math.hypot(u - (ax + t * abx), v - (ay + t * aby));
+            if (d < best) { best = d; hitId = ed.id; }
+          }
+        }
+      } else {
+        for (const f of topo.faces) {
+          const [c0, c1, c2] = f.corners;
+          const x0 = uv.getX(c0), y0 = uv.getY(c0), x1 = uv.getX(c1), y1 = uv.getY(c1), x2 = uv.getX(c2), y2 = uv.getY(c2);
+          const denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+          if (Math.abs(denom) < 1e-8) continue;
+          const a = ((y1 - y2) * (u - x2) + (x2 - x1) * (v - y2)) / denom;
+          const b = ((y2 - y0) * (u - x2) + (x0 - x2) * (v - y2)) / denom;
+          const c = 1 - a - b;
+          if (a >= 0 && b >= 0 && c >= 0) { hitId = f.id; break; }
+        }
+      }
+
+      if (hitId === null) {
+        if (!e.shiftKey) selectedIds.clear();
+        syncAllViews();
+        return;
+      }
+      if (!e.shiftKey && !selectedIds.has(hitId)) selectedIds.clear();
+      if (e.shiftKey && selectedIds.has(hitId)) selectedIds.delete(hitId);
+      else selectedIds.add(hitId);
+      syncAllViews();
+
+      const corners = selectedUVCorners();
+      if (corners.length) {
+        const snapshot = new Float32Array(uv.array);
+        uvDrag = { type: 'move', u0: u, v0: v, corners, snapshot, moved: false };
+        uvCanvas.setPointerCapture(e.pointerId);
+      }
+    });
+    uvCanvas.addEventListener('pointermove', e => {
+      if (!uvDrag) return;
+      const dpr = devicePixelRatio || 1;
+      const r = uvCanvas.getBoundingClientRect();
+      const px = (e.clientX - r.left) * dpr, py = (e.clientY - r.top) * dpr;
+      if (uvDrag.type === 'pan') {
+        uvCam.ox = uvDrag.ox + (px - uvDrag.x);
+        uvCam.oy = uvDrag.oy - (py - uvDrag.y);
+        drawUVCanvas();
+      } else if (uvDrag.type === 'move') {
+        const [u, v] = pxToUv(px, py, uvCanvas.height);
+        const du = u - uvDrag.u0, dv = v - uvDrag.v0;
+        const m = activeMesh();
+        const uv = m?.geometry?.attributes?.uv;
+        if (!uv) return;
+        uvDrag.moved = true;
+        for (const c of uvDrag.corners) {
+          uv.setXY(c, uvDrag.snapshot[c * 2] + du, uvDrag.snapshot[c * 2 + 1] + dv);
+        }
+        uv.needsUpdate = true;
+        syncMeshClones();
+        drawUVCanvas();
+      }
+    });
+    uvCanvas.addEventListener('pointerup', () => { uvDrag = null; });
+    uvCanvas.addEventListener('pointercancel', () => { uvDrag = null; });
+  }
+
+  function syncMeshClones() {
+    const src = activeMesh();
+    if (!src) return;
+    if (editRoot) {
+      const target = collectEditableMeshes(editRoot)[activeMeshIdx];
+      if (target) { target.geometry.dispose(); target.geometry = src.geometry.clone(); }
+    }
+    if (uvRoot) {
+      const target = collectEditableMeshes(uvRoot)[activeMeshIdx];
+      if (target) { target.geometry.dispose(); target.geometry = src.geometry.clone(); }
+    }
+  }
+
+  function syncAllViews() {
+    if (editRoot && editVP) renderHighlight3D(editVP, editRoot, editMode);
+    if (uvRoot && uvVP) renderHighlight3D(uvVP, uvRoot, uvMode);
+    drawUVCanvas();
+  }
+
+  // Smooth Edit Mode toolbar filtering
+  function setEditMode(next) {
+    editMode = next;
+    selectedIds.clear();
+    $$('[data-edit-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.editMode === next)));
+    const labelMap = { vertex: 'Vertex tools', edge: 'Edge tools', face: 'Face tools' };
+    $('[data-tool-heading]').textContent = labelMap[next] || 'Tools';
+    $$('.oe-tool[data-for]').forEach(btn => btn.classList.toggle('is-hidden', btn.dataset.for !== next));
+    syncAllViews();
+  }
+
+  function setUVMode(next) {
+    uvMode = next;
+    selectedIds.clear();
+    $$('[data-uv-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.uvMode === next)));
+    syncAllViews();
+  }
+
+  $$('[data-edit-mode]').forEach(b => { b.onclick = () => setEditMode(b.dataset.editMode); });
+  $$('[data-uv-mode]').forEach(b => { b.onclick = () => setUVMode(b.dataset.uvMode); });
+
+  const pushUndo = () => {
+    const m = activeMesh();
+    if (!m) return;
+    undoStack.push(m.geometry.clone());
+    if (undoStack.length > 20) undoStack.shift().dispose();
+    $('[data-edit-undo]').disabled = false;
+  };
+
+  $('[data-edit-undo]').onclick = () => {
+    const m = activeMesh(), prev = undoStack.pop();
+    if (!m || !prev) return;
+    m.geometry.dispose();
+    m.geometry = prev;
+    selectedIds.clear();
+    rebuildTopo();
+    syncMeshClones();
+    syncAllViews();
+    $('[data-edit-undo]').disabled = !undoStack.length;
+    status('Undid last mesh edit.');
+  };
+
+  $('[data-edit-all]').onclick = () => {
+    if (!topo) return;
+    selectedIds.clear();
+    const list = editMode === 'vertex' ? topo.vertices : editMode === 'edge' ? topo.edges : topo.faces;
+    for (const item of list) selectedIds.add(item.id);
+    syncAllViews();
+  };
+  $('[data-edit-clear]').onclick = () => { selectedIds.clear(); syncAllViews(); };
+
+  function applyMeshOp(op) {
+    const m = activeMesh();
+    if (!m || !topo) return;
+    if (!selectedIds.size) { status('Select at least one ' + editMode + ' first.'); return; }
+    pushUndo();
+    const ids = [...selectedIds];
+    let nextGeo = m.geometry;
+    if (op === 'v-up') nextGeo = moveVertices(m.geometry, ids, [0, 0.25, 0]);
+    else if (op === 'v-down') nextGeo = moveVertices(m.geometry, ids, [0, -0.25, 0]);
+    else if (op === 'v-right') nextGeo = moveVertices(m.geometry, ids, [0.25, 0, 0]);
+    else if (op === 'v-merge') nextGeo = mergeVertices(m.geometry, ids);
+    else if (op === 'v-snap') nextGeo = snapVertices(m.geometry, ids, 0.25);
+    else if (op === 'v-del') nextGeo = deleteVertices(THREE, m.geometry, ids);
+    else if (op === 'e-subdivide') {
+      const fids = [...new Set(ids.flatMap(eid => topo.edges[eid]?.faces || []))];
+      nextGeo = subdivideFaces(THREE, m.geometry, fids);
+    } else if (op === 'e-bevel') {
+      const fids = [...new Set(ids.flatMap(eid => topo.edges[eid]?.faces || []))];
+      nextGeo = insetFaces(THREE, m.geometry, fids, 0.18);
+    } else if (op === 'e-extrude') {
+      const fids = [...new Set(ids.flatMap(eid => topo.edges[eid]?.faces || []))];
+      nextGeo = extrudeFaces(THREE, m.geometry, fids, 0.35);
+    } else if (op === 'e-flip') {
+      const fids = [...new Set(ids.flatMap(eid => topo.edges[eid]?.faces || []))];
+      nextGeo = flipFaceNormals(THREE, m.geometry, fids);
+    } else if (op === 'e-del') nextGeo = deleteEdges(THREE, m.geometry, ids);
+    else if (op === 'f-extrude') nextGeo = extrudeFaces(THREE, m.geometry, ids, 0.4);
+    else if (op === 'f-inset') nextGeo = insetFaces(THREE, m.geometry, ids, 0.22);
+    else if (op === 'f-subdivide') nextGeo = subdivideFaces(THREE, m.geometry, ids);
+    else if (op === 'f-flip') nextGeo = flipFaceNormals(THREE, m.geometry, ids);
+    else if (op === 'f-del') nextGeo = deleteFaces(THREE, m.geometry, ids);
+
+    if (nextGeo !== m.geometry) {
+      m.geometry.dispose();
+      m.geometry = nextGeo;
+      selectedIds.clear();
+      rebuildTopo();
+      syncMeshClones();
+      syncAllViews();
+      status('Applied edit operation.');
+    }
+  }
+  $$('.oe-tool[data-op]').forEach(b => { b.onclick = () => applyMeshOp(b.dataset.op); });
+
+  // UV Grid / UDIM mode selector
+  const gridSelect = $('[data-uv-grid]');
+  const groupUdimBtn = $('[data-uv-op="group-udim"]');
+  const syncGridUI = () => {
+    const [c, r] = (gridSelect.value || '1x1').split('x').map(Number);
+    uvCols = c || 1; uvRows = r || 1;
+    const isUdim = uvCols * uvRows > 1;
+    groupUdimBtn.disabled = !isUdim;
+    drawUVCanvas();
+  };
+  gridSelect.onchange = syncGridUI;
+
+  $$('[data-uv-op]').forEach(b => {
+    b.onclick = () => {
+      const m = activeMesh();
+      if (!m || !topo) return;
+      const op = b.dataset.uvOp;
+      const fids = uvMode === 'face' ? [...selectedIds]
+        : uvMode === 'edge' ? [...new Set([...selectedIds].flatMap(eid => topo.edges[eid]?.faces || []))]
+        : [];
+      const corners = selectedUVCorners();
+      pushUndo();
+      let nextGeo = m.geometry;
+      try {
+        if (op === 'box') nextGeo = projectBoxUV(THREE, m.geometry, fids.length ? fids : null);
+        else if (op === 'planar-y') nextGeo = projectPlanarUV(THREE, m.geometry, fids.length ? fids : null, 'y');
+        else if (op === 'planar-z') nextGeo = projectPlanarUV(THREE, m.geometry, fids.length ? fids : null, 'z');
+        else if (op === 'rot90') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { rotDeg: 90 });
+        else if (op === 'scale-down') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: 0.9, scaleV: 0.9 });
+        else if (op === 'scale-up') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: 1.1, scaleV: 1.1 });
+        else if (op === 'flip-u') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: -1, scaleV: 1 });
+        else if (op === 'flip-v') nextGeo = transformUVs(m.geometry, corners.length ? corners : [...Array(m.geometry.attributes.uv.count).keys()], { scaleU: 1, scaleV: -1 });
+        else if (op === 'group-udim') {
+          const res = unwrapFacesToEmptyUdimTile(THREE, m.geometry, fids, { cols: uvCols, rows: uvRows });
+          nextGeo = res.geometry;
+          status(`Unwrapped ${fids.length} face(s) into empty UDIM tile ${res.tile.tile}.`);
+        }
+        if (nextGeo !== m.geometry) {
+          m.geometry.dispose();
+          m.geometry = nextGeo;
+          rebuildTopo();
+          syncMeshClones();
+          syncAllViews();
+        }
+      } catch (err) {
+        status(err.message);
+      }
+    };
+  });
+
+  // Apply mesh / UV edits back to live scene object
+  const applyToLiveScene = async () => {
+    const liveRoot = object.root || window.sceneObjectRoot?.(object.id);
+    const liveMeshes = liveRoot ? collectEditableMeshes(liveRoot) : [];
+    const src = activeMesh();
+    if (liveMeshes[activeMeshIdx] && src) {
+      liveMeshes[activeMeshIdx].geometry.dispose();
+      liveMeshes[activeMeshIdx].geometry = src.geometry.clone();
+      status('Applied geometry & UV changes to “' + (object.name || object.id) + '” in scene.');
+    } else {
+      status('Updated local preview mesh.');
+    }
+    await onChange();
+  };
+  $('[data-edit-apply]').onclick = applyToLiveScene;
+  $('[data-uv-apply]').onclick = applyToLiveScene;
+
+  // Tab switching
+  const showTab = name => {
+    activeTab = name;
+    $$('.oe-tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === name)));
+    $$('.oe-pane').forEach(p => { p.hidden = p.dataset.pane !== name; });
+    if (name === 'materials' && !matInst) {
+      matInst = mountObjectMaterials($('[data-materials-mount]'), object, { onChange });
+    }
+    if (name === 'package' && !pkgInst) {
+      pkgInst = mountObjectMaterialPackage($('[data-package-mount]'), object, { onSaved });
+    }
+    if (name === 'uv') drawUVCanvas();
+    syncAllViews();
+  };
+  $$('.oe-tab').forEach(t => { t.onclick = () => showTab(t.dataset.tab); });
+
+  const close = () => {
+    closed = true;
+    editVP?.dispose();
+    uvVP?.dispose();
+    matInst?.dispose?.();
+    pkgInst?.dispose?.();
+    dialog.close();
+    dialog.remove();
+  };
+  $('[data-close]').onclick = close;
+  dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
+
+  (async () => {
+    try {
+      objectRoot = await loadObjectScene(object);
+      editableMeshes = collectEditableMeshes(objectRoot);
+      rebuildTopo();
+
+      editRoot = objectRoot.clone(true);
+      editVP = makeViewport($('[data-edit-viewport]'), (ndc, shift, cam) => pickOn3D(editRoot, editMode, ndc, shift, cam));
+      editVP.scene.add(editRoot);
+      editVP.frame(editRoot);
+
+      uvRoot = objectRoot.clone(true);
+      uvVP = makeViewport($('[data-uv-viewport]'), (ndc, shift, cam) => pickOn3D(uvRoot, uvMode, ndc, shift, cam));
+      uvVP.scene.add(uvRoot);
+      uvVP.frame(uvRoot);
+
+      setEditMode('face');
+      setUVMode('face');
+      syncGridUI();
+      showTab(initialTab);
+      status(`Loaded ${object.name || object.id} (${topo ? topo.faces.length : 0} faces, ${topo ? topo.vertices.length : 0} vertices).`);
+    } catch (err) {
+      status('Could not load object geometry: ' + err.message);
+    }
+  })();
+
+  return { close };
+}
+window.openObjectEditor = openObjectEditor;
