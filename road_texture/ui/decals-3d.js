@@ -1607,6 +1607,7 @@ export function createSceneDecals3D(THREE, {
   refreshDecals().then(loadEntries);
 
   return {
+    group,
     reload: () => { loadEntries(); },
     refresh: refreshDecals,
     isPlacing: () => placing,
