@@ -313,7 +313,6 @@ export function createSceneDecals3D(THREE, {
   if (camera && renderer?.domElement) {
     transformControls = new TransformControls(camera, renderer.domElement);
     transformControls.setSpace('world');
-    transformControls.setColors(0xff4444, 0x22ff66, 0x33aaff, 0xffee33);
     const helper = transformControls.getHelper();
     helper.name = '_decalGizmo';
     scene.add(helper);
@@ -571,13 +570,13 @@ export function createSceneDecals3D(THREE, {
     if (!entry || !meta) return;
 
     const sGeo = new THREE.SphereGeometry(0.65, 18, 14);
-    startHandleMesh = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: 0x38ff74, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    startHandleMesh = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.08, 6.0, 0.25), depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
     startHandleMesh.position.set(meta.start.x, (meta.start.y || 0) + 0.18, meta.start.z);
     startHandleMesh.renderOrder = 999;
     startHandleMesh.userData = { arrayHandle: 'start', decalEntryId: entry.id };
 
     const eGeo = new THREE.SphereGeometry(0.65, 18, 14);
-    endHandleMesh = new THREE.Mesh(eGeo, new THREE.MeshBasicMaterial({ color: 0xff5252, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    endHandleMesh = new THREE.Mesh(eGeo, new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(6.0, 0.08, 0.08), depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
     endHandleMesh.position.set(meta.end.x, (meta.end.y || 0) + 0.18, meta.end.z);
     endHandleMesh.renderOrder = 999;
     endHandleMesh.userData = { arrayHandle: 'end', decalEntryId: entry.id };
@@ -586,7 +585,7 @@ export function createSceneDecals3D(THREE, {
       new THREE.Vector3(meta.start.x, (meta.start.y || 0) + 0.18, meta.start.z),
       new THREE.Vector3(meta.end.x, (meta.end.y || 0) + 0.18, meta.end.z),
     ]);
-    arrayGuideLine = new THREE.Line(lGeo, new THREE.LineBasicMaterial({ color: 0x3ca0ff, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    arrayGuideLine = new THREE.Line(lGeo, new THREE.LineBasicMaterial({ color: new THREE.Color().setRGB(0.12, 1.2, 7.0), depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
     arrayGuideLine.renderOrder = 998;
 
     arrayEditGroup.add(arrayGuideLine, startHandleMesh, endHandleMesh);
