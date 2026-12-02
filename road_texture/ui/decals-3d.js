@@ -417,19 +417,10 @@ export function createSceneDecals3D(THREE, {
       const entry = entries.find(x => x.id === entryId);
       if (!entry) return;
       if (gizmoMode === 'scale') {
-        const sx = obj.scale.x, sy = obj.scale.y, sz = obj.scale.z;
         const baseX = obj.userData.baseScaleX ?? (Number(entry.scaleX ?? entry.scale) || 1);
         const baseZ = obj.userData.baseScaleZ ?? (Number(entry.scaleZ ?? entry.scale) || 1);
-        const isUniform = Math.abs(sx - sy) < 1e-4 && Math.abs(sx - sz) < 1e-4;
-        const isYOnly = !isUniform && Math.abs(sy - 1) > 1e-4 && Math.abs(sx - 1) < 1e-4 && Math.abs(sz - 1) < 1e-4;
-        if (isUniform || isYOnly) {
-          const f = isUniform ? sx : sy;
-          entry.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * f * 1000) / 1000));
-          entry.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * f * 1000) / 1000));
-        } else {
-          entry.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * sx * 1000) / 1000));
-          entry.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * sz * 1000) / 1000));
-        }
+        entry.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * obj.scale.x * 1000) / 1000));
+        entry.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * obj.scale.z * 1000) / 1000));
         entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
         syncInspectorValues();
         return;
@@ -682,6 +673,7 @@ export function createSceneDecals3D(THREE, {
     if (arrayEditMode) {
       const target = activeArrayHandle === 'start' ? startHandleMesh : endHandleMesh;
       if (target) {
+        transformControls.setSpace('world');
         transformControls.setMode('translate');
         transformControls.attach(target);
         return;
@@ -689,6 +681,7 @@ export function createSceneDecals3D(THREE, {
     }
     const root = selectedId ? entryRoots.get(selectedId) : null;
     if (root && (gizmoMode === 'translate' || gizmoMode === 'rotate' || gizmoMode === 'scale')) {
+      transformControls.setSpace(gizmoMode === 'scale' ? 'local' : 'world');
       transformControls.setMode(gizmoMode);
       transformControls.attach(root);
     } else {
@@ -716,18 +709,22 @@ export function createSceneDecals3D(THREE, {
       for (const pt of entry.points) { cx += pt.x; cy += pt.y; cz += pt.z; }
       cx /= entry.points.length; cy /= entry.points.length; cz /= entry.points.length;
 
+      const isSingle = entry.points.length === 1;
+      const singleRot = isSingle ? (entry.points[0].rotDeg ?? entry.rotDeg ?? 0) : 0;
+
       const entryGroup = new THREE.Group();
       entryGroup.position.set(cx, cy, cz);
+      entryGroup.rotation.y = isSingle ? THREE.MathUtils.degToRad(singleRot) : 0;
       entryGroup.userData.decalEntryId = entry.id;
       entryGroup.userData.anchorX = cx;
       entryGroup.userData.anchorY = cy;
       entryGroup.userData.anchorZ = cz;
-      entryGroup.userData.anchorRot = 0;
+      entryGroup.userData.anchorRot = singleRot;
 
       for (const pt of entry.points) {
         const m = new THREE.Mesh(geo, mat);
         m.position.set(pt.x - cx, pt.y - cy + 0.025, pt.z - cz);
-        m.rotation.y = THREE.MathUtils.degToRad(pt.rotDeg ?? entry.rotDeg ?? 0);
+        m.rotation.y = isSingle ? 0 : THREE.MathUtils.degToRad(pt.rotDeg ?? entry.rotDeg ?? 0);
         m.renderOrder = 3;
         m.userData.decalEntryId = entry.id;
         entryGroup.add(m);
