@@ -355,11 +355,13 @@ export function createSceneDecals3D(THREE, {
       entries: structuredClone(entries),
       groups: structuredClone(groups),
       selectedId,
+      selectedIds: [...selectedIds],
     };
     globalUndo.push(() => {
       entries = snap.entries;
       groups = snap.groups;
       selectedId = snap.selectedId;
+      selectedIds = new Set(snap.selectedIds || (snap.selectedId ? [snap.selectedId] : []));
       saveState();
       rebuildMeshes();
       renderList();
@@ -384,10 +386,14 @@ export function createSceneDecals3D(THREE, {
         if (obj?.userData?.decalEntryId) {
           pushDecalUndo(obj.userData.arrayHandle ? 'array endpoint move' : `decal ${gizmoMode}`);
           if (!obj.userData.arrayHandle) {
-            const entry = entries.find(x => x.id === obj.userData.decalEntryId);
-            if (entry) {
-              obj.userData.baseScaleX = Number(entry.scaleX ?? entry.scale) || 1;
-              obj.userData.baseScaleZ = Number(entry.scaleZ ?? entry.scale) || 1;
+            const targetIds = selectedIds.size > 1 ? selectedIds : new Set([obj.userData.decalEntryId]);
+            for (const id of targetIds) {
+              const ent = entries.find(x => x.id === id);
+              const root = entryRoots.get(id);
+              if (ent && root) {
+                root.userData.baseScaleX = Number(ent.scaleX ?? ent.scale) || 1;
+                root.userData.baseScaleZ = Number(ent.scaleZ ?? ent.scale) || 1;
+              }
             }
           }
         }
@@ -408,8 +414,14 @@ export function createSceneDecals3D(THREE, {
           syncInspectorValues();
         }
       } else if (obj?.userData?.decalEntryId && gizmoMode === 'scale') {
-        obj.scale.set(1, 1, 1);
+        const targetIds = selectedIds.size > 1 ? selectedIds : new Set([obj.userData.decalEntryId]);
+        for (const id of targetIds) {
+          const root = entryRoots.get(id);
+          if (root) root.scale.set(1, 1, 1);
+        }
         rebuildMeshes(true);
+      } else if (obj?.userData?.decalEntryId) {
+        rebuildArrayHandles();
       }
       saveState();
       onChange();
@@ -432,44 +444,77 @@ export function createSceneDecals3D(THREE, {
       const entryId = obj.userData?.decalEntryId;
       const entry = entries.find(x => x.id === entryId);
       if (!entry) return;
+      const targetIds = (selectedIds.size > 1 && selectedIds.has(entryId)) ? [...selectedIds] : [entryId];
+
       if (gizmoMode === 'scale') {
-        const baseX = obj.userData.baseScaleX ?? (Number(entry.scaleX ?? entry.scale) || 1);
-        const baseZ = obj.userData.baseScaleZ ?? (Number(entry.scaleZ ?? entry.scale) || 1);
-        entry.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * obj.scale.x * 1000) / 1000));
-        entry.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * obj.scale.z * 1000) / 1000));
-        entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
+        for (const id of targetIds) {
+          const ent = entries.find(x => x.id === id);
+          const root = entryRoots.get(id);
+          if (!ent || !root) continue;
+          if (root !== obj) root.scale.copy(obj.scale);
+          const baseX = root.userData.baseScaleX ?? (Number(ent.scaleX ?? ent.scale) || 1);
+          const baseZ = root.userData.baseScaleZ ?? (Number(ent.scaleZ ?? ent.scale) || 1);
+          ent.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * obj.scale.x * 1000) / 1000));
+          ent.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * obj.scale.z * 1000) / 1000));
+          ent.scale = Math.round(((ent.scaleX + ent.scaleZ) * 0.5) * 1000) / 1000;
+        }
         syncInspectorValues();
         return;
       }
+
       const dx = obj.position.x - (obj.userData.anchorX || 0);
       const dy = obj.position.y - (obj.userData.anchorY || 0);
       const dz = obj.position.z - (obj.userData.anchorZ || 0);
       const rotDelta = THREE.MathUtils.radToDeg(obj.rotation.y) - (obj.userData.anchorRot || 0);
-      for (const pt of entry.points || []) {
-        pt.x += dx;
-        pt.y += dy;
-        pt.z += dz;
-        pt.rotDeg = (pt.rotDeg ?? entry.rotDeg ?? 0) + rotDelta;
-      }
-      if (entry.arrayMeta) {
-        const rad = THREE.MathUtils.degToRad(rotDelta);
-        const cos = Math.cos(rad), sin = Math.sin(rad);
-        for (const endPt of [entry.arrayMeta.start, entry.arrayMeta.end]) {
-          if (!endPt) continue;
-          endPt.x += dx; endPt.y += dy; endPt.z += dz;
-          if (rotDelta !== 0) {
-            const rx = endPt.x - obj.position.x, rz = endPt.z - obj.position.z;
-            endPt.x = obj.position.x + rx * cos + rz * sin;
-            endPt.z = obj.position.z - rx * sin + rz * cos;
+      const rad = THREE.MathUtils.degToRad(rotDelta);
+      const cos = Math.cos(rad), sin = Math.sin(rad);
+      const px = obj.position.x, pz = obj.position.z;
+
+      for (const id of targetIds) {
+        const ent = entries.find(x => x.id === id);
+        if (!ent) continue;
+        for (const pt of ent.points || []) {
+          pt.x += dx;
+          pt.y += dy;
+          pt.z += dz;
+          if (id !== entryId && rotDelta !== 0) {
+            const rx = pt.x - px, rz = pt.z - pz;
+            pt.x = px + rx * cos + rz * sin;
+            pt.z = pz - rx * sin + rz * cos;
+          }
+          pt.rotDeg = (pt.rotDeg ?? ent.rotDeg ?? 0) + rotDelta;
+        }
+        if (ent.arrayMeta) {
+          for (const endPt of [ent.arrayMeta.start, ent.arrayMeta.end]) {
+            if (!endPt) continue;
+            endPt.x += dx; endPt.y += dy; endPt.z += dz;
+            if (rotDelta !== 0) {
+              const rx = endPt.x - px, rz = endPt.z - pz;
+              endPt.x = px + rx * cos + rz * sin;
+              endPt.z = pz - rx * sin + rz * cos;
+            }
+          }
+        }
+        ent.rotDeg = Math.round(((Number(ent.rotDeg) || 0) + rotDelta) * 100) / 100;
+        if (id !== entryId) {
+          const otherRoot = entryRoots.get(id);
+          if (otherRoot) {
+            otherRoot.position.x += dx;
+            otherRoot.position.y += dy;
+            otherRoot.position.z += dz;
+            if (rotDelta !== 0) {
+              const rx = otherRoot.position.x - px, rz = otherRoot.position.z - pz;
+              otherRoot.position.x = px + rx * cos + rz * sin;
+              otherRoot.position.z = pz - rx * sin + rz * cos;
+              otherRoot.rotation.y += rad;
+            }
           }
         }
       }
-      entry.rotDeg = Math.round(((Number(entry.rotDeg) || 0) + rotDelta) * 100) / 100;
       obj.userData.anchorX = obj.position.x;
       obj.userData.anchorY = obj.position.y;
       obj.userData.anchorZ = obj.position.z;
       obj.userData.anchorRot = THREE.MathUtils.radToDeg(obj.rotation.y);
-      saveState();
       syncInspectorValues();
     });
   }
@@ -1019,18 +1064,55 @@ export function createSceneDecals3D(THREE, {
       dupBtn.title = 'Duplicate group';
       dupBtn.onclick = e => { e.stopPropagation(); duplicateGroup(grp); };
 
+      function openDeleteGroupPrompt(targetGrp) {
+        const childCount = entries.filter(x => x.groupId === targetGrp.id).length;
+        const pop = document.createElement('div');
+        pop.style.cssText = 'position:fixed;inset:0;z-index:12500;background:rgba(5,8,14,0.72);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px';
+        const card = document.createElement('div');
+        card.style.cssText = 'width:min(360px,92vw);background:#121822;color:#e5ecf4;border:1px solid #334155;border-radius:10px;padding:14px 16px;box-shadow:0 20px 50px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:10px';
+        card.innerHTML = `
+          <div style="font-size:13.5px;font-weight:600">Delete group “${targetGrp.name || 'Decal group'}”?</div>
+          <p style="margin:0;font-size:12px;color:#94a3b8;line-height:1.45">${childCount ? `This group contains ${childCount} decal layer${childCount === 1 ? '' : 's'}.` : 'This group is currently empty.'} Choose how you want to delete it:</p>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            <button type="button" class="btn secondary" data-del-group-only style="margin:0">Delete group only (keep decals)</button>
+            <button type="button" class="btn red" data-del-group-all style="margin:0">Delete group &amp; contents</button>
+            <button type="button" class="btn secondary" data-del-cancel style="margin:0;opacity:0.8">Cancel</button>
+          </div>
+        `;
+        pop.appendChild(card);
+        const finish = () => pop.remove();
+        card.querySelector('[data-del-group-only]').onclick = () => {
+          pushDecalUndo('delete group');
+          for (const e of entries) if (e.groupId === targetGrp.id) e.groupId = null;
+          groups = groups.filter(g => g.id !== targetGrp.id);
+          saveState(); rebuildMeshes(); renderList(); renderInspector();
+          status(`Deleted group “${targetGrp.name}”; layers restored individually.`);
+          finish();
+        };
+        card.querySelector('[data-del-group-all]').onclick = () => {
+          pushDecalUndo('delete group and contents');
+          const removedIds = new Set(entries.filter(x => x.groupId === targetGrp.id).map(x => x.id));
+          entries = entries.filter(x => x.groupId !== targetGrp.id);
+          groups = groups.filter(g => g.id !== targetGrp.id);
+          for (const rid of removedIds) selectedIds.delete(rid);
+          if (selectedId && removedIds.has(selectedId)) selectedId = selectedIds.size ? [...selectedIds][0] : null;
+          saveState(); rebuildMeshes(); renderList(); renderInspector();
+          status(`Deleted group “${targetGrp.name}” and its ${removedIds.size} decal(s).`);
+          finish();
+        };
+        card.querySelector('[data-del-cancel]').onclick = finish;
+        pop.onclick = ev => { if (ev.target === pop) finish(); };
+        document.body.appendChild(pop);
+      }
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'd3d-icon-btn';
       delBtn.innerHTML = ICONS.trash;
-      delBtn.title = 'Delete group (keeps layers individually)';
-      delBtn.onclick = () => {
-        pushDecalUndo('delete group');
-        // Delete only the group; ungroup its layers so they remain individually in the layer list
-        for (const e of entries) if (e.groupId === grp.id) e.groupId = null;
-        groups = groups.filter(g => g.id !== grp.id);
-        saveState(); rebuildMeshes(); renderList(); renderInspector();
-        status(`Deleted group “${grp.name}”; layers restored individually.`);
+      delBtn.title = 'Delete group';
+      delBtn.onclick = e => {
+        e.stopPropagation();
+        openDeleteGroupPrompt(grp);
       };
 
       hdr.append(foldBtn, eyeBtn, folderIcon, nameIn, dupBtn, delBtn);
