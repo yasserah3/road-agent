@@ -1223,38 +1223,38 @@ class TransformControlsGizmo extends Object3D {
 		matHelper.opacity = 0.5;
 
 		const matRed = gizmoMaterial.clone();
-		matRed.color.setHex( 0xff5252 );
+		matRed.color.setRGB( 6.0, 0.08, 0.08 );
 
 		const matGreen = gizmoMaterial.clone();
-		matGreen.color.setHex( 0x38ff74 );
+		matGreen.color.setRGB( 0.08, 6.0, 0.25 );
 
 		const matBlue = gizmoMaterial.clone();
-		matBlue.color.setHex( 0x3ca0ff );
+		matBlue.color.setRGB( 0.12, 1.2, 7.0 );
 
 		const matRedTransparent = gizmoMaterial.clone();
-		matRedTransparent.color.setHex( 0xff5252 );
-		matRedTransparent.opacity = 0.72;
+		matRedTransparent.color.setRGB( 6.0, 0.08, 0.08 );
+		matRedTransparent.opacity = 0.85;
 
 		const matGreenTransparent = gizmoMaterial.clone();
-		matGreenTransparent.color.setHex( 0x38ff74 );
-		matGreenTransparent.opacity = 0.72;
+		matGreenTransparent.color.setRGB( 0.08, 6.0, 0.25 );
+		matGreenTransparent.opacity = 0.85;
 
 		const matBlueTransparent = gizmoMaterial.clone();
-		matBlueTransparent.color.setHex( 0x3ca0ff );
-		matBlueTransparent.opacity = 0.72;
+		matBlueTransparent.color.setRGB( 0.12, 1.2, 7.0 );
+		matBlueTransparent.opacity = 0.85;
 
 		const matWhiteTransparent = gizmoMaterial.clone();
-		matWhiteTransparent.opacity = 0.45;
+		matWhiteTransparent.opacity = 0.65;
 
 		const matYellowTransparent = gizmoMaterial.clone();
-		matYellowTransparent.color.setHex( 0xffe042 );
-		matYellowTransparent.opacity = 0.45;
+		matYellowTransparent.color.setRGB( 6.0, 5.2, 0.1 );
+		matYellowTransparent.opacity = 0.65;
 
 		const matYellow = gizmoMaterial.clone();
-		matYellow.color.setHex( 0xffe042 );
+		matYellow.color.setRGB( 6.0, 5.2, 0.1 );
 
 		const matGray = gizmoMaterial.clone();
-		matGray.color.setHex( 0xa0aec0 );
+		matGray.color.setRGB( 1.5, 1.6, 1.8 );
 
 		// materials in the below property are configurable via setColors()
 
