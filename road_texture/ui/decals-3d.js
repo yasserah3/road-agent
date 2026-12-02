@@ -551,26 +551,26 @@ export function createSceneDecals3D(THREE, {
     clearArrayHandles();
     const entry = selectedId ? entries.find(x => x.id === selectedId) : null;
     const meta = entry ? ensureArrayMeta(entry) : null;
-    if (!arrayEditMode || !entry || !meta) return;
+    if (!entry || !meta) return;
 
-    const sGeo = new THREE.SphereGeometry(0.28, 16, 12);
-    startHandleMesh = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: 0x22c55e, depthTest: false }));
-    startHandleMesh.position.set(meta.start.x, (meta.start.y || 0) + 0.12, meta.start.z);
-    startHandleMesh.renderOrder = 20;
+    const sGeo = new THREE.SphereGeometry(0.65, 18, 14);
+    startHandleMesh = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: 0x38ff74, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    startHandleMesh.position.set(meta.start.x, (meta.start.y || 0) + 0.18, meta.start.z);
+    startHandleMesh.renderOrder = 999;
     startHandleMesh.userData = { arrayHandle: 'start', decalEntryId: entry.id };
 
-    const eGeo = new THREE.SphereGeometry(0.28, 16, 12);
-    endHandleMesh = new THREE.Mesh(eGeo, new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false }));
-    endHandleMesh.position.set(meta.end.x, (meta.end.y || 0) + 0.12, meta.end.z);
-    endHandleMesh.renderOrder = 20;
+    const eGeo = new THREE.SphereGeometry(0.65, 18, 14);
+    endHandleMesh = new THREE.Mesh(eGeo, new THREE.MeshBasicMaterial({ color: 0xff5252, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    endHandleMesh.position.set(meta.end.x, (meta.end.y || 0) + 0.18, meta.end.z);
+    endHandleMesh.renderOrder = 999;
     endHandleMesh.userData = { arrayHandle: 'end', decalEntryId: entry.id };
 
     const lGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(meta.start.x, (meta.start.y || 0) + 0.12, meta.start.z),
-      new THREE.Vector3(meta.end.x, (meta.end.y || 0) + 0.12, meta.end.z),
+      new THREE.Vector3(meta.start.x, (meta.start.y || 0) + 0.18, meta.start.z),
+      new THREE.Vector3(meta.end.x, (meta.end.y || 0) + 0.18, meta.end.z),
     ]);
-    arrayGuideLine = new THREE.Line(lGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false }));
-    arrayGuideLine.renderOrder = 19;
+    arrayGuideLine = new THREE.Line(lGeo, new THREE.LineBasicMaterial({ color: 0x3ca0ff, depthTest: false, depthWrite: false, toneMapped: false, fog: false }));
+    arrayGuideLine.renderOrder = 998;
 
     arrayEditGroup.add(arrayGuideLine, startHandleMesh, endHandleMesh);
   }
@@ -586,16 +586,14 @@ export function createSceneDecals3D(THREE, {
 
   function attachGizmoToSelected() {
     if (!transformControls) return;
+    rebuildArrayHandles();
     if (arrayEditMode) {
-      rebuildArrayHandles();
       const target = activeArrayHandle === 'start' ? startHandleMesh : endHandleMesh;
       if (target) {
         transformControls.setMode('translate');
         transformControls.attach(target);
         return;
       }
-    } else {
-      clearArrayHandles();
     }
     const root = selectedId ? entryRoots.get(selectedId) : null;
     if (root && (gizmoMode === 'translate' || gizmoMode === 'rotate')) {
@@ -947,7 +945,11 @@ export function createSceneDecals3D(THREE, {
         <label class="d3d-insp-field">Spacing (m)<input type="number" data-l-gap min="0" max="500" step="0.5" title="0 = evenly spaced between start and end"></label>
       </div>
       <div class="d3d-edit-bar">
-        <button type="button" class="d3d-tool-btn" data-l-edit-pts aria-pressed="${arrayEditMode ? 'true' : 'false'}" title="Show Start (green) & End (orange) handles in 3D">Edit Start / End</button>
+        <div style="display:flex;align-items:center;gap:4px">
+          <button type="button" class="d3d-tool-btn" data-l-edit-pts aria-pressed="${arrayEditMode ? 'true' : 'false'}" title="Toggle Start/End endpoint gizmo">Edit</button>
+          <button type="button" class="d3d-tool-btn" data-l-pick-pt="start" aria-pressed="${arrayEditMode && activeArrayHandle === 'start' ? 'true' : 'false'}" title="Move Start point (green)"><span style="width:7px;height:7px;border-radius:50%;background:#38ff74;display:inline-block"></span>Start</button>
+          <button type="button" class="d3d-tool-btn" data-l-pick-pt="end" aria-pressed="${arrayEditMode && activeArrayHandle === 'end' ? 'true' : 'false'}" title="Move End point (red)"><span style="width:7px;height:7px;border-radius:50%;background:#ff5252;display:inline-block"></span>End</button>
+        </div>
         <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;margin:0;cursor:pointer" title="When checked, moving Start/End stretches spacing to keep count. When unchecked, moving Start/End crops or extends count.">
           <input type="checkbox" data-l-adaptive ${arrayMeta.adaptive !== false ? 'checked' : ''} style="width:auto;margin:0">
           <span>Adaptive</span>
@@ -996,14 +998,20 @@ export function createSceneDecals3D(THREE, {
       if (editPtsBtn) {
         editPtsBtn.onclick = () => {
           arrayEditMode = !arrayEditMode;
-          editPtsBtn.setAttribute('aria-pressed', String(arrayEditMode));
-          if (arrayEditMode) {
-            activeArrayHandle = 'end';
-            status('Array Edit Mode: drag End (orange) or click Start (green) in 3D.');
-          }
+          if (arrayEditMode) status('Array Edit Mode: drag Start (green) or End (red) in 3D.');
           attachGizmoToSelected();
+          renderInspector();
         };
       }
+      insp.querySelectorAll('[data-l-pick-pt]').forEach(btn => {
+        btn.onclick = () => {
+          arrayEditMode = true;
+          activeArrayHandle = btn.dataset.lPickPt;
+          attachGizmoToSelected();
+          renderInspector();
+          status(`Moving array ${activeArrayHandle} point.`);
+        };
+      });
       if (adaptiveChk) {
         adaptiveChk.onchange = () => {
           arrayMeta.adaptive = adaptiveChk.checked;
@@ -1105,14 +1113,16 @@ export function createSceneDecals3D(THREE, {
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
 
       if (!placing) {
-        if (arrayEditMode && arrayEditGroup.children.length && camera) {
+        if (arrayEditGroup.children.length && camera) {
           const ray = new THREE.Raycaster();
           ray.setFromCamera(ndc, camera);
           const hHit = ray.intersectObject(arrayEditGroup, true)[0];
           if (hHit?.object?.userData?.arrayHandle) {
+            arrayEditMode = true;
             activeArrayHandle = hHit.object.userData.arrayHandle;
             attachGizmoToSelected();
-            status(`Editing array ${activeArrayHandle} point.`);
+            renderInspector();
+            status(`Moving array ${activeArrayHandle} point.`);
             return;
           }
         }
