@@ -13,7 +13,7 @@ const MIX_MODES = ['multiply', 'add', 'overlay', 'screen', 'subtract', 'blend'];
 function defaultParams() {
   return {
     albedo:    { saturation: 100, hue: 0, shadows: 0, contrast: 0, noise: 0, mixEnabled: false, mixMode: 'multiply', mixImg: null, mixName: '' },
-    opacity:   { sharpen: 0, soften: 0, strength: 100, mixEnabled: false, mixMode: 'multiply', mixImg: null, mixName: '' },
+    opacity:   { sharpen: 0, soften: 0, strength: 100, invert: false, mixEnabled: false, mixMode: 'multiply', mixImg: null, mixName: '' },
     normal:    { strength: 100, type: 'opengl', mathEnabled: false, mathOp: 'multiply', mathVal: 1, mixEnabled: false, mixMode: 'multiply', mixImg: null, mixName: '' },
     height:    { strength: 100, mathEnabled: false, mathOp: 'multiply', mathVal: 1, mixEnabled: false, mixMode: 'multiply', mixImg: null, mixName: '' },
     roughness: { strength: 100, mixEnabled: false, mixMode: 'multiply', mixImg: null, mixName: '' },
@@ -429,8 +429,16 @@ export function openDecalEditor(THREE, { onSaved } = {}) {
     const src = sources[key];
     const dst = outCanvases[key];
     if (!src) return;
+    const resized = dst.width !== src.width || dst.height !== src.height;
     dst.width = src.width;
     dst.height = src.height;
+    if (resized) {
+      textures[key]?.dispose();
+      const nt = new THREE.CanvasTexture(dst);
+      if (key === 'albedo') nt.colorSpace = THREE.SRGBColorSpace;
+      nt.anisotropy = 4;
+      textures[key] = nt;
+    }
     const w = src.width, h = src.height;
     const sdata = src.getContext('2d').getImageData(0, 0, w, h);
     const out = new ImageData(new Uint8ClampedArray(sdata.data), w, h);
@@ -514,7 +522,8 @@ export function openDecalEditor(THREE, { onSaved } = {}) {
       }
       const str = p.strength / 100;
       for (let i = 0, j = 0; i < d.length; i += 4, j++) {
-        const c = clamp255(gray[j] * str);
+        let c = clamp255(gray[j] * str);
+        if (p.invert) c = 255 - c;
         d[i] = d[i + 1] = d[i + 2] = c; d[i + 3] = 255;
       }
     } else if (key === 'roughness') {
@@ -531,6 +540,7 @@ export function openDecalEditor(THREE, { onSaved } = {}) {
 
     // Refresh preview card canvas & 3D texture
     textures[key].needsUpdate = true;
+    if (resized) updateMaterialBindings();
     if (key === 'albedo') {
       const aspect = w / h;
       decalMesh.scale.set(aspect >= 1 ? 1 : aspect, 1, aspect >= 1 ? 1 / aspect : 1);
@@ -560,6 +570,23 @@ export function openDecalEditor(THREE, { onSaved } = {}) {
     $('[data-gen-maps]').disabled = !sources.albedo;
   }
 
+  function extractOpacityFromAlbedoLuminance() {
+    const alb = sources.albedo;
+    if (!alb) return;
+    const w = alb.width, h = alb.height;
+    const adata = alb.getContext('2d').getImageData(0, 0, w, h).data;
+    const opC = document.createElement('canvas'); opC.width = w; opC.height = h;
+    const opImg = opC.getContext('2d').createImageData(w, h);
+    for (let i = 0; i < adata.length; i += 4) {
+      const l = 0.299 * adata[i] + 0.587 * adata[i + 1] + 0.114 * adata[i + 2];
+      const a = clamp255((l - 14) * (255 / 206));
+      opImg.data[i] = opImg.data[i + 1] = opImg.data[i + 2] = a;
+      opImg.data[i + 3] = 255;
+    }
+    opC.getContext('2d').putImageData(opImg, 0, 0);
+    sources.opacity = opC;
+  }
+
   // Synthesize Opacity, Height, Normal, Roughness from Albedo
   function generateMapsFromAlbedo() {
     const alb = sources.albedo;
@@ -567,22 +594,33 @@ export function openDecalEditor(THREE, { onSaved } = {}) {
     const w = alb.width, h = alb.height;
     const adata = alb.getContext('2d').getImageData(0, 0, w, h).data;
 
-    // Detect if albedo has alpha transparency
+    // Detect if albedo has alpha transparency or is a black-and-white mask
     let hasAlpha = false;
-    for (let i = 3; i < adata.length; i += 16) {
-      if (adata[i] < 250) { hasAlpha = true; break; }
+    let sampled = 0, darkPx = 0, chromaSum = 0;
+    for (let i = 0; i < adata.length; i += 16) {
+      if (adata[i + 3] < 250) hasAlpha = true;
+      const r = adata[i], g = adata[i + 1], b = adata[i + 2];
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      chromaSum += Math.max(r, g, b) - Math.min(r, g, b);
+      if (l < 30) darkPx++;
+      sampled++;
     }
+    const isBwMask = !hasAlpha && sampled > 0 && (chromaSum / sampled) < 25 && (darkPx / sampled) >= 0.2;
 
     // 1. Opacity
-    const opC = document.createElement('canvas'); opC.width = w; opC.height = h;
-    const opImg = opC.getContext('2d').createImageData(w, h);
-    for (let i = 0; i < adata.length; i += 4) {
-      const a = hasAlpha ? adata[i + 3] : 255;
-      opImg.data[i] = opImg.data[i + 1] = opImg.data[i + 2] = a;
-      opImg.data[i + 3] = 255;
+    if (isBwMask) {
+      extractOpacityFromAlbedoLuminance();
+    } else {
+      const opC = document.createElement('canvas'); opC.width = w; opC.height = h;
+      const opImg = opC.getContext('2d').createImageData(w, h);
+      for (let i = 0; i < adata.length; i += 4) {
+        const a = hasAlpha ? adata[i + 3] : 255;
+        opImg.data[i] = opImg.data[i + 1] = opImg.data[i + 2] = a;
+        opImg.data[i + 3] = 255;
+      }
+      opC.getContext('2d').putImageData(opImg, 0, 0);
+      sources.opacity = opC;
     }
-    opC.getContext('2d').putImageData(opImg, 0, 0);
-    sources.opacity = opC;
 
     // 2. Height (normalized luminance)
     const lum = new Float32Array(w * h);
@@ -767,6 +805,22 @@ export function openDecalEditor(THREE, { onSaved } = {}) {
         makeSlider('Soften', p.soften, 0, 12, 1, 'px', v => { p.soften = v; processMap('opacity'); }),
         makeSlider('Strength', p.strength, 0, 200, 1, '%', v => { p.strength = v; processMap('opacity'); }),
       );
+      const invLbl = document.createElement('label');
+      invLbl.className = 'de-check';
+      invLbl.innerHTML = `<input type="checkbox" ${p.invert ? 'checked' : ''}><span>Invert Opacity</span>`;
+      invLbl.querySelector('input').onchange = e => { p.invert = e.target.checked; processMap('opacity'); };
+      const maskBtn = document.createElement('button');
+      maskBtn.type = 'button';
+      maskBtn.className = 'de-btn';
+      maskBtn.textContent = 'Mask from Albedo Brightness';
+      maskBtn.onclick = () => {
+        if (!sources.albedo) return;
+        extractOpacityFromAlbedoLuminance();
+        processMap('opacity');
+        updateMaterialBindings();
+        setStatus('Extracted Opacity mask from Albedo brightness.');
+      };
+      box.append(invLbl, maskBtn);
     } else if (selectedMap === 'roughness') {
       box.append(makeSlider('Strength', p.strength, 0, 200, 1, '%', v => { p.strength = v; processMap('roughness'); }));
     }
