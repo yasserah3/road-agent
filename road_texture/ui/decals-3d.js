@@ -319,6 +319,26 @@ export function createSceneDecals3D(THREE, {
 
     transformControls.addEventListener('dragging-changed', e => {
       if (controls) controls.enabled = !e.value;
+      if (!e.value) {
+        const obj = transformControls.object;
+        if (obj?.userData?.arrayHandle) {
+          const entry = entries.find(x => x.id === obj.userData.decalEntryId);
+          const meta = entry ? ensureArrayMeta(entry) : null;
+          if (entry && meta) {
+            const ptKey = obj.userData.arrayHandle;
+            const sy = snapY(obj.position.x, obj.position.z, meta[ptKey].y ?? obj.position.y);
+            meta[ptKey] = { x: obj.position.x, y: sy, z: obj.position.z };
+            obj.position.y = sy + 0.18;
+            recomputeArrayPoints(entry, { snap: true });
+            updateArrayGuideLine(meta);
+            updateEntryGroupInPlace(entry);
+            renderList();
+            syncInspectorValues();
+          }
+        }
+        saveState();
+        onChange();
+      }
     });
     transformControls.addEventListener('objectChange', () => {
       const obj = transformControls.object;
@@ -328,14 +348,10 @@ export function createSceneDecals3D(THREE, {
         const meta = entry ? ensureArrayMeta(entry) : null;
         if (!entry || !meta) return;
         const ptKey = obj.userData.arrayHandle; // 'start' | 'end'
-        const snappedY = snapY(obj.position.x, obj.position.z, obj.position.y);
-        meta[ptKey] = { x: obj.position.x, y: snappedY, z: obj.position.z };
-        obj.position.y = snappedY + 0.12;
-        recomputeArrayPoints(entry);
+        meta[ptKey] = { x: obj.position.x, y: meta[ptKey].y ?? obj.position.y - 0.18, z: obj.position.z };
+        recomputeArrayPoints(entry, { snap: false });
         updateArrayGuideLine(meta);
-        saveState();
-        rebuildMeshes(true);
-        renderList();
+        updateEntryGroupInPlace(entry);
         syncInspectorValues();
         return;
       }
@@ -645,6 +661,42 @@ export function createSceneDecals3D(THREE, {
     onChange();
   }
 
+  function updateEntryGroupInPlace(entry) {
+    const entryGroup = entryRoots.get(entry.id);
+    if (!entryGroup || !entryGroup.children.length || !(entry.points || []).length) {
+      rebuildMeshes(true);
+      return;
+    }
+    const baseMesh = entryGroup.children[0];
+    const geo = baseMesh.geometry;
+    const mat = baseMesh.material;
+    const pts = entry.points;
+
+    let cx = 0, cy = 0, cz = 0;
+    for (const pt of pts) { cx += pt.x; cy += pt.y; cz += pt.z; }
+    cx /= pts.length; cy /= pts.length; cz /= pts.length;
+    entryGroup.position.set(cx, cy, cz);
+    entryGroup.userData.anchorX = cx;
+    entryGroup.userData.anchorY = cy;
+    entryGroup.userData.anchorZ = cz;
+
+    while (entryGroup.children.length > pts.length) {
+      entryGroup.remove(entryGroup.children[entryGroup.children.length - 1]);
+    }
+    while (entryGroup.children.length < pts.length) {
+      const m = new THREE.Mesh(geo, mat);
+      m.renderOrder = 3;
+      m.userData.decalEntryId = entry.id;
+      entryGroup.add(m);
+    }
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      const m = entryGroup.children[i];
+      m.position.set(pt.x - cx, pt.y - cy + 0.025, pt.z - cz);
+      m.rotation.y = THREE.MathUtils.degToRad(pt.rotDeg ?? entry.rotDeg ?? 0);
+    }
+  }
+
   function duplicateEntry(entry) {
     const idx = entries.findIndex(x => x.id === entry.id);
     const copy = structuredClone(entry);
@@ -870,10 +922,11 @@ export function createSceneDecals3D(THREE, {
     return entry.arrayMeta;
   }
 
-  function recomputeArrayPoints(entry) {
+  function recomputeArrayPoints(entry, { snap = true } = {}) {
     const meta = ensureArrayMeta(entry);
     if (!meta) return;
     const dx = meta.end.x - meta.start.x;
+    const dy = (meta.end.y || 0) - (meta.start.y || 0);
     const dz = meta.end.z - meta.start.z;
     const len = Math.hypot(dx, dz);
     const rotDeg = Number(entry.rotDeg) || 0;
@@ -891,7 +944,9 @@ export function createSceneDecals3D(THREE, {
       for (let i = 0; i < newCount; i++) {
         const px = meta.start.x + ux * step * i;
         const pz = meta.start.z + uz * step * i;
-        pts.push({ x: px, y: snapY(px, pz, meta.start.y), z: pz, rotDeg: rotDeg + baseYaw });
+        const t = len > 1e-5 ? Math.min(1, (step * i) / len) : 0;
+        const py = snap ? snapY(px, pz, meta.start.y) : (meta.start.y + dy * t);
+        pts.push({ x: px, y: py, z: pz, rotDeg: rotDeg + baseYaw });
       }
     } else {
       // Adaptive: fit exact count between start and end (or use gap if > 0)
@@ -901,15 +956,19 @@ export function createSceneDecals3D(THREE, {
       meta.gap = gap;
       if (gap > 0) {
         const placed = scatterArray([meta.start.x, meta.start.z], [dx, dz], { count, gap, y: meta.start.y });
-        for (const p of placed) {
-          pts.push({ x: p.x, y: snapY(p.x, p.z, meta.start.y), z: p.z, rotDeg: rotDeg + baseYaw });
+        for (let i = 0; i < placed.length; i++) {
+          const p = placed[i];
+          const t = placed.length === 1 ? 0 : i / (placed.length - 1);
+          const py = snap ? snapY(p.x, p.z, meta.start.y) : (meta.start.y + dy * t);
+          pts.push({ x: p.x, y: py, z: p.z, rotDeg: rotDeg + baseYaw });
         }
       } else {
         for (let i = 0; i < count; i++) {
           const t = count === 1 ? 0 : i / (count - 1);
           const px = meta.start.x + dx * t;
           const pz = meta.start.z + dz * t;
-          pts.push({ x: px, y: snapY(px, pz, meta.start.y), z: pz, rotDeg: rotDeg + baseYaw });
+          const py = snap ? snapY(px, pz, meta.start.y) : (meta.start.y + dy * t);
+          pts.push({ x: px, y: py, z: pz, rotDeg: rotDeg + baseYaw });
         }
       }
     }
