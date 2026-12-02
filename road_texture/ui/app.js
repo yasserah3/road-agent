@@ -2147,6 +2147,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   }
   surfBox.addEventListener('pointerdown',e=>{if(e.target.matches('[data-plant]'))surfPlants();});
   sq('[data-plant]')?.addEventListener('focus',surfPlants);
+  window.addEventListener('scene-objects-changed',surfPlants);
   function surfReset(){SURF.islands=null;SURF.canvas=null;SURF.chosen.clear();SURF.picking=false;sq('[data-pick]').setAttribute('aria-pressed','false');surfButtons();scheduleOverlay();}
   function surfButtons(){const has=!!SURF.islands;sq('[data-pick]').disabled=sq('[data-all]').disabled=sq('[data-none]').disabled=!has;sq('[data-scatter]').disabled=sq('[data-reseed]').disabled=!has||!SURF.chosen.size;}
   function surfSlots(){
@@ -6289,6 +6290,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   // a building made an object in the Dynamic creation tab (ui/building.js): the lists again
   let objectRefreshNumber=0,pendingSpacingSave=false;
   window.addEventListener('objects-changed', () => loadObjects());
+  window.addEventListener('plants-changed', () => loadObjects());
   async function loadObjects(){
     const request=++objectRefreshNumber;
     try{
