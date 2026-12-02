@@ -4399,21 +4399,55 @@ window.importedScenePlan=async()=>{
     frame={x0:lo.x,z0:lo.z,mpp,width:Math.max(16,Math.ceil((hi.x-lo.x)/mpp)),height:Math.max(16,Math.ceil((hi.z-lo.z)/mpp))};
   }
   if(frame.width>8192||frame.height>8192)throw new Error('The scene has grown too large for its plan. Remove placements far outside it, or start a new scene.');
-  // the picture: at most 4096 pixels a side (the plan keeps its own size; the map scales it)
-  const k=Math.min(1,4096/Math.max(frame.width,frame.height)),pw=Math.max(16,Math.round(frame.width*k)),ph=Math.max(16,Math.round(frame.height*k));
+  // High-resolution top-down picture: up to 8192 px on the long side (4× sharper when zoomed in),
+  // rendered in 2048 px tiles so peak GPU memory stays small while keeping exact frame alignment.
   const W=frame.width*frame.mpp,D=frame.height*frame.mpp,cx=frame.x0+W/2,cz=frame.z0+D/2;
+  const maxLong=Math.min(8192,Math.max(4096,Math.ceil(Math.max(W,D)/0.25)));
+  const k=maxLong/Math.max(frame.width,frame.height);
+  const pw=Math.max(16,Math.round(frame.width*k)),ph=Math.max(16,Math.round(frame.height*k));
   const cam=new THREE.OrthographicCamera(-W/2,W/2,D/2,-D/2,.1,box.max.y-box.min.y+40);cam.up.set(0,0,-1);cam.position.set(cx,box.max.y+20,cz);cam.lookAt(cx,box.min.y,cz);cam.updateMatrixWorld();
-  const hidden=[];for(const f of plants?.fields||[]){if(f.group.visible){f.group.visible=false;hidden.push(f.group);}}
+  const hidden=[];
+  for(const f of plants?.fields||[]){if(f.group.visible){f.group.visible=false;hidden.push(f.group);}}
+  if(clouds3D?.group?.visible){clouds3D.group.visible=false;hidden.push(clouds3D.group);}
   const fog=scene.fog;scene.fog=null;
-  const rt=new THREE.WebGLRenderTarget(pw,ph,{type:THREE.FloatType});
-  try{renderer.setRenderTarget(rt);renderer.clear();renderer.render(scene,cam);}
-  finally{renderer.setRenderTarget(null);scene.fog=fog;hidden.forEach(g=>g.visible=true);}
-  const pixels=new Float32Array(pw*ph*4);renderer.readRenderTargetPixels(rt,0,0,pw,ph,pixels);rt.dispose();
-  const canvas=document.createElement('canvas');canvas.width=pw;canvas.height=ph;const ctx=canvas.getContext('2d'),image=ctx.createImageData(pw,ph),exposure=renderer.toneMappingExposure||1;
+  const canvas=document.createElement('canvas');canvas.width=pw;canvas.height=ph;const ctx=canvas.getContext('2d'),exposure=renderer.toneMappingExposure||1;
   const encode=v=>{v=1-Math.exp(-Math.max(0,v)*exposure*1.1);return Math.round(255*(v<=.0031308?v*12.92:1.055*Math.pow(v,1/2.4)-.055));};
-  for(let y=0;y<ph;y++)for(let x=0;x<pw;x++){const from=((ph-1-y)*pw+x)*4,to=(y*pw+x)*4;image.data[to]=encode(pixels[from]);image.data[to+1]=encode(pixels[from+1]);image.data[to+2]=encode(pixels[from+2]);image.data[to+3]=255;}
-  ctx.putImageData(image,0,0);
-  const blob=await new Promise((res,rej)=>canvas.toBlob(b=>b?res(b):rej(new Error('The plan picture could not be made.')),'image/jpeg',.9));
+  const tileMax=Math.min(2048,renderer.capabilities.maxTextureSize||2048);
+  let rt=null,rtW=0,rtH=0,pixels=null;
+  try{
+    for(let ty=0;ty<ph;ty+=tileMax){
+      const th=Math.min(tileMax,ph-ty);
+      for(let tx=0;tx<pw;tx+=tileMax){
+        const tw=Math.min(tileMax,pw-tx);
+        if(!rt||rtW!==tw||rtH!==th){
+          rt?.dispose();
+          rt=new THREE.WebGLRenderTarget(tw,th,{type:THREE.FloatType});
+          rtW=tw;rtH=th;
+          pixels=new Float32Array(tw*th*4);
+        }
+        cam.left=-W/2+(tx/pw)*W;
+        cam.right=-W/2+((tx+tw)/pw)*W;
+        cam.top=D/2-(ty/ph)*D;
+        cam.bottom=D/2-((ty+th)/ph)*D;
+        cam.updateProjectionMatrix();
+        renderer.setRenderTarget(rt);renderer.clear();renderer.render(scene,cam);
+        renderer.readRenderTargetPixels(rt,0,0,tw,th,pixels);
+        const tileImg=ctx.createImageData(tw,th),dst=tileImg.data;
+        for(let y=0;y<th;y++){
+          const srcRow=(th-1-y)*tw*4,dstRow=y*tw*4;
+          for(let x=0;x<tw;x++){
+            const from=srcRow+x*4,to=dstRow+x*4;
+            dst[to]=encode(pixels[from]);dst[to+1]=encode(pixels[from+1]);dst[to+2]=encode(pixels[from+2]);dst[to+3]=255;
+          }
+        }
+        ctx.putImageData(tileImg,tx,ty);
+      }
+    }
+  }finally{
+    rt?.dispose();
+    renderer.setRenderTarget(null);scene.fog=fog;hidden.forEach(g=>g.visible=true);
+  }
+  const blob=await new Promise((res,rej)=>canvas.toBlob(b=>b?res(b):rej(new Error('The plan picture could not be made.')),'image/jpeg',.94));
   return {scene:{id:importedScene.id,name:importedScene.name||'Imported scene'},frame,blob};
 };
 // The imported scene's material slots and, for one slot, its islands on the plan (scattering by
