@@ -29,8 +29,8 @@ async function loadGizmo(w,v){
   const t=new TransformControls(v.camera,v.renderer.domElement),helper=t.getHelper();
   // never picked, measured or selected by the viewer itself
   helper.traverse(n=>{n.userData.editorToolkitHelper=true;n.userData.reflectionProbeHelper=true;n.userData.webSelectionOverlay=true;});v.scene.add(helper);
-  let orbiting=true;
-  t.addEventListener('dragging-changed',e=>{if(e.value){orbiting=v.controls.enabled;v.controls.enabled=false;}else{v.controls.enabled=orbiting;fieldValues();send().catch(()=>{});}});
+  let orbiting=true,dragSnap=null;
+  t.addEventListener('dragging-changed',e=>{if(e.value){orbiting=v.controls.enabled;v.controls.enabled=false;dragSnap=selected?{target:selected,pos:selected.position.clone(),rot:selected.rotation.clone(),scl:selected.scale.clone()}:null;}else{v.controls.enabled=orbiting;if(dragSnap&&w.__rtaUndo){const snap=dragSnap;w.__rtaUndo.push(()=>{snap.target.position.copy(snap.pos);snap.target.rotation.copy(snap.rot);snap.target.scale.copy(snap.scl);snap.target.matrixAutoUpdate=true;snap.target.updateMatrixWorld(true);if(selected===snap.target){objectPatch();fieldValues();box?.setFromObject(snap.target);}send().catch(()=>{});status('Undid object transform.');});}dragSnap=null;fieldValues();send().catch(()=>{});}});
   t.addEventListener('objectChange',()=>{if(!selected)return;selected.matrixAutoUpdate=true;selected.updateMatrixWorld(true);objectPatch();fieldValues();box?.setFromObject(selected);});
   transform=t;gizmoSettings();attachMover();
  }catch(e){status('Move, Rotate and Scale handles are unavailable: '+e.message+'. The numbers on the left still work.');}

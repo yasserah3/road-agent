@@ -221,6 +221,29 @@ function ensureDecals3DStyles() {
   document.head.appendChild(st);
 }
 
+function ensureGlobalUndo() {
+  if (window.__rtaUndo) return window.__rtaUndo;
+  const stack = [];
+  window.__rtaUndo = {
+    push(fn) {
+      if (typeof fn !== 'function') return;
+      stack.push(fn);
+      if (stack.length > 80) stack.shift();
+    },
+  };
+  window.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    const fn = stack.pop();
+    if (fn) {
+      e.preventDefault();
+      fn();
+    }
+  });
+  return window.__rtaUndo;
+}
+
 // Manual individual & array placement of Generate-tab decals inside the 3D tab.
 export function createSceneDecals3D(THREE, {
   host,
@@ -310,7 +333,26 @@ export function createSceneDecals3D(THREE, {
   arrayEditGroup.name = '_decalArrayEdit';
   scene.add(arrayEditGroup);
 
-  // TransformControls gizmo for moving/rotating placed decals directly in 3D
+  const globalUndo = ensureGlobalUndo();
+  function pushDecalUndo(label = 'decal change') {
+    const snap = {
+      entries: structuredClone(entries),
+      groups: structuredClone(groups),
+      selectedId,
+    };
+    globalUndo.push(() => {
+      entries = snap.entries;
+      groups = snap.groups;
+      selectedId = snap.selectedId;
+      saveState();
+      rebuildMeshes();
+      renderList();
+      renderInspector();
+      status(`Undid ${label}.`);
+    });
+  }
+
+  // TransformControls gizmo for moving/rotating/scaling placed decals directly in 3D
   let transformControls = null;
   if (camera && renderer?.domElement) {
     transformControls = new TransformControls(camera, renderer.domElement);
@@ -323,9 +365,15 @@ export function createSceneDecals3D(THREE, {
       if (controls) controls.enabled = !e.value;
       const obj = transformControls.object;
       if (e.value) {
-        if (obj?.userData?.decalEntryId && !obj.userData.arrayHandle) {
-          const entry = entries.find(x => x.id === obj.userData.decalEntryId);
-          if (entry) obj.userData.baseScale = Number(entry.scale) || 1;
+        if (obj?.userData?.decalEntryId) {
+          pushDecalUndo(obj.userData.arrayHandle ? 'array endpoint move' : `decal ${gizmoMode}`);
+          if (!obj.userData.arrayHandle) {
+            const entry = entries.find(x => x.id === obj.userData.decalEntryId);
+            if (entry) {
+              obj.userData.baseScaleX = Number(entry.scaleX ?? entry.scale) || 1;
+              obj.userData.baseScaleZ = Number(entry.scaleZ ?? entry.scale) || 1;
+            }
+          }
         }
         return;
       }
@@ -370,11 +418,19 @@ export function createSceneDecals3D(THREE, {
       if (!entry) return;
       if (gizmoMode === 'scale') {
         const sx = obj.scale.x, sy = obj.scale.y, sz = obj.scale.z;
-        const factor = (Math.abs(sx - sy) < 1e-4 && Math.abs(sx - sz) < 1e-4)
-          ? sx
-          : (Math.abs(sx - 1) >= Math.abs(sz - 1) ? (Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy) : sz);
-        const base = obj.userData.baseScale ?? (Number(entry.scale) || 1);
-        entry.scale = Math.max(0.05, Math.min(20, Math.round(base * factor * 1000) / 1000));
+        const baseX = obj.userData.baseScaleX ?? (Number(entry.scaleX ?? entry.scale) || 1);
+        const baseZ = obj.userData.baseScaleZ ?? (Number(entry.scaleZ ?? entry.scale) || 1);
+        const isUniform = Math.abs(sx - sy) < 1e-4 && Math.abs(sx - sz) < 1e-4;
+        const isYOnly = !isUniform && Math.abs(sy - 1) > 1e-4 && Math.abs(sx - 1) < 1e-4 && Math.abs(sz - 1) < 1e-4;
+        if (isUniform || isYOnly) {
+          const f = isUniform ? sx : sy;
+          entry.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * f * 1000) / 1000));
+          entry.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * f * 1000) / 1000));
+        } else {
+          entry.scaleX = Math.max(0.05, Math.min(20, Math.round(baseX * sx * 1000) / 1000));
+          entry.scaleZ = Math.max(0.05, Math.min(20, Math.round(baseZ * sz * 1000) / 1000));
+        }
+        entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
         syncInspectorValues();
         return;
       }
@@ -647,9 +703,11 @@ export function createSceneDecals3D(THREE, {
       const d = decals.find(x => x.id === entry.decalId);
       if (!d || !(entry.points || []).length) continue;
       const mat = getDecalMaterial(d);
-      const scale = Math.max(0.05, Number(entry.scale) || 1);
-      const w = Math.max(0.1, (Number(entry.width_m) || 3) * scale);
-      const h = w * ((d.height || 1) / (d.width || 1));
+      const sx = Math.max(0.05, Number(entry.scaleX ?? entry.scale) || 1);
+      const sz = Math.max(0.05, Number(entry.scaleZ ?? entry.scale) || 1);
+      const baseW = Math.max(0.1, Number(entry.width_m) || 3);
+      const w = Math.max(0.05, baseW * sx);
+      const h = Math.max(0.05, baseW * ((d.height || 1) / (d.width || 1)) * sz);
       const geo = new THREE.PlaneGeometry(w, h);
       geo.rotateX(-Math.PI / 2);
 
@@ -718,6 +776,7 @@ export function createSceneDecals3D(THREE, {
   }
 
   function duplicateEntry(entry) {
+    pushDecalUndo('duplicate decal');
     const idx = entries.findIndex(x => x.id === entry.id);
     const copy = structuredClone(entry);
     copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -823,6 +882,7 @@ export function createSceneDecals3D(THREE, {
     delBtn.title = 'Delete layer';
     delBtn.onclick = e => {
       e.stopPropagation();
+      pushDecalUndo('delete decal');
       entries = entries.filter(x => x.id !== entry.id);
       if (selectedId === entry.id) selectedId = null;
       saveState(); rebuildMeshes(); renderList(); renderInspector();
@@ -921,8 +981,10 @@ export function createSceneDecals3D(THREE, {
     if (!entry) return;
     const rotEl = insp.querySelector('[data-l-rot]');
     if (rotEl && document.activeElement !== rotEl) rotEl.value = Math.round((Number(entry.rotDeg) || 0) * 100) / 100;
-    const scaleEl = insp.querySelector('[data-l-scale]');
-    if (scaleEl && document.activeElement !== scaleEl) scaleEl.value = Math.round((Number(entry.scale) || 1) * 100) / 100;
+    const sxEl = insp.querySelector('[data-l-scalex]');
+    if (sxEl && document.activeElement !== sxEl) sxEl.value = Math.round((Number(entry.scaleX ?? entry.scale) || 1) * 100) / 100;
+    const szEl = insp.querySelector('[data-l-scalez]');
+    if (szEl && document.activeElement !== szEl) szEl.value = Math.round((Number(entry.scaleZ ?? entry.scale) || 1) * 100) / 100;
     const cntEl = insp.querySelector('[data-l-count]');
     if (cntEl && document.activeElement !== cntEl && entry.arrayMeta) cntEl.value = entry.arrayMeta.count;
   }
@@ -1015,10 +1077,13 @@ export function createSceneDecals3D(THREE, {
     insp.style.display = 'flex';
     insp.innerHTML = `
       <label class="d3d-insp-field">Layer name<input type="text" data-l-name class="scene-field"></label>
-      <div class="d3d-insp-grid3">
+      <div class="d3d-insp-grid2">
         <label class="d3d-insp-field">Width (m)<input type="number" data-l-width min="0.1" max="200" step="0.2"></label>
-        <label class="d3d-insp-field">Scale<input type="number" data-l-scale min="0.05" max="20" step="0.1"></label>
         <label class="d3d-insp-field">Rotate (°)<input type="number" data-l-rot min="-360" max="360" step="5"></label>
+      </div>
+      <div class="d3d-insp-grid2">
+        <label class="d3d-insp-field">Scale X<input type="number" data-l-scalex min="0.05" max="20" step="0.1"></label>
+        <label class="d3d-insp-field">Scale Z<input type="number" data-l-scalez min="0.05" max="20" step="0.1"></label>
       </div>
       ${arrayMeta ? `
       <div class="d3d-insp-grid2">
@@ -1040,7 +1105,8 @@ export function createSceneDecals3D(THREE, {
     `;
     const nameIn = insp.querySelector('[data-l-name]');
     const widthIn = insp.querySelector('[data-l-width]');
-    const scaleIn = insp.querySelector('[data-l-scale]');
+    const scaleXIn = insp.querySelector('[data-l-scalex]');
+    const scaleZIn = insp.querySelector('[data-l-scalez]');
     const rotIn = insp.querySelector('[data-l-rot]');
     const countIn = insp.querySelector('[data-l-count]');
     const gapIn = insp.querySelector('[data-l-gap]');
@@ -1050,7 +1116,8 @@ export function createSceneDecals3D(THREE, {
 
     nameIn.value = entry.name || '';
     widthIn.value = Number(entry.width_m) || 3;
-    scaleIn.value = Number(entry.scale) || 1;
+    scaleXIn.value = Math.round((Number(entry.scaleX ?? entry.scale) || 1) * 100) / 100;
+    scaleZIn.value = Math.round((Number(entry.scaleZ ?? entry.scale) || 1) * 100) / 100;
     rotIn.value = Number(entry.rotDeg) || 0;
     if (arrayMeta && countIn && gapIn) {
       countIn.value = Number(arrayMeta.count) || (entry.points || []).length || 2;
@@ -1058,6 +1125,7 @@ export function createSceneDecals3D(THREE, {
       countIn.oninput = () => {
         const v = Math.round(Number(countIn.value));
         if (Number.isFinite(v) && v >= 1 && v <= 200) {
+          pushDecalUndo('array count');
           arrayMeta.count = v;
           if (arrayMeta.adaptive === false) {
             const len = Math.hypot(arrayMeta.end.x - arrayMeta.start.x, arrayMeta.end.z - arrayMeta.start.z);
@@ -1070,6 +1138,7 @@ export function createSceneDecals3D(THREE, {
       gapIn.oninput = () => {
         const v = Number(gapIn.value);
         if (Number.isFinite(v) && v >= 0) {
+          pushDecalUndo('array spacing');
           arrayMeta.gap = v;
           if (v > 0) arrayMeta.fixedStep = v;
           recomputeArrayPoints(entry);
@@ -1095,6 +1164,7 @@ export function createSceneDecals3D(THREE, {
       });
       if (adaptiveChk) {
         adaptiveChk.onchange = () => {
+          pushDecalUndo('adaptive mode');
           arrayMeta.adaptive = adaptiveChk.checked;
           if (!arrayMeta.adaptive) {
             const len = Math.hypot(arrayMeta.end.x - arrayMeta.start.x, arrayMeta.end.z - arrayMeta.start.z);
@@ -1113,21 +1183,39 @@ export function createSceneDecals3D(THREE, {
     };
     widthIn.oninput = () => {
       const v = Number(widthIn.value);
-      if (Number.isFinite(v) && v >= 0.1) { entry.width_m = v; saveState(); rebuildMeshes(arrayEditMode); }
+      if (Number.isFinite(v) && v >= 0.1) { pushDecalUndo('decal width'); entry.width_m = v; saveState(); rebuildMeshes(arrayEditMode); }
     };
-    scaleIn.oninput = () => {
-      const v = Number(scaleIn.value);
-      if (Number.isFinite(v) && v >= 0.05) { entry.scale = v; saveState(); rebuildMeshes(arrayEditMode); }
+    scaleXIn.oninput = () => {
+      const v = Number(scaleXIn.value);
+      if (Number.isFinite(v) && v >= 0.05) {
+        pushDecalUndo('decal scale X');
+        entry.scaleX = v;
+        entry.scaleZ = Number(entry.scaleZ ?? entry.scale) || 1;
+        entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
+        saveState(); rebuildMeshes(arrayEditMode);
+      }
+    };
+    scaleZIn.oninput = () => {
+      const v = Number(scaleZIn.value);
+      if (Number.isFinite(v) && v >= 0.05) {
+        pushDecalUndo('decal scale Z');
+        entry.scaleZ = v;
+        entry.scaleX = Number(entry.scaleX ?? entry.scale) || 1;
+        entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
+        saveState(); rebuildMeshes(arrayEditMode);
+      }
     };
     rotIn.oninput = () => {
       const v = Number(rotIn.value);
       if (!Number.isFinite(v)) return;
+      pushDecalUndo('decal rotation');
       const delta = v - (Number(entry.rotDeg) || 0);
       entry.rotDeg = v;
       for (const pt of entry.points || []) pt.rotDeg = (pt.rotDeg ?? 0) + delta;
       saveState(); rebuildMeshes(arrayEditMode);
     };
     grpSel.onchange = () => {
+      pushDecalUndo('group change');
       entry.groupId = grpSel.value || null;
       saveState(); rebuildMeshes(arrayEditMode); renderList();
     };
@@ -1244,6 +1332,7 @@ export function createSceneDecals3D(THREE, {
           groupId: null,
           points: [{ x: hit.point.x, y: hit.point.y, z: hit.point.z, rotDeg }],
         };
+        pushDecalUndo('place decal');
         entries.push(newEntry);
         selectedId = newEntry.id;
         setPlacing(false);
@@ -1291,6 +1380,7 @@ export function createSceneDecals3D(THREE, {
           },
           points: pts,
         };
+        pushDecalUndo('place decal array');
         entries.push(newEntry);
         selectedId = newEntry.id;
         arrayStart = null;
@@ -1332,6 +1422,7 @@ export function createSceneDecals3D(THREE, {
   panel.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
   panel.querySelectorAll('[data-gizmo]').forEach(b => { b.onclick = () => setGizmoMode(b.dataset.gizmo); });
   $('[data-new-group]').onclick = () => {
+    pushDecalUndo('create group');
     const grp = {
       id: 'dgrp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       name: `Decal Group ${groups.length + 1}`,
@@ -1347,6 +1438,7 @@ export function createSceneDecals3D(THREE, {
   };
   $('[data-place]').onclick = () => setPlacing(!placing);
   $('[data-clear]').onclick = () => {
+    if (entries.length || groups.length) pushDecalUndo('clear decals');
     entries = [];
     groups = [];
     selectedId = null;
