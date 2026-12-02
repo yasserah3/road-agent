@@ -179,7 +179,42 @@ function ensureDecals3DStyles() {
       background: rgba(255, 255, 255, 0.02);
       display: flex;
       flex-direction: column;
+      gap: 8px;
+    }
+    #sceneDecals3DPanel .d3d-insp-field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin: 0;
+      font-size: 11px;
+      color: var(--faint);
+      min-width: 0;
+    }
+    #sceneDecals3DPanel .d3d-insp-field input,
+    #sceneDecals3DPanel .d3d-insp-field select {
+      width: 100%;
+      box-sizing: border-box;
+      margin: 0;
+    }
+    #sceneDecals3DPanel .d3d-insp-grid2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px;
+    }
+    #sceneDecals3DPanel .d3d-insp-grid3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    #sceneDecals3DPanel .d3d-edit-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.03);
     }
   `;
   document.head.appendChild(st);
@@ -266,7 +301,12 @@ export function createSceneDecals3D(THREE, {
   let placing = false;
   let arrayStart = null;
   let pickStart = null;
+  let arrayEditMode = false;
+  let activeArrayHandle = 'end';
   const entryRoots = new Map();
+  const arrayEditGroup = new THREE.Group();
+  arrayEditGroup.name = '_decalArrayEdit';
+  scene.add(arrayEditGroup);
 
   // TransformControls gizmo for moving/rotating placed decals directly in 3D
   let transformControls = null;
@@ -282,9 +322,26 @@ export function createSceneDecals3D(THREE, {
     });
     transformControls.addEventListener('objectChange', () => {
       const obj = transformControls.object;
-      const entryId = obj?.userData?.decalEntryId;
+      if (!obj) return;
+      if (obj.userData?.arrayHandle) {
+        const entry = entries.find(x => x.id === obj.userData.decalEntryId);
+        const meta = entry ? ensureArrayMeta(entry) : null;
+        if (!entry || !meta) return;
+        const ptKey = obj.userData.arrayHandle; // 'start' | 'end'
+        const snappedY = snapY(obj.position.x, obj.position.z, obj.position.y);
+        meta[ptKey] = { x: obj.position.x, y: snappedY, z: obj.position.z };
+        obj.position.y = snappedY + 0.12;
+        recomputeArrayPoints(entry);
+        updateArrayGuideLine(meta);
+        saveState();
+        rebuildMeshes(true);
+        renderList();
+        syncInspectorValues();
+        return;
+      }
+      const entryId = obj.userData?.decalEntryId;
       const entry = entries.find(x => x.id === entryId);
-      if (!entry || !obj) return;
+      if (!entry) return;
       const dx = obj.position.x - (obj.userData.anchorX || 0);
       const dy = obj.position.y - (obj.userData.anchorY || 0);
       const dz = obj.position.z - (obj.userData.anchorZ || 0);
@@ -467,8 +524,59 @@ export function createSceneDecals3D(THREE, {
     return true;
   }
 
-  function clearGroup() {
-    transformControls?.detach();
+  let startHandleMesh = null;
+  let endHandleMesh = null;
+  let arrayGuideLine = null;
+
+  function clearArrayHandles() {
+    startHandleMesh = null;
+    endHandleMesh = null;
+    arrayGuideLine = null;
+    while (arrayEditGroup.children.length) {
+      const ch = arrayEditGroup.children.pop();
+      ch.geometry?.dispose();
+      ch.material?.dispose();
+    }
+  }
+
+  function updateArrayGuideLine(meta) {
+    if (!arrayGuideLine || !meta?.start || !meta?.end) return;
+    const pos = arrayGuideLine.geometry.attributes.position;
+    pos.setXYZ(0, meta.start.x, (meta.start.y || 0) + 0.12, meta.start.z);
+    pos.setXYZ(1, meta.end.x, (meta.end.y || 0) + 0.12, meta.end.z);
+    pos.needsUpdate = true;
+  }
+
+  function rebuildArrayHandles() {
+    clearArrayHandles();
+    const entry = selectedId ? entries.find(x => x.id === selectedId) : null;
+    const meta = entry ? ensureArrayMeta(entry) : null;
+    if (!arrayEditMode || !entry || !meta) return;
+
+    const sGeo = new THREE.SphereGeometry(0.28, 16, 12);
+    startHandleMesh = new THREE.Mesh(sGeo, new THREE.MeshBasicMaterial({ color: 0x22c55e, depthTest: false }));
+    startHandleMesh.position.set(meta.start.x, (meta.start.y || 0) + 0.12, meta.start.z);
+    startHandleMesh.renderOrder = 20;
+    startHandleMesh.userData = { arrayHandle: 'start', decalEntryId: entry.id };
+
+    const eGeo = new THREE.SphereGeometry(0.28, 16, 12);
+    endHandleMesh = new THREE.Mesh(eGeo, new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false }));
+    endHandleMesh.position.set(meta.end.x, (meta.end.y || 0) + 0.12, meta.end.z);
+    endHandleMesh.renderOrder = 20;
+    endHandleMesh.userData = { arrayHandle: 'end', decalEntryId: entry.id };
+
+    const lGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(meta.start.x, (meta.start.y || 0) + 0.12, meta.start.z),
+      new THREE.Vector3(meta.end.x, (meta.end.y || 0) + 0.12, meta.end.z),
+    ]);
+    arrayGuideLine = new THREE.Line(lGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false }));
+    arrayGuideLine.renderOrder = 19;
+
+    arrayEditGroup.add(arrayGuideLine, startHandleMesh, endHandleMesh);
+  }
+
+  function clearGroup(keepGizmo = false) {
+    if (!keepGizmo) transformControls?.detach();
     entryRoots.clear();
     while (group.children.length) {
       const ch = group.children.pop();
@@ -478,6 +586,17 @@ export function createSceneDecals3D(THREE, {
 
   function attachGizmoToSelected() {
     if (!transformControls) return;
+    if (arrayEditMode) {
+      rebuildArrayHandles();
+      const target = activeArrayHandle === 'start' ? startHandleMesh : endHandleMesh;
+      if (target) {
+        transformControls.setMode('translate');
+        transformControls.attach(target);
+        return;
+      }
+    } else {
+      clearArrayHandles();
+    }
     const root = selectedId ? entryRoots.get(selectedId) : null;
     if (root && (gizmoMode === 'translate' || gizmoMode === 'rotate')) {
       transformControls.setMode(gizmoMode);
@@ -487,8 +606,8 @@ export function createSceneDecals3D(THREE, {
     }
   }
 
-  function rebuildMeshes() {
-    clearGroup();
+  function rebuildMeshes(keepGizmo = false) {
+    clearGroup(keepGizmo);
     for (const entry of entries) {
       if (!isEntryVisible(entry)) continue;
       const d = decals.find(x => x.id === entry.decalId);
@@ -732,10 +851,15 @@ export function createSceneDecals3D(THREE, {
     if (!entry) return;
     const rotEl = insp.querySelector('[data-l-rot]');
     if (rotEl && document.activeElement !== rotEl) rotEl.value = Math.round((Number(entry.rotDeg) || 0) * 100) / 100;
+    const cntEl = insp.querySelector('[data-l-count]');
+    if (cntEl && document.activeElement !== cntEl && entry.arrayMeta) cntEl.value = entry.arrayMeta.count;
   }
 
   function ensureArrayMeta(entry) {
-    if (entry.arrayMeta) return entry.arrayMeta;
+    if (entry.arrayMeta) {
+      if (entry.arrayMeta.adaptive === undefined) entry.arrayMeta.adaptive = true;
+      return entry.arrayMeta;
+    }
     const pts = entry.points || [];
     if (pts.length <= 1) return null;
     entry.arrayMeta = {
@@ -743,6 +867,7 @@ export function createSceneDecals3D(THREE, {
       end: { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y, z: pts[pts.length - 1].z },
       count: pts.length,
       gap: 0,
+      adaptive: true,
     };
     return entry.arrayMeta;
   }
@@ -750,26 +875,44 @@ export function createSceneDecals3D(THREE, {
   function recomputeArrayPoints(entry) {
     const meta = ensureArrayMeta(entry);
     if (!meta) return;
-    const count = Math.max(2, Math.min(200, Math.round(Number(meta.count) || 2)));
-    const gap = Math.max(0, Number(meta.gap) || 0);
-    meta.count = count;
-    meta.gap = gap;
     const dx = meta.end.x - meta.start.x;
     const dz = meta.end.z - meta.start.z;
+    const len = Math.hypot(dx, dz);
     const rotDeg = Number(entry.rotDeg) || 0;
-    const baseYaw = Math.atan2(dx, dz) * 180 / Math.PI;
+    const baseYaw = len > 1e-5 ? Math.atan2(dx, dz) * 180 / Math.PI : 0;
     const pts = [];
-    if (gap > 0) {
-      const placed = scatterArray([meta.start.x, meta.start.z], [dx, dz], { count, gap, y: meta.start.y });
-      for (const p of placed) {
-        pts.push({ x: p.x, y: snapY(p.x, p.z, meta.start.y), z: p.z, rotDeg: rotDeg + baseYaw });
+
+    if (meta.adaptive === false) {
+      // Non-adaptive: keep step spacing fixed and crop/extend count based on start-to-end distance
+      const step = Math.max(0.15, Number(meta.fixedStep) || (meta.gap > 0 ? meta.gap : (len / Math.max(1, (meta.count || 2) - 1))));
+      meta.fixedStep = step;
+      const newCount = Math.max(1, Math.min(200, Math.floor(len / step) + 1));
+      meta.count = newCount;
+      const ux = len > 1e-5 ? dx / len : 0;
+      const uz = len > 1e-5 ? dz / len : 1;
+      for (let i = 0; i < newCount; i++) {
+        const px = meta.start.x + ux * step * i;
+        const pz = meta.start.z + uz * step * i;
+        pts.push({ x: px, y: snapY(px, pz, meta.start.y), z: pz, rotDeg: rotDeg + baseYaw });
       }
     } else {
-      for (let i = 0; i < count; i++) {
-        const t = count === 1 ? 0 : i / (count - 1);
-        const px = meta.start.x + dx * t;
-        const pz = meta.start.z + dz * t;
-        pts.push({ x: px, y: snapY(px, pz, meta.start.y), z: pz, rotDeg: rotDeg + baseYaw });
+      // Adaptive: fit exact count between start and end (or use gap if > 0)
+      const count = Math.max(2, Math.min(200, Math.round(Number(meta.count) || 2)));
+      const gap = Math.max(0, Number(meta.gap) || 0);
+      meta.count = count;
+      meta.gap = gap;
+      if (gap > 0) {
+        const placed = scatterArray([meta.start.x, meta.start.z], [dx, dz], { count, gap, y: meta.start.y });
+        for (const p of placed) {
+          pts.push({ x: p.x, y: snapY(p.x, p.z, meta.start.y), z: p.z, rotDeg: rotDeg + baseYaw });
+        }
+      } else {
+        for (let i = 0; i < count; i++) {
+          const t = count === 1 ? 0 : i / (count - 1);
+          const px = meta.start.x + dx * t;
+          const pz = meta.start.z + dz * t;
+          pts.push({ x: px, y: snapY(px, pz, meta.start.y), z: pz, rotDeg: rotDeg + baseYaw });
+        }
       }
     }
     entry.points = pts;
@@ -778,23 +921,39 @@ export function createSceneDecals3D(THREE, {
   function renderInspector() {
     const insp = $('[data-layer-inspector]');
     const entry = entries.find(x => x.id === selectedId);
-    if (!entry) { insp.hidden = true; insp.replaceChildren(); return; }
+    if (!entry) {
+      arrayEditMode = false;
+      clearArrayHandles();
+      insp.hidden = true; insp.replaceChildren();
+      return;
+    }
     const arrayMeta = ensureArrayMeta(entry);
+    if (!arrayMeta && arrayEditMode) {
+      arrayEditMode = false;
+      attachGizmoToSelected();
+    }
     insp.hidden = false;
     insp.style.display = 'flex';
     insp.innerHTML = `
-      <label class="note" style="margin:0">Layer name<input type="text" data-l-name class="scene-field"></label>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
-        <label class="note" style="margin:0">Width (m)<input type="number" data-l-width min="0.1" max="200" step="0.2"></label>
-        <label class="note" style="margin:0">Scale<input type="number" data-l-scale min="0.05" max="20" step="0.1"></label>
-        <label class="note" style="margin:0">Rotate (°)<input type="number" data-l-rot min="-360" max="360" step="5"></label>
+      <label class="d3d-insp-field">Layer name<input type="text" data-l-name class="scene-field"></label>
+      <div class="d3d-insp-grid3">
+        <label class="d3d-insp-field">Width (m)<input type="number" data-l-width min="0.1" max="200" step="0.2"></label>
+        <label class="d3d-insp-field">Scale<input type="number" data-l-scale min="0.05" max="20" step="0.1"></label>
+        <label class="d3d-insp-field">Rotate (°)<input type="number" data-l-rot min="-360" max="360" step="5"></label>
       </div>
       ${arrayMeta ? `
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
-        <label class="note" style="margin:0">Array count<input type="number" data-l-count min="2" max="200" step="1"></label>
-        <label class="note" style="margin:0">Spacing (m)<input type="number" data-l-gap min="0" max="500" step="0.5" title="0 = evenly spaced between start and end"></label>
+      <div class="d3d-insp-grid2">
+        <label class="d3d-insp-field">Array count<input type="number" data-l-count min="1" max="200" step="1"></label>
+        <label class="d3d-insp-field">Spacing (m)<input type="number" data-l-gap min="0" max="500" step="0.5" title="0 = evenly spaced between start and end"></label>
+      </div>
+      <div class="d3d-edit-bar">
+        <button type="button" class="d3d-tool-btn" data-l-edit-pts aria-pressed="${arrayEditMode ? 'true' : 'false'}" title="Show Start (green) & End (orange) handles in 3D">Edit Start / End</button>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;margin:0;cursor:pointer" title="When checked, moving Start/End stretches spacing to keep count. When unchecked, moving Start/End crops or extends count.">
+          <input type="checkbox" data-l-adaptive ${arrayMeta.adaptive !== false ? 'checked' : ''} style="width:auto;margin:0">
+          <span>Adaptive</span>
+        </label>
       </div>` : ''}
-      <label class="note" style="margin:0">Group<select data-l-group class="select-full"></select></label>
+      <label class="d3d-insp-field">Group<select data-l-group class="select-full"></select></label>
     `;
     const nameIn = insp.querySelector('[data-l-name]');
     const widthIn = insp.querySelector('[data-l-width]');
@@ -802,6 +961,8 @@ export function createSceneDecals3D(THREE, {
     const rotIn = insp.querySelector('[data-l-rot]');
     const countIn = insp.querySelector('[data-l-count]');
     const gapIn = insp.querySelector('[data-l-gap]');
+    const editPtsBtn = insp.querySelector('[data-l-edit-pts]');
+    const adaptiveChk = insp.querySelector('[data-l-adaptive]');
     const grpSel = insp.querySelector('[data-l-group]');
 
     nameIn.value = entry.name || '';
@@ -813,20 +974,46 @@ export function createSceneDecals3D(THREE, {
       gapIn.value = Number(arrayMeta.gap) || 0;
       countIn.oninput = () => {
         const v = Math.round(Number(countIn.value));
-        if (Number.isFinite(v) && v >= 2 && v <= 200) {
+        if (Number.isFinite(v) && v >= 1 && v <= 200) {
           arrayMeta.count = v;
+          if (arrayMeta.adaptive === false) {
+            const len = Math.hypot(arrayMeta.end.x - arrayMeta.start.x, arrayMeta.end.z - arrayMeta.start.z);
+            arrayMeta.fixedStep = Math.max(0.15, len / Math.max(1, v - 1));
+          }
           recomputeArrayPoints(entry);
-          saveState(); rebuildMeshes(); renderList();
+          saveState(); rebuildMeshes(arrayEditMode); renderList();
         }
       };
       gapIn.oninput = () => {
         const v = Number(gapIn.value);
         if (Number.isFinite(v) && v >= 0) {
           arrayMeta.gap = v;
+          if (v > 0) arrayMeta.fixedStep = v;
           recomputeArrayPoints(entry);
-          saveState(); rebuildMeshes(); renderList();
+          saveState(); rebuildMeshes(arrayEditMode); renderList();
         }
       };
+      if (editPtsBtn) {
+        editPtsBtn.onclick = () => {
+          arrayEditMode = !arrayEditMode;
+          editPtsBtn.setAttribute('aria-pressed', String(arrayEditMode));
+          if (arrayEditMode) {
+            activeArrayHandle = 'end';
+            status('Array Edit Mode: drag End (orange) or click Start (green) in 3D.');
+          }
+          attachGizmoToSelected();
+        };
+      }
+      if (adaptiveChk) {
+        adaptiveChk.onchange = () => {
+          arrayMeta.adaptive = adaptiveChk.checked;
+          if (!arrayMeta.adaptive) {
+            const len = Math.hypot(arrayMeta.end.x - arrayMeta.start.x, arrayMeta.end.z - arrayMeta.start.z);
+            arrayMeta.fixedStep = arrayMeta.gap > 0 ? arrayMeta.gap : Math.max(0.2, len / Math.max(1, (arrayMeta.count || 2) - 1));
+          }
+          saveState();
+        };
+      }
     }
     grpSel.replaceChildren(new Option('None (ungrouped)', ''), ...groups.map(g => new Option(g.name, g.id)));
     grpSel.value = entry.groupId || '';
@@ -837,11 +1024,11 @@ export function createSceneDecals3D(THREE, {
     };
     widthIn.oninput = () => {
       const v = Number(widthIn.value);
-      if (Number.isFinite(v) && v >= 0.1) { entry.width_m = v; saveState(); rebuildMeshes(); }
+      if (Number.isFinite(v) && v >= 0.1) { entry.width_m = v; saveState(); rebuildMeshes(arrayEditMode); }
     };
     scaleIn.oninput = () => {
       const v = Number(scaleIn.value);
-      if (Number.isFinite(v) && v >= 0.05) { entry.scale = v; saveState(); rebuildMeshes(); }
+      if (Number.isFinite(v) && v >= 0.05) { entry.scale = v; saveState(); rebuildMeshes(arrayEditMode); }
     };
     rotIn.oninput = () => {
       const v = Number(rotIn.value);
@@ -849,11 +1036,11 @@ export function createSceneDecals3D(THREE, {
       const delta = v - (Number(entry.rotDeg) || 0);
       entry.rotDeg = v;
       for (const pt of entry.points || []) pt.rotDeg = (pt.rotDeg ?? 0) + delta;
-      saveState(); rebuildMeshes();
+      saveState(); rebuildMeshes(arrayEditMode);
     };
     grpSel.onchange = () => {
       entry.groupId = grpSel.value || null;
-      saveState(); rebuildMeshes(); renderList();
+      saveState(); rebuildMeshes(arrayEditMode); renderList();
     };
   }
 
@@ -918,6 +1105,17 @@ export function createSceneDecals3D(THREE, {
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
 
       if (!placing) {
+        if (arrayEditMode && arrayEditGroup.children.length && camera) {
+          const ray = new THREE.Raycaster();
+          ray.setFromCamera(ndc, camera);
+          const hHit = ray.intersectObject(arrayEditGroup, true)[0];
+          if (hHit?.object?.userData?.arrayHandle) {
+            activeArrayHandle = hHit.object.userData.arrayHandle;
+            attachGizmoToSelected();
+            status(`Editing array ${activeArrayHandle} point.`);
+            return;
+          }
+        }
         // Click a placed decal in 3D viewport to select it and attach Move/Rotate gizmo
         if (group.children.length && camera) {
           const ray = new THREE.Raycaster();
