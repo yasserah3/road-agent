@@ -6,6 +6,7 @@ const ICONS = {
   select: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6 1.5L10 20z"/></svg>',
   move: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>',
   rotate: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
+  scale: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
   eye: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"/></svg>',
   dup: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
@@ -276,7 +277,8 @@ export function createSceneDecals3D(THREE, {
             <button type="button" class="d3d-tool-btn" data-gizmo="select" aria-pressed="true" title="Select decal in 3D">${ICONS.select}</button>
             <button type="button" class="d3d-tool-btn" data-gizmo="translate" aria-pressed="false" title="Move decal in 3D (gizmo)">${ICONS.move}</button>
             <button type="button" class="d3d-tool-btn" data-gizmo="rotate" aria-pressed="false" title="Rotate decal in 3D (gizmo)">${ICONS.rotate}</button>
-            <button type="button" class="d3d-tool-btn" data-new-group title="Create decal group">${ICONS.folder}<span>Group</span></button>
+            <button type="button" class="d3d-tool-btn" data-gizmo="scale" aria-pressed="false" title="Scale decal in 3D (gizmo)">${ICONS.scale}</button>
+            <button type="button" class="d3d-tool-btn" data-new-group title="Create decal group" aria-label="Create decal group">${ICONS.folder}</button>
           </div>
         </div>
         <div class="d3d-tree" data-placed-list></div>
@@ -319,26 +321,34 @@ export function createSceneDecals3D(THREE, {
 
     transformControls.addEventListener('dragging-changed', e => {
       if (controls) controls.enabled = !e.value;
-      if (!e.value) {
-        const obj = transformControls.object;
-        if (obj?.userData?.arrayHandle) {
+      const obj = transformControls.object;
+      if (e.value) {
+        if (obj?.userData?.decalEntryId && !obj.userData.arrayHandle) {
           const entry = entries.find(x => x.id === obj.userData.decalEntryId);
-          const meta = entry ? ensureArrayMeta(entry) : null;
-          if (entry && meta) {
-            const ptKey = obj.userData.arrayHandle;
-            const sy = snapY(obj.position.x, obj.position.z, meta[ptKey].y ?? obj.position.y);
-            meta[ptKey] = { x: obj.position.x, y: sy, z: obj.position.z };
-            obj.position.y = sy + 0.18;
-            recomputeArrayPoints(entry, { snap: true });
-            updateArrayGuideLine(meta);
-            updateEntryGroupInPlace(entry);
-            renderList();
-            syncInspectorValues();
-          }
+          if (entry) obj.userData.baseScale = Number(entry.scale) || 1;
         }
-        saveState();
-        onChange();
+        return;
       }
+      if (obj?.userData?.arrayHandle) {
+        const entry = entries.find(x => x.id === obj.userData.decalEntryId);
+        const meta = entry ? ensureArrayMeta(entry) : null;
+        if (entry && meta) {
+          const ptKey = obj.userData.arrayHandle;
+          const sy = snapY(obj.position.x, obj.position.z, meta[ptKey].y ?? obj.position.y);
+          meta[ptKey] = { x: obj.position.x, y: sy, z: obj.position.z };
+          obj.position.y = sy + 0.18;
+          recomputeArrayPoints(entry, { snap: true });
+          updateArrayGuideLine(meta);
+          updateEntryGroupInPlace(entry);
+          renderList();
+          syncInspectorValues();
+        }
+      } else if (obj?.userData?.decalEntryId && gizmoMode === 'scale') {
+        obj.scale.set(1, 1, 1);
+        rebuildMeshes(true);
+      }
+      saveState();
+      onChange();
     });
     transformControls.addEventListener('objectChange', () => {
       const obj = transformControls.object;
@@ -358,6 +368,16 @@ export function createSceneDecals3D(THREE, {
       const entryId = obj.userData?.decalEntryId;
       const entry = entries.find(x => x.id === entryId);
       if (!entry) return;
+      if (gizmoMode === 'scale') {
+        const sx = obj.scale.x, sy = obj.scale.y, sz = obj.scale.z;
+        const factor = (Math.abs(sx - sy) < 1e-4 && Math.abs(sx - sz) < 1e-4)
+          ? sx
+          : (Math.abs(sx - 1) >= Math.abs(sz - 1) ? (Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy) : sz);
+        const base = obj.userData.baseScale ?? (Number(entry.scale) || 1);
+        entry.scale = Math.max(0.05, Math.min(20, Math.round(base * factor * 1000) / 1000));
+        syncInspectorValues();
+        return;
+      }
       const dx = obj.position.x - (obj.userData.anchorX || 0);
       const dy = obj.position.y - (obj.userData.anchorY || 0);
       const dz = obj.position.z - (obj.userData.anchorZ || 0);
@@ -612,7 +632,7 @@ export function createSceneDecals3D(THREE, {
       }
     }
     const root = selectedId ? entryRoots.get(selectedId) : null;
-    if (root && (gizmoMode === 'translate' || gizmoMode === 'rotate')) {
+    if (root && (gizmoMode === 'translate' || gizmoMode === 'rotate' || gizmoMode === 'scale')) {
       transformControls.setMode(gizmoMode);
       transformControls.attach(root);
     } else {
@@ -901,6 +921,8 @@ export function createSceneDecals3D(THREE, {
     if (!entry) return;
     const rotEl = insp.querySelector('[data-l-rot]');
     if (rotEl && document.activeElement !== rotEl) rotEl.value = Math.round((Number(entry.rotDeg) || 0) * 100) / 100;
+    const scaleEl = insp.querySelector('[data-l-scale]');
+    if (scaleEl && document.activeElement !== scaleEl) scaleEl.value = Math.round((Number(entry.scale) || 1) * 100) / 100;
     const cntEl = insp.querySelector('[data-l-count]');
     if (cntEl && document.activeElement !== cntEl && entry.arrayMeta) cntEl.value = entry.arrayMeta.count;
   }
