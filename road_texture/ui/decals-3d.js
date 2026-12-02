@@ -295,6 +295,19 @@ export function createSceneDecals3D(THREE, {
         pt.z += dz;
         pt.rotDeg = (pt.rotDeg ?? entry.rotDeg ?? 0) + rotDelta;
       }
+      if (entry.arrayMeta) {
+        const rad = THREE.MathUtils.degToRad(rotDelta);
+        const cos = Math.cos(rad), sin = Math.sin(rad);
+        for (const endPt of [entry.arrayMeta.start, entry.arrayMeta.end]) {
+          if (!endPt) continue;
+          endPt.x += dx; endPt.y += dy; endPt.z += dz;
+          if (rotDelta !== 0) {
+            const rx = endPt.x - obj.position.x, rz = endPt.z - obj.position.z;
+            endPt.x = obj.position.x + rx * cos + rz * sin;
+            endPt.z = obj.position.z - rx * sin + rz * cos;
+          }
+        }
+      }
       entry.rotDeg = Math.round(((Number(entry.rotDeg) || 0) + rotDelta) * 100) / 100;
       obj.userData.anchorX = obj.position.x;
       obj.userData.anchorY = obj.position.y;
@@ -521,6 +534,10 @@ export function createSceneDecals3D(THREE, {
     copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     copy.name = (entry.name || 'Decal') + ' copy';
     copy.points = (copy.points || []).map(pt => ({ ...pt, x: pt.x + 1.5, z: pt.z + 1.5 }));
+    if (copy.arrayMeta) {
+      if (copy.arrayMeta.start) { copy.arrayMeta.start.x += 1.5; copy.arrayMeta.start.z += 1.5; }
+      if (copy.arrayMeta.end) { copy.arrayMeta.end.x += 1.5; copy.arrayMeta.end.z += 1.5; }
+    }
     entries.splice(idx >= 0 ? idx + 1 : entries.length, 0, copy);
     selectedId = copy.id;
     saveState();
@@ -717,10 +734,52 @@ export function createSceneDecals3D(THREE, {
     if (rotEl && document.activeElement !== rotEl) rotEl.value = Math.round((Number(entry.rotDeg) || 0) * 100) / 100;
   }
 
+  function ensureArrayMeta(entry) {
+    if (entry.arrayMeta) return entry.arrayMeta;
+    const pts = entry.points || [];
+    if (pts.length <= 1) return null;
+    entry.arrayMeta = {
+      start: { x: pts[0].x, y: pts[0].y, z: pts[0].z },
+      end: { x: pts[pts.length - 1].x, y: pts[pts.length - 1].y, z: pts[pts.length - 1].z },
+      count: pts.length,
+      gap: 0,
+    };
+    return entry.arrayMeta;
+  }
+
+  function recomputeArrayPoints(entry) {
+    const meta = ensureArrayMeta(entry);
+    if (!meta) return;
+    const count = Math.max(2, Math.min(200, Math.round(Number(meta.count) || 2)));
+    const gap = Math.max(0, Number(meta.gap) || 0);
+    meta.count = count;
+    meta.gap = gap;
+    const dx = meta.end.x - meta.start.x;
+    const dz = meta.end.z - meta.start.z;
+    const rotDeg = Number(entry.rotDeg) || 0;
+    const baseYaw = Math.atan2(dx, dz) * 180 / Math.PI;
+    const pts = [];
+    if (gap > 0) {
+      const placed = scatterArray([meta.start.x, meta.start.z], [dx, dz], { count, gap, y: meta.start.y });
+      for (const p of placed) {
+        pts.push({ x: p.x, y: snapY(p.x, p.z, meta.start.y), z: p.z, rotDeg: rotDeg + baseYaw });
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        const t = count === 1 ? 0 : i / (count - 1);
+        const px = meta.start.x + dx * t;
+        const pz = meta.start.z + dz * t;
+        pts.push({ x: px, y: snapY(px, pz, meta.start.y), z: pz, rotDeg: rotDeg + baseYaw });
+      }
+    }
+    entry.points = pts;
+  }
+
   function renderInspector() {
     const insp = $('[data-layer-inspector]');
     const entry = entries.find(x => x.id === selectedId);
     if (!entry) { insp.hidden = true; insp.replaceChildren(); return; }
+    const arrayMeta = ensureArrayMeta(entry);
     insp.hidden = false;
     insp.style.display = 'flex';
     insp.innerHTML = `
@@ -730,18 +789,45 @@ export function createSceneDecals3D(THREE, {
         <label class="note" style="margin:0">Scale<input type="number" data-l-scale min="0.05" max="20" step="0.1"></label>
         <label class="note" style="margin:0">Rotate (°)<input type="number" data-l-rot min="-360" max="360" step="5"></label>
       </div>
+      ${arrayMeta ? `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <label class="note" style="margin:0">Array count<input type="number" data-l-count min="2" max="200" step="1"></label>
+        <label class="note" style="margin:0">Spacing (m)<input type="number" data-l-gap min="0" max="500" step="0.5" title="0 = evenly spaced between start and end"></label>
+      </div>` : ''}
       <label class="note" style="margin:0">Group<select data-l-group class="select-full"></select></label>
     `;
     const nameIn = insp.querySelector('[data-l-name]');
     const widthIn = insp.querySelector('[data-l-width]');
     const scaleIn = insp.querySelector('[data-l-scale]');
     const rotIn = insp.querySelector('[data-l-rot]');
+    const countIn = insp.querySelector('[data-l-count]');
+    const gapIn = insp.querySelector('[data-l-gap]');
     const grpSel = insp.querySelector('[data-l-group]');
 
     nameIn.value = entry.name || '';
     widthIn.value = Number(entry.width_m) || 3;
     scaleIn.value = Number(entry.scale) || 1;
     rotIn.value = Number(entry.rotDeg) || 0;
+    if (arrayMeta && countIn && gapIn) {
+      countIn.value = Number(arrayMeta.count) || (entry.points || []).length || 2;
+      gapIn.value = Number(arrayMeta.gap) || 0;
+      countIn.oninput = () => {
+        const v = Math.round(Number(countIn.value));
+        if (Number.isFinite(v) && v >= 2 && v <= 200) {
+          arrayMeta.count = v;
+          recomputeArrayPoints(entry);
+          saveState(); rebuildMeshes(); renderList();
+        }
+      };
+      gapIn.oninput = () => {
+        const v = Number(gapIn.value);
+        if (Number.isFinite(v) && v >= 0) {
+          arrayMeta.gap = v;
+          recomputeArrayPoints(entry);
+          saveState(); rebuildMeshes(); renderList();
+        }
+      };
+    }
     grpSel.replaceChildren(new Option('None (ungrouped)', ''), ...groups.map(g => new Option(g.name, g.id)));
     grpSel.value = entry.groupId || '';
 
@@ -908,6 +994,12 @@ export function createSceneDecals3D(THREE, {
           rotDeg,
           visible: true,
           groupId: null,
+          arrayMeta: {
+            start: { x: arrayStart.x, y: arrayStart.y, z: arrayStart.z },
+            end: { x: end.x, y: end.y, z: end.z },
+            count,
+            gap,
+          },
           points: pts,
         };
         entries.push(newEntry);
