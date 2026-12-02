@@ -1,4 +1,5 @@
 import {createReflectionProbes} from './reflection-probes.js';
+import {createCloudLayer} from './clouds-3d.js';
 import {installTextureCodec} from './texture-codec.js';
 import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 // One portable HTML file: scene, textures, renderer and navigation all travel together.
@@ -431,7 +432,8 @@ async function viewerRuntime() {
       setRoomLibrary(entries, data.interiors.layers);
     }
     const reflectionProbes=CREATE_REFLECTION_PROBES(THREE,{scene,renderer});reflectionProbes.set(data.reflectionProbes?.probes||[],data.reflectionProbes?.assets||{});
-    window.addEventListener('pagehide',event=>{if(!event.persisted)reflectionProbes.dispose();});
+    let clouds = data.clouds?.enabled ? CREATE_CLOUD_LAYER(THREE, scene, data.clouds) : null;
+    window.addEventListener('pagehide',event=>{if(!event.persisted){reflectionProbes.dispose();clouds?.dispose?.();}});
     // Traffic: the same simulation as the editor, from the exported lanes and options.
     let traffic = null;
     const setupTraffic = async d => {
@@ -546,13 +548,14 @@ async function viewerRuntime() {
     renderer.setAnimationLoop(now => {
       if(document.hidden){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
-      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!still?.active||!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0})){before=now;return;}
+      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!still?.active||!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0||!!clouds?.getSettings?.()?.enabled})){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
-      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();plantFields?.update(camera);mobileCuller?.update(now,camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});mobileKit?.frame(now);present();return;}
+      if(floors?.isLocked||heroMoving){before=now;lighting?.tick();clouds?.update(0.016,camera);plantFields?.update(camera);mobileCuller?.update(now,camera);depth.update();shadows.tick({dynamic:!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving});mobileKit?.frame(now);present();return;}
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
+      clouds?.update(dt, camera);
       if (free) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
@@ -656,6 +659,7 @@ async function viewerRuntime() {
       renderer.domElement.style.pointerEvents='';waterTextures.clear();scene.traverse(n=>{for(const m of [].concat(n.material||[]))if(m.userData.water_surface&&m.normalMap)waterTextures.add(m.normalMap);});
       camera.fov=data.camera.fov;camera.near=data.camera.near;camera.far=data.camera.far;camera.updateProjectionMatrix();navigation.configure(data.camera.navigation);depth.setScene(scene);home();navigation.setPickScene(scene);
       lighting=await setupWebLighting({THREE,scene,renderer,camera,controls,data,libs,moduleURL});
+      clouds?.dispose?.();clouds=data.clouds?.enabled?CREATE_CLOUD_LAYER(THREE,scene,data.clouds):null;
       await setupTraffic(data);
       shadows=createWebShadowController(THREE,scene,renderer,camera,controls,shadowOptions);await setupPlants();
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
@@ -714,7 +718,7 @@ export function buildWebHTML(state, libraries) {
   if (state.pendingMeshes?.size) throw new Error('Pack the large meshes (packWebMeshes) before creating the HTML export.');
   for(const id of propertyImageIds(state))if(!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(state.propertyImages?.[id]||''))throw new Error('Embed building images before creating the HTML export.');
   const cachedReader=readCachedWebState.toString().replaceAll('CREATE_HTML_FILE_CACHE','('+createHTMLFileCache.toString()+')');
-  const runtime = viewerRuntime.toString().replaceAll('INSTALL_TEXTURE_CODEC','('+installTextureCodec.toString()+')').replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('RESTORE_TEXTURE_TRANSFORMS','('+restoreExportTextureTransforms.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
+  const runtime = viewerRuntime.toString().replaceAll('INSTALL_TEXTURE_CODEC','('+installTextureCodec.toString()+')').replaceAll('CREATE_REFLECTION_PROBES','('+createReflectionProbes.toString()+')').replaceAll('CREATE_CLOUD_LAYER','('+createCloudLayer.toString()+')').replaceAll('READ_CACHED_WEB_STATE','('+cachedReader+')').replaceAll('UNPACK_IMAGES', '(' + unpackImages.toString() + ')').replaceAll('APPLY_SURFACE_RELIEF','('+applySurfaceRelief.toString()+')').replaceAll('REPLACE_WEB_SCENE','('+replaceWebScene.toString()+')').replaceAll('RESTORE_TEXTURE_TRANSFORMS','('+restoreExportTextureTransforms.toString()+')').replaceAll('UNPACK_MESHES','('+unpackMeshes.toString()+')').replaceAll('READ_WEB_STATE','('+readWebState.toString()+')');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>

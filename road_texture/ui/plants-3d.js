@@ -48,7 +48,7 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
     // wide and flat) as far as its whole size, so a flat one is not hidden a few metres away
     const flat = !o.lod && !o.foliage, size = Math.max(o.height_m || 1, o.width_m || 0, o.depth_m || 0);
     const height = o.lod?.height || (flat ? size : o.height_m || 1);
-    return {object_id: o.id, name: o.name, height, radius: o.lod?.radius || (flat ? Math.hypot(o.width_m || 1, o.depth_m || 1, o.height_m || 1) / 2 : height),
+    return {object_id: o.id, name: o.name, object_group: o.object_group || '', height, radius: o.lod?.radius || (flat ? Math.hypot(o.width_m || 1, o.depth_m || 1, o.height_m || 1) / 2 : height),
             distances: o.lod?.distances || defaultDistances(height, 1, false),
             impostor: o.lod?.impostor || null, instances: encodeInstances(instances), count: instances.length / STRIDE};
   }

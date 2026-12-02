@@ -29,7 +29,7 @@ export function sanitizeProperties(raw) {
 export function sanitizeObjectInfo(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null;
   const out = {id: raw.id.slice(0,300), name: String(raw.name || 'Scene object').slice(0,160), kind: raw.kind === 'building' ? 'building' : 'object'};
-  for (const key of ['object_id','placement_id','copy_id','format','building','floor_revision','scene_role']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
+  for (const key of ['object_id','placement_id','copy_id','format','building','floor_revision','scene_role','object_group']) if (typeof raw[key] === 'string') out[key]=raw[key].slice(0,160);
   for (const key of ['source_revision','storeys','rooms']) if (Number.isSafeInteger(raw[key]) && raw[key]>=0) out[key]=raw[key];
   if (Array.isArray(raw.size_m) && raw.size_m.length===3 && raw.size_m.every(n=>Number.isFinite(n)&&n>0)) out.size_m=raw.size_m.slice();
   if(raw.properties && typeof raw.properties==='object')out.properties=sanitizeProperties(raw.properties);
@@ -43,7 +43,7 @@ export function indexSceneObjects(scene) {
   const index=new Map();
   index.byRoot=new WeakMap();
   scene.traverseVisible(node=>{
-    const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info||info.scene_role&&info.scene_role!=='building')return;
+    const info=sanitizeObjectInfo(node.userData && node.userData.road_object);if(!info||(info.scene_role&&info.scene_role!=='building')||info.object_group==='surrounding')return;
     let key=info.id;
     // Some imported copies retain their source ID. Their explicit copy IDs still
     // distinguish buildings; mesh pieces belonging to the same copy stay together.

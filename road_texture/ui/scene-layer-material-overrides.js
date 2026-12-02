@@ -118,6 +118,7 @@ export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){
     if(ro){
       if(layer.name)ro.name=layer.name;
       if(layer.role){ro.scene_role=layer.role;ro.kind=layer.role==='building'?'building':'object';}
+      if('object_group' in layer)ro.object_group=layer.object_group||'';
       ro.floor_pose={position:[...(layer.position||[0,0,0])],quaternion:[0,Math.sin(a/2),0,Math.cos(a/2)]};
       ro.floor_scale=[k,k,k];
     }
