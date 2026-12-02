@@ -212,7 +212,7 @@ class TransformControls extends Controls {
 		 * @type {number}
 		 * @default 1
 		 */
-		defineProperty( 'size', 1 );
+		defineProperty( 'size', 1.25 );
 
 		/**
 		 * The viewport rectangle, in logical (CSS) pixels with the origin at the lower-left

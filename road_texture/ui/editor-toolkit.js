@@ -27,6 +27,7 @@ async function loadGizmo(w,v){
   const {TransformControls}=await w.eval('(url=>import(url))')(gizmoSource);
   if(viewer!==v)return;
   const t=new TransformControls(v.camera,v.renderer.domElement),helper=t.getHelper();
+  t.setColors(0xff4444,0x22ff66,0x33aaff,0xffee33);
   // never picked, measured or selected by the viewer itself
   helper.traverse(n=>{n.userData.editorToolkitHelper=true;n.userData.reflectionProbeHelper=true;n.userData.webSelectionOverlay=true;});v.scene.add(helper);
   let orbiting=true;

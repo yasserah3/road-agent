@@ -313,6 +313,7 @@ export function createSceneDecals3D(THREE, {
   if (camera && renderer?.domElement) {
     transformControls = new TransformControls(camera, renderer.domElement);
     transformControls.setSpace('world');
+    transformControls.setColors(0xff4444, 0x22ff66, 0x33aaff, 0xffee33);
     const helper = transformControls.getHelper();
     helper.name = '_decalGizmo';
     scene.add(helper);
