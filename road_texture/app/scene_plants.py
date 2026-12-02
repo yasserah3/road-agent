@@ -140,9 +140,9 @@ def register(app, work, mem, meta_for, scatter_for):
                     target.parent.mkdir(exist_ok=True)
                     target.write_text(json.dumps(moved))
                     mem.add_artifact("scatter_" + mask, "scatter", target, {"mask": mask, "count": len(moved)})
-        shown.thumbnail((f["width"], f["height"]))
+        shown.thumbnail((8192, 8192), Image.Resampling.LANCZOS)
         stamp = uuid.uuid4().hex[:8]
-        shown.save(root / (mask + "-picture.jpg"), quality=88)
+        shown.save(root / (mask + "-picture.jpg"), quality=94, subsampling=0)
         record = {"scene": sid, "mask": mask, "frame": f, "name": name[:120], "picture": stamp}
         (root / (sid + ".json")).write_text(json.dumps(record))
         return response(mask, record)
