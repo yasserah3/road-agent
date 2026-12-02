@@ -77,11 +77,18 @@ export async function openFoliageOptimizer(object, {onSaved = () => {}, afterImp
   const canvas = $('canvas'), view = $('.fo-view');
   const renderer = new THREE.WebGLRenderer({canvas, antialias: true});
   renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9fb8cc); scene.fog = new THREE.Fog(0x9fb8cc, 400, 3000);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color(0x9fb8cc); scene.fog = null;
   scene.add(new THREE.HemisphereLight(0xdfefff, 0x4a5a3a, 1.3));
   const sun = new THREE.DirectionalLight(0xfff2dd, 2.2); sun.position.set(60, 100, 40); scene.add(sun);
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(4000, 64).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({color: 0x6f7f52})); scene.add(ground);
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(1, 64).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({color: 0x6f7f52})); ground.scale.setScalar(4000); scene.add(ground);
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 6000);
+  const fitSceneClip = span => {
+    const far = Math.max(6000, span * 4);
+    camera.near = Math.max(0.1, far / 20000);
+    camera.far = far;
+    camera.updateProjectionMatrix();
+    ground.scale.setScalar(Math.max(4000, span * 2.5));
+  };
   const controls = new OrbitControls(camera, canvas); controls.enableDamping = true;
   let raf = 0, closed = false, mode = 'levels', field = null, brute = null, previews = [], parts = [], levels = [], impostor = null, impTexture = null, template = null;
   let height = object.height_m || 1, width = Math.max(object.width_m || 1, object.depth_m || 1);
@@ -131,6 +138,7 @@ export async function openFoliageOptimizer(object, {onSaved = () => {}, afterImp
         g.position.x = x; g.userData.label = `LOD${entry.i} · ${fmt(levels[entry.i].triangles)} triangles`; scene.add(g); previews.push(g);
       }
     });
+    fitSceneClip(Math.max(gap * all.length, height * 2));
     camera.position.set(0, height * 0.9, gap * all.length * 0.75 + height); controls.target.set(0, height * 0.45, 0); controls.update();
   }
   function forestInstances(count) {
@@ -149,6 +157,7 @@ export async function openFoliageOptimizer(object, {onSaved = () => {}, afterImp
     let count = +$('[data-count]').value;
     if (!on && count > 8000) { count = 8000; status('Optimisation off: the test is capped at 8,000 copies.'); }
     const {values, extent} = forestInstances(count);
+    fitSceneClip(Math.max(extent, height * 4));
     if (on) {
       field = createFoliageField(THREE, {template, instances: values, name: object.name, castShadow: false});
       scene.add(field.group); applyTint();
