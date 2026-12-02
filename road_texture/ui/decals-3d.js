@@ -321,6 +321,22 @@ export function createSceneDecals3D(THREE, {
   let entries = [];
   let groups = [];
   let selectedId = null;
+  let selectedIds = new Set();
+  function selectDecal(id, multi = false) {
+    if (!id) { selectedId = null; selectedIds.clear(); return; }
+    if (multi) {
+      if (selectedIds.has(id) && selectedIds.size > 1) {
+        selectedIds.delete(id);
+        if (selectedId === id) selectedId = [...selectedIds][selectedIds.size - 1];
+      } else {
+        selectedIds.add(id);
+        selectedId = id;
+      }
+    } else {
+      selectedIds = new Set([id]);
+      selectedId = id;
+    }
+  }
   let mode = 'single'; // 'single' | 'array'
   let gizmoMode = 'select'; // 'select' | 'translate' | 'rotate'
   let placing = false;
@@ -784,12 +800,63 @@ export function createSceneDecals3D(THREE, {
       if (copy.arrayMeta.end) { copy.arrayMeta.end.x += 1.5; copy.arrayMeta.end.z += 1.5; }
     }
     entries.splice(idx >= 0 ? idx + 1 : entries.length, 0, copy);
-    selectedId = copy.id;
+    selectDecal(copy.id, false);
     saveState();
     rebuildMeshes();
     renderList();
     renderInspector();
     status(`Duplicated “${entry.name || 'Decal'}”.`);
+  }
+
+  function uniqueName(base, usedNames) {
+    const clean = (base || 'Decal').replace(/\s+\(\d+\)$/, '').trim() || 'Decal';
+    let idx = 2;
+    let candidate = `${clean} (${idx})`;
+    while (usedNames.has(candidate)) {
+      idx++;
+      candidate = `${clean} (${idx})`;
+    }
+    usedNames.add(candidate);
+    return candidate;
+  }
+
+  function duplicateGroup(grp) {
+    pushDecalUndo('duplicate group');
+    const usedGroupNames = new Set(groups.map(g => g.name));
+    const newGrp = {
+      id: 'dgrp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: uniqueName(grp.name || 'Decal group', usedGroupNames),
+      visible: grp.visible !== false,
+      collapsed: false,
+    };
+    const gIdx = groups.findIndex(g => g.id === grp.id);
+    groups.splice(gIdx >= 0 ? gIdx + 1 : groups.length, 0, newGrp);
+
+    const usedDecalNames = new Set(entries.map(e => e.name));
+    const children = entries.filter(x => x.groupId === grp.id);
+    const newIds = [];
+    for (const e of children) {
+      const copy = structuredClone(e);
+      copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      copy.groupId = newGrp.id;
+      copy.name = uniqueName(e.name || 'Decal', usedDecalNames);
+      copy.points = (copy.points || []).map(pt => ({ ...pt, x: pt.x + 1.5, z: pt.z + 1.5 }));
+      if (copy.arrayMeta) {
+        if (copy.arrayMeta.start) { copy.arrayMeta.start.x += 1.5; copy.arrayMeta.start.z += 1.5; }
+        if (copy.arrayMeta.end) { copy.arrayMeta.end.x += 1.5; copy.arrayMeta.end.z += 1.5; }
+      }
+      entries.push(copy);
+      newIds.push(copy.id);
+    }
+    if (newIds.length) {
+      selectedIds = new Set(newIds);
+      selectedId = newIds[0];
+    }
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    status(`Duplicated group “${grp.name}” → “${newGrp.name}”.`);
   }
 
   function startInlineRename(entry, nameBtn) {
@@ -824,13 +891,14 @@ export function createSceneDecals3D(THREE, {
   function makeLayerRow(entry, indented = false) {
     const d = decals.find(x => x.id === entry.decalId);
     const row = document.createElement('div');
-    const isSel = entry.id === selectedId;
+    const isSel = selectedIds.has(entry.id) || entry.id === selectedId;
     row.className = `d3d-row${isSel ? ' is-selected' : ''}${indented ? ' is-child' : ''}`;
-    row.onclick = () => {
-      selectedId = entry.id;
+    row.onclick = e => {
+      selectDecal(entry.id, e.shiftKey);
       attachGizmoToSelected();
       renderList();
       renderInspector();
+      if (selectedIds.size > 1) status(`Selected ${selectedIds.size} decals (Shift+click to toggle).`);
     };
 
     const eyeBtn = document.createElement('button');
@@ -944,12 +1012,20 @@ export function createSceneDecals3D(THREE, {
       nameIn.onblur = () => { nameIn.style.borderColor = 'transparent'; nameIn.style.background = 'transparent'; };
       nameIn.oninput = () => { grp.name = nameIn.value.trim() || 'Decal group'; saveState(); renderInspector(); };
 
+      const dupBtn = document.createElement('button');
+      dupBtn.type = 'button';
+      dupBtn.className = 'd3d-icon-btn';
+      dupBtn.innerHTML = ICONS.dup;
+      dupBtn.title = 'Duplicate group';
+      dupBtn.onclick = e => { e.stopPropagation(); duplicateGroup(grp); };
+
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'd3d-icon-btn';
       delBtn.innerHTML = ICONS.trash;
       delBtn.title = 'Delete group (keeps layers individually)';
       delBtn.onclick = () => {
+        pushDecalUndo('delete group');
         // Delete only the group; ungroup its layers so they remain individually in the layer list
         for (const e of entries) if (e.groupId === grp.id) e.groupId = null;
         groups = groups.filter(g => g.id !== grp.id);
@@ -957,7 +1033,7 @@ export function createSceneDecals3D(THREE, {
         status(`Deleted group “${grp.name}”; layers restored individually.`);
       };
 
-      hdr.append(foldBtn, eyeBtn, folderIcon, nameIn, delBtn);
+      hdr.append(foldBtn, eyeBtn, folderIcon, nameIn, dupBtn, delBtn);
       box.append(hdr);
       if (!grp.collapsed) {
         for (const e of entries.filter(x => x.groupId === grp.id)) {
@@ -1298,12 +1374,13 @@ export function createSceneDecals3D(THREE, {
           ray.setFromCamera(ndc, camera);
           const hit = ray.intersectObject(group, true)[0];
           if (hit?.object?.userData?.decalEntryId) {
-            selectedId = hit.object.userData.decalEntryId;
+            selectDecal(hit.object.userData.decalEntryId, e.shiftKey);
             attachGizmoToSelected();
             renderList();
             renderInspector();
             const entry = entries.find(x => x.id === selectedId);
-            if (entry) status(`Selected decal “${entry.name || 'Decal'}”.`);
+            if (selectedIds.size > 1) status(`Selected ${selectedIds.size} decals (Shift+click to toggle).`);
+            else if (entry) status(`Selected decal “${entry.name || 'Decal'}”.`);
           }
         }
         return;
@@ -1426,9 +1503,9 @@ export function createSceneDecals3D(THREE, {
       visible: true,
     };
     groups.push(grp);
-    if (selectedId) {
-      const sel = entries.find(x => x.id === selectedId);
-      if (sel) sel.groupId = grp.id;
+    const targets = selectedIds.size ? selectedIds : (selectedId ? new Set([selectedId]) : new Set());
+    for (const e of entries) {
+      if (targets.has(e.id)) e.groupId = grp.id;
     }
     saveState(); rebuildMeshes(); renderList(); renderInspector();
     status(`Created “${grp.name}”.`);
