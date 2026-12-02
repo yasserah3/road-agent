@@ -1283,6 +1283,15 @@
           </div>
           <input type="file" id="skyFile" accept=".hdr,.exr,.jpg,.jpeg,.png" hidden>
           <div class="note" id="skyNote"></div>
+          <div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;margin-bottom:8px;cursor:pointer">
+              <input type="checkbox" id="cloudsOn" checked>
+              <span>Animated clouds</span>
+            </label>
+            <div class="field"><label for="cloudsHeight">Cloud height <span id="cloudsHeightVal" class="mono" style="color:var(--faint)">140 m</span></label><input type="range" id="cloudsHeight" min="15" max="800" step="5" value="140" title="How low the cloud deck sits: lower values let you zoom out into the clouds"></div>
+            <div class="field"><label for="cloudsDensity">Cloud coverage <span id="cloudsDensityVal" class="mono" style="color:var(--faint)">60%</span></label><input type="range" id="cloudsDensity" min="10" max="100" step="2" value="60" title="Opacity and thickness of the layered alpha clouds"></div>
+            <div class="field"><label for="cloudsSpeed">Cloud speed <span id="cloudsSpeedVal" class="mono" style="color:var(--faint)">1.0×</span></label><input type="range" id="cloudsSpeed" min="0" max="4" step="0.1" value="1" title="Drift and turbulence animation speed of the clouds"></div>
+          </div>
         </div>
       </section>
       <section class="panel">

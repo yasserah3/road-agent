@@ -8,32 +8,42 @@ import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
 import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,resolveAssetsFileList,packDatasmith,describeSize} from './datasmith-package.js';
 
-const roleNames={building:'Buildings',street:'Streets',asset:'Assets',layout:'Layout surfaces'};
-const BUILDING_HINT='Buildings can contain several separate buildings. You will review the suggested groups next. Use the separate Layout tab for an image and plane.';
+const roleNames={building:'Building',layout:'Layout',foliage:'Foliage',asset:'Assets',street:'Layout'};
+const OBJECT_GROUPS={
+ building:[['main_building','Main Building'],['surrounding','Surrounding']],
+ foliage:[['palm','Palm'],['trees','Trees'],['bushes','Bushes']],
+ asset:[['street_lamps','Street Lamps'],['streets_assets','Streets Assets'],['traffic_signs','Traffic Signs'],['environment','Environment'],['cars','Cars']],
+ layout:[['street','Street'],['paving','Paving']],
+ street:[['street','Street'],['paving','Paving']],
+};
+const groupOptions=role=>(OBJECT_GROUPS[role]||OBJECT_GROUPS.asset).map(([id,name])=>new Option(name,id));
+const groupLabel=(role,gid)=>(OBJECT_GROUPS[role]||[]).find(([id])=>id===gid)?.[1]||gid||'';
+const defaultGroup=role=>(OBJECT_GROUPS[role]||[])[0]?.[0]||'';
+const BUILDING_HINT='Main Building is the clickable hero with building info; Surrounding buildings are non-clickable context with no info.';
 const OBJ_HINT='OBJ files have no object structure: the building and floors windows (Buildings or Floors, Auto or Manual floors, units) do not apply. The objects are imported through the review window, without floors. Use GLB, FBX or Datasmith to set floors and units.';
-const FOLIAGE_HINT='Every top-level object of the file is one plant, kept exactly where it stands. Identical plants are grouped into one kind; the Optimise plant window then opens for each kind (levels of detail and an impostor), as in the Generate tab.';
-const roles=()=>Object.entries(roleNames).map(([id,name])=>new Option(name,id));
+const FOLIAGE_HINT='Optimized with LODs and camera culling for Palm, Trees, and Bushes. No building info is attached; the Optimise plant window opens for each kind.';
+const roles=()=>[['building','Building'],['layout','Layout'],['asset','Assets']].map(([id,name])=>new Option(name,id));
 const post=(url,data)=>request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
 const dispose=root=>root?.traverse(n=>{n.geometry?.dispose();for(const m of [].concat(n.material||[])){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose();}});
 
-export async function reviewSceneImport(staged){
- const groups=structuredClone(staged.groups),selected=new Set();let active=groups[0]?.id,closed=false,root=null,top=false,splitting=false,boxStart=null,boxLine=null;
- const dialog=document.createElement('dialog');dialog.id='sceneImportReview';dialog.innerHTML=`<header><div><h2>Review imported scene objects</h2><p>Check suggested building groups and object types before adding them to the scene.</p></div><button data-action="cancel" aria-label="Cancel import review">×</button></header><div class="sir-layout"><section><p data-action="notice"></p><label>Object group<select data-action="group" aria-label="Import object group"></select></label><label>Group name<input data-action="name" maxlength="160"></label><label>Object type<select data-action="role" aria-label="Group object type"></select></label><div class="sir-buttons"><button data-action="new">New building group</button><button data-action="one">Keep file as one object</button></div><details><summary>Advanced grouping corrections</summary><p>Select mesh pieces below or Shift-click them in the preview, then assign them to this group. Empty groups are removed when applying.</p><button data-action="assign">Move selected pieces to this group</button><label><input data-action="all" type="checkbox"> Select all pieces</label><div data-action="parts" class="sir-parts"></div></details></section><section class="sir-preview"><div class="sir-buttons"><button data-action="top">Top view</button><button data-action="orbit">Orbit view</button><button data-action="fit">Frame import</button><button data-action="split">Extract building by box</button></div><div data-action="viewport" aria-label="Imported scene group preview"></div><p data-action="selection" role="status"></p></section></div><p data-action="error" role="alert"></p><footer><button data-action="discard">Cancel</button><button data-action="apply">Add reviewed objects to scene</button></footer>`;
+export async function reviewSceneImport(staged,fixedRole=null,defaultObjectGroup=''){
+ const groups=structuredClone(staged.groups).map(g=>{const r=fixedRole||g.role||'building';return {...g,role:r,object_group:g.object_group||defaultObjectGroup||defaultGroup(r)};}),selected=new Set();let active=groups[0]?.id,closed=false,root=null,top=false,splitting=false,boxStart=null,boxLine=null;
+ const dialog=document.createElement('dialog');dialog.id='sceneImportReview';dialog.innerHTML=`<header><div><h2>Review imported scene objects</h2><p>Check suggested items and assign their object group before adding them to the scene.</p></div><button data-action="cancel" aria-label="Cancel import review">×</button></header><div class="sir-layout"><section><p data-action="notice"></p><label>Imported item<select data-action="group" aria-label="Imported item"></select></label><label>Name<input data-action="name" maxlength="160"></label><label>Object group<select data-action="objGroup" aria-label="Object group"></select></label><div class="sir-buttons"><button data-action="new">New item</button><button data-action="one">Keep file as one object</button></div><details><summary>Advanced grouping corrections</summary><p>Select mesh pieces below or Shift-click them in the preview, then assign them to this item. Empty items are removed when applying.</p><button data-action="assign">Move selected pieces to this item</button><label><input data-action="all" type="checkbox"> Select all pieces</label><div data-action="parts" class="sir-parts"></div></details></section><section class="sir-preview"><div class="sir-buttons"><button data-action="top">Top view</button><button data-action="orbit">Orbit view</button><button data-action="fit">Frame import</button><button data-action="split">Extract by box</button></div><div data-action="viewport" aria-label="Imported scene group preview"></div><p data-action="selection" role="status"></p></section></div><p data-action="error" role="alert"></p><footer><button data-action="discard">Cancel</button><button data-action="apply">Add reviewed objects to scene</button></footer>`;
  const style=document.createElement('style');style.textContent=`#sceneImportReview{width:1220px;max-width:95vw;height:90vh;box-sizing:border-box;background:#202c36;color:#e7f0f6;border:1px solid #637f95;border-radius:14px;padding:18px}#sceneImportReview::backdrop{background:#000b}#sceneImportReview header,#sceneImportReview footer{display:flex;justify-content:space-between;gap:12px}#sceneImportReview h2{margin:0;font-size:20px}#sceneImportReview p{font-size:12px;color:#afc9da;line-height:1.45}.sir-layout{display:grid;grid-template-columns:320px 1fr;gap:16px;height:calc(100% - 125px)}.sir-layout>section{min-height:0;overflow:auto}.sir-layout label{display:block;margin:8px 0;font-size:12px}.sir-layout select,.sir-layout input:not([type=checkbox]){display:block;width:100%;box-sizing:border-box;background:#14212d;color:#edf7ff;border:1px solid #557085;border-radius:5px;padding:7px}.sir-buttons{display:flex;gap:6px;flex-wrap:wrap}#sceneImportReview button{background:#344e62;color:white;border:1px solid #65839b;border-radius:5px;padding:8px;cursor:pointer}.sir-preview{display:flex;flex-direction:column}.sir-preview [data-action=viewport]{flex:1;min-height:300px}.sir-preview canvas{display:block;touch-action:none}.sir-parts label{padding:5px;background:#263949;border-radius:4px}.sir-parts small{display:block;margin-left:20px;color:#a5c2d6}#sceneImportReview [data-action=error]{color:#ffc49c}#sceneImportReview [data-action=apply]{background:#127ba5}`;
- document.head.append(style);document.body.append(dialog);dialog.showModal();const $=key=>dialog.querySelector('[data-action="'+key+'"]');$('role').append(...roles());$('notice').textContent=staged.notice;
+ document.head.append(style);document.body.append(dialog);dialog.showModal();const $=key=>dialog.querySelector('[data-action="'+key+'"]');$('notice').textContent=staged.notice;
  const scene=new THREE.Scene();scene.background=new THREE.Color(0x142938);scene.add(new THREE.HemisphereLight(0xdff3ff,0x555b63,2));const sun=new THREE.DirectionalLight(0xffffff,2.5);sun.position.set(20,40,30);scene.add(sun);
  const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));const viewport=$('viewport');viewport.append(renderer.domElement);renderer.domElement.setAttribute('aria-label','Select imported geometry groups');
  const camera=new THREE.PerspectiveCamera(45,1,.02,1e7),controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.minDistance=.05;
  const palette=[0x5cc8f4,0xf1bd65,0x88d9af,0xc395e9,0xf59b9b,0xa7ca75];
  let owners=new Map();const current=()=>groups.find(g=>g.id===active),owner=id=>owners.get(id);
- const paint=()=>{root?.traverse(n=>{if(!n.isMesh)return;const g=owner(n.name),i=groups.indexOf(g);for(const m of [].concat(n.material)){if(!staged.native)m.color.setHex(palette[Math.max(0,i)%palette.length]);m.emissive?.setHex(selected.has(n.name)?0x197fb8:g?.id===active?0x183543:0);}});$('selection').textContent=selected.size+' mesh pieces selected · '+groups.filter(g=>g.part_ids.length).length+' object groups.';};
- const list=()=>{owners=new Map(groups.flatMap(g=>g.part_ids.map(id=>[id,g])));$('group').replaceChildren(...groups.map(g=>new Option(g.name+' · '+(roleNames[g.role]||g.role)+' · '+g.part_ids.length+' pieces',g.id)));$('group').value=active;const g=current();$('name').value=g?.name||'';$('role').value=g?.role||'building';$('parts').replaceChildren();for(const p of staged.parts){const label=document.createElement('label'),input=document.createElement('input'),note=document.createElement('small');input.type='checkbox';input.checked=selected.has(p.id);input.setAttribute('aria-label','Select '+p.id);input.onchange=()=>{input.checked?selected.add(p.id):selected.delete(p.id);paint();};label.append(input,document.createTextNode(p.name));note.textContent=p.id+' → '+(owner(p.id)?.name||'Unassigned');label.append(note);$('parts').append(label);}paint();};
+ const paint=()=>{root?.traverse(n=>{if(!n.isMesh)return;const g=owner(n.name),i=groups.indexOf(g);for(const m of [].concat(n.material)){if(!staged.native)m.color.setHex(palette[Math.max(0,i)%palette.length]);m.emissive?.setHex(selected.has(n.name)?0x197fb8:g?.id===active?0x183543:0);}});$('selection').textContent=selected.size+' mesh pieces selected · '+groups.filter(g=>g.part_ids.length).length+' items.';};
+ const list=()=>{owners=new Map(groups.flatMap(g=>g.part_ids.map(id=>[id,g])));$('group').replaceChildren(...groups.map(g=>new Option(g.name+' · '+(groupLabel(g.role,g.object_group)||roleNames[g.role]||g.role)+' · '+g.part_ids.length+' pieces',g.id)));$('group').value=active;const g=current();$('name').value=g?.name||'';const gr=g?.role||fixedRole||'building';$('objGroup').replaceChildren(...groupOptions(gr));$('objGroup').value=g?.object_group||defaultGroup(gr);$('parts').replaceChildren();for(const p of staged.parts){const label=document.createElement('label'),input=document.createElement('input'),note=document.createElement('small');input.type='checkbox';input.checked=selected.has(p.id);input.setAttribute('aria-label','Select '+p.id);input.onchange=()=>{input.checked?selected.add(p.id):selected.delete(p.id);paint();};label.append(input,document.createTextNode(p.name));note.textContent=p.id+' → '+(owner(p.id)?.name||'Unassigned');label.append(note);$('parts').append(label);}paint();};
  const fit=()=>{if(!root)return;const b=new THREE.Box3().setFromObject(root),c=b.getCenter(new THREE.Vector3()),size=b.getSize(new THREE.Vector3()),r=Math.max(2,size.length());camera.up.set(0,1,0);camera.position.copy(c).add(top?new THREE.Vector3(0,r,.0001):new THREE.Vector3(.65*r,.6*r,.8*r));controls.target.copy(c);controls.enableRotate=!top;controls.update();};
  const observer=new ResizeObserver(()=>{const w=viewport.clientWidth,h=viewport.clientHeight;if(!w||!h)return;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();});observer.observe(viewport);
  let finish;const result=new Promise(resolve=>finish=resolve);const cleanup=value=>{if(closed)return;closed=true;clearBox();renderer.setAnimationLoop(null);observer.disconnect();controls.dispose();dispose(root);renderer.dispose();renderer.forceContextLoss();dialog.close();dialog.remove();style.remove();finish(value);};
  $('cancel').onclick=$('discard').onclick=()=>cleanup(null);dialog.addEventListener('cancel',e=>{e.preventDefault();cleanup(null);});
- $('group').onchange=()=>{active=$('group').value;selected.clear();list();};$('name').oninput=()=>{if(current())current().name=$('name').value;};$('role').onchange=()=>{if(current())current().role=$('role').value;paint();};
- $('new').onclick=()=>{const g={id:'group_'+crypto.randomUUID().replaceAll('-',''),name:'Building '+(groups.length+1),role:'building',part_ids:[]};groups.push(g);active=g.id;list();};
+ $('group').onchange=()=>{active=$('group').value;selected.clear();list();};$('name').oninput=()=>{if(current())current().name=$('name').value;};$('objGroup').onchange=()=>{if(current()){current().object_group=$('objGroup').value;list();}};
+ $('new').onclick=()=>{const r=fixedRole||current()?.role||'building';const g={id:'group_'+crypto.randomUUID().replaceAll('-',''),name:(roleNames[r]||'Object')+' '+(groups.length+1),role:r,object_group:defaultObjectGroup||defaultGroup(r),part_ids:[]};groups.push(g);active=g.id;list();};
  $('one').onclick=()=>{const g=current()||groups[0];g.part_ids=staged.parts.map(p=>p.id);groups.splice(0,groups.length,g);active=g.id;selected.clear();list();};
  $('all').onchange=()=>{selected.clear();if($('all').checked)staged.parts.forEach(p=>selected.add(p.id));list();};
  $('assign').onclick=()=>{if(!current()||!selected.size)return;for(const g of groups)g.part_ids=g.part_ids.filter(p=>!selected.has(p));current().part_ids.push(...selected);selected.clear();list();};
@@ -88,6 +98,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
       revision:current.revision,
       name:item.name,
       role:item.role,
+      object_group:item.object_group||defaultGroup(item.role),
       visible:item.visible,
       position:item.position,
       rotation_deg:item.rotation_deg,
@@ -185,9 +196,12 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   card.append(buttons);list.append(card);
  }
  function renderLayerInspector(layer,list){
-  const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;const summary=document.createElement('summary');summary.textContent=layer.name+' · '+(roleNames[layer.role]||layer.role);card.append(summary);
+  const curRole=layer.role==='street'?'layout':layer.role;
+  const curGroup=layer.object_group||defaultGroup(curRole);
+  const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;const summary=document.createElement('summary');summary.textContent=layer.name+' · '+(roleNames[curRole]||curRole)+(curGroup?' · '+groupLabel(curRole,curGroup):'');card.append(summary);
   const field=(label,value,type='text')=>{const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type=type;input.className='scene-field';if(type==='number')input.step='any';input.value=value;wrap.append(input);card.append(wrap);return input;};
-  const name=field('Object name',layer.name),label=document.createElement('label'),role=document.createElement('select');label.textContent='Object type';role.className='scene-field';role.append(...roles());role.value=layer.role;label.append(role);card.append(label);
+  const name=field('Object name',layer.name),label=document.createElement('label'),role=document.createElement('select');label.textContent='Object type';role.className='scene-field';role.append(...roles());role.value=curRole;label.append(role);card.append(label);
+  const gLabel=document.createElement('label'),objGroup=document.createElement('select');gLabel.textContent='Object group';objGroup.className='scene-field';objGroup.append(...groupOptions(curRole));objGroup.value=curGroup;gLabel.append(objGroup);card.append(gLabel);
   const visibleWrap=document.createElement('label'),visible=document.createElement('input');visible.type='checkbox';visible.dataset.layerVisible='true';visible.checked=layer.visible;visibleWrap.append(visible,document.createTextNode(' Visible / included in export'));card.append(visibleWrap);
   const transforms=document.createElement('div');transforms.className='scene-transform';const fields=['X (m)','Y (m)','Z (m)','Rotation (degrees)','Scale'].map((label,i)=>{const input=field(label,i<3?layer.position[i]:i===3?layer.rotation_deg:layer.scale,'number');transforms.append(input.parentElement);return input;});card.append(transforms);
   // These controls belong to the selected Scene Layer object, not the shared source material.
@@ -234,12 +248,18 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
 
   name.addEventListener('input',()=>{
    const nextName=name.value.trim()||layer.name;
-   summary.textContent=nextName+' · '+(roleNames[role.value]||role.value);
+   summary.textContent=nextName+' · '+(roleNames[role.value]||role.value)+' · '+groupLabel(role.value,objGroup.value);
    applySingleLayerEdit(layer,{name:nextName},{immediate:false});
   });
   role.addEventListener('change',()=>{
-   summary.textContent=layer.name+' · '+(roleNames[role.value]||role.value);
-   applySingleLayerEdit(layer,{role:role.value},{immediate:true});
+   objGroup.replaceChildren(...groupOptions(role.value));
+   const nextGroup=defaultGroup(role.value);objGroup.value=nextGroup;
+   summary.textContent=layer.name+' · '+(roleNames[role.value]||role.value)+' · '+groupLabel(role.value,nextGroup);
+   applySingleLayerEdit(layer,{role:role.value,object_group:nextGroup},{immediate:true});
+  });
+  objGroup.addEventListener('change',()=>{
+   summary.textContent=layer.name+' · '+(roleNames[role.value]||role.value)+' · '+groupLabel(role.value,objGroup.value);
+   applySingleLayerEdit(layer,{object_group:objGroup.value},{immediate:true});
   });
   visible.addEventListener('change',()=>applySingleLayerEdit(layer,{visible:visible.checked},{immediate:true}));
   fields.forEach(input=>input.addEventListener('input',()=>{
@@ -271,7 +291,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
     onSaved:async ids=>{oeBtn.textContent=ids.length?'Object editor ('+ids.length+' pkg)…':'Object editor…';status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}
   }));
   button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
-  if(layer.role==='building'){
+  if(layer.role==='building'&&layer.object_group!=='surrounding'){
     // the floors window again: Auto / Manual floors, units and parallax, saved to this building
     button('Floors & units…',()=>run(async()=>{window.viewBuildingFloor?.(layer.id,null);const saved=await openBuildingFloors(layer.object.id);if(!saved)return;await show(await request('/api/imported-scenes/'+current.id),true);status('Floors and units saved for '+layer.name+'.');}));
     // its floors (set at import): a floor is seen from above, cut 20 cm under its top (or whole for the roof), the floors above hidden
@@ -280,15 +300,16 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
      pick.append(new Option('Whole building',''),...floors.map(f=>new Option(f.name||(f.kind==='roof'?'Roof':'Floor '+f.number),String(f.number))));
      pick.onchange=async()=>{pick.disabled=true;try{await window.viewBuildingFloor?.(layer.id,pick.value?Number(pick.value):null);status(pick.value?pick.selectedOptions[0].textContent+' of '+layer.name+' · from above, cut 20 cm under its top.':'Whole building.');}catch(e){status(e.message);pick.value='';}finally{pick.disabled=false;}};
      wrap.append(pick);card.append(wrap);}
-   button('Building properties / units',()=>{const m=layer.object;window.createBuildingPropertyEditor().open({object:m,title:layer.name,properties:m.properties||{},note:'This building has its own identity in the imported scene and HTML export.',onSave:async properties=>{await post('/api/objects/'+m.id,{properties});m.properties=properties;if(properties.name){name.value=properties.name;summary.textContent=properties.name+' · '+(roleNames[layer.role]||layer.role);applySingleLayerEdit(layer,{name:properties.name},{immediate:true});await flushLayerSaves();}}});});
+   button('Building properties / units',()=>{const m=layer.object;window.createBuildingPropertyEditor().open({object:m,title:layer.name,properties:m.properties||{},note:'This building has its own identity in the imported scene and HTML export.',onSave:async properties=>{await post('/api/objects/'+m.id,{properties});m.properties=properties;if(properties.name){name.value=properties.name;summary.textContent=properties.name+' · '+(roleNames[layer.role]||layer.role)+(layer.object_group?' · '+groupLabel(layer.role,layer.object_group):'');applySingleLayerEdit(layer,{name:properties.name},{immediate:true});await flushLayerSaves();}}});});
   }card.append(buttons);list.append(card);
  }
  async function plantEntries(){if(!current?.id)return new Map();try{const d=await request('/api/imported-scenes/'+current.id+'/plants');return new Map((d.objects||[]).filter(o=>o.group).map(o=>[o.group,o]));}catch{return new Map();}}
  function optimise(plant,note,onClosed=()=>{}){if(!window.openFoliageOptimizer){status('The plant optimiser is still loading; try again in a moment.');onClosed();return;}window.openFoliageOptimizer(plant,{afterImport:true,note,onClosed,onSaved:()=>{window.dispatchEvent(new CustomEvent('plants-changed',{detail:{object:plant.id}}));renderPlants();}});}
- async function importPlants(file,scale){
-  const result=await importSceneFile(current.id,file,{role:'foliage',scale},status);await show(result.scene,true);
+ async function importPlants(file,scale,objectGroup=''){
+  const result=await importSceneFile(current.id,file,{role:'foliage',scale,object_group:objectGroup||defaultGroup('foliage')},status);await show(result.scene,true);
   const kinds=result.groups,copies=kinds.reduce((n,g)=>n+g.count,0),tilted=kinds.reduce((n,g)=>n+(g.approximated||0),0);
-  status(`Imported ${copies.toLocaleString('en-US')} plants of ${kinds.length} kind${kinds.length===1?'':'s'} from ${file.name}, each where it stands in the file.${tilted?` ${tilted} tilted or stretched copies are drawn upright with their average scale.`:''} Optimise each kind next.`);
+  const gLabel=groupLabel('foliage',objectGroup||defaultGroup('foliage'));
+  status(`Imported ${copies.toLocaleString('en-US')} ${gLabel||'foliage'} plants of ${kinds.length} kind${kinds.length===1?'':'s'} from ${file.name}, each where it stands in the file.${tilted?` ${tilted} tilted or stretched copies are drawn upright with their average scale.`:''} Optimise each kind next.`);
   // one Optimise plant window per kind, one after the other (Skip for now keeps a kind in full detail)
   for(let i=0;i<result.plants.length;i++){const plant=result.plants[i],group=kinds.find(g=>g.object_id===plant.id);await new Promise(done=>optimise(plant,`Plant ${i+1} of ${result.plants.length} from ${file.name} · ${group?.count||0} copies in the scene`,done));}
   window.dispatchEvent(new CustomEvent('plants-changed',{detail:{scene:current.id}}));renderPlants();
@@ -297,7 +318,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   const box=panel.querySelector('#importedScenePlants'),list=box.querySelector('[data-list]'),groups=current?.foliage||[];box.hidden=!groups.length;if(!groups.length){list.replaceChildren();return;}
   const entries=await plantEntries();list.replaceChildren(...groups.map(g=>{
    const row=document.createElement('div');row.className='btn-row';row.style.cssText='align-items:center;flex-wrap:wrap;margin:4px 0';const plant=entries.get(g.id);
-   const name=document.createElement('span');name.className='note';name.style.flex='1 1 100%';name.textContent=`${g.name} · ${g.count.toLocaleString('en-US')} copies${g.visible?'':' · hidden'}${plant?.lod?' · optimised ✓':''}`;
+   const gBadge=g.object_group?' · '+groupLabel('foliage',g.object_group):'';
+   const name=document.createElement('span');name.className='note';name.style.flex='1 1 100%';name.textContent=`${g.name}${gBadge} · ${g.count.toLocaleString('en-US')} copies${g.visible?'':' · hidden'}${plant?.lod?' · optimised ✓':''}`;
    const b=(text,action)=>{const x=document.createElement('button');x.className='btn secondary';x.textContent=text;x.onclick=()=>{if(!busy)action();};return x;};
    const meta={id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m};
    row.append(name,b(plant?.lod?'Optimised ✓ · edit…':'Optimise (LOD)…',()=>optimise(meta,`${g.count.toLocaleString('en-US')} copies in the scene`)),
@@ -333,7 +355,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
    +'<label class="rta-into-opt" data-id="optNew"><input type="radio" name="rtaInto" value="new"><span><b>New scene</b><small>A scene of its own</small></span></label>'
    +(here?'<label class="rta-into-opt" data-id="optHere"><input type="radio" name="rtaInto" value="'+here.value+'"><span><b data-id="hereTitle"></b><small data-id="hereSub"></small></span></label>':'')
    +'</fieldset><p class="rta-into-why" data-id="why" hidden></p>'
-   +'<div class="rta-import-grid"><label>Object type<select data-id="type" aria-label="Object type"></select></label><label>Scale<input data-id="scale" type="number" value="1" min="0.0001" step="any" aria-label="Additional scale multiplier"></label></div>'
+   +'<div class="rta-import-grid"><label>Object type<select data-id="type" aria-label="Object type"></select></label><label>Object group<select data-id="objGroup" aria-label="Object group"></select></label><label>Scale<input data-id="scale" type="number" value="1" min="0.0001" step="any" aria-label="Additional scale multiplier"></label></div>'
    +'<p class="note rta-import-hint" data-id="hint">'+BUILDING_HINT+'</p>'
    +'<details class="rta-import-more"><summary>Units, positions and file size</summary><p>GLB / FBX unit metadata is respected. Keep 1 unless the file needs a scale correction. OBJ files without unit metadata may need 0.01 for centimetres or 0.001 for millimetres. Original positions and orientation are preserved. Export related files from the same authoring origin. Uploads are chunked; the default server limit is 32 GB (RTA_MAX_IMPORT_MB), as long as the disk has room. FBX conversion time depends on geometry and materials. Datasmith files and ZIP packages (containing exactly one .udatasmith plus companion assets) are translated by Unreal Engine 5.7 or 5.8 before entering this scene pipeline. Configure RTA_UNREAL_57_PATH or RTA_UNREAL_58_PATH if Unreal is outside the default Epic Games install location.</p></details>'
    +'<div class="btn-row"><button class="btn secondary" data-id="cancel">Cancel</button><button class="btn" data-id="import">Review import</button></div>';
@@ -370,30 +392,36 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   at('optNew').title=here?'Starts a separate saved scene with only these objects. The 3D view shows it in place of the current one, which stays saved.':'Starts a saved scene with only these objects.';
   if(here){at('optHere').title=here.tip;at('hereTitle').textContent=here.title;at('hereSub').textContent=here.sub;}
   at('scale').title='Extra scale on top of the file’s own units: 0.01 for centimetres, 0.001 for millimetres.';
-  at('type').append(new Option('Buildings','building'),new Option('Assets','asset'),new Option('Whole layout · detect buildings and streets','layout'),new Option('Foliage · trees and plants, with levels of detail','foliage'));
+  at('type').append(new Option('Building','building'),new Option('Layout','layout'),new Option('Foliage','foliage'),new Option('Assets','asset'));
   if(/\.(udatasmith|zip)$/i.test(file.name))at('type').querySelector('option[value="foliage"]').disabled=true;
   const pick=v=>{const r=dialog.querySelector('input[name="rtaInto"][value="'+v+'"]');if(r&&!r.disabled)r.checked=true;};
   pick(here?here.value:'new');
   // plants are drawn with levels of detail by the scene they belong to: on the road they come from the Generate tab
   const fit=()=>{
-   const obj=/\.obj$/i.test(file.name)&&at('type').value==='building';
-   at('hint').textContent=obj?OBJ_HINT:at('type').value==='foliage'?FOLIAGE_HINT:BUILDING_HINT;at('hint').classList.toggle('rta-import-warn',obj);
-   const roadOff=here?.value==='road'&&at('type').value==='foliage',r=dialog.querySelector('input[value="road"]');
+   const role=at('type').value;
+   const prevGroup=at('objGroup').value;
+   at('objGroup').replaceChildren(...groupOptions(role));
+   if([...at('objGroup').options].some(o=>o.value===prevGroup))at('objGroup').value=prevGroup;
+   else at('objGroup').value=defaultGroup(role);
+   const obj=/\.obj$/i.test(file.name)&&role==='building';
+   at('hint').textContent=obj?OBJ_HINT:role==='foliage'?FOLIAGE_HINT:role==='building'?BUILDING_HINT:role==='layout'?'Layout groups: Street and Paving. Kept in the scene and HTML export.':'Assets groups: Street Lamps, Streets Assets, Traffic Signs, Environment, and Cars. Kept in the scene and HTML export.';
+   at('hint').classList.toggle('rta-import-warn',obj);
+   const roadOff=here?.value==='road'&&role==='foliage',r=dialog.querySelector('input[value="road"]');
    if(r){r.disabled=roadOff;r.closest('label').classList.toggle('off',roadOff);if(roadOff&&r.checked)pick('new');}
    at('why').hidden=!roadOff;at('why').textContent=roadOff?'Plants on the road come from the Generate tab (Foliage), with levels of detail. Here they go into a scene of their own.':'';
   };
   at('type').onchange=fit;fit();
   document.body.append(dialog);dialog.showModal();
   const close=()=>{dialog.close();dialog.remove();};at('cancel').onclick=close;dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
-  at('import').onclick=()=>{const role=at('type').value,scale=at('scale').value,into=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';const assets=datasmithAssets,sceneName=file.name;close();run(async()=>{
+  at('import').onclick=()=>{const role=at('type').value,objectGroup=at('objGroup').value||defaultGroup(role),scale=at('scale').value,into=(dialog.querySelector('input[name="rtaInto"]:checked')||{}).value||'new';const assets=datasmithAssets,sceneName=file.name;close();run(async()=>{
    // a Datasmith scene and its assets folder go to the server as one package (the scene file name names the scene)
    if(isDatasmith(sceneName)){if(!assets)throw new Error('Choose the '+assetsFolderName(sceneName)+' folder first.');status('Packing '+sceneName+' with '+assetsFolderName(sceneName)+'…');file=await packDatasmith(file,assets,text=>status(text));}
    if(into==='new')await newScene(file.name.replace(/\.[^.]+$/,'')||'Imported scene');else if(into==='road')await roadScene();else if(!current)await newScene();
-   if(role==='foliage'){await importPlants(file,scale);return;}
-   const staged=await importSceneFile(current.id,file,{role,scale},status);
-    // buildings: the structure and floors windows (files read with their object tree)
-    if(role==='building'&&staged.native&&staged.tree?.length){status('Set the buildings and their floors.');const chosen=await reviewBuildingImport(staged);if(!chosen){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+chosen.buildings.length+' building'+(chosen.buildings.length===1?'':'s')+'…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply-buildings',{revision:current.revision,buildings:chosen.buildings}),false);layerWindow.open();return;}
-    status('Review the import groups.');const groups=await reviewSceneImport(staged);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};
+   if(role==='foliage'){await importPlants(file,scale,objectGroup);return;}
+   const staged=await importSceneFile(current.id,file,{role,scale,object_group:objectGroup},status);
+    // Main Building: the structure and floors windows (files read with their object tree); Surrounding skips floors/info
+    if(role==='building'&&objectGroup!=='surrounding'&&staged.native&&staged.tree?.length){status('Set the buildings and their floors.');const chosen=await reviewBuildingImport(staged);if(!chosen){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+chosen.buildings.length+' building'+(chosen.buildings.length===1?'':'s')+'…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply-buildings',{revision:current.revision,buildings:chosen.buildings,object_group:objectGroup}),false);layerWindow.open();return;}
+    status('Review the import groups.');const groups=await reviewSceneImport(staged,role,objectGroup);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};
  }
  const select=(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();};
  const clearSelection=()=>{layerWindow.clearSelection();selectedLayer=null;};

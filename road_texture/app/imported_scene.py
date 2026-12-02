@@ -116,6 +116,22 @@ def file_tree(document,names,part_of,filename):
     return [{'name':filename or 'Imported file','node':None,'mesh':False,'parts':[p for r in roots for p in r['parts']],'children':roots}]
 
 
+OBJECT_GROUPS = {
+    'building': ('main_building', 'surrounding'),
+    'foliage': ('palm', 'trees', 'bushes'),
+    'asset': ('street_lamps', 'streets_assets', 'traffic_signs', 'environment', 'cars'),
+    'layout': ('street', 'paving'),
+    'street': ('street', 'paving'),
+}
+
+def clean_object_group(role, value):
+    allowed = OBJECT_GROUPS.get(role) or ()
+    v = str(value or '').strip().lower()
+    if v in allowed:
+        return v
+    return allowed[0] if allowed else ''
+
+
 def validate_groups(groups,count):
     if not isinstance(groups,list) or not 1<=len(groups)<=1000:raise ValueError('Use 1 to 1000 reviewed groups.')
     seen=set();ids=set();out=[]
@@ -127,7 +143,7 @@ def validate_groups(groups,count):
         for p in parts:
             if not isinstance(p,str) or not re.fullmatch(r'part_\d+',p) or int(p[5:])>=count or p in seen:raise ValueError('Each mesh piece must belong to exactly one group.')
             seen.add(p)
-        ids.add(identity);out.append({'id':identity,'role':g['role'],'name':str(g.get('name') or 'Object').strip()[:160],'part_ids':parts})
+        ids.add(identity);out.append({'id':identity,'role':g['role'],'object_group':clean_object_group(g['role'],g.get('object_group')),'name':str(g.get('name') or 'Object').strip()[:160],'part_ids':parts})
     if len(seen)!=count:raise ValueError('Assign every mesh piece before applying the import.')
     return out
 
@@ -218,7 +234,7 @@ def render_native(root,objects,doc,meta_for):
             legacy,_=NG.read(path_legacy);ref={'source':'scene-source.glb','nodes':[r['node'] for r in NG.records(legacy)],'transform':np.eye(4).tolist()}
         else:ref=json.loads(refpath.read_text())
         a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
-        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
+        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
         from app.object_materials import derived_source
         info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
@@ -291,7 +307,8 @@ def register(app,work,objects,lock,meta_for,mem=None):
             value=float(value)
             if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
             clean_override[prop]={'enabled':prop_enabled,'value':value}
-        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'scale':scale,'material_override':clean_override}
+        object_group=clean_object_group(role,it.get('object_group',original.get('object_group')))
+        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'scale':scale,'material_override':clean_override}
 
     def sync_item_name_meta(item,original):
         if item['name']==original.get('name'):return
@@ -425,14 +442,22 @@ def register(app,work,objects,lock,meta_for,mem=None):
 
     import_jobs={}
 
-    def import_plants(sid,upload_id,scale):
+    def import_plants(sid,upload_id,scale,object_group=''):
         """Foliage: every plant of the file where it stands, one library plant per kind (app/scene_foliage.py)."""
         from app import model_uploads as uploads,scene_foliage as SF
         filename=uploads.info(work,upload_id)['name'];suffix=Path(filename).suffix.lower()
         if suffix not in ('.glb','.obj','.fbx'):raise ValueError('Choose a GLB, OBJ or FBX file for foliage import.')
         iid=uid();folder=root/sid/'imports'/iid;folder.mkdir(parents=True);source=folder/('source'+suffix);uploads.consume(work,upload_id,source)
         doc=load(sid);origin=doc['origin'] if doc['origin'] is not None else [0,0,0]
+        fg=clean_object_group('foliage',object_group)
         groups,plants=SF.import_foliage(source,suffix,scale,origin,objects,sid,Path(filename).name,folder)
+        for g in groups:
+            g['object_group']=fg
+            mpath=objects/g['object_id']/'meta.json'
+            if mpath.exists():
+                mdata=json.loads(mpath.read_text());mdata['object_group']=fg;write(mpath,mdata)
+        for p in plants:
+            p['object_group']=fg
         with lock:
             doc=load(sid);doc.setdefault('foliage',[]).extend(groups);doc.update(origin=origin,revision=doc['revision']+1,foliage_edits=int(doc.get('foliage_edits',0))+1);write(root/sid/'scene.json',doc)
         return {'foliage':True,'scene':response(doc),'plants':plants,'groups':[{k:v for k,v in g.items() if k!='instances'}|{'count':len(g['instances'])} for g in groups]}
@@ -449,11 +474,12 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 else:
                     if 'visible' in payload:group['visible']=bool(payload['visible'])
                     if payload.get('name'):group['name']=str(payload['name']).strip()[:160] or group['name']
+                    if 'object_group' in payload:group['object_group']=clean_object_group('foliage',payload.get('object_group'))
                 doc['revision']+=1;doc['foliage_edits']=int(doc.get('foliage_edits',0))+1;write(root/sid/'scene.json',doc);return response(doc)
         except ValueError as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/imports/start')
-    def start_import(sid:str,upload_id:str=Form(...),role:str=Form('building'),scale:float=Form(1)):
+    def start_import(sid:str,upload_id:str=Form(...),role:str=Form('building'),scale:float=Form(1),object_group:str=Form('')):
         """Long FBX conversion runs independently of browser/proxy request timeouts."""
         import asyncio,threading,time
         from app import model_uploads as uploads
@@ -469,7 +495,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
             import_jobs[identity]=job
             def run():
                 try:
-                    result=import_plants(sid,upload_id,scale) if role=='foliage' else asyncio.run(stage(sid,file=None,upload_id=upload_id,role=role,scale=scale,front='+y'))
+                    result=import_plants(sid,upload_id,scale,object_group) if role=='foliage' else asyncio.run(stage(sid,file=None,upload_id=upload_id,role=role,scale=scale,front='+y'))
                     job.update(state='ready',result=result,message='Ready to review.')
                 except Exception as error:
                     job.update(state='error',message=str(getattr(error,'detail',error)))
@@ -585,8 +611,9 @@ def register(app,work,objects,lock,meta_for,mem=None):
             offset=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);size=hi-lo;oid=uid();target=objects/oid;target.mkdir()
             transform=np.eye(4);transform[:3,:3]*=review['scale'];transform[:3,3]=-np.asarray(review['origin'])-offset
             write(target/'native-ref.json',{'source':__import__('os').path.relpath(folder/'source.glb',target),'nodes':[r['node'] for r in records],'transform':transform.tolist()})
-            meta={'name':group['name'],'format':'glb','file':review['filename'],'scale':1,'turn':0,'scene_only':doc['id'],'scene_role':group['role'],'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(records),'triangles':0,'properties':{'name':group['name'],'floors':[],'units':[]}}
-            write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':group['name'],'role':group['role'],'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item);done[group['id']]=item['id']
+            og=clean_object_group(group['role'],group.get('object_group'))
+            meta={'name':group['name'],'format':'glb','file':review['filename'],'scale':1,'turn':0,'scene_only':doc['id'],'scene_role':group['role'],'object_group':og,'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(records),'triangles':0,'properties':{'name':group['name'],'floors':[],'units':[]}}
+            write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':group['name'],'role':group['role'],'object_group':og,'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item);done[group['id']]=item['id']
         doc.update(origin=review['origin'],revision=doc['revision']+1);write(root/doc['id']/'scene.json',doc);review['revision']=doc['revision'];review['applied']=len(done)==len(groups);write(folder/'review.json',review)
         return {'revision':doc['revision'],'completed':len(done),'total':len(groups),'id':doc['id']}
 
@@ -617,15 +644,16 @@ def register(app,work,objects,lock,meta_for,mem=None):
             props['units']=IB.building_units(units_spec,props.get('floors') or [],props.get('floors_mode'),parts,footprints,offset);props['units_on']=True
         meta['content_revision']=uid();write(target/'meta.json',meta)
 
-    def native_object(doc,folder,review,name,role,part_ids,properties=None):
+    def native_object(doc,folder,review,name,role,part_ids,properties=None,object_group=''):
         """One scene object made of these mesh pieces of a native import (the source is referenced, not copied)."""
         records=[review['parts'][int(p[5:])] for p in part_ids];lo=np.min([[r['bounds'][0],r['base'],r['bounds'][1]] for r in records],0);hi=np.max([[r['bounds'][2],r['top'],r['bounds'][3]] for r in records],0)
         offset=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);size=hi-lo;oid=uid();target=objects/oid;target.mkdir()
         transform=np.eye(4);transform[:3,:3]*=review['scale'];transform[:3,3]=-np.asarray(review['origin'])-offset
         write(target/'native-ref.json',{'source':__import__('os').path.relpath(folder/'source.glb',target),'nodes':[r['node'] for r in records],'transform':transform.tolist()})
-        meta={'name':name,'format':'glb','file':review['filename'],'scale':1,'turn':0,'scene_only':doc['id'],'scene_role':role,'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(records),'triangles':0,
+        og=clean_object_group(role,object_group)
+        meta={'name':name,'format':'glb','file':review['filename'],'scale':1,'turn':0,'scene_only':doc['id'],'scene_role':role,'object_group':og,'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(records),'triangles':0,
               'properties':properties or {'name':name,'floors':[],'units':[]}}
-        write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':name,'role':role,'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item)
+        write(target/'meta.json',meta);item={'id':uid(),'object_id':oid,'name':name,'role':role,'object_group':og,'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1};doc['items'].append(item)
         item_offset[item['id']]=(float(offset[0]),float(offset[2]))
         return item
 
@@ -640,6 +668,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 if review['revision']!=doc['revision']:raise HTTPException(409,'The scene changed during review. Import the file again.')
                 if not review.get('native'):raise ValueError('This file is read without its object tree; use the review window.')
                 buildings=payload.get('buildings')
+                default_og=clean_object_group('building',payload.get('object_group'))
                 if not isinstance(buildings,list) or not 1<=len(buildings)<=1000:raise ValueError('Import 1 to 1000 buildings.')
                 count=len(review['parts']);seen=set();plans=[]
                 parts={r['id']:r for r in review['parts']}
@@ -656,10 +685,10 @@ def register(app,work,objects,lock,meta_for,mem=None):
                     properties={'name':name,'floors':floors,'units':[],'floors_mode':mode,'parallax':bool(b.get('parallax'))}
                     properties.update(building_info(b.get('info'),name))
                     if slices:properties['floor_slices']=slices
-                    plans.append((name,ids,properties,b.get('units')))
+                    plans.append((name,ids,properties,b.get('units'),clean_object_group('building',b.get('object_group') or default_og)))
                 created=[]
-                for name,ids,properties,units in plans:
-                    item=native_object(doc,folder,review,name,'building',ids,properties);created.append(item['id'])
+                for name,ids,properties,units,og in plans:
+                    item=native_object(doc,folder,review,name,'building',ids,properties,og);created.append(item['id'])
                     if isinstance(units,dict) and units.get('on'):set_units(objects/item['object_id'],units,parts,item_offset[item['id']])
                 doc.update(origin=review['origin'],revision=doc['revision']+1);write(root/sid/'scene.json',doc)
                 review.update(applied=True,revision=doc['revision'],completed={'buildings':created});write(folder/'review.json',review)
@@ -742,8 +771,9 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 for group in groups:
                     own=[{**parts[int(p[5:])]} for p in group['part_ids']];lo,hi=bounds(own);offset=np.array([(lo[0]+hi[0])/2,lo[1],(lo[2]+hi[2])/2]);size=hi-lo;oid=uid();target=objects/oid
                     for p in own:p['pos']=p['pos']-offset
-                    OB.save(own,target);meta={'name':group['name'],'format':review['format'],'file':review['filename'],'scale':1,'turn':0,'scene_only':sid,'scene_role':group['role'],'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(own),'triangles':sum(len(p['faces']) for p in own),'properties':{'name':group['name'],'floors':[],'units':[]}}
-                    write(target/'meta.json',meta);created.append({'id':uid(),'object_id':oid,'name':group['name'],'role':group['role'],'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1})
+                    og=clean_object_group(group['role'],group.get('object_group'))
+                    OB.save(own,target);meta={'name':group['name'],'format':review['format'],'file':review['filename'],'scale':1,'turn':0,'scene_only':sid,'scene_role':group['role'],'object_group':og,'content_revision':uid(),'width_m':max(.001,float(size[0])),'depth_m':max(.001,float(size[2])),'height_m':max(.001,float(size[1])),'parts':len(own),'triangles':sum(len(p['faces']) for p in own),'properties':{'name':group['name'],'floors':[],'units':[]}}
+                    write(target/'meta.json',meta);created.append({'id':uid(),'object_id':oid,'name':group['name'],'role':group['role'],'object_group':og,'visible':True,'position':offset.tolist(),'rotation_deg':0,'scale':1})
                 doc.update(origin=review['origin'],items=doc['items']+created,revision=doc['revision']+1);write(root/sid/'scene.json',doc);review['applied']=True;write(folder/'review.json',review);return response(doc)
         except (ValueError,TypeError,KeyError,FileNotFoundError) as e:fail(e)
 

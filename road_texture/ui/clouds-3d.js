@@ -1,0 +1,194 @@
+// Lightweight animated alpha-textured depth cloud layers.
+// Renders stacked translucent cloud sheets with UV animation and camera-in-cloud immersion
+// without heavy volumetric raymarching.
+
+export function createCloudLayer(THREE, scene, initial = {}) {
+  const settings = {
+    enabled: initial.enabled !== false,
+    height: Number.isFinite(+initial.height) ? +initial.height : 140,
+    density: Number.isFinite(+initial.density) ? +initial.density : 65,
+    speed: Number.isFinite(+initial.speed) ? +initial.speed : 60,
+  };
+
+  // Generate a seamless tileable soft alpha cloud texture once (256x256)
+  function makeCloudTexture(seed = 1) {
+    const size = 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, size, size);
+
+    let s = seed * 16807 % 2147483647;
+    const rnd = () => { s = (s * 48271) % 2147483647; return (s - 1) / 2147483646; };
+
+    // Draw wrapped multi-scale soft puffs so UV tiling has zero seams
+    const puffCount = 54;
+    for (let i = 0; i < puffCount; i++) {
+      const cx = rnd() * size;
+      const cy = rnd() * size;
+      const r = size * (0.09 + rnd() * 0.19);
+      const a = 0.08 + rnd() * 0.14;
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const x = cx + ox, y = cy + oy;
+          if (x + r < 0 || x - r > size || y + r < 0 || y - r > size) continue;
+          const g = ctx.createRadialGradient(x, y, r * 0.12, x, y, r);
+          g.addColorStop(0, `rgba(255,255,255,${a.toFixed(3)})`);
+          g.addColorStop(0.55, `rgba(250,252,255,${(a * 0.55).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(245,250,255,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const group = new THREE.Group();
+  group.name = '_rtaClouds';
+  group.userData.rta_runtime = true;
+
+  // 5 depth-offset layers create true vertical parallax and an "inside the clouds" look on zoom-out
+  const layerSpecs = [
+    { dy: -18, repeat: 4.5, vx: 0.0085, vz: 0.0030, op: 0.52, seed: 11 },
+    { dy: -9,  repeat: 5.5, vx: 0.0110, vz: 0.0045, op: 0.68, seed: 23 },
+    { dy: 0,   repeat: 3.8, vx: 0.0070, vz: 0.0025, op: 0.80, seed: 37 },
+    { dy: 11,  repeat: 5.0, vx: 0.0130, vz: 0.0050, op: 0.62, seed: 53 },
+    { dy: 24,  repeat: 3.2, vx: 0.0060, vz: 0.0020, op: 0.45, seed: 71 },
+  ];
+
+  const planeGeo = new THREE.PlaneGeometry(3600, 3600, 1, 1);
+  planeGeo.rotateX(-Math.PI / 2);
+
+  const layers = layerSpecs.map((spec, idx) => {
+    const tex = makeCloudTexture(spec.seed);
+    tex.repeat.set(spec.repeat, spec.repeat);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: new THREE.Color(0xf6f9ff),
+      transparent: true,
+      opacity: spec.op,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+    const mesh = new THREE.Mesh(planeGeo, mat);
+    mesh.position.y = spec.dy;
+    mesh.renderOrder = 1 + idx * 0.1;
+    mesh.frustumCulled = false;
+    mesh.raycast = () => {};
+    group.add(mesh);
+    return { spec, tex, mat, mesh };
+  });
+
+  // Soft camera-local cloud veil that fades in gently when the camera enters the cloud layer
+  const veilTex = makeCloudTexture(97);
+  const veilMat = new THREE.MeshBasicMaterial({
+    map: veilTex,
+    color: new THREE.Color(0xf4f8ff),
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+  const veilGeo = new THREE.PlaneGeometry(18, 18);
+  const veilMesh = new THREE.Mesh(veilGeo, veilMat);
+  veilMesh.renderOrder = 25;
+  veilMesh.frustumCulled = false;
+  veilMesh.raycast = () => {};
+  veilMesh.visible = false;
+  group.add(veilMesh);
+
+  scene.add(group);
+  const forward = new THREE.Vector3();
+
+  function applyVisibility() {
+    group.visible = !!settings.enabled && settings.density > 0;
+  }
+  applyVisibility();
+
+  function update(dt, camera, tintColor = null) {
+    if (!group.visible) return;
+    const step = Math.min(Math.max(dt || 0, 0), 0.1);
+    const speedScale = Math.max(0, settings.speed) / 100;
+    const dens = Math.max(0, Math.min(1, settings.density / 100));
+
+    // Keep cloud sheets centered horizontally over the camera so they extend to the horizon
+    if (camera) {
+      group.position.set(camera.position.x, settings.height, camera.position.z);
+    } else {
+      group.position.y = settings.height;
+    }
+
+    for (const l of layers) {
+      l.tex.offset.x = (l.tex.offset.x + l.spec.vx * speedScale * step) % 1;
+      l.tex.offset.y = (l.tex.offset.y + l.spec.vz * speedScale * step) % 1;
+      if (tintColor) l.mat.color.copy(tintColor);
+      // Softly fade individual planes right at camera altitude to avoid harsh clipping edges
+      let proximityFade = 1;
+      if (camera) {
+        const layerY = settings.height + l.spec.dy;
+        const distY = Math.abs(camera.position.y - layerY);
+        if (distY < 6) proximityFade = 0.35 + 0.65 * (distY / 6);
+      }
+      l.mat.opacity = l.spec.op * dens * proximityFade;
+    }
+
+    // "Inside the clouds" misty immersion when camera zooms out into or near the cloud altitude band
+    if (camera) {
+      const distFromBand = Math.abs(camera.position.y - settings.height);
+      const bandHalf = 32;
+      const immersion = Math.max(0, 1 - distFromBand / bandHalf);
+      const veilAlpha = immersion * immersion * 0.42 * dens;
+      veilMesh.visible = veilAlpha > 0.005;
+      if (veilMesh.visible) {
+        camera.getWorldDirection(forward);
+        veilMesh.position.copy(camera.position).addScaledVector(forward, 4.5).sub(group.position);
+        veilMesh.quaternion.copy(camera.quaternion);
+        veilTex.offset.x = (veilTex.offset.x + 0.015 * speedScale * step) % 1;
+        veilTex.offset.y = (veilTex.offset.y + 0.006 * speedScale * step) % 1;
+        if (tintColor) veilMat.color.copy(tintColor);
+        veilMat.opacity = veilAlpha;
+      }
+    }
+  }
+
+  function setSettings(next = {}) {
+    if ('enabled' in next) settings.enabled = !!next.enabled;
+    if (Number.isFinite(+next.height)) settings.height = Math.max(15, Math.min(800, +next.height));
+    if (Number.isFinite(+next.density)) settings.density = Math.max(0, Math.min(100, +next.density));
+    if (Number.isFinite(+next.speed)) settings.speed = Math.max(0, Math.min(400, +next.speed));
+    applyVisibility();
+  }
+
+  function dispose() {
+    scene.remove(group);
+    planeGeo.dispose();
+    veilGeo.dispose();
+    veilTex.dispose();
+    veilMat.dispose();
+    for (const l of layers) {
+      l.tex.dispose();
+      l.mat.dispose();
+    }
+  }
+
+  return {
+    group,
+    update,
+    setSettings,
+    getSettings: () => ({ ...settings }),
+    dispose,
+  };
+}
