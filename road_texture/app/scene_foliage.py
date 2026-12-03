@@ -130,25 +130,30 @@ def find_plants(d, b):
     return out
 
 
-def pose(W, shift, scale, origin):
+def pose(W, shift, scale, origin, ref_scale=1.0):
     """
     A copy's [x, y, z, turn, scale] in the scene, and whether it had to be stood upright. W: its
     world matrix in the file; shift: the plant's base centre in its own frame, in metres (the
-    plant's geometry is the representative's times the import scale). A point q of the plant
-    (centred) lands at A (q + shift) + scale t - origin: the copy's place is A shift + scale t - origin.
+    plant's geometry is the representative's times the import scale and ref_scale). A point q of
+    the plant (centred) lands at (A / ref_scale) (q + shift) + scale t - origin: the copy's place
+    is (A / ref_scale) shift + scale t - origin, and its relative scale is s / ref_scale.
     """
     A, t = W[:3, :3], W[:3, 3]
     s = abs(np.linalg.det(A)) ** (1 / 3) or 1.0
+    ref = ref_scale or 1.0
     R = A / s
     turn = math.atan2(R[0, 2], R[0, 0])                                 # about +Y, as three.js turns
-    p = A @ np.asarray(shift) + scale * t - np.asarray(origin)
+    p = (A / ref) @ np.asarray(shift) + scale * t - np.asarray(origin)
     upright = abs(R[1, 1] - 1) < 1e-3 and np.allclose(np.linalg.norm(A, axis=0), s, rtol=1e-3)
-    return [float(p[0]), float(p[1]), float(p[2]), turn, float(s)], not upright
+    return [float(p[0]), float(p[1]), float(p[2]), turn, float(s / ref)], not upright
 
 
 def _plant_parts(source_glb, kind, scale):
     """The kind's representative as a plant object's parts: metres, footprint centred, base at 0."""
-    T = np.diag([scale, scale, scale, 1.0]) @ np.linalg.inv(kind["worlds"][0])
+    W0 = kind["worlds"][0]
+    ref_scale = float(abs(np.linalg.det(W0[:3, :3])) ** (1 / 3)) or 1.0
+    s_eff = scale * ref_scale
+    T = np.diag([s_eff, s_eff, s_eff, 1.0]) @ np.linalg.inv(W0)
     d, b = NG.extract(source_glb, kind["nodes"], T)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "plant.glb"
@@ -164,7 +169,7 @@ def _plant_parts(source_glb, kind, scale):
     size = hi - lo
     info = {"frame": "its place in the scene file", "width_m": round(float(size[0]), 3), "depth_m": round(float(size[2]), 3),
             "height_m": round(float(size[1]), 3), "triangles": int(sum(len(p["faces"]) for p in parts)), "parts": len(parts)}
-    return parts, info, shift                                           # metres, in the plant's own frame
+    return parts, info, shift, ref_scale                                # metres, in the plant's own frame
 
 
 def import_foliage(source, suffix, scale, origin, objects_dir, scene_id, filename, workdir):
@@ -177,7 +182,7 @@ def import_foliage(source, suffix, scale, origin, objects_dir, scene_id, filenam
     kinds = find_plants(d, b)
     groups, plants = [], []
     for kind in kinds:
-        parts, info, shift = _plant_parts(glb, kind, scale)
+        parts, info, shift, ref_scale = _plant_parts(glb, kind, scale)
         oid = uuid.uuid4().hex[:12]
         folder = Path(objects_dir) / oid
         folder.mkdir(parents=True)
@@ -188,7 +193,7 @@ def import_foliage(source, suffix, scale, origin, objects_dir, scene_id, filenam
         instances, approximated = [], 0
         for W in kind["worlds"]:
             # the base centre, in the plant's own frame: each copy carries it with its own turn and scale
-            v, approx = pose(W, shift, scale, origin)
+            v, approx = pose(W, shift, scale, origin, ref_scale)
             instances.append([round(x, 5) for x in v])
             approximated += approx
         groups.append({"id": uuid.uuid4().hex[:12], "name": kind["name"], "object_id": oid, "visible": True,
