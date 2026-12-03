@@ -173,8 +173,43 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
   }
   const hiddenAbove = (n, root) => { for (let p = n; p && p !== root; p = p.parent) if (!p.visible || p.userData?.rta_foliage) return true; return false; };
 
+  function pick(ray) {
+    if (!ray || !fields.length) return null;
+    const sphere = new THREE.Sphere(), hit = new THREE.Vector3(), mat = new THREE.Matrix4();
+    let best = null;
+    for (const f of fields) {
+      const tpl = f.template;
+      if (!tpl?.visible) continue;
+      const meta = tpl.userData?.rta_foliage;
+      if (!meta?.object_id || !meta.instances) continue;
+      if (!f._decoded) f._decoded = decodeInstances(meta.instances);
+      const arr = f._decoded, h = Math.max(0.5, Number(meta.height) || 1), r0 = Math.max(0.4, Number(meta.radius) || h * 0.5);
+      tpl.updateWorldMatrix(true, false);
+      mat.copy(tpl.matrixWorld);
+      for (let i = 0; i < arr.length; i += STRIDE) {
+        const sc = Math.max(0.05, arr[i + 4] || 1);
+        sphere.center.set(arr[i], arr[i + 1] + h * 0.5 * sc, arr[i + 2]).applyMatrix4(mat);
+        sphere.radius = Math.max(r0, h * 0.5) * sc;
+        if (ray.intersectSphere(sphere, hit)) {
+          const dist = ray.origin.distanceTo(hit);
+          if (!best || dist < best.distance) {
+            best = {
+              object_id: meta.object_id,
+              name: meta.name || 'Foliage',
+              distance: dist,
+              center: sphere.center.clone(),
+              radius: sphere.radius,
+              height: h * sc,
+            };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
   return {
-    optimiseWorld, importedScene, clear,
+    optimiseWorld, importedScene, clear, pick,
     update(camera) {
       // a field whose world was replaced (another scene opened) goes with it
       for (let i = fields.length - 1; i >= 0; i--) {
