@@ -698,6 +698,16 @@ def register(app,work,objects,lock,meta_for,mem=None):
                     if 'visible' in payload:group['visible']=bool(payload['visible'])
                     if payload.get('name'):group['name']=str(payload['name']).strip()[:160] or group['name']
                     if 'object_group' in payload:group['object_group']=clean_object_group('foliage',payload.get('object_group'))
+                    if 'material_override' in payload:
+                        ov=payload.get('material_override') or {}
+                        if not isinstance(ov,dict):raise ValueError('Material override settings must be an object.')
+                        clean_ov={'enabled':bool(ov.get('enabled',False))}
+                        for prop,default_v in (('specular',.5),('roughness',.5),('metalness',0.0)):
+                            st=ov.get(prop) if isinstance(ov.get(prop),dict) else {}
+                            v=float(st.get('value',default_v))
+                            if not math.isfinite(v) or not 0<=v<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
+                            clean_ov[prop]={'enabled':bool(st.get('enabled',False)),'value':v}
+                        group['material_override']=clean_ov
                 doc['revision']+=1;doc['foliage_edits']=int(doc.get('foliage_edits',0))+1;write(root/sid/'scene.json',doc);return response(doc)
         except ValueError as e:fail(e)
 

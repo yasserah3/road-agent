@@ -234,8 +234,43 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
     return fields.find(f => f.template?.userData?.rta_foliage?.object_id === oid) || null;
   }
 
+  function applyMaterialOverride(oid, override) {
+    const ov = override && typeof override === 'object' ? override : null;
+    const on = !!ov?.enabled;
+    for (const f of fields) {
+      if (oid && f.template?.userData?.rta_foliage?.object_id !== oid) continue;
+      f.template.traverse(n => {
+        if (!n.isMesh && !n.isInstancedMesh) return;
+        for (const m of [].concat(n.material || [])) {
+          if (!m || m.userData?.impostor) continue;
+          if (!m.userData._folBaseMat) {
+            m.userData._folBaseMat = {
+              roughness: m.roughness,
+              metalness: m.metalness,
+              specularIntensity: m.specularIntensity,
+            };
+          }
+          const base = m.userData._folBaseMat;
+          if ('roughness' in m) {
+            m.roughness = (on && ov.roughness?.enabled && Number.isFinite(Number(ov.roughness.value)))
+              ? Number(ov.roughness.value) : base.roughness;
+          }
+          if ('metalness' in m) {
+            m.metalness = (on && ov.metalness?.enabled && Number.isFinite(Number(ov.metalness.value)))
+              ? Number(ov.metalness.value) : base.metalness;
+          }
+          if ('specularIntensity' in m) {
+            m.specularIntensity = (on && ov.specular?.enabled && Number.isFinite(Number(ov.specular.value)))
+              ? Number(ov.specular.value) : base.specularIntensity;
+          }
+          m.needsUpdate = true;
+        }
+      });
+    }
+  }
+
   return {
-    optimiseWorld, importedScene, clear, pick, fieldByObjectId, fieldWorldBounds,
+    optimiseWorld, importedScene, clear, pick, fieldByObjectId, fieldWorldBounds, applyMaterialOverride,
     update(camera) {
       // a field whose world was replaced (another scene opened) goes with it
       for (let i = fields.length - 1; i >= 0; i--) {

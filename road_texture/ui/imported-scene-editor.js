@@ -180,6 +180,61 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   visInput.addEventListener('change',()=>saveFoliage({visible:visInput.checked}));
   grpSel.addEventListener('change',()=>saveFoliage({object_group:grpSel.value}));
 
+  // Override object materials (Specular / Roughness / Metalness) for foliage
+  const savedOverride=g.material_override||{};
+  const overrideBox=document.createElement('div');overrideBox.className='scene-material-overrides';
+  const overrideHeader=document.createElement('div');overrideHeader.className='scene-material-header';
+  const masterLabel=document.createElement('label'),master=document.createElement('input');master.type='checkbox';master.checked=!!savedOverride.enabled;masterLabel.append(master,document.createTextNode('Override object materials'));
+  const arrow=document.createElement('button');arrow.type='button';arrow.className='scene-override-arrow';arrow.setAttribute('aria-label','Toggle material override options');
+  let overridesOpen=!!savedOverride.enabled;
+  const overrideGrid=document.createElement('div');overrideGrid.className='scene-material-grid';
+  const syncOverrideFold=()=>{overrideGrid.hidden=!overridesOpen;arrow.textContent=overridesOpen?'▾':'▸';arrow.setAttribute('aria-expanded',String(overridesOpen));};
+  arrow.onclick=()=>{overridesOpen=!overridesOpen;syncOverrideFold();};
+  overrideHeader.append(masterLabel,arrow);overrideBox.append(overrideHeader,overrideGrid);
+  const materialFields={};
+  for(const [key,title,initial] of [['specular','Specular',.5],['roughness','Roughness',.5],['metalness','Metalness',0]]){
+   const saved=savedOverride[key]||{},row=document.createElement('div');row.className='scene-material-row';
+   const nameLabel=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=!!saved.enabled;nameLabel.append(check,document.createTextNode(title));
+   const range=document.createElement('span');range.className='note';range.textContent='0–1';
+   const value=document.createElement('input');value.type='number';value.min='0';value.max='1';value.step='.01';value.value=Number.isFinite(Number(saved.value))?saved.value:initial;value.setAttribute('aria-label',title+' override value');
+   row.append(nameLabel,range,value);overrideGrid.append(row);materialFields[key]={check,value,initial};
+  }
+  const buildOverridePayload=()=>{
+   const readVal=({value,initial},fallback)=>{const raw=value.value.trim();if(!raw.length)return null;const n=Number(raw);return Number.isFinite(n)&&n>=0&&n<=1?n:fallback??initial;};
+   const prev=g.material_override||{};
+   const specVal=readVal(materialFields.specular,prev.specular?.value);
+   const roughVal=readVal(materialFields.roughness,prev.roughness?.value);
+   const metalVal=readVal(materialFields.metalness,prev.metalness?.value);
+   if(specVal===null||roughVal===null||metalVal===null)return null;
+   return {
+    enabled:master.checked,
+    specular:{enabled:materialFields.specular.check.checked,value:specVal},
+    roughness:{enabled:materialFields.roughness.check.checked,value:roughVal},
+    metalness:{enabled:materialFields.metalness.check.checked,value:metalVal}
+   };
+  };
+  let folOvTimer=null;
+  const syncOverrideControls=()=>{for(const control of Object.values(materialFields)){control.check.disabled=!master.checked;control.value.disabled=!master.checked||!control.check.checked;}};
+  const emitOverride=immediate=>{
+   const ov=buildOverridePayload();if(!ov)return;
+   g.material_override=ov;
+   window.applyFoliageMaterialOverride?.(g.object_id,ov);
+   clearTimeout(folOvTimer);
+   const persist=async()=>{
+    try{
+     const next=await post('/api/imported-scenes/'+current.id+'/foliage/'+g.id,{revision:current.revision,material_override:ov});
+     if(current&&next?.revision)current.revision=next.revision;
+    }catch(e){status(e.message);}
+   };
+   if(immediate)persist();else folOvTimer=setTimeout(persist,180);
+  };
+  master.addEventListener('change',()=>{if(master.checked)overridesOpen=true;syncOverrideFold();syncOverrideControls();emitOverride(true);});
+  for(const control of Object.values(materialFields)){
+   control.check.addEventListener('change',()=>{syncOverrideControls();emitOverride(true);});
+   control.value.addEventListener('input',()=>emitOverride(false));
+  }
+  syncOverrideFold();syncOverrideControls();card.append(overrideBox);
+
   const buttons=document.createElement('div');buttons.className='btn-row';
   const btn=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};
   btn('Object editor…',async()=>{
