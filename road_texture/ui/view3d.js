@@ -1103,7 +1103,8 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
     detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);if(result.active_level&&result.active_level!=='main')window.applyActiveProjectLevel?.(result);restoreHTMLImports();buildLamps([]);
-    plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
+    plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{for(const g of result.foliage||[])if(g.material_override?.enabled)plants?.applyMaterialOverride?.(g.object_id,g.material_override);if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
+    window.applyFoliageMaterialOverride=(oid,ov)=>{plants?.applyMaterialOverride?.(oid,ov);dropBakes();};
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
@@ -4559,7 +4560,7 @@ window.importedSceneIslands=(sceneId,key,frame)=>{if(!world||!importedScene?.id|
 let plantsRefresh=0;
 function refreshPlants(){clearTimeout(plantsRefresh);plantsRefresh=setTimeout(()=>{
   if(!world||!plants)return;
-  if(importedScene?.id){plants.clear();plants.importedScene(world,importedScene.id).catch(e=>note('Plants not added: '+e.message,true));}
+  if(importedScene?.id){plants.clear();plants.importedScene(world,importedScene.id).then(()=>{for(const g of importedScene?.foliage||[])if(g.material_override?.enabled)plants?.applyMaterialOverride?.(g.object_id,g.material_override);}).catch(e=>note('Plants not added: '+e.message,true));}
   else if(!roadPreview)plants.optimiseWorld(world).catch(e=>console.warn('Plants:',e));
 },400);}
 addEventListener('plants-changed',refreshPlants);
