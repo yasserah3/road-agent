@@ -776,8 +776,12 @@ export function buildWebHTML(state, libraries) {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Road Agent · Web scene</title>
 <style>
 *{box-sizing:border-box}
-:root{--hud-bg:linear-gradient(168deg,rgba(14,22,30,.90) 0%,rgba(8,14,21,.95) 100%);--hud-border:rgba(52,245,197,.26);--hud-accent:#34f5c5;--hud-accent-soft:rgba(52,245,197,.14);--hud-text:#f1f6fa;--hud-muted:#8fa8bc}
+:root{color-scheme:dark;--hud-bg:linear-gradient(168deg,rgba(14,22,30,.90) 0%,rgba(8,14,21,.95) 100%);--hud-border:rgba(52,245,197,.26);--hud-accent:#34f5c5;--hud-accent-soft:rgba(52,245,197,.14);--hud-text:#f1f6fa;--hud-muted:#8fa8bc}
 body{margin:0;background:#0b1118;color:var(--hud-text);font:13.5px/1.45 'Inter',system-ui,-apple-system,sans-serif;overflow:hidden}
+select{color-scheme:dark;background-color:#0e1822!important;color:#f1f6fa!important;border:1px solid rgba(52,245,197,.35)!important;border-radius:10px;padding-right:32px!important;appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5L6 6.5L11 1.5' stroke='%2334f5c5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center;cursor:pointer;transition:border-color .18s,background-color .18s}
+select:hover{border-color:rgba(52,245,197,.68)!important;background-color:#13212f!important}
+select option,select optgroup{background-color:#0d1620;color:#f1f6fa}
+select option:checked{background-color:#133534;color:#34f5c5}
 #viewport{position:fixed;inset:0}canvas{display:block;touch-action:none}
 header{position:fixed;top:14px;left:18px;right:18px;z-index:20;display:flex;align-items:center;flex-wrap:wrap;gap:10px;pointer-events:none}
 header>*{pointer-events:auto}
