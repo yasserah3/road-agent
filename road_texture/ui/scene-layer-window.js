@@ -25,7 +25,7 @@ export function filterSceneLayers(layers, query = '', role = '') {
  });
 }
 
-export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderMultiInspector, onSelectionChange}) {
+export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderFoliageInspector, renderMultiInspector, onSelectionChange}) {
  const host = document.createElement('section');host.id = 'sceneLayerWindow';host.hidden = true;
  host.setAttribute('role', 'dialog');host.setAttribute('aria-label', 'Scene layer explorer');
  host.innerHTML = `<header><strong>Scene layers</strong><div class="sl-hbtns"><button data-maximize aria-label="Maximize scene layers" title="Maximize / restore">⛶</button><button data-close aria-label="Close scene layers" title="Close">×</button></div></header><div class="sl-tools"><input data-search type="search" placeholder="Search objects or groups…" aria-label="Search scene layers"><select data-role aria-label="Filter object type"><option value="">All types</option></select><button data-collapse-all title="Collapse all groups">Collapse</button><button data-expand-all title="Expand all groups">Expand</button></div><div class="sl-columns"><span>Visible</span><span>Object / layer</span><span>Group</span><span>Frame</span></div><div data-rows role="tree" aria-label="Scene objects"></div><footer><button data-prev>Previous</button><span data-count role="status"></span><button data-next>Next</button></footer><div data-inspector class="sl-inspector"></div><p data-error role="alert"></p>`;
@@ -164,7 +164,7 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
     if (gCollapsed) continue;
 
     for (const layer of items) {
-     const row = document.createElement('div');row.className = 'sl-row';row.dataset.layer = layer.id;row.setAttribute('role', 'treeitem');row.setAttribute('aria-selected', String(!layer.isFoliage && selectedIds.has(layer.id)));
+     const row = document.createElement('div');row.className = 'sl-row';row.dataset.layer = layer.id;row.setAttribute('role', 'treeitem');row.setAttribute('aria-selected', String(selectedIds.has(layer.id)));
      const visible = document.createElement('input');visible.type = 'checkbox';visible.checked = layer.visible;visible.disabled = busy;visible.setAttribute('aria-label', 'Show ' + layer.name);
      visible.onchange = async () => {
       try {
@@ -177,12 +177,8 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
       }
      };
      const name = document.createElement('button');name.className = 'sl-name';name.textContent = layer.name;name.title = layer.name;name.disabled = busy;
-     if (layer.isFoliage) {
-      name.onclick = () => onFoliageOptimize?.(layer.raw);
-     } else {
-      name.onclick = e => onSelect(layer.id, e.shiftKey);
-      name.ondblclick = () => onFrame(layer.id);
-     }
+     name.onclick = e => onSelect(layer.id, !layer.isFoliage && e.shiftKey);
+     if (!layer.isFoliage) name.ondblclick = () => onFrame(layer.id);
      const type = document.createElement('span');type.textContent = gName;
      const action = document.createElement('button');
      if (layer.isFoliage) {
@@ -198,9 +194,12 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
   $('[data-count]').textContent = `${filtered.length ? page * pageSize + 1 : 0}–${Math.min(filtered.length, (page + 1) * pageSize)} of ${filtered.length} · ${combined.length} total${selectedIds.size > 1 ? ` · ${selectedIds.size} selected` : ''}`;
   $('[data-prev]').disabled = page === 0;$('[data-next]').disabled = (page + 1) * pageSize >= filtered.length;
   const inspector = $('[data-inspector]');inspector.replaceChildren();
-  const activeList = layers.filter(layer => selectedIds.has(layer.id));
-  if (activeList.length > 1 && renderMultiInspector) renderMultiInspector(activeList, inspector);
-  else if (activeList.length === 1) renderInspector(activeList[0], inspector);
+  const activeEntries = combined.filter(entry => selectedIds.has(entry.id));
+  const activeLayers = activeEntries.filter(e => !e.isFoliage);
+  const activeFoliage = activeEntries.filter(e => e.isFoliage);
+  if (activeLayers.length > 1 && renderMultiInspector) renderMultiInspector(activeLayers, inspector);
+  else if (activeLayers.length === 1) renderInspector(activeLayers[0], inspector);
+  else if (activeFoliage.length === 1 && renderFoliageInspector) renderFoliageInspector(activeFoliage[0].raw, inspector);
   if (busy) inspector.querySelectorAll('button,input,select').forEach(node => node.disabled = true);
  }
 
@@ -230,14 +229,17 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
   open(){host.hidden=false;paint();$('[data-search]').focus();},
   setLayers(value){
    layers=value||[];
-   const valid=new Set(layers.map(l=>l.id));
+   const valid=new Set(allEntries().map(l=>l.id));
    for(const id of [...selectedIds])if(!valid.has(id))selectedIds.delete(id);
    if(!valid.has(selected))selected=[...selectedIds][0]??null;
    paint();
-   onSelectionChange?.([...selectedIds]);
+   onSelectionChange?.([...selectedIds].filter(id=>!String(id).startsWith('foliage:')));
   },
   setFoliage(value){
    foliage=Array.isArray(value)?value:[];
+   const valid=new Set(allEntries().map(l=>l.id));
+   for(const id of [...selectedIds])if(!valid.has(id))selectedIds.delete(id);
+   if(!valid.has(selected))selected=[...selectedIds][0]??null;
    paint();
   },
   updateRow(id,patch={}){
@@ -263,14 +265,14 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
     selectedIds.clear();
     if(id!=null){selectedIds.add(id);selected=id;}else selected=null;
    }
-   const target=layers.find(l=>l.id===(selected??id));
+   const target=allEntries().find(l=>l.id===(selected??id));
    if(target){
     const r=normRole(target.role),g=normGroup(r,target.object_group);
     collapsedTypes.delete(r);collapsedGroups.delete(r+':'+g);
    }
    const filtered=filterSceneLayers(allEntries(),$('[data-search]').value,$('[data-role]').value),index=filtered.findIndex(l=>l.id===(selected??id));if(index>=0)page=Math.floor(index/pageSize);
    paint();
-   onSelectionChange?.([...selectedIds]);
+   onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
   },
   clearSelection(){selectedIds.clear();selected=null;paint();onSelectionChange?.([]);},
   getSelectedIds(){return [...selectedIds];},
