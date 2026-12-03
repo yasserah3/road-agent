@@ -181,6 +181,20 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   makeOffset('Move ΔY (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0],l.position[1]+d,l.position[2]]},{immediate:false});});
   makeOffset('Move ΔZ (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0],l.position[1],l.position[2]+d]},{immediate:false});});
   makeOffset('Rotate Δ (°)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{rotation_deg:(Number(l.rotation_deg)||0)+d},{immediate:false});});
+  const uniqueRoles=[...new Set(layers.map(l=>l.role==='street'?'layout':l.role))];
+  if(uniqueRoles.length===1){
+   const r=uniqueRoles[0],gWrap=document.createElement('label'),gSel=document.createElement('select');
+   gWrap.textContent='Object group (all selected)';gSel.className='scene-field';
+   const curGroups=[...new Set(layers.map(l=>l.object_group||defaultGroup(r)))];
+   if(curGroups.length>1)gSel.append(new Option('— Mixed groups —',''));
+   gSel.append(...groupOptions(r));
+   gSel.value=curGroups.length===1?curGroups[0]:'';
+   gSel.addEventListener('change',()=>{
+    if(!gSel.value)return;
+    for(const l of layers)applySingleLayerEdit(l,{object_group:gSel.value},{immediate:true});
+   });
+   gWrap.append(gSel);transforms.append(gWrap);
+  }
   card.append(transforms);
 
   const buttons=document.createElement('div');buttons.className='btn-row';
@@ -202,10 +216,15 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   const curGroup=layer.object_group||defaultGroup(curRole);
   const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;const summary=document.createElement('summary');summary.textContent=layer.name+' · '+(roleNames[curRole]||curRole)+(curGroup?' · '+groupLabel(curRole,curGroup):'');card.append(summary);
   const field=(label,value,type='text')=>{const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type=type;input.className='scene-field';if(type==='number')input.step='any';input.value=value;wrap.append(input);card.append(wrap);return input;};
-  const name=field('Object name',layer.name),label=document.createElement('label'),role=document.createElement('select');label.textContent='Object type';role.className='scene-field';role.append(...roles());role.value=curRole;label.append(role);card.append(label);
-  const gLabel=document.createElement('label'),objGroup=document.createElement('select');gLabel.textContent='Object group';objGroup.className='scene-field';objGroup.append(...groupOptions(curRole));objGroup.value=curGroup;gLabel.append(objGroup);card.append(gLabel);
+  const name=field('Object name',layer.name);
   const visibleWrap=document.createElement('label'),visible=document.createElement('input');visible.type='checkbox';visible.dataset.layerVisible='true';visible.checked=layer.visible;visibleWrap.append(visible,document.createTextNode(' Visible / included in export'));card.append(visibleWrap);
-  const transforms=document.createElement('div');transforms.className='scene-transform';const fields=['X (m)','Y (m)','Z (m)','Rotation (degrees)','Scale'].map((label,i)=>{const input=field(label,i<3?layer.position[i]:i===3?layer.rotation_deg:layer.scale,'number');transforms.append(input.parentElement);return input;});card.append(transforms);
+  const transforms=document.createElement('div');transforms.className='scene-transform';
+  const fields=['X (m)','Y (m)','Z (m)','Rotation (degrees)','Scale'].map((label,i)=>{const input=field(label,i<3?layer.position[i]:i===3?layer.rotation_deg:layer.scale,'number');transforms.append(input.parentElement);return input;});
+  const gLabel=document.createElement('label'),objGroup=document.createElement('select');
+  gLabel.textContent='Object group';objGroup.className='scene-field';objGroup.setAttribute('aria-label','Object group');
+  objGroup.append(...groupOptions(curRole));objGroup.value=curGroup;
+  gLabel.append(objGroup);transforms.append(gLabel);
+  card.append(transforms);
   // These controls belong to the selected Scene Layer object, not the shared source material.
   const savedOverride=layer.material_override||{};
   const overrideBox=document.createElement('div');overrideBox.className='scene-material-overrides';
@@ -250,17 +269,11 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
 
   name.addEventListener('input',()=>{
    const nextName=name.value.trim()||layer.name;
-   summary.textContent=nextName+' · '+(roleNames[role.value]||role.value)+' · '+groupLabel(role.value,objGroup.value);
+   summary.textContent=nextName+' · '+(roleNames[curRole]||curRole)+' · '+groupLabel(curRole,objGroup.value);
    applySingleLayerEdit(layer,{name:nextName},{immediate:false});
   });
-  role.addEventListener('change',()=>{
-   objGroup.replaceChildren(...groupOptions(role.value));
-   const nextGroup=defaultGroup(role.value);objGroup.value=nextGroup;
-   summary.textContent=layer.name+' · '+(roleNames[role.value]||role.value)+' · '+groupLabel(role.value,nextGroup);
-   applySingleLayerEdit(layer,{role:role.value,object_group:nextGroup},{immediate:true});
-  });
   objGroup.addEventListener('change',()=>{
-   summary.textContent=layer.name+' · '+(roleNames[role.value]||role.value)+' · '+groupLabel(role.value,objGroup.value);
+   summary.textContent=layer.name+' · '+(roleNames[curRole]||curRole)+' · '+groupLabel(curRole,objGroup.value);
    applySingleLayerEdit(layer,{object_group:objGroup.value},{immediate:true});
   });
   visible.addEventListener('change',()=>applySingleLayerEdit(layer,{visible:visible.checked},{immediate:true}));
