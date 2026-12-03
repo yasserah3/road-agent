@@ -208,8 +208,12 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
     return best;
   }
 
+  function fieldByObjectId(oid) {
+    return fields.find(f => f.template?.userData?.rta_foliage?.object_id === oid) || null;
+  }
+
   return {
-    optimiseWorld, importedScene, clear, pick,
+    optimiseWorld, importedScene, clear, pick, fieldByObjectId,
     update(camera) {
       // a field whose world was replaced (another scene opened) goes with it
       for (let i = fields.length - 1; i >= 0; i--) {

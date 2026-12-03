@@ -36,6 +36,7 @@ const waterTextures=new Set();
 // the top of the map north. Everything is bundled in ui/vendor, so it works offline.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from './gltf-loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -5117,9 +5118,114 @@ window.highlightSceneLayers=(ids=[])=>{
  if(group.children.length){scene.add(group);selectionHighlightGroup=group;}
 };
 
+let sceneTransformMode='select',sceneTransformControls=null,sceneGizmoProxy=null,sceneGizmoDrag=null;
+function ensureSceneTransformControls(){
+ if(sceneTransformControls||!scene||!camera||!renderer?.domElement)return sceneTransformControls;
+ sceneGizmoProxy=new THREE.Object3D();sceneGizmoProxy.name='_sceneGizmoProxy';sceneGizmoProxy.userData.rta_runtime=true;scene.add(sceneGizmoProxy);
+ sceneTransformControls=new TransformControls(camera,renderer.domElement);
+ sceneTransformControls.setSpace('world');
+ const helper=sceneTransformControls.getHelper();helper.name='_sceneTransformGizmo';helper.userData.rta_runtime=true;scene.add(helper);
+ sceneTransformControls.addEventListener('dragging-changed',e=>{
+  if(controls)controls.enabled=!e.value;
+  if(e.value){
+   const selIds=importedSceneUI.selectedIds||[];
+   const selOne=importedSceneUI.selected;
+   if(selOne&&String(selOne).startsWith('foliage:')){
+    const fid=String(selOne).slice(8),grp=(importedScene?.foliage||[]).find(g=>g.id===fid);
+    const entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
+    if(entry?.template){
+     const t=entry.template;
+     sceneGizmoDrag={kind:'foliage',template:t,grp,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
+    }
+   }else{
+    const ids=selIds.length?selIds:(selOne?[selOne]:[]);
+    const snaps=[];
+    for(const id of ids){
+     const lyr=importedScene?.layers?.find(l=>l.id===id);
+     if(lyr)snaps.push({id,position:[...(lyr.position||[0,0,0])],rotation_deg:Number(lyr.rotation_deg)||0,scale:Number(lyr.scale)||1});
+    }
+    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone()};
+   }
+  }else if(sceneGizmoDrag){
+   const d=sceneGizmoDrag;sceneGizmoDrag=null;
+   if(d.kind==='layers'){
+    for(const s of d.snaps){
+     const cur=importedScene?.layers?.find(l=>l.id===s.id);
+     if(cur)importedSceneUI.applyLayerEdit?.(s.id,{position:[...cur.position],rotation_deg:cur.rotation_deg,scale:cur.scale},{immediate:true});
+    }
+    const prevSnaps=d.snaps.map(s=>({...s,position:[...s.position]}));
+    window.__rtaUndo?.push(()=>{for(const s of prevSnaps)importedSceneUI.applyLayerEdit?.(s.id,{position:[...s.position],rotation_deg:s.rotation_deg,scale:s.scale},{immediate:true});window.syncSceneTransformGizmo?.();});
+   }else if(d.kind==='foliage'&&d.template){
+    const t=d.template,op=d.origPos.clone(),or=d.origRot.clone(),os=d.origScale.clone();
+    window.__rtaUndo?.push(()=>{t.position.copy(op);t.rotation.copy(or);t.scale.copy(os);t.updateMatrixWorld(true);sunCascades?.refresh?.();window.syncSceneTransformGizmo?.();});
+    sunCascades?.refresh?.();
+   }
+   window.syncSceneTransformGizmo?.();
+  }
+ });
+ sceneTransformControls.addEventListener('objectChange',()=>{
+  const d=sceneGizmoDrag;if(!d)return;
+  if(d.kind==='layers'){
+   const dx=sceneGizmoProxy.position.x-d.proxyPos.x,dy=sceneGizmoProxy.position.y-d.proxyPos.y,dz=sceneGizmoProxy.position.z-d.proxyPos.z;
+   const dDeg=(sceneGizmoProxy.rotation.y-d.proxyRotY)*180/Math.PI;
+   const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
+   const sAvg=Math.max(0.001,(sx+sy+sz)/3);
+   for(const s of d.snaps){
+    if(sceneTransformMode==='translate')importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+dx,s.position[1]+dy,s.position[2]+dz]},{immediate:false});
+    else if(sceneTransformMode==='rotate')importedSceneUI.applyLayerEdit?.(s.id,{rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+    else if(sceneTransformMode==='scale')importedSceneUI.applyLayerEdit?.(s.id,{scale:Math.max(0.0001,Math.min(10000,s.scale*sAvg))},{immediate:false});
+   }
+  }else if(d.kind==='foliage'&&d.template){
+   const t=d.template;
+   if(sceneTransformMode==='translate'){
+    t.position.set(d.origPos.x+(sceneGizmoProxy.position.x-d.proxyPos.x),d.origPos.y+(sceneGizmoProxy.position.y-d.proxyPos.y),d.origPos.z+(sceneGizmoProxy.position.z-d.proxyPos.z));
+   }else if(sceneTransformMode==='rotate'){
+    t.rotation.set(d.origRot.x,d.origRot.y+(sceneGizmoProxy.rotation.y-d.proxyRotY),d.origRot.z);
+   }else if(sceneTransformMode==='scale'){
+    const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
+    t.scale.set(Math.max(0.05,d.origScale.x*sx),Math.max(0.05,d.origScale.y*sy),Math.max(0.05,d.origScale.z*sz));
+   }
+   t.updateMatrixWorld(true);
+  }
+ });
+ return sceneTransformControls;
+}
+window.syncSceneTransformGizmo=()=>{
+ if(!sceneTransformControls&&sceneTransformMode==='select')return;
+ const tc=ensureSceneTransformControls();
+ if(!tc||!world||!importedScene||sceneTransformMode==='select'){tc?.detach();return;}
+ const selOne=importedSceneUI.selected,selIds=importedSceneUI.selectedIds||[];
+ if(selOne&&String(selOne).startsWith('foliage:')){
+  const fid=String(selOne).slice(8),grp=(importedScene.foliage||[]).find(g=>g.id===fid);
+  const entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
+  if(!entry?.template){tc.detach();return;}
+  const box=new THREE.Box3();
+  if(entry.field?.bounds&&!entry.field.bounds.isEmpty()){
+   box.copy(entry.field.bounds).applyMatrix4(entry.template.matrixWorld);
+  }else{
+   box.setFromObject(entry.template);
+  }
+  const c=box.isEmpty()?entry.template.position.clone():box.getCenter(new THREE.Vector3());
+  sceneGizmoProxy.position.copy(c);sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
+  tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
+  return;
+ }
+ const ids=new Set((selIds.length?selIds:(selOne?[selOne]:[])).filter(x=>!String(x).startsWith('foliage:')));
+ if(!ids.size){tc.detach();return;}
+ const box=new THREE.Box3();
+ world.traverse(n=>{const cid=n.userData.road_object?.copy_id;if(cid&&ids.has(cid))box.expandByObject(n);});
+ if(box.isEmpty()){tc.detach();return;}
+ sceneGizmoProxy.position.copy(box.getCenter(new THREE.Vector3()));sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
+ tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
+};
+window.setSceneTransformMode=mode=>{
+ sceneTransformMode=['select','translate','rotate','scale'].includes(mode)?mode:'select';
+ window.syncSceneTransformGizmo();
+};
+
 let importedPickStart=null;
-document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0)importedPickStart=[e.clientX,e.clientY];});
-document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS')return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const meshHit=ray.intersectObject(world,true)[0]||null;const folHit=plants?.pick?.(ray.ray)||null;if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){const grp=(importedScene.foliage||[]).find(g=>g.object_id===folHit.object_id);if(grp){importedSceneUI.select('foliage:'+grp.id,false);hideInfoCard();if(selectionHighlightGroup){selectionHighlightGroup.traverse(c=>{c.geometry?.dispose();c.material?.dispose();});selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;}const b=new THREE.Box3().setFromCenterAndSize(folHit.center,new THREE.Vector3(folHit.radius*1.6,folHit.height||folHit.radius*2,folHit.radius*1.6));const g=new THREE.Group();g.name='_selectionHelpers';const h=new THREE.Box3Helper(b,0x4ade80);h.renderOrder=20;g.add(h);scene.add(g);selectionHighlightGroup=g;note('Selected foliage: '+grp.name+'. Open Scene layers to edit properties or open Object editor.');return;}}let n=meshHit?.object;while(n&&!n.userData.road_object)n=n.parent;if(n&&n.userData.road_object.object_group==='surrounding'){if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}return;}if(n){importedSceneUI.select(n.userData.road_object.copy_id,e.shiftKey);const count=importedSceneUI.selectedIds?.length||1;note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+n.userData.road_object.name+'. Hold Shift+click to select multiple objects.');if(!floorView&&count===1)showBuildingCard(n.userData.road_object);else hideInfoCard();}else if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}});
+document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!sceneTransformControls?.dragging)importedPickStart=[e.clientX,e.clientY];});
+document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS'||sceneTransformControls?.dragging)return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const meshHit=ray.intersectObject(world,true)[0]||null;const folHit=plants?.pick?.(ray.ray)||null;if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){const grp=(importedScene.foliage||[]).find(g=>g.object_id===folHit.object_id);if(grp){importedSceneUI.select('foliage:'+grp.id,false);hideInfoCard();if(selectionHighlightGroup){selectionHighlightGroup.traverse(c=>{c.geometry?.dispose();c.material?.dispose();});selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;}const entry=plants?.fieldByObjectId?.(grp.object_id);const b=(grp.count>1&&entry?.field?.bounds&&!entry.field.bounds.isEmpty())?entry.field.bounds.clone().applyMatrix4(entry.template.matrixWorld):new THREE.Box3().setFromCenterAndSize(folHit.center,new THREE.Vector3(folHit.radius*1.6,folHit.height||folHit.radius*2,folHit.radius*1.6));const g=new THREE.Group();g.name='_selectionHelpers';const h=new THREE.Box3Helper(b,0x4ade80);h.renderOrder=20;g.add(h);scene.add(g);selectionHighlightGroup=g;note(grp.count>1?`Selected foliage scatter layer: ${grp.name} (${grp.count} copies). Use Move/Rotate/Scale gizmo to transform the whole scatter layer.`:`Selected individual plant: ${grp.name}. Use Move/Rotate/Scale gizmo or open Scene layers.`);return;}}let n=meshHit?.object;while(n&&!n.userData.road_object)n=n.parent;if(n&&n.userData.road_object.object_group==='surrounding'){if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}return;}if(n){importedSceneUI.select(n.userData.road_object.copy_id,e.shiftKey);const count=importedSceneUI.selectedIds?.length||1;note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+n.userData.road_object.name+'. Hold Shift+click to select multiple objects.');if(!floorView&&count===1)showBuildingCard(n.userData.road_object);else hideInfoCard();}else if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}});
 addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
