@@ -240,6 +240,7 @@ export function lookPanel(pass, changed, getSkyContext = null){
   const host = $('#lookSliders');
   if(!host) return;
   let looks = [], luts = [], chosen = 'p:neutral', base = null, loaded = false;
+  let activeSavedId = null, dirty = false;
   let byContext = {};
   try{ byContext = JSON.parse(localStorage.getItem(KEEP_CTX) || '{}') || {}; }catch(e){ byContext = {}; }
   const keepCtx = () => { try{ localStorage.setItem(KEEP_CTX, JSON.stringify(byContext)); }catch(e){} };
@@ -279,9 +280,11 @@ export function lookPanel(pass, changed, getSkyContext = null){
     $('#lookLut').value = cur.lut || '';
     $('#lk_lut_mix').disabled = !cur.lut;
     $('#lookPreset').value = [...$('#lookPreset').options].some(o => o.value === chosen) ? chosen : 'custom';
-    const mine = chosen.startsWith('u:') && looks.find(l => 'u:' + l.id === chosen);
+    const mine = (chosen.startsWith('u:') && looks.find(l => 'u:' + l.id === chosen)) || (activeSavedId && looks.find(l => l.id === activeSavedId));
     $('#btnLookDelete').disabled = !mine;
     if(mine && !$('#lookName').value) $('#lookName').value = mine.name;
+    const saveBtn = $('#btnLookSave');
+    if(saveBtn) saveBtn.textContent = dirty ? 'Save *' : 'Save';
     $('#btnLutDelete').disabled = !(cur.lut && luts.find(l => l.id === cur.lut && l.source === 'yours'));
   }
 
@@ -324,6 +327,8 @@ export function lookPanel(pass, changed, getSkyContext = null){
     if(!s) return;
     cur = { ...NEUTRAL, ...s };
     base = name;
+    activeSavedId = kind === 'u' ? id : null;
+    dirty = false;
     $('#lookName').value = kind === 'u' ? name : '';
     if(!opts.fromSync && kind === 'u'){
       const ctx = activeSkyCtx();
@@ -372,9 +377,17 @@ export function lookPanel(pass, changed, getSkyContext = null){
     if(cur.lut && !luts.find(l => l.id === cur.lut)) cur.lut = null;
   }
 
-  // a slider or colour moved: the look is now custom (based on the last one picked)
+  // a slider or colour moved: mark unsaved changes while remembering the active saved look
   const edited = () => {
-    if(chosen !== 'custom'){ base = base || 'Neutral'; chosen = 'custom'; note(`Custom, from ${base}. Save keeps it.`); }
+    dirty = true;
+    const activeSaved = activeSavedId ? looks.find(l => l.source === 'yours' && l.id === activeSavedId) : null;
+    if(activeSaved){
+      chosen = 'custom';
+      note(`Unsaved changes to "${activeSaved.name}" — click Save to update it.`, true);
+    }else if(chosen !== 'custom'){
+      base = base || 'Neutral'; chosen = 'custom';
+      note(`Unsaved custom changes (from ${base}) — click Save to keep it.`, true);
+    }
     apply();
   };
   for(const [key, , , , k] of SLIDERS){
@@ -390,30 +403,34 @@ export function lookPanel(pass, changed, getSkyContext = null){
   $('#btnLookReset').addEventListener('click', () => pick('p:neutral'));
 
   $('#btnLookSave').addEventListener('click', async () => {
-    const name = $('#lookName').value.trim() || `My look ${looks.filter(l => l.source === 'yours').length + 1}`;
+    const activeSaved = activeSavedId ? looks.find(l => l.source === 'yours' && l.id === activeSavedId) : null;
+    const rawName = $('#lookName').value.trim();
+    const name = rawName || (activeSaved ? activeSaved.name : `My look ${looks.filter(l => l.source === 'yours').length + 1}`);
     const skyContext = activeSkyCtx();
-    // the same name as the saved look picked: that look is updated
-    const same = chosen.startsWith('u:') ? looks.find(l => 'u:' + l.id === chosen && l.name === name) : null;
+    // If editing an existing saved look and keeping its name, update that exact look in place
+    const sameActive = activeSaved && activeSaved.name === name ? activeSaved : null;
     const prior = looks.find(l => l.source === 'yours' && l.name === name);
+    const target = sameActive || prior || null;
     const r = await fetch('/api/looks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, settings: cur, id: (same || prior || {}).id, sky_context: skyContext }) });
+      body: JSON.stringify({ name, settings: cur, id: target ? target.id : undefined, sky_context: skyContext }) });
     if(!r.ok){ note('Could not save the look: ' + (await r.text()), true); return; }
     const lk = await r.json();
     await load();
-    chosen = 'u:' + lk.id; base = lk.name; $('#lookName').value = lk.name;
+    chosen = 'u:' + lk.id; base = lk.name; activeSavedId = lk.id; dirty = false;
+    $('#lookName').value = lk.name;
     if(skyContext){ byContext[skyContext] = lk.id; keepCtx(); }
-    note(`Saved as "${lk.name}"${skyContext ? ' for this sky' : ''} in your workspace (looks folder).`);
+    note(`${target ? 'Updated' : 'Saved'} "${lk.name}"${skyContext ? ' for this sky' : ''}.`);
     show(); keep();
   });
 
   $('#btnLookDelete').addEventListener('click', async () => {
-    const l = looks.find(x => 'u:' + x.id === chosen);
+    const l = looks.find(x => 'u:' + x.id === chosen) || (activeSavedId ? looks.find(x => x.id === activeSavedId) : null);
     if(!l) return;
     await fetch('/api/looks/' + l.id, { method: 'DELETE' });
     for(const k of Object.keys(byContext)) if(byContext[k] === l.id) delete byContext[k];
     keepCtx();
     await load();
-    chosen = 'custom'; $('#lookName').value = '';
+    chosen = 'custom'; activeSavedId = null; dirty = false; $('#lookName').value = '';
     note(`Deleted "${l.name}". The picture keeps its settings until you pick another look.`);
     show(); keep();
   });

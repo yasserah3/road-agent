@@ -141,7 +141,7 @@ def read_lut(name, raw):
 # ------------------------------------------------------------------ storage
 SETTINGS = ("film", "exposure", "contrast", "brightness", "highlights", "shadows", "saturation", "warmth", "tint",
             "split", "split_shadows", "split_highlights", "fade", "vignette", "sharpen", "grain", "glow",
-            "lut", "lut_mix")
+            "shafts", "lut", "lut_mix")
 
 
 def clean_settings(p):
