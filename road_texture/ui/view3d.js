@@ -50,7 +50,7 @@ import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
 import {buildWebPackage,splitWebPackageMeshes} from './web-package.js';
 import {setupWebPublishPanel} from './web-publish-ui.js';
-import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, embedPropertyImages, embedFloorViews, embedBakedLight,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
+import { captureWebScene, loadWebLibraries, stillRenderLibraries, buildWebHTMLBlob, downloadWebHTML, pickExportSaveFile, embedPropertyImages, embedFloorViews, embedBakedLight,unpackImages,packWebMeshes,unpackMeshes } from './web-export.js';
 import { packPhoneMeshes, lightenForPhone, phoneImageLimit, phoneMemoryMB, PHONE_MEMORY } from './web-mobile-lite.js';
 import { bakePhoneLight, bakeTargets, bakedCopy, sceneFingerprint, previewBake, BUDGETS as PHONE_BAKE_BUDGETS, DESKTOP_BUDGETS as DESKTOP_BAKE_BUDGETS, PAGE as PHONE_PAGE } from './phone-bake.js';
 import { captureBakedLight,restoreBakedLight } from './web-lighting.js';
@@ -3670,6 +3670,13 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
   if (PATCHES && (!PATCHES.finished || [...PATCHES.items.values()].some(it => it.state !== 'ready' || !it.url))) {
     status.textContent = 'Wait until every map patch has finished building successfully before exporting.'; return;
   }
+  const folderMode = !forMobile && $('#webExportMode')?.value === 'folder';
+  const suggestedFile = forMobile ? (projectName + fileSuffix + '.html') : (folderMode ? (projectName + '.zip') : (projectName + '.html'));
+  let saveHandle = null;
+  if (!(forMobile && webPublish.wantsURL()) && typeof window.showSaveFilePicker === 'function') {
+    saveHandle = await pickExportSaveFile(suggestedFile);
+    if (saveHandle === 'cancelled') { status.textContent = 'Export cancelled.'; return; }
+  }
   busy = true; webExporting = true; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
   document.getElementById('webExportSizeReport')?.remove();document.getElementById('webExportMobileDownload')?.remove();
@@ -3848,7 +3855,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
       const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+fileSuffix+'.html',mb=(phone.size/1048576).toFixed(1);
       const phoneNote=(useBake?'Baked light: used (the sun stays live). ':'')+phoneSummary(lite,phone.size);
       if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
-      else{downloadWebHTML(phone,file);status.textContent=`${textureNote}Mobile page downloaded: ${file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
+      else{const mode=await downloadWebHTML(phone,file,saveHandle);status.textContent=`${textureNote}Mobile page ${mode==='saved'?'saved':'downloaded'}: ${saveHandle?.name||file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
       return;
     }
     const folder=$('#webExportMode').value==='folder';
@@ -3858,12 +3865,12 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     let phoneNote='';
     if(!folder&&mobile){const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});lite.stillRender=stillPhone;html.mobile=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});phoneNote=' '+phoneSummary(lite,html.mobile.size);}
     const desktopFile=projectName+'.html',mobileFile=projectName+'-mobile.html';
-    downloadWebHTML(html,folder?projectName+'.zip':desktopFile);
-    // single file: the mobile page as a second download; browsers may block a second download nobody
-    // clicked (Chrome asks once), so a button to download it stays as well
-    if(!folder&&html.mobile){setTimeout(()=>downloadWebHTML(html.mobile,mobileFile),1200);const phone=document.createElement('button');phone.id='webExportMobileDownload';phone.className='btn secondary';phone.textContent=`Mobile file not downloaded? Download ${mobileFile} (${(html.mobile.size/1048576).toFixed(1)} MB)`;phone.onclick=()=>downloadWebHTML(html.mobile,mobileFile);status.after(phone);}
-    const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Download export size report';
-    reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=projectName+'-export-report.json';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);};
+    const outFile=folder?projectName+'.zip':desktopFile;
+    await downloadWebHTML(html,outFile,saveHandle);
+    // single file: the mobile page as a second save; clicking the button opens the Explorer Save dialog too
+    if(!folder&&html.mobile){const phone=document.createElement('button');phone.id='webExportMobileDownload';phone.className='btn secondary';phone.textContent=`Save mobile file: ${mobileFile} (${(html.mobile.size/1048576).toFixed(1)} MB)…`;phone.onclick=()=>downloadWebHTML(html.mobile,mobileFile);status.after(phone);if(!saveHandle)setTimeout(()=>downloadWebHTML(html.mobile,mobileFile),1200);}
+    const reportButton=document.createElement('button');reportButton.id='webExportSizeReport';reportButton.className='btn secondary';reportButton.textContent='Save export size report…';
+    reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'});downloadWebHTML(blob,projectName+'-export-report.json');};
     status.after(reportButton);
     status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects). ${folder?`Extract ${projectName}.zip, then open ${desktopFile}. Objects load progressively.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.${phoneNote}`):''}${chainPhone?` Mobile: ${mobileFile} comes next, with its own light choice (see Mobile version below).`:''}${useBake?' Baked light: used (the sun stays live).':''} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {

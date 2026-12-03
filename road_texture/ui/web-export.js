@@ -826,9 +826,40 @@ export async function buildWebHTMLBlob(state,libraries,progress=()=>{},options={
   return blob;
 }
 
-export function downloadWebHTML(html,filename='road-scene.html') {
-  const url = URL.createObjectURL(html instanceof Blob?html:new Blob([html], {type: 'text/html;charset=utf-8'}));
+export async function pickExportSaveFile(filename = 'road-scene.html') {
+  if (typeof window === 'undefined' || typeof window.showSaveFilePicker !== 'function') return null;
+  const isZip = /\.zip$/i.test(filename);
+  const isJson = /\.json$/i.test(filename);
+  const types = isZip
+    ? [{description: 'ZIP archive', accept: {'application/zip': ['.zip']}}]
+    : isJson
+      ? [{description: 'JSON file', accept: {'application/json': ['.json']}}]
+      : [{description: 'HTML web scene', accept: {'text/html': ['.html']}}];
+  try {
+    return await window.showSaveFilePicker({id: 'rta-web-export', suggestedName: filename, types});
+  } catch (error) {
+    if (error && error.name === 'AbortError') return 'cancelled';
+    return null;
+  }
+}
+
+export async function downloadWebHTML(html, filename = 'road-scene.html', saveHandle = null) {
+  const blob = html instanceof Blob ? html : new Blob([html], {type: 'text/html;charset=utf-8'});
+  let handle = saveHandle;
+  if (!handle && typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+    const picked = await pickExportSaveFile(filename);
+    if (picked === 'cancelled') return 'cancelled';
+    if (picked) handle = picked;
+  }
+  if (handle && typeof handle.createWritable === 'function') {
+    const writable = await handle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return 'saved';
+  }
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a'); link.href = url; link.download = filename;
   document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'downloaded';
 }
