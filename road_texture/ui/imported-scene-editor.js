@@ -141,12 +141,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  const layerWindow=createSceneLayerWindow({
   onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();},onFrame:frameLayer,
   onVisibility:async(id,visible)=>{const lyr=current?.layers?.find(l=>l.id===id);if(lyr)applySingleLayerEdit(lyr,{visible},{immediate:true});},
+  onFoliageVisibility:async(gid,visible)=>{if(!current?.id)return;await show(await post('/api/imported-scenes/'+current.id+'/foliage/'+gid,{revision:current.revision,visible}),true);},
+  onFoliageOptimize:async g=>{const entries=await plantEntries();const plant=entries.get(g.id);optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);},
   onSelectionChange:ids=>window.highlightSceneLayers?.(ids),
   renderInspector:renderLayerInspector,
   renderMultiInspector
  });
  $('openSceneLayers').onclick=()=>layerWindow.open();
- function renderLayers(){renderPlants();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setLayers(layers);$('importedSceneLayerCount').textContent=layers.length+' objects · use Scene layers to select, hide or edit.';}
+ function renderLayers(){renderPlants();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setFoliage(current?.foliage||[]);layerWindow.setLayers(layers);const folCount=(current?.foliage||[]).length;$('importedSceneLayerCount').textContent=layers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';}
  function renderMultiInspector(layers,list){
   const card=document.createElement('details');card.open=true;
   const summary=document.createElement('summary');summary.textContent=`${layers.length} objects selected (Shift+click to toggle)`;card.append(summary);
