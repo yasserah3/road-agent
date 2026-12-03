@@ -81,20 +81,29 @@ export function createProjectLevelsPanel({
     request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 
   let busy = false;
+  const setNote = text => { const el = panel.querySelector('[data-note]'); if (el && text) el.textContent = text; };
   const setBusy = v => {
-    busy = v;
-    panel.querySelectorAll('button').forEach(b => { b.disabled = v; });
+    busy = !!v;
+    panel.querySelectorAll('button').forEach(b => { b.disabled = busy; });
   };
 
   async function activateLevel(lvId) {
     const scene = getScene();
-    if (!scene?.id || busy || scene.active_level === lvId) return;
+    if (!scene?.id || busy) return;
+    if (scene.active_level === lvId) {
+      await onDocUpdated(scene);
+      return;
+    }
     setBusy(true);
+    setNote('Switching level…');
     try {
       const next = await post(`/api/imported-scenes/${scene.id}/levels/${lvId}/activate`, {});
       await onDocUpdated(next);
-      onStatus(`Switched to level “${next.levels?.find(x => x.id === next.active_level)?.name || lvId}”.`);
+      const lvName = next.levels?.find(x => x.id === next.active_level)?.name || lvId;
+      setNote(`Active level: ${lvName}.`);
+      onStatus(`Switched to level “${lvName}”.`);
     } catch (e) {
+      setNote(`Could not switch level: ${e.message}`);
       onStatus(e.message);
     } finally {
       setBusy(false);

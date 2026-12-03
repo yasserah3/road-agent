@@ -151,7 +151,13 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  });
  levelsPanel=createProjectLevelsPanel({
   insertAfter:panel,request,getScene:()=>current,getSkies,
-  onDocUpdated:doc=>show(doc,true),
+  onDocUpdated:async doc=>{
+   dirtyLayers.clear();clearTimeout(saveTimer);
+   current=doc;selectedLayer=null;
+   layerWindow.clearSelection();
+   renderLayers();
+   window.applyActiveProjectLevel?.(doc);
+  },
   onLevelRules,
   onStatus:status
  });

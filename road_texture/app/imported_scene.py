@@ -350,10 +350,10 @@ def register(app,work,objects,lock,meta_for,mem=None):
         levels=ensure_levels(doc);active_lv=get_level(doc)
         active_items=resolve_level_items(doc,active_lv)
         plain={k:v for k,v in doc.items() if k not in ('foliage','removed_foliage','foliage_edits','levels','active_level')}
-        plain['items']=active_items
         plain['revision']=doc['revision']-int(doc.get('foliage_edits',0))
         out=render_scene(root/doc['id'],objects,plain,meta_for);out['revision']=doc['revision']
         out['items']=active_items
+        out['layers']=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in active_items]
         out['foliage']=resolve_level_foliage(doc,active_lv)
         out['active_level']=active_lv['id']
         out['levels']=[{
