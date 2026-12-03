@@ -891,14 +891,15 @@ function hdriTime(h){
 async function useSky(id, render = true){
   SKY.id = id; saveSky(); showSky();
   if(!webSkiesTouched)showWebSkyChoices();
-  if(!renderer) return;
+  if(!renderer){ lookApi?.syncForContext?.(currentSkyContext()); return; }
   if(id === 'physical'){
     if(time === 'hdri') setTime('day', render);
+    lookApi?.syncForContext?.(currentSkyContext());
     return;
   }
   const e = skyList.find(x => x.id === id);
-  if(!e){ skyNoteText('That sky is not in the list any more: back to the physical sky.', true); SKY.id = 'physical'; saveSky(); showSky(); return; }
-  if(hdri && hdri.id === id){ TIMES.hdri = hdriTime(hdri); setTime('hdri', render); return; }
+  if(!e){ skyNoteText('That sky is not in the list any more: back to the physical sky.', true); SKY.id = 'physical'; saveSky(); showSky(); lookApi?.syncForContext?.(currentSkyContext()); return; }
+  if(hdri && hdri.id === id){ TIMES.hdri = hdriTime(hdri); setTime('hdri', render); lookApi?.syncForContext?.(currentSkyContext()); return; }
   const token = {};
   hdriLoading = token;
   skyNoteText(`Loading ${e.name}…`);
@@ -911,6 +912,7 @@ async function useSky(id, render = true){
     setTime('hdri', render);
     dropHdri(old);
     showSky();
+    lookApi?.syncForContext?.(currentSkyContext());
   }catch(err){
     console.error('HDRI sky:', err);
     if(hdriLoading === token) hdriLoading = null;
@@ -4176,7 +4178,8 @@ $('#gndAuto').addEventListener('change', () => {
 $('#gndColour').addEventListener('input', () => { GROUND.colour = $('#gndColour').value; groundChanged(); });
 $('#btnGndReset').addEventListener('click', () => { Object.assign(GROUND, GROUND_DEFAULT); showGround(); groundChanged(); });
 // the Look panel: a change shows at once, in the live view and the photo alike (no new render)
-const lookApi = lookPanel(look, () => { if(bloomFrom) setBloom(...bloomFrom); });
+const currentSkyContext = () => SKY.id === 'physical' ? ('physical:' + (time === 'hdri' ? 'day' : (time || 'day'))) : ('hdri:' + SKY.id);
+const lookApi = lookPanel(look, () => { if(bloomFrom) setBloom(...bloomFrom); }, currentSkyContext);
 // its depth of field: kept in this browser; the photo is traced again with a new setting
 // the slider: f/0.005 to f/22 evenly in stops (below f/1, more than a real lens: a whole street
 // looks like a model, the miniature look)
@@ -4262,6 +4265,7 @@ $('#photoDenoise').addEventListener('change', () => {
 document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('click', () => {
   if(SKY.id !== 'physical'){ SKY.id = 'physical'; saveSky(); hdriLoading = null; showSky(); }
   if(renderer) setTime(b.dataset.time3d); else time = b.dataset.time3d;
+  lookApi?.syncForContext?.(currentSkyContext());
 }));
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}

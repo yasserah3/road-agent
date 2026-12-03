@@ -233,12 +233,17 @@ const SLIDERS = [
 ];
 const signed = v => (v > 0 ? '+' : '') + Math.round(v * 100);
 const KEEP = 'rta.view3d.look';
+const KEEP_CTX = 'rta.view3d.look.byContext';
 
-export function lookPanel(pass, changed){
+export function lookPanel(pass, changed, getSkyContext = null){
   const $ = s => document.querySelector(s);
   const host = $('#lookSliders');
   if(!host) return;
-  let looks = [], luts = [], chosen = 'p:neutral', base = null;
+  let looks = [], luts = [], chosen = 'p:neutral', base = null, loaded = false;
+  let byContext = {};
+  try{ byContext = JSON.parse(localStorage.getItem(KEEP_CTX) || '{}') || {}; }catch(e){ byContext = {}; }
+  const keepCtx = () => { try{ localStorage.setItem(KEEP_CTX, JSON.stringify(byContext)); }catch(e){} };
+  const activeSkyCtx = () => { try{ return typeof getSkyContext === 'function' ? (getSkyContext() || null) : null; }catch(e){ return null; } };
   const lutCache = new Map();
   // the sliders, made from the list above
   for(const [key, label, min, max, , , title] of SLIDERS){
@@ -310,7 +315,7 @@ export function lookPanel(pass, changed){
     if(changed) changed(cur);
   }
 
-  function pick(value){
+  function pick(value, opts = {}){
     chosen = value;
     const [kind, id] = [value.slice(0, 1), value.slice(2)];
     let s = null, name = '';
@@ -320,9 +325,28 @@ export function lookPanel(pass, changed){
     cur = { ...NEUTRAL, ...s };
     base = name;
     $('#lookName').value = kind === 'u' ? name : '';
-    note(kind === 'p' ? `${name}: a built-in look. Change anything, then Save to keep it as your own.`
-                      : `${name}: ${kind === 'u' ? 'your saved look' : 'a look that came with the program'}.`);
+    if(!opts.fromSync && kind === 'u'){
+      const ctx = activeSkyCtx();
+      if(ctx){ byContext[ctx] = id; keepCtx(); }
+    }
+    note(opts.fromSync ? `Loaded saved look "${name}" for this sky.`
+      : kind === 'p' ? `${name}: a built-in look. Change anything, then Save to keep it as your own.`
+      : `${name}: ${kind === 'u' ? 'your saved look' : 'a look that came with the program'}.`);
     apply();
+  }
+
+  function syncForContext(ctx){
+    const key = ctx || activeSkyCtx();
+    if(!key || !loaded) return false;
+    const prefId = byContext[key];
+    let match = prefId ? looks.find(l => l.source === 'yours' && l.id === prefId) : null;
+    if(!match){
+      const bound = looks.filter(l => l.source === 'yours' && l.sky_context === key);
+      if(bound.length) match = bound[bound.length - 1];
+    }
+    if(!match) return false;
+    pick('u:' + match.id, { fromSync: true });
+    return true;
   }
 
   function fill(){
@@ -367,16 +391,18 @@ export function lookPanel(pass, changed){
 
   $('#btnLookSave').addEventListener('click', async () => {
     const name = $('#lookName').value.trim() || `My look ${looks.filter(l => l.source === 'yours').length + 1}`;
+    const skyContext = activeSkyCtx();
     // the same name as the saved look picked: that look is updated
     const same = chosen.startsWith('u:') ? looks.find(l => 'u:' + l.id === chosen && l.name === name) : null;
     const prior = looks.find(l => l.source === 'yours' && l.name === name);
     const r = await fetch('/api/looks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, settings: cur, id: (same || prior || {}).id }) });
+      body: JSON.stringify({ name, settings: cur, id: (same || prior || {}).id, sky_context: skyContext }) });
     if(!r.ok){ note('Could not save the look: ' + (await r.text()), true); return; }
     const lk = await r.json();
     await load();
     chosen = 'u:' + lk.id; base = lk.name; $('#lookName').value = lk.name;
-    note(`Saved as "${lk.name}" in your workspace (looks folder).`);
+    if(skyContext){ byContext[skyContext] = lk.id; keepCtx(); }
+    note(`Saved as "${lk.name}"${skyContext ? ' for this sky' : ''} in your workspace (looks folder).`);
     show(); keep();
   });
 
@@ -384,6 +410,8 @@ export function lookPanel(pass, changed){
     const l = looks.find(x => 'u:' + x.id === chosen);
     if(!l) return;
     await fetch('/api/looks/' + l.id, { method: 'DELETE' });
+    for(const k of Object.keys(byContext)) if(byContext[k] === l.id) delete byContext[k];
+    keepCtx();
     await load();
     chosen = 'custom'; $('#lookName').value = '';
     note(`Deleted "${l.name}". The picture keeps its settings until you pick another look.`);
@@ -444,9 +472,11 @@ export function lookPanel(pass, changed){
   });
 
   load().then(() => {
+    loaded = true;
+    if(syncForContext(activeSkyCtx())) return;
     if(chosen !== 'custom' && !chosen.startsWith('p:') && !looks.find(l => l.id === chosen.slice(2))) chosen = 'custom';
     apply();
     if(chosen === 'custom' && base) note(`Custom, from ${base}.`);
   });
-  return { get: () => ({ ...cur }), set: s => { cur = { ...NEUTRAL, ...s }; chosen = 'custom'; return apply(); }, pick, reload: load };
+  return { get: () => ({ ...cur }), set: s => { cur = { ...NEUTRAL, ...s }; chosen = 'custom'; return apply(); }, pick, syncForContext, reload: load };
 }

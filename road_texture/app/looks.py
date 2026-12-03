@@ -237,16 +237,26 @@ class Store:
                 continue
         for f in sorted(self.dir.glob("*.json"), key=lambda p: p.stat().st_mtime):
             lk = json.loads(f.read_text())
-            out.append({"id": f.stem, "name": lk.get("name", f.stem), "settings": clean_settings(lk.get("settings")),
-                        "source": "yours"})
+            item = {"id": f.stem, "name": lk.get("name", f.stem), "settings": clean_settings(lk.get("settings")),
+                    "source": "yours"}
+            if lk.get("sky_context"):
+                item["sky_context"] = str(lk["sky_context"])[:120]
+            out.append(item)
         return out
 
-    def save_look(self, name, settings, lid=None):
+    def save_look(self, name, settings, lid=None, sky_context=None):
         lid = lid if lid and re.fullmatch(r"[0-9a-f]{12}", str(lid)) else hashlib.sha1(
             (str(name) + json.dumps(settings, sort_keys=True) + str(np.random.random())).encode()).hexdigest()[:12]
         name = (str(name).strip() or "My look")[:80]
-        (self.dir / ("%s.json" % lid)).write_text(json.dumps({"name": name, "settings": clean_settings(settings)}))
-        return {"id": lid, "name": name, "settings": clean_settings(settings), "source": "yours"}
+        ctx = str(sky_context).strip()[:120] if sky_context else None
+        doc = {"name": name, "settings": clean_settings(settings)}
+        if ctx:
+            doc["sky_context"] = ctx
+        (self.dir / ("%s.json" % lid)).write_text(json.dumps(doc))
+        res = {"id": lid, "name": name, "settings": clean_settings(settings), "source": "yours"}
+        if ctx:
+            res["sky_context"] = ctx
+        return res
 
     def delete_look(self, lid):
         if not re.fullmatch(r"[0-9a-f]{12}", str(lid)):
