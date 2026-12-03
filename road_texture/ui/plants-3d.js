@@ -173,6 +173,25 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
   }
   const hiddenAbove = (n, root) => { for (let p = n; p && p !== root; p = p.parent) if (!p.visible || p.userData?.rta_foliage) return true; return false; };
 
+  function fieldWorldBounds(f) {
+    const box = new THREE.Box3();
+    if (!f?.template) return box;
+    const tpl = f.template, meta = tpl.userData?.rta_foliage;
+    tpl.updateWorldMatrix(true, false);
+    if (!meta?.instances) return box.setFromObject(tpl);
+    if (!f._decoded) f._decoded = decodeInstances(meta.instances);
+    const arr = f._decoded, h = Math.max(0.5, Number(meta.height) || 1), r0 = Math.max(0.4, Number(meta.radius) || h * 0.5);
+    const pMin = new THREE.Vector3(), pMax = new THREE.Vector3();
+    for (let i = 0; i < arr.length; i += STRIDE) {
+      const sc = Math.max(0.05, arr[i + 4] || 1), rad = Math.max(r0, h * 0.45) * sc;
+      pMin.set(arr[i] - rad, arr[i + 1], arr[i + 2] - rad).applyMatrix4(tpl.matrixWorld);
+      pMax.set(arr[i] + rad, arr[i + 1] + h * sc, arr[i + 2] + rad).applyMatrix4(tpl.matrixWorld);
+      box.expandByPoint(pMin);
+      box.expandByPoint(pMax);
+    }
+    return box;
+  }
+
   function pick(ray) {
     if (!ray || !fields.length) return null;
     const sphere = new THREE.Sphere(), hit = new THREE.Vector3(), mat = new THREE.Matrix4();
@@ -194,8 +213,10 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
           const dist = ray.origin.distanceTo(hit);
           if (!best || dist < best.distance) {
             best = {
+              entry: f,
               object_id: meta.object_id,
               name: meta.name || 'Foliage',
+              count: f.field.count || (arr.length / STRIDE),
               distance: dist,
               center: sphere.center.clone(),
               radius: sphere.radius,
@@ -205,6 +226,7 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
         }
       }
     }
+    if (best) best.bounds = fieldWorldBounds(best.entry);
     return best;
   }
 
@@ -213,7 +235,7 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
   }
 
   return {
-    optimiseWorld, importedScene, clear, pick, fieldByObjectId,
+    optimiseWorld, importedScene, clear, pick, fieldByObjectId, fieldWorldBounds,
     update(camera) {
       // a field whose world was replaced (another scene opened) goes with it
       for (let i = fields.length - 1; i >= 0; i--) {
