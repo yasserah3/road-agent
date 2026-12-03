@@ -1101,7 +1101,7 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);if(result.active_level&&result.active_level!=='main')window.applyActiveProjectLevel?.(result);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
     const bounds=new THREE.Box3().setFromObject(world),center=bounds.isEmpty()?new THREE.Vector3():bounds.getCenter(new THREE.Vector3()),r=bounds.isEmpty()?24:Math.max(5,bounds.getSize(new THREE.Vector3()).length()/2);
@@ -4350,6 +4350,39 @@ function applyEditorLevelLightingRules(rules){
     }
   }
 }
+window.applyActiveProjectLevel = doc => {
+  if (!doc) return;
+  importedScene = doc;
+  if (!world) return;
+  const byMain = new Map();
+  for (const l of doc.layers || []) byMain.set(l.source_id || l.id, l);
+  world.traverse(n => {
+    const ro = n.userData?.road_object;
+    if (!ro) return;
+    if (!n.userData._mainCopyId) n.userData._mainCopyId = ro.copy_id;
+    const match = byMain.get(n.userData._mainCopyId);
+    if (!match) {
+      n.visible = false;
+      return;
+    }
+    ro.copy_id = match.id;
+    ro.name = match.name;
+    ro.scene_role = match.role;
+    ro.kind = match.role === 'building' ? 'building' : 'object';
+    ro.object_group = match.object_group || '';
+    applySceneLayerLivePatch(world, match);
+  });
+  if (Array.isArray(doc.foliage) && plants?.fields) {
+    const folMap = new Map(doc.foliage.map(f => [f.object_id, !!f.visible]));
+    for (const f of plants.fields) {
+      const oid = f.template?.userData?.rta_foliage?.object_id;
+      if (oid) f.template.visible = folMap.has(oid) ? folMap.get(oid) : false;
+    }
+  }
+  reflectionProbeEditor?.refresh?.();
+  sunCascades?.refresh?.();
+  dropBakes();
+};
 const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,getSkies:()=>skyList,onLevelRules:applyEditorLevelLightingRules,road:{kind:()=>sceneKind(),show:d=>showRoadObjects(d),doc:()=>roadObjects.doc},onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const ids=new Set(Array.isArray(id)?id:[id]);const bounds=new THREE.Box3();world.traverse(n=>{if(ids.has(n.userData.road_object?.copy_id))bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
 
 const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new WeakMap();let htmlAssets={};
