@@ -183,6 +183,17 @@ def split_review(parts,groups,selected,rect):
     validate_groups(reviewed,len(output));return output,reviewed
 
 
+def _glb_item_key(item,meta):
+    return {
+        'id':item['id'],'object_id':item['object_id'],'name':item['name'],'role':item['role'],
+        'object_group':item.get('object_group') or '','position':item['position'],
+        'rotation_deg':item['rotation_deg'],'scale':item['scale'],
+        'content_revision':meta.get('content_revision'),'format':meta.get('format'),
+        'size':[meta.get('width_m'),meta.get('height_m'),meta.get('depth_m')],
+        'properties':meta.get('properties'),
+    }
+
+
 def render_scene(root,objects,doc,meta_for):
     if doc['items'] and any((objects/i['object_id']/'native-ref.json').exists() for i in doc['items']):return render_native(root,objects,doc,meta_for)
     layers=[];scatter={'objects':{},'placements':[]}
@@ -190,9 +201,12 @@ def render_scene(root,objects,doc,meta_for):
         meta=meta_for(item['object_id'])
         if not meta:raise ValueError('An imported scene object is missing.')
         layers.append({**item,'object':{'id':item['object_id'],**meta}})
-    signature=__import__('hashlib').sha256(json.dumps([doc,[l['object'] for l in layers]],sort_keys=True).encode()).hexdigest()[:20]
+    key_items=[_glb_item_key(l,l['object']) for l in layers if l.get('visible',True)]
+    signature=__import__('hashlib').sha256(json.dumps(['legacy-v1',doc['id'],key_items],sort_keys=True).encode()).hexdigest()[:20]
     path=root/('scene_'+signature+'.glb');cache=path.with_suffix('.json')
-    if path.exists() and cache.exists():return {**doc,'layers':layers,**json.loads(cache.read_text())}
+    if path.exists() and cache.exists():
+        prune_scene_models(root,path)
+        return {**doc,'layers':layers,**json.loads(cache.read_text())}
     layers=[]
     for item in doc['items']:
         meta=meta_for(item['object_id'])
@@ -208,22 +222,28 @@ def render_scene(root,objects,doc,meta_for):
         stats=M3._object_meshes(SimpleNamespace(kerb_surface=box(1e9,1e9,1e9+1,1e9+1)),{'objects':scatter['objects'],'placements':[placement]},1,1,1,0,0,placement['stand_m'],images,materials,meshes)
         if stats['problems']:raise ValueError('; '.join(stats['problems']))
     if not path.exists():
+        prune_scene_models(root,path)
         temp=path.with_suffix('.tmp');M3.write_glb_scene(temp,meshes,materials,images);temp.replace(path);prune_scene_models(root,path)
     result={'model':path.name,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'content_revision':signature,'materials':len(materials),'objects':len(scatter['placements'])};write(cache,result)
     return {**doc,'layers':layers,**result}
 
 
-def prune_scene_models(root,keep,age_s=120):
-    """Every edit renders the scene to a new file; remove superseded ones (not just written ones)."""
+def prune_scene_models(root,keep,age_s=0):
+    """Remove superseded scene_*.glb cache files immediately so only one merged GLB occupies disk."""
     import time
+    now=time.time()
     for old in root.glob('scene_*.glb'):
-        if old!=keep and time.time()-old.stat().st_mtime>age_s:
-            old.unlink(missing_ok=True);old.with_suffix('.json').unlink(missing_ok=True)
+        if old!=keep and (age_s<=0 or now-old.stat().st_mtime>age_s):
+            try:old.unlink(missing_ok=True)
+            except OSError:pass
+            try:old.with_suffix('.json').unlink(missing_ok=True)
+            except OSError:pass
 
 
 def render_native(root,objects,doc,meta_for):
     layers=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in doc['items']]
-    signature=__import__('hashlib').sha256(json.dumps(['native-material-origins-v1',doc,layers],sort_keys=True).encode()).hexdigest()[:20];path=root/('scene_'+signature+'.glb');entries=[]
+    from app.object_materials import derived_source
+    key_items=[];entries=[]
     for item in layers:
         if not item['visible']:continue
         meta=item['object'];refpath=objects/item['object_id']/'native-ref.json'
@@ -235,15 +255,21 @@ def render_native(root,objects,doc,meta_for):
         else:ref=json.loads(refpath.read_text())
         a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
         info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
-        from app.object_materials import derived_source
         info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
+        try:src_sig=f'{source.name}:{source.stat().st_mtime_ns}:{source.stat().st_size}'
+        except OSError:src_sig=str(source.name)
+        key_items.append({**_glb_item_key(item,meta),'source':src_sig})
         entries.append((source,ref['nodes'],pose@np.asarray(ref['transform']),info))
+    signature=__import__('hashlib').sha256(json.dumps(['native-material-origins-v2',doc['id'],key_items],sort_keys=True).encode()).hexdigest()[:20]
+    path=root/('scene_'+signature+'.glb')
     if not NG.complete(path):
         # A previous version could leave a truncated cache after a full-disk error.
         path.unlink(missing_ok=True)
         prune_scene_models(root,path)
         NG.merge(entries,path)
+        prune_scene_models(root,path)
+    else:
         prune_scene_models(root,path)
     return {**doc,'layers':layers,'url':f"/api/imported-scenes/{doc['id']}/models/{path.name}",'model':path.name,'content_revision':signature,'objects':len(entries),'materials':0}
 
