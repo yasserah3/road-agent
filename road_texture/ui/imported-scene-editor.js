@@ -140,6 +140,47 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const newScene=async(name)=>{current=await post('/api/imported-scenes',{name:name||$('importedSceneName').value||'Imported scene'});await show(current,false);return current;};
  // the scene that holds the objects on top of the generated road: the one there is, or a new one
  const roadScene=async()=>{let doc=road?.doc?.();if(!doc){const d=await request('/api/imported-scenes'),hit=(d.scenes||[]).filter(x=>x.attach==='road').at(-1);doc=hit?await request('/api/imported-scenes/'+hit.id):await post('/api/imported-scenes',{name:'Road objects',attach:'road'});}current=doc;$('importedSceneName').value=doc.name;renderLayers();await refreshList();return doc;};
+ function renderFoliageInspector(g,list){
+  const curGroup=g.object_group||defaultGroup('foliage');
+  const card=document.createElement('details');card.open=true;card.dataset.layer='foliage:'+g.id;
+  const summary=document.createElement('summary');summary.textContent=`${g.name} · Foliage · ${groupLabel('foliage',curGroup)} · ${(g.count||0).toLocaleString('en-US')} copies`;card.append(summary);
+
+  const nameWrap=document.createElement('label'),nameInput=document.createElement('input');
+  nameWrap.textContent='Object name';nameInput.type='text';nameInput.className='scene-field';nameInput.value=g.name||'';
+  nameWrap.append(nameInput);card.append(nameWrap);
+
+  const visWrap=document.createElement('label'),visInput=document.createElement('input');
+  visInput.type='checkbox';visInput.checked=g.visible!==false;
+  visWrap.append(visInput,document.createTextNode(' Visible / included in export'));card.append(visWrap);
+
+  const grid=document.createElement('div');grid.className='scene-transform';
+  const countWrap=document.createElement('label'),countOut=document.createElement('input');
+  countWrap.textContent='Copies in scene';countOut.type='text';countOut.className='scene-field';countOut.readOnly=true;countOut.value=(g.count||0).toLocaleString('en-US');
+  countWrap.append(countOut);grid.append(countWrap);
+
+  const grpWrap=document.createElement('label'),grpSel=document.createElement('select');
+  grpWrap.textContent='Object group';grpSel.className='scene-field';grpSel.setAttribute('aria-label','Foliage object group');
+  grpSel.append(...groupOptions('foliage'));grpSel.value=curGroup;
+  grpWrap.append(grpSel);grid.append(grpWrap);
+  card.append(grid);
+
+  const saveFoliage=patch=>run(async()=>{
+   const next=await post('/api/imported-scenes/'+current.id+'/foliage/'+g.id,{revision:current.revision,...patch});
+   await show(next,true);
+  });
+  nameInput.addEventListener('change',()=>{const n=nameInput.value.trim();if(n&&n!==g.name)saveFoliage({name:n});});
+  visInput.addEventListener('change',()=>saveFoliage({visible:visInput.checked}));
+  grpSel.addEventListener('change',()=>saveFoliage({object_group:grpSel.value}));
+
+  const buttons=document.createElement('div');buttons.className='btn-row';
+  const btn=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};
+  btn('Optimise (LOD)…',async()=>{
+   const entries=await plantEntries();const plant=entries.get(g.id);
+   optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);
+  });
+  btn('Remove foliage',()=>saveFoliage({remove:true}));
+  card.append(buttons);list.append(card);
+ }
  const layerWindow=createSceneLayerWindow({
   onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();},onFrame:frameLayer,
   onVisibility:async(id,visible)=>{const lyr=current?.layers?.find(l=>l.id===id);if(lyr)applySingleLayerEdit(lyr,{visible},{immediate:true});},
@@ -147,6 +188,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   onFoliageOptimize:async g=>{const entries=await plantEntries();const plant=entries.get(g.id);optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);},
   onSelectionChange:ids=>window.highlightSceneLayers?.(ids),
   renderInspector:renderLayerInspector,
+  renderFoliageInspector,
   renderMultiInspector
  });
  levelsPanel=createProjectLevelsPanel({
