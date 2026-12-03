@@ -833,11 +833,34 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       if(token!==revision)return;
       ({bg,env,color,base,fog}=cached);
       exposure=mode==='night'?NIGHT.exposure:(mode==='dawn'?.7:mode==='golden'?.85:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
-      scene.background = bg; scene.environment = env; sun.color.copy(color); activeSky = base;
-      renderer.toneMappingExposure = exposure; baseFog = { color: fog.clone(), density: mode === 'night' ? 0.0005 : 0.00035 }; applyWeather();
+      const fromColor = sun.color.clone(), fromExp = renderer.toneMappingExposure || 1;
+      const fromFogColor = (baseFog?.color || fog).clone(), fromFogDensity = baseFog?.density ?? 0.00035;
+      const toFogDensity = mode === 'night' ? 0.0005 : 0.00035;
+      scene.background = bg; scene.environment = env; activeSky = base;
       fills.forEach(o => o.intensity = mode === 'night' ? 0.06 : 0);
       generated = {bg, env};
       applyStrength();trimPhysicalCache();setBake(!!uniforms && uniforms.bakeOn.value === 1);
+      if (typeof requestAnimationFrame === 'function' && !reducedMotion()) {
+        stopAnim();
+        const startAt = performance.now(), dur = 520;
+        const stepBlend = now => {
+          if (token !== revision) { animRaf = 0; return; }
+          const t = Math.min(1, (now - startAt) / dur);
+          const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+          sun.color.copy(fromColor).lerp(color, ease);
+          renderer.toneMappingExposure = fromExp + (exposure - fromExp) * ease;
+          baseFog = { color: fromFogColor.clone().lerp(fog, ease), density: fromFogDensity + (toFogDensity - fromFogDensity) * ease };
+          applyWeather();
+          if (t < 1) animRaf = requestAnimationFrame(stepBlend);
+          else animRaf = 0;
+        };
+        animRaf = requestAnimationFrame(stepBlend);
+      } else {
+        sun.color.copy(color);
+        renderer.toneMappingExposure = exposure;
+        baseFog = { color: fog.clone(), density: toFogDensity };
+        applyWeather();
+      }
     } catch (error) {if(token===revision)$('lightingStatus').textContent = 'Could not update sky: ' + error.message; console.error(error);}
   };
   const restore = () => {
@@ -1015,7 +1038,56 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
   }
   applyWeather();
   const dispose=()=>{stopAnim();revision++;clearTimeout(timer);scheduler?.dispose();if(rain){scene.remove(rain);rain.geometry.dispose();rain.material.dispose();rain=null;}uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}physicalCache.clear();for(const value of skyCache.values()){value.bg.dispose();if(value.env!==value.bg)value.env.dispose();}skyCache.clear();};
-  return {settings, restore, tick, selectSky, dispose, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]')?.click(), hasBake: baked,
+  const applyLevelLightingRules = async (rules = null) => {
+    const allowedTimes = Array.isArray(rules?.times) ? new Set(rules.times) : null;
+    const allowedHdris = Array.isArray(rules?.hdris) ? new Set(rules.hdris) : null;
+    const presetSel = $('skyPreset');
+    const physicalAllowed = !allowedTimes || allowedTimes.size > 0;
+    for (const btn of document.querySelectorAll('[data-light-time]')) {
+      const m = btn.dataset.lightTime;
+      if (m === 'saved') continue;
+      const ok = !allowedTimes || allowedTimes.has(m);
+      btn.hidden = !ok;
+      btn.disabled = !ok;
+    }
+    if (presetSel) {
+      for (const opt of [...presetSel.options]) {
+        if (opt.value === 'physical') {
+          opt.hidden = !physicalAllowed;
+          opt.disabled = !physicalAllowed;
+        } else {
+          const ok = !allowedHdris || allowedHdris.has(opt.value);
+          opt.hidden = !ok;
+          opt.disabled = !ok;
+        }
+      }
+    }
+    // If current sky or time is disallowed in this level, switch to the first allowed option
+    const curSky = presetSel?.value || 'physical';
+    if (curSky === 'physical') {
+      if (!physicalAllowed) {
+        const firstHdri = presetSel && [...presetSel.options].find(o => o.value !== 'physical' && !o.disabled);
+        if (firstHdri) await selectSky(firstHdri.value);
+      } else if (allowedTimes) {
+        const curTime = settings.mode === 'saved' ? (data.lighting?.time || 'day') : settings.mode;
+        if (!allowedTimes.has(curTime)) {
+          const nextTime = ['day', 'golden', 'dawn', 'night'].find(t => allowedTimes.has(t));
+          if (nextTime) document.querySelector(`[data-light-time="${nextTime}"]`)?.click();
+        }
+      }
+    } else if (allowedHdris && !allowedHdris.has(curSky)) {
+      const firstHdri = presetSel && [...presetSel.options].find(o => o.value !== 'physical' && !o.disabled);
+      if (firstHdri) await selectSky(firstHdri.value);
+      else if (physicalAllowed) {
+        await selectSky('physical');
+        if (allowedTimes && !allowedTimes.has('day')) {
+          const nextTime = ['day', 'golden', 'dawn', 'night'].find(t => allowedTimes.has(t));
+          if (nextTime) document.querySelector(`[data-light-time="${nextTime}"]`)?.click();
+        }
+      }
+    }
+  };
+  return {settings, restore, tick, selectSky, dispose, applyLevelLightingRules, setPreset: mode => document.querySelector('[data-light-time="' + mode + '"]')?.click(), hasBake: baked,
     setLampTemp: k => { settings.lampTemp = Math.max(2000, Math.min(10000, Number(k) || 3200)); applyStrength(); return settings.lampTemp; },
     getLampTemp: () => settings.lampTemp,
     setWeather: (patch = {}) => { if (patch.mode && WEATHER_PRESETS[patch.mode]) weather.mode = patch.mode; if (patch.density !== undefined) weather.density = Math.max(0, Math.min(200, Number(patch.density) || 0)); applyWeather(); return {...weather}; },

@@ -416,13 +416,66 @@ async function viewerRuntime() {
     home();
     const {setupWebLighting,createWebShadowController,setRoomLibrary,pauseRooms} = await import(moduleURL(libs.lighting));
     let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    const applyLevelInViewer = async lv => {
+      if (!lv) return;
+      const byCopy = new Map(), bySource = new Map();
+      for (const it of lv.items || []) {
+        byCopy.set(it.copy_id, it);
+        if (it.source_copy_id) bySource.set(it.source_copy_id, it);
+      }
+      scene.traverse(n => {
+        const ro = n.userData?.road_object;
+        if (!ro) return;
+        const match = byCopy.get(ro.copy_id) || bySource.get(ro.copy_id);
+        if (!match) { n.visible = false; return; }
+        n.visible = !!match.visible;
+        if (!n.userData._lvlBaseMatrix) {
+          n.updateMatrix();
+          n.userData._lvlBaseMatrix = n.matrix.clone();
+          const fp = ro.floor_pose;
+          const qy = fp?.quaternion?.[1] || 0, qw = fp?.quaternion?.[3] ?? 1;
+          n.userData._lvlBasePose = {
+            position: fp?.position ? [...fp.position] : [0, 0, 0],
+            rotation_deg: Math.atan2(2 * qy * qw, 1 - 2 * qy * qy) * 180 / Math.PI,
+            scale: ro.floor_scale?.[0] || 1,
+          };
+        }
+        const poseMat = p => {
+          const a = (Number(p.rotation_deg) || 0) * Math.PI / 180, k = Number(p.scale) || 1;
+          return new THREE.Matrix4().compose(
+            new THREE.Vector3(...(p.position || [0, 0, 0])),
+            new THREE.Quaternion(0, Math.sin(a / 2), 0, Math.cos(a / 2)),
+            new THREE.Vector3(k, k, k)
+          );
+        };
+        const P0 = poseMat(n.userData._lvlBasePose), P1 = poseMat(match);
+        const L1 = new THREE.Matrix4().multiplyMatrices(P1, P0.invert()).multiply(n.userData._lvlBaseMatrix);
+        L1.decompose(n.position, n.quaternion, n.scale);
+        n.updateMatrix(); n.updateMatrixWorld(true);
+        if ('object_group' in match) ro.object_group = match.object_group || '';
+      });
+      if (Array.isArray(lv.foliage)) {
+        const folMap = new Map(lv.foliage.map(f => [f.object_id, !!f.visible]));
+        scene.traverse(n => {
+          const rf = n.userData?.rta_foliage;
+          if (rf && rf.object_id) n.visible = folMap.has(rf.object_id) ? folMap.get(rf.object_id) : false;
+        });
+      }
+      await lighting?.applyLevelLightingRules?.(lv.lighting || null);
+      shadows?.invalidate?.();
+      grade?.markDirty?.();
+    };
     let clientEditor = null;
     if (libs.clientEditor) {
       try {
         const clientCode = lookURL ? libs.clientEditor.replaceAll('./web-look.js', lookURL) : libs.clientEditor;
         const {setupClientEditor} = await import(moduleURL(clientCode));
-        clientEditor = setupClientEditor({THREE, scene, camera, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home});
+        clientEditor = setupClientEditor({THREE, scene, camera, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer});
       } catch (error) { console.warn('Client editor could not start:', error); }
+    }
+    if (Array.isArray(data.levels) && data.levels.length) {
+      const initLv = data.levels.find(l => l.id === (data.activeLevel || 'main')) || data.levels[0];
+      await lighting?.applyLevelLightingRules?.(initLv?.lighting || null);
     }
     // the room maps behind the glass (Parallax maps, 3D tab): each glass surface names its maps (userData.rta_rooms)
     if (data.interiors?.packages?.length) {
@@ -743,11 +796,16 @@ export function buildWebHTML(state, libraries) {
 <h2><span>Client Editor</span><span style="display:flex;gap:4px;align-items:center"><button type="button" id="clientEditorPopout" title="Open in separate window (move to another screen)" aria-label="Pop out Client Editor">↗</button><button id="clientEditorClose" aria-label="Close Client Editor">×</button></span></h2>
 <div class="ce-tabs" role="tablist" aria-label="Editor sections">
   <button type="button" data-ce-tab="sky" aria-pressed="true">Sky &amp; Time</button>
+  <button type="button" data-ce-tab="levels" aria-pressed="false" hidden>Levels</button>
   <button type="button" data-ce-tab="weather" aria-pressed="false">Weather</button>
   <button type="button" data-ce-tab="lamps" aria-pressed="false">Lamps</button>
   <button type="button" data-ce-tab="look" aria-pressed="false">Look / LUT</button>
   <button type="button" data-ce-tab="materials" aria-pressed="false">Materials</button>
   <button type="button" data-ce-tab="camera" aria-pressed="false">Camera</button>
+</div>
+<div data-ce-pane="levels" hidden>
+  <div id="ceLevelsList" style="display:flex;flex-direction:column;gap:6px"></div>
+  <p id="ceLevelsNote" style="margin-top:10px"></p>
 </div>
 <div data-ce-pane="sky">
   <div id="lightingPanel">

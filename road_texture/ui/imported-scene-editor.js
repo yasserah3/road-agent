@@ -4,6 +4,7 @@ import {GLTFLoader} from './gltf-loader.js';
 import {reviewBuildingImport,openBuildingFloors} from './building-import.js';
 import {openObjectEditor} from './object-editor.js';
 import {createSceneLayerWindow} from './scene-layer-window.js';
+import {createProjectLevelsPanel} from './project-levels-ui.js';
 import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
 import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,resolveAssetsFileList,packDatasmith,describeSize} from './datasmith-package.js';
@@ -62,7 +63,7 @@ export async function reviewSceneImport(staged,fixedRole=null,defaultObjectGroup
  return result;
 }
 
-export function setupImportedScenes({openScene,frameLayer,onError,road}){
+export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,onLevelRules}){
  const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><p class="note" id="importedSceneLayerCount"></p><div id="importedScenePlants" hidden><p class="note"><b>Plants imported from files</b> · where they stand in the file, drawn with levels of detail.</p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
  const style=document.createElement('style');style.textContent=`
 #importedScenePanel .scene-field,#sceneImportType input,#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
@@ -82,7 +83,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
  deleteDialog.addEventListener('change',deleteSync);
  document.body.append(deleteDialog);
  const $=id=>panel.querySelector('#'+id),status=text=>$('importedSceneStatus').textContent=text;let current=null,busy=false,selectedLayer=null,lastDeletedScene=null;
- const lock=value=>{busy=value;layerWindow.setBusy(value);panel.querySelectorAll('button,input,select').forEach(n=>n.disabled=value);$('deleteImportedScene').disabled=value||!current||$('importedSceneChoice').value!==current.id;$('deleteImportedScene').title=current?'Delete open scene: '+current.name:'Open a scene first';};
+ let levelsPanel=null;
+ const lock=value=>{busy=value;layerWindow.setBusy(value);levelsPanel?.setBusy(value);panel.querySelectorAll('button,input,select').forEach(n=>n.disabled=value);$('deleteImportedScene').disabled=value||!current||$('importedSceneChoice').value!==current.id;$('deleteImportedScene').title=current?'Delete open scene: '+current.name:'Open a scene first';};
  const dirtyLayers=new Set();let saveTimer=null,flushingPromise=null;
  async function flushLayerSaves(){
   clearTimeout(saveTimer);saveTimer=null;
@@ -147,8 +149,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road}){
   renderInspector:renderLayerInspector,
   renderMultiInspector
  });
+ levelsPanel=createProjectLevelsPanel({
+  insertAfter:panel,request,getScene:()=>current,getSkies,
+  onDocUpdated:doc=>show(doc,true),
+  onLevelRules,
+  onStatus:status
+ });
  $('openSceneLayers').onclick=()=>layerWindow.open();
- function renderLayers(){renderPlants();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setFoliage(current?.foliage||[]);layerWindow.setLayers(layers);const folCount=(current?.foliage||[]).length;$('importedSceneLayerCount').textContent=layers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';}
+ function renderLayers(){renderPlants();levelsPanel?.render();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setFoliage(current?.foliage||[]);layerWindow.setLayers(layers);const folCount=(current?.foliage||[]).length;$('importedSceneLayerCount').textContent=layers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';}
  function renderMultiInspector(layers,list){
   const card=document.createElement('details');card.open=true;
   const summary=document.createElement('summary');summary.textContent=`${layers.length} objects selected (Shift+click to toggle)`;card.append(summary);
