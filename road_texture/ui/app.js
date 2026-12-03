@@ -2091,8 +2091,22 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   const ovl = document.createElement('canvas');
   ovl.className = 'vp-overlay';
   $('#genVp .stage').insertBefore(ovl, layer);
-  let ovlFrame = 0;
-  const scheduleOverlay = () => { if(!ovlFrame) ovlFrame = requestAnimationFrame(() => { ovlFrame = 0; drawOverlay(); }); };
+  let ovlFrame = 0, lastBridgeZoom = 0;
+  const handleRadius = () => {
+    const s = Math.max(0.02, genVp.view().s || 1);
+    return Math.max(0.6, Math.min(20, 5.5 / s));
+  };
+  const scheduleOverlay = () => {
+    if(!ovlFrame) ovlFrame = requestAnimationFrame(() => {
+      ovlFrame = 0;
+      const s = Math.max(0.02, genVp.view().s || 1);
+      if(S.gen.mask && (S.gen.placements.length || S.gen.bridges.length || S.gen.mareas?.length) && (!lastBridgeZoom || Math.abs(s - lastBridgeZoom) / lastBridgeZoom > 0.08)){
+        drawBridges();
+      } else {
+        drawOverlay();
+      }
+    });
+  };
   $('#genVp').addEventListener('vpview', scheduleOverlay);
   new ResizeObserver(scheduleOverlay).observe($('#genVp'));             // resized, or shown again (its tab)
   let linkedPlanFrame=null,linkedPlanShown=false,linkedMapVisible=true;
@@ -2257,7 +2271,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     // SVG drawing uses (a share of the texture's width) as it shows on screen
     const f = shown(), k = dpr * s * f, ox = dpr * tx, oy = dpr * ty;
     const v = { k, ox, oy, x0: -ox / k, y0: -oy / k, x1: (W - ox) / k, y1: (H - oy) / k, dpr,
-                hr: Math.max(4, genVp.canvas.width / 260) * dpr * s, minFont: 7 * dpr };
+                hr: handleRadius() * dpr * s, minFont: 7 * dpr };
     drawIslandsOn(ctx, v);
     drawPareaOn(ctx, v);
     drawBuildingsOn(ctx, v);
@@ -2330,12 +2344,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 
   function drawBridges(){
     const f = shown();
+    lastBridgeZoom = Math.max(0.02, genVp.view().s || 1);
+    const hr = handleRadius();
     layer.setAttribute('width', genVp.canvas.width); layer.setAttribute('height', genVp.canvas.height);
     layer.innerHTML = '';
     drawOverlay();
     if(!S.gen.mask) return;
     drawLanes(f);
-    drawMarea(f, Math.max(4, genVp.canvas.width / 260));
+    drawMarea(f, hr);
     const road = Math.max(3, 9 / mppMask() * f);                  // roughly a road's width, for the lines
     // ramps and deck along the road, from the last preview
     S.gen.bridgePreview.forEach(p => {
@@ -2345,7 +2361,6 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       p.deck.length > 1 && el('polyline', { points: p.deck.map(q => `${q[0]*f},${q[1]*f}`).join(' '),
         fill:'none', stroke:'rgba(216,96,76,.65)', 'stroke-width': road, 'stroke-linecap':'butt' }, layer);
     });
-    const hr = Math.max(4, genVp.canvas.width / 260);
     S.gen.bridges.forEach((b, i) => {
       const pts = corners(b).map(q => [q[0]*f, q[1]*f]);
       const sel = i === S.gen.bridgeSel;
