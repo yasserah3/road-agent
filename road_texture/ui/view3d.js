@@ -3687,7 +3687,14 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const lightBake = wantsBake(lightKind) && !PATCHES ? await ensureLightBake(lightKind, status) : null;
     status.textContent = 'Packaging the scene and offline viewer…';
     await skiesReady;
-    const exportEntries = selectedExportSkies(skyList, webSkySelection);
+    let exportEntries = selectedExportSkies(skyList, webSkySelection);
+    if (importedScene?.levels?.length) {
+      const anyAllowsAll = importedScene.levels.some(lv => !Array.isArray(lv.lighting?.hdris));
+      if (!anyAllowsAll) {
+        const unionHdris = new Set(importedScene.levels.flatMap(lv => lv.lighting?.hdris || []));
+        exportEntries = exportEntries.filter(e => unionHdris.has(e.id));
+      }
+    }
     const libraries = await loadWebLibraries();
     // Render when still (path tracing in the viewer): desktop automatic, phones by a button
     const stillDesktop = !forMobile && !!$('#webExportStill')?.checked, stillPhone = !!$('#mobileExportStill')?.checked;
@@ -3795,6 +3802,24 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages},bakedErt:{...htmlAssets.bakedErt}});
     state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
+    state.activeLevel = importedScene?.active_level || 'main';
+    state.levels = Array.isArray(importedScene?.levels) && importedScene.levels.length ? importedScene.levels.map(lv => ({
+      id: lv.id,
+      name: lv.name,
+      is_main: !!lv.is_main,
+      lighting: lv.lighting || {times: ['dawn','golden','day','night'], hdris: null},
+      items: (lv.resolved_items || []).map(it => ({
+        copy_id: it.id,
+        source_copy_id: it.source_id || it.id,
+        object_id: it.object_id,
+        visible: !!it.visible,
+        position: it.position || [0,0,0],
+        rotation_deg: Number(it.rotation_deg) || 0,
+        scale: Number(it.scale) || 1,
+        object_group: it.object_group || '',
+      })),
+      foliage: (lv.foliage || []).map(f => ({id: f.id, object_id: f.object_id, visible: !!f.visible})),
+    })) : null;
     state.lighting = {time, lampLevel: lamps ? lamps.level : 0, windowLevel: (TIMES[time]?.lamps || 0) * LIGHT.lamps, lamps:lampItems};state.editorLight={...LIGHT};state.editorSky={...SKY};
     // the bake made for the light as it is now (shown or not); a bake for another light is left out, and the note says so
     const bakeNow = BAKE.shown || BAKE.list.find(x => x.key === bakeKey()) || null;
@@ -4290,7 +4315,42 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
              scale: hdri ? hdri.scale : null, exposure: renderer.toneMappingExposure, skies: skyList.map(e => e.id) };
   } };
 
-const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,road:{kind:()=>sceneKind(),show:d=>showRoadObjects(d),doc:()=>roadObjects.doc},onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const ids=new Set(Array.isArray(id)?id:[id]);const bounds=new THREE.Box3();world.traverse(n=>{if(ids.has(n.userData.road_object?.copy_id))bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
+function applyEditorLevelLightingRules(rules){
+  const allowedTimes=Array.isArray(rules?.times)?new Set(rules.times):null;
+  const allowedHdris=Array.isArray(rules?.hdris)?new Set(rules.hdris):null;
+  for(const btn of document.querySelectorAll('[data-time3d]')){
+    const t=btn.dataset.time3d,ok=!allowedTimes||allowedTimes.has(t);
+    btn.disabled=!ok;btn.style.opacity=ok?'':'0.35';
+  }
+  const skyListEl=$('#skyList');
+  if(skyListEl){
+    for(const item of skyListEl.querySelectorAll('[data-sky]')){
+      const id=item.dataset.sky;
+      if(id==='physical'){const ok=!allowedTimes||allowedTimes.size>0;item.style.opacity=ok?'':'0.35';item.style.pointerEvents=ok?'':'none';}
+      else{const ok=!allowedHdris||allowedHdris.has(id);item.style.opacity=ok?'':'0.35';item.style.pointerEvents=ok?'':'none';}
+    }
+  }
+  if(SKY.id==='physical'){
+    if(allowedTimes&&!allowedTimes.size&&allowedHdris?.size){
+      const firstHdri=[...allowedHdris].find(id=>skyList.some(s=>s.id===id));
+      if(firstHdri)useSky(firstHdri,true);
+    }else if(allowedTimes&&!allowedTimes.has(time)){
+      const nextTime=['day','golden','dawn','night'].find(t=>allowedTimes.has(t));
+      if(nextTime)setTime(nextTime,true);
+    }
+  }else if(allowedHdris&&!allowedHdris.has(SKY.id)){
+    const firstHdri=[...allowedHdris].find(id=>skyList.some(s=>s.id===id));
+    if(firstHdri)useSky(firstHdri,true);
+    else if(!allowedTimes||allowedTimes.size){
+      useSky('physical',true);
+      if(allowedTimes&&!allowedTimes.has(time)){
+        const nextTime=['day','golden','dawn','night'].find(t=>allowedTimes.has(t));
+        if(nextTime)setTime(nextTime,true);
+      }
+    }
+  }
+}
+const importedSceneUI=setupImportedScenes({openScene:loadImportedScene,getSkies:()=>skyList,onLevelRules:applyEditorLevelLightingRules,road:{kind:()=>sceneKind(),show:d=>showRoadObjects(d),doc:()=>roadObjects.doc},onError:message=>note(message,true),frameLayer:id=>{if(!world)return;const ids=new Set(Array.isArray(id)?id:[id]);const bounds=new THREE.Box3();world.traverse(n=>{if(ids.has(n.userData.road_object?.copy_id))bounds.expandByObject(n);});if(!bounds.isEmpty())frame(bounds.getCenter(new THREE.Vector3()),Math.max(4,bounds.getSize(new THREE.Vector3()).length()/2));}});
 
 const layoutSurfaceImports=new Map(),htmlImports=new Map(),htmlPoseBase=new WeakMap();let htmlAssets={};
 function rememberHTMLPoses(){if(world){world.updateWorldMatrix(true,true);world.traverse(n=>{if(n.userData.road_object?.floor_pose&&!htmlPoseBase.has(n))htmlPoseBase.set(n,n.matrixWorld.clone());});}}

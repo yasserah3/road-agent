@@ -1,7 +1,7 @@
 // Standalone Client Editor for the exported HTML viewer. No editor dependencies.
 import { LOOK_PRESETS, LOOK_NEUTRAL } from './web-look.js';
 
-export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, onGradeChange, home }) {
+export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null }) {
   const $ = id => document.getElementById(id) || window.__roadClientDoc?.getElementById(id);
   const panel = $('clientEditorPanel');
   const toggle = $('clientEditorToggle');
@@ -98,6 +98,34 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   };
   for (const b of tabs) b.onclick = () => showTab(b.dataset.ceTab);
   showTab('sky');
+
+  // --- Project Levels ---
+  let currentLevelId = activeLevel || (levels?.[0]?.id ?? 'main');
+  const levelsTab = panel.querySelector('[data-ce-tab="levels"]');
+  const levelsList = $('ceLevelsList'), levelsNote = $('ceLevelsNote');
+  if (levelsTab && levelsList && Array.isArray(levels) && levels.length) {
+    levelsTab.hidden = false;
+    const renderLevels = () => {
+      levelsList.replaceChildren(...levels.map(lv => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ce-btn';
+        b.style.cssText = 'margin-top:0;display:flex;justify-content:space-between;align-items:center;text-align:left;' + (lv.id === currentLevelId ? 'background:#4f46e5;border-color:#818cf8;color:#fff' : '');
+        const times = Array.isArray(lv.lighting?.times) ? lv.lighting.times.join(', ') : 'All times';
+        b.innerHTML = `<span><b>${lv.name || 'Level'}</b>${lv.is_main ? ' <small style="opacity:.8">(Main)</small>' : ''}</span><small style="opacity:.8">${times || 'HDRI only'}</small>`;
+        b.onclick = async () => {
+          currentLevelId = lv.id;
+          renderLevels();
+          await onLevelSwitch?.(lv);
+          onGradeChange?.();
+        };
+        return b;
+      }));
+      const activeLv = levels.find(l => l.id === currentLevelId);
+      if (levelsNote) levelsNote.textContent = activeLv ? `Active level: ${activeLv.name}. Only the times and HDRIs enabled for this level are shown in Sky & Time.` : '';
+    };
+    renderLevels();
+  }
 
   // --- Weather ---
   const wMode = $('ceWeatherMode'), wDensity = $('ceWeatherDensity'), wVal = $('ceWeatherDensityVal');

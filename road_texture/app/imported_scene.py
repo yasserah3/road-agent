@@ -260,14 +260,108 @@ def register(app,work,objects,lock,meta_for,mem=None):
         return doc
     def check_revision(doc,payload):
         if payload.get('revision')!=doc['revision']:raise HTTPException(409,'This scene changed. Reopen it before editing.')
+    ALL_TIMES=['dawn','golden','day','night']
+    def clean_level_lighting(raw):
+        raw=raw if isinstance(raw,dict) else {}
+        times=raw.get('times')
+        if isinstance(times,list):times=[t for t in ALL_TIMES if t in times]
+        else:times=list(ALL_TIMES)
+        hdris=raw.get('hdris')
+        if hdris is None:clean_hdris=None
+        elif isinstance(hdris,list):clean_hdris=[str(h)[:120] for h in hdris if isinstance(h,str) and h.strip()]
+        else:clean_hdris=None
+        return {'times':times,'hdris':clean_hdris}
+    def ensure_levels(doc):
+        levels=doc.get('levels')
+        if not isinstance(levels,list) or not levels:
+            levels=[{'id':'main','name':'Main','is_main':True,'lighting':{'times':list(ALL_TIMES),'hdris':None},'instances':[],'foliage_ids':None}]
+            doc['levels']=levels
+        if not any(lv.get('is_main') or lv.get('id')=='main' for lv in levels):
+            levels.insert(0,{'id':'main','name':'Main','is_main':True,'lighting':{'times':list(ALL_TIMES),'hdris':None},'instances':[],'foliage_ids':None})
+        for lv in levels:
+            lv['lighting']=clean_level_lighting(lv.get('lighting'))
+            if lv.get('id')=='main':lv['is_main']=True
+            lv.setdefault('instances',[])
+        active=doc.get('active_level') or 'main'
+        if not any(lv['id']==active for lv in levels):active='main'
+        doc['active_level']=active
+        return levels
+    def get_level(doc,lvid=None):
+        levels=ensure_levels(doc);target=lvid or doc.get('active_level') or 'main'
+        return next((lv for lv in levels if lv['id']==target),levels[0])
+    def resolve_level_items(doc,level):
+        if level.get('is_main'):return list(doc.get('items') or [])
+        by_id={i['id']:i for i in doc.get('items') or []}
+        resolved=[]
+        for inst in level.get('instances') or []:
+            src=by_id.get(inst.get('source_id'))
+            if src is None:continue
+            ov=inst.get('overrides') or {}
+            merged={**src,**ov,'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}
+            resolved.append(merged)
+        return resolved
+    def resolve_level_foliage(doc,level):
+        all_fol=doc.get('foliage') or []
+        if level.get('is_main') or level.get('foliage_ids') is None:
+            return [{**{k:v for k,v in g.items() if k!='instances'},'count':len(g.get('instances') or [])} for g in all_fol]
+        fmap=level.get('foliage_ids') or {}
+        out=[]
+        for g in all_fol:
+            if g['id'] not in fmap:continue
+            entry=fmap[g['id']]
+            vis=entry.get('visible',g.get('visible',True)) if isinstance(entry,dict) else bool(entry)
+            out.append({**{k:v for k,v in g.items() if k!='instances'},'visible':vis,'count':len(g.get('instances') or [])})
+        return out
+    def dir_size_bytes(path):
+        total=0
+        if path.exists():
+            for p in path.rglob('*'):
+                if p.is_file():
+                    try:total+=p.stat().st_size
+                    except OSError:pass
+        return total
+    def level_stats(doc,level):
+        items=resolve_level_items(doc,level)
+        fol=resolve_level_foliage(doc,level)
+        counts={'building':0,'layout':0,'foliage':0,'asset':0,'total':0}
+        tris=0;oids=set()
+        for it in items:
+            r='layout' if it.get('role')=='street' else (it.get('role') or 'asset')
+            if r not in counts:r='asset'
+            counts[r]+=1;counts['total']+=1
+            oid=it.get('object_id')
+            if oid:
+                oids.add(oid)
+                meta=meta_for(oid)
+                if it.get('visible',True):tris+=int(meta.get('triangles') or 0)
+        for g in fol:
+            counts['foliage']+=1;counts['total']+=1
+            oid=g.get('object_id')
+            if oid:
+                oids.add(oid)
+                meta=meta_for(oid)
+                if g.get('visible',True):tris+=int(meta.get('triangles') or 0)*max(1,int(g.get('count') or 1))
+        size_bytes=sum(dir_size_bytes(objects/oid) for oid in oids)
+        return {'size_mb':round(size_bytes/1048576,2),'triangles':int(tris),'counts':counts}
     def response(doc):
         # imported plants are drawn by their instanced fields, not baked into the scene model: the model
         # (and its cache) never depend on them, and the reply lists the groups without every copy's place
         # (plant edits count in foliage_edits: the model is keyed on the other edits only)
-        plain={k:v for k,v in doc.items() if k not in ('foliage','removed_foliage','foliage_edits')}
+        levels=ensure_levels(doc);active_lv=get_level(doc)
+        active_items=resolve_level_items(doc,active_lv)
+        plain={k:v for k,v in doc.items() if k not in ('foliage','removed_foliage','foliage_edits','levels','active_level')}
+        plain['items']=active_items
         plain['revision']=doc['revision']-int(doc.get('foliage_edits',0))
         out=render_scene(root/doc['id'],objects,plain,meta_for);out['revision']=doc['revision']
-        out['foliage']=[{**{k:v for k,v in g.items() if k!='instances'},'count':len(g['instances'])} for g in doc.get('foliage') or []]
+        out['items']=active_items
+        out['foliage']=resolve_level_foliage(doc,active_lv)
+        out['active_level']=active_lv['id']
+        out['levels']=[{
+            'id':lv['id'],'name':lv['name'],'is_main':bool(lv.get('is_main')),
+            'lighting':lv['lighting'],'stats':level_stats(doc,lv),
+            'resolved_items':resolve_level_items(doc,lv),
+            'foliage':resolve_level_foliage(doc,lv),
+        } for lv in levels]
         return out
     def fail(error):
         from app.storage import is_full,message,StorageFullError
@@ -337,12 +431,105 @@ def register(app,work,objects,lock,meta_for,mem=None):
             with lock:
                 doc=load(sid)
                 if 'revision' in payload:check_revision(doc,payload)
-                idx=next((i for i,item in enumerate(doc['items']) if item['id']==lid),None)
-                if idx is None:raise ValueError('Scene object not found.')
-                original=doc['items'][idx];updated=clean_layer_item(payload,original);sync_item_name_meta(updated,original)
-                doc['items'][idx]=updated;doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
-                return {'id':doc['id'],'revision':doc['revision'],'item':updated}
+                active_lv=get_level(doc)
+                if active_lv.get('is_main'):
+                    idx=next((i for i,item in enumerate(doc['items']) if item['id']==lid),None)
+                    if idx is None:raise ValueError('Scene object not found.')
+                    original=doc['items'][idx];updated=clean_layer_item(payload,original);sync_item_name_meta(updated,original)
+                    doc['items'][idx]=updated;doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                    return {'id':doc['id'],'revision':doc['revision'],'item':updated}
+                inst=next((x for x in active_lv.get('instances') or [] if x['id']==lid),None)
+                if inst is None:raise ValueError('Level instance not found.')
+                src=next((i for i in doc['items'] if i['id']==inst.get('source_id')),None)
+                if src is None:raise ValueError('Source object in Main level not found.')
+                current_merged={**src,**(inst.get('overrides') or {}),'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}
+                updated=clean_layer_item(payload,current_merged)
+                ov=dict(inst.get('overrides') or {})
+                for key in ('name','role','object_group','visible','position','rotation_deg','scale','material_override'):
+                    if key in payload:
+                        if updated.get(key)==src.get(key):ov.pop(key,None)
+                        else:ov[key]=updated[key]
+                inst['overrides']=ov
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'item':{**src,**ov,'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}}
         except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/levels')
+    def create_level(sid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                levels=ensure_levels(doc);cur_lv=get_level(doc)
+                name=str(payload.get('name') or '').strip()[:80] or f'Level {len(levels)}'
+                src_layer_ids=set(payload.get('source_layer_ids') or [])
+                src_foliage_ids=payload.get('source_foliage_ids')
+                cur_items=resolve_level_items(doc,cur_lv)
+                main_by_id={i['id']:i for i in doc.get('items') or []}
+                instances=[]
+                for it in cur_items:
+                    if it['id'] not in src_layer_ids:continue
+                    main_id=it.get('source_id') or it['id']
+                    src=main_by_id.get(main_id)
+                    if src is None:continue
+                    ov={}
+                    for key in ('name','role','object_group','visible','position','rotation_deg','scale','material_override'):
+                        if it.get(key)!=src.get(key):ov[key]=it[key]
+                    instances.append({'id':uid(),'source_id':main_id,'object_id':src['object_id'],'overrides':ov})
+                if src_foliage_ids is None:
+                    fmap={}
+                else:
+                    wanted_f=set(src_foliage_ids)
+                    fmap={g['id']:{'visible':bool(g.get('visible',True))} for g in (doc.get('foliage') or []) if g['id'] in wanted_f}
+                lighting=clean_level_lighting(payload.get('lighting') or cur_lv.get('lighting'))
+                new_lv={'id':uid(),'name':name,'is_main':False,'lighting':lighting,'instances':instances,'foliage_ids':fmap}
+                levels.append(new_lv)
+                doc['active_level']=new_lv['id']
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return response(doc)
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/levels/{lvid}/activate')
+    def activate_level(sid:str,lvid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid)
+                levels=ensure_levels(doc)
+                if not any(lv['id']==lvid for lv in levels):raise ValueError('Level not found.')
+                doc['active_level']=lvid
+                write(root/sid/'scene.json',doc)
+                return response(doc)
+        except ValueError as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/levels/{lvid}/settings')
+    def update_level_settings(sid:str,lvid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                levels=ensure_levels(doc)
+                lv=next((x for x in levels if x['id']==lvid),None)
+                if lv is None:raise ValueError('Level not found.')
+                if 'name' in payload and str(payload['name']).strip():
+                    lv['name']=str(payload['name']).strip()[:80]
+                if 'lighting' in payload:
+                    lv['lighting']=clean_level_lighting(payload['lighting'])
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return response(doc)
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/levels/{lvid}/delete')
+    def delete_level(sid:str,lvid:str,payload:dict):
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                levels=ensure_levels(doc)
+                lv=next((x for x in levels if x['id']==lvid),None)
+                if lv is None:raise ValueError('Level not found.')
+                if lv.get('is_main') or lv['id']=='main':raise ValueError('The Main level cannot be deleted.')
+                doc['levels']=[x for x in levels if x['id']!=lvid]
+                if doc.get('active_level')==lvid:doc['active_level']='main'
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return response(doc)
+        except ValueError as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}')
     def update(sid:str,payload:dict):
@@ -432,10 +619,20 @@ def register(app,work,objects,lock,meta_for,mem=None):
         try:
             with lock:
                 doc=load(sid);check_revision(doc,payload)
+                active_lv=get_level(doc)
+                if not active_lv.get('is_main'):
+                    insts=active_lv.get('instances') or []
+                    if not any(x['id']==lid for x in insts):raise ValueError('Level instance not found.')
+                    active_lv['instances']=[x for x in insts if x['id']!=lid]
+                    doc['revision']+=1;write(root/sid/'scene.json',doc)
+                    return response(doc)
                 item=next((i for i in doc['items'] if i['id']==lid),None)
                 if item is None:raise ValueError('Scene object not found.')
                 doc.setdefault('removed_items',[]).append(item)
                 doc['items']=[i for i in doc['items'] if i['id']!=lid]
+                for lv in ensure_levels(doc):
+                    if not lv.get('is_main'):
+                        lv['instances']=[x for x in lv.get('instances') or [] if x.get('source_id')!=lid]
                 doc['revision']+=1;write(root/sid/'scene.json',doc)
                 return response(doc)
         except ValueError as e:fail(e)
