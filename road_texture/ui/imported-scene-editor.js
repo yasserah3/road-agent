@@ -174,6 +174,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
 
   const buttons=document.createElement('div');buttons.className='btn-row';
   const btn=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};
+  btn('Object editor…',async()=>{
+   let obj={id:g.object_id,name:g.name};
+   try{const fetched=await request('/api/objects/'+g.object_id);if(fetched&&fetched.id)obj=fetched;}catch{}
+   openObjectEditor(obj,{
+    onChange:async()=>{window.dispatchEvent(new CustomEvent('plants-changed',{detail:{object:g.object_id}}));},
+    onSaved:async ids=>{window.dispatchEvent(new CustomEvent('plants-changed',{detail:{object:g.object_id}}));status('Saved '+ids.length+' packaged material(s) for '+g.name+'.');}
+   });
+  });
   btn('Optimise (LOD)…',async()=>{
    const entries=await plantEntries();const plant=entries.get(g.id);
    optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);
