@@ -28,20 +28,21 @@ export function detectFloorSources(entry, partInfo) {
   const innerUnitGroups = g => {
     const kids = (g.children || []).filter(ch => ch.parts?.length >= 1 && !isWallOrSlab(ch.name));
     const sub = kids.filter(isGroup);
-    return sub.length >= 2 ? sub.map(sg => ({id: 'grp_' + (sg.node ?? sg.name), name: sg.name, parts: sg.parts})) : [];
+    return sub.length >= 1 ? sub.map(sg => ({id: 'grp_' + (sg.node ?? sg.name), name: sg.name, parts: sg.parts})) : [];
   };
   const objects = [], walkObj = n => { if (n.mesh) objects.push({id: n.parts[0], name: n.name, parts: [n.parts[0]]}); (n.children || []).forEach(walkObj); };
   (entry.children || []).forEach(walkObj); if (entry.mesh) objects.unshift({id: entry.parts[0], name: entry.name, parts: [entry.parts[0]]});
+  const directGroups = (entry.children || []).filter(isGroup).map(c => ({id: 'node_' + (c.node ?? c.name), name: c.name, parts: c.parts, unitGroups: innerUnitGroups(c)}));
   const nestedFloors = [];
   const walkFloors = n => {
     const ug = innerUnitGroups(n);
     if (ug.length >= 2) { nestedFloors.push({id: 'node_' + (n.node ?? n.name), name: n.name, parts: n.parts, unitGroups: ug}); return; }
     (n.children || []).forEach(walkFloors);
   };
-  (entry.children || []).forEach(walkFloors);
-  const groups = nestedFloors.length
-    ? nestedFloors
-    : (entry.children || []).filter(isGroup).map(c => ({id: 'node_' + (c.node ?? c.name), name: c.name, parts: c.parts, unitGroups: innerUnitGroups(c)}));
+  if (!directGroups.some(g => g.unitGroups.length >= 1)) (entry.children || []).forEach(walkFloors);
+  const groups = directGroups.some(g => g.unitGroups.length >= 1)
+    ? directGroups
+    : (nestedFloors.length ? nestedFloors : directGroups);
   const base = s => Math.min(...s.parts.map(p => partInfo[p]?.base ?? 0));
   const names = new Map(); for (const o of objects) { const n = (names.get(o.name) || 0) + 1; names.set(o.name, n); if (n > 1) o.name += ' (' + n + ')'; }
   objects.sort((a, b) => base(a) - base(b)); groups.sort((a, b) => base(a) - base(b));
@@ -337,23 +338,15 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   }
   // ---------------------------------------------------------------- units
   const objectName = (entry, part) => entry.sources.objects.find(o => o.id === part)?.name || part;
-  // Auto: inner groups inside a floor group are its units (fallback: non-wall/slab mesh objects inside the floor group)
+  // Auto: only inner groups inside a floor group are its units; loose objects inside a floor group are never units
   function autoUnits(entry) {
     const out = [], used = Object.values(entry.units.auto).map(u => u.color);
     entry.auto.rows.slice(0, entry.auto.count).forEach((row, k) => {
       if (row.type !== 'group') return;
       const src = sourceOf(entry, row);
-      if (src?.unitGroups?.length >= 2) {
-        for (const ug of src.unitGroups) {
-          const u = entry.units.auto[ug.id] ||= {name: ug.name, color: nextUnitColour(used)}; used.push(u.color);
-          out.push({floor: k + 1, id: ug.id, part: ug.id, parts: ug.parts, isGroup: true, label: ug.name, ...u, ref: u});
-        }
-        return;
-      }
-      for (const part of src?.parts || []) {
-        if (isWallOrSlab(objectName(entry, part))) continue;   // part of the floor, not a unit
-        const u = entry.units.auto[part] ||= {name: objectName(entry, part), color: nextUnitColour(used)}; used.push(u.color);
-        out.push({floor: k + 1, id: part, part, parts: [part], label: objectName(entry, part), ...u, ref: u});
+      for (const ug of src?.unitGroups || []) {
+        const u = entry.units.auto[ug.id] ||= {name: ug.name, color: nextUnitColour(used)}; used.push(u.color);
+        out.push({floor: k + 1, id: ug.id, part: ug.id, parts: ug.parts, isGroup: true, label: ug.name, ...u, ref: u});
       }
     });
     return out;
@@ -366,9 +359,9 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     return tr;
   };
   function autoUnitRows(entry, row, k) {
-    if (row.type !== 'group') { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">An object: no units (units are groups or objects inside a floor group)</td>'; return [tr]; }
+    if (row.type !== 'group') { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">An object: no units (units are inner groups inside a floor group)</td>'; return [tr]; }
     const own = autoUnits(entry).filter(u => u.floor === k + 1);
-    if (!own.length) { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">No units: only walls and slabs in this group</td>'; return [tr]; }
+    if (!own.length) { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">No unit groups inside this floor group</td>'; return [tr]; }
     return own.map(u => unitRow(u.label || objectName(entry, u.part), u.ref, () => paint()));
   }
   function manualUnitRows(entry, k) {
