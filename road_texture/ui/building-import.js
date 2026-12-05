@@ -22,10 +22,26 @@ const fixed = v => Number(v.toFixed(2));
 // slab (Wall_North, level2_slab, Slabs, InnerWall…) is left out of the units.
 export const isWallOrSlab = name => String(name || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).some(w => /^(?:\w*wall|slab)s?$/.test(w));
 // objects (mesh pieces) and groups (children holding several objects) inside a top object
+// Rule: when a group holds multiple inner groups, the outer group is a floor and the inner groups are its units.
 export function detectFloorSources(entry, partInfo) {
-  const objects = [], walk = n => { if (n.mesh) objects.push({id: n.parts[0], name: n.name, parts: [n.parts[0]]}); n.children.forEach(walk); };
-  entry.children.forEach(walk); if (entry.mesh) objects.unshift({id: entry.parts[0], name: entry.name, parts: [entry.parts[0]]});
-  const groups = entry.children.filter(c => c.parts.length > 1 || !c.mesh).map(c => ({id: 'node_' + (c.node ?? c.name), name: c.name, parts: c.parts}));
+  const isGroup = n => (n.parts?.length > 1) || (!n.mesh && n.parts?.length >= 1);
+  const innerUnitGroups = g => {
+    const kids = (g.children || []).filter(ch => ch.parts?.length >= 1 && !isWallOrSlab(ch.name));
+    const sub = kids.filter(isGroup);
+    return sub.length >= 2 ? sub.map(sg => ({id: 'grp_' + (sg.node ?? sg.name), name: sg.name, parts: sg.parts})) : [];
+  };
+  const objects = [], walkObj = n => { if (n.mesh) objects.push({id: n.parts[0], name: n.name, parts: [n.parts[0]]}); (n.children || []).forEach(walkObj); };
+  (entry.children || []).forEach(walkObj); if (entry.mesh) objects.unshift({id: entry.parts[0], name: entry.name, parts: [entry.parts[0]]});
+  const nestedFloors = [];
+  const walkFloors = n => {
+    const ug = innerUnitGroups(n);
+    if (ug.length >= 2) { nestedFloors.push({id: 'node_' + (n.node ?? n.name), name: n.name, parts: n.parts, unitGroups: ug}); return; }
+    (n.children || []).forEach(walkFloors);
+  };
+  (entry.children || []).forEach(walkFloors);
+  const groups = nestedFloors.length
+    ? nestedFloors
+    : (entry.children || []).filter(isGroup).map(c => ({id: 'node_' + (c.node ?? c.name), name: c.name, parts: c.parts, unitGroups: innerUnitGroups(c)}));
   const base = s => Math.min(...s.parts.map(p => partInfo[p]?.base ?? 0));
   const names = new Map(); for (const o of objects) { const n = (names.get(o.name) || 0) + 1; names.set(o.name, n); if (n > 1) o.name += ' (' + n + ')'; }
   objects.sort((a, b) => base(a) - base(b)); groups.sort((a, b) => base(a) - base(b));
@@ -143,14 +159,15 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   const entries = staged.tree.map((t, i) => {
     const sources = detectFloorSources(t, partInfo), base = Math.min(...t.parts.map(p => partInfo[p].base)), top = Math.max(...t.parts.map(p => partInfo[p].top));
     const height = Math.max(.5, top - base), guess = Math.max(1, Math.min(60, Math.round(height / 3.2)));
+    const hasGroupedUnits = sources.groups.some(g => g.unitGroups?.length >= 2);
     const autoOK = sources.groups.length >= 1 || sources.objects.length >= 2;
-    const auto = sources.groups.length >= 2 ? {type: 'group', list: sources.groups} : {type: 'object', list: sources.objects};
+    const auto = (sources.groups.length >= 2 || hasGroupedUnits) ? {type: 'group', list: sources.groups} : {type: 'object', list: sources.objects};
     return {i, tree: t, name: t.name, base, height, sources, choice: 'floors', parallax: true, buildingsParallax: {},
       tab: autoOK ? 'auto' : 'manual',
       auto: {count: autoOK ? auto.list.length : 0, rows: auto.list.map(s => ({type: auto.type, id: s.id}))},
       manual: {count: guess, height: Math.max(.5, round(height / guess)), roof: false, roofHeight: 3, roofName: 'Roof', roofColor: ROOF, start: 0, end: fixed(height), snap: true, rows: []},
-      // units: Auto (objects inside floor groups: part id -> {name, color}) and Manual (drawn outlines)
-      units: {on: false, auto: {}, manual: []},
+      // units: Auto (inner groups or objects inside floor groups: key -> {name, color}) and Manual (drawn outlines)
+      units: {on: hasGroupedUnits, auto: {}, manual: []},
       // the Building info survey: this building's (Floors), and each separate building's (Buildings)
       info: null, childInfo: {}};
   });
@@ -173,9 +190,16 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     } else { if (entry.tab === 'auto') entry.auto.count = 0; else entry.manual.count = 0; }
     const units = props.units || [];
     entry.units.on = !!props.units_on || units.length > 0;
+    const allUnitGroups = entry.sources.groups.flatMap(g => g.unitGroups || []);
     for (const u of units) {
       const details = {status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery || [], pins: u.pins || []};
-      if (u.nodes?.length) { const part = partOf[u.nodes[0]]; if (part) entry.units.auto[part] = {name: u.name || u.number, color: u.color || PALETTE[0], ...details}; }
+      if (u.nodes?.length) {
+        const uParts = u.nodes.map(n => partOf[n]).filter(Boolean);
+        const uKey = [...uParts].sort().join('|');
+        const matchedGrp = allUnitGroups.find(ug => [...ug.parts].sort().join('|') === uKey || (uParts.length && ug.parts.includes(uParts[0])));
+        const key = matchedGrp ? matchedGrp.id : uParts[0];
+        if (key) entry.units.auto[key] = {name: u.name || u.number, color: u.color || PALETTE[0], ...details};
+      }
       else if (u.polygon) entry.units.manual.push({id: u.id, floor: u.floor, name: u.name || ('Unit ' + u.number), color: u.color || PALETTE[0], polygon: u.polygon, ...details});
     }
   }
@@ -313,15 +337,23 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   }
   // ---------------------------------------------------------------- units
   const objectName = (entry, part) => entry.sources.objects.find(o => o.id === part)?.name || part;
-  // Auto: the objects inside a floor's group are its units (a floor that is an object has none)
+  // Auto: inner groups inside a floor group are its units (fallback: non-wall/slab mesh objects inside the floor group)
   function autoUnits(entry) {
     const out = [], used = Object.values(entry.units.auto).map(u => u.color);
     entry.auto.rows.slice(0, entry.auto.count).forEach((row, k) => {
       if (row.type !== 'group') return;
-      for (const part of sourceOf(entry, row)?.parts || []) {
+      const src = sourceOf(entry, row);
+      if (src?.unitGroups?.length >= 2) {
+        for (const ug of src.unitGroups) {
+          const u = entry.units.auto[ug.id] ||= {name: ug.name, color: nextUnitColour(used)}; used.push(u.color);
+          out.push({floor: k + 1, id: ug.id, part: ug.id, parts: ug.parts, label: ug.name, ...u, ref: u});
+        }
+        return;
+      }
+      for (const part of src?.parts || []) {
         if (isWallOrSlab(objectName(entry, part))) continue;   // part of the floor, not a unit
         const u = entry.units.auto[part] ||= {name: objectName(entry, part), color: nextUnitColour(used)}; used.push(u.color);
-        out.push({floor: k + 1, part, ...u, ref: u});
+        out.push({floor: k + 1, id: part, part, parts: [part], label: objectName(entry, part), ...u, ref: u});
       }
     });
     return out;
@@ -334,10 +366,10 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     return tr;
   };
   function autoUnitRows(entry, row, k) {
-    if (row.type !== 'group') { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">An object: no units (units are the objects inside a group)</td>'; return [tr]; }
+    if (row.type !== 'group') { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">An object: no units (units are groups or objects inside a floor group)</td>'; return [tr]; }
     const own = autoUnits(entry).filter(u => u.floor === k + 1);
     if (!own.length) { const tr = document.createElement('tr'); tr.className = 'bi-unit'; tr.innerHTML = '<td class="bi-n">↳</td><td colspan="2" class="bi-none">No units: only walls and slabs in this group</td>'; return [tr]; }
-    return own.map(u => unitRow(objectName(entry, u.part), u.ref, () => paint()));
+    return own.map(u => unitRow(u.label || objectName(entry, u.part), u.ref, () => paint()));
   }
   function manualUnitRows(entry, k) {
     const own = entry.units.manual.filter(u => u.floor === k + 1);
@@ -348,7 +380,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     if (!entry.units.on) return '';
     if (entry.tab === 'auto') {
       const objects = entry.auto.rows.slice(0, entry.auto.count).map((r, k) => r.type !== 'group' ? k + 1 : 0).filter(Boolean);
-      return objects.length ? `Units are found only when the floors are groups and the units are objects inside them. Floor${objects.length > 1 ? 's' : ''} ${objects.join(', ')} ${objects.length > 1 ? 'are objects' : 'is an object'}: no units there.` : '';
+      return objects.length ? `Units are found only when the floors are groups and the units are groups or objects inside them. Floor${objects.length > 1 ? 's' : ''} ${objects.join(', ')} ${objects.length > 1 ? 'are objects' : 'is an object'}: no units there.` : '';
     }
     return entry.units.manual.some(u => u.floor > entry.manual.count) ? 'Units drawn on floors that no longer exist are left out.' : '';
   }
@@ -368,7 +400,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     const result = await openUnitDrawing({root: part, floors, units: entry.units.manual.filter(u => u.floor <= floors.length), title: 'Units setup · ' + entry.name, start: Math.max(0, focusRow)});
     if (result) { entry.units.manual = result; renderSide(); paint(); }
   }
-  // Auto: the units are the objects inside the floor groups, shown by their outline from above; here
+  // Auto: the units are the inner groups or objects inside the floor groups, shown by their outline from above; here
   // they get their walkthrough pins (and can be renamed and recoloured)
   const buildingModel = entry => { const part = new THREE.Group(); for (const p of entry.tree.parts) for (const m of meshesOf.get(p) || []) { const c = m.clone(false); m.updateWorldMatrix(true, false); c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); part.add(c); } return part; };
   async function autoUnitsSetup(entry) {
@@ -376,14 +408,14 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       const parts = sourceOf(entry, row)?.parts || [], lo = Math.min(...parts.map(p => partInfo[p]?.base ?? entry.base)), hi = Math.max(...parts.map(p => partInfo[p]?.top ?? entry.base + entry.height));
       return {number: k + 1, name: sourceOf(entry, row)?.name || 'Floor ' + (k + 1), elevation_m: lo, height_m: Math.max(.05, hi - lo)};
     });
-    const units = autoUnits(entry).map(u => ({id: 'a:' + u.part, floor: u.floor, name: u.ref.name, color: u.ref.color, polygon: partOutline(u.part), pins: structuredClone(u.ref.pins || [])}));   // every unit found, even one with no outline from above (it takes no pins)
+    const units = autoUnits(entry).map(u => ({id: 'a:' + u.id, floor: u.floor, name: u.ref.name, color: u.ref.color, polygon: partOutline(u.parts), pins: structuredClone(u.ref.pins || [])}));   // every unit found, even one with no outline from above (it takes no pins)
     const result = await openUnitDrawing({root: buildingModel(entry), floors, units, title: 'Units setup · ' + entry.name, start: Math.max(0, focusRow), drawable: false});
     if (!result) return;
     for (const r of result) { const u = entry.units.auto[r.id.slice(2)]; if (u) Object.assign(u, {name: r.name, color: r.color, pins: r.pins || []}); }
     renderSide(); paint();
   }
   // ---------------------------------------------------------------- Building info survey
-  // a unit's area from above: the outline of its object (Auto) or as drawn (Manual)
+  // a unit's area from above: the outline of its object/group (Auto) or as drawn (Manual)
   const hull = points => {
     if (points.length < 3) return [];
     points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -392,20 +424,21 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     return [...lo.slice(0, -1), ...hi.slice(0, -1)];
   };
   const hullArea = points => { const h = hull(points); return h.length < 3 ? 0 : Math.abs(h.reduce((s, p, i) => { const q = h[(i + 1) % h.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2); };
-  const partPoints = part => {
+  const partPoints = partOrParts => {
     const pts = [], v = new THREE.Vector3();
-    for (const m of meshesOf.get(part) || []) { m.updateWorldMatrix(true, false); const a = m.geometry.attributes.position, step = Math.max(1, Math.floor(a.count / 4000)); for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); pts.push([v.x, v.z]); } }
+    for (const part of [].concat(partOrParts || []))
+      for (const m of meshesOf.get(part) || []) { m.updateWorldMatrix(true, false); const a = m.geometry.attributes.position, step = Math.max(1, Math.floor(a.count / 4000)); for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); pts.push([v.x, v.z]); } }
     return pts;
   };
-  const partArea = part => hullArea(partPoints(part));
+  const partArea = partOrParts => hullArea(partPoints(partOrParts));
   // an Auto unit's outline from above (the same convex outline the server keeps), in the window's coordinates
-  const partOutline = part => hull(partPoints(part)).map(p => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
+  const partOutline = partOrParts => hull(partPoints(partOrParts)).map(p => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
   const polygonArea = poly => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
   const round2 = v => Math.round(v * 100) / 100;
   const floorCount = e => e.tab === 'auto' ? e.auto.count : e.manual.count;
   function surveyUnits(entry) {
     if (!entry.units.on) return [];
-    if (entry.tab === 'auto') return autoUnits(entry).map(u => ({key: 'a:' + u.part, ref: u.ref, floor: u.floor, floor_name: sourceOf(entry, entry.auto.rows[u.floor - 1])?.name || 'Floor ' + u.floor, auto_area: round2(partArea(u.part))}));
+    if (entry.tab === 'auto') return autoUnits(entry).map(u => ({key: 'a:' + u.id, ref: u.ref, floor: u.floor, floor_name: sourceOf(entry, entry.auto.rows[u.floor - 1])?.name || 'Floor ' + u.floor, auto_area: round2(partArea(u.parts))}));
     return entry.units.manual.filter(u => u.floor <= entry.manual.count).map(u => ({key: 'm:' + u.id, ref: u, floor: u.floor, floor_name: entry.manual.rows[u.floor - 1]?.name || 'Floor ' + u.floor, auto_area: round2(polygonArea(u.polygon))}));
   }
   async function surveyBuilding(entry) {
@@ -552,7 +585,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     if (entry.tab === 'auto') {
       // the picked floors in their order of colours; the shell (not picked) stays plain
       const colour = {}; entry.auto.rows.slice(0, entry.auto.count).forEach((row, k) => sourceOf(entry, row)?.parts.forEach(p => colour[p] ??= PALETTE[k % PALETTE.length]));
-      if (entry.units.on) for (const u of autoUnits(entry)) colour[u.part] = u.color;   // each unit in its own colour
+      if (entry.units.on) for (const u of autoUnits(entry)) for (const p of u.parts) colour[p] = u.color;   // each unit (group or object) in its own colour
       tint(p => !mine.has(p) ? null : colour[p] || '#94a3b8'); clearOverlay();
       if (focusRow >= 0) { const s = sourceOf(entry, entry.auto.rows[focusRow] || {}); if (s) glowParts(s.parts); }
       $('hint').textContent = 'Each floor in its colour · Grey: building shell (always shown)';
@@ -572,7 +605,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   function unitsSpec(e) {
     if (!e.units.on) return {on: false};
     const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery, pins: u.pins || []});
-    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: [u.part], name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
+    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: u.parts, name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
     return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(u => ({id: u.id, floor: u.floor, name: u.name, color: u.color, polygon: u.polygon, ...details(u)}))};
   }
   function result() {
