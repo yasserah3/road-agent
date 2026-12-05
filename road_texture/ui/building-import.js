@@ -346,7 +346,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       if (src?.unitGroups?.length >= 2) {
         for (const ug of src.unitGroups) {
           const u = entry.units.auto[ug.id] ||= {name: ug.name, color: nextUnitColour(used)}; used.push(u.color);
-          out.push({floor: k + 1, id: ug.id, part: ug.id, parts: ug.parts, label: ug.name, ...u, ref: u});
+          out.push({floor: k + 1, id: ug.id, part: ug.id, parts: ug.parts, isGroup: true, label: ug.name, ...u, ref: u});
         }
         return;
       }
@@ -408,7 +408,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
       const parts = sourceOf(entry, row)?.parts || [], lo = Math.min(...parts.map(p => partInfo[p]?.base ?? entry.base)), hi = Math.max(...parts.map(p => partInfo[p]?.top ?? entry.base + entry.height));
       return {number: k + 1, name: sourceOf(entry, row)?.name || 'Floor ' + (k + 1), elevation_m: lo, height_m: Math.max(.05, hi - lo)};
     });
-    const units = autoUnits(entry).map(u => ({id: 'a:' + u.id, floor: u.floor, name: u.ref.name, color: u.ref.color, polygon: partOutline(u.parts), pins: structuredClone(u.ref.pins || [])}));   // every unit found, even one with no outline from above (it takes no pins)
+    const units = autoUnits(entry).map(u => ({id: 'a:' + u.id, floor: u.floor, name: u.ref.name, color: u.ref.color, polygon: partOutline(u.parts, u.isGroup), pins: structuredClone(u.ref.pins || [])}));   // every unit found, even one with no outline from above (it takes no pins)
     const result = await openUnitDrawing({root: buildingModel(entry), floors, units, title: 'Units setup · ' + entry.name, start: Math.max(0, focusRow), drawable: false});
     if (!result) return;
     for (const r of result) { const u = entry.units.auto[r.id.slice(2)]; if (u) Object.assign(u, {name: r.name, color: r.color, pins: r.pins || []}); }
@@ -424,21 +424,36 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
     return [...lo.slice(0, -1), ...hi.slice(0, -1)];
   };
   const hullArea = points => { const h = hull(points); return h.length < 3 ? 0 : Math.abs(h.reduce((s, p, i) => { const q = h[(i + 1) % h.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2); };
+  const UNIT_BOX_OFFSET = 0.05; // 5 cm outward offset so the unit box sits inside shared walls
+  const boxOutline = pts => {
+    if (!pts.length) return [];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of pts) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (z < minZ) minZ = z; if (z > maxZ) maxZ = z; }
+    minX -= UNIT_BOX_OFFSET; maxX += UNIT_BOX_OFFSET; minZ -= UNIT_BOX_OFFSET; maxZ += UNIT_BOX_OFFSET;
+    const r = v => Math.round(v * 1000) / 1000;
+    return [[r(minX), r(minZ)], [r(maxX), r(minZ)], [r(maxX), r(maxZ)], [r(minX), r(maxZ)]];
+  };
   const partPoints = partOrParts => {
     const pts = [], v = new THREE.Vector3();
     for (const part of [].concat(partOrParts || []))
       for (const m of meshesOf.get(part) || []) { m.updateWorldMatrix(true, false); const a = m.geometry.attributes.position, step = Math.max(1, Math.floor(a.count / 4000)); for (let i = 0; i < a.count; i += step) { v.fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld); pts.push([v.x, v.z]); } }
     return pts;
   };
-  const partArea = partOrParts => hullArea(partPoints(partOrParts));
-  // an Auto unit's outline from above (the same convex outline the server keeps), in the window's coordinates
-  const partOutline = partOrParts => hull(partPoints(partOrParts)).map(p => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
+  const partOutline = (partOrParts, isGroup = false) => {
+    const list = [].concat(partOrParts || []), pts = partPoints(list);
+    if (isGroup || list.length > 1) return boxOutline(pts);
+    return hull(pts).map(p => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
+  };
+  const partArea = (partOrParts, isGroup = false) => {
+    const poly = partOutline(partOrParts, isGroup);
+    return poly.length >= 3 ? polygonArea(poly) : 0;
+  };
   const polygonArea = poly => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
   const round2 = v => Math.round(v * 100) / 100;
   const floorCount = e => e.tab === 'auto' ? e.auto.count : e.manual.count;
   function surveyUnits(entry) {
     if (!entry.units.on) return [];
-    if (entry.tab === 'auto') return autoUnits(entry).map(u => ({key: 'a:' + u.id, ref: u.ref, floor: u.floor, floor_name: sourceOf(entry, entry.auto.rows[u.floor - 1])?.name || 'Floor ' + u.floor, auto_area: round2(partArea(u.parts))}));
+    if (entry.tab === 'auto') return autoUnits(entry).map(u => ({key: 'a:' + u.id, ref: u.ref, floor: u.floor, floor_name: sourceOf(entry, entry.auto.rows[u.floor - 1])?.name || 'Floor ' + u.floor, auto_area: round2(partArea(u.parts, u.isGroup))}));
     return entry.units.manual.filter(u => u.floor <= entry.manual.count).map(u => ({key: 'm:' + u.id, ref: u, floor: u.floor, floor_name: entry.manual.rows[u.floor - 1]?.name || 'Floor ' + u.floor, auto_area: round2(polygonArea(u.polygon))}));
   }
   async function surveyBuilding(entry) {
@@ -605,7 +620,7 @@ export function reviewBuildingImport(staged, {reopen = null} = {}) {
   function unitsSpec(e) {
     if (!e.units.on) return {on: false};
     const details = u => ({status: u.status, price: u.price, area_m2: u.area_m2, room_count: u.room_count, gallery: u.gallery, pins: u.pins || []});
-    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: u.parts, name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
+    if (e.tab === 'auto') return {on: true, rows: autoUnits(e).map(u => ({floor: u.floor, part_ids: u.parts, grouped: !!u.isGroup, name: u.ref.name, color: u.ref.color, ...details(u.ref)}))};
     return {on: true, rows: e.units.manual.filter(u => u.floor <= e.manual.count).map(u => ({id: u.id, floor: u.floor, name: u.name, color: u.color, polygon: u.polygon, ...details(u)}))};
   }
   function result() {
