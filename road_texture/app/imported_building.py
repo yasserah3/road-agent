@@ -222,12 +222,26 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
               'elevation_m':floor['elevation_m'],'height_m':floor['height_m']}
         if mode=='auto':
             ids=row.get('part_ids')
-            if not isinstance(ids,list) or len(ids)!=1 or ids[0] not in parts:raise ValueError(f'Unit {name}: pick one object.')
-            node=int(parts[ids[0]]['node'])
-            if node not in (floor.get('nodes') or []):raise ValueError(f'Unit {name} is not inside floor {number}.')
-            outline=footprints.get(node)
+            if not isinstance(ids,list) or not ids or any(pid not in parts for pid in ids):raise ValueError(f'Unit {name}: pick one object or group.')
+            unit_nodes=sorted({int(parts[pid]['node']) for pid in ids})
+            floor_nodes=set(floor.get('nodes') or [])
+            if any(n not in floor_nodes for n in unit_nodes):raise ValueError(f'Unit {name} is not inside floor {number}.')
+            if len(unit_nodes)==1:
+                outline=footprints.get(unit_nodes[0])
+            else:
+                from shapely.ops import unary_union
+                polys=[Polygon(footprints[n]) for n in unit_nodes if footprints.get(n) and len(footprints[n])>=3]
+                polys=[p.buffer(0) if not p.is_valid else p for p in polys]
+                polys=[p for p in polys if not p.is_empty and p.area>=1e-4]
+                if not polys:
+                    outline=None
+                else:
+                    merged=unary_union(polys)
+                    if merged.geom_type!='Polygon':
+                        merged=merged.convex_hull
+                    outline=[[round(float(x),3),round(float(y),3)] for x,y in list(merged.exterior.coords)[:-1]] if merged.geom_type=='Polygon' else None
             if not outline:raise ValueError(f'Unit {name} has no footprint.')
-            unit.update(nodes=[node],polygon=outline)
+            unit.update(nodes=unit_nodes,polygon=outline)
         else:
             polygon=row.get('polygon')
             if not isinstance(polygon,list) or not 3<=len(polygon)<=128:raise ValueError(f'Unit {name}: draw at least three points.')
