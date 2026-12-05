@@ -924,12 +924,13 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
 }
 
 // ---------- 3D Tab Parallax Section + Live Scene Layer Manager
-export function createParallaxSection(THREE, { host, scene, sceneKey }) {
+export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
   ensureStyles();
   const group = new THREE.Group();
   group.name = 'ParallaxEditorPlanes';
   group.userData.rta_runtime = true;
-  scene.add(group);
+  if (scene) scene.add(group);
+  const attachScene = s => { if (s && group.parent !== s) s.add(group); };
 
   let layers = []; // [{ id, kind: 'preset'|'individual', name, visible, settings, planes: [...] }]
   let activeSettingsPop = null;
@@ -1161,5 +1162,5 @@ export function createParallaxSection(THREE, { host, scene, sceneKey }) {
   }
 
   reload();
-  return { group, reload, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
+  return { group, attachScene, reload, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
 }

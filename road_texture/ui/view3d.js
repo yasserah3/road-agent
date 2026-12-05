@@ -267,7 +267,7 @@ function init(){
   try{plants=createScenePlants(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,onChange:()=>sunCascades?.refresh()});}catch(e){console.error('Plants:',e);}
   try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
   try{decals3D=createSceneDecals3D(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,camera,renderer,controls,world:()=>world,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Decals 3D:',e);}
-  try{parallaxSection=createParallaxSection(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Parallax section:',e);}
+  try{if(parallaxSection)parallaxSection.attachScene(scene);else parallaxSection=createParallaxSection(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Parallax section:',e);}
   try{clouds3D=createCloudLayer(THREE,scene,CLOUDS);}catch(e){console.error('Clouds 3D:',e);}
   reflectionProbeEditor=createReflectionProbeEditor({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left'),sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',skies:()=>skyList,loadSky:async entry=>{
     const h=await buildHdri(entry,512,false);try{const src=h.env.image,w=Math.min(512,src.width),height=Math.round(src.height*w/src.width),pixels=new src.data.constructor(w*height*4);for(let y=0;y<height;y++)for(let x=0;x<w;x++){const from=(Math.min(src.height-1,Math.floor(y*src.height/height))*src.width+Math.min(src.width-1,Math.floor(x*src.width/w)))*4;pixels.set(src.data.subarray(from,from+4),(y*w+x)*4);}const bytes=new Uint8Array(pixels.buffer);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return {width:w,height,array:pixels.constructor.name,type:THREE.HalfFloatType,pixels:btoa(binary)};}finally{dropHdri(h);}
@@ -4263,6 +4263,7 @@ $('#photoDenoise').addEventListener('change', () => {
   try{ localStorage.setItem('rta.view3d.denoise', DENOISE ? 'on' : 'off'); }catch(e){}
   if(photo && photo.on && DENOISE && photo.clean) photo.clean.next = 0;    // denoise what there is now
 });
+if(!parallaxSection){try{parallaxSection=createParallaxSection(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene:null,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Parallax section:',e);}}
 // a time of day is the physical sky's: picking one leaves an HDRI sky
 document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('click', () => {
   if(SKY.id !== 'physical'){ SKY.id = 'physical'; saveSky(); hdriLoading = null; showSky(); }
