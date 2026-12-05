@@ -149,7 +149,7 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false) {
           vec2 g = abs(fract(uv * 4.0 - 0.5) - 0.5) / fwidth(uv * 4.0);
           float line = 1.0 - min(min(g.x, g.y), 1.0);
           vec3 base = mix(vec3(0.11, 0.16, 0.23), vec3(0.22, 0.34, 0.46), line * 0.55);
-          if (uSelected > 0.5) base = mix(base, vec3(0.20, 0.96, 0.77), 0.16);
+          if (uSelected > 0.5) base = mix(base, vec3(0.506, 0.549, 0.973), 0.22);
           gl_FragColor = vec4(base, 0.92 * uOpacity);
           return;
         }
@@ -187,7 +187,7 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false) {
         if (uSelected > 0.5) {
           vec2 edge = min(vUv, 1.0 - vUv);
           float border = 1.0 - smoothstep(0.012, 0.022, min(edge.x, edge.y));
-          col = mix(col, vec3(0.20, 0.96, 0.77), border * 0.85);
+          col = mix(col, vec3(0.506, 0.549, 0.973), border * 0.9);
         }
         gl_FragColor = vec4(col, tex.a * uOpacity);
       }
@@ -252,7 +252,7 @@ function renderHeightPreview(canvas, img) {
   ctx.putImageData(id, 0, 0);
 }
 
-// ---------- Styles (matching Decal Editor dark studio aesthetic)
+// ---------- Styles (100% aligned with Road-Agent theme.css OLED indigo→cyan design system)
 function ensureStyles() {
   if (document.getElementById('parallax-editor-css')) return;
   const st = document.createElement('style');
@@ -260,144 +260,181 @@ function ensureStyles() {
   st.textContent = `
     .pe-backdrop {
       position: fixed; inset: 0; z-index: 12100;
-      background: rgba(5, 8, 14, 0.84); backdrop-filter: blur(6px);
+      background: rgba(2, 6, 23, 0.76); backdrop-filter: blur(6px);
       display: flex; align-items: center; justify-content: center; padding: 16px;
     }
     .pe-modal {
       width: min(1280px, 96vw); height: min(840px, 92vh);
-      background: #0d1117; color: #e5ecf4;
-      border: 1px solid #263142; border-radius: 12px;
-      box-shadow: 0 24px 64px rgba(0,0,0,0.68);
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      color: var(--ink, #e2e8f0);
+      border: 1px solid var(--line, #243049); border-radius: var(--r-lg, 16px);
+      box-shadow: 0 30px 80px -24px rgba(2, 6, 23, 0.98), var(--glow, 0 6px 22px -8px rgba(99,102,241,.65));
       display: flex; flex-direction: column; overflow: hidden;
       font-family: inherit;
     }
     .pe-topbar {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 10px 14px; background: #121822; border-bottom: 1px solid #222c3c;
+      padding: 12px 16px;
+      background: linear-gradient(180deg, rgba(17,26,46,.95), rgba(13,20,38,.9));
+      border-bottom: 1px solid var(--line, #243049);
     }
-    .pe-title { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14px; }
-    .pe-dot { width: 8px; height: 8px; border-radius: 50%; background: #34f5c5; box-shadow: 0 0 8px #34f5c5; }
+    .pe-title { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14.5px; }
+    .pe-dot {
+      width: 10px; height: 10px; border-radius: 3px;
+      background: var(--grad, linear-gradient(135deg,#6366f1 0%,#4f8cf0 55%,#22d3ee 100%));
+      box-shadow: var(--glow, 0 6px 22px -8px rgba(99,102,241,.65));
+    }
     .pe-name-in {
-      background: #0b0f15; border: 1px solid #283548; border-radius: 6px;
-      color: #e5ecf4; padding: 5px 10px; font-size: 13px; width: 220px;
+      background: var(--field, #0c1427); border: 1px solid var(--line, #243049); border-radius: var(--r-sm, 8px);
+      color: var(--ink, #e2e8f0); padding: 6px 10px; font-size: 13px; width: 230px;
     }
+    .pe-name-in:focus { outline: none; border-color: #818cf8; box-shadow: 0 0 0 3px rgba(129,140,248,.22); }
     .pe-actions { display: flex; align-items: center; gap: 8px; position: relative; }
     .pe-btn {
-      width: auto; margin: 0; padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 500;
-      border: 1px solid #2c394d; background: #1a2230; color: #e5ecf4; cursor: pointer;
+      width: auto; margin: 0; padding: 7px 13px; border-radius: var(--r-sm, 8px); font-size: 12.5px; font-weight: 550;
+      border: 1px solid var(--line, #243049); background: var(--panel-2, #18223a); color: var(--ink, #e2e8f0); cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+      transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
     }
-    .pe-btn:hover { border-color: #34f5c5; }
-    .pe-btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
-    .pe-btn.primary:hover { background: #1d4ed8; }
-    .pe-btn.green { background: #15803d; border-color: #22c55e; color: #fff; }
-    .pe-btn.green:hover { background: #166534; }
-    .pe-btn.active { background: rgba(52,245,197,0.16); border-color: #34f5c5; color: #34f5c5; }
-    .pe-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .pe-btn:hover { border-color: var(--sel-line, #a5b4fc); background: var(--sel-bg, rgba(129,140,248,.20)); }
+    .pe-btn.primary, .pe-btn.green {
+      border-color: transparent;
+      background: var(--grad-btn, linear-gradient(135deg,#4f46e5 0%,#2563eb 55%,#0e7490 100%));
+      color: #fff; box-shadow: var(--glow, 0 6px 22px -8px rgba(99,102,241,.65));
+    }
+    .pe-btn.primary:hover, .pe-btn.green:hover { filter: brightness(1.08); }
+    .pe-btn.active {
+      background: var(--sel-bg, rgba(129,140,248,.20));
+      border-color: var(--sel-line, #a5b4fc);
+      color: #fff;
+    }
+    .pe-btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
     .pe-save-menu {
-      position: absolute; top: calc(100% + 6px); right: 64px; z-index: 40;
-      width: 248px; background: #121a26; border: 1px solid #2e425b; border-radius: 10px;
-      box-shadow: 0 18px 40px rgba(0,0,0,0.65); padding: 6px; display: flex; flex-direction: column; gap: 4px;
+      position: absolute; top: calc(100% + 6px); right: 68px; z-index: 40;
+      width: 260px; background: var(--panel, #111a2e); border: 1px solid var(--sel-line, #a5b4fc);
+      border-radius: var(--r-md, 12px); box-shadow: var(--shadow, 0 18px 40px rgba(2,6,23,.85));
+      padding: 6px; display: flex; flex-direction: column; gap: 4px;
     }
     .pe-save-opt {
-      width: 100%; text-align: left; padding: 9px 10px; border-radius: 7px;
-      border: 1px solid transparent; background: transparent; color: #e5ecf4; cursor: pointer;
-      display: flex; flex-direction: column; gap: 2px;
+      width: 100%; text-align: left; padding: 9px 10px; border-radius: var(--r-sm, 8px);
+      border: 1px solid transparent; background: transparent; color: var(--ink, #e2e8f0); cursor: pointer;
+      display: flex; flex-direction: column; gap: 2px; transition: background 150ms ease, border-color 150ms ease;
     }
-    .pe-save-opt:hover { background: rgba(52,245,197,0.12); border-color: rgba(52,245,197,0.35); }
-    .pe-save-opt strong { font-size: 12.5px; color: #34f5c5; }
-    .pe-save-opt span { font-size: 11px; color: #94a3b8; }
-    .pe-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr 290px; }
+    .pe-save-opt:hover { background: var(--sel-bg, rgba(129,140,248,.20)); border-color: var(--sel-line, #a5b4fc); }
+    .pe-save-opt strong { font-size: 12.5px; color: var(--blue-ink, #a5b4fc); }
+    .pe-save-opt span { font-size: 11px; color: var(--muted, #94a3b8); }
+    .pe-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 308px 1fr 296px; }
     .pe-left, .pe-right {
-      background: #10151e; overflow-y: auto; padding: 12px;
-      display: flex; flex-direction: column; gap: 10px;
+      background: var(--panel, #111a2e); overflow-y: auto; padding: 14px;
+      display: flex; flex-direction: column; gap: 12px;
+      scrollbar-width: thin; scrollbar-color: var(--line, #243049) transparent;
     }
-    .pe-left { border-right: 1px solid #222c3c; }
-    .pe-right { border-left: 1px solid #222c3c; }
+    .pe-left { border-right: 1px solid var(--line, #243049); }
+    .pe-right { border-left: 1px solid var(--line, #243049); }
     .pe-tabs {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px;
-      background: #090d13; border: 1px solid #1f2a3a; border-radius: 8px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px;
+      background: var(--app, #0B1120); border: 1px solid var(--line, #243049); border-radius: 10px;
     }
     .pe-tab {
-      padding: 6px 8px; border-radius: 6px; border: 1px solid transparent;
-      background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; cursor: pointer;
+      padding: 7px 8px; border-radius: 7px; border: 1px solid transparent;
+      background: transparent; color: var(--muted, #94a3b8); font-size: 12.5px; font-weight: 600; cursor: pointer;
+      transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
     }
-    .pe-tab[aria-selected="true"] { background: #1a2434; color: #34f5c5; border-color: rgba(52,245,197,0.35); }
+    .pe-tab[aria-selected="true"] {
+      background: var(--sel-bg, rgba(129,140,248,.20));
+      color: var(--ink, #e2e8f0);
+      border-color: var(--sel-line, #a5b4fc);
+    }
     .pe-sec-h {
       display: flex; align-items: center; justify-content: space-between;
       font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
-      color: #8fa3bf; font-weight: 700; padding-bottom: 6px; border-bottom: 1px solid #1f2937;
+      color: var(--faint, #8a96b2); font-weight: 650; padding-bottom: 6px; border-bottom: 1px solid var(--line, #243049);
     }
     .pe-box {
-      background: rgba(255,255,255,0.025); border: 1px solid #1e293b; border-radius: 8px;
-      padding: 10px; display: flex; flex-direction: column; gap: 8px;
+      background: var(--field, #0c1427); border: 1px solid var(--line, #243049); border-radius: var(--r-md, 12px);
+      padding: 12px; display: flex; flex-direction: column; gap: 9px;
     }
     .pe-layer-list { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; }
     .pe-layer-row {
-      display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px;
-      border: 1px solid #1e293b; background: #0c1119; cursor: pointer; font-size: 12px;
+      display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--r-sm, 8px);
+      border: 1px solid var(--line, #243049); background: var(--panel, #111a2e); cursor: pointer; font-size: 12.5px;
+      transition: border-color 150ms ease, background 150ms ease;
     }
-    .pe-layer-row.active { border-color: #34f5c5; background: rgba(52,245,197,0.10); }
+    .pe-layer-row:hover { border-color: rgba(165,180,252,.45); }
+    .pe-layer-row.active { border-color: var(--sel-line, #a5b4fc); background: var(--sel-bg, rgba(129,140,248,.20)); }
     .pe-layer-row .pe-lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .pe-icon-btn {
-      width: 24px; height: 24px; padding: 0; border-radius: 5px; border: 1px solid #263447;
-      background: #131c29; color: #cbd5e1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-size: 12px;
+      width: 26px; height: 26px; padding: 0; border-radius: 6px; border: 1px solid var(--line, #243049);
+      background: var(--panel-2, #18223a); color: var(--muted, #94a3b8); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 12px;
+      transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
     }
-    .pe-icon-btn:hover { border-color: #34f5c5; color: #34f5c5; }
+    .pe-icon-btn:hover { border-color: var(--sel-line, #a5b4fc); color: var(--ink, #e2e8f0); background: var(--sel-bg, rgba(129,140,248,.20)); }
     .pe-icon-btn.off { opacity: 0.45; }
-    .pe-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .pe-field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: #cbd5e1; }
-    .pe-field-row { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: #cbd5e1; }
-    .pe-val { font-size: 11px; color: #34f5c5; font-variant-numeric: tabular-nums; }
+    .pe-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .pe-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink, #e2e8f0); }
+    .pe-field-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink, #e2e8f0); }
+    .pe-val { font-size: 11.5px; color: var(--blue-ink, #a5b4fc); font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; }
     .pe-field input[type="number"], .pe-field input[type="text"] {
-      width: 100%; background: #090d13; border: 1px solid #283548; border-radius: 5px;
-      color: #e5ecf4; padding: 5px 7px; font-size: 12px;
+      width: 100%; background: var(--app, #0B1120); border: 1px solid var(--line, #243049); border-radius: 6px;
+      color: var(--ink, #e2e8f0); padding: 6px 8px; font-size: 12.5px; color-scheme: dark;
     }
-    .pe-field input[type="range"] { width: 100%; accent-color: #34f5c5; cursor: pointer; }
-    .pe-center { position: relative; min-width: 0; min-height: 0; background: radial-gradient(circle at 50% 40%, #152132, #090d14); overflow: hidden; }
+    .pe-field input[type="number"]:focus, .pe-field input[type="text"]:focus {
+      outline: none; border-color: #818cf8; box-shadow: 0 0 0 3px rgba(129,140,248,.22);
+    }
+    .pe-field input[type="range"] { width: 100%; accent-color: var(--blue, #6366f1); cursor: pointer; }
+    .pe-center {
+      position: relative; min-width: 0; min-height: 0;
+      background: radial-gradient(120% 90% at 60% 30%, #16233d, #0b1120); overflow: hidden;
+    }
     .pe-center canvas { display: block; width: 100%; height: 100%; }
     .pe-vp-bar {
-      position: absolute; top: 10px; left: 10px; right: 10px; z-index: 5;
+      position: absolute; top: 12px; left: 12px; right: 12px; z-index: 5;
       display: flex; align-items: center; justify-content: space-between; gap: 8px; pointer-events: none;
     }
     .pe-vp-bar > * { pointer-events: auto; }
-    .pe-vp-group { display: flex; gap: 4px; background: rgba(11,16,24,0.82); border: 1px solid #243244; padding: 4px; border-radius: 8px; backdrop-filter: blur(8px); }
+    .pe-vp-group {
+      display: flex; gap: 4px; background: rgba(17, 26, 46, 0.86);
+      border: 1px solid var(--line, #243049); padding: 4px; border-radius: 10px; backdrop-filter: blur(10px);
+    }
     .pe-vp-hint {
-      position: absolute; bottom: 10px; left: 10px; z-index: 5;
-      font-size: 11px; color: #94a3b8; background: rgba(11,16,24,0.78);
-      border: 1px solid #243244; padding: 5px 10px; border-radius: 7px; pointer-events: none;
+      position: absolute; bottom: 12px; left: 12px; z-index: 5;
+      font-size: 11.5px; color: var(--muted, #94a3b8); background: rgba(11, 17, 32, 0.78);
+      border: 1px solid var(--line, #243049); padding: 6px 10px; border-radius: var(--r-sm, 8px); pointer-events: none;
     }
     .pe-preview-box {
-      width: 100%; aspect-ratio: 1; border-radius: 8px; border: 1px solid #243244;
-      background: #090d13; overflow: hidden; display: flex; align-items: center; justify-content: center;
-      color: #64748b; font-size: 12px; text-align: center; padding: 8px;
+      width: 100%; aspect-ratio: 1; border-radius: var(--r-sm, 8px); border: 1px solid var(--line, #243049);
+      background: var(--app, #0B1120); overflow: hidden; display: flex; align-items: center; justify-content: center;
+      color: var(--faint, #8a96b2); font-size: 12px; text-align: center; padding: 8px;
     }
     .pe-preview-box img, .pe-preview-box canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .pe-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #e2e8f0; cursor: pointer; }
-    .pe-check input { width: auto; margin: 0; accent-color: #34f5c5; }
+    .pe-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink, #e2e8f0); cursor: pointer; }
+    .pe-check input { width: auto; margin: 0; accent-color: var(--blue, #6366f1); }
 
-    /* 3D Sidebar Parallax Section */
+    /* 3D Sidebar Parallax Section — matches native .panel & .btn tokens */
     #parallaxSectionPanel .pxs-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
     #parallaxSectionPanel .pxs-row {
       display: flex; align-items: center; gap: 6px; padding: 6px 8px;
-      border-radius: 7px; border: 1px solid var(--line, #263142); background: var(--field, #0d131d);
-      font-size: 12px;
+      border-radius: var(--r-sm, 8px); border: 1px solid var(--line, #243049); background: var(--field, #0c1427);
+      font-size: 12.5px;
     }
     #parallaxSectionPanel .pxs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
     #parallaxSectionPanel .pxs-badge {
-      font-size: 10px; padding: 2px 6px; border-radius: 999px;
-      background: rgba(52,245,197,0.12); color: #34f5c5; border: 1px solid rgba(52,245,197,0.3);
-      white-space: nowrap;
+      font-size: 10.5px; padding: 2px 7px; border-radius: 999px;
+      background: var(--sel-bg, rgba(129,140,248,.20)); color: var(--blue-ink, #a5b4fc);
+      border: 1px solid rgba(165,180,252,.35); white-space: nowrap;
     }
     .pxs-settings-pop {
-      position: fixed; z-index: 12200; width: 290px; max-height: 76vh; overflow-y: auto;
-      background: #0f1622; color: #e5ecf4; border: 1px solid rgba(52,245,197,0.4);
-      border-radius: 12px; box-shadow: 0 20px 52px rgba(0,0,0,0.68); padding: 12px;
-      display: flex; flex-direction: column; gap: 8px;
+      position: fixed; z-index: 12200; width: 296px; max-height: 76vh; overflow-y: auto;
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      color: var(--ink, #e2e8f0); border: 1px solid var(--sel-line, #a5b4fc);
+      border-radius: var(--r-md, 12px); box-shadow: var(--shadow, 0 20px 52px rgba(2,6,23,.85));
+      padding: 12px; display: flex; flex-direction: column; gap: 9px;
     }
     .pxs-settings-hdr {
       display: flex; align-items: center; justify-content: space-between;
-      padding-bottom: 6px; border-bottom: 1px solid #223044; font-size: 12.5px; font-weight: 600; color: #34f5c5;
+      padding-bottom: 7px; border-bottom: 1px solid var(--line, #243049);
+      font-size: 12.5px; font-weight: 600; color: var(--blue-ink, #a5b4fc);
     }
   `;
   document.head.appendChild(st);
@@ -452,7 +489,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
           </div>
           <div data-pane="layers" style="display:flex;flex-direction:column;gap:10px">
             <div class="pe-box">
-              <div class="pe-sec-h"><span>Viewport Planes</span><span data-plane-count style="color:#34f5c5">1</span></div>
+              <div class="pe-sec-h"><span>Viewport Planes</span><span data-plane-count style="color:var(--blue-ink,#a5b4fc)">1</span></div>
               <div class="pe-grid-2">
                 <button type="button" class="pe-btn primary" data-add-plane>+ Add Plane</button>
                 <button type="button" class="pe-btn" data-dup-plane>Duplicate</button>
@@ -460,7 +497,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
               <div class="pe-layer-list" data-layer-list></div>
             </div>
             <div class="pe-box" data-tx-box>
-              <div class="pe-sec-h"><span>Transform (X / Z)</span><span data-tx-label style="color:#34f5c5">Plane 1</span></div>
+              <div class="pe-sec-h"><span>Transform (X / Z)</span><span data-tx-label style="color:var(--blue-ink,#a5b4fc)">Plane 1</span></div>
               <div class="pe-grid-2">
                 <div class="pe-field"><label>Move X (m)</label><input type="number" step="0.1" data-tx="x"></div>
                 <div class="pe-field"><label>Move Z (m)</label><input type="number" step="0.1" data-tx="z"></div>
@@ -497,7 +534,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         </main>
 
         <aside class="pe-right">
-          <div class="pe-sec-h"><span>Parallax Map</span><span data-map-res style="color:#64748b">—</span></div>
+          <div class="pe-sec-h"><span>Parallax Map</span><span data-map-res style="color:var(--faint,#8a96b2)">—</span></div>
           <input type="file" data-file accept=".png,.jpg,.jpeg,.webp" hidden>
           <button type="button" class="pe-btn primary" data-import-btn style="width:100%">Import Map…</button>
           <div class="pe-grid-2">
@@ -505,7 +542,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
             <button type="button" class="pe-btn" data-apply-all disabled>Apply All</button>
           </div>
           <div class="pe-box">
-            <div class="pe-sec-h"><span>Color Map</span><span data-map-name style="color:#34f5c5;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">None</span></div>
+            <div class="pe-sec-h"><span>Color Map</span><span data-map-name style="color:var(--blue-ink,#a5b4fc);max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">None</span></div>
             <div class="pe-preview-box" data-color-prev>Import an image to preview &amp; apply onto the plane</div>
           </div>
           <div class="pe-box">
@@ -529,7 +566,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   const vpHost = $('[data-vp]');
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.setClearColor(0x0b111b, 1);
+  renderer.setClearColor(0x0b1120, 1);
   vpHost.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -539,7 +576,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   controls.enableDamping = true;
   controls.target.set(0, 0, 0);
 
-  const grid = new THREE.GridHelper(40, 40, 0x26415c, 0x162233);
+  const grid = new THREE.GridHelper(40, 40, 0x2d3b5c, 0x18223a);
   grid.position.y = -0.02;
   scene.add(grid);
 
