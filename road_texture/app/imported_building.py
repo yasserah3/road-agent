@@ -226,20 +226,19 @@ def building_units(spec,floors,mode,parts,footprints,offset=(0.,0.)):
             unit_nodes=sorted({int(parts[pid]['node']) for pid in ids})
             floor_nodes=set(floor.get('nodes') or [])
             if any(n not in floor_nodes for n in unit_nodes):raise ValueError(f'Unit {name} is not inside floor {number}.')
-            if len(unit_nodes)==1:
+            if len(unit_nodes)==1 and not row.get('grouped'):
                 outline=footprints.get(unit_nodes[0])
             else:
-                from shapely.ops import unary_union
-                polys=[Polygon(footprints[n]) for n in unit_nodes if footprints.get(n) and len(footprints[n])>=3]
-                polys=[p.buffer(0) if not p.is_valid else p for p in polys]
-                polys=[p for p in polys if not p.is_empty and p.area>=1e-4]
-                if not polys:
+                pts=[pt for n in unit_nodes for pt in (footprints.get(n) or []) if isinstance(pt,(list,tuple)) and len(pt)>=2]
+                if not pts:
                     outline=None
                 else:
-                    merged=unary_union(polys)
-                    if merged.geom_type!='Polygon':
-                        merged=merged.convex_hull
-                    outline=[[round(float(x),3),round(float(y),3)] for x,y in list(merged.exterior.coords)[:-1]] if merged.geom_type=='Polygon' else None
+                    off=0.05  # 5 cm outward offset so the unit detection box sits inside shared walls
+                    min_x=min(float(p[0]) for p in pts)-off
+                    max_x=max(float(p[0]) for p in pts)+off
+                    min_z=min(float(p[1]) for p in pts)-off
+                    max_z=max(float(p[1]) for p in pts)+off
+                    outline=[[round(min_x,3),round(min_z,3)],[round(max_x,3),round(min_z,3)],[round(max_x,3),round(max_z,3)],[round(min_x,3),round(max_z,3)]]
             if not outline:raise ValueError(f'Unit {name} has no footprint.')
             unit.update(nodes=unit_nodes,polygon=outline)
         else:
