@@ -338,11 +338,12 @@ function ensureStyles() {
       border-radius: 7px; background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
     }
     .rs-split-btn {
-      width: 24px; height: 24px; padding: 0; border-radius: 5px; border: 1px solid transparent;
+      width: 26px; height: 24px; padding: 0; border-radius: 5px; border: 1px solid transparent;
       background: transparent; color: var(--muted, #94a3b8); font-size: 11.5px; font-weight: 600;
       cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
       transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
     }
+    .rs-split-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
     .rs-split-btn:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); }
     .rs-split-btn.active {
       background: var(--sel-bg, rgba(129,140,248,.24));
@@ -388,7 +389,7 @@ function ensureStyles() {
       position: absolute; left: 8px; top: 8px; z-index: 5;
       display: flex; align-items: center; gap: 5px;
     }
-    .rs-split-grid .rs-pane:first-child .rs-pane-hud { left: 132px; top: 12px; }
+    .rs-split-grid .rs-pane:first-child .rs-pane-hud { left: 146px; top: 15px; }
   `;
   document.head.appendChild(st);
 }
@@ -754,6 +755,7 @@ export function createRenderStudio(THREE, {
       curControls.update();
     }
     savedSystemView = null;
+    currentVpView = 'perspective';
     syncCameraGizmo();
     if (vpViewSelect) vpViewSelect.value = 'perspective';
   }
@@ -1883,7 +1885,7 @@ export function createRenderStudio(THREE, {
     });
   }
 
-  // ---------- Top-Left 3D Viewport HUD (View / Camera Switcher + 1 / 2 / 3 / 4 Split View)
+  // ---------- Top-Left 3D Viewport HUD (View / Camera Switcher + Dynamic Split Layout Icons)
   const STANDARD_VIEWS = [
     { value: 'perspective', label: 'Perspective' },
     { value: 'front',       label: 'Front' },
@@ -1891,8 +1893,67 @@ export function createRenderStudio(THREE, {
     { value: 'left',        label: 'Left' },
     { value: 'right',       label: 'Right' },
     { value: 'top',         label: 'Top' },
-    { value: 'bottom',      label: 'Bottom' },
   ];
+
+  let currentVpView = 'perspective';
+  let savedPerspectivePose = null;
+  let orbitAutoSwitchBound = false;
+
+  function saveCurrentPerspectivePose() {
+    if (!curCamera || !curControls) return;
+    savedPerspectivePose = {
+      pos: curCamera.position.clone(),
+      target: curControls.target.clone(),
+      fov: curCamera.fov,
+      zoom: curCamera.zoom || 1,
+      near: curCamera.near,
+      far: curCamera.far,
+    };
+  }
+
+  function restorePerspectivePose() {
+    if (!savedPerspectivePose || !curCamera || !curControls) return false;
+    curCamera.position.copy(savedPerspectivePose.pos);
+    curCamera.fov = savedPerspectivePose.fov;
+    curCamera.zoom = savedPerspectivePose.zoom;
+    curCamera.near = savedPerspectivePose.near;
+    curCamera.far = savedPerspectivePose.far;
+    curCamera.clearViewOffset();
+    curCamera.updateProjectionMatrix();
+    curControls.target.copy(savedPerspectivePose.target);
+    curControls.update();
+    return true;
+  }
+
+  function bindOrbitAutoSwitch() {
+    if (orbitAutoSwitchBound || !curRenderer?.domElement) return;
+    orbitAutoSwitchBound = true;
+    const dom = curRenderer.domElement;
+    let downPos = null;
+    dom.addEventListener('pointerdown', e => {
+      // Left-drag without Shift/Ctrl = OrbitControls rotate
+      if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !transformControls?.dragging) {
+        downPos = [e.clientX, e.clientY];
+      } else {
+        downPos = null;
+      }
+    });
+    dom.addEventListener('pointermove', e => {
+      if (!downPos || transformControls?.dragging) return;
+      if (Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) < 4) return;
+      downPos = null;
+      if (!activeCamViewId && currentVpView !== 'perspective') {
+        currentVpView = 'perspective';
+        if (vpViewSelect) vpViewSelect.value = 'perspective';
+      }
+    });
+    dom.addEventListener('pointerup', () => {
+      downPos = null;
+      if (!activeCamViewId && currentVpView === 'perspective') {
+        saveCurrentPerspectivePose();
+      }
+    });
+  }
 
   function buildViewSelectHtml(selectedVal = 'perspective') {
     const std = STANDARD_VIEWS.map(v => `<option value="${v.value}" ${selectedVal === v.value ? 'selected' : ''}>${v.label}</option>`).join('');
@@ -1912,7 +1973,6 @@ export function createRenderStudio(THREE, {
       left:        new THREE.Vector3(-1, 0.01, 0).normalize(),
       right:       new THREE.Vector3(1, 0.01, 0).normalize(),
       top:         new THREE.Vector3(0, 1, 0.01).normalize(),
-      bottom:      new THREE.Vector3(0, -1, 0.01).normalize(),
     };
     const d = dirs[viewName] || dirs.perspective;
     cam.position.copy(target).addScaledVector(d, dist);
@@ -1922,22 +1982,33 @@ export function createRenderStudio(THREE, {
 
   function applyMainViewportSelection(val) {
     if (!val) return;
+    // Save current Perspective pose whenever leaving Perspective for another view
+    if (!activeCamViewId && currentVpView === 'perspective' && val !== 'perspective') {
+      saveCurrentPerspectivePose();
+    }
     if (val.startsWith('cam:')) {
       const camData = state.cameras.find(c => c.id === val.slice(4));
-      if (camData) enterCameraView(camData);
+      if (camData) {
+        currentVpView = val;
+        enterCameraView(camData);
+      }
       return;
     }
     if (activeCamViewId) exitCameraView();
     if (!curCamera || !curControls) return;
-    if (val !== 'perspective') {
+    currentVpView = val;
+    if (val === 'perspective') {
+      restorePerspectivePose();
+    } else {
       applyStandardViewToCam(val, curCamera, curControls.target);
       curControls.update();
     }
+    if (vpViewSelect) vpViewSelect.value = val;
   }
 
   function syncViewportHudOptions() {
     if (vpViewSelect) {
-      const wanted = activeCamViewId ? `cam:${activeCamViewId}` : (vpViewSelect.value || 'perspective');
+      const wanted = activeCamViewId ? `cam:${activeCamViewId}` : (currentVpView || 'perspective');
       vpViewSelect.innerHTML = buildViewSelectHtml(wanted);
       if ([...vpViewSelect.options].some(o => o.value === wanted)) vpViewSelect.value = wanted;
     }
@@ -1999,20 +2070,36 @@ export function createRenderStudio(THREE, {
       const paneCam = new THREE.PerspectiveCamera(45, 16 / 9, 0.2, 2000);
       const paneTarget = baseTarget.clone();
       paneCam.position.copy(paneTarget).add(new THREE.Vector3(0.65, 0.42, 0.78).normalize().multiplyScalar(baseDist));
-      if (!defView.startsWith('cam:')) applyStandardViewToCam(defView, paneCam, paneTarget);
+      paneCam.lookAt(paneTarget);
+      const initPerspPos = paneCam.position.clone();
+      if (!defView.startsWith('cam:') && defView !== 'perspective') {
+        applyStandardViewToCam(defView, paneCam, paneTarget);
+      }
 
       const pane = {
         el: paneEl, canvas, ctx: canvas.getContext('2d'), sel,
         view: defView, cam: paneCam, target: paneTarget,
+        savedPerspPos: initPerspPos, savedPerspTarget: paneTarget.clone(),
         pipe: null, pix: null, imgData: null, rw: 0, rh: 0,
       };
 
       sel.onchange = e => {
-        pane.view = e.target.value;
-        if (!pane.view.startsWith('cam:')) applyStandardViewToCam(pane.view, pane.cam, pane.target);
+        const nextView = e.target.value;
+        if (pane.view === 'perspective' && nextView !== 'perspective') {
+          pane.savedPerspPos = pane.cam.position.clone();
+          pane.savedPerspTarget = pane.target.clone();
+        }
+        pane.view = nextView;
+        if (nextView === 'perspective') {
+          pane.cam.position.copy(pane.savedPerspPos);
+          pane.target.copy(pane.savedPerspTarget);
+          pane.cam.lookAt(pane.target);
+        } else if (!nextView.startsWith('cam:')) {
+          applyStandardViewToCam(nextView, pane.cam, pane.target);
+        }
       };
 
-      // Interactive click-to-activate + drag-to-orbit + wheel-to-zoom per split pane
+      // Interactive click-to-activate + drag-to-orbit (auto-switches cardinal views to Perspective) + wheel-to-zoom
       let dragging = false, lx = 0, ly = 0;
       paneEl.addEventListener('pointerdown', e => {
         if (e.target.closest('select')) return;
@@ -2023,7 +2110,12 @@ export function createRenderStudio(THREE, {
       paneEl.addEventListener('pointermove', e => {
         if (!dragging || pane.view.startsWith('cam:')) return;
         const dx = e.clientX - lx, dy = e.clientY - ly;
+        if (Math.hypot(dx, dy) < 1) return;
         lx = e.clientX; ly = e.clientY;
+        if (pane.view !== 'perspective') {
+          pane.view = 'perspective';
+          pane.sel.value = 'perspective';
+        }
         const off = pane.cam.position.clone().sub(pane.target);
         const sph = new THREE.Spherical().setFromVector3(off);
         sph.theta -= dx * 0.007;
@@ -2031,6 +2123,8 @@ export function createRenderStudio(THREE, {
         off.setFromSpherical(sph);
         pane.cam.position.copy(pane.target).add(off);
         pane.cam.lookAt(pane.target);
+        pane.savedPerspPos = pane.cam.position.clone();
+        pane.savedPerspTarget = pane.target.clone();
       });
       paneEl.addEventListener('pointerup', () => { dragging = false; });
       paneEl.addEventListener('wheel', e => {
@@ -2042,6 +2136,7 @@ export function createRenderStudio(THREE, {
         if (off.length() > 2 && off.length() < 500) {
           pane.cam.position.copy(pane.target).add(off);
           pane.cam.lookAt(pane.target);
+          if (pane.view === 'perspective') pane.savedPerspPos = pane.cam.position.clone();
         }
       }, { passive: false });
 
@@ -2108,11 +2203,19 @@ export function createRenderStudio(THREE, {
       <select class="rs-hud-sel" data-vp-view title="Switch 3D Viewport View or Camera">
         ${buildViewSelectHtml('perspective')}
       </select>
-      <div class="rs-split-grp" title="Split 3D Viewport into 1, 2, 3, or 4 windows">
-        <button type="button" class="rs-split-btn active" data-split="1">1</button>
-        <button type="button" class="rs-split-btn" data-split="2">2</button>
-        <button type="button" class="rs-split-btn" data-split="3">3</button>
-        <button type="button" class="rs-split-btn" data-split="4">4</button>
+      <div class="rs-split-grp" title="Split 3D Viewport layout">
+        <button type="button" class="rs-split-btn active" data-split="1" title="Single Viewport" aria-label="Single Viewport">
+          <svg viewBox="0 0 18 18"><rect x="2" y="2.5" width="14" height="13" rx="2"/></svg>
+        </button>
+        <button type="button" class="rs-split-btn" data-split="2" title="2-Pane Split Viewport" aria-label="2-Pane Split Viewport">
+          <svg viewBox="0 0 18 18"><rect x="2" y="2.5" width="14" height="13" rx="2"/><line x1="9" y1="2.5" x2="9" y2="15.5"/></svg>
+        </button>
+        <button type="button" class="rs-split-btn" data-split="3" title="3-Pane Split Viewport" aria-label="3-Pane Split Viewport">
+          <svg viewBox="0 0 18 18"><rect x="2" y="2.5" width="14" height="13" rx="2"/><line x1="9.5" y1="2.5" x2="9.5" y2="15.5"/><line x1="9.5" y1="9" x2="16" y2="9"/></svg>
+        </button>
+        <button type="button" class="rs-split-btn" data-split="4" title="4-Pane Quad Viewport" aria-label="4-Pane Quad Viewport">
+          <svg viewBox="0 0 18 18"><rect x="2" y="2.5" width="14" height="13" rx="2"/><line x1="9" y1="2.5" x2="9" y2="15.5"/><line x1="2" y1="9" x2="16" y2="9"/></svg>
+        </button>
       </div>
     `;
     host.appendChild(vpHudEl);
@@ -2171,6 +2274,7 @@ export function createRenderStudio(THREE, {
     if (curScene && camGroup.parent !== curScene) curScene.add(camGroup);
     ensureGizmo();
     ensureViewportHud();
+    bindOrbitAutoSwitch();
     syncCameraGizmo();
     syncViewportHudOptions();
   }
@@ -2179,6 +2283,8 @@ export function createRenderStudio(THREE, {
     closePop();
     exitCameraView();
     setSplitView(1);
+    currentVpView = 'perspective';
+    savedPerspectivePose = null;
     for (const vidId of [...activeRecs.keys()]) stopRecording(vidId);
     selectedCamId = null;
     state = loadState(sceneKey());
