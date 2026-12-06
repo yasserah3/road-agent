@@ -154,18 +154,18 @@ function ensureStyles() {
       animation: rs-pulse 1.1s ease-in-out infinite;
     }
     @keyframes rs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
-    #renderStudioPanel .rs-icon-btn {
+    .rs-icon-btn {
       width: 25px; height: 25px; padding: 0; border-radius: 6px; border: 1px solid var(--line, #243049);
       background: var(--panel-2, #18223a); color: var(--muted, #94a3b8); cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0;
       transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
     }
-    #renderStudioPanel .rs-icon-btn:hover { border-color: var(--sel-line, #a5b4fc); color: var(--ink, #e2e8f0); background: var(--sel-bg, rgba(129,140,248,.20)); }
-    #renderStudioPanel .rs-icon-btn.off { opacity: 0.45; }
-    #renderStudioPanel .rs-icon-btn.rec-btn { color: #f87171; border-color: rgba(248,113,113,.45); }
-    #renderStudioPanel .rs-icon-btn.rec-btn:hover { background: rgba(239,68,68,.22); color: #fff; border-color: #f87171; }
-    #renderStudioPanel .rs-icon-btn.pause-btn { color: #fbbf24; border-color: rgba(251,191,36,.5); }
-    #renderStudioPanel .rs-icon-btn.stop-btn { color: #fff; background: linear-gradient(135deg,#b91c1c,#dc2626); border-color: transparent; }
+    .rs-icon-btn:hover { border-color: var(--sel-line, #a5b4fc); color: var(--ink, #e2e8f0); background: var(--sel-bg, rgba(129,140,248,.20)); }
+    .rs-icon-btn.off { opacity: 0.45; }
+    .rs-icon-btn.rec-btn { color: #f87171; border-color: rgba(248,113,113,.45); }
+    .rs-icon-btn.rec-btn:hover { background: rgba(239,68,68,.22); color: #fff; border-color: #f87171; }
+    .rs-icon-btn.pause-btn { color: #fbbf24; border-color: rgba(251,191,36,.5); }
+    .rs-icon-btn.stop-btn { color: #fff; background: linear-gradient(135deg,#b91c1c,#dc2626); border-color: transparent; }
 
     #renderStudioPanel .rs-gizmo-bar {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px;
@@ -213,16 +213,22 @@ function ensureStyles() {
 
     /* Floating Settings Popover (Camera Settings & Video Settings) */
     .rs-pop {
-      position: fixed; z-index: 12300; width: 308px; max-height: 80vh; overflow-y: auto;
+      position: fixed; z-index: 12300; width: 308px; max-height: calc(100vh - 28px);
+      overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+      scrollbar-color: rgba(129, 140, 248, 0.45) transparent;
       background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
       color: var(--ink, #e2e8f0); border: 1px solid var(--sel-line, #a5b4fc);
       border-radius: var(--r-md, 12px); box-shadow: var(--shadow, 0 20px 52px rgba(2,6,23,.85));
       padding: 13px; display: flex; flex-direction: column; gap: 9px;
       font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif;
     }
+    .rs-pop > * { flex-shrink: 0; }
     .rs-pop-hdr {
+      position: sticky; top: -13px; z-index: 3;
+      margin: -13px -13px 0; padding: 11px 13px 8px;
+      background: var(--panel-2, #18223a);
       display: flex; align-items: center; justify-content: space-between;
-      padding-bottom: 7px; border-bottom: 1px solid var(--line, #243049);
+      border-bottom: 1px solid var(--line, #243049);
       font-size: 12.5px; font-weight: 650; color: var(--blue-ink, #a5b4fc);
     }
     .rs-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink, #e2e8f0); }
@@ -678,35 +684,76 @@ export function createRenderStudio(THREE, {
     `;
   }
 
+  let suppressCamSync = false;
+  let camOrbitSyncBound = false;
+
+  function syncActiveCameraFromViewport(doPersist = false) {
+    if (!activeCamViewId || suppressCamSync || !curCamera) return;
+    const camData = state.cameras.find(c => c.id === activeCamViewId);
+    if (!camData) return;
+    camData.pos = [
+      Number(curCamera.position.x.toFixed(3)),
+      Number(curCamera.position.y.toFixed(3)),
+      Number(curCamera.position.z.toFixed(3)),
+    ];
+    camData.quat = [
+      Number(curCamera.quaternion.x.toFixed(6)),
+      Number(curCamera.quaternion.y.toFixed(6)),
+      Number(curCamera.quaternion.z.toFixed(6)),
+      Number(curCamera.quaternion.w.toFixed(6)),
+    ];
+    if (curControls) {
+      camData.focusDist = Number(Math.max(1, curCamera.position.distanceTo(curControls.target)).toFixed(2));
+    }
+    const rig = rigById.get(camData.id);
+    if (rig) {
+      rig.position.copy(curCamera.position);
+      rig.quaternion.copy(curCamera.quaternion);
+    }
+    if (doPersist) persist();
+  }
+
+  function bindCameraOrbitSync() {
+    if (camOrbitSyncBound || !curControls) return;
+    camOrbitSyncBound = true;
+    curControls.addEventListener('change', () => syncActiveCameraFromViewport(false));
+    curControls.addEventListener('end', () => syncActiveCameraFromViewport(true));
+  }
+
   function applyCamDataToViewport(camData) {
     if (!camData || !curCamera || !curControls) return;
-    captureRigTransform(camData);
-    const pos = new THREE.Vector3(...camData.pos);
-    const q = new THREE.Quaternion(...camData.quat).normalize();
-    if (camData.autoVerticalTilt) {
-      const eu = new THREE.Euler().setFromQuaternion(q, 'YXZ');
-      eu.x = 0; eu.z = 0;
-      q.setFromEuler(eu);
+    suppressCamSync = true;
+    try {
+      captureRigTransform(camData);
+      const pos = new THREE.Vector3(...camData.pos);
+      const q = new THREE.Quaternion(...camData.quat).normalize();
+      if (camData.autoVerticalTilt) {
+        const eu = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+        eu.x = 0; eu.z = 0;
+        q.setFromEuler(eu);
+      }
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+      curCamera.position.copy(pos);
+      curCamera.fov = camData.fov || 45;
+      curCamera.zoom = Math.max(0.2, Math.min(8, Number(camData.zoom) || 1));
+      curCamera.near = Math.max(0.05, Number(camData.near) || 0.2);
+      curCamera.far = Math.max(50, Number(camData.far) || 2000);
+      const sx = Number(camData.shiftX) || 0;
+      const sy = Number(camData.shiftY) || 0;
+      const dom = curRenderer?.domElement;
+      if ((sx !== 0 || sy !== 0) && dom && dom.clientWidth && dom.clientHeight) {
+        const w = dom.clientWidth, h = dom.clientHeight;
+        curCamera.setViewOffset(w, h, -(sx / 100) * w, (sy / 100) * h, w, h);
+      } else {
+        curCamera.clearViewOffset();
+      }
+      curCamera.updateProjectionMatrix();
+      curControls.target.copy(pos).addScaledVector(forward, Math.max(4, camData.focusDist || 15));
+      curControls.update();
+      updateCamOverlay(camData);
+    } finally {
+      suppressCamSync = false;
     }
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-    curCamera.position.copy(pos);
-    curCamera.fov = camData.fov || 45;
-    curCamera.zoom = Math.max(0.2, Math.min(8, Number(camData.zoom) || 1));
-    curCamera.near = Math.max(0.05, Number(camData.near) || 0.2);
-    curCamera.far = Math.max(50, Number(camData.far) || 2000);
-    const sx = Number(camData.shiftX) || 0;
-    const sy = Number(camData.shiftY) || 0;
-    const dom = curRenderer?.domElement;
-    if ((sx !== 0 || sy !== 0) && dom && dom.clientWidth && dom.clientHeight) {
-      const w = dom.clientWidth, h = dom.clientHeight;
-      curCamera.setViewOffset(w, h, -(sx / 100) * w, (sy / 100) * h, w, h);
-    } else {
-      curCamera.clearViewOffset();
-    }
-    curCamera.updateProjectionMatrix();
-    curControls.target.copy(pos).addScaledVector(forward, Math.max(4, camData.focusDist || 15));
-    curControls.update();
-    updateCamOverlay(camData);
   }
 
   function enterCameraView(camData) {
@@ -924,9 +971,10 @@ export function createRenderStudio(THREE, {
     pop.className = 'rs-pop';
     pop.style.width = '312px';
     const r = anchorBtn.getBoundingClientRect();
+    const topPx = Math.max(14, Math.min(window.innerHeight - 540, r.top - 120));
     pop.style.left = Math.min(window.innerWidth - 332, Math.max(12, r.right + 10)) + 'px';
-    pop.style.top = Math.max(14, Math.min(window.innerHeight - 620, r.top - 120)) + 'px';
-    pop.style.maxHeight = 'calc(100vh - 28px)';
+    pop.style.top = topPx + 'px';
+    pop.style.maxHeight = `calc(100vh - ${topPx + 14}px)`;
 
     const inThisCam = activeCamViewId === camData.id;
     const sw = camData.sensorWidth || 36;
@@ -1760,8 +1808,10 @@ export function createRenderStudio(THREE, {
     pop.className = 'rs-pop';
     pop.style.width = '296px';
     const r = anchorBtn.getBoundingClientRect();
+    const topPx = Math.max(14, Math.min(window.innerHeight - 440, r.top - 24));
     pop.style.left = Math.min(window.innerWidth - 314, Math.max(12, r.right + 10)) + 'px';
-    pop.style.top = Math.min(window.innerHeight - 440, Math.max(12, r.top - 24)) + 'px';
+    pop.style.top = topPx + 'px';
+    pop.style.maxHeight = `calc(100vh - ${topPx + 14}px)`;
 
     pop.innerHTML = `
       <div class="rs-pop-hdr">
@@ -2275,6 +2325,7 @@ export function createRenderStudio(THREE, {
     ensureGizmo();
     ensureViewportHud();
     bindOrbitAutoSwitch();
+    bindCameraOrbitSync();
     syncCameraGizmo();
     syncViewportHudOptions();
   }

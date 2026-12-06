@@ -524,3 +524,17 @@ dialog.rta-del.is-forever .rta-del-go{ background:#dc2626; color:#fff; border-co
 dialog.rta-del.is-forever .rta-del-go:hover{ background:#b91c1c; }
 dialog.rta-del .btn:focus-visible{ outline:2px solid #818cf8; outline-offset:2px; }
 .rta-light-settings[hidden]{ display:none !important; }
+
+/* ---------- universal dark close (×) buttons for all small windows, popovers & dialogs */
+:is(.rs-pop, .rs-modal, dialog, [class*="-pop"], [class*="popover"]) button:is([data-close], [data-vc-close], .rs-icon-btn) {
+  background: var(--panel-2, #18223a);
+  color: var(--muted, #94a3b8);
+  border: 1px solid var(--line, #243049);
+  border-radius: 6px;
+  cursor: pointer;
+}
+:is(.rs-pop, .rs-modal, dialog, [class*="-pop"], [class*="popover"]) button:is([data-close], [data-vc-close], .rs-icon-btn):hover {
+  background: var(--sel-bg, rgba(129,140,248,.20));
+  color: var(--ink, #e2e8f0);
+  border-color: var(--sel-line, #a5b4fc);
+}
