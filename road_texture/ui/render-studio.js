@@ -879,6 +879,69 @@ export function createRenderStudio(THREE, {
     return () => { for (const o of hidden) o.visible = true; };
   }
 
+  // GPU HDR -> ACES Filmic Tone Mapping + Exposure + sRGB offscreen pipeline
+  function createToneMapPipeline(width, height) {
+    const hdrRT = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat, type: THREE.HalfFloatType,
+    });
+    const ldrRT = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
+    });
+    const blitScene = new THREE.Scene();
+    const blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const blitMat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false,
+      uniforms: {
+        tDiffuse: { value: hdrRT.texture },
+        uExposure: { value: 1.0 },
+      },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float uExposure;
+        varying vec2 vUv;
+        vec3 aces(vec3 x) {
+          const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+          return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+        }
+        void main() {
+          vec3 col = texture2D(tDiffuse, vUv).rgb * uExposure;
+          col = aces(max(col, vec3(0.0)));
+          col = pow(col, vec3(1.0 / 2.2));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat);
+    blitScene.add(quad);
+
+    return {
+      renderToPixels(cam, exposure, pixelBuf) {
+        const prevRT = curRenderer.getRenderTarget();
+        try {
+          curRenderer.setRenderTarget(hdrRT);
+          curRenderer.clear();
+          curRenderer.render(curScene, cam);
+          blitMat.uniforms.uExposure.value = exposure;
+          curRenderer.setRenderTarget(ldrRT);
+          curRenderer.clear();
+          curRenderer.render(blitScene, blitCam);
+          curRenderer.readRenderTargetPixels(ldrRT, 0, 0, width, height, pixelBuf);
+        } finally {
+          curRenderer.setRenderTarget(prevRT);
+        }
+      },
+      dispose() {
+        hdrRT.dispose();
+        ldrRT.dispose();
+        quad.geometry.dispose();
+        blitMat.dispose();
+      },
+    };
+  }
+
   // ---------- Isolated Render Window (Render Photo & 4K Render — Non-blocking, Pause/Resume, Save PNG)
   function openIsolatedRenderWindow({ title, width, height, targetSamples, cameraId, denoise, upscaleTo4k = false }) {
     if (!curRenderer || !curScene) return;
@@ -928,14 +991,7 @@ export function createRenderStudio(THREE, {
     const metaEl = backdrop.querySelector('[data-r-meta]');
     const pauseBtn = backdrop.querySelector('[data-r-pause]');
 
-    // Offscreen render target + float accumulation buffer for silky progressive SSAA without touching live viewport
-    const rt = new THREE.WebGLRenderTarget(width, height, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat,
-      type: THREE.UnsignedByteType,
-      colorSpace: THREE.SRGBColorSpace,
-    });
+    const pipe = createToneMapPipeline(width, height);
     const pixelBuf = new Uint8Array(width * height * 4);
     const accum = new Float32Array(width * height * 4);
     const imgData = dispCtx.createImageData(width, height);
@@ -947,7 +1003,6 @@ export function createRenderStudio(THREE, {
     let timer = 0;
     const t0 = performance.now();
 
-    // Halton sub-pixel jitter sequence for anti-aliased multi-sample progressive rendering
     function halton(index, base) {
       let f = 1, r = 0, i = index;
       while (i > 0) { f /= base; r += f * (i % base); i = Math.floor(i / base); }
@@ -963,31 +1018,21 @@ export function createRenderStudio(THREE, {
       }
 
       const restoreHelpers = hideHelpersForRender();
-      const prevRT = curRenderer.getRenderTarget();
-      const prevExp = curRenderer.toneMappingExposure;
       try {
-        if (camData !== 'viewport' && camData.exposure) {
-          curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
-        }
-        // Sub-pixel jitter for crisp anti-aliasing & fine detail accumulation
+        const baseExp = curRenderer.toneMappingExposure || 1.0;
+        const effExp = (camData !== 'viewport' && camData.exposure) ? baseExp * Math.pow(2, camData.exposure) : baseExp;
         const jx = (halton(sample + 1, 2) - 0.5) * 1.1;
         const jy = (halton(sample + 1, 3) - 0.5) * 1.1;
         renderCam.setViewOffset(width, height, jx, jy, width, height);
-        curRenderer.setRenderTarget(rt);
-        curRenderer.clear();
-        curRenderer.render(curScene, renderCam);
-        curRenderer.readRenderTargetPixels(rt, 0, 0, width, height, pixelBuf);
+        pipe.renderToPixels(renderCam, effExp, pixelBuf);
       } finally {
         renderCam.clearViewOffset();
-        curRenderer.setRenderTarget(prevRT);
-        curRenderer.toneMappingExposure = prevExp;
         restoreHelpers();
       }
 
       sample++;
       const inv = 1 / sample;
       const out = imgData.data;
-      // Flip Y from WebGL bottom-left to Canvas top-left while accumulating
       for (let y = 0; y < height; y++) {
         const srcRow = (height - 1 - y) * width * 4;
         const dstRow = y * width * 4;
@@ -1012,7 +1057,6 @@ export function createRenderStudio(THREE, {
         : `Rendering… ${((performance.now() - t0) / 1000).toFixed(1)}s`;
 
       if (sample < targetSamples && !paused && !closed) {
-        // Yield cleanly to browser so main 3D system never freezes or lags
         timer = window.setTimeout(stepSample, 16);
       } else if (sample >= targetSamples) {
         pauseBtn.disabled = true;
@@ -1053,7 +1097,7 @@ export function createRenderStudio(THREE, {
       if (closed) return;
       closed = true;
       if (timer) clearTimeout(timer);
-      rt.dispose();
+      pipe.dispose();
       backdrop.remove();
     }
     backdrop.querySelector('[data-r-close]').onclick = cleanup;
@@ -1183,10 +1227,7 @@ export function createRenderStudio(THREE, {
     recCanvas.height = height;
     const ctx = recCanvas.getContext('2d');
 
-    const rt = new THREE.WebGLRenderTarget(width, height, {
-      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat, type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace,
-    });
+    const pipe = createToneMapPipeline(width, height);
     const pix = new Uint8Array(width * height * 4);
     const imgData = ctx.createImageData(width, height);
 
@@ -1207,10 +1248,10 @@ export function createRenderStudio(THREE, {
       a.download = `${safeName}_${Date.now()}.${ext}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 6000);
-      rt.dispose();
+      pipe.dispose();
     };
 
-    const recState = { recorder, chunks, recCanvas, ctx, rt, paused: false, timer: 0, startMs: performance.now() };
+    const recState = { recorder, chunks, recCanvas, ctx, pipe, paused: false, timer: 0, startMs: performance.now() };
     activeRecs.set(vid.id, recState);
     recorder.start(250);
 
@@ -1221,19 +1262,11 @@ export function createRenderStudio(THREE, {
         const camData = getCameraById(vid.cameraId);
         const renderCam = buildPerspectiveFromData(camData, width, height);
         const restoreHelpers = hideHelpersForRender();
-        const prevRT = curRenderer.getRenderTarget();
-        const prevExp = curRenderer.toneMappingExposure;
         try {
-          if (camData !== 'viewport' && camData.exposure) {
-            curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
-          }
-          curRenderer.setRenderTarget(rt);
-          curRenderer.clear();
-          curRenderer.render(curScene, renderCam);
-          curRenderer.readRenderTargetPixels(rt, 0, 0, width, height, pix);
+          const baseExp = curRenderer.toneMappingExposure || 1.0;
+          const effExp = (camData !== 'viewport' && camData.exposure) ? baseExp * Math.pow(2, camData.exposure) : baseExp;
+          pipe.renderToPixels(renderCam, effExp, pix);
         } finally {
-          curRenderer.setRenderTarget(prevRT);
-          curRenderer.toneMappingExposure = prevExp;
           restoreHelpers();
         }
         const out = imgData.data;
