@@ -107,7 +107,7 @@ async function dbSaveScene(sceneKey, layers) {
 // Traces the view ray from the window plane into a 3D virtual room box behind the glass,
 // sampling Ceiling, Floor, Left, Right, and Back faces from a 4x3 OSL cubemap cross,
 // 3x3 wParallax/jiWindowBox atlas, or 3x4 vertical cross.
-function createParallaxMaterial(THREE, texture, settings, wireframe = false, planeSize = [6, 4]) {
+function createParallaxMaterial(THREE, texture, settings, wireframe = false, planeSize = [6, 4], exposureUniform = null) {
   const s = { ...defaultSettings(), ...(settings || {}) };
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -128,6 +128,7 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false, pla
       uRepeat: { value: new THREE.Vector2(s.repeatX || 1, s.repeatZ || 1) },
       uFlip: { value: new THREE.Vector2(s.flipU ? 1 : 0, s.flipV ? 1 : 0) },
       uSelected: { value: 0.0 },
+      uExposureComp: exposureUniform || { value: 1.0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -160,6 +161,7 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false, pla
       uniform vec2 uRepeat;
       uniform vec2 uFlip;
       uniform float uSelected;
+      uniform float uExposureComp;
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldRight;
@@ -187,7 +189,7 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false, pla
             float border = 1.0 - smoothstep(0.010, 0.020, min(edge.x, edge.y));
             base = mix(base, vec3(0.506, 0.549, 0.973), max(0.18, border * 0.9));
           }
-          gl_FragColor = vec4(base, 0.94 * uOpacity);
+          gl_FragColor = vec4(base * uExposureComp, 0.94 * uOpacity);
           return;
         }
 
@@ -254,12 +256,6 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false, pla
 
         vec3 col = texture2D(uMap, sampleUv).rgb;
 
-        // Subtle glass Fresnel reflection on window surface
-        float cosV = clamp(dot(normalize(cameraPosition - vWorldPos), N), 0.0, 1.0);
-        float fresnel = 0.04 + 0.96 * pow(1.0 - cosV, 4.0);
-        vec3 skyRefl = mix(vec3(0.14, 0.20, 0.32), vec3(0.42, 0.56, 0.78), clamp(vUv.y, 0.0, 1.0));
-        col = mix(col, skyRefl, fresnel * uGlass);
-
         // Color & interior glow adjustments
         col += vec3(uBrightness * 0.5);
         col = (col - 0.5) * (1.0 + uContrast) + 0.5;
@@ -268,13 +264,36 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false, pla
         col *= (1.0 + uGlow * 0.85);
         col = clamp(col, 0.0, 2.0);
 
-        // Crisp selection outline in Parallax Editor
+        // Architectural window glass reflection (sky/horizon Fresnel + diagonal glass sheen + sun glint)
+        if (uGlass > 0.001) {
+          vec3 reflDir = reflect(viewRay, N);
+          float cosV = clamp(dot(normalize(cameraPosition - vWorldPos), N), 0.0, 1.0);
+          float fresnel = mix(0.16, 0.96, pow(1.0 - cosV, 2.2));
+          float skyT = clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0);
+          vec3 groundRefl = vec3(0.16, 0.21, 0.29);
+          vec3 horizonRefl = vec3(0.66, 0.78, 0.92);
+          vec3 zenithRefl = vec3(0.30, 0.49, 0.82);
+          vec3 envRefl = skyT < 0.5
+            ? mix(groundRefl, horizonRefl, smoothstep(0.12, 0.5, skyT))
+            : mix(horizonRefl, zenithRefl, smoothstep(0.5, 0.95, skyT));
+          float diag = sin((vUv.x * 0.85 + vUv.y * 0.55) * 6.28318 + reflDir.x * 2.2) * 0.5 + 0.5;
+          float sheen = smoothstep(0.52, 0.98, diag) * 0.38;
+          vec3 sunDir = normalize(vec3(0.45, 0.65, 0.62));
+          float sunSpec = pow(max(dot(reflDir, sunDir), 0.0), 18.0) * 0.95;
+          vec3 glassCol = envRefl + vec3(0.75, 0.86, 1.0) * sheen + vec3(1.0, 0.96, 0.88) * sunSpec;
+          float reflAmt = clamp(fresnel * uGlass, 0.0, 0.88);
+          col = mix(col, glassCol, reflAmt);
+        }
+
+        // Crisp selection outline in Parallax Editor / 3D selection
         if (uSelected > 0.5) {
           vec2 edge = min(vUv, 1.0 - vUv);
           float border = 1.0 - smoothstep(0.010, 0.020, min(edge.x, edge.y));
           col = mix(col, vec3(0.506, 0.549, 0.973), border * 0.92);
         }
 
+        // Compensate for 3D viewport HDR tone-mapping exposure so 3D tab matches Parallax Editor brightness
+        col *= uExposureComp;
         gl_FragColor = vec4(col, uOpacity);
       }
     `,
@@ -1391,7 +1410,8 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
         const sx = Math.max(0.1, Number(p.scaleX) || 6);
         const sz = Math.max(0.1, Number(p.scaleZ) || 4);
         const tex = await getSceneTex(p.mapUrl);
-        const mat = createParallaxMaterial(THREE, tex, effSettings, false, [sx * tsx, sz * tsy]);
+        const exposureUniform = { get value() { return 1.15 / Math.max(curRenderer?.toneMappingExposure || 1.0, 0.05); } };
+        const mat = createParallaxMaterial(THREE, tex, effSettings, false, [sx * tsx, sz * tsy], exposureUniform);
         const mesh = new THREE.Mesh(sharedGeo, mat);
         mesh.visible = p.visible !== false;
         mesh.position.set((Number(p.x) || 0) - cx, sz * 0.5 - cy, (Number(p.z) || 0) - cz);
