@@ -9,8 +9,9 @@ const DB_STORE = 'layers';
 
 function defaultSettings() {
   return {
-    depth: 0.35,
-    relief: 100,
+    layout: 'auto', // 'auto' | 'cross4x3' | 'grid3x3' | 'cross3x4'
+    depth: 1.2,
+    glass: 18,
     brightness: 0,
     contrast: 0,
     saturation: 100,
@@ -32,11 +33,32 @@ function defaultPlane(index = 1) {
     z: 0,
     rot: 0,
     scaleX: 6,
-    scaleZ: 6,
+    scaleZ: 4,
     mapUrl: null,
     mapName: '',
     settings: defaultSettings(),
   };
+}
+
+function detectMapLayout(img) {
+  if (!img || !img.width || !img.height) return 'cross4x3';
+  const ratio = img.width / img.height;
+  if (ratio >= 1.15) return 'cross4x3'; // 4x3 OSL horizontal cross (e.g. 2400x1792 = 1.34)
+  if (ratio <= 0.85) return 'cross3x4'; // 3x4 vertical cross
+  return 'grid3x3';                     // 1:1 wParallax / jiWindowBox 3x3 grid
+}
+
+function layoutToCode(layout, tex) {
+  const eff = (!layout || layout === 'auto') ? detectMapLayout(tex?.image) : layout;
+  if (eff === 'grid3x3') return 1;
+  if (eff === 'cross3x4') return 2;
+  return 0; // cross4x3
+}
+
+function layoutLabel(layout, img) {
+  const eff = (!layout || layout === 'auto') ? detectMapLayout(img) : layout;
+  const tag = eff === 'grid3x3' ? '3×3 wParallax' : eff === 'cross3x4' ? '3×4 Vertical Cross' : '4×3 OSL Cross';
+  return (!layout || layout === 'auto') ? `Auto · ${tag}` : tag;
 }
 
 // ---------- IndexedDB persistence (supports full-resolution image data URLs without 5MB localStorage limits)
@@ -80,8 +102,11 @@ async function dbSaveScene(sceneKey, layers) {
   }
 }
 
-// ---------- GPU Parallax Occlusion Shader Material
-function createParallaxMaterial(THREE, texture, settings, wireframe = false) {
+// ---------- GPU OSL Interior Mapping / Parallax Room Shader Material
+// Traces the view ray from the window plane into a 3D virtual room box behind the glass,
+// sampling Ceiling, Floor, Left, Right, and Back faces from a 4x3 OSL cubemap cross,
+// 3x3 wParallax/jiWindowBox atlas, or 3x4 vertical cross.
+function createParallaxMaterial(THREE, texture, settings, wireframe = false, planeSize = [6, 4]) {
   const s = { ...defaultSettings(), ...(settings || {}) };
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -90,8 +115,10 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false) {
     uniforms: {
       uMap: { value: texture || null },
       uHasMap: { value: texture ? 1.0 : 0.0 },
+      uLayout: { value: layoutToCode(s.layout, texture) },
+      uPlaneSize: { value: new THREE.Vector2(planeSize[0] || 6, planeSize[1] || 4) },
       uDepth: { value: s.depth },
-      uRelief: { value: s.relief / 100 },
+      uGlass: { value: (s.glass ?? 18) / 100 },
       uBrightness: { value: s.brightness },
       uContrast: { value: s.contrast },
       uSaturation: { value: s.saturation / 100 },
@@ -104,25 +131,26 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false) {
     vertexShader: `
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      varying vec3 vWorldRight;
+      varying vec3 vWorldUp;
       varying vec3 vWorldNormal;
-      varying vec3 vWorldTangent;
-      varying vec3 vWorldBitangent;
       void main() {
         vUv = uv;
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
-        mat3 nm = mat3(modelMatrix);
-        vWorldNormal = normalize(nm * normal);
-        vWorldTangent = normalize(nm * vec3(1.0, 0.0, 0.0));
-        vWorldBitangent = normalize(cross(vWorldNormal, vWorldTangent));
+        vWorldRight = normalize((modelMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+        vWorldUp = normalize((modelMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+        vWorldNormal = normalize(cross(vWorldRight, vWorldUp));
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
       uniform sampler2D uMap;
       uniform float uHasMap;
+      uniform int uLayout;
+      uniform vec2 uPlaneSize;
       uniform float uDepth;
-      uniform float uRelief;
+      uniform float uGlass;
       uniform float uBrightness;
       uniform float uContrast;
       uniform float uSaturation;
@@ -133,74 +161,133 @@ function createParallaxMaterial(THREE, texture, settings, wireframe = false) {
       uniform float uSelected;
       varying vec2 vUv;
       varying vec3 vWorldPos;
+      varying vec3 vWorldRight;
+      varying vec3 vWorldUp;
       varying vec3 vWorldNormal;
-      varying vec3 vWorldTangent;
-      varying vec3 vWorldBitangent;
 
       float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+      vec2 tileUv(float col, float row, float cols, float rows, vec2 local) {
+        vec2 inset = clamp(local, vec2(0.0025), vec2(0.9975));
+        return vec2((col + inset.x) / cols, (row + inset.y) / rows);
+      }
 
       void main() {
         vec2 uv = vUv;
         if (uFlip.x > 0.5) uv.x = 1.0 - uv.x;
         if (uFlip.y > 0.5) uv.y = 1.0 - uv.y;
-        uv *= uRepeat;
 
         if (uHasMap < 0.5) {
-          vec2 g = abs(fract(uv * 4.0 - 0.5) - 0.5) / fwidth(uv * 4.0);
+          vec2 g = abs(fract(uv * 6.0 - 0.5) - 0.5) / max(fwidth(uv * 6.0), vec2(0.001));
           float line = 1.0 - min(min(g.x, g.y), 1.0);
-          vec3 base = mix(vec3(0.11, 0.16, 0.23), vec3(0.22, 0.34, 0.46), line * 0.55);
-          if (uSelected > 0.5) base = mix(base, vec3(0.506, 0.549, 0.973), 0.22);
-          gl_FragColor = vec4(base, 0.92 * uOpacity);
+          vec3 base = mix(vec3(0.09, 0.13, 0.22), vec3(0.19, 0.27, 0.44), line * 0.55);
+          if (uSelected > 0.5) {
+            vec2 edge = min(vUv, 1.0 - vUv);
+            float border = 1.0 - smoothstep(0.010, 0.020, min(edge.x, edge.y));
+            base = mix(base, vec3(0.506, 0.549, 0.973), max(0.18, border * 0.9));
+          }
+          gl_FragColor = vec4(base, 0.94 * uOpacity);
           return;
         }
 
-        vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 viewTS = normalize(vec3(dot(V, vWorldTangent), dot(V, vWorldBitangent), max(abs(dot(V, vWorldNormal)), 0.18)));
-
-        float scale = clamp(uDepth * uRelief * 0.18, 0.0, 0.45);
-        const int STEPS = 14;
-        float layerDepth = 1.0 / float(STEPS);
-        vec2 deltaUv = (viewTS.xy / viewTS.z) * scale / float(STEPS);
-        vec2 curUv = uv;
-        float curLayer = 0.0;
-        float h = 1.0 - luma(texture2D(uMap, fract(curUv)).rgb);
-        for (int i = 0; i < STEPS; i++) {
-          if (curLayer >= h) break;
-          curUv -= deltaUv;
-          h = 1.0 - luma(texture2D(uMap, fract(curUv)).rgb);
-          curLayer += layerDepth;
+        // Orthonormal window basis (handles front & back viewing gracefully)
+        vec3 R = normalize(vWorldRight);
+        vec3 U = normalize(vWorldUp);
+        vec3 N = normalize(vWorldNormal);
+        if (!gl_FrontFacing) {
+          N = -N;
+          R = -R;
         }
-        vec2 prevUv = curUv + deltaUv;
-        float afterH = h - curLayer;
-        float beforeH = (1.0 - luma(texture2D(uMap, fract(prevUv)).rgb)) - (curLayer - layerDepth);
-        float w = clamp(afterH / max(afterH - beforeH, 0.0001), 0.0, 1.0);
-        vec2 finalUv = fract(mix(curUv, prevUv, w));
 
-        vec4 tex = texture2D(uMap, finalUv);
-        vec3 col = tex.rgb;
+        // Ray from camera INTO the room behind the window plane
+        vec3 viewRay = normalize(vWorldPos - cameraPosition);
+        float ndot = max(dot(viewRay, -N), 0.015);
+        vec3 rd = vec3(dot(viewRay, R), dot(viewRay, U), ndot);
+
+        // Multi-room grid cell on the plane
+        vec2 rep = max(uRepeat, vec2(1.0));
+        vec2 cellUV = fract(uv * rep);
+        float roomW = max(uPlaneSize.x / rep.x, 0.1);
+        float roomH = max(uPlaneSize.y / rep.y, 0.1);
+        float roomD = min(roomW, roomH) * max(uDepth, 0.08);
+
+        // Intersect ray o + d*t with unit interior box [0,1]^3 (z=0 window -> z=1 back wall)
+        vec3 o = vec3(cellUV.x, cellUV.y, 0.0);
+        vec3 d = vec3(rd.x / roomW, rd.y / roomH, rd.z / roomD);
+
+        float tx = d.x > 1e-5 ? (1.0 - o.x) / d.x : (d.x < -1e-5 ? -o.x / d.x : 1e9);
+        float ty = d.y > 1e-5 ? (1.0 - o.y) / d.y : (d.y < -1e-5 ? -o.y / d.y : 1e9);
+        float tz = 1.0 / max(d.z, 1e-5);
+        float t = min(tx, min(ty, tz));
+        vec3 h = clamp(o + d * t, 0.0, 1.0);
+
+        bool hitBack  = tz <= t + 1e-4;
+        bool hitVert  = !hitBack && ty <= t + 1e-4;
+        bool hitFloor = hitVert && d.y < 0.0;
+        bool hitCeil  = hitVert && d.y >= 0.0;
+        bool hitLeft  = !hitBack && !hitVert && d.x < 0.0;
+
+        vec2 sampleUv;
+        if (uLayout == 1) {
+          // 3x3 wParallax / jiWindowBox layout
+          if (hitBack)       sampleUv = tileUv(1.0, 1.0, 3.0, 3.0, vec2(h.x, h.y));
+          else if (hitFloor) sampleUv = tileUv(1.0, 0.0, 3.0, 3.0, vec2(h.x, h.z));
+          else if (hitCeil)  sampleUv = tileUv(1.0, 2.0, 3.0, 3.0, vec2(h.x, 1.0 - h.z));
+          else if (hitLeft)  sampleUv = tileUv(0.0, 1.0, 3.0, 3.0, vec2(h.z, h.y));
+          else               sampleUv = tileUv(2.0, 1.0, 3.0, 3.0, vec2(1.0 - h.z, h.y));
+        } else if (uLayout == 2) {
+          // 3x4 Vertical Cross layout
+          if (hitBack)       sampleUv = tileUv(1.0, 2.0, 3.0, 4.0, vec2(h.x, h.y));
+          else if (hitFloor) sampleUv = tileUv(1.0, 1.0, 3.0, 4.0, vec2(h.x, h.z));
+          else if (hitCeil)  sampleUv = tileUv(1.0, 3.0, 3.0, 4.0, vec2(h.x, 1.0 - h.z));
+          else if (hitLeft)  sampleUv = tileUv(0.0, 2.0, 3.0, 4.0, vec2(h.z, h.y));
+          else               sampleUv = tileUv(2.0, 2.0, 3.0, 4.0, vec2(1.0 - h.z, h.y));
+        } else {
+          // 4x3 Horizontal Cross (OSL Interior Mapping standard)
+          if (hitBack)       sampleUv = tileUv(1.0, 1.0, 4.0, 3.0, vec2(h.x, h.y));
+          else if (hitFloor) sampleUv = tileUv(1.0, 0.0, 4.0, 3.0, vec2(h.x, h.z));
+          else if (hitCeil)  sampleUv = tileUv(1.0, 2.0, 4.0, 3.0, vec2(h.x, 1.0 - h.z));
+          else if (hitLeft)  sampleUv = tileUv(0.0, 1.0, 4.0, 3.0, vec2(h.z, h.y));
+          else               sampleUv = tileUv(2.0, 1.0, 4.0, 3.0, vec2(1.0 - h.z, h.y));
+        }
+
+        vec3 col = texture2D(uMap, sampleUv).rgb;
+
+        // Subtle glass Fresnel reflection on window surface
+        float cosV = clamp(dot(normalize(cameraPosition - vWorldPos), N), 0.0, 1.0);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - cosV, 4.0);
+        vec3 skyRefl = mix(vec3(0.14, 0.20, 0.32), vec3(0.42, 0.56, 0.78), clamp(vUv.y, 0.0, 1.0));
+        col = mix(col, skyRefl, fresnel * uGlass);
+
+        // Color & interior glow adjustments
         col += vec3(uBrightness * 0.5);
         col = (col - 0.5) * (1.0 + uContrast) + 0.5;
         float gVal = luma(col);
         col = mix(vec3(gVal), col, uSaturation);
         col *= (1.0 + uGlow * 0.85);
         col = clamp(col, 0.0, 2.0);
+
+        // Crisp selection outline in Parallax Editor
         if (uSelected > 0.5) {
           vec2 edge = min(vUv, 1.0 - vUv);
-          float border = 1.0 - smoothstep(0.012, 0.022, min(edge.x, edge.y));
-          col = mix(col, vec3(0.506, 0.549, 0.973), border * 0.9);
+          float border = 1.0 - smoothstep(0.010, 0.020, min(edge.x, edge.y));
+          col = mix(col, vec3(0.506, 0.549, 0.973), border * 0.92);
         }
-        gl_FragColor = vec4(col, tex.a * uOpacity);
+
+        gl_FragColor = vec4(col, uOpacity);
       }
     `,
   });
   return mat;
 }
 
-function updateParallaxUniforms(mat, settings, selected = false) {
+function updateParallaxUniforms(mat, settings, selected = false, planeSize = null) {
   if (!mat?.uniforms) return;
   const s = { ...defaultSettings(), ...(settings || {}) };
+  mat.uniforms.uLayout.value = layoutToCode(s.layout, mat.uniforms.uMap.value);
+  if (planeSize) mat.uniforms.uPlaneSize.value.set(planeSize[0] || 6, planeSize[1] || 4);
   mat.uniforms.uDepth.value = s.depth;
-  mat.uniforms.uRelief.value = s.relief / 100;
+  mat.uniforms.uGlass.value = (s.glass ?? 18) / 100;
   mat.uniforms.uBrightness.value = s.brightness;
   mat.uniforms.uContrast.value = s.contrast;
   mat.uniforms.uSaturation.value = s.saturation / 100;
@@ -219,8 +306,10 @@ function loadTextureFromUrl(THREE, url) {
     img.onload = () => {
       const tex = new THREE.Texture(img);
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.anisotropy = 4;
+      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
       tex.needsUpdate = true;
       resolve(tex);
     };
@@ -238,18 +327,44 @@ function fileToDataUrl(file) {
   });
 }
 
-function renderHeightPreview(canvas, img) {
+function renderLayoutPreview(canvas, img, layout) {
   if (!canvas || !img) return;
-  const w = canvas.width = 256, h = canvas.height = 256;
+  const eff = (!layout || layout === 'auto') ? detectMapLayout(img) : layout;
+  const w = canvas.width = 256, h = canvas.height = 160;
   const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#0b1120';
+  ctx.fillRect(0, 0, w, h);
+
+  const cols = eff === 'cross4x3' ? 4 : 3;
+  const rows = eff === 'cross3x4' ? 4 : 3;
+  const cw = w / cols, ch = h / rows;
   ctx.drawImage(img, 0, 0, w, h);
-  const id = ctx.getImageData(0, 0, w, h), d = id.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const v = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
-    d[i] = d[i + 1] = d[i + 2] = v;
-    d[i + 3] = 255;
+
+  // Darken unused cells and label the 5 active interior faces
+  const faces = eff === 'cross3x4'
+    ? [[1, 0, 'CEIL'], [0, 1, 'LEFT'], [1, 1, 'BACK'], [2, 1, 'RIGHT'], [1, 2, 'FLOOR']]
+    : [[1, 0, 'CEIL'], [0, 1, 'LEFT'], [1, 1, 'BACK'], [2, 1, 'RIGHT'], [1, 2, 'FLOOR']];
+  const active = new Set(faces.map(([c, r]) => `${c},${r}`));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!active.has(`${c},${r}`)) {
+        ctx.fillStyle = 'rgba(11,17,32,0.72)';
+        ctx.fillRect(c * cw, r * ch, cw, ch);
+      }
+    }
   }
-  ctx.putImageData(id, 0, 0);
+  ctx.strokeStyle = '#818cf8';
+  ctx.lineWidth = 1.5;
+  ctx.font = '600 10px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const [c, r, lbl] of faces) {
+    ctx.strokeRect(c * cw + 1, r * ch + 1, cw - 2, ch - 2);
+    ctx.fillStyle = 'rgba(11,17,32,0.62)';
+    ctx.fillRect(c * cw + cw * 0.16, r * ch + ch * 0.34, cw * 0.68, ch * 0.32);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(lbl, c * cw + cw * 0.5, r * ch + ch * 0.5);
+  }
 }
 
 // ---------- Styles (100% aligned with Road-Agent theme.css OLED indigo→cyan design system)
@@ -375,11 +490,12 @@ function ensureStyles() {
     .pe-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink, #e2e8f0); }
     .pe-field-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--ink, #e2e8f0); }
     .pe-val { font-size: 11.5px; color: var(--blue-ink, #a5b4fc); font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; }
-    .pe-field input[type="number"], .pe-field input[type="text"] {
+    .pe-field input[type="number"], .pe-field input[type="text"], .pe-field select {
       width: 100%; background: var(--app, #0B1120); border: 1px solid var(--line, #243049); border-radius: 6px;
       color: var(--ink, #e2e8f0); padding: 6px 8px; font-size: 12.5px; color-scheme: dark;
     }
-    .pe-field input[type="number"]:focus, .pe-field input[type="text"]:focus {
+    .pe-field select option { background: var(--panel, #111a2e); color: var(--ink, #e2e8f0); }
+    .pe-field input[type="number"]:focus, .pe-field input[type="text"]:focus, .pe-field select:focus {
       outline: none; border-color: #818cf8; box-shadow: 0 0 0 3px rgba(129,140,248,.22);
     }
     .pe-field input[type="range"] { width: 100%; accent-color: var(--blue, #6366f1); cursor: pointer; }
@@ -546,10 +662,10 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
             <div class="pe-preview-box" data-color-prev>Import an image to preview &amp; apply onto the plane</div>
           </div>
           <div class="pe-box">
-            <div class="pe-sec-h"><span>Derived Depth / Height</span></div>
+            <div class="pe-sec-h"><span>OSL Interior Layout</span><span data-layout-tag style="color:var(--blue-ink,#a5b4fc)">Auto</span></div>
             <div class="pe-preview-box" style="aspect-ratio:16/10" data-height-prev>
               <canvas data-height-canvas style="display:none"></canvas>
-              <span data-height-empty>Auto-generated from imported map</span>
+              <span data-height-empty>Auto-detects 4×3 OSL Cross or 3×3 wParallax</span>
             </div>
           </div>
         </aside>
@@ -570,11 +686,11 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   vpHost.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 500);
-  camera.position.set(0, 9.5, 11.5);
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 500);
+  camera.position.set(0, 2.5, 8.6);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
-  controls.target.set(0, 0, 0);
+  controls.target.set(0, 2.0, 0);
 
   const grid = new THREE.GridHelper(40, 40, 0x2d3b5c, 0x18223a);
   grid.position.y = -0.02;
@@ -582,8 +698,8 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
 
   const meshById = new Map();
   const texCache = new Map();
+  // Upright window plane (front face along +Z, interior room extends into -Z)
   const planeGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
-  planeGeo.rotateX(-Math.PI / 2);
 
   async function ensureTex(url) {
     if (!url) return null;
@@ -597,8 +713,10 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     let mesh = meshById.get(p.id);
     const tex = await ensureTex(p.mapUrl);
     if (closed) return;
+    const sx = Math.max(0.1, Number(p.scaleX) || 6);
+    const sz = Math.max(0.1, Number(p.scaleZ) || 4);
     if (!mesh) {
-      const mat = createParallaxMaterial(THREE, tex, p.settings, wireframe);
+      const mat = createParallaxMaterial(THREE, tex, p.settings, wireframe, [sx, sz]);
       mesh = new THREE.Mesh(planeGeo, mat);
       mesh.userData.planeId = p.id;
       scene.add(mesh);
@@ -609,10 +727,10 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       mesh.material.wireframe = wireframe;
     }
     mesh.visible = !!p.visible;
-    mesh.position.set(Number(p.x) || 0, 0, Number(p.z) || 0);
+    mesh.position.set(Number(p.x) || 0, sz * 0.5, Number(p.z) || 0);
     mesh.rotation.set(0, THREE.MathUtils.degToRad(Number(p.rot) || 0), 0);
-    mesh.scale.set(Math.max(0.1, Number(p.scaleX) || 1), 1, Math.max(0.1, Number(p.scaleZ) || 1));
-    updateParallaxUniforms(mesh.material, p.settings, p.id === selectedId);
+    mesh.scale.set(sx, sz, 1);
+    updateParallaxUniforms(mesh.material, p.settings, p.id === selectedId, [sx, sz]);
   }
 
   function syncAllMeshes() {
@@ -715,7 +833,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       row.innerHTML = `
         <button type="button" class="pe-icon-btn ${p.visible ? '' : 'off'}" data-eye title="${p.visible ? 'Hide plane' : 'Show plane'}">${p.visible ? '👁' : '◌'}</button>
         <span class="pe-lname" title="${p.name}">${p.name}</span>
-        <span style="font-size:10px;color:#64748b">${p.mapUrl ? 'Map' : 'Empty'}</span>
+        <span style="font-size:10px;color:var(--faint,#8a96b2)">${p.mapUrl ? 'Map' : 'Empty'}</span>
         ${planes.length > 1 ? '<button type="button" class="pe-icon-btn" data-del title="Delete plane">×</button>' : ''}
       `;
       row.onclick = e => {
@@ -743,21 +861,30 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   function renderProperties() {
     const host = $('[data-props-host]');
     const p = currentPlane();
-    if (!p) { host.innerHTML = '<div style="font-size:12px;color:#64748b">Select a plane to edit properties.</div>'; return; }
-    const s = p.settings;
+    if (!p) { host.innerHTML = '<div style="font-size:12px;color:var(--faint,#8a96b2)">Select a plane to edit properties.</div>'; return; }
+    const s = p.settings = { ...defaultSettings(), ...(p.settings || {}) };
     const sliders = [
-      ['depth', 'Parallax Depth', 0, 2.5, 0.05, v => Number(v).toFixed(2)],
-      ['relief', 'Height / Relief', 0, 200, 1, v => `${Math.round(v)}%`],
+      ['depth', 'Room Depth', 0.2, 3.0, 0.05, v => Number(v).toFixed(2)],
+      ['glass', 'Glass Reflection', 0, 100, 1, v => `${Math.round(v)}%`],
       ['brightness', 'Brightness', -1, 1, 0.02, v => Number(v).toFixed(2)],
       ['contrast', 'Contrast', -1, 1, 0.02, v => Number(v).toFixed(2)],
       ['saturation', 'Saturation', 0, 200, 1, v => `${Math.round(v)}%`],
       ['glow', 'Interior / Night Glow', 0, 200, 1, v => `${Math.round(v)}%`],
       ['opacity', 'Opacity', 0, 100, 1, v => `${Math.round(v)}%`],
-      ['repeatX', 'Tile Repeat X', 1, 8, 1, v => `${Math.round(v)}×`],
-      ['repeatZ', 'Tile Repeat Z', 1, 8, 1, v => `${Math.round(v)}×`],
+      ['repeatX', 'Rooms X', 1, 8, 1, v => `${Math.round(v)}×`],
+      ['repeatZ', 'Rooms Y', 1, 8, 1, v => `${Math.round(v)}×`],
     ];
     host.innerHTML = `
-      <div class="pe-sec-h"><span>Map Settings · ${p.name}</span><button type="button" class="pe-btn" data-reset-props style="padding:2px 7px;font-size:11px">Reset</button></div>
+      <div class="pe-sec-h"><span>OSL Interior · ${p.name}</span><button type="button" class="pe-btn" data-reset-props style="padding:2px 7px;font-size:11px">Reset</button></div>
+      <div class="pe-field">
+        <label>Map Layout</label>
+        <select data-prop-layout>
+          <option value="auto" ${s.layout === 'auto' ? 'selected' : ''}>Auto-detect</option>
+          <option value="cross4x3" ${s.layout === 'cross4x3' ? 'selected' : ''}>4×3 Horizontal Cross (OSL)</option>
+          <option value="grid3x3" ${s.layout === 'grid3x3' ? 'selected' : ''}>3×3 wParallax / jiWindowBox</option>
+          <option value="cross3x4" ${s.layout === 'cross3x4' ? 'selected' : ''}>3×4 Vertical Cross</option>
+        </select>
+      </div>
       ${sliders.map(([k, lbl, min, max, step, fmt]) => `
         <div class="pe-field">
           <div class="pe-field-row"><span>${lbl}</span><span class="pe-val" data-pval="${k}">${fmt(s[k])}</span></div>
@@ -769,6 +896,15 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         <label class="pe-check"><input type="checkbox" data-prop-chk="flipV" ${s.flipV ? 'checked' : ''}> Flip V</label>
       </div>
     `;
+    const layoutSel = host.querySelector('[data-prop-layout]');
+    if (layoutSel) layoutSel.onchange = () => {
+      s.layout = layoutSel.value;
+      if (stagedImg) {
+        $('[data-layout-tag]').textContent = layoutLabel(s.layout, stagedImg);
+        renderLayoutPreview($('[data-height-canvas]'), stagedImg, s.layout);
+      }
+      syncMesh(p);
+    };
     sliders.forEach(([k, , , , , fmt]) => {
       const inp = host.querySelector(`[data-prop="${k}"]`);
       inp.oninput = () => {
@@ -812,7 +948,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
 
   $('[data-add-plane]').onclick = () => {
     const next = defaultPlane(planes.length + 1);
-    next.x = Number(((planes.length % 4) * 2.5).toFixed(1));
+    next.x = Number(((planes.length % 4) * 6.5).toFixed(1));
     planes.push(next);
     selectedId = next.id;
     renderUI();
@@ -825,7 +961,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     const copy = structuredClone(src);
     copy.id = 'pl_' + Math.random().toString(36).slice(2, 10);
     copy.name = src.name + ' copy';
-    copy.x = Number((src.x + Math.max(1.5, src.scaleX * 0.5 + 1)).toFixed(2));
+    copy.x = Number((src.x + Math.max(1.5, src.scaleX + 0.5)).toFixed(2));
     planes.push(copy);
     selectedId = copy.id;
     renderUI();
@@ -846,8 +982,8 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   });
 
   $('[data-reset-view]').onclick = () => {
-    camera.position.set(0, 9.5, 11.5);
-    controls.target.set(0, 0, 0);
+    camera.position.set(0, 2.5, 8.6);
+    controls.target.set(0, 2.0, 0);
     controls.update();
   };
 
@@ -869,14 +1005,16 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       stagedImg = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = stagedMapUrl; });
       $('[data-map-name]').textContent = stagedMapName;
       $('[data-map-res]').textContent = `${stagedImg.width}×${stagedImg.height}`;
+      const curLayout = currentPlane()?.settings?.layout || 'auto';
+      $('[data-layout-tag]').textContent = layoutLabel(curLayout, stagedImg);
       $('[data-color-prev]').innerHTML = `<img src="${stagedMapUrl}" alt="Imported parallax map">`;
       const hc = $('[data-height-canvas]');
       hc.style.display = 'block';
       $('[data-height-empty]').style.display = 'none';
-      renderHeightPreview(hc, stagedImg);
+      renderLayoutPreview(hc, stagedImg, curLayout);
       $('[data-apply-map]').disabled = false;
       $('[data-apply-all]').disabled = false;
-      $('[data-status]').textContent = 'Map imported — click Apply Map to update the plane.';
+      $('[data-status]').textContent = `Imported ${layoutLabel(curLayout, stagedImg)} — click Apply Map to project the 3D room.`;
     } catch (err) {
       $('[data-status]').textContent = 'Failed to import image: ' + err.message;
     }
@@ -974,7 +1112,6 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
   const sceneMeshes = new Map(); // layerId -> THREE.Group
   const sceneTexCache = new Map();
   const sharedGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
-  sharedGeo.rotateX(-Math.PI / 2);
 
   // Mount Parallax Section panel in 3D tab left sidebar
   const panel = document.createElement('section');
@@ -1019,14 +1156,17 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
       lg.visible = layer.visible !== false;
       for (const p of layer.planes || []) {
         const effSettings = layer.kind === 'preset' ? { ...defaultSettings(), ...(layer.settings || {}) } : { ...defaultSettings(), ...(p.settings || {}) };
+        const sx = Math.max(0.1, Number(p.scaleX) || 6);
+        const sz = Math.max(0.1, Number(p.scaleZ) || 4);
         const tex = await getSceneTex(p.mapUrl);
-        const mat = createParallaxMaterial(THREE, tex, effSettings, false);
+        const mat = createParallaxMaterial(THREE, tex, effSettings, false, [sx, sz]);
         const mesh = new THREE.Mesh(sharedGeo, mat);
         mesh.visible = p.visible !== false;
-        mesh.position.set(Number(p.x) || 0, 0.04, Number(p.z) || 0);
+        mesh.position.set(Number(p.x) || 0, sz * 0.5, Number(p.z) || 0);
         mesh.rotation.set(0, THREE.MathUtils.degToRad(Number(p.rot) || 0), 0);
-        mesh.scale.set(Math.max(0.1, Number(p.scaleX) || 1), 1, Math.max(0.1, Number(p.scaleZ) || 1));
+        mesh.scale.set(sx, sz, 1);
         mesh.userData.parallaxLayerId = layer.id;
+        mesh.userData.planeSize = [sx, sz];
         lg.add(mesh);
       }
       group.add(lg);
@@ -1040,7 +1180,7 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
     lg.visible = layer.visible !== false;
     const eff = layer.kind === 'preset' ? layer.settings : (layer.planes?.[0]?.settings || layer.settings);
     lg.traverse(n => {
-      if (n.isMesh && n.material?.uniforms) updateParallaxUniforms(n.material, eff, false);
+      if (n.isMesh && n.material?.uniforms) updateParallaxUniforms(n.material, eff, false, n.userData.planeSize);
     });
   }
 
@@ -1050,28 +1190,38 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
     pop.className = 'pxs-settings-pop';
     const rect = anchorBtn.getBoundingClientRect();
     pop.style.left = Math.min(window.innerWidth - 310, Math.max(12, rect.right + 10)) + 'px';
-    pop.style.top = Math.min(window.innerHeight - 420, Math.max(12, rect.top - 20)) + 'px';
+    pop.style.top = Math.min(window.innerHeight - 450, Math.max(12, rect.top - 20)) + 'px';
 
-    const targetSettings = layer.kind === 'preset'
-      ? (layer.settings ||= defaultSettings())
-      : (layer.planes[0].settings ||= defaultSettings());
+    const raw = layer.kind === 'preset'
+      ? (layer.settings = { ...defaultSettings(), ...(layer.settings || {}) })
+      : (layer.planes[0].settings = { ...defaultSettings(), ...(layer.planes[0].settings || {}) });
+    const targetSettings = raw;
 
     const sliders = [
-      ['depth', 'Parallax Depth', 0, 2.5, 0.05, v => Number(v).toFixed(2)],
-      ['relief', 'Height / Relief', 0, 200, 1, v => `${Math.round(v)}%`],
+      ['depth', 'Room Depth', 0.2, 3.0, 0.05, v => Number(v).toFixed(2)],
+      ['glass', 'Glass Reflection', 0, 100, 1, v => `${Math.round(v)}%`],
       ['brightness', 'Brightness', -1, 1, 0.02, v => Number(v).toFixed(2)],
       ['contrast', 'Contrast', -1, 1, 0.02, v => Number(v).toFixed(2)],
       ['saturation', 'Saturation', 0, 200, 1, v => `${Math.round(v)}%`],
       ['glow', 'Interior / Night Glow', 0, 200, 1, v => `${Math.round(v)}%`],
       ['opacity', 'Opacity', 0, 100, 1, v => `${Math.round(v)}%`],
-      ['repeatX', 'Tile Repeat X', 1, 8, 1, v => `${Math.round(v)}×`],
-      ['repeatZ', 'Tile Repeat Z', 1, 8, 1, v => `${Math.round(v)}×`],
+      ['repeatX', 'Rooms X', 1, 8, 1, v => `${Math.round(v)}×`],
+      ['repeatZ', 'Rooms Y', 1, 8, 1, v => `${Math.round(v)}×`],
     ];
 
     pop.innerHTML = `
       <div class="pxs-settings-hdr">
         <span>${layer.name} · ${layer.kind === 'preset' ? 'Preset (All Planes)' : 'Individual'}</span>
         <button type="button" class="pe-icon-btn" data-close-pop>×</button>
+      </div>
+      <div class="pe-field">
+        <label>Map Layout</label>
+        <select data-slayout>
+          <option value="auto" ${targetSettings.layout === 'auto' ? 'selected' : ''}>Auto-detect</option>
+          <option value="cross4x3" ${targetSettings.layout === 'cross4x3' ? 'selected' : ''}>4×3 Horizontal Cross (OSL)</option>
+          <option value="grid3x3" ${targetSettings.layout === 'grid3x3' ? 'selected' : ''}>3×3 wParallax / jiWindowBox</option>
+          <option value="cross3x4" ${targetSettings.layout === 'cross3x4' ? 'selected' : ''}>3×4 Vertical Cross</option>
+        </select>
       </div>
       ${sliders.map(([k, lbl, min, max, step, fmt]) => `
         <div class="pe-field">
@@ -1096,6 +1246,9 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
       applySettingsLive(layer);
       dbSaveScene(sceneKey(), layers);
     };
+
+    const layoutSel = pop.querySelector('[data-slayout]');
+    if (layoutSel) layoutSel.onchange = () => { targetSettings.layout = layoutSel.value; persist(); };
 
     sliders.forEach(([k, , , , , fmt]) => {
       const inp = pop.querySelector(`[data-sprop="${k}"]`);
