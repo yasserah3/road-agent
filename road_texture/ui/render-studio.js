@@ -259,6 +259,29 @@ function ensureStyles() {
       display: flex; flex-direction: column; overflow: hidden;
     }
     .rs-modal.compact { width: min(440px, 94vw); height: auto; max-height: 88vh; }
+
+    /* Non-blocking Floating Hover Render Window (Draggable, Resizable, Minimizable) */
+    .rs-float-win {
+      position: fixed; z-index: 12400;
+      width: min(840px, 76vw); height: min(560px, 74vh);
+      min-width: 360px; min-height: 240px; resize: both; overflow: hidden;
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      color: var(--ink, #e2e8f0); border: 1px solid var(--sel-line, #a5b4fc);
+      border-radius: var(--r-lg, 14px); box-shadow: 0 24px 64px rgba(2,6,23,.82);
+      display: flex; flex-direction: column;
+      font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif;
+    }
+    .rs-float-win .rs-m-hdr { cursor: grab; user-select: none; padding: 9px 12px; }
+    .rs-float-win .rs-m-hdr:active { cursor: grabbing; }
+    .rs-float-win.minimized {
+      width: 360px !important; height: auto !important; min-width: 0; min-height: 0; resize: none;
+      left: auto !important; top: auto !important; right: 18px !important; bottom: 18px !important;
+      border-radius: 12px; box-shadow: 0 16px 40px rgba(2,6,23,.85);
+    }
+    .rs-float-win.minimized .rs-render-stage { display: none; }
+    .rs-float-win.minimized .rs-render-foot { padding: 7px 12px; gap: 10px; }
+    .rs-float-win.minimized .rs-m-hdr { cursor: pointer; }
+    .rs-float-win.minimized [data-r-submeta] { display: none; }
     .rs-m-hdr {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 12px 16px; border-bottom: 1px solid var(--line, #243049);
@@ -1454,45 +1477,84 @@ export function createRenderStudio(THREE, {
     const outW = upscaleTo4k ? 3840 : width;
     const outH = upscaleTo4k ? 2160 : height;
 
-    const backdrop = document.createElement('div');
-    backdrop.className = 'rs-backdrop';
-    backdrop.innerHTML = `
-      <div class="rs-modal" role="dialog" aria-modal="true" aria-label="${title}">
-        <div class="rs-m-hdr">
-          <div class="rs-m-title">
-            <span class="rs-dot"></span>
-            <span>${title}</span>
-            <span style="font-size:11.5px;color:var(--muted,#94a3b8)">${outW}×${outH} · ${camData === 'viewport' ? 'Active Viewport' : camData.name}</span>
-          </div>
-          <div class="rs-m-actions">
-            <button type="button" class="rs-btn warn" data-r-pause>Pause</button>
-            <button type="button" class="rs-btn primary" data-r-save>Save PNG</button>
-            <button type="button" class="rs-btn" data-r-close>Close</button>
-          </div>
+    const win = document.createElement('div');
+    win.className = 'rs-float-win';
+    win.setAttribute('role', 'dialog');
+    win.setAttribute('aria-modal', 'false');
+    win.setAttribute('aria-label', title);
+    const initW = Math.min(840, Math.round(window.innerWidth * 0.72));
+    const initH = Math.min(560, Math.round(window.innerHeight * 0.70));
+    win.style.left = Math.max(24, Math.round((window.innerWidth - initW) * 0.56)) + 'px';
+    win.style.top = Math.max(24, Math.round((window.innerHeight - initH) * 0.45)) + 'px';
+
+    win.innerHTML = `
+      <div class="rs-m-hdr" data-r-drag>
+        <div class="rs-m-title">
+          <span class="rs-dot"></span>
+          <span>${title}</span>
+          <span data-r-submeta style="font-size:11.5px;color:var(--muted,#94a3b8)">${outW}×${outH} · ${camData === 'viewport' ? 'Active Viewport' : camData.name}</span>
         </div>
-        <div class="rs-m-body">
-          <div class="rs-render-stage">
-            <canvas data-r-canvas></canvas>
-          </div>
-          <div class="rs-render-foot">
-            <span data-r-status style="min-width:190px;color:var(--blue-ink,#a5b4fc)">Preparing render…</span>
-            <div class="rs-prog-track"><div class="rs-prog-fill" data-r-prog></div></div>
-            <span data-r-meta style="min-width:110px;text-align:right;color:var(--muted,#94a3b8)">0 / ${targetSamples}</span>
-          </div>
+        <div class="rs-m-actions">
+          <button type="button" class="rs-btn warn" data-r-pause>Pause</button>
+          <button type="button" class="rs-btn primary" data-r-save>Save PNG</button>
+          <button type="button" class="rs-icon-btn" data-r-min title="Minimize render window" aria-label="Minimize">–</button>
+          <button type="button" class="rs-icon-btn" data-r-close title="Close render window" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="rs-m-body">
+        <div class="rs-render-stage">
+          <canvas data-r-canvas></canvas>
+        </div>
+        <div class="rs-render-foot">
+          <span data-r-status style="min-width:120px;color:var(--blue-ink,#a5b4fc)">Preparing render…</span>
+          <div class="rs-prog-track"><div class="rs-prog-fill" data-r-prog></div></div>
+          <span data-r-meta style="min-width:86px;text-align:right;color:var(--muted,#94a3b8)">0 / ${targetSamples}</span>
         </div>
       </div>
     `;
-    document.body.appendChild(backdrop);
+    document.body.appendChild(win);
 
-    const dispCanvas = backdrop.querySelector('[data-r-canvas]');
+    // Draggable floating window header
+    const hdr = win.querySelector('[data-r-drag]');
+    let dragOff = null;
+    hdr.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      if (win.classList.contains('minimized')) {
+        toggleMinimize();
+        return;
+      }
+      const rect = win.getBoundingClientRect();
+      dragOff = [e.clientX - rect.left, e.clientY - rect.top];
+      hdr.setPointerCapture?.(e.pointerId);
+    });
+    hdr.addEventListener('pointermove', e => {
+      if (!dragOff) return;
+      const nx = Math.max(8, Math.min(window.innerWidth - 140, e.clientX - dragOff[0]));
+      const ny = Math.max(8, Math.min(window.innerHeight - 60, e.clientY - dragOff[1]));
+      win.style.left = nx + 'px';
+      win.style.top = ny + 'px';
+    });
+    hdr.addEventListener('pointerup', () => { dragOff = null; });
+
+    // Minimize / Restore toggle
+    const minBtn = win.querySelector('[data-r-min]');
+    function toggleMinimize() {
+      const isMin = win.classList.toggle('minimized');
+      minBtn.textContent = isMin ? '▢' : '–';
+      minBtn.title = isMin ? 'Restore render window' : 'Minimize render window';
+      minBtn.setAttribute('aria-label', isMin ? 'Restore' : 'Minimize');
+    }
+    minBtn.onclick = e => { e.stopPropagation(); toggleMinimize(); };
+
+    const dispCanvas = win.querySelector('[data-r-canvas]');
     dispCanvas.width = width;
     dispCanvas.height = height;
     const dispCtx = dispCanvas.getContext('2d', { willReadFrequently: false });
 
-    const statusEl = backdrop.querySelector('[data-r-status]');
-    const progEl = backdrop.querySelector('[data-r-prog]');
-    const metaEl = backdrop.querySelector('[data-r-meta]');
-    const pauseBtn = backdrop.querySelector('[data-r-pause]');
+    const statusEl = win.querySelector('[data-r-status]');
+    const progEl = win.querySelector('[data-r-prog]');
+    const metaEl = win.querySelector('[data-r-meta]');
+    const pauseBtn = win.querySelector('[data-r-pause]');
 
     const pipe = createComposerBlitPipeline(width, height);
     const pixelBuf = new Uint8Array(width * height * 4);
@@ -1574,7 +1636,7 @@ export function createRenderStudio(THREE, {
       if (!paused) timer = window.setTimeout(stepSample, 16);
     };
 
-    backdrop.querySelector('[data-r-save]').onclick = () => {
+    win.querySelector('[data-r-save]').onclick = () => {
       let exportCanvas = dispCanvas;
       if (upscaleTo4k && (dispCanvas.width !== 3840 || dispCanvas.height !== 2160)) {
         exportCanvas = document.createElement('canvas');
@@ -1601,9 +1663,9 @@ export function createRenderStudio(THREE, {
       closed = true;
       if (timer) clearTimeout(timer);
       pipe.dispose();
-      backdrop.remove();
+      win.remove();
     }
-    backdrop.querySelector('[data-r-close]').onclick = cleanup;
+    win.querySelector('[data-r-close]').onclick = cleanup;
     timer = window.setTimeout(stepSample, 30);
   }
 
