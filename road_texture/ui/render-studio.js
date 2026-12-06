@@ -1494,7 +1494,7 @@ export function createRenderStudio(THREE, {
     const metaEl = backdrop.querySelector('[data-r-meta]');
     const pauseBtn = backdrop.querySelector('[data-r-pause]');
 
-    const pipe = createToneMapPipeline(width, height);
+    const pipe = createComposerBlitPipeline(width, height);
     const pixelBuf = new Uint8Array(width * height * 4);
     const accum = new Float32Array(width * height * 4);
     const imgData = dispCtx.createImageData(width, height);
@@ -1717,6 +1717,123 @@ export function createRenderStudio(THREE, {
     return '';
   }
 
+  // Exact 3D-viewport-matching pipeline: renders through curComposer (4x MSAA + Bloom + Look/GradePass)
+  // offscreen into readBuffer, then GPU-blits to UnsignedByteType ldrRT at exact recording resolution.
+  function createComposerBlitPipeline(width, height) {
+    const fallback = createToneMapPipeline(width, height);
+    const ldrRT = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat, type: THREE.UnsignedByteType,
+    });
+    const blitScene = new THREE.Scene();
+    const blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const blitMat = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false,
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        varying vec2 vUv;
+        void main() { gl_FragColor = vec4(clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0), 1.0); }
+      `,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat);
+    blitScene.add(quad);
+
+    return {
+      renderToPixels(cam, exposure, pixelBuf) {
+        if (!curComposer || !curComposer.passes?.length) {
+          fallback.renderToPixels(cam, exposure, pixelBuf);
+          return;
+        }
+        const prevRT = curRenderer.getRenderTarget();
+        const prevRenderToScreen = curComposer.renderToScreen;
+        const prevExp = curRenderer.toneMappingExposure;
+        const savedPassCams = [];
+        try {
+          for (const pass of curComposer.passes) {
+            if (pass && 'camera' in pass && pass.camera) {
+              savedPassCams.push([pass, pass.camera]);
+              pass.camera = cam;
+            }
+          }
+          curRenderer.toneMappingExposure = exposure;
+          curComposer.renderToScreen = false;
+          curComposer.render();
+
+          blitMat.uniforms.tDiffuse.value = curComposer.readBuffer.texture;
+          curRenderer.setRenderTarget(ldrRT);
+          curRenderer.clear();
+          curRenderer.render(blitScene, blitCam);
+          curRenderer.readRenderTargetPixels(ldrRT, 0, 0, width, height, pixelBuf);
+        } finally {
+          for (const [pass, origCam] of savedPassCams) pass.camera = origCam;
+          curComposer.renderToScreen = prevRenderToScreen;
+          curRenderer.toneMappingExposure = prevExp;
+          curRenderer.setRenderTarget(prevRT);
+        }
+      },
+      dispose() {
+        fallback.dispose();
+        ldrRT.dispose();
+        quad.geometry.dispose();
+        blitMat.dispose();
+      },
+    };
+  }
+
+  // Smoothly fly any actively-recording scene cameras when user clicks Go on a saved View
+  function flyRecordingCameras(position, target, fov = null, ms = 1400) {
+    if (!activeRecs.size) return;
+    const camIds = new Set();
+    for (const [vidId, rec] of activeRecs) {
+      if (rec.paused) continue;
+      const vid = state.videos.find(v => v.id === vidId);
+      if (vid && vid.cameraId && vid.cameraId !== 'viewport' && vid.cameraId !== activeCamViewId) {
+        camIds.add(vid.cameraId);
+      }
+    }
+    if (!camIds.size) return;
+
+    const endPos = position.clone();
+    const endTarget = target.clone();
+    const dummy = new THREE.PerspectiveCamera();
+    dummy.position.copy(endPos);
+    dummy.lookAt(endTarget);
+    const endQuat = dummy.quaternion.clone().normalize();
+    const endFocus = Math.max(1, endPos.distanceTo(endTarget));
+
+    for (const camId of camIds) {
+      const camData = state.cameras.find(c => c.id === camId);
+      const rig = rigById.get(camId);
+      if (!camData) continue;
+      captureRigTransform(camData);
+      const p0 = new THREE.Vector3(...(camData.pos || [12, 5, 16]));
+      const q0 = new THREE.Quaternion(...(camData.quat || [0, 0, 0, 1])).normalize();
+      const fov0 = camData.fov || 45;
+      const fov1 = Number.isFinite(fov) ? fov : fov0;
+      const start = performance.now();
+      const step = now => {
+        const k = Math.min(1, (now - start) / Math.max(1, ms));
+        const e = k * k * k * (k * (k * 6 - 15) + 10);
+        const curP = p0.clone().lerp(endPos, e);
+        const curQ = q0.clone().slerp(endQuat, e).normalize();
+        camData.pos = [Number(curP.x.toFixed(3)), Number(curP.y.toFixed(3)), Number(curP.z.toFixed(3))];
+        camData.quat = [Number(curQ.x.toFixed(6)), Number(curQ.y.toFixed(6)), Number(curQ.z.toFixed(6)), Number(curQ.w.toFixed(6))];
+        camData.fov = Number((fov0 + (fov1 - fov0) * e).toFixed(1));
+        camData.focusDist = Number(endFocus.toFixed(2));
+        if (rig) {
+          rig.position.copy(curP);
+          rig.quaternion.copy(curQ);
+          updateCameraFrustum(THREE, rig, camData);
+        }
+        if (k < 1) requestAnimationFrame(step);
+        else persist();
+      };
+      requestAnimationFrame(step);
+    }
+  }
+
   function startRecording(vid) {
     if (!curRenderer || !curScene || activeRecs.has(vid.id)) return;
     const [baseW, baseH] = RES_MAP[vid.resolution] || [1920, 1080];
@@ -1730,7 +1847,7 @@ export function createRenderStudio(THREE, {
     recCanvas.height = height;
     const ctx = recCanvas.getContext('2d');
 
-    const pipe = createToneMapPipeline(width, height);
+    const pipe = createComposerBlitPipeline(width, height);
     const pix = new Uint8Array(width * height * 4);
     const imgData = ctx.createImageData(width, height);
 
@@ -1763,6 +1880,12 @@ export function createRenderStudio(THREE, {
       if (!activeRecs.has(vid.id)) return;
       if (!recState.paused) {
         const camData = getCameraById(vid.cameraId);
+        // Live-sync active camera pose every frame so orbiting, WASD, and Views Go fly-throughs record smoothly!
+        if (activeCamViewId && camData !== 'viewport' && camData.id === activeCamViewId) {
+          syncActiveCameraFromViewport(false);
+        } else if (camData === 'viewport' && curCamera) {
+          curCamera.updateMatrixWorld(true);
+        }
         const renderCam = buildPerspectiveFromData(camData, width, height);
         const restoreHelpers = hideHelpersForRender();
         try {
@@ -2360,6 +2483,7 @@ export function createRenderStudio(THREE, {
     enterCameraView,
     exitCameraView,
     setSplitView,
+    flyRecordingCameras,
     getCameras: () => state.cameras,
   };
 }
