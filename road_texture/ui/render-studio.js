@@ -1834,6 +1834,24 @@ export function createRenderStudio(THREE, {
     }
   }
 
+  function drawDomCover(ctx, dom, dstW, dstH) {
+    const srcW = dom.width || dstW;
+    const srcH = dom.height || dstH;
+    const srcAsp = srcW / Math.max(1, srcH);
+    const dstAsp = dstW / Math.max(1, dstH);
+    let sx = 0, sy = 0, sw = srcW, sh = srcH;
+    if (srcAsp > dstAsp) {
+      sw = Math.round(srcH * dstAsp);
+      sx = Math.round((srcW - sw) * 0.5);
+    } else if (srcAsp < dstAsp) {
+      sh = Math.round(srcW / dstAsp);
+      sy = Math.round((srcH - sh) * 0.5);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(dom, sx, sy, sw, sh, 0, 0, dstW, dstH);
+  }
+
   function startRecording(vid) {
     if (!curRenderer || !curScene || activeRecs.has(vid.id)) return;
     const [baseW, baseH] = RES_MAP[vid.resolution] || [1920, 1080];
@@ -1845,15 +1863,11 @@ export function createRenderStudio(THREE, {
     const recCanvas = document.createElement('canvas');
     recCanvas.width = width;
     recCanvas.height = height;
-    const ctx = recCanvas.getContext('2d');
-
-    const pipe = createComposerBlitPipeline(width, height);
-    const pix = new Uint8Array(width * height * 4);
-    const imgData = ctx.createImageData(width, height);
+    const ctx = recCanvas.getContext('2d', { alpha: false, desynchronized: true });
 
     const stream = recCanvas.captureStream(fps);
     const mimeType = pickMimeType(vid.format);
-    const options = { videoBitsPerSecond: (Number(vid.bitrate) || 16) * 1_000_000 };
+    const options = { videoBitsPerSecond: Math.max(12, Number(vid.bitrate) || 20) * 1_000_000 };
     if (mimeType) options.mimeType = mimeType;
 
     const recorder = new MediaRecorder(stream, options);
@@ -1868,44 +1882,76 @@ export function createRenderStudio(THREE, {
       a.download = `${safeName}_${Date.now()}.${ext}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 6000);
-      pipe.dispose();
     };
 
-    const recState = { recorder, chunks, recCanvas, ctx, pipe, paused: false, timer: 0, startMs: performance.now() };
+    const recState = { recorder, chunks, recCanvas, ctx, paused: false, raf: 0, lastFrameMs: 0, startMs: performance.now() };
     activeRecs.set(vid.id, recState);
-    recorder.start(250);
+    recorder.start(1000);
 
-    const intervalMs = Math.max(16, Math.round(1000 / fps));
-    function pumpFrame() {
+    const minFrameMs = fps >= 55 ? 0 : (1000 / fps) - 2;
+    const dom = curRenderer.domElement;
+
+    function pumpFrame(now) {
       if (!activeRecs.has(vid.id)) return;
-      if (!recState.paused) {
-        const camData = getCameraById(vid.cameraId);
-        // Live-sync active camera pose every frame so orbiting, WASD, and Views Go fly-throughs record smoothly!
-        if (activeCamViewId && camData !== 'viewport' && camData.id === activeCamViewId) {
-          syncActiveCameraFromViewport(false);
-        } else if (camData === 'viewport' && curCamera) {
-          curCamera.updateMatrixWorld(true);
-        }
-        const renderCam = buildPerspectiveFromData(camData, width, height);
-        const restoreHelpers = hideHelpersForRender();
-        try {
-          const baseExp = curRenderer.toneMappingExposure || 1.0;
-          const effExp = (camData !== 'viewport' && camData.exposure) ? baseExp * Math.pow(2, camData.exposure) : baseExp;
-          pipe.renderToPixels(renderCam, effExp, pix);
-        } finally {
-          restoreHelpers();
-        }
-        const out = imgData.data;
-        for (let y = 0; y < height; y++) {
-          const sr = (height - 1 - y) * width * 4;
-          const dr = y * width * 4;
-          out.set(pix.subarray(sr, sr + width * 4), dr);
-        }
-        ctx.putImageData(imgData, 0, 0);
+      recState.raf = requestAnimationFrame(pumpFrame);
+      if (recState.paused) return;
+      if (minFrameMs > 0 && now - recState.lastFrameMs < minFrameMs) return;
+      recState.lastFrameMs = now;
+
+      const camData = getCameraById(vid.cameraId);
+      const sameAsViewport = (camData === 'viewport') || (activeCamViewId && camData.id === activeCamViewId);
+      if (activeCamViewId && camData !== 'viewport' && camData.id === activeCamViewId) {
+        syncActiveCameraFromViewport(false);
+      } else if (camData === 'viewport' && curCamera) {
+        curCamera.updateMatrixWorld(true);
       }
-      recState.timer = window.setTimeout(pumpFrame, intervalMs);
+
+      const restoreHelpers = hideHelpersForRender();
+      const prevExp = curRenderer.toneMappingExposure;
+      const savedPassCams = [];
+      try {
+        if (camData !== 'viewport' && camData.exposure) {
+          curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
+        }
+        if (sameAsViewport) {
+          if (curComposer && curComposer.passes?.length) {
+            curComposer.renderToScreen = true;
+            curComposer.render();
+          } else if (curCamera) {
+            curRenderer.render(curScene, curCamera);
+          }
+          drawDomCover(ctx, dom, width, height);
+        } else {
+          const domW = Math.max(1, dom.width || width);
+          const domH = Math.max(1, dom.height || height);
+          const renderCam = buildPerspectiveFromData(camData, domW, domH);
+          if (curComposer && curComposer.passes?.length) {
+            for (const pass of curComposer.passes) {
+              if (pass && 'camera' in pass && pass.camera) {
+                savedPassCams.push([pass, pass.camera]);
+                pass.camera = renderCam;
+              }
+            }
+            curComposer.renderToScreen = true;
+            curComposer.render();
+          } else {
+            curRenderer.render(curScene, renderCam);
+          }
+          drawDomCover(ctx, dom, width, height);
+        }
+      } finally {
+        for (const [pass, origCam] of savedPassCams) pass.camera = origCam;
+        curRenderer.toneMappingExposure = prevExp;
+        restoreHelpers();
+        // Immediately restore the visible viewport frame before browser composites (zero flicker!)
+        if (!sameAsViewport && curCamera) {
+          if (curComposer && curComposer.passes?.length) curComposer.render();
+          else curRenderer.render(curScene, curCamera);
+        }
+      }
     }
-    pumpFrame();
+
+    recState.raf = requestAnimationFrame(pumpFrame);
     renderVideoList();
   }
 
@@ -1921,7 +1967,7 @@ export function createRenderStudio(THREE, {
   function stopRecording(vidId) {
     const rec = activeRecs.get(vidId);
     if (!rec) return;
-    if (rec.timer) clearTimeout(rec.timer);
+    if (rec.raf) cancelAnimationFrame(rec.raf);
     activeRecs.delete(vidId);
     if (rec.recorder.state !== 'inactive') rec.recorder.stop();
     renderVideoList();
