@@ -1,0 +1,128 @@
+// System-wide Panel & Window Resizer for Road Texture Agent
+// Adds interactive border resize handles with custom Road-Agent UI SVG cursors
+// to sidebars, Video Edit docks & bottom section, Image Edit sidebars, and floating windows.
+
+const SVG_CUR_H = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect x='2' y='7' width='20' height='10' rx='5' fill='%230b1120' fill-opacity='0.88' stroke='%23818cf8' stroke-width='1.4'/%3E%3Cpath d='M8 9.5L5.2 12L8 14.5M16 9.5L18.8 12L16 14.5M6 12H18' fill='none' stroke='%2322d3ee' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, col-resize`;
+const SVG_CUR_V = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect x='7' y='2' width='10' height='20' rx='5' fill='%230b1120' fill-opacity='0.88' stroke='%23818cf8' stroke-width='1.4'/%3E%3Cpath d='M9.5 8L12 5.2L14.5 8M9.5 16L12 18.8L14.5 16M12 6V18' fill='none' stroke='%2322d3ee' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, row-resize`;
+const SVG_CUR_D = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='%230b1120' fill-opacity='0.88' stroke='%23818cf8' stroke-width='1.4'/%3E%3Cpath d='M8 12V8H12M16 12V16H12M8.5 8.5L15.5 15.5' fill='none' stroke='%2322d3ee' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, nwse-resize`;
+
+function injectResizerStyles() {
+  if (document.getElementById('rta-resizer-css')) return;
+  const st = document.createElement('style');
+  st.id = 'rta-resizer-css';
+  st.textContent = `
+    .rta-rsz-host { position: relative; }
+    .rta-rsz {
+      position: absolute; z-index: 35; transition: background 140ms ease, box-shadow 140ms ease;
+    }
+    .rta-rsz-r { top: 0; bottom: 0; right: -3px; width: 7px; cursor: ${SVG_CUR_H}; }
+    .rta-rsz-l { top: 0; bottom: 0; left: -3px; width: 7px; cursor: ${SVG_CUR_H}; }
+    .rta-rsz-t { left: 0; right: 0; top: -3px; height: 7px; cursor: ${SVG_CUR_V}; }
+    .rta-rsz-b { left: 0; right: 0; bottom: -3px; height: 7px; cursor: ${SVG_CUR_V}; }
+    .rta-rsz-br { right: -2px; bottom: -2px; width: 14px; height: 14px; cursor: ${SVG_CUR_D}; border-radius: 0 0 10px 0; }
+    .rta-rsz:hover, .rta-rsz.active {
+      background: linear-gradient(135deg, rgba(99,102,241,.55), rgba(34,211,238,.65));
+      box-shadow: 0 0 10px rgba(34,211,238,.4);
+    }
+    body.rta-resizing-h, body.rta-resizing-h * { cursor: ${SVG_CUR_H} !important; user-select: none !important; }
+    body.rta-resizing-v, body.rta-resizing-v * { cursor: ${SVG_CUR_V} !important; user-select: none !important; }
+    body.rta-resizing-d, body.rta-resizing-d * { cursor: ${SVG_CUR_D} !important; user-select: none !important; }
+  `;
+  document.head.appendChild(st);
+}
+
+export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = null } = {}) {
+  if (!el || el.querySelector(`:scope > .rta-rsz-${edge}`)) return;
+  injectResizerStyles();
+  if (getComputedStyle(el).position === 'static') el.classList.add('rta-rsz-host');
+
+  const h = document.createElement('div');
+  h.className = `rta-rsz rta-rsz-${edge}`;
+  h.title = 'Drag border to resize';
+  el.appendChild(h);
+
+  h.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = el.getBoundingClientRect();
+    const x0 = e.clientX, y0 = e.clientY;
+    const w0 = rect.width, h0 = rect.height;
+    const cls = edge === 'br' ? 'rta-resizing-d' : (edge === 't' || edge === 'b' ? 'rta-resizing-v' : 'rta-resizing-h');
+    h.classList.add('active');
+    document.body.classList.add(cls);
+    h.setPointerCapture?.(e.pointerId);
+
+    const onMove = ev => {
+      const dx = ev.clientX - x0, dy = ev.clientY - y0;
+      if (edge === 'r') {
+        const nw = Math.max(min, Math.min(max, w0 + dx));
+        el.style.width = nw + 'px';
+        el.style.flexBasis = nw + 'px';
+      } else if (edge === 'l') {
+        const nw = Math.max(min, Math.min(max, w0 - dx));
+        el.style.width = nw + 'px';
+        el.style.flexBasis = nw + 'px';
+      } else if (edge === 't') {
+        const nh = Math.max(min, Math.min(max, h0 - dy));
+        el.style.height = nh + 'px';
+        el.style.maxHeight = nh + 'px';
+        el.style.flex = `0 0 ${nh}px`;
+      } else if (edge === 'b') {
+        const nh = Math.max(min, Math.min(max, h0 + dy));
+        el.style.height = nh + 'px';
+        el.style.maxHeight = nh + 'px';
+      } else if (edge === 'br') {
+        el.style.width = Math.max(min, Math.min(window.innerWidth - 24, w0 + dx)) + 'px';
+        el.style.height = Math.max(180, Math.min(window.innerHeight - 24, h0 + dy)) + 'px';
+      }
+      if (onResize) onResize();
+    };
+    const onUp = () => {
+      h.classList.remove('active');
+      document.body.classList.remove(cls);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.dispatchEvent(new Event('resize'));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+}
+
+function wireSystemResizers() {
+  injectResizerStyles();
+  // Main app sidebars across Train, Generate, 3D, Dynamic Creation, Layout
+  document.querySelectorAll('.tabpane > aside.left').forEach(aside => {
+    attachResizeHandle(aside, 'r', { min: 220, max: 540 });
+  });
+  // Video Edit docks & bottom section
+  const veLeft = document.querySelector('#pane-videoedit [data-zone="left"]');
+  const veRight = document.querySelector('#pane-videoedit [data-zone="right"]');
+  const veBottom = document.querySelector('#pane-videoedit [data-zone="bottom"]');
+  if (veLeft) attachResizeHandle(veLeft, 'r', { min: 200, max: 520 });
+  if (veRight) attachResizeHandle(veRight, 'l', { min: 200, max: 520 });
+  if (veBottom) attachResizeHandle(veBottom, 't', { min: 190, max: 560 });
+
+  // Image Edit sidebars
+  const ieSides = document.querySelectorAll('#pane-imageedit .ie-side');
+  if (ieSides[0]) attachResizeHandle(ieSides[0], 'r', { min: 190, max: 460 });
+  if (ieSides[1]) attachResizeHandle(ieSides[1], 'l', { min: 190, max: 460 });
+
+  // Observe dynamically created floating windows (.rs-float-win, .rs-pop, .hem-card)
+  const obs = new MutationObserver(muts => {
+    for (const m of muts) {
+      for (const n of m.addedNodes) {
+        if (!(n instanceof HTMLElement)) continue;
+        if (n.matches?.('.rs-float-win, .rs-pop')) {
+          attachResizeHandle(n, 'br', { min: 260, max: 1200 });
+          attachResizeHandle(n, 'r', { min: 260, max: 1200 });
+          attachResizeHandle(n, 'b', { min: 200, max: 900 });
+        }
+      }
+    }
+  });
+  obs.observe(document.body, { childList: true });
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(wireSystemResizers, 150));
+else setTimeout(wireSystemResizers, 150);

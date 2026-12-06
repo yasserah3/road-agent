@@ -71,14 +71,23 @@ function fmtTC(sec, fps = 30) {
 
 function defaultGrade() {
   return {
-    lut: 'neutral', exposure: 0, contrast: 1, saturation: 1,
-    temp: 0, tint: 0, highlights: 0, shadows: 0, vignette: 0,
-    lift: '#808080', gamma: '#808080', gain: '#808080',
+    lut: 'neutral', exposure: 0, contrast: 1, pivot: 0.5, saturation: 1, colorBoost: 0,
+    temp: 0, tint: 0, highlights: 0, shadows: 0, midtone: 0, sharpen: 0, vignette: 0, grain: 0,
+    liftX: 0, liftY: 0, liftL: 0,
+    gammaX: 0, gammaY: 0, gammaL: 0,
+    gainX: 0, gainY: 0, gainL: 0,
+    offsetX: 0, offsetY: 0, offsetL: 0,
   };
 }
 
 function defaultAudioSettings() {
-  return { volume: 100, pan: 0, fadeIn: 0, fadeOut: 0, eqLow: 0, eqMid: 0, eqHigh: 0, reverb: 0, comp: 0, muted: false };
+  return {
+    volume: 100, pan: 0, pitch: 0, finePitch: 0, fadeIn: 0, fadeOut: 0,
+    eq60: 0, eq180: 0, eq500: 0, eq1k5: 0, eq4k: 0, eq12k: 0,
+    reverb: 0, reverbRoom: 40, reverbDecay: 1.4,
+    comp: 0, compThresh: -18, compRatio: 3,
+    noiseGate: -60, hpFreq: 20, lpFreq: 20000, muted: false,
+  };
 }
 
 function defaultTimeline(name = 'Timeline 1', opts = {}) {
@@ -113,6 +122,73 @@ function injectStyles() {
       background: var(--app, #0B1120); color: var(--ink, #e2e8f0);
       font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif; font-size: 12px;
       user-select: none;
+    }
+    /* DaVinci Resolve 3-Tab Bottom Switcher (Edit | Color | Audio) */
+    .ve-btab-bar {
+      display: flex; align-items: center; gap: 4px; padding: 4px 10px;
+      background: rgba(8,13,26,.96); border-bottom: 1px solid var(--line, #243049); flex-shrink: 0;
+    }
+    .ve-btab {
+      padding: 4px 12px; border-radius: 6px; border: 1px solid transparent;
+      background: transparent; color: var(--muted, #94a3b8); font-size: 11.5px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .ve-btab:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); }
+    .ve-btab.active {
+      background: var(--grad-btn, linear-gradient(135deg,#4f46e5,#0e7490));
+      color: #fff; border-color: rgba(34,211,238,.45);
+    }
+    /* DaVinci Resolve Color Page (4 Interactive Canvas Wheels + Primaries + Scope) */
+    .ve-color-page {
+      flex: 1; min-height: 0; display: grid; grid-template-columns: 1.55fr 1.1fr 0.7fr;
+      gap: 8px; padding: 8px 10px; overflow: auto; background: #080d1a;
+    }
+    .ve-wheels-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; align-items: start; }
+    .ve-rwheel-card {
+      background: rgba(17,26,46,.86); border: 1px solid var(--line, #243049); border-radius: 10px;
+      padding: 7px 6px; display: flex; flex-direction: column; align-items: center; gap: 5px;
+    }
+    .ve-rwheel-card b { font-size: 11px; color: var(--blue-ink, #a5b4fc); letter-spacing: .04em; text-transform: uppercase; }
+    .ve-rwheel-cv { width: 104px; height: 104px; border-radius: 50%; cursor: crosshair; display: block; }
+    .ve-rwheel-card input[type="range"] { width: 100%; accent-color: #22d3ee; cursor: pointer; }
+    .ve-color-sliders {
+      background: rgba(17,26,46,.72); border: 1px solid var(--line, #243049); border-radius: 10px;
+      padding: 8px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; align-content: start; overflow-y: auto;
+    }
+    .ve-scope-box {
+      background: rgba(11,17,32,.9); border: 1px solid var(--line, #243049); border-radius: 10px;
+      padding: 8px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .ve-scope-box canvas { width: 100%; flex: 1; min-height: 110px; background: #04070f; border-radius: 6px; border: 1px solid #1e293b; }
+    /* DaVinci Fairlight Audio Page */
+    .ve-audio-page {
+      flex: 1; min-height: 0; display: grid; grid-template-columns: 1.1fr 1.1fr 0.9fr;
+      gap: 8px; padding: 8px 10px; overflow: auto; background: #080d1a;
+    }
+    .ve-aud-card {
+      background: rgba(17,26,46,.78); border: 1px solid var(--line, #243049); border-radius: 10px;
+      padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto;
+    }
+    .ve-aud-t { font-size: 10.5px; font-weight: 700; color: #6ee7b7; text-transform: uppercase; letter-spacing: .06em; }
+    .ve-eq-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+    .ve-eq-col { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 9.5px; color: var(--muted, #94a3b8); }
+    .ve-eq-col input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 78px; width: 18px; accent-color: #10b981; cursor: pointer; }
+    .ve-mixer-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex: 1; }
+    .ve-strip {
+      background: rgba(11,17,32,.85); border: 1px solid var(--line, #243049); border-radius: 8px;
+      padding: 6px 5px; display: flex; flex-direction: column; align-items: center; gap: 5px;
+    }
+    .ve-strip-fader { display: flex; align-items: center; gap: 6px; flex: 1; }
+    .ve-strip-fader input[type="range"] { writing-mode: vertical-lr; direction: rtl; height: 96px; width: 20px; accent-color: #22d3ee; cursor: pointer; }
+    .ve-vu-v {
+      width: 10px; height: 96px; border-radius: 4px; background: #070b14; border: 1px solid #1e293b;
+      position: relative; overflow: hidden; display: flex; align-items: flex-end;
+    }
+    .ve-vu-v i {
+      display: block; width: 100%; height: 42%;
+      background: linear-gradient(0deg, #10b981 0%, #22d3ee 55%, #f59e0b 82%, #ef4444 100%);
+      transition: height 90ms ease;
     }
     .ve-menubar {
       height: 34px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 10px;
@@ -772,12 +848,22 @@ function initVideoEditor() {
     }
   }
 
+  let activeBottomTab = 'edit'; // 'edit' | 'color' | 'audio'
+
+  function pauseAllMediaEls() {
+    for (const m of mediaAssets) {
+      if (m.videoEl && !m.videoEl.paused) { try { m.videoEl.pause(); } catch {} }
+      if (m.audioEl && !m.audioEl.paused) { try { m.audioEl.pause(); } catch {} }
+    }
+  }
+
   // ---------- Real-Time Canvas Compositor (Preview & Render)
   function buildCssFilter(clip) {
     const g = clip.grade || defaultGrade();
-    const br = Math.max(0.2, 1 + (g.exposure || 0));
-    const ct = Math.max(0.2, g.contrast ?? 1);
-    const sat = Math.max(0, g.saturation ?? 1);
+    const lumaShift = ((g.liftL || 0) * 0.35) + ((g.gammaL || 0) * 0.45) + ((g.gainL || 0) * 0.5) + ((g.offsetL || 0) * 0.5);
+    const br = Math.max(0.15, 1 + (g.exposure || 0) + lumaShift + ((g.highlights || 0) * 0.18) + ((g.shadows || 0) * 0.18));
+    const ct = Math.max(0.2, (g.contrast ?? 1) + ((g.midtone || 0) * 0.25));
+    const sat = Math.max(0, (g.saturation ?? 1) + (g.colorBoost || 0));
     const hue = (g.tint || 0) * 1.2;
     const sepia = g.temp > 0 ? Math.min(0.6, g.temp / 60) : 0;
     let blurPx = 0;
@@ -787,14 +873,12 @@ function initVideoEditor() {
     return `brightness(${br.toFixed(2)}) contrast(${ct.toFixed(2)}) saturate(${sat.toFixed(2)}) hue-rotate(${hue.toFixed(1)}deg) sepia(${sepia.toFixed(2)})${blurPx > 0 ? ` blur(${blurPx}px)` : ''}`;
   }
 
-  function drawCompositeAtTime(ctx, w, h, tl, t) {
-    ctx.save();
-    ctx.fillStyle = '#050810';
-    ctx.fillRect(0, 0, w, h);
-
-    // Render active video tracks bottom-to-top (V1 then V2...)
+  function drawCompositeAtTime(ctx, w, h, tl, t, isLivePlay = false) {
     const activeClips = tl.clips.filter(c => c.kind === 'video' && t >= c.start && t < c.start + c.duration);
     if (!activeClips.length) {
+      ctx.save();
+      ctx.fillStyle = '#050810';
+      ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#475569';
       ctx.font = '600 18px "IBM Plex Sans", sans-serif';
       ctx.textAlign = 'center';
@@ -803,11 +887,23 @@ function initVideoEditor() {
       return;
     }
 
+    // Only clear canvas when at least one active clip has a decoded frame ready (prevents flashing during seeks!)
+    const anyReady = activeClips.some(c => {
+      const a = mediaAssets.find(m => m.id === c.mediaId);
+      return !a?.videoEl || a.videoEl.readyState >= 2;
+    });
+    if (!anyReady) return;
+
+    ctx.save();
+    ctx.fillStyle = '#050810';
+    ctx.fillRect(0, 0, w, h);
+
     for (const clip of activeClips) {
       const trk = tl.videoTracks.find(x => x.id === clip.trackId);
       if (trk?.muted) continue;
       const asset = mediaAssets.find(m => m.id === clip.mediaId);
-      const localT = (t - clip.start) * (clip.speed || 1) + (clip.trimIn || 0);
+      const spd = clip.speed || 1;
+      const localT = Math.max(0, (t - clip.start) * spd + (clip.trimIn || 0));
 
       let alpha = clip.opacity ?? 1;
       if (clip.transitionIn === 'fx_dissolve' && (t - clip.start) < 0.8) alpha *= Math.max(0, (t - clip.start) / 0.8);
@@ -821,11 +917,26 @@ function initVideoEditor() {
       const sc = clip.scale || 1;
       ctx.scale(sc, sc);
 
-      if (asset?.videoEl && asset.videoEl.readyState >= 2) {
-        if (Math.abs((asset.videoEl.currentTime || 0) - localT) > 0.12) {
-          try { asset.videoEl.currentTime = Math.min(asset.videoEl.duration || localT, Math.max(0, localT)); } catch {}
+      if (asset?.videoEl) {
+        const v = asset.videoEl;
+        const maxT = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, v.duration - 0.03) : localT;
+        const targetT = Math.min(maxT, localT);
+        if (isLivePlay) {
+          if (Math.abs((v.playbackRate || 1) - spd) > 0.02) v.playbackRate = spd;
+          // Only seek on large drift (>0.45s) so hardware decoder streams smoothly without flashing!
+          if (Math.abs((v.currentTime || 0) - targetT) > 0.45 && !v.seeking) {
+            try { v.currentTime = targetT; } catch {}
+          }
+          if (v.paused) v.play().catch(() => {});
+        } else {
+          if (!v.paused) { try { v.pause(); } catch {} }
+          if (Math.abs((v.currentTime || 0) - targetT) > 0.04 && !v.seeking) {
+            try { v.currentTime = targetT; } catch {}
+          }
         }
-        ctx.drawImage(asset.videoEl, -w / 2, -h / 2, w, h);
+        if (v.readyState >= 2) {
+          ctx.drawImage(v, -w / 2, -h / 2, w, h);
+        }
       } else {
         const grad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
         grad.addColorStop(0, '#1e293b');
@@ -839,8 +950,29 @@ function initVideoEditor() {
       }
       ctx.restore();
 
+      // Apply Resolve Color Wheels (Lift / Gamma / Gain / Offset) RGB tint overlay
+      const g = clip.grade || defaultGrade();
+      const wx = (g.liftX || 0) * 0.35 + (g.gammaX || 0) * 0.45 + (g.gainX || 0) * 0.45 + (g.offsetX || 0) * 0.5;
+      const wy = (g.liftY || 0) * 0.35 + (g.gammaY || 0) * 0.45 + (g.gainY || 0) * 0.45 + (g.offsetY || 0) * 0.5;
+      const mag = Math.min(1, Math.hypot(wx, wy));
+      if (mag > 0.02) {
+        const hueDeg = ((Math.atan2(wy, wx) * 180) / Math.PI + 360) % 360;
+        ctx.save();
+        ctx.globalCompositeOperation = 'soft-light';
+        ctx.fillStyle = `hsla(${hueDeg.toFixed(0)}, 85%, 55%, ${(mag * 0.42).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+      if ((g.temp || 0) < -2) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'soft-light';
+        ctx.fillStyle = `rgba(56, 189, 248, ${Math.min(0.35, Math.abs(g.temp) / 110).toFixed(3)})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+      }
+
       // Vignette overlay if enabled
-      const vig = (clip.grade?.vignette || 0) + (clip.effects?.some(e => e.id === 'fx_vignette') ? 0.35 : 0);
+      const vig = (g.vignette || 0) + (clip.effects?.some(e => e.id === 'fx_vignette') ? 0.35 : 0);
       if (vig > 0.01) {
         const rg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72);
         rg.addColorStop(0, 'rgba(0,0,0,0)');
@@ -865,13 +997,59 @@ function initVideoEditor() {
     ctx.restore();
   }
 
+  function updateRgbScope() {
+    const scopeCv = root.querySelector('[data-ve-scope]');
+    if (!scopeCv) return;
+    const sctx = scopeCv.getContext('2d');
+    const sw = scopeCv.width, sh = scopeCv.height;
+    sctx.fillStyle = '#04070f';
+    sctx.fillRect(0, 0, sw, sh);
+    try {
+      const sample = previewCtx.getImageData(0, 0, previewCanvas.width, previewCanvas.height).data;
+      const rB = new Uint32Array(64), gB = new Uint32Array(64), bB = new Uint32Array(64);
+      for (let i = 0; i < sample.length; i += 64) {
+        rB[sample[i] >> 2]++;
+        gB[sample[i + 1] >> 2]++;
+        bB[sample[i + 2] >> 2]++;
+      }
+      const maxV = Math.max(1, ...rB, ...gB, ...bB);
+      const drawCh = (bins, col) => {
+        sctx.beginPath();
+        sctx.strokeStyle = col;
+        sctx.lineWidth = 1.6;
+        for (let i = 0; i < 64; i++) {
+          const x = (i / 63) * sw;
+          const y = sh - (bins[i] / maxV) * (sh - 8) - 4;
+          if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+        }
+        sctx.stroke();
+      };
+      drawCh(rB, 'rgba(248,113,113,0.85)');
+      drawCh(gB, 'rgba(52,211,153,0.85)');
+      drawCh(bB, 'rgba(96,165,250,0.85)');
+    } catch {}
+  }
+
+  function updateAudioMeters() {
+    const bars = root.querySelectorAll('.ve-vu-v i');
+    if (!bars.length) return;
+    const clip = getSelClip();
+    const vol = (clip?.audio?.volume ?? 100) / 100;
+    bars.forEach((b, idx) => {
+      const base = playing ? (35 + Math.sin(performance.now() * 0.015 + idx * 1.7) * 28 + Math.random() * 18) : 14;
+      b.style.height = `${Math.max(4, Math.min(98, Math.round(base * vol)))}%`;
+    });
+  }
+
   function renderPreviewFrame() {
     const tl = getTL();
     if (!tl) return;
-    drawCompositeAtTime(previewCtx, previewCanvas.width, previewCanvas.height, tl, playhead);
+    drawCompositeAtTime(previewCtx, previewCanvas.width, previewCanvas.height, tl, playhead, playing);
     updateHeaderBadges();
     const ph = root.querySelector('.ve-tl-playhead');
     if (ph) ph.style.left = `${Math.round(playhead * pxPerSec)}px`;
+    if (activeBottomTab === 'color') updateRgbScope();
+    if (activeBottomTab === 'audio') updateAudioMeters();
   }
 
   function togglePlay() {
@@ -882,21 +1060,28 @@ function initVideoEditor() {
       lastPlayTs = performance.now();
       const tick = now => {
         if (!playing) return;
-        const dt = (now - lastPlayTs) / 1000;
+        const dt = Math.min(0.1, (now - lastPlayTs) / 1000);
         lastPlayTs = now;
         const dur = getTimelineDuration();
         playhead += dt;
         if (playhead >= dur) {
-          if (loopPlay) playhead = 0;
-          else { playhead = dur; togglePlay(); return; }
+          if (loopPlay) {
+            playhead = 0;
+            pauseAllMediaEls();
+          } else {
+            playhead = dur;
+            togglePlay();
+            return;
+          }
         }
         renderPreviewFrame();
         playRaf = requestAnimationFrame(tick);
       };
       playRaf = requestAnimationFrame(tick);
-    } else if (playRaf) {
-      cancelAnimationFrame(playRaf);
-      playRaf = 0;
+    } else {
+      if (playRaf) { cancelAnimationFrame(playRaf); playRaf = 0; }
+      pauseAllMediaEls();
+      renderPreviewFrame();
     }
   }
 
@@ -1133,7 +1318,7 @@ function initVideoEditor() {
           <button type="button" class="ve-tbtn ${linkVA ? 'active' : ''}" data-tog="link">🔗 Link V/A ${linkVA ? 'ON' : 'OFF'}</button>
         </div>
         <div class="ve-fld">
-          <div class="ve-fld-top"><span>Clip Speed</span><b>${clip ? (clip.speed || 1).toFixed(2) : '1.00'}×</b></div>
+          <div class="ve-fld-top"><span>Clip Speed</span><b data-val="speed">${clip ? (clip.speed || 1).toFixed(2) : '1.00'}×</b></div>
           <input type="range" min="0.25" max="4" step="0.05" value="${clip ? (clip.speed || 1) : 1}" data-speed ${clip ? '' : 'disabled'}>
         </div>
       `;
@@ -1145,7 +1330,7 @@ function initVideoEditor() {
       body.querySelector('[data-speed]').oninput = e => {
         if (!clip) return;
         clip.speed = Number(e.target.value) || 1;
-        renderPanel('editTools');
+        body.querySelector('[data-val="speed"]').textContent = `${clip.speed.toFixed(2)}×`;
         renderPreviewFrame();
       };
       return;
@@ -1160,38 +1345,41 @@ function initVideoEditor() {
             ${Object.entries(LUT_PRESETS).map(([k, v]) => `<option value="${k}" ${g.lut === k ? 'selected' : ''}>${v.label}</option>`).join('')}
           </select>
         </div>
-        <div class="ve-row3">
-          <div class="ve-wheel"><input type="color" value="${g.lift}" data-cg="lift" ${clip ? '' : 'disabled'}><span>Lift</span></div>
-          <div class="ve-wheel"><input type="color" value="${g.gamma}" data-cg="gamma" ${clip ? '' : 'disabled'}><span>Gamma</span></div>
-          <div class="ve-wheel"><input type="color" value="${g.gain}" data-cg="gain" ${clip ? '' : 'disabled'}><span>Gain</span></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Exposure</span><b data-cv="exposure">${g.exposure.toFixed(2)}</b></div><input type="range" min="-0.8" max="0.8" step="0.02" value="${g.exposure}" data-cg="exposure" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Contrast</span><b data-cv="contrast">${g.contrast.toFixed(2)}</b></div><input type="range" min="0.4" max="2.0" step="0.02" value="${g.contrast}" data-cg="contrast" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Saturation</span><b data-cv="saturation">${g.saturation.toFixed(2)}</b></div><input type="range" min="0" max="2.2" step="0.02" value="${g.saturation}" data-cg="saturation" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Temperature</span><b data-cv="temp">${g.temp}</b></div><input type="range" min="-40" max="40" step="1" value="${g.temp}" data-cg="temp" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Tint</span><b data-cv="tint">${g.tint}</b></div><input type="range" min="-30" max="30" step="1" value="${g.tint}" data-cg="tint" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Vignette</span><b data-cv="vignette">${g.vignette.toFixed(2)}</b></div><input type="range" min="0" max="0.8" step="0.02" value="${g.vignette}" data-cg="vignette" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-row2">
+          <button type="button" class="ve-tbtn primary" data-open-color-tab>🎨 Open Color Wheels</button>
+          <button type="button" class="ve-tbtn" data-cg-reset ${clip ? '' : 'disabled'}>Reset</button>
         </div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Exposure</span><b>${g.exposure.toFixed(2)}</b></div><input type="range" min="-0.8" max="0.8" step="0.02" value="${g.exposure}" data-cg="exposure" ${clip ? '' : 'disabled'}></div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Contrast</span><b>${g.contrast.toFixed(2)}</b></div><input type="range" min="0.4" max="2.0" step="0.02" value="${g.contrast}" data-cg="contrast" ${clip ? '' : 'disabled'}></div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Saturation</span><b>${g.saturation.toFixed(2)}</b></div><input type="range" min="0" max="2.2" step="0.02" value="${g.saturation}" data-cg="saturation" ${clip ? '' : 'disabled'}></div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Temperature</span><b>${g.temp}</b></div><input type="range" min="-40" max="40" step="1" value="${g.temp}" data-cg="temp" ${clip ? '' : 'disabled'}></div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Tint</span><b>${g.tint}</b></div><input type="range" min="-30" max="30" step="1" value="${g.tint}" data-cg="tint" ${clip ? '' : 'disabled'}></div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Vignette</span><b>${g.vignette.toFixed(2)}</b></div><input type="range" min="0" max="0.8" step="0.02" value="${g.vignette}" data-cg="vignette" ${clip ? '' : 'disabled'}></div>
-        <button type="button" class="ve-tbtn" data-cg-reset ${clip ? '' : 'disabled'}>Reset Color Grade</button>
       `;
+      body.querySelector('[data-open-color-tab]').onclick = () => { activeBottomTab = 'color'; renderPanel('timeline'); };
       if (!clip) return;
       body.querySelector('[data-cg="lut"]').onchange = e => {
         const p = LUT_PRESETS[e.target.value];
         if (!p) return;
         clip.grade = { ...clip.grade, lut: e.target.value, exposure: p.exposure, contrast: p.contrast, saturation: p.saturation, temp: p.temp, tint: p.tint, vignette: p.vignette };
         renderPanel('color');
+        if (activeBottomTab === 'color') renderPanel('timeline');
         renderPreviewFrame();
       };
-      for (const k of ['exposure', 'contrast', 'saturation', 'temp', 'tint', 'vignette', 'lift', 'gamma', 'gain']) {
+      for (const k of ['exposure', 'contrast', 'saturation', 'temp', 'tint', 'vignette']) {
         const inp = body.querySelector(`[data-cg="${k}"]`);
+        const lbl = body.querySelector(`[data-cv="${k}"]`);
         if (inp) inp.oninput = e => {
-          clip.grade[k] = inp.type === 'color' ? e.target.value : Number(e.target.value);
-          renderPanel('color');
+          const val = Number(e.target.value);
+          clip.grade[k] = val;
+          if (lbl) lbl.textContent = (k === 'temp' || k === 'tint') ? `${val}` : val.toFixed(2);
           renderPreviewFrame();
         };
       }
       body.querySelector('[data-cg-reset]').onclick = () => {
         clip.grade = defaultGrade();
         renderPanel('color');
+        if (activeBottomTab === 'color') renderPanel('timeline');
         renderPreviewFrame();
       };
       return;
@@ -1201,28 +1389,24 @@ function initVideoEditor() {
       const clip = getSelClip();
       const a = clip?.audio || defaultAudioSettings();
       body.innerHTML = `
-        <div class="ve-fld"><div class="ve-fld-top"><span>Volume</span><b>${a.volume}%</b></div><input type="range" min="0" max="200" step="1" value="${a.volume}" data-au="volume" ${clip ? '' : 'disabled'}></div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Stereo Pan</span><b>${a.pan === 0 ? 'C' : (a.pan < 0 ? `L${Math.abs(a.pan)}` : `R${a.pan}`)}</b></div><input type="range" min="-100" max="100" step="2" value="${a.pan}" data-au="pan" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Volume</span><b data-av="volume">${a.volume}%</b></div><input type="range" min="0" max="200" step="1" value="${a.volume}" data-au="volume" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Pitch Shift</span><b data-av="pitch">${a.pitch || 0} st</b></div><input type="range" min="-12" max="12" step="0.5" value="${a.pitch || 0}" data-au="pitch" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Stereo Pan</span><b data-av="pan">${a.pan === 0 ? 'C' : (a.pan < 0 ? `L${Math.abs(a.pan)}` : `R${a.pan}`)}</b></div><input type="range" min="-100" max="100" step="2" value="${a.pan}" data-au="pan" ${clip ? '' : 'disabled'}></div>
         <div class="ve-row2">
-          <div class="ve-fld"><div class="ve-fld-top"><span>Fade In (s)</span><b>${a.fadeIn}s</b></div><input type="range" min="0" max="5" step="0.1" value="${a.fadeIn}" data-au="fadeIn" ${clip ? '' : 'disabled'}></div>
-          <div class="ve-fld"><div class="ve-fld-top"><span>Fade Out (s)</span><b>${a.fadeOut}s</b></div><input type="range" min="0" max="5" step="0.1" value="${a.fadeOut}" data-au="fadeOut" ${clip ? '' : 'disabled'}></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Reverb</span><b data-av="reverb">${a.reverb}%</b></div><input type="range" min="0" max="100" step="2" value="${a.reverb}" data-au="reverb" ${clip ? '' : 'disabled'}></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Comp</span><b data-av="comp">${a.comp}%</b></div><input type="range" min="0" max="100" step="2" value="${a.comp}" data-au="comp" ${clip ? '' : 'disabled'}></div>
         </div>
-        <div class="ve-row3">
-          <div class="ve-fld"><div class="ve-fld-top"><span>EQ Low</span><b>${a.eqLow}</b></div><input type="range" min="-12" max="12" step="1" value="${a.eqLow}" data-au="eqLow" ${clip ? '' : 'disabled'}></div>
-          <div class="ve-fld"><div class="ve-fld-top"><span>EQ Mid</span><b>${a.eqMid}</b></div><input type="range" min="-12" max="12" step="1" value="${a.eqMid}" data-au="eqMid" ${clip ? '' : 'disabled'}></div>
-          <div class="ve-fld"><div class="ve-fld-top"><span>EQ High</span><b>${a.eqHigh}</b></div><input type="range" min="-12" max="12" step="1" value="${a.eqHigh}" data-au="eqHigh" ${clip ? '' : 'disabled'}></div>
-        </div>
-        <div class="ve-row2">
-          <div class="ve-fld"><div class="ve-fld-top"><span>Reverb</span><b>${a.reverb}%</b></div><input type="range" min="0" max="100" step="2" value="${a.reverb}" data-au="reverb" ${clip ? '' : 'disabled'}></div>
-          <div class="ve-fld"><div class="ve-fld-top"><span>Compressor</span><b>${a.comp}%</b></div><input type="range" min="0" max="100" step="2" value="${a.comp}" data-au="comp" ${clip ? '' : 'disabled'}></div>
-        </div>
-        <div class="ve-vu" title="Master Audio Meter"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <button type="button" class="ve-tbtn primary" data-open-audio-tab>🎵 Open Fairlight Audio Tab</button>
       `;
+      body.querySelector('[data-open-audio-tab]').onclick = () => { activeBottomTab = 'audio'; renderPanel('timeline'); };
       if (!clip) return;
-      for (const k of ['volume', 'pan', 'fadeIn', 'fadeOut', 'eqLow', 'eqMid', 'eqHigh', 'reverb', 'comp']) {
-        body.querySelector(`[data-au="${k}"]`).oninput = e => {
-          clip.audio[k] = Number(e.target.value);
-          renderPanel('audio');
+      for (const k of ['volume', 'pitch', 'pan', 'reverb', 'comp']) {
+        const inp = body.querySelector(`[data-au="${k}"]`);
+        const lbl = body.querySelector(`[data-av="${k}"]`);
+        if (inp) inp.oninput = e => {
+          const v = Number(e.target.value);
+          clip.audio[k] = v;
+          if (lbl) lbl.textContent = k === 'pan' ? (v === 0 ? 'C' : (v < 0 ? `L${Math.abs(v)}` : `R${v}`)) : (k === 'pitch' ? `${v} st` : `${v}%`);
         };
       }
       return;
@@ -1237,22 +1421,25 @@ function initVideoEditor() {
       body.innerHTML = `
         <div class="ve-fld"><label>Clip Name</label><input type="text" data-in="name" value="${clip.name.replace(/"/g, '&quot;')}"></div>
         <div class="ve-row2">
-          <div class="ve-fld"><div class="ve-fld-top"><span>Pos X</span><b>${clip.posX}px</b></div><input type="range" min="-400" max="400" step="2" value="${clip.posX}" data-in="posX"></div>
-          <div class="ve-fld"><div class="ve-fld-top"><span>Pos Y</span><b>${clip.posY}px</b></div><input type="range" min="-300" max="300" step="2" value="${clip.posY}" data-in="posY"></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Pos X</span><b data-iv="posX">${clip.posX}px</b></div><input type="range" min="-400" max="400" step="2" value="${clip.posX}" data-in="posX"></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Pos Y</span><b data-iv="posY">${clip.posY}px</b></div><input type="range" min="-300" max="300" step="2" value="${clip.posY}" data-in="posY"></div>
         </div>
         <div class="ve-row2">
-          <div class="ve-fld"><div class="ve-fld-top"><span>Scale</span><b>${clip.scale.toFixed(2)}×</b></div><input type="range" min="0.2" max="3" step="0.02" value="${clip.scale}" data-in="scale"></div>
-          <div class="ve-fld"><div class="ve-fld-top"><span>Rotation</span><b>${clip.rot}°</b></div><input type="range" min="-180" max="180" step="1" value="${clip.rot}" data-in="rot"></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Scale</span><b data-iv="scale">${clip.scale.toFixed(2)}×</b></div><input type="range" min="0.2" max="3" step="0.02" value="${clip.scale}" data-in="scale"></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Rotation</span><b data-iv="rot">${clip.rot}°</b></div><input type="range" min="-180" max="180" step="1" value="${clip.rot}" data-in="rot"></div>
         </div>
-        <div class="ve-fld"><div class="ve-fld-top"><span>Opacity</span><b>${Math.round((clip.opacity ?? 1) * 100)}%</b></div><input type="range" min="0" max="1" step="0.02" value="${clip.opacity ?? 1}" data-in="opacity"></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Opacity</span><b data-iv="opacity">${Math.round((clip.opacity ?? 1) * 100)}%</b></div><input type="range" min="0" max="1" step="0.02" value="${clip.opacity ?? 1}" data-in="opacity"></div>
         <div style="font-size:10.5px;color:var(--muted,#94a3b8);font-weight:600">Applied Effects (${(clip.effects || []).length})</div>
         <div class="ve-clip-list" data-in-fx></div>
       `;
-      body.querySelector('[data-in="name"]').oninput = e => { clip.name = e.target.value; renderPanel('timeline'); };
+      body.querySelector('[data-in="name"]').onchange = e => { clip.name = e.target.value; renderPanel('timeline'); };
       for (const k of ['posX', 'posY', 'scale', 'rot', 'opacity']) {
-        body.querySelector(`[data-in="${k}"]`).oninput = e => {
-          clip[k] = Number(e.target.value);
-          renderPanel('inspector');
+        const inp = body.querySelector(`[data-in="${k}"]`);
+        const lbl = body.querySelector(`[data-iv="${k}"]`);
+        inp.oninput = e => {
+          const v = Number(e.target.value);
+          clip[k] = v;
+          if (lbl) lbl.textContent = k === 'scale' ? `${v.toFixed(2)}×` : (k === 'rot' ? `${v}°` : (k === 'opacity' ? `${Math.round(v * 100)}%` : `${v}px`));
           renderPreviewFrame();
         };
       }
@@ -1273,10 +1460,280 @@ function initVideoEditor() {
 
     if (pid === 'timeline') {
       const tl = getTL();
+      const btabHtml = `
+        <div class="ve-btab-bar">
+          <button type="button" class="ve-btab ${activeBottomTab === 'edit' ? 'active' : ''}" data-btab="edit">✂ Edit Timeline</button>
+          <button type="button" class="ve-btab ${activeBottomTab === 'color' ? 'active' : ''}" data-btab="color">🎨 Color Correction</button>
+          <button type="button" class="ve-btab ${activeBottomTab === 'audio' ? 'active' : ''}" data-btab="audio">🎵 Audio Fairlight</button>
+          <span style="margin-left:auto;font-size:11px;color:var(--muted,#94a3b8)">${getSelClip() ? `Selected: ${getSelClip().name.replace(/</g, '&lt;')}` : 'Select a clip on the timeline to grade or mix'}</span>
+        </div>
+      `;
+
+      // --- BOTTOM TAB 2: DAVINCI RESOLVE COLOR CORRECTION PAGE ---
+      if (activeBottomTab === 'color') {
+        const clip = getSelClip();
+        const g = clip?.grade || defaultGrade();
+        const wheelCard = (key, title) => `
+          <div class="ve-rwheel-card">
+            <b>${title}</b>
+            <canvas class="ve-rwheel-cv" width="120" height="120" data-rwheel="${key}" title="Drag to tint ${title} · Double-click to reset"></canvas>
+            <input type="range" min="-0.6" max="0.6" step="0.01" value="${g[key + 'L'] || 0}" data-rcg="${key}L" title="${title} Master Luminance" ${clip ? '' : 'disabled'}>
+            <span style="font-size:10px;color:var(--muted,#94a3b8)" data-rcv="${key}L">${(g[key + 'L'] || 0).toFixed(2)}</span>
+          </div>
+        `;
+        body.innerHTML = btabHtml + `
+          <div class="ve-color-page">
+            <div class="ve-wheels-grid">
+              ${wheelCard('lift', 'Lift')}
+              ${wheelCard('gamma', 'Gamma')}
+              ${wheelCard('gain', 'Gain')}
+              ${wheelCard('offset', 'Offset')}
+            </div>
+            <div class="ve-color-sliders">
+              <div class="ve-fld" style="grid-column:1/-1"><label>LUT / Look Preset</label>
+                <select data-rcg-lut ${clip ? '' : 'disabled'}>
+                  ${Object.entries(LUT_PRESETS).map(([k, v]) => `<option value="${k}" ${g.lut === k ? 'selected' : ''}>${v.label}</option>`).join('')}
+                </select>
+              </div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Exposure</span><b data-rcv="exposure">${g.exposure.toFixed(2)}</b></div><input type="range" min="-0.8" max="0.8" step="0.02" value="${g.exposure}" data-rcg="exposure" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Contrast</span><b data-rcv="contrast">${g.contrast.toFixed(2)}</b></div><input type="range" min="0.4" max="2.0" step="0.02" value="${g.contrast}" data-rcg="contrast" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Pivot</span><b data-rcv="pivot">${(g.pivot ?? 0.5).toFixed(2)}</b></div><input type="range" min="0.1" max="0.9" step="0.02" value="${g.pivot ?? 0.5}" data-rcg="pivot" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Saturation</span><b data-rcv="saturation">${g.saturation.toFixed(2)}</b></div><input type="range" min="0" max="2.2" step="0.02" value="${g.saturation}" data-rcg="saturation" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Color Boost</span><b data-rcv="colorBoost">${(g.colorBoost || 0).toFixed(2)}</b></div><input type="range" min="-0.5" max="0.8" step="0.02" value="${g.colorBoost || 0}" data-rcg="colorBoost" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Temperature</span><b data-rcv="temp">${g.temp}</b></div><input type="range" min="-40" max="40" step="1" value="${g.temp}" data-rcg="temp" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Tint</span><b data-rcv="tint">${g.tint}</b></div><input type="range" min="-30" max="30" step="1" value="${g.tint}" data-rcg="tint" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Highlights</span><b data-rcv="highlights">${(g.highlights || 0).toFixed(2)}</b></div><input type="range" min="-0.6" max="0.6" step="0.02" value="${g.highlights || 0}" data-rcg="highlights" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Shadows</span><b data-rcv="shadows">${(g.shadows || 0).toFixed(2)}</b></div><input type="range" min="-0.6" max="0.6" step="0.02" value="${g.shadows || 0}" data-rcg="shadows" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Midtone Detail</span><b data-rcv="midtone">${(g.midtone || 0).toFixed(2)}</b></div><input type="range" min="-0.5" max="0.8" step="0.02" value="${g.midtone || 0}" data-rcg="midtone" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Vignette</span><b data-rcv="vignette">${g.vignette.toFixed(2)}</b></div><input type="range" min="0" max="0.8" step="0.02" value="${g.vignette}" data-rcg="vignette" ${clip ? '' : 'disabled'}></div>
+              <div class="ve-fld"><div class="ve-fld-top"><span>Film Grain</span><b data-rcv="grain">${(g.grain || 0).toFixed(2)}</b></div><input type="range" min="0" max="0.6" step="0.02" value="${g.grain || 0}" data-rcg="grain" ${clip ? '' : 'disabled'}></div>
+            </div>
+            <div class="ve-scope-box">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <b style="font-size:10.5px;color:var(--blue-ink,#a5b4fc);text-transform:uppercase">RGB Waveform Scope</b>
+                <button type="button" class="ve-tbtn" style="height:22px;font-size:10.5px" data-rcg-reset ${clip ? '' : 'disabled'}>Reset All</button>
+              </div>
+              <canvas data-ve-scope width="240" height="130"></canvas>
+            </div>
+          </div>
+        `;
+        body.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => { activeBottomTab = b.dataset.btab; renderPanel('timeline'); });
+
+        // Draw & wire 4 interactive DaVinci Resolve HSV Canvas Color Wheels
+        body.querySelectorAll('[data-rwheel]').forEach(cv => {
+          const key = cv.dataset.rwheel;
+          const wctx = cv.getContext('2d');
+          const rad = cv.width / 2 - 4;
+          const cx = cv.width / 2, cy = cv.height / 2;
+
+          function drawWheel() {
+            wctx.clearRect(0, 0, cv.width, cv.height);
+            // Chromatic hue ring + subtle radial saturation gradient
+            for (let a = 0; a < 360; a += 2) {
+              const r0 = (a * Math.PI) / 180, r1 = ((a + 2.5) * Math.PI) / 180;
+              wctx.beginPath();
+              wctx.moveTo(cx, cy);
+              wctx.arc(cx, cy, rad, r0, r1);
+              wctx.closePath();
+              const grd = wctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+              grd.addColorStop(0, '#1e293b');
+              grd.addColorStop(0.75, `hsla(${a}, 70%, 50%, 0.42)`);
+              grd.addColorStop(1, `hsl(${a}, 90%, 55%)`);
+              wctx.fillStyle = grd;
+              wctx.fill();
+            }
+            // Crosshair lines
+            wctx.strokeStyle = 'rgba(255,255,255,0.18)';
+            wctx.lineWidth = 1;
+            wctx.beginPath();
+            wctx.moveTo(cx - rad, cy); wctx.lineTo(cx + rad, cy);
+            wctx.moveTo(cx, cy - rad); wctx.lineTo(cx, cy + rad);
+            wctx.stroke();
+            // Outer bezel
+            wctx.beginPath();
+            wctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            wctx.strokeStyle = 'rgba(165,180,252,0.5)';
+            wctx.lineWidth = 1.5;
+            wctx.stroke();
+            // Draggable indicator dot
+            const px = cx + (g[key + 'X'] || 0) * (rad - 6);
+            const py = cy + (g[key + 'Y'] || 0) * (rad - 6);
+            wctx.beginPath();
+            wctx.arc(px, py, 5.5, 0, Math.PI * 2);
+            wctx.fillStyle = '#fff';
+            wctx.fill();
+            wctx.strokeStyle = '#0b1120';
+            wctx.lineWidth = 2;
+            wctx.stroke();
+          }
+          drawWheel();
+
+          if (!clip) return;
+          let dragging = false;
+          const setFromEvt = e => {
+            const r = cv.getBoundingClientRect();
+            let nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+            let ny = ((e.clientY - r.top) / r.height) * 2 - 1;
+            const len = Math.hypot(nx, ny);
+            if (len > 1) { nx /= len; ny /= len; }
+            clip.grade[key + 'X'] = Number(nx.toFixed(3));
+            clip.grade[key + 'Y'] = Number(ny.toFixed(3));
+            drawWheel();
+            renderPreviewFrame();
+          };
+          cv.addEventListener('pointerdown', e => { dragging = true; setFromEvt(e); cv.setPointerCapture?.(e.pointerId); });
+          cv.addEventListener('pointermove', e => { if (dragging) setFromEvt(e); });
+          cv.addEventListener('pointerup', () => { dragging = false; });
+          cv.addEventListener('dblclick', () => {
+            clip.grade[key + 'X'] = 0; clip.grade[key + 'Y'] = 0;
+            drawWheel(); renderPreviewFrame();
+          });
+        });
+
+        if (clip) {
+          body.querySelector('[data-rcg-lut]').onchange = e => {
+            const p = LUT_PRESETS[e.target.value];
+            if (!p) return;
+            clip.grade = { ...clip.grade, lut: e.target.value, exposure: p.exposure, contrast: p.contrast, saturation: p.saturation, temp: p.temp, tint: p.tint, vignette: p.vignette };
+            renderPanel('timeline');
+            renderPanel('color');
+            renderPreviewFrame();
+          };
+          body.querySelectorAll('[data-rcg]').forEach(inp => {
+            const k = inp.dataset.rcg;
+            const lbl = body.querySelector(`[data-rcv="${k}"]`);
+            inp.oninput = e => {
+              const v = Number(e.target.value);
+              clip.grade[k] = v;
+              if (lbl) lbl.textContent = (k === 'temp' || k === 'tint') ? `${v}` : v.toFixed(2);
+              renderPreviewFrame();
+            };
+          });
+          body.querySelector('[data-rcg-reset]').onclick = () => {
+            clip.grade = defaultGrade();
+            renderPanel('timeline');
+            renderPanel('color');
+            renderPreviewFrame();
+          };
+        }
+        updateRgbScope();
+        return;
+      }
+
+      // --- BOTTOM TAB 3: DAVINCI FAIRLIGHT AUDIO PAGE ---
+      if (activeBottomTab === 'audio') {
+        const clip = getSelClip();
+        const a = clip?.audio || defaultAudioSettings();
+        const db = a.volume <= 0 ? '-∞ dB' : `${(20 * Math.log10(a.volume / 100)).toFixed(1)} dB`;
+        body.innerHTML = btabHtml + `
+          <div class="ve-audio-page">
+            <div class="ve-aud-card">
+              <div class="ve-aud-t">Pitch, Gain &amp; Dynamics</div>
+              <div class="ve-row2">
+                <div class="ve-fld"><div class="ve-fld-top"><span>Pitch Shift</span><b data-fav="pitch">${a.pitch || 0} st</b></div><input type="range" min="-12" max="12" step="0.5" value="${a.pitch || 0}" data-fa="pitch" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Fine Pitch</span><b data-fav="finePitch">${a.finePitch || 0} ¢</b></div><input type="range" min="-50" max="50" step="1" value="${a.finePitch || 0}" data-fa="finePitch" ${clip ? '' : 'disabled'}></div>
+              </div>
+              <div class="ve-row2">
+                <div class="ve-fld"><div class="ve-fld-top"><span>Volume</span><b data-fav="volume">${a.volume}% (${db})</b></div><input type="range" min="0" max="200" step="1" value="${a.volume}" data-fa="volume" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Stereo Pan</span><b data-fav="pan">${a.pan === 0 ? 'C' : (a.pan < 0 ? `L${Math.abs(a.pan)}` : `R${a.pan}`)}</b></div><input type="range" min="-100" max="100" step="2" value="${a.pan}" data-fa="pan" ${clip ? '' : 'disabled'}></div>
+              </div>
+              <div class="ve-row2">
+                <div class="ve-fld"><div class="ve-fld-top"><span>Fade In</span><b data-fav="fadeIn">${a.fadeIn}s</b></div><input type="range" min="0" max="5" step="0.1" value="${a.fadeIn}" data-fa="fadeIn" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Fade Out</span><b data-fav="fadeOut">${a.fadeOut}s</b></div><input type="range" min="0" max="5" step="0.1" value="${a.fadeOut}" data-fa="fadeOut" ${clip ? '' : 'disabled'}></div>
+              </div>
+              <div class="ve-row2">
+                <div class="ve-fld"><div class="ve-fld-top"><span>Compressor Ratio</span><b data-fav="compRatio">${a.compRatio || 3}:1</b></div><input type="range" min="1" max="12" step="0.5" value="${a.compRatio || 3}" data-fa="compRatio" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Noise Gate</span><b data-fav="noiseGate">${a.noiseGate ?? -60} dB</b></div><input type="range" min="-80" max="0" step="1" value="${a.noiseGate ?? -60}" data-fa="noiseGate" ${clip ? '' : 'disabled'}></div>
+              </div>
+            </div>
+
+            <div class="ve-aud-card">
+              <div class="ve-aud-t">6-Band Parametric EQ &amp; Reverb</div>
+              <div class="ve-eq-grid">
+                ${[['eq60','60Hz'],['eq180','180Hz'],['eq500','500Hz'],['eq1k5','1.5k'],['eq4k','4k'],['eq12k','12k']].map(([k, lbl]) => `
+                  <div class="ve-eq-col">
+                    <b data-fav="${k}" style="color:#6ee7b7">${a[k] || 0}</b>
+                    <input type="range" min="-12" max="12" step="1" value="${a[k] || 0}" data-fa="${k}" ${clip ? '' : 'disabled'}>
+                    <span>${lbl}</span>
+                  </div>
+                `).join('')}
+              </div>
+              <div class="ve-row3">
+                <div class="ve-fld"><div class="ve-fld-top"><span>Reverb Mix</span><b data-fav="reverb">${a.reverb || 0}%</b></div><input type="range" min="0" max="100" step="2" value="${a.reverb || 0}" data-fa="reverb" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Room Size</span><b data-fav="reverbRoom">${a.reverbRoom ?? 40}%</b></div><input type="range" min="5" max="100" step="5" value="${a.reverbRoom ?? 40}" data-fa="reverbRoom" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Decay</span><b data-fav="reverbDecay">${(a.reverbDecay ?? 1.4).toFixed(1)}s</b></div><input type="range" min="0.2" max="6" step="0.2" value="${a.reverbDecay ?? 1.4}" data-fa="reverbDecay" ${clip ? '' : 'disabled'}></div>
+              </div>
+              <div class="ve-row2">
+                <div class="ve-fld"><div class="ve-fld-top"><span>High-Pass</span><b data-fav="hpFreq">${a.hpFreq ?? 20}Hz</b></div><input type="range" min="20" max="500" step="10" value="${a.hpFreq ?? 20}" data-fa="hpFreq" ${clip ? '' : 'disabled'}></div>
+                <div class="ve-fld"><div class="ve-fld-top"><span>Low-Pass</span><b data-fav="lpFreq">${Math.round((a.lpFreq ?? 20000) / 1000)}kHz</b></div><input type="range" min="2000" max="20000" step="500" value="${a.lpFreq ?? 20000}" data-fa="lpFreq" ${clip ? '' : 'disabled'}></div>
+              </div>
+            </div>
+
+            <div class="ve-aud-card">
+              <div class="ve-aud-t">Audio Mixer &amp; Level Bars</div>
+              <div class="ve-mixer-row">
+                ${[...tl.audioTracks.slice(0, 2), { id: 'M', name: 'Master', volume: a.volume, muted: false }].map(tr => `
+                  <div class="ve-strip">
+                    <b style="font-size:11px;color:#6ee7b7">${tr.name}</b>
+                    <div class="ve-strip-fader">
+                      <input type="range" min="0" max="150" value="${tr.volume ?? 100}" data-mix="${tr.id}">
+                      <div class="ve-vu-v"><i></i></div>
+                      <div class="ve-vu-v"><i></i></div>
+                    </div>
+                    <span style="font-size:10px;color:var(--muted,#94a3b8)" data-mixv="${tr.id}">${tr.volume ?? 100}%</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+        body.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => { activeBottomTab = b.dataset.btab; renderPanel('timeline'); });
+        if (clip) {
+          body.querySelectorAll('[data-fa]').forEach(inp => {
+            const k = inp.dataset.fa;
+            const lbl = body.querySelector(`[data-fav="${k}"]`);
+            inp.oninput = e => {
+              const v = Number(e.target.value);
+              clip.audio[k] = v;
+              if (lbl) {
+                if (k === 'volume') lbl.textContent = `${v}% (${v <= 0 ? '-∞ dB' : `${(20 * Math.log10(v / 100)).toFixed(1)} dB`})`;
+                else if (k === 'pitch') lbl.textContent = `${v} st`;
+                else if (k === 'finePitch') lbl.textContent = `${v} ¢`;
+                else if (k === 'pan') lbl.textContent = v === 0 ? 'C' : (v < 0 ? `L${Math.abs(v)}` : `R${v}`);
+                else if (k === 'fadeIn' || k === 'fadeOut') lbl.textContent = `${v}s`;
+                else if (k === 'compRatio') lbl.textContent = `${v}:1`;
+                else if (k === 'noiseGate') lbl.textContent = `${v} dB`;
+                else if (k === 'reverb' || k === 'reverbRoom') lbl.textContent = `${v}%`;
+                else if (k === 'reverbDecay') lbl.textContent = `${v.toFixed(1)}s`;
+                else if (k === 'hpFreq') lbl.textContent = `${v}Hz`;
+                else if (k === 'lpFreq') lbl.textContent = `${Math.round(v / 1000)}kHz`;
+                else lbl.textContent = `${v}`;
+              }
+              updateAudioMeters();
+            };
+          });
+        }
+        body.querySelectorAll('[data-mix]').forEach(inp => {
+          const id = inp.dataset.mix;
+          const lbl = body.querySelector(`[data-mixv="${id}"]`);
+          inp.oninput = e => {
+            const v = Number(e.target.value);
+            if (lbl) lbl.textContent = `${v}%`;
+            const tr = tl.audioTracks.find(x => x.id === id);
+            if (tr) tr.volume = v;
+            else if (clip) clip.audio.volume = v;
+            updateAudioMeters();
+          };
+        });
+        updateAudioMeters();
+        return;
+      }
+
+      // --- BOTTOM TAB 1: EDIT TIMELINE (DUAL VIDEO + AUDIO) ---
       const totalDur = Math.max(20, getTimelineDuration(tl) + 6);
       const laneW = Math.round(totalDur * pxPerSec);
 
-      body.innerHTML = `
+      body.innerHTML = btabHtml + `
         <div class="ve-tl-bar">
           <div style="display:flex;align-items:center;gap:6px">
             <button type="button" class="ve-tbtn" data-add-v>+ Video Track</button>
@@ -1304,6 +1761,8 @@ function initVideoEditor() {
         </div>
       `;
 
+      body.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => { activeBottomTab = b.dataset.btab; renderPanel('timeline'); });
+
       body.querySelector('[data-add-v]').onclick = () => {
         const n = tl.videoTracks.length + 1;
         tl.videoTracks.push({ id: `V${n}`, name: `V${n}`, muted: false, locked: false });
@@ -1314,7 +1773,7 @@ function initVideoEditor() {
         tl.audioTracks.push({ id: `A${n}`, name: `A${n}`, muted: false, solo: false, locked: false, volume: 100 });
         renderPanel('timeline');
       };
-      body.querySelector('[data-tl-zoom]').oninput = e => {
+      body.querySelector('[data-tl-zoom]').onchange = e => {
         pxPerSec = Number(e.target.value) || 56;
         renderPanel('timeline');
       };
