@@ -1,0 +1,1645 @@
+// DaVinci Resolve–inspired Video Editor Tab for Road Texture Agent
+// Features: Dynamic closeable/rearrangeable dock panels, File (.raveproj / .ravetl),
+// Views checkmark menu, Workspace (.ravews system layouts), Media Pool (System 3D clips + Imports),
+// right-click "Create Timeline from Selected Clip", Timelines switcher + Create Timeline modal,
+// separate Edit Tools / Color Correction / Audio FX / Effects / Inspector panels,
+// dual Video + Audio timeline with drag-and-drop, and Footer top-left Render & Save menu
+// (Save as Loading Screen, Save as Content, Save to My PC).
+
+import {
+  saveMediaItem, listMediaItems, deleteMediaItem,
+  saveWorkspaceLayout, listWorkspaceLayouts, deleteWorkspaceLayout,
+  saveBlobToPc,
+} from './media-store.js';
+
+const LUT_PRESETS = {
+  neutral:     { label: 'Neutral',       exposure: 0,    contrast: 1,    saturation: 1,    temp: 0,   tint: 0,  vignette: 0 },
+  archviz:     { label: 'ArchViz Warm',  exposure: 0.08, contrast: 1.08, saturation: 1.12, temp: 12,  tint: 2,  vignette: 0.14 },
+  tealOrange:  { label: 'Teal & Orange', exposure: 0.04, contrast: 1.18, saturation: 1.22, temp: 18,  tint: -8, vignette: 0.22 },
+  cinemaCold:  { label: 'Cinema Cold',   exposure: -0.04,contrast: 1.14, saturation: 0.88, temp: -16, tint: 4,  vignette: 0.25 },
+  goldenHour:  { label: 'Golden Hour',   exposure: 0.12, contrast: 1.10, saturation: 1.28, temp: 28,  tint: 6,  vignette: 0.18 },
+  noir:        { label: 'Noir B&W',      exposure: 0.02, contrast: 1.32, saturation: 0,    temp: 0,   tint: 0,  vignette: 0.35 },
+};
+
+const EFFECTS_CATALOG = {
+  transitions: [
+    { id: 'fx_dissolve', name: 'Cross Dissolve', cat: 'transition', dur: 0.8 },
+    { id: 'fx_dipblack', name: 'Dip to Black',   cat: 'transition', dur: 0.8 },
+    { id: 'fx_slide',    name: 'Slide Wipe',     cat: 'transition', dur: 0.6 },
+    { id: 'fx_zoom',     name: 'Zoom Cut',       cat: 'transition', dur: 0.5 },
+  ],
+  video: [
+    { id: 'fx_blur',     name: 'Gaussian Blur',  cat: 'video', amount: 4 },
+    { id: 'fx_sharpen',  name: 'Sharpen',        cat: 'video', amount: 0.4 },
+    { id: 'fx_vignette', name: 'Cinema Vignette',cat: 'video', amount: 0.35 },
+    { id: 'fx_grain',    name: 'Film Grain',     cat: 'video', amount: 0.2 },
+    { id: 'fx_glow',     name: 'Soft Glow',      cat: 'video', amount: 0.3 },
+    { id: 'fx_title',    name: 'Title Overlay',  cat: 'title', text: 'Road Agent Presentation' },
+  ],
+  audio: [
+    { id: 'afx_fade',    name: 'Fade In / Out',  cat: 'audio', fadeIn: 0.5, fadeOut: 0.5 },
+    { id: 'afx_eq',      name: 'Warm Broadcast EQ', cat: 'audio', low: 3, mid: 0, high: 2 },
+    { id: 'afx_reverb',  name: 'Hall Reverb',    cat: 'audio', mix: 0.25 },
+    { id: 'afx_comp',    name: 'Voice Compressor', cat: 'audio', ratio: 4 },
+    { id: 'afx_denoise', name: 'Noise Gate',     cat: 'audio', threshold: -40 },
+  ],
+};
+
+const PANEL_DEFS = [
+  { id: 'media',     title: 'Media Pool',        zone: 'left' },
+  { id: 'timelines', title: 'Timelines',         zone: 'left' },
+  { id: 'effects',   title: 'Effects',           zone: 'left' },
+  { id: 'editTools', title: 'Edit Tools',        zone: 'right' },
+  { id: 'color',     title: 'Color Correction',  zone: 'right' },
+  { id: 'audio',     title: 'Audio FX & Mixer',  zone: 'right' },
+  { id: 'inspector', title: 'Inspector',         zone: 'right' },
+  { id: 'timeline',  title: 'Timeline',          zone: 'bottom' },
+];
+
+function uid(prefix = 'id') {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function fmtTC(sec, fps = 30) {
+  const s = Math.max(0, sec || 0);
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = Math.floor(s % 60);
+  const ff = Math.floor((s % 1) * fps);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}:${String(ff).padStart(2, '0')}`;
+}
+
+function defaultGrade() {
+  return {
+    lut: 'neutral', exposure: 0, contrast: 1, saturation: 1,
+    temp: 0, tint: 0, highlights: 0, shadows: 0, vignette: 0,
+    lift: '#808080', gamma: '#808080', gain: '#808080',
+  };
+}
+
+function defaultAudioSettings() {
+  return { volume: 100, pan: 0, fadeIn: 0, fadeOut: 0, eqLow: 0, eqMid: 0, eqHigh: 0, reverb: 0, comp: 0, muted: false };
+}
+
+function defaultTimeline(name = 'Timeline 1', opts = {}) {
+  return {
+    id: uid('tl'),
+    name,
+    width: opts.width || 1920,
+    height: opts.height || 1080,
+    fps: opts.fps || 30,
+    sampleRate: opts.sampleRate || 48000,
+    videoTracks: [
+      { id: 'V1', name: 'V1', muted: false, locked: false },
+      { id: 'V2', name: 'V2', muted: false, locked: false },
+    ],
+    audioTracks: [
+      { id: 'A1', name: 'A1', muted: false, solo: false, locked: false, volume: 100 },
+      { id: 'A2', name: 'A2', muted: false, solo: false, locked: false, volume: 100 },
+    ],
+    clips: [], // { id, mediaId, name, kind:'video'|'audio', trackId, start, duration, trimIn, speed, opacity, posX, posY, scale, rot, grade, audio, effects:[], transitionIn:'', transitionOut:'' }
+  };
+}
+
+function injectStyles() {
+  if (document.getElementById('ve-styles')) return;
+  const st = document.createElement('style');
+  st.id = 've-styles';
+  st.textContent = `
+    #pane-videoedit, #pane-imageedit {
+      height: 100%; max-height: calc(100vh - 78px); overflow: hidden;
+    }
+    #pane-videoedit {
+      background: var(--app, #0B1120); color: var(--ink, #e2e8f0);
+      font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif; font-size: 12px;
+      user-select: none;
+    }
+    .ve-menubar {
+      height: 34px; flex-shrink: 0; display: flex; align-items: center; gap: 4px; padding: 0 10px;
+      background: linear-gradient(180deg, rgba(24,34,58,.96), rgba(17,26,46,.96));
+      border-bottom: 1px solid var(--line, #243049); position: relative; z-index: 40;
+    }
+    .ve-menu-btn {
+      padding: 4px 10px; border-radius: 6px; border: 1px solid transparent; background: transparent;
+      color: var(--ink, #e2e8f0); font-size: 12px; font-weight: 550; cursor: pointer;
+    }
+    .ve-menu-btn:hover, .ve-menu-btn.open {
+      background: var(--sel-bg, rgba(129,140,248,.20)); border-color: rgba(165,180,252,.4); color: #fff;
+    }
+    .ve-menu-sep { width: 1px; height: 16px; background: var(--line, #243049); margin: 0 6px; }
+    .ve-proj-pill {
+      margin-left: auto; font-size: 11.5px; color: var(--blue-ink, #a5b4fc);
+      background: rgba(12,20,39,.7); border: 1px solid var(--line, #243049);
+      border-radius: 999px; padding: 3px 10px;
+    }
+    .ve-dropdown {
+      position: fixed; z-index: 12600; min-width: 220px; padding: 5px;
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      border: 1px solid var(--sel-line, #a5b4fc); border-radius: 10px;
+      box-shadow: 0 18px 46px rgba(2,6,23,.88); display: flex; flex-direction: column; gap: 2px;
+    }
+    .ve-dd-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 6px 10px; border-radius: 6px; border: none; background: transparent;
+      color: var(--ink, #e2e8f0); font-size: 12px; cursor: pointer; text-align: left; width: 100%;
+    }
+    .ve-dd-item:hover { background: var(--sel-bg, rgba(129,140,248,.22)); color: #fff; }
+    .ve-dd-item small { color: var(--muted, #94a3b8); font-size: 10.5px; }
+    .ve-dd-div { height: 1px; background: var(--line, #243049); margin: 4px 4px; }
+
+    /* Main Workspace Grid */
+    .ve-main {
+      flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; padding: 6px; overflow: hidden;
+    }
+    .ve-top-row {
+      flex: 1.15; min-height: 0; display: flex; gap: 6px; overflow: hidden;
+    }
+    .ve-dock {
+      width: 286px; min-width: 220px; flex-shrink: 0;
+      display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: thin;
+    }
+    .ve-dock:empty { display: none; }
+    .ve-center {
+      flex: 1; min-width: 300px; display: flex; flex-direction: column;
+      background: var(--panel, #111a2e); border: 1px solid var(--line, #243049);
+      border-radius: 10px; overflow: hidden;
+    }
+    .ve-bottom-row {
+      flex: 0.92; min-height: 215px; max-height: 46%; display: flex; flex-direction: column;
+    }
+    .ve-bottom-row:empty { display: none; }
+
+    /* Dynamic Dockable Panel */
+    .ve-panel {
+      background: linear-gradient(180deg, rgba(24,34,58,.9), rgba(17,26,46,.95));
+      border: 1px solid var(--line, #243049); border-radius: 10px;
+      display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+    }
+    .ve-panel.drag-over { border-color: #22d3ee; box-shadow: 0 0 0 2px rgba(34,211,238,.28); }
+    .ve-bottom-row .ve-panel { flex: 1; min-height: 0; }
+    .ve-p-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; background: rgba(11,17,32,.6); border-bottom: 1px solid var(--line, #243049);
+      font-size: 11.5px; font-weight: 650; color: var(--blue-ink, #a5b4fc); cursor: grab;
+    }
+    .ve-p-hdr:active { cursor: grabbing; }
+    .ve-p-close {
+      width: 20px; height: 20px; border-radius: 5px; border: 1px solid var(--line, #243049);
+      background: var(--panel-2, #18223a); color: var(--muted, #94a3b8); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 12px; padding: 0;
+    }
+    .ve-p-close:hover { color: #fff; border-color: var(--sel-line, #a5b4fc); background: var(--sel-bg, rgba(129,140,248,.22)); }
+    .ve-p-body { padding: 8px; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; max-height: 290px; scrollbar-width: thin; }
+    .ve-bottom-row .ve-p-body { max-height: none; flex: 1; min-height: 0; padding: 0; }
+
+    /* Media Pool & Clips */
+    .ve-clip-list { display: flex; flex-direction: column; gap: 5px; }
+    .ve-clip-card {
+      display: flex; align-items: center; gap: 7px; padding: 6px 7px; border-radius: 7px;
+      background: var(--field, #0c1427); border: 1px solid var(--line, #243049); cursor: grab;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .ve-clip-card:hover { border-color: var(--sel-line, #a5b4fc); background: rgba(129,140,248,.12); }
+    .ve-clip-thumb {
+      width: 44px; height: 28px; border-radius: 5px; background: #070b14; flex-shrink: 0;
+      border: 1px solid var(--line, #243049); display: flex; align-items: center; justify-content: center;
+      font-size: 11px; color: #22d3ee; overflow: hidden;
+    }
+    .ve-clip-meta { flex: 1; min-width: 0; }
+    .ve-clip-name { font-weight: 600; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ve-clip-sub { font-size: 10px; color: var(--muted, #94a3b8); }
+    .ve-tag {
+      font-size: 9.5px; padding: 1px 5px; border-radius: 999px;
+      background: rgba(34,211,238,.14); color: #67e8f9; border: 1px solid rgba(34,211,238,.35);
+    }
+    .ve-tag.imp { background: rgba(129,140,248,.16); color: #c7d2fe; border-color: rgba(129,140,248,.4); }
+
+    /* Preview Monitor */
+    .ve-stage {
+      flex: 1; min-height: 0; background: #050810; display: flex; align-items: center; justify-content: center;
+      position: relative; overflow: hidden; padding: 8px;
+    }
+    .ve-stage canvas {
+      max-width: 100%; max-height: 100%; width: auto; height: auto; background: #000;
+      border-radius: 6px; border: 1px solid #1e293b; box-shadow: 0 10px 34px rgba(0,0,0,.65);
+    }
+    .ve-transport {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 12px; background: rgba(11,17,32,.85); border-top: 1px solid var(--line, #243049);
+    }
+    .ve-tc {
+      font-family: "IBM Plex Mono", monospace; font-size: 13px; font-weight: 600;
+      color: #67e8f9; letter-spacing: .04em;
+    }
+    .ve-t-btns { display: flex; align-items: center; gap: 5px; }
+    .ve-tbtn {
+      height: 28px; min-width: 30px; padding: 0 9px; border-radius: 6px;
+      border: 1px solid var(--line, #243049); background: var(--panel-2, #18223a); color: var(--ink, #e2e8f0);
+      cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    }
+    .ve-tbtn:hover { border-color: var(--sel-line, #a5b4fc); background: var(--sel-bg, rgba(129,140,248,.22)); }
+    .ve-tbtn.active, .ve-tbtn.primary {
+      background: var(--grad-btn, linear-gradient(135deg,#4f46e5,#0e7490)); border-color: transparent; color: #fff;
+    }
+
+    /* Controls / Sliders */
+    .ve-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .ve-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .ve-fld { display: flex; flex-direction: column; gap: 3px; font-size: 11px; }
+    .ve-fld-top { display: flex; justify-content: space-between; color: var(--muted, #94a3b8); }
+    .ve-fld-top b { color: var(--blue-ink, #a5b4fc); font-weight: 500; font-family: "IBM Plex Mono", monospace; }
+    .ve-fld input[type="range"] { width: 100%; accent-color: var(--blue, #6366f1); cursor: pointer; margin: 0; }
+    .ve-fld select, .ve-fld input[type="text"], .ve-fld input[type="number"] {
+      width: 100%; background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+      border-radius: 6px; color: var(--ink, #e2e8f0); padding: 4px 6px; font-size: 11.5px; color-scheme: dark;
+    }
+    .ve-wheel {
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 6px 4px; border-radius: 8px; background: rgba(11,17,32,.6); border: 1px solid var(--line, #243049);
+    }
+    .ve-wheel input[type="color"] {
+      width: 34px; height: 34px; border: 1px solid var(--line, #243049); border-radius: 50%;
+      background: transparent; cursor: pointer; padding: 0; overflow: hidden;
+    }
+    .ve-fx-chip {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 4px 7px; border-radius: 6px; background: var(--field, #0c1427); border: 1px solid var(--line, #243049);
+      font-size: 11px; cursor: pointer;
+    }
+    .ve-fx-chip:hover { border-color: #22d3ee; }
+
+    /* Dual DaVinci-Style Timeline (Video Tracks TOP | Divider | Audio Tracks BOTTOM) */
+    .ve-tl-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 4px 10px; background: rgba(11,17,32,.82); border-bottom: 1px solid var(--line, #243049);
+    }
+    .ve-tl-wrap {
+      flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative;
+    }
+    .ve-tl-headers {
+      width: 96px; flex-shrink: 0; background: #0c1427; border-right: 1px solid var(--line, #243049);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .ve-tl-ruler-hdr { height: 24px; border-bottom: 1px solid var(--line, #243049); display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--muted, #94a3b8); }
+    .ve-tl-trk-hdr {
+      height: 44px; padding: 4px 6px; border-bottom: 1px solid rgba(36,48,73,.7);
+      display: flex; align-items: center; justify-content: space-between; gap: 3px; font-size: 11px; font-weight: 600;
+    }
+    .ve-tl-trk-hdr.v { border-left: 3px solid #6366f1; color: #c7d2fe; }
+    .ve-tl-trk-hdr.a { border-left: 3px solid #10b981; color: #6ee7b7; }
+    .ve-tl-split-line {
+      height: 6px; background: linear-gradient(90deg, rgba(99,102,241,.45), rgba(16,185,129,.45));
+      border-top: 1px solid #334155; border-bottom: 1px solid #334155;
+      font-size: 9px; color: #cbd5e1; display: flex; align-items: center; justify-content: center;
+    }
+    .ve-tl-lanes {
+      flex: 1; min-width: 0; overflow: auto; position: relative; background: #080d1a;
+    }
+    .ve-tl-ruler {
+      height: 24px; position: sticky; top: 0; z-index: 6; background: #0d1528;
+      border-bottom: 1px solid var(--line, #243049); cursor: ew-resize;
+    }
+    .ve-tl-lane {
+      height: 44px; position: relative; border-bottom: 1px solid rgba(36,48,73,.55);
+    }
+    .ve-tl-lane.drop-hi { background: rgba(34,211,238,.12); }
+    .ve-tl-clip {
+      position: absolute; top: 4px; height: 36px; border-radius: 6px; padding: 3px 7px;
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      font-size: 11px; font-weight: 600; overflow: hidden; white-space: nowrap; cursor: grab;
+      border: 1px solid rgba(165,180,252,.55); box-sizing: border-box;
+    }
+    .ve-tl-clip.v { background: linear-gradient(135deg, rgba(79,70,229,.78), rgba(14,116,144,.75)); color: #fff; }
+    .ve-tl-clip.a { background: linear-gradient(135deg, rgba(5,150,105,.75), rgba(13,148,136,.72)); color: #ecfdf5; border-color: rgba(52,211,153,.55); }
+    .ve-tl-clip.sel { outline: 2px solid #22d3ee; outline-offset: -1px; z-index: 4; }
+    .ve-tl-playhead {
+      position: absolute; top: 0; bottom: 0; width: 2px; background: #f43f5e;
+      z-index: 10; pointer-events: none;
+    }
+    .ve-tl-playhead::before {
+      content: ""; position: absolute; top: 0; left: -5px;
+      border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid #f43f5e;
+    }
+
+    /* Footer Bar with Top-Left Render & Save Button */
+    .ve-footer {
+      height: 40px; flex-shrink: 0; padding: 0 12px;
+      background: linear-gradient(180deg, rgba(17,26,46,.98), rgba(11,17,32,.98));
+      border-top: 1px solid var(--line, #243049);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      position: relative;
+    }
+    .ve-render-btn {
+      padding: 6px 14px; border-radius: 8px; border: none; cursor: pointer;
+      background: var(--grad-btn, linear-gradient(135deg,#4f46e5,#0e7490));
+      color: #fff; font-size: 12px; font-weight: 650; display: inline-flex; align-items: center; gap: 6px;
+      box-shadow: 0 4px 16px rgba(79,70,229,.45);
+    }
+    .ve-render-btn:hover { filter: brightness(1.1); }
+    .ve-vu { display: flex; gap: 3px; height: 10px; align-items: flex-end; }
+    .ve-vu i { flex: 1; border-radius: 2px; background: linear-gradient(90deg, #10b981, #f59e0b, #ef4444); height: 100%; }
+  `;
+  document.head.appendChild(st);
+}
+
+function initVideoEditor() {
+  const root = document.getElementById('pane-videoedit');
+  if (!root) return;
+  injectStyles();
+
+  // State
+  let projectName = 'Untitled Project';
+  let timelines = [defaultTimeline('Timeline 1')];
+  let activeTimelineId = timelines[0].id;
+  let mediaAssets = []; // { id, source:'system'|'import', name, kind:'video'|'audio', mime, width, height, fps, duration, url, videoEl, audioEl, blob }
+  let selectedClipId = null;
+  let activeTool = 'select'; // 'select' | 'blade' | 'trim' | 'slip'
+  let snapEnabled = true;
+  let linkVA = true;
+  let playhead = 0;
+  let playing = false;
+  let loopPlay = false;
+  let pxPerSec = 56;
+  let playRaf = 0;
+  let lastPlayTs = 0;
+  let activeMenuEl = null;
+
+  // Dynamic workspace layout (panel visibility & zone ordering)
+  let layout = {
+    visible: Object.fromEntries(PANEL_DEFS.map(p => [p.id, true])),
+    order: {
+      left:   ['media', 'timelines', 'effects'],
+      right:  ['editTools', 'color', 'audio', 'inspector'],
+      bottom: ['timeline'],
+    },
+  };
+
+  function getTL() {
+    return timelines.find(t => t.id === activeTimelineId) || timelines[0];
+  }
+  function getSelClip() {
+    const tl = getTL();
+    return tl?.clips.find(c => c.id === selectedClipId) || null;
+  }
+  function getTimelineDuration(tl = getTL()) {
+    if (!tl || !tl.clips.length) return 10;
+    return Math.max(5, ...tl.clips.map(c => c.start + c.duration));
+  }
+
+  function closeMenus() {
+    if (activeMenuEl) { activeMenuEl.remove(); activeMenuEl = null; }
+    root.querySelectorAll('.ve-menu-btn.open').forEach(b => b.classList.remove('open'));
+  }
+  document.addEventListener('pointerdown', e => {
+    if (activeMenuEl && !activeMenuEl.contains(e.target) && !e.target.closest('.ve-menu-btn') && !e.target.closest('[data-ve-render-btn]')) {
+      closeMenus();
+    }
+  });
+
+  // Base shell
+  root.innerHTML = `
+    <div class="ve-menubar">
+      <button type="button" class="ve-menu-btn" data-menu="file">File</button>
+      <button type="button" class="ve-menu-btn" data-menu="views">Views</button>
+      <button type="button" class="ve-menu-btn" data-menu="workspace">Workspace</button>
+      <span class="ve-menu-sep"></span>
+      <button type="button" class="ve-menu-btn" data-quick-import>+ Import Media</button>
+      <span class="ve-proj-pill" data-proj-pill>Untitled Project · Timeline 1 (1920×1080 · 30fps)</span>
+    </div>
+    <div class="ve-main">
+      <div class="ve-top-row">
+        <div class="ve-dock" data-zone="left"></div>
+        <div class="ve-center">
+          <div class="ve-stage">
+            <canvas data-ve-preview width="1280" height="720"></canvas>
+          </div>
+          <div class="ve-transport">
+            <span class="ve-tc" data-ve-tc>00:00:00:00</span>
+            <div class="ve-t-btns">
+              <button type="button" class="ve-tbtn" data-tr="start" title="Jump to start">⏮</button>
+              <button type="button" class="ve-tbtn" data-tr="stepb" title="Step back 1 frame">◀</button>
+              <button type="button" class="ve-tbtn primary" data-tr="play" title="Play / Pause (Space)">▶ Play</button>
+              <button type="button" class="ve-tbtn" data-tr="stepf" title="Step forward 1 frame">▶|</button>
+              <button type="button" class="ve-tbtn" data-tr="end" title="Jump to end">⏭</button>
+              <button type="button" class="ve-tbtn" data-tr="loop" title="Toggle loop">🔁</button>
+            </div>
+            <span style="font-size:11px;color:var(--muted,#94a3b8)" data-ve-res-badge>1920×1080 · 30fps</span>
+          </div>
+        </div>
+        <div class="ve-dock" data-zone="right"></div>
+      </div>
+      <div class="ve-bottom-row" data-zone="bottom"></div>
+    </div>
+    <div class="ve-footer">
+      <button type="button" class="ve-render-btn" data-ve-render-btn title="Render and save active timeline">Render &amp; Save ▾</button>
+      <span data-ve-status style="font-size:11.5px;color:var(--muted,#94a3b8)">Ready · Right-click any clip in Media Pool to create a timeline from it, or drag onto Video/Audio tracks.</span>
+    </div>
+    <input type="file" data-ve-file-import accept="video/*,audio/*,image/*" multiple hidden>
+    <input type="file" data-ve-proj-open accept=".raveproj,.ravetl,.json" hidden>
+  `;
+
+  const previewCanvas = root.querySelector('[data-ve-preview]');
+  const previewCtx = previewCanvas.getContext('2d');
+  const tcEl = root.querySelector('[data-ve-tc]');
+  const statusEl = root.querySelector('[data-ve-status]');
+  const projPill = root.querySelector('[data-proj-pill]');
+  const resBadge = root.querySelector('[data-ve-res-badge]');
+  const fileImportInput = root.querySelector('[data-ve-file-import]');
+  const projOpenInput = root.querySelector('[data-ve-proj-open]');
+
+  function setStatus(msg) {
+    if (statusEl) statusEl.textContent = msg;
+  }
+
+  function updateHeaderBadges() {
+    const tl = getTL();
+    if (!tl) return;
+    projPill.textContent = `${projectName} · ${tl.name} (${tl.width}×${tl.height} · ${tl.fps}fps)`;
+    resBadge.textContent = `${tl.width}×${tl.height} · ${tl.fps}fps`;
+    tcEl.textContent = fmtTC(playhead, tl.fps);
+  }
+
+  // ---------- Load System Recorded Clips from IndexedDB (media-store.js)
+  async function syncSystemClips() {
+    try {
+      const items = await listMediaItems('system_clips');
+      const existingIds = new Set(mediaAssets.filter(m => m.source === 'system').map(m => m.id));
+      for (const it of items) {
+        if (existingIds.has(it.id)) continue;
+        const url = URL.createObjectURL(it.blob);
+        const asset = {
+          id: it.id, source: 'system', name: it.name || 'Recorded Clip',
+          kind: 'video', mime: it.mime || 'video/webm',
+          width: it.width || 1920, height: it.height || 1080, fps: it.fps || 30,
+          duration: Math.max(1, it.duration || 5), url, blob: it.blob, videoEl: null,
+        };
+        attachMediaElement(asset);
+        mediaAssets.unshift(asset);
+      }
+      renderPanel('media');
+    } catch (e) {
+      console.warn('Video Editor syncSystemClips:', e);
+    }
+  }
+
+  function attachMediaElement(asset) {
+    if (asset.kind === 'video') {
+      const v = document.createElement('video');
+      v.src = asset.url;
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'auto';
+      v.onloadedmetadata = () => {
+        if (Number.isFinite(v.duration) && v.duration > 0) asset.duration = Number(v.duration.toFixed(2));
+        if (v.videoWidth) asset.width = v.videoWidth;
+        if (v.videoHeight) asset.height = v.videoHeight;
+        renderPanel('media');
+      };
+      asset.videoEl = v;
+    } else if (asset.kind === 'audio') {
+      const a = document.createElement('audio');
+      a.src = asset.url;
+      a.preload = 'auto';
+      a.onloadedmetadata = () => {
+        if (Number.isFinite(a.duration) && a.duration > 0) asset.duration = Number(a.duration.toFixed(2));
+        renderPanel('media');
+      };
+      asset.audioEl = a;
+    }
+  }
+
+  function importFiles(fileList) {
+    for (const file of [...fileList]) {
+      const url = URL.createObjectURL(file);
+      const isAudio = file.type.startsWith('audio/');
+      const asset = {
+        id: uid('imp'), source: 'import', name: file.name,
+        kind: isAudio ? 'audio' : 'video', mime: file.type || 'video/mp4',
+        width: 1920, height: 1080, fps: 30, duration: 6, url, blob: file, videoEl: null, audioEl: null,
+      };
+      attachMediaElement(asset);
+      mediaAssets.unshift(asset);
+    }
+    setStatus(`Imported ${fileList.length} media file(s) into Media Pool.`);
+    renderPanel('media');
+  }
+
+  // ---------- Create Timeline from Clip (Inherits Settings Automatically — NO Popup!)
+  function createTimelineFromClip(asset) {
+    const tl = defaultTimeline(`${asset.name.replace(/\.[^.]+$/, '')} Timeline`, {
+      width: asset.width || 1920,
+      height: asset.height || 1080,
+      fps: asset.fps || 30,
+    });
+    const dur = Math.max(1, asset.duration || 5);
+    const clip = {
+      id: uid('cl'), mediaId: asset.id, name: asset.name,
+      kind: asset.kind === 'audio' ? 'audio' : 'video',
+      trackId: asset.kind === 'audio' ? 'A1' : 'V1',
+      start: 0, duration: dur, trimIn: 0, speed: 1,
+      opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
+      grade: defaultGrade(), audio: defaultAudioSettings(),
+      effects: [], transitionIn: '', transitionOut: '',
+    };
+    tl.clips.push(clip);
+    if (asset.kind === 'video') {
+      // DaVinci style linked audio clip on A1
+      tl.clips.push({
+        id: uid('cl'), mediaId: asset.id, name: `${asset.name} (Audio)`,
+        kind: 'audio', trackId: 'A1', linkedTo: clip.id,
+        start: 0, duration: dur, trimIn: 0, speed: 1,
+        opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
+        grade: defaultGrade(), audio: defaultAudioSettings(),
+        effects: [], transitionIn: '', transitionOut: '',
+      });
+    }
+    timelines.push(tl);
+    activeTimelineId = tl.id;
+    selectedClipId = clip.id;
+    playhead = 0;
+    setStatus(`Created timeline "${tl.name}" inheriting ${tl.width}×${tl.height} @ ${tl.fps}fps.`);
+    renderAllPanels();
+    renderPreviewFrame();
+  }
+
+  function addClipToTimeline(asset, trackId = null, startSec = null) {
+    const tl = getTL();
+    if (!tl) return;
+    const isAud = asset.kind === 'audio';
+    const targetTrack = trackId || (isAud ? tl.audioTracks[0]?.id || 'A1' : tl.videoTracks[0]?.id || 'V1');
+    const existingEnd = tl.clips.filter(c => c.trackId === targetTrack).reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+    const start = startSec != null ? Math.max(0, startSec) : existingEnd;
+    const dur = Math.max(1, asset.duration || 5);
+    const clip = {
+      id: uid('cl'), mediaId: asset.id, name: asset.name,
+      kind: targetTrack.startsWith('A') ? 'audio' : 'video',
+      trackId: targetTrack, start, duration: dur, trimIn: 0, speed: 1,
+      opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
+      grade: defaultGrade(), audio: defaultAudioSettings(),
+      effects: [], transitionIn: '', transitionOut: '',
+    };
+    tl.clips.push(clip);
+    if (!isAud && targetTrack.startsWith('V') && linkVA) {
+      tl.clips.push({
+        id: uid('cl'), mediaId: asset.id, name: `${asset.name} (Audio)`,
+        kind: 'audio', trackId: tl.audioTracks[0]?.id || 'A1', linkedTo: clip.id,
+        start, duration: dur, trimIn: 0, speed: 1,
+        opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
+        grade: defaultGrade(), audio: defaultAudioSettings(),
+        effects: [], transitionIn: '', transitionOut: '',
+      });
+    }
+    selectedClipId = clip.id;
+    renderPanel('timeline');
+    renderPanel('inspector');
+    renderPanel('color');
+    renderPanel('audio');
+    renderPreviewFrame();
+  }
+
+  // ---------- Create New Timeline Popup (ONLY when clicking Create Timeline button)
+  function openCreateTimelineModal() {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'rs-backdrop';
+    backdrop.innerHTML = `
+      <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Create New Timeline">
+        <div class="rs-m-hdr">
+          <div class="rs-m-title"><span class="rs-dot"></span><span>Create New Timeline</span></div>
+          <button type="button" class="rs-icon-btn" data-close>×</button>
+        </div>
+        <div class="rs-m-body" style="padding:14px;gap:10px">
+          <div class="ve-fld"><label>Timeline Name</label><input type="text" data-tl="name" value="Timeline ${timelines.length + 1}"></div>
+          <div class="ve-row2">
+            <div class="ve-fld"><label>Resolution</label>
+              <select data-tl="res">
+                <option value="1920x1080" selected>1920 × 1080 (Full HD)</option>
+                <option value="2560x1440">2560 × 1440 (QHD)</option>
+                <option value="3840x2160">3840 × 2160 (4K UHD)</option>
+                <option value="1280x720">1280 × 720 (HD)</option>
+                <option value="1080x1920">1080 × 1920 (9:16 Vertical)</option>
+              </select>
+            </div>
+            <div class="ve-fld"><label>Frame Rate</label>
+              <select data-tl="fps">
+                <option value="24">24 fps (Cinema)</option>
+                <option value="30" selected>30 fps</option>
+                <option value="60">60 fps (Smooth)</option>
+              </select>
+            </div>
+          </div>
+          <div class="ve-fld"><label>Audio Sample Rate</label>
+            <select data-tl="sr">
+              <option value="48000" selected>48 kHz (Broadcast)</option>
+              <option value="44100">44.1 kHz</option>
+            </select>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px">
+            <button type="button" class="rs-btn" data-cancel>Cancel</button>
+            <button type="button" class="rs-btn primary" data-ok>Create Timeline</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    const close = () => backdrop.remove();
+    backdrop.querySelector('[data-close]').onclick = close;
+    backdrop.querySelector('[data-cancel]').onclick = close;
+    backdrop.querySelector('[data-ok]').onclick = () => {
+      const name = backdrop.querySelector('[data-tl="name"]').value.trim() || `Timeline ${timelines.length + 1}`;
+      const [w, h] = backdrop.querySelector('[data-tl="res"]').value.split('x').map(Number);
+      const fps = Number(backdrop.querySelector('[data-tl="fps"]').value) || 30;
+      const sampleRate = Number(backdrop.querySelector('[data-tl="sr"]').value) || 48000;
+      const tl = defaultTimeline(name, { width: w, height: h, fps, sampleRate });
+      timelines.push(tl);
+      activeTimelineId = tl.id;
+      selectedClipId = null;
+      playhead = 0;
+      close();
+      renderAllPanels();
+      renderPreviewFrame();
+    };
+  }
+
+  // ---------- Project (.raveproj) & Standalone Timeline (.ravetl) Save / Load
+  async function saveProjectFile() {
+    const payload = {
+      magic: 'RAVE_PROJECT_V1',
+      projectName,
+      activeTimelineId,
+      timelines,
+      savedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const safe = projectName.replace(/[^a-z0-9_-]+/gi, '_');
+    await saveBlobToPc(blob, `${safe}.raveproj`, { 'application/json': ['.raveproj'] });
+    setStatus(`Saved project as ${safe}.raveproj`);
+  }
+
+  async function saveActiveTimelineFile() {
+    const tl = getTL();
+    if (!tl) return;
+    const payload = { magic: 'RAVE_TIMELINE_V1', timeline: tl, savedAt: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const safe = tl.name.replace(/[^a-z0-9_-]+/gi, '_');
+    await saveBlobToPc(blob, `${safe}.ravetl`, { 'application/json': ['.ravetl'] });
+    setStatus(`Saved timeline as ${safe}.ravetl`);
+  }
+
+  projOpenInput.onchange = async e => {
+    const file = e.target.files?.[0];
+    projOpenInput.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.magic === 'RAVE_PROJECT_V1' && Array.isArray(data.timelines) && data.timelines.length) {
+        projectName = data.projectName || file.name.replace(/\.raveproj$/i, '');
+        timelines = data.timelines;
+        activeTimelineId = data.activeTimelineId || timelines[0].id;
+        selectedClipId = null;
+        playhead = 0;
+        setStatus(`Loaded project "${projectName}" (${timelines.length} timeline(s)).`);
+        renderAllPanels();
+        renderPreviewFrame();
+      } else if (data.magic === 'RAVE_TIMELINE_V1' && data.timeline) {
+        const tl = data.timeline;
+        tl.id = uid('tl');
+        timelines.push(tl);
+        activeTimelineId = tl.id;
+        selectedClipId = null;
+        playhead = 0;
+        setStatus(`Loaded standalone timeline "${tl.name}".`);
+        renderAllPanels();
+        renderPreviewFrame();
+      } else {
+        setStatus('Unrecognized file format — only .raveproj and .ravetl files are supported.');
+      }
+    } catch {
+      setStatus('Could not read project/timeline file.');
+    }
+  };
+
+  // ---------- Render & Export Active Timeline (Loading Screen | Content | Save to PC)
+  async function renderAndExportTimeline(mode) {
+    const tl = getTL();
+    if (!tl) return;
+    const totalDur = getTimelineDuration(tl);
+    const fps = tl.fps || 30;
+    const width = Math.min(1920, tl.width || 1920);
+    const height = Math.min(1080, tl.height || 1080);
+
+    const recCanvas = document.createElement('canvas');
+    recCanvas.width = width;
+    recCanvas.height = height;
+    const rctx = recCanvas.getContext('2d');
+
+    const stream = recCanvas.captureStream(fps);
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 20_000_000 });
+    const chunks = [];
+    recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+
+    const donePromise = new Promise(resolve => {
+      recorder.onstop = () => resolve(new Blob(chunks, { type: mime }));
+    });
+
+    const totalFrames = Math.max(1, Math.min(Math.round(totalDur * fps), fps * 20));
+    recorder.start(500);
+    setStatus(`Rendering "${tl.name}" (${width}×${height} @ ${fps}fps)…`);
+
+    for (let f = 0; f < totalFrames; f++) {
+      const t = f / fps;
+      drawCompositeAtTime(rctx, width, height, tl, t);
+      if (f % 10 === 0) {
+        setStatus(`Rendering "${tl.name}"… ${Math.round((f / totalFrames) * 100)}%`);
+        await new Promise(r => setTimeout(r, 12));
+      }
+    }
+    recorder.stop();
+    const blob = await donePromise;
+
+    if (mode === 'loading') {
+      const label = window.prompt('Name for this Loading Screen video:', `${tl.name} Loading`) || `${tl.name} Loading`;
+      await saveMediaItem({ bucket: 'loading_videos', name: label, mime, width, height, fps, duration: totalDur, blob });
+      setStatus(`Saved "${label}" to Loading Screen Videos (ready in HTML Export!).`);
+    } else if (mode === 'content') {
+      const label = window.prompt('Name for this Content video:', `${tl.name} Content`) || `${tl.name} Content`;
+      await saveMediaItem({ bucket: 'content_videos', name: label, mime, width, height, fps, duration: totalDur, blob });
+      setStatus(`Saved "${label}" to Content Videos (ready in HTML Export!).`);
+    } else {
+      const safe = tl.name.replace(/[^a-z0-9_-]+/gi, '_');
+      const saved = await saveBlobToPc(blob, `${safe}_${Date.now()}.webm`, { 'video/webm': ['.webm'] });
+      setStatus(saved ? `Exported video to PC: ${saved}` : 'Export cancelled.');
+    }
+  }
+
+  // ---------- Real-Time Canvas Compositor (Preview & Render)
+  function buildCssFilter(clip) {
+    const g = clip.grade || defaultGrade();
+    const br = Math.max(0.2, 1 + (g.exposure || 0));
+    const ct = Math.max(0.2, g.contrast ?? 1);
+    const sat = Math.max(0, g.saturation ?? 1);
+    const hue = (g.tint || 0) * 1.2;
+    const sepia = g.temp > 0 ? Math.min(0.6, g.temp / 60) : 0;
+    let blurPx = 0;
+    for (const fx of (clip.effects || [])) {
+      if (fx.id === 'fx_blur') blurPx += (fx.amount || 4);
+    }
+    return `brightness(${br.toFixed(2)}) contrast(${ct.toFixed(2)}) saturate(${sat.toFixed(2)}) hue-rotate(${hue.toFixed(1)}deg) sepia(${sepia.toFixed(2)})${blurPx > 0 ? ` blur(${blurPx}px)` : ''}`;
+  }
+
+  function drawCompositeAtTime(ctx, w, h, tl, t) {
+    ctx.save();
+    ctx.fillStyle = '#050810';
+    ctx.fillRect(0, 0, w, h);
+
+    // Render active video tracks bottom-to-top (V1 then V2...)
+    const activeClips = tl.clips.filter(c => c.kind === 'video' && t >= c.start && t < c.start + c.duration);
+    if (!activeClips.length) {
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 18px "IBM Plex Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(tl.clips.length ? 'No video clip at playhead' : 'Drag clips from Media Pool or right-click a clip → Create Timeline', w / 2, h / 2);
+      ctx.restore();
+      return;
+    }
+
+    for (const clip of activeClips) {
+      const trk = tl.videoTracks.find(x => x.id === clip.trackId);
+      if (trk?.muted) continue;
+      const asset = mediaAssets.find(m => m.id === clip.mediaId);
+      const localT = (t - clip.start) * (clip.speed || 1) + (clip.trimIn || 0);
+
+      let alpha = clip.opacity ?? 1;
+      if (clip.transitionIn === 'fx_dissolve' && (t - clip.start) < 0.8) alpha *= Math.max(0, (t - clip.start) / 0.8);
+      if (clip.transitionOut === 'fx_dissolve' && (clip.start + clip.duration - t) < 0.8) alpha *= Math.max(0, (clip.start + clip.duration - t) / 0.8);
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.filter = buildCssFilter(clip);
+      ctx.translate(w / 2 + (clip.posX || 0), h / 2 + (clip.posY || 0));
+      ctx.rotate(((clip.rot || 0) * Math.PI) / 180);
+      const sc = clip.scale || 1;
+      ctx.scale(sc, sc);
+
+      if (asset?.videoEl && asset.videoEl.readyState >= 2) {
+        if (Math.abs((asset.videoEl.currentTime || 0) - localT) > 0.12) {
+          try { asset.videoEl.currentTime = Math.min(asset.videoEl.duration || localT, Math.max(0, localT)); } catch {}
+        }
+        ctx.drawImage(asset.videoEl, -w / 2, -h / 2, w, h);
+      } else {
+        const grad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+        grad.addColorStop(0, '#1e293b');
+        grad.addColorStop(1, '#0f172a');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        ctx.fillStyle = '#a5b4fc';
+        ctx.font = '600 22px "IBM Plex Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(clip.name, 0, 0);
+      }
+      ctx.restore();
+
+      // Vignette overlay if enabled
+      const vig = (clip.grade?.vignette || 0) + (clip.effects?.some(e => e.id === 'fx_vignette') ? 0.35 : 0);
+      if (vig > 0.01) {
+        const rg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72);
+        rg.addColorStop(0, 'rgba(0,0,0,0)');
+        rg.addColorStop(1, `rgba(0,0,0,${Math.min(0.85, vig)})`);
+        ctx.fillStyle = rg;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Title overlay effect
+      const titleFx = (clip.effects || []).find(e => e.cat === 'title');
+      if (titleFx) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(11,17,32,0.68)';
+        ctx.fillRect(w * 0.12, h * 0.78, w * 0.76, 56);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '650 24px "IBM Plex Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(titleFx.text || 'Title Overlay', w / 2, h * 0.78 + 36);
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderPreviewFrame() {
+    const tl = getTL();
+    if (!tl) return;
+    drawCompositeAtTime(previewCtx, previewCanvas.width, previewCanvas.height, tl, playhead);
+    updateHeaderBadges();
+    const ph = root.querySelector('.ve-tl-playhead');
+    if (ph) ph.style.left = `${Math.round(playhead * pxPerSec)}px`;
+  }
+
+  function togglePlay() {
+    playing = !playing;
+    const btn = root.querySelector('[data-tr="play"]');
+    if (btn) btn.textContent = playing ? '⏸ Pause' : '▶ Play';
+    if (playing) {
+      lastPlayTs = performance.now();
+      const tick = now => {
+        if (!playing) return;
+        const dt = (now - lastPlayTs) / 1000;
+        lastPlayTs = now;
+        const dur = getTimelineDuration();
+        playhead += dt;
+        if (playhead >= dur) {
+          if (loopPlay) playhead = 0;
+          else { playhead = dur; togglePlay(); return; }
+        }
+        renderPreviewFrame();
+        playRaf = requestAnimationFrame(tick);
+      };
+      playRaf = requestAnimationFrame(tick);
+    } else if (playRaf) {
+      cancelAnimationFrame(playRaf);
+      playRaf = 0;
+    }
+  }
+
+  // ---------- Dynamic Dockable Panel Builder & Drag-to-Rearrange
+  function makePanelShell(panelId) {
+    const def = PANEL_DEFS.find(p => p.id === panelId);
+    const el = document.createElement('div');
+    el.className = 've-panel';
+    el.dataset.panelId = panelId;
+    el.innerHTML = `
+      <div class="ve-p-hdr" draggable="true">
+        <span>${def.title}</span>
+        <button type="button" class="ve-p-close" data-pclose title="Close ${def.title} (reopen in Views)">×</button>
+      </div>
+      <div class="ve-p-body" data-pbody></div>
+    `;
+    el.querySelector('[data-pclose]').onclick = e => {
+      e.stopPropagation();
+      layout.visible[panelId] = false;
+      mountWorkspace();
+    };
+    const hdr = el.querySelector('.ve-p-hdr');
+    hdr.addEventListener('dragstart', e => {
+      e.dataTransfer.setData('text/ve-panel', panelId);
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    el.addEventListener('dragover', e => {
+      if (e.dataTransfer.types.includes('text/ve-panel')) {
+        e.preventDefault();
+        el.classList.add('drag-over');
+      }
+    });
+    el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+    el.addEventListener('drop', e => {
+      el.classList.remove('drag-over');
+      const srcId = e.dataTransfer.getData('text/ve-panel');
+      if (!srcId || srcId === panelId) return;
+      // Swap/move panel into target's zone right before target
+      for (const z of ['left', 'right', 'bottom']) {
+        layout.order[z] = layout.order[z].filter(id => id !== srcId);
+      }
+      const targetZone = ['left', 'right', 'bottom'].find(z => layout.order[z].includes(panelId)) || 'left';
+      const idx = layout.order[targetZone].indexOf(panelId);
+      layout.order[targetZone].splice(Math.max(0, idx), 0, srcId);
+      mountWorkspace();
+    });
+    return el;
+  }
+
+  function mountWorkspace() {
+    for (const z of ['left', 'right', 'bottom']) {
+      const zoneEl = root.querySelector(`[data-zone="${z}"]`);
+      if (!zoneEl) continue;
+      zoneEl.innerHTML = '';
+      for (const pid of layout.order[z]) {
+        if (!layout.visible[pid]) continue;
+        const pEl = makePanelShell(pid);
+        zoneEl.appendChild(pEl);
+        renderPanelInto(pid, pEl.querySelector('[data-pbody]'));
+      }
+    }
+    updateHeaderBadges();
+  }
+
+  function renderPanel(pid) {
+    const pEl = root.querySelector(`.ve-panel[data-panel-id="${pid}"] [data-pbody]`);
+    if (pEl) renderPanelInto(pid, pEl);
+  }
+  function renderAllPanels() {
+    for (const def of PANEL_DEFS) renderPanel(def.id);
+    updateHeaderBadges();
+  }
+
+  // ---------- Context Menu on Media Pool Clips (Right-Click)
+  function openClipContextMenu(asset, x, y) {
+    closeMenus();
+    const menu = document.createElement('div');
+    menu.className = 've-dropdown';
+    menu.style.left = Math.min(window.innerWidth - 240, x) + 'px';
+    menu.style.top = Math.min(window.innerHeight - 190, y) + 'px';
+    menu.innerHTML = `
+      <button type="button" class="ve-dd-item" data-act="mk-tl"><span>Create Timeline from Selected Clip</span><small>${asset.width}×${asset.height}</small></button>
+      <button type="button" class="ve-dd-item" data-act="add-tl"><span>Append to Active Timeline</span></button>
+      <div class="ve-dd-div"></div>
+      <button type="button" class="ve-dd-item" data-act="rename"><span>Rename Clip…</span></button>
+      <button type="button" class="ve-dd-item" data-act="del" style="color:#fca5a5"><span>Remove Clip</span></button>
+    `;
+    document.body.appendChild(menu);
+    activeMenuEl = menu;
+
+    menu.querySelector('[data-act="mk-tl"]').onclick = () => { closeMenus(); createTimelineFromClip(asset); };
+    menu.querySelector('[data-act="add-tl"]').onclick = () => { closeMenus(); addClipToTimeline(asset); };
+    menu.querySelector('[data-act="rename"]').onclick = () => {
+      closeMenus();
+      const n = window.prompt('Rename clip:', asset.name);
+      if (n && n.trim()) { asset.name = n.trim(); renderPanel('media'); }
+    };
+    menu.querySelector('[data-act="del"]').onclick = async () => {
+      closeMenus();
+      mediaAssets = mediaAssets.filter(m => m.id !== asset.id);
+      if (asset.source === 'system') await deleteMediaItem(asset.id, 'system_clips');
+      renderPanel('media');
+    };
+  }
+
+  // ---------- Render Individual Panel Contents
+  function renderPanelInto(pid, body) {
+    if (!body) return;
+
+    if (pid === 'media') {
+      body.innerHTML = `
+        <button type="button" class="ve-tbtn" data-imp-btn style="width:100%">+ Import Video / Audio</button>
+        <div class="ve-clip-list" data-mlist></div>
+      `;
+      body.querySelector('[data-imp-btn]').onclick = () => fileImportInput.click();
+      const list = body.querySelector('[data-mlist]');
+      if (!mediaAssets.length) {
+        list.innerHTML = `<div style="color:var(--muted,#94a3b8);font-size:11px;padding:6px 2px;line-height:1.45">No clips yet. Record a video in the <b>3D</b> tab (Save to System) or click <b>+ Import Video / Audio</b>.</div>`;
+        return;
+      }
+      for (const asset of mediaAssets) {
+        const card = document.createElement('div');
+        card.className = 've-clip-card';
+        card.draggable = true;
+        card.title = 'Drag onto Timeline · Right-click for options (Create Timeline from Selected Clip)';
+        card.innerHTML = `
+          <div class="ve-clip-thumb">${asset.kind === 'audio' ? '🎵' : '🎬'}</div>
+          <div class="ve-clip-meta">
+            <div class="ve-clip-name">${asset.name.replace(/</g, '&lt;')}</div>
+            <div class="ve-clip-sub">${asset.kind === 'audio' ? 'Audio' : `${asset.width}×${asset.height} · ${asset.fps}fps`} · ${asset.duration.toFixed(1)}s</div>
+          </div>
+          <span class="ve-tag ${asset.source === 'import' ? 'imp' : ''}">${asset.source === 'system' ? '3D' : 'IMP'}</span>
+        `;
+        card.addEventListener('dragstart', e => {
+          e.dataTransfer.setData('text/ve-media', asset.id);
+          e.dataTransfer.effectAllowed = 'copy';
+        });
+        card.addEventListener('contextmenu', e => {
+          e.preventDefault();
+          openClipContextMenu(asset, e.clientX, e.clientY);
+        });
+        card.ondblclick = () => addClipToTimeline(asset);
+        list.appendChild(card);
+      }
+      return;
+    }
+
+    if (pid === 'timelines') {
+      body.innerHTML = `
+        <button type="button" class="ve-tbtn primary" data-new-tl style="width:100%">+ Create Timeline…</button>
+        <div class="ve-clip-list" data-tlist></div>
+      `;
+      body.querySelector('[data-new-tl]').onclick = openCreateTimelineModal;
+      const list = body.querySelector('[data-tlist]');
+      for (const tl of timelines) {
+        const row = document.createElement('div');
+        row.className = 've-clip-card';
+        if (tl.id === activeTimelineId) row.style.borderColor = '#22d3ee';
+        row.innerHTML = `
+          <div class="ve-clip-meta">
+            <div class="ve-clip-name">${tl.name.replace(/</g, '&lt;')}</div>
+            <div class="ve-clip-sub">${tl.width}×${tl.height} · ${tl.fps}fps · ${tl.clips.length} clip(s)</div>
+          </div>
+          ${timelines.length > 1 ? '<button type="button" class="ve-p-close" data-del-tl title="Delete timeline">×</button>' : ''}
+        `;
+        row.onclick = e => {
+          if (e.target.closest('button')) return;
+          activeTimelineId = tl.id;
+          selectedClipId = null;
+          playhead = 0;
+          renderAllPanels();
+          renderPreviewFrame();
+        };
+        const delBtn = row.querySelector('[data-del-tl]');
+        if (delBtn) delBtn.onclick = e => {
+          e.stopPropagation();
+          timelines = timelines.filter(t => t.id !== tl.id);
+          if (activeTimelineId === tl.id) activeTimelineId = timelines[0].id;
+          renderAllPanels();
+          renderPreviewFrame();
+        };
+        list.appendChild(row);
+      }
+      return;
+    }
+
+    if (pid === 'effects') {
+      const renderGroup = (title, items) => `
+        <div style="font-size:10.5px;font-weight:650;color:var(--muted,#94a3b8);text-transform:uppercase;margin-top:2px">${title}</div>
+        ${items.map(fx => `<div class="ve-fx-chip" data-fx="${fx.id}"><span>${fx.name}</span><span style="color:#67e8f9">+ Apply</span></div>`).join('')}
+      `;
+      body.innerHTML =
+        renderGroup('Transitions', EFFECTS_CATALOG.transitions) +
+        renderGroup('Video FX & Titles', EFFECTS_CATALOG.video) +
+        renderGroup('Audio FX', EFFECTS_CATALOG.audio);
+
+      const allFx = [...EFFECTS_CATALOG.transitions, ...EFFECTS_CATALOG.video, ...EFFECTS_CATALOG.audio];
+      body.querySelectorAll('[data-fx]').forEach(chip => {
+        chip.onclick = () => {
+          const clip = getSelClip();
+          if (!clip) { setStatus('Select a clip on the Timeline first to apply an effect.'); return; }
+          const fx = allFx.find(x => x.id === chip.dataset.fx);
+          if (!fx) return;
+          if (fx.cat === 'transition') {
+            clip.transitionIn = fx.id;
+            clip.transitionOut = fx.id;
+          } else {
+            clip.effects = clip.effects || [];
+            if (!clip.effects.some(e => e.id === fx.id)) clip.effects.push(structuredClone(fx));
+          }
+          setStatus(`Applied "${fx.name}" to ${clip.name}.`);
+          renderPanel('inspector');
+          renderPreviewFrame();
+        };
+      });
+      return;
+    }
+
+    if (pid === 'editTools') {
+      const clip = getSelClip();
+      body.innerHTML = `
+        <div class="ve-row2">
+          <button type="button" class="ve-tbtn ${activeTool === 'select' ? 'active' : ''}" data-tool="select">↖ Select (A)</button>
+          <button type="button" class="ve-tbtn ${activeTool === 'blade' ? 'active' : ''}" data-tool="blade">✂ Blade (B)</button>
+          <button type="button" class="ve-tbtn ${activeTool === 'trim' ? 'active' : ''}" data-tool="trim">⇿ Trim (T)</button>
+          <button type="button" class="ve-tbtn ${activeTool === 'slip' ? 'active' : ''}" data-tool="slip">⇄ Slip (Y)</button>
+        </div>
+        <div class="ve-row2">
+          <button type="button" class="ve-tbtn" data-act="split">✂ Split at Playhead</button>
+          <button type="button" class="ve-tbtn" data-act="del" style="color:#fca5a5">⌫ Ripple Delete</button>
+        </div>
+        <div class="ve-row2">
+          <button type="button" class="ve-tbtn ${snapEnabled ? 'active' : ''}" data-tog="snap">🧲 Snap ${snapEnabled ? 'ON' : 'OFF'}</button>
+          <button type="button" class="ve-tbtn ${linkVA ? 'active' : ''}" data-tog="link">🔗 Link V/A ${linkVA ? 'ON' : 'OFF'}</button>
+        </div>
+        <div class="ve-fld">
+          <div class="ve-fld-top"><span>Clip Speed</span><b>${clip ? (clip.speed || 1).toFixed(2) : '1.00'}×</b></div>
+          <input type="range" min="0.25" max="4" step="0.05" value="${clip ? (clip.speed || 1) : 1}" data-speed ${clip ? '' : 'disabled'}>
+        </div>
+      `;
+      body.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { activeTool = b.dataset.tool; renderPanel('editTools'); });
+      body.querySelector('[data-tog="snap"]').onclick = () => { snapEnabled = !snapEnabled; renderPanel('editTools'); };
+      body.querySelector('[data-tog="link"]').onclick = () => { linkVA = !linkVA; renderPanel('editTools'); };
+      body.querySelector('[data-act="split"]').onclick = () => splitClipAtPlayhead();
+      body.querySelector('[data-act="del"]').onclick = () => deleteSelectedClip();
+      body.querySelector('[data-speed]').oninput = e => {
+        if (!clip) return;
+        clip.speed = Number(e.target.value) || 1;
+        renderPanel('editTools');
+        renderPreviewFrame();
+      };
+      return;
+    }
+
+    if (pid === 'color') {
+      const clip = getSelClip();
+      const g = clip?.grade || defaultGrade();
+      body.innerHTML = `
+        <div class="ve-fld"><label>LUT / Look Preset</label>
+          <select data-cg="lut" ${clip ? '' : 'disabled'}>
+            ${Object.entries(LUT_PRESETS).map(([k, v]) => `<option value="${k}" ${g.lut === k ? 'selected' : ''}>${v.label}</option>`).join('')}
+          </select>
+        </div>
+        <div class="ve-row3">
+          <div class="ve-wheel"><input type="color" value="${g.lift}" data-cg="lift" ${clip ? '' : 'disabled'}><span>Lift</span></div>
+          <div class="ve-wheel"><input type="color" value="${g.gamma}" data-cg="gamma" ${clip ? '' : 'disabled'}><span>Gamma</span></div>
+          <div class="ve-wheel"><input type="color" value="${g.gain}" data-cg="gain" ${clip ? '' : 'disabled'}><span>Gain</span></div>
+        </div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Exposure</span><b>${g.exposure.toFixed(2)}</b></div><input type="range" min="-0.8" max="0.8" step="0.02" value="${g.exposure}" data-cg="exposure" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Contrast</span><b>${g.contrast.toFixed(2)}</b></div><input type="range" min="0.4" max="2.0" step="0.02" value="${g.contrast}" data-cg="contrast" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Saturation</span><b>${g.saturation.toFixed(2)}</b></div><input type="range" min="0" max="2.2" step="0.02" value="${g.saturation}" data-cg="saturation" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Temperature</span><b>${g.temp}</b></div><input type="range" min="-40" max="40" step="1" value="${g.temp}" data-cg="temp" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Tint</span><b>${g.tint}</b></div><input type="range" min="-30" max="30" step="1" value="${g.tint}" data-cg="tint" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Vignette</span><b>${g.vignette.toFixed(2)}</b></div><input type="range" min="0" max="0.8" step="0.02" value="${g.vignette}" data-cg="vignette" ${clip ? '' : 'disabled'}></div>
+        <button type="button" class="ve-tbtn" data-cg-reset ${clip ? '' : 'disabled'}>Reset Color Grade</button>
+      `;
+      if (!clip) return;
+      body.querySelector('[data-cg="lut"]').onchange = e => {
+        const p = LUT_PRESETS[e.target.value];
+        if (!p) return;
+        clip.grade = { ...clip.grade, lut: e.target.value, exposure: p.exposure, contrast: p.contrast, saturation: p.saturation, temp: p.temp, tint: p.tint, vignette: p.vignette };
+        renderPanel('color');
+        renderPreviewFrame();
+      };
+      for (const k of ['exposure', 'contrast', 'saturation', 'temp', 'tint', 'vignette', 'lift', 'gamma', 'gain']) {
+        const inp = body.querySelector(`[data-cg="${k}"]`);
+        if (inp) inp.oninput = e => {
+          clip.grade[k] = inp.type === 'color' ? e.target.value : Number(e.target.value);
+          renderPanel('color');
+          renderPreviewFrame();
+        };
+      }
+      body.querySelector('[data-cg-reset]').onclick = () => {
+        clip.grade = defaultGrade();
+        renderPanel('color');
+        renderPreviewFrame();
+      };
+      return;
+    }
+
+    if (pid === 'audio') {
+      const clip = getSelClip();
+      const a = clip?.audio || defaultAudioSettings();
+      body.innerHTML = `
+        <div class="ve-fld"><div class="ve-fld-top"><span>Volume</span><b>${a.volume}%</b></div><input type="range" min="0" max="200" step="1" value="${a.volume}" data-au="volume" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Stereo Pan</span><b>${a.pan === 0 ? 'C' : (a.pan < 0 ? `L${Math.abs(a.pan)}` : `R${a.pan}`)}</b></div><input type="range" min="-100" max="100" step="2" value="${a.pan}" data-au="pan" ${clip ? '' : 'disabled'}></div>
+        <div class="ve-row2">
+          <div class="ve-fld"><div class="ve-fld-top"><span>Fade In (s)</span><b>${a.fadeIn}s</b></div><input type="range" min="0" max="5" step="0.1" value="${a.fadeIn}" data-au="fadeIn" ${clip ? '' : 'disabled'}></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Fade Out (s)</span><b>${a.fadeOut}s</b></div><input type="range" min="0" max="5" step="0.1" value="${a.fadeOut}" data-au="fadeOut" ${clip ? '' : 'disabled'}></div>
+        </div>
+        <div class="ve-row3">
+          <div class="ve-fld"><div class="ve-fld-top"><span>EQ Low</span><b>${a.eqLow}</b></div><input type="range" min="-12" max="12" step="1" value="${a.eqLow}" data-au="eqLow" ${clip ? '' : 'disabled'}></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>EQ Mid</span><b>${a.eqMid}</b></div><input type="range" min="-12" max="12" step="1" value="${a.eqMid}" data-au="eqMid" ${clip ? '' : 'disabled'}></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>EQ High</span><b>${a.eqHigh}</b></div><input type="range" min="-12" max="12" step="1" value="${a.eqHigh}" data-au="eqHigh" ${clip ? '' : 'disabled'}></div>
+        </div>
+        <div class="ve-row2">
+          <div class="ve-fld"><div class="ve-fld-top"><span>Reverb</span><b>${a.reverb}%</b></div><input type="range" min="0" max="100" step="2" value="${a.reverb}" data-au="reverb" ${clip ? '' : 'disabled'}></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Compressor</span><b>${a.comp}%</b></div><input type="range" min="0" max="100" step="2" value="${a.comp}" data-au="comp" ${clip ? '' : 'disabled'}></div>
+        </div>
+        <div class="ve-vu" title="Master Audio Meter"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      `;
+      if (!clip) return;
+      for (const k of ['volume', 'pan', 'fadeIn', 'fadeOut', 'eqLow', 'eqMid', 'eqHigh', 'reverb', 'comp']) {
+        body.querySelector(`[data-au="${k}"]`).oninput = e => {
+          clip.audio[k] = Number(e.target.value);
+          renderPanel('audio');
+        };
+      }
+      return;
+    }
+
+    if (pid === 'inspector') {
+      const clip = getSelClip();
+      if (!clip) {
+        body.innerHTML = `<div style="color:var(--muted,#94a3b8);font-size:11px">Click any clip on the Timeline to inspect its Transform, Opacity, and Applied Effects.</div>`;
+        return;
+      }
+      body.innerHTML = `
+        <div class="ve-fld"><label>Clip Name</label><input type="text" data-in="name" value="${clip.name.replace(/"/g, '&quot;')}"></div>
+        <div class="ve-row2">
+          <div class="ve-fld"><div class="ve-fld-top"><span>Pos X</span><b>${clip.posX}px</b></div><input type="range" min="-400" max="400" step="2" value="${clip.posX}" data-in="posX"></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Pos Y</span><b>${clip.posY}px</b></div><input type="range" min="-300" max="300" step="2" value="${clip.posY}" data-in="posY"></div>
+        </div>
+        <div class="ve-row2">
+          <div class="ve-fld"><div class="ve-fld-top"><span>Scale</span><b>${clip.scale.toFixed(2)}×</b></div><input type="range" min="0.2" max="3" step="0.02" value="${clip.scale}" data-in="scale"></div>
+          <div class="ve-fld"><div class="ve-fld-top"><span>Rotation</span><b>${clip.rot}°</b></div><input type="range" min="-180" max="180" step="1" value="${clip.rot}" data-in="rot"></div>
+        </div>
+        <div class="ve-fld"><div class="ve-fld-top"><span>Opacity</span><b>${Math.round((clip.opacity ?? 1) * 100)}%</b></div><input type="range" min="0" max="1" step="0.02" value="${clip.opacity ?? 1}" data-in="opacity"></div>
+        <div style="font-size:10.5px;color:var(--muted,#94a3b8);font-weight:600">Applied Effects (${(clip.effects || []).length})</div>
+        <div class="ve-clip-list" data-in-fx></div>
+      `;
+      body.querySelector('[data-in="name"]').oninput = e => { clip.name = e.target.value; renderPanel('timeline'); };
+      for (const k of ['posX', 'posY', 'scale', 'rot', 'opacity']) {
+        body.querySelector(`[data-in="${k}"]`).oninput = e => {
+          clip[k] = Number(e.target.value);
+          renderPanel('inspector');
+          renderPreviewFrame();
+        };
+      }
+      const fxList = body.querySelector('[data-in-fx]');
+      for (const fx of (clip.effects || [])) {
+        const chip = document.createElement('div');
+        chip.className = 've-fx-chip';
+        chip.innerHTML = `<span>${fx.name}</span><button type="button" class="ve-p-close" title="Remove">×</button>`;
+        chip.querySelector('button').onclick = () => {
+          clip.effects = clip.effects.filter(x => x.id !== fx.id);
+          renderPanel('inspector');
+          renderPreviewFrame();
+        };
+        fxList.appendChild(chip);
+      }
+      return;
+    }
+
+    if (pid === 'timeline') {
+      const tl = getTL();
+      const totalDur = Math.max(20, getTimelineDuration(tl) + 6);
+      const laneW = Math.round(totalDur * pxPerSec);
+
+      body.innerHTML = `
+        <div class="ve-tl-bar">
+          <div style="display:flex;align-items:center;gap:6px">
+            <button type="button" class="ve-tbtn" data-add-v>+ Video Track</button>
+            <button type="button" class="ve-tbtn" data-add-a>+ Audio Track</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted,#94a3b8)">
+            <span>Zoom</span>
+            <input type="range" min="20" max="140" step="4" value="${pxPerSec}" data-tl-zoom style="width:110px;accent-color:var(--blue,#6366f1)">
+          </div>
+        </div>
+        <div class="ve-tl-wrap">
+          <div class="ve-tl-headers">
+            <div class="ve-tl-ruler-hdr">TIMECODE</div>
+            ${tl.videoTracks.map(t => `<div class="ve-tl-trk-hdr v"><span>${t.name}</span><button type="button" class="ve-p-close" data-v-mute="${t.id}" title="Toggle Track Visibility">${t.muted ? '◌' : '👁'}</button></div>`).join('')}
+            <div class="ve-tl-split-line">VIDEO ▲ · AUDIO ▼</div>
+            ${tl.audioTracks.map(t => `<div class="ve-tl-trk-hdr a"><span>${t.name}</span><button type="button" class="ve-p-close" data-a-mute="${t.id}" title="Mute Audio Track">${t.muted ? '🔇' : '🔊'}</button></div>`).join('')}
+          </div>
+          <div class="ve-tl-lanes" data-lanes>
+            <div class="ve-tl-ruler" style="width:${laneW}px" data-ruler></div>
+            ${tl.videoTracks.map(t => `<div class="ve-tl-lane" data-lane="${t.id}" style="width:${laneW}px"></div>`).join('')}
+            <div class="ve-tl-split-line" style="width:${laneW}px"></div>
+            ${tl.audioTracks.map(t => `<div class="ve-tl-lane" data-lane="${t.id}" style="width:${laneW}px"></div>`).join('')}
+            <div class="ve-tl-playhead" style="left:${Math.round(playhead * pxPerSec)}px"></div>
+          </div>
+        </div>
+      `;
+
+      body.querySelector('[data-add-v]').onclick = () => {
+        const n = tl.videoTracks.length + 1;
+        tl.videoTracks.push({ id: `V${n}`, name: `V${n}`, muted: false, locked: false });
+        renderPanel('timeline');
+      };
+      body.querySelector('[data-add-a]').onclick = () => {
+        const n = tl.audioTracks.length + 1;
+        tl.audioTracks.push({ id: `A${n}`, name: `A${n}`, muted: false, solo: false, locked: false, volume: 100 });
+        renderPanel('timeline');
+      };
+      body.querySelector('[data-tl-zoom]').oninput = e => {
+        pxPerSec = Number(e.target.value) || 56;
+        renderPanel('timeline');
+      };
+      body.querySelectorAll('[data-v-mute]').forEach(b => b.onclick = () => {
+        const t = tl.videoTracks.find(x => x.id === b.dataset.vMute);
+        if (t) { t.muted = !t.muted; renderPanel('timeline'); renderPreviewFrame(); }
+      });
+      body.querySelectorAll('[data-a-mute]').forEach(b => b.onclick = () => {
+        const t = tl.audioTracks.find(x => x.id === b.dataset.aMute);
+        if (t) { t.muted = !t.muted; renderPanel('timeline'); }
+      });
+
+      // Ruler ticks + click/drag scrub
+      const ruler = body.querySelector('[data-ruler]');
+      let ticksHtml = '';
+      for (let s = 0; s <= totalDur; s += 2) {
+        ticksHtml += `<span style="position:absolute;left:${Math.round(s * pxPerSec) + 3}px;top:5px;font-size:10px;color:#64748b;font-family:'IBM Plex Mono',monospace">${s}s</span>`;
+      }
+      ruler.innerHTML = ticksHtml;
+      let scrubbing = false;
+      const setPlayheadFromEvent = e => {
+        const rect = ruler.getBoundingClientRect();
+        playhead = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+        renderPreviewFrame();
+      };
+      ruler.addEventListener('pointerdown', e => { scrubbing = true; setPlayheadFromEvent(e); ruler.setPointerCapture?.(e.pointerId); });
+      ruler.addEventListener('pointermove', e => { if (scrubbing) setPlayheadFromEvent(e); });
+      ruler.addEventListener('pointerup', () => { scrubbing = false; });
+
+      // Drop targets on lanes (from Media Pool)
+      body.querySelectorAll('[data-lane]').forEach(laneEl => {
+        const trackId = laneEl.dataset.lane;
+        laneEl.addEventListener('dragover', e => {
+          if (e.dataTransfer.types.includes('text/ve-media')) {
+            e.preventDefault();
+            laneEl.classList.add('drop-hi');
+          }
+        });
+        laneEl.addEventListener('dragleave', () => laneEl.classList.remove('drop-hi'));
+        laneEl.addEventListener('drop', e => {
+          laneEl.classList.remove('drop-hi');
+          const mediaId = e.dataTransfer.getData('text/ve-media');
+          const asset = mediaAssets.find(m => m.id === mediaId);
+          if (!asset) return;
+          const rect = laneEl.getBoundingClientRect();
+          const dropSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+          addClipToTimeline(asset, trackId, Number(dropSec.toFixed(2)));
+        });
+      });
+
+      // Render clips on their tracks
+      for (const clip of tl.clips) {
+        const lane = body.querySelector(`[data-lane="${clip.trackId}"]`);
+        if (!lane) continue;
+        const el = document.createElement('div');
+        el.className = `ve-tl-clip ${clip.kind === 'audio' ? 'a' : 'v'} ${clip.id === selectedClipId ? 'sel' : ''}`;
+        el.style.left = `${Math.round(clip.start * pxPerSec)}px`;
+        el.style.width = `${Math.max(24, Math.round(clip.duration * pxPerSec))}px`;
+        el.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${clip.name.replace(/</g, '&lt;')}</span><span style="opacity:.75;font-size:9.5px">${clip.duration.toFixed(1)}s</span>`;
+
+        // Click select OR Blade split OR drag to reposition
+        let dragX0 = null, start0 = 0;
+        el.addEventListener('pointerdown', e => {
+          e.stopPropagation();
+          selectedClipId = clip.id;
+          if (activeTool === 'blade') {
+            const rect = lane.getBoundingClientRect();
+            const splitT = (e.clientX - rect.left) / pxPerSec;
+            splitSpecificClip(clip, splitT);
+            return;
+          }
+          dragX0 = e.clientX;
+          start0 = clip.start;
+          el.setPointerCapture?.(e.pointerId);
+          renderPanel('inspector');
+          renderPanel('color');
+          renderPanel('audio');
+          renderPanel('editTools');
+          body.querySelectorAll('.ve-tl-clip').forEach(x => x.classList.toggle('sel', x === el));
+        });
+        el.addEventListener('pointermove', e => {
+          if (dragX0 == null) return;
+          const dx = (e.clientX - dragX0) / pxPerSec;
+          let nextStart = Math.max(0, start0 + dx);
+          if (snapEnabled && Math.abs(nextStart - playhead) < 0.25) nextStart = playhead;
+          clip.start = Number(nextStart.toFixed(2));
+          el.style.left = `${Math.round(clip.start * pxPerSec)}px`;
+          renderPreviewFrame();
+        });
+        el.addEventListener('pointerup', () => { dragX0 = null; });
+        lane.appendChild(el);
+      }
+    }
+  }
+
+  function splitSpecificClip(clip, atTime) {
+    const tl = getTL();
+    if (!tl || atTime <= clip.start + 0.15 || atTime >= clip.start + clip.duration - 0.15) return;
+    const leftDur = Number((atTime - clip.start).toFixed(2));
+    const rightDur = Number((clip.duration - leftDur).toFixed(2));
+    clip.duration = leftDur;
+    const right = structuredClone(clip);
+    right.id = uid('cl');
+    right.start = Number(atTime.toFixed(2));
+    right.duration = rightDur;
+    right.trimIn = Number(((clip.trimIn || 0) + leftDur).toFixed(2));
+    tl.clips.push(right);
+    selectedClipId = right.id;
+    renderPanel('timeline');
+    renderPreviewFrame();
+  }
+
+  function splitClipAtPlayhead() {
+    const clip = getSelClip();
+    if (!clip) { setStatus('Select a clip on the Timeline to split at playhead.'); return; }
+    splitSpecificClip(clip, playhead);
+  }
+
+  function deleteSelectedClip() {
+    const tl = getTL();
+    if (!tl || !selectedClipId) return;
+    tl.clips = tl.clips.filter(c => c.id !== selectedClipId && c.linkedTo !== selectedClipId);
+    selectedClipId = null;
+    renderAllPanels();
+    renderPreviewFrame();
+  }
+
+  // ---------- Top Menubar Dropdowns (File, Views, Workspace)
+  function openMenubarDropdown(kind, anchorBtn) {
+    const wasOpen = anchorBtn.classList.contains('open');
+    closeMenus();
+    if (wasOpen) return;
+    anchorBtn.classList.add('open');
+
+    const r = anchorBtn.getBoundingClientRect();
+    const menu = document.createElement('div');
+    menu.className = 've-dropdown';
+    menu.style.left = r.left + 'px';
+    menu.style.top = (r.bottom + 4) + 'px';
+
+    if (kind === 'file') {
+      menu.innerHTML = `
+        <button type="button" class="ve-dd-item" data-f="new"><span>New Project</span></button>
+        <div class="ve-dd-div"></div>
+        <button type="button" class="ve-dd-item" data-f="save-proj"><span>Save Project…</span><small>.raveproj</small></button>
+        <button type="button" class="ve-dd-item" data-f="load-proj"><span>Load Project…</span><small>.raveproj</small></button>
+        <div class="ve-dd-div"></div>
+        <button type="button" class="ve-dd-item" data-f="save-tl"><span>Save Active Timeline…</span><small>.ravetl</small></button>
+        <button type="button" class="ve-dd-item" data-f="load-tl"><span>Load Timeline…</span><small>.ravetl</small></button>
+        <div class="ve-dd-div"></div>
+        <button type="button" class="ve-dd-item" data-f="import"><span>Import Media…</span><small>Video / Audio</small></button>
+      `;
+      menu.querySelector('[data-f="new"]').onclick = () => {
+        closeMenus();
+        projectName = 'Untitled Project';
+        timelines = [defaultTimeline('Timeline 1')];
+        activeTimelineId = timelines[0].id;
+        selectedClipId = null;
+        playhead = 0;
+        renderAllPanels();
+        renderPreviewFrame();
+      };
+      menu.querySelector('[data-f="save-proj"]').onclick = () => { closeMenus(); saveProjectFile(); };
+      menu.querySelector('[data-f="load-proj"]').onclick = () => { closeMenus(); projOpenInput.click(); };
+      menu.querySelector('[data-f="save-tl"]').onclick = () => { closeMenus(); saveActiveTimelineFile(); };
+      menu.querySelector('[data-f="load-tl"]').onclick = () => { closeMenus(); projOpenInput.click(); };
+      menu.querySelector('[data-f="import"]').onclick = () => { closeMenus(); fileImportInput.click(); };
+    } else if (kind === 'views') {
+      menu.innerHTML = PANEL_DEFS.map(p => `
+        <button type="button" class="ve-dd-item" data-vp="${p.id}">
+          <span>${layout.visible[p.id] ? '✓ ' : '&nbsp;&nbsp; '}${p.title}</span>
+          <small>${p.zone}</small>
+        </button>
+      `).join('');
+      menu.querySelectorAll('[data-vp]').forEach(b => b.onclick = () => {
+        const id = b.dataset.vp;
+        layout.visible[id] = !layout.visible[id];
+        mountWorkspace();
+        openMenubarDropdown('views', anchorBtn);
+      });
+    } else if (kind === 'workspace') {
+      menu.innerHTML = `
+        <button type="button" class="ve-dd-item" data-ws="save"><span>Save Current Workspace…</span><small>System</small></button>
+        <button type="button" class="ve-dd-item" data-ws="load"><span>Load Saved Workspace…</span><small>System</small></button>
+        <div class="ve-dd-div"></div>
+        <button type="button" class="ve-dd-item" data-ws="preset-edit"><span>Edit Preset</span></button>
+        <button type="button" class="ve-dd-item" data-ws="preset-color"><span>Color Grading Preset</span></button>
+        <button type="button" class="ve-dd-item" data-ws="preset-audio"><span>Audio Mixing Preset</span></button>
+        <div class="ve-dd-div"></div>
+        <button type="button" class="ve-dd-item" data-ws="reset"><span>Reset Default Workspace</span></button>
+      `;
+      menu.querySelector('[data-ws="save"]').onclick = async () => {
+        closeMenus();
+        const name = window.prompt('Save Workspace Layout name (saved on system):', 'My Custom Workspace');
+        if (!name || !name.trim()) return;
+        await saveWorkspaceLayout(name.trim(), structuredClone(layout));
+        setStatus(`Saved workspace "${name.trim()}" to system.`);
+      };
+      menu.querySelector('[data-ws="load"]').onclick = async () => {
+        closeMenus();
+        const saved = await listWorkspaceLayouts();
+        if (!saved.length) { setStatus('No saved workspaces yet. Use Workspace → Save Current Workspace.'); return; }
+        openWorkspacePickerModal(saved);
+      };
+      menu.querySelector('[data-ws="preset-edit"]').onclick = () => {
+        closeMenus();
+        layout.visible = { media: true, timelines: true, effects: true, editTools: true, color: false, audio: false, inspector: true, timeline: true };
+        mountWorkspace();
+      };
+      menu.querySelector('[data-ws="preset-color"]').onclick = () => {
+        closeMenus();
+        layout.visible = { media: true, timelines: false, effects: false, editTools: false, color: true, audio: false, inspector: true, timeline: true };
+        mountWorkspace();
+      };
+      menu.querySelector('[data-ws="preset-audio"]').onclick = () => {
+        closeMenus();
+        layout.visible = { media: true, timelines: false, effects: true, editTools: false, color: false, audio: true, inspector: false, timeline: true };
+        mountWorkspace();
+      };
+      menu.querySelector('[data-ws="reset"]').onclick = () => {
+        closeMenus();
+        layout = {
+          visible: Object.fromEntries(PANEL_DEFS.map(p => [p.id, true])),
+          order: { left: ['media', 'timelines', 'effects'], right: ['editTools', 'color', 'audio', 'inspector'], bottom: ['timeline'] },
+        };
+        mountWorkspace();
+      };
+    }
+
+    document.body.appendChild(menu);
+    activeMenuEl = menu;
+  }
+
+  function openWorkspacePickerModal(saved) {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'rs-backdrop';
+    backdrop.innerHTML = `
+      <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Load Workspace">
+        <div class="rs-m-hdr">
+          <div class="rs-m-title"><span class="rs-dot"></span><span>System Workspaces</span></div>
+          <button type="button" class="rs-icon-btn" data-close>×</button>
+        </div>
+        <div class="rs-m-body" style="padding:14px;gap:8px" data-ws-list></div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    const close = () => backdrop.remove();
+    backdrop.querySelector('[data-close]').onclick = close;
+    const list = backdrop.querySelector('[data-ws-list]');
+    for (const item of saved) {
+      const row = document.createElement('div');
+      row.className = 've-clip-card';
+      row.innerHTML = `
+        <div class="ve-clip-meta"><div class="ve-clip-name">${item.name.replace(/</g, '&lt;')}</div></div>
+        <button type="button" class="ve-tbtn primary" data-load>Load</button>
+        <button type="button" class="ve-p-close" data-del title="Delete">×</button>
+      `;
+      row.querySelector('[data-load]').onclick = () => {
+        layout = structuredClone(item.layout);
+        mountWorkspace();
+        setStatus(`Loaded workspace "${item.name}".`);
+        close();
+      };
+      row.querySelector('[data-del]').onclick = async () => {
+        await deleteWorkspaceLayout(item.name);
+        row.remove();
+      };
+      list.appendChild(row);
+    }
+  }
+
+  // ---------- Footer Top-Left Render & Save Popover (3 Options)
+  root.querySelector('[data-ve-render-btn]').onclick = e => {
+    e.stopPropagation();
+    if (activeMenuEl && activeMenuEl.dataset.kind === 'render-export') { closeMenus(); return; }
+    closeMenus();
+    const r = e.currentTarget.getBoundingClientRect();
+    const menu = document.createElement('div');
+    menu.className = 've-dropdown';
+    menu.dataset.kind = 'render-export';
+    menu.style.left = r.left + 'px';
+    menu.style.bottom = (window.innerHeight - r.top + 6) + 'px';
+    menu.innerHTML = `
+      <button type="button" class="ve-dd-item" data-re="loading"><span>🎬 Save as Loading Screen</span><small>HTML Loader</small></button>
+      <button type="button" class="ve-dd-item" data-re="content"><span>▶ Save as Content</span><small>HTML Button</small></button>
+      <div class="ve-dd-div"></div>
+      <button type="button" class="ve-dd-item" data-re="pc"><span>💾 Save to My PC…</span><small>Explorer</small></button>
+    `;
+    document.body.appendChild(menu);
+    activeMenuEl = menu;
+    menu.querySelector('[data-re="loading"]').onclick = () => { closeMenus(); renderAndExportTimeline('loading'); };
+    menu.querySelector('[data-re="content"]').onclick = () => { closeMenus(); renderAndExportTimeline('content'); };
+    menu.querySelector('[data-re="pc"]').onclick = () => { closeMenus(); renderAndExportTimeline('pc'); };
+  };
+
+  // Wire menubar, import, transport
+  root.querySelectorAll('[data-menu]').forEach(btn => {
+    btn.onclick = e => { e.stopPropagation(); openMenubarDropdown(btn.dataset.menu, btn); };
+  });
+  root.querySelector('[data-quick-import]').onclick = () => fileImportInput.click();
+  fileImportInput.onchange = e => { if (e.target.files?.length) importFiles(e.target.files); fileImportInput.value = ''; };
+
+  root.querySelector('[data-tr="play"]').onclick = togglePlay;
+  root.querySelector('[data-tr="start"]').onclick = () => { playhead = 0; renderPreviewFrame(); };
+  root.querySelector('[data-tr="end"]').onclick = () => { playhead = getTimelineDuration(); renderPreviewFrame(); };
+  root.querySelector('[data-tr="stepb"]').onclick = () => { playhead = Math.max(0, playhead - 1 / (getTL().fps || 30)); renderPreviewFrame(); };
+  root.querySelector('[data-tr="stepf"]').onclick = () => { playhead += 1 / (getTL().fps || 30); renderPreviewFrame(); };
+  root.querySelector('[data-tr="loop"]').onclick = e => { loopPlay = !loopPlay; e.currentTarget.classList.toggle('active', loopPlay); };
+
+  window.addEventListener('rta-media-changed', e => {
+    if (!e.detail?.bucket || e.detail.bucket === 'system_clips') syncSystemClips();
+  });
+  window.addEventListener('videoedit-tab', e => {
+    if (e.detail) {
+      syncSystemClips();
+      renderPreviewFrame();
+    } else if (playing) {
+      togglePlay();
+    }
+  });
+
+  mountWorkspace();
+  syncSystemClips();
+  renderPreviewFrame();
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initVideoEditor);
+else initVideoEditor();

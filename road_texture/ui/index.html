@@ -495,6 +495,8 @@
     <button class="tab" role="tab" aria-selected="false" data-tab="create">Dynamic creation</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="layout">Layout</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="memory">Memory</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="videoedit">Video Edit</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="imageedit">Image Edit</button>
   </div>
   <div class="engine" title="Connection to the local Python server"><i></i>Engine not connected</div>
 </header>
@@ -1722,6 +1724,12 @@
     </section>
   </div>
 
+  <!-- ===================== VIDEO EDIT TAB ===================== -->
+  <div class="tabpane" id="pane-videoedit" hidden style="grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0"></div>
+
+  <!-- ===================== IMAGE EDIT TAB ===================== -->
+  <div class="tabpane" id="pane-imageedit" hidden style="grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0"></div>
+
 </div>
 
 <footer class="statusbar">
@@ -1858,6 +1866,8 @@
 <script type="module" src="layout-surfaces.js"></script>
 <script type="module" src="topview.js"></script>
 <script type="module" src="building.js"></script>
+<script type="module" src="video-editor.js"></script>
+<script type="module" src="image-editor.js"></script>
 <!-- the look and the help (last: only styles and tooltips, no behaviour) -->
 <link rel="stylesheet" href="theme.css">
 <script src="help.js" defer></script>

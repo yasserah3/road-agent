@@ -332,10 +332,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     $('#pane-view3d').hidden = S.tab !== 'view3d';
     $('#pane-create').hidden = S.tab !== 'create';
     $('#pane-layout').hidden = S.tab !== 'layout';
-    $('.workspace').classList.toggle('dc-active', S.tab === 'create');
+    if($('#pane-videoedit')) $('#pane-videoedit').hidden = S.tab !== 'videoedit';
+    if($('#pane-imageedit')) $('#pane-imageedit').hidden = S.tab !== 'imageedit';
+    $('.workspace').classList.toggle('dc-active', S.tab === 'create' || S.tab === 'videoedit' || S.tab === 'imageedit');
     $('.statusbar > span:last-child').firstChild.textContent = S.tab === 'create' ? 'Wheel: zoom  |  Drag: orbit' : 'Wheel: zoom  |  Drag: pan';
     window.dispatchEvent(new CustomEvent('view3d', { detail: S.tab === 'view3d' }));   // ui/view3d.js draws only while showing
     window.dispatchEvent(new CustomEvent('create-tab', { detail: S.tab === 'create' })); // and ui/building.js
+    window.dispatchEvent(new CustomEvent('videoedit-tab', { detail: S.tab === 'videoedit' }));
+    window.dispatchEvent(new CustomEvent('imageedit-tab', { detail: S.tab === 'imageedit' }));
     if(S.tab === 'memory') renderPairs2();
     $('#clickHint').hidden = true;
     renderInfo();

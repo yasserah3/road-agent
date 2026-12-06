@@ -2,6 +2,7 @@
 // Capture Video / Clip (per-camera recording with Pause/Resume jump-cuts & Stop auto-save),
 // and standalone Capture Scene.
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { saveMediaItem, saveBlobToPc } from './media-store.js';
 
 const STORAGE_PREFIX = 'rta-render-studio:';
 
@@ -1946,18 +1947,62 @@ export function createRenderStudio(THREE, {
     const options = { videoBitsPerSecond: Math.max(20, Number(vid.bitrate) || 28) * 1_000_000 };
     if (mimeType) options.mimeType = mimeType;
 
+    function promptSaveRecordedVideo(blob, meta) {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'rs-backdrop';
+      const mb = (blob.size / (1024 * 1024)).toFixed(2);
+      backdrop.innerHTML = `
+        <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Save Recorded Video">
+          <div class="rs-m-hdr">
+            <div class="rs-m-title"><span class="rs-dot"></span><span>Save Recorded Clip</span></div>
+            <button type="button" class="rs-icon-btn" data-close>×</button>
+          </div>
+          <div class="rs-m-body" style="padding:16px;gap:12px">
+            <div style="font-size:12.5px;color:var(--muted,#94a3b8);line-height:1.5">
+              <strong style="color:var(--ink,#e2e8f0)">${meta.name.replace(/</g, '&lt;')}</strong>
+              · ${meta.width}×${meta.height} · ${meta.fps} fps · ${mb} MB
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button type="button" class="rs-btn primary" data-save-sys>Save to System (Send to Video Edit)</button>
+              <button type="button" class="rs-btn" data-save-pc>Save to PC (Choose Folder…)</button>
+              <button type="button" class="rs-btn" data-save-both>Save to System &amp; PC</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(backdrop);
+      const close = () => backdrop.remove();
+      backdrop.querySelector('[data-close]').onclick = close;
+      const saveSys = async () => {
+        await saveMediaItem({
+          bucket: 'system_clips',
+          name: meta.name,
+          mime: meta.mime,
+          width: meta.width,
+          height: meta.height,
+          fps: meta.fps,
+          duration: meta.duration,
+          blob,
+        });
+      };
+      const savePc = async () => {
+        const safeName = (meta.name || 'clip').replace(/[^a-z0-9_-]+/gi, '_');
+        await saveBlobToPc(blob, `${safeName}_${Date.now()}.${meta.ext}`, { [meta.mime || 'video/webm']: [`.${meta.ext}`] });
+      };
+      backdrop.querySelector('[data-save-sys]').onclick = async () => { await saveSys(); close(); };
+      backdrop.querySelector('[data-save-pc]').onclick = async () => { await savePc(); close(); };
+      backdrop.querySelector('[data-save-both]').onclick = async () => { await saveSys(); await savePc(); close(); };
+    }
+
+    const recStartMs = performance.now();
     const recorder = new MediaRecorder(stream, options);
     const chunks = [];
     recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
     recorder.onstop = () => {
       const ext = (mimeType && mimeType.includes('mp4')) ? 'mp4' : 'webm';
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      const safeName = (vid.name || 'clip').replace(/[^a-z0-9_-]+/gi, '_');
-      a.download = `${safeName}_${Date.now()}.${ext}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+      const duration = Math.max(0.1, (performance.now() - recStartMs) / 1000);
+      promptSaveRecordedVideo(blob, { name: vid.name || 'Clip', mime: mimeType || 'video/webm', ext, width, height, fps, duration });
     };
 
     const recState = {
