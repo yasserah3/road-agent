@@ -571,6 +571,25 @@ function ensureStyles() {
       border-color: var(--sel-line, #a5b4fc);
       background: var(--sel-bg, rgba(129,140,248,.20));
     }
+    #parallaxSectionPanel .pxs-row.dragging { opacity: 0.42; }
+    #parallaxSectionPanel .pxs-row.drop-into {
+      border-color: var(--accent, #22d3ee) !important;
+      background: rgba(34, 211, 238, 0.18) !important;
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.28);
+    }
+    #parallaxSectionPanel .pxs-row.drop-before::after,
+    #parallaxSectionPanel .pxs-row.drop-after::after {
+      content: ""; position: absolute; left: 2px; right: 2px; height: 2.5px; z-index: 5;
+      border-radius: 999px; pointer-events: none;
+      background: linear-gradient(90deg, #6366f1, #22d3ee);
+      box-shadow: 0 0 8px rgba(34, 211, 238, 0.75);
+    }
+    #parallaxSectionPanel .pxs-row.drop-before::after { top: -4px; }
+    #parallaxSectionPanel .pxs-row.drop-after::after { bottom: -4px; }
+    #parallaxSectionPanel .pxs-list.drop-root-end {
+      padding-bottom: 10px;
+      border-bottom: 2.5px solid #22d3ee;
+    }
     #parallaxSectionPanel .pxs-twisty {
       width: 18px; height: 22px; padding: 0; border: 0; background: transparent;
       color: var(--muted, #94a3b8); font-size: 11px; cursor: pointer; flex-shrink: 0;
@@ -1732,12 +1751,12 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     // Sync latest live 3D transform (including full quaternion rotation) before cloning
     for (const l of layers) captureLayerTransform(l);
 
-    const masterId = asInstance ? (src.instanceOf || src.id) : null;
+    const masterId = asInstance ? (src.instanceOf || src.id) : (src.instanceOf || null);
     const master = masterId ? layers.find(l => l.id === masterId) : null;
     if (master) master.expanded = true;
 
     const clone = structuredClone(src);
-    clone.id = (asInstance ? 'pxinst_' : 'pxdup_') + Math.random().toString(36).slice(2, 10);
+    clone.id = (master ? 'pxinst_' : 'pxdup_') + Math.random().toString(36).slice(2, 10);
     clone.instanceOf = master ? master.id : null;
     clone.expanded = true;
 
@@ -1754,7 +1773,7 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     clone.ty = Number(((src.ty || 0) + right.y).toFixed(3));
     clone.tz = Number(((src.tz || 0) + right.z).toFixed(3));
 
-    if (asInstance && master) {
+    if (master) {
       const instNum = layers.filter(l => l.instanceOf === master.id).length + 1;
       clone.name = `${master.name} #${instNum}`;
     } else {
@@ -1768,11 +1787,105 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     rebuild3D();
   }
 
+  // ---------- Drag-and-Drop Reorder, Instance (drop onto), & Un-instance (drag outside)
+  let dragLayerId = null;
+
+  function clearDropIndicators() {
+    listEl.classList.remove('drop-root-end');
+    listEl.querySelectorAll('.pxs-row').forEach(r => {
+      r.classList.remove('drop-before', 'drop-after', 'drop-into', 'dragging');
+    });
+  }
+
+  function moveLayerByDrop(sourceId, targetId, zone) {
+    if (!sourceId || sourceId === targetId) return;
+    const srcIdx = layers.findIndex(l => l.id === sourceId);
+    if (srcIdx < 0) return;
+    for (const l of layers) captureLayerTransform(l);
+
+    const src = layers[srcIdx];
+    if (zone === 'root-end') {
+      layers.splice(srcIdx, 1);
+      src.instanceOf = null;
+      layers.push(src);
+      dbSaveScene(sceneKey(), layers);
+      renderSidebar();
+      rebuild3D();
+      return;
+    }
+
+    const target = layers.find(l => l.id === targetId);
+    if (!target) return;
+
+    if (zone === 'into') {
+      const masterId = target.instanceOf || target.id;
+      if (masterId === src.id) return;
+      const master = layers.find(l => l.id === masterId);
+      if (!master) return;
+      // Re-parent any existing child instances of src under master so hierarchy stays clean & acyclic
+      for (const l of layers) {
+        if (l.instanceOf === src.id) l.instanceOf = master.id;
+      }
+      src.instanceOf = master.id;
+      master.expanded = true;
+      // Inherit master's settings (and map/planes if src was empty) while preserving src's own 3D transform
+      src.settings = structuredClone(master.settings || defaultSettings());
+      const srcHasMap = (src.planes || []).some(p => !!p.mapUrl);
+      if (!srcHasMap && master.planes?.length) {
+        src.kind = master.kind;
+        src.planes = structuredClone(master.planes);
+      } else {
+        for (const p of src.planes || []) p.settings = structuredClone(src.settings);
+      }
+      layers.splice(srcIdx, 1);
+      // Place right after master's last existing child (or right after master)
+      let insertAt = layers.findIndex(l => l.id === master.id) + 1;
+      for (let i = layers.length - 1; i >= 0; i--) {
+        if (layers[i].instanceOf === master.id) { insertAt = i + 1; break; }
+      }
+      layers.splice(insertAt, 0, src);
+    } else {
+      // 'before' or 'after': reorder and match target's hierarchy level (top-level target un-instances!)
+      const newParent = target.instanceOf || null;
+      if (newParent === src.id) return;
+      src.instanceOf = newParent;
+      layers.splice(srcIdx, 1);
+      const tIdx = layers.findIndex(l => l.id === target.id);
+      if (tIdx < 0) { layers.push(src); }
+      else { layers.splice(zone === 'before' ? tIdx : tIdx + 1, 0, src); }
+    }
+
+    dbSaveScene(sceneKey(), layers);
+    renderSidebar();
+    rebuild3D();
+  }
+
+  listEl.addEventListener('dragover', e => {
+    if (!dragLayerId) return;
+    if (e.target.closest('.pxs-row')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    listEl.querySelectorAll('.pxs-row').forEach(r => r.classList.remove('drop-before', 'drop-after', 'drop-into'));
+    listEl.classList.add('drop-root-end');
+  });
+  listEl.addEventListener('dragleave', e => {
+    if (e.target === listEl) listEl.classList.remove('drop-root-end');
+  });
+  listEl.addEventListener('drop', e => {
+    if (!dragLayerId || e.target.closest('.pxs-row')) return;
+    e.preventDefault();
+    const id = dragLayerId;
+    dragLayerId = null;
+    clearDropIndicators();
+    moveLayerByDrop(id, null, 'root-end');
+  });
+
   function buildLayerRow(layer, { isChild = false, childCount = 0 } = {}) {
     const row = document.createElement('div');
     row.className = 'pxs-row' + (isChild ? ' is-child' : '') + (layer.id === selectedLayerId ? ' active' : '');
     row.dataset.layerId = layer.id;
-    row.title = 'Click to select & move in 3D · Double-click to focus camera';
+    row.draggable = true;
+    row.title = 'Click to select & move in 3D · Double-click to focus · Drag to reorder or drop onto a layer to instance';
 
     const hasMap = (layer.planes || []).some(p => !!p.mapUrl);
     let badgeText = layer.kind === 'preset' ? `Preset · ${layer.planes.length}` : (hasMap ? 'Plane' : 'Empty');
@@ -1792,6 +1905,49 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       <button type="button" class="pe-icon-btn" data-edit title="Edit in Parallax Editor">✎</button>
       <button type="button" class="pe-icon-btn" data-rm title="Remove layer">×</button>
     `;
+
+    row.addEventListener('dragstart', e => {
+      if (e.target.closest('button')) { e.preventDefault(); return; }
+      dragLayerId = layer.id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', layer.id);
+      requestAnimationFrame(() => row.classList.add('dragging'));
+    });
+    row.addEventListener('dragend', () => {
+      dragLayerId = null;
+      clearDropIndicators();
+    });
+    row.addEventListener('dragover', e => {
+      if (!dragLayerId || dragLayerId === layer.id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const relY = (e.clientY - rect.top) / Math.max(rect.height, 1);
+      const zone = relY < 0.28 ? 'before' : (relY > 0.72 ? 'after' : 'into');
+      listEl.classList.remove('drop-root-end');
+      listEl.querySelectorAll('.pxs-row').forEach(r => {
+        if (r !== row) r.classList.remove('drop-before', 'drop-after', 'drop-into');
+      });
+      row.classList.toggle('drop-before', zone === 'before');
+      row.classList.toggle('drop-after', zone === 'after');
+      row.classList.toggle('drop-into', zone === 'into');
+      row.dataset.dropZone = zone;
+    });
+    row.addEventListener('dragleave', e => {
+      if (!row.contains(e.relatedTarget)) {
+        row.classList.remove('drop-before', 'drop-after', 'drop-into');
+        delete row.dataset.dropZone;
+      }
+    });
+    row.addEventListener('drop', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = dragLayerId;
+      const zone = row.dataset.dropZone || 'after';
+      dragLayerId = null;
+      clearDropIndicators();
+      if (id && id !== layer.id) moveLayerByDrop(id, layer.id, zone);
+    });
 
     const twisty = row.querySelector('[data-twisty]');
     if (twisty) {
