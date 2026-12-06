@@ -1304,6 +1304,26 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     focusRaf = requestAnimationFrame(step);
   }
 
+  function captureLayerTransform(layer) {
+    if (!layer) return;
+    const lg = sceneMeshes.get(layer.id);
+    if (!lg) return;
+    const base = lg.userData.baseCenter || [0, 0, 0];
+    layer.tx = Number((lg.position.x - base[0]).toFixed(3));
+    layer.ty = Number((lg.position.y - base[1]).toFixed(3));
+    layer.tz = Number((lg.position.z - base[2]).toFixed(3));
+    layer.tquat = [
+      Number(lg.quaternion.x.toFixed(6)),
+      Number(lg.quaternion.y.toFixed(6)),
+      Number(lg.quaternion.z.toFixed(6)),
+      Number(lg.quaternion.w.toFixed(6)),
+    ];
+    layer.trot = Number(THREE.MathUtils.radToDeg(lg.rotation.y).toFixed(1));
+    layer.tsx = Number(Math.max(0.05, lg.scale.x).toFixed(3));
+    layer.tsy = Number(Math.max(0.05, lg.scale.y).toFixed(3));
+    layer.tsz = Number(Math.max(0.05, lg.scale.z).toFixed(3));
+  }
+
   function ensureGizmo() {
     if (transformControls || !curScene || !curCamera || !curRenderer?.domElement) return;
     transformControls = new TransformControls(curCamera, curRenderer.domElement);
@@ -1318,15 +1338,8 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       if (curControls) curControls.enabled = !e.value;
       if (!e.value && selectedLayerId) {
         const layer = layers.find(l => l.id === selectedLayerId);
-        const lg = sceneMeshes.get(selectedLayerId);
-        if (layer && lg) {
-          const base = lg.userData.baseCenter || [0, 0, 0];
-          layer.tx = Number((lg.position.x - base[0]).toFixed(3));
-          layer.ty = Number((lg.position.y - base[1]).toFixed(3));
-          layer.tz = Number((lg.position.z - base[2]).toFixed(3));
-          layer.trot = Number(THREE.MathUtils.radToDeg(lg.rotation.y).toFixed(1));
-          layer.tsx = Number(Math.max(0.05, lg.scale.x).toFixed(3));
-          layer.tsy = Number(Math.max(0.05, lg.scale.y).toFixed(3));
+        if (layer) {
+          captureLayerTransform(layer);
           dbSaveScene(sceneKey(), layers);
         }
       }
@@ -1335,6 +1348,8 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     transformControls.addEventListener('objectChange', () => {
       const lg = transformControls.object;
       if (!lg) return;
+      const layer = layers.find(l => l.id === lg.userData.parallaxLayerId);
+      if (layer) captureLayerTransform(layer);
       // Keep OSL room aspect ratio accurate while scaling
       const sxMul = Math.max(0.05, lg.scale.x);
       const syMul = Math.max(0.05, lg.scale.y);
@@ -1445,9 +1460,14 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
       const tsx = Math.max(0.05, Number(layer.tsx) || 1);
       const tsy = Math.max(0.05, Number(layer.tsy) || 1);
+      const tsz = Math.max(0.05, Number(layer.tsz) || tsx);
       lg.position.set(cx + (Number(layer.tx) || 0), cy + (Number(layer.ty) || 0), cz + (Number(layer.tz) || 0));
-      lg.rotation.set(0, THREE.MathUtils.degToRad(Number(layer.trot) || 0), 0);
-      lg.scale.set(tsx, tsy, tsx);
+      if (Array.isArray(layer.tquat) && layer.tquat.length === 4) {
+        lg.quaternion.set(layer.tquat[0], layer.tquat[1], layer.tquat[2], layer.tquat[3]).normalize();
+      } else {
+        lg.rotation.set(0, THREE.MathUtils.degToRad(Number(layer.trot) || 0), 0);
+      }
+      lg.scale.set(tsx, tsy, tsz);
 
       for (const p of list) {
         const effSettings = layer.kind === 'preset' ? { ...defaultSettings(), ...(layer.settings || {}) } : { ...defaultSettings(), ...(p.settings || {}) };
@@ -1607,6 +1627,9 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     const src = layers.find(l => l.id === layerId);
     if (!src) return;
     closeSettingsPop();
+    // Sync latest live 3D transform (including full quaternion rotation) before cloning
+    for (const l of layers) captureLayerTransform(l);
+
     const masterId = asInstance ? (src.instanceOf || src.id) : null;
     const master = masterId ? layers.find(l => l.id === masterId) : null;
     if (master) master.expanded = true;
@@ -1616,8 +1639,18 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     clone.instanceOf = master ? master.id : null;
     clone.expanded = true;
 
+    // Offset along the plane's own rotated right vector so duplicates line up along rotated facades
+    const q = new THREE.Quaternion();
+    if (Array.isArray(src.tquat) && src.tquat.length === 4) {
+      q.set(src.tquat[0], src.tquat[1], src.tquat[2], src.tquat[3]).normalize();
+    } else {
+      q.setFromEuler(new THREE.Euler(0, THREE.MathUtils.degToRad(Number(src.trot) || 0), 0));
+    }
     const baseWidth = Math.max(2, (src.planes?.[0]?.scaleX || 6) * (src.tsx || 1));
-    clone.tx = Number(((src.tx || 0) + baseWidth + 0.6).toFixed(3));
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q).multiplyScalar(baseWidth + 0.6);
+    clone.tx = Number(((src.tx || 0) + right.x).toFixed(3));
+    clone.ty = Number(((src.ty || 0) + right.y).toFixed(3));
+    clone.tz = Number(((src.tz || 0) + right.z).toFixed(3));
 
     if (asInstance && master) {
       const instNum = layers.filter(l => l.instanceOf === master.id).length + 1;
@@ -1735,14 +1768,20 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   }
 
   function handleSave({ mode, name, planes, replaceId }) {
+    for (const l of layers) captureLayerTransform(l);
     let old = null, replaceIdx = -1;
     if (replaceId) {
       replaceIdx = layers.findIndex(l => l.id === replaceId);
       if (replaceIdx >= 0) old = layers[replaceIdx];
     }
     const baseTx = old
-      ? { tx: old.tx || 0, ty: old.ty || 0, tz: old.tz || 0, trot: old.trot || 0, tsx: old.tsx || 1, tsy: old.tsy || 1 }
-      : { tx: 0, ty: 0, tz: 0, trot: 0, tsx: 1, tsy: 1 };
+      ? {
+          tx: old.tx || 0, ty: old.ty || 0, tz: old.tz || 0,
+          trot: old.trot || 0,
+          tquat: Array.isArray(old.tquat) ? [...old.tquat] : null,
+          tsx: old.tsx || 1, tsy: old.tsy || 1, tsz: old.tsz || old.tsx || 1,
+        }
+      : { tx: 0, ty: 0, tz: 0, trot: 0, tquat: null, tsx: 1, tsy: 1, tsz: 1 };
 
     const keepId = old ? old.id : null;
     const keepParent = old ? (old.instanceOf || null) : null;
