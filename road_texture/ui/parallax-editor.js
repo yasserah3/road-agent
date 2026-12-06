@@ -3,6 +3,7 @@
 // with XZ-only transforms, Layers tab (Add / Duplicate / Hide-Show), Properties tab,
 // right-side Import Map + Apply Map, and Save as Preset or Individual layers.
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 const DB_NAME = 'rta-parallax-editor';
 const DB_STORE = 'layers';
@@ -530,11 +531,32 @@ function ensureStyles() {
     /* 3D Sidebar Parallax Section — matches native .panel & .btn tokens */
     #parallaxSectionPanel .pxs-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
     #parallaxSectionPanel .pxs-row {
-      display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+      display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer;
       border-radius: var(--r-sm, 8px); border: 1px solid var(--line, #243049); background: var(--field, #0c1427);
-      font-size: 12.5px;
+      font-size: 12.5px; transition: border-color 150ms ease, background 150ms ease;
     }
-    #parallaxSectionPanel .pxs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    #parallaxSectionPanel .pxs-row:hover { border-color: rgba(165,180,252,.55); }
+    #parallaxSectionPanel .pxs-row.active {
+      border-color: var(--sel-line, #a5b4fc);
+      background: var(--sel-bg, rgba(129,140,248,.20));
+    }
+    #parallaxSectionPanel .pxs-gizmo-bar {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px;
+      padding: 4px; border-radius: var(--r-sm, 8px);
+      background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+    }
+    #parallaxSectionPanel .pxs-gbtn {
+      padding: 5px 4px; border-radius: 6px; font-size: 11.5px; font-weight: 550; cursor: pointer;
+      border: 1px solid transparent; background: transparent; color: var(--muted, #94a3b8);
+      transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+    #parallaxSectionPanel .pxs-gbtn:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); }
+    #parallaxSectionPanel .pxs-gbtn.active {
+      background: var(--sel-bg, rgba(129,140,248,.20));
+      border-color: var(--sel-line, #a5b4fc);
+      color: #fff;
+    }
+    #parallaxSectionPanel .pxs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; user-select: none; }
     #parallaxSectionPanel .pxs-badge {
       font-size: 10.5px; padding: 2px 7px; border-radius: 999px;
       background: var(--sel-bg, rgba(129,140,248,.20)); color: var(--blue-ink, #a5b4fc);
@@ -1099,15 +1121,20 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
 }
 
 // ---------- 3D Tab Parallax Section + Live Scene Layer Manager
-export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
+export function createParallaxSection(THREE, { host, scene = null, camera = null, renderer = null, controls = null, sceneKey }) {
   ensureStyles();
   const group = new THREE.Group();
   group.name = 'ParallaxEditorPlanes';
   group.userData.rta_runtime = true;
-  if (scene) scene.add(group);
-  const attachScene = s => { if (s && group.parent !== s) s.add(group); };
 
-  let layers = []; // [{ id, kind: 'preset'|'individual', name, visible, settings, planes: [...] }]
+  let curScene = null, curCamera = null, curRenderer = null, curControls = null;
+  let transformControls = null;
+  let selectedLayerId = null;
+  let gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale'
+  let pickBound = false;
+  let focusRaf = 0;
+
+  let layers = []; // [{ id, kind: 'preset'|'individual', name, visible, settings, planes: [...], tx, ty, tz, trot, tsx, tsy }]
   let activeSettingsPop = null;
   const sceneMeshes = new Map(); // layerId -> THREE.Group
   const sceneTexCache = new Map();
@@ -1122,6 +1149,12 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
     <div class="panel-b">
       <button type="button" class="btn" id="btnOpenParallaxEditor" style="width:100%">Parallax Editor…</button>
       <div class="pxs-list" data-px-list></div>
+      <div class="pxs-gizmo-bar" data-px-gizmo hidden>
+        <button type="button" class="pxs-gbtn active" data-gmode="translate" title="Move in 3D">Move</button>
+        <button type="button" class="pxs-gbtn" data-gmode="rotate" title="Rotate in 3D">Rotate</button>
+        <button type="button" class="pxs-gbtn" data-gmode="scale" title="Scale in 3D">Scale</button>
+        <button type="button" class="pxs-gbtn" data-gmode="done" title="Finish editing (Esc)">Done</button>
+      </div>
       <div class="note" data-px-empty style="margin-top:6px">Open Parallax Editor to create and apply parallax plane layers (Preset or Individual).</div>
     </div>
   `;
@@ -1130,6 +1163,182 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
   const listEl = panel.querySelector('[data-px-list]');
   const emptyEl = panel.querySelector('[data-px-empty]');
   const countEl = panel.querySelector('[data-px-count]');
+  const gizmoBar = panel.querySelector('[data-px-gizmo]');
+
+  function syncGizmoBar() {
+    gizmoBar.hidden = !selectedLayerId;
+    gizmoBar.querySelectorAll('[data-gmode]').forEach(b => {
+      b.classList.toggle('active', b.dataset.gmode === gizmoMode);
+    });
+  }
+
+  function syncRowActiveState() {
+    listEl.querySelectorAll('.pxs-row').forEach(r => {
+      r.classList.toggle('active', r.dataset.layerId === selectedLayerId);
+    });
+  }
+
+  function updateSelectionHighlight() {
+    for (const [id, lg] of sceneMeshes) {
+      const sel = id === selectedLayerId ? 1.0 : 0.0;
+      lg.traverse(n => {
+        if (n.isMesh && n.material?.uniforms?.uSelected) n.material.uniforms.uSelected.value = sel;
+      });
+    }
+  }
+
+  function syncTransformAttachment() {
+    if (!transformControls) return;
+    const lg = selectedLayerId ? sceneMeshes.get(selectedLayerId) : null;
+    if (lg && lg.visible && lg.parent === group && group.parent === curScene) {
+      transformControls.setMode(gizmoMode);
+      transformControls.attach(lg);
+      transformControls.getHelper().visible = true;
+    } else {
+      transformControls.detach();
+      transformControls.getHelper().visible = false;
+    }
+    updateSelectionHighlight();
+    syncGizmoBar();
+    syncRowActiveState();
+  }
+
+  function selectLayer(layerId, { mode = null } = {}) {
+    selectedLayerId = layerId || null;
+    if (mode) gizmoMode = mode;
+    syncTransformAttachment();
+  }
+
+  function focusLayer(layerId) {
+    const lg = sceneMeshes.get(layerId);
+    if (!lg || !curCamera || !curControls) return;
+    if (!lg.visible) {
+      const layer = layers.find(l => l.id === layerId);
+      if (layer) { layer.visible = true; applySettingsLive(layer); dbSaveScene(sceneKey(), layers); }
+    }
+    selectLayer(layerId, { mode: 'translate' });
+    lg.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(lg);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z, 3.0);
+    // Position camera directly in front of the parallax window looking into the 3D room
+    const front = new THREE.Vector3(0, 0, 1).applyQuaternion(lg.getWorldQuaternion(new THREE.Quaternion())).normalize();
+    const dist = radius * 1.85;
+    const endTarget = center.clone();
+    const endPos = center.clone().addScaledVector(front, dist).add(new THREE.Vector3(0, radius * 0.14, 0));
+
+    const startPos = curCamera.position.clone();
+    const startTarget = curControls.target.clone();
+    if (focusRaf) cancelAnimationFrame(focusRaf);
+    const t0 = performance.now(), dur = 420;
+    const step = now => {
+      const u = Math.min(1, (now - t0) / dur);
+      const ease = 1 - Math.pow(1 - u, 3);
+      curCamera.position.lerpVectors(startPos, endPos, ease);
+      curControls.target.lerpVectors(startTarget, endTarget, ease);
+      curControls.update();
+      if (u < 1) focusRaf = requestAnimationFrame(step);
+      else focusRaf = 0;
+    };
+    focusRaf = requestAnimationFrame(step);
+  }
+
+  function ensureGizmo() {
+    if (transformControls || !curScene || !curCamera || !curRenderer?.domElement) return;
+    transformControls = new TransformControls(curCamera, curRenderer.domElement);
+    transformControls.setSpace('world');
+    const helper = transformControls.getHelper();
+    helper.name = '_parallaxGizmo';
+    helper.userData.rta_runtime = true;
+    helper.visible = false;
+    curScene.add(helper);
+
+    transformControls.addEventListener('dragging-changed', e => {
+      if (curControls) curControls.enabled = !e.value;
+      if (!e.value && selectedLayerId) {
+        const layer = layers.find(l => l.id === selectedLayerId);
+        const lg = sceneMeshes.get(selectedLayerId);
+        if (layer && lg) {
+          const base = lg.userData.baseCenter || [0, 0, 0];
+          layer.tx = Number((lg.position.x - base[0]).toFixed(3));
+          layer.ty = Number((lg.position.y - base[1]).toFixed(3));
+          layer.tz = Number((lg.position.z - base[2]).toFixed(3));
+          layer.trot = Number(THREE.MathUtils.radToDeg(lg.rotation.y).toFixed(1));
+          layer.tsx = Number(Math.max(0.05, lg.scale.x).toFixed(3));
+          layer.tsy = Number(Math.max(0.05, lg.scale.y).toFixed(3));
+          dbSaveScene(sceneKey(), layers);
+        }
+      }
+    });
+
+    transformControls.addEventListener('objectChange', () => {
+      const lg = transformControls.object;
+      if (!lg) return;
+      // Keep OSL room aspect ratio accurate while scaling
+      const sxMul = Math.max(0.05, lg.scale.x);
+      const syMul = Math.max(0.05, lg.scale.y);
+      lg.traverse(n => {
+        if (n.isMesh && n.material?.uniforms?.uPlaneSize && n.userData.planeSize) {
+          n.material.uniforms.uPlaneSize.value.set(n.userData.planeSize[0] * sxMul, n.userData.planeSize[1] * syMul);
+        }
+      });
+    });
+
+    if (!pickBound) {
+      pickBound = true;
+      let downAt = null;
+      curRenderer.domElement.addEventListener('pointerdown', e => {
+        if (e.button === 0 && !transformControls?.dragging) downAt = [e.clientX, e.clientY];
+      });
+      curRenderer.domElement.addEventListener('pointerup', e => {
+        if (!downAt || e.button !== 0 || transformControls?.dragging) { downAt = null; return; }
+        const [x0, y0] = downAt; downAt = null;
+        if (Math.hypot(e.clientX - x0, e.clientY - y0) > 5) return;
+        if (!group.children.length || !curCamera) return;
+        const r = curRenderer.domElement.getBoundingClientRect();
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera({ x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1 }, curCamera);
+        const hits = ray.intersectObject(group, true);
+        const hit = hits.find(h => h.object?.visible && h.object?.userData?.parallaxLayerId);
+        if (hit) {
+          selectLayer(hit.object.userData.parallaxLayerId);
+        }
+      });
+      window.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && selectedLayerId && !document.querySelector('.pe-backdrop')) {
+          selectLayer(null);
+        }
+      });
+    }
+  }
+
+  function attachScene(ctx) {
+    if (!ctx) return;
+    if (ctx.isScene || ctx.isObject3D) {
+      curScene = ctx;
+    } else {
+      if (ctx.scene) curScene = ctx.scene;
+      if (ctx.camera) curCamera = ctx.camera;
+      if (ctx.renderer) curRenderer = ctx.renderer;
+      if (ctx.controls) curControls = ctx.controls;
+    }
+    if (curScene && group.parent !== curScene) curScene.add(group);
+    ensureGizmo();
+    syncTransformAttachment();
+  }
+
+  attachScene({ scene, camera, renderer, controls });
+
+  gizmoBar.querySelectorAll('[data-gmode]').forEach(btn => {
+    btn.onclick = () => {
+      const m = btn.dataset.gmode;
+      if (m === 'done') { selectLayer(null); return; }
+      gizmoMode = m;
+      syncTransformAttachment();
+    };
+  });
 
   function closeSettingsPop() {
     if (activeSettingsPop) { activeSettingsPop.remove(); activeSettingsPop = null; }
@@ -1144,6 +1353,10 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
   }
 
   async function rebuild3D() {
+    if (transformControls) {
+      transformControls.detach();
+      transformControls.getHelper().visible = false;
+    }
     for (const grp of sceneMeshes.values()) {
       group.remove(grp);
       grp.traverse(n => { if (n.isMesh) n.material?.dispose?.(); });
@@ -1154,15 +1367,34 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
       const lg = new THREE.Group();
       lg.name = 'ParallaxLayer_' + layer.name;
       lg.visible = layer.visible !== false;
-      for (const p of layer.planes || []) {
+      const list = layer.planes || [];
+      let cx = 0, cy = 0, cz = 0;
+      if (list.length) {
+        for (const p of list) {
+          cx += Number(p.x) || 0;
+          cy += Math.max(0.1, Number(p.scaleZ) || 4) * 0.5;
+          cz += Number(p.z) || 0;
+        }
+        cx /= list.length; cy /= list.length; cz /= list.length;
+      }
+      lg.userData.baseCenter = [cx, cy, cz];
+      lg.userData.parallaxLayerId = layer.id;
+
+      const tsx = Math.max(0.05, Number(layer.tsx) || 1);
+      const tsy = Math.max(0.05, Number(layer.tsy) || 1);
+      lg.position.set(cx + (Number(layer.tx) || 0), cy + (Number(layer.ty) || 0), cz + (Number(layer.tz) || 0));
+      lg.rotation.set(0, THREE.MathUtils.degToRad(Number(layer.trot) || 0), 0);
+      lg.scale.set(tsx, tsy, tsx);
+
+      for (const p of list) {
         const effSettings = layer.kind === 'preset' ? { ...defaultSettings(), ...(layer.settings || {}) } : { ...defaultSettings(), ...(p.settings || {}) };
         const sx = Math.max(0.1, Number(p.scaleX) || 6);
         const sz = Math.max(0.1, Number(p.scaleZ) || 4);
         const tex = await getSceneTex(p.mapUrl);
-        const mat = createParallaxMaterial(THREE, tex, effSettings, false, [sx, sz]);
+        const mat = createParallaxMaterial(THREE, tex, effSettings, false, [sx * tsx, sz * tsy]);
         const mesh = new THREE.Mesh(sharedGeo, mat);
         mesh.visible = p.visible !== false;
-        mesh.position.set(Number(p.x) || 0, sz * 0.5, Number(p.z) || 0);
+        mesh.position.set((Number(p.x) || 0) - cx, sz * 0.5 - cy, (Number(p.z) || 0) - cz);
         mesh.rotation.set(0, THREE.MathUtils.degToRad(Number(p.rot) || 0), 0);
         mesh.scale.set(sx, sz, 1);
         mesh.userData.parallaxLayerId = layer.id;
@@ -1172,6 +1404,8 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
       group.add(lg);
       sceneMeshes.set(layer.id, lg);
     }
+    if (selectedLayerId && !sceneMeshes.has(selectedLayerId)) selectedLayerId = null;
+    syncTransformAttachment();
   }
 
   function applySettingsLive(layer) {
@@ -1179,9 +1413,15 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
     if (!lg) return;
     lg.visible = layer.visible !== false;
     const eff = layer.kind === 'preset' ? layer.settings : (layer.planes?.[0]?.settings || layer.settings);
+    const sxMul = Math.max(0.05, lg.scale.x);
+    const syMul = Math.max(0.05, lg.scale.y);
     lg.traverse(n => {
-      if (n.isMesh && n.material?.uniforms) updateParallaxUniforms(n.material, eff, false, n.userData.planeSize);
+      if (n.isMesh && n.material?.uniforms) {
+        const ps = n.userData.planeSize ? [n.userData.planeSize[0] * sxMul, n.userData.planeSize[1] * syMul] : null;
+        updateParallaxUniforms(n.material, eff, layer.id === selectedLayerId, ps);
+      }
     });
+    if (layer.id === selectedLayerId) syncTransformAttachment();
   }
 
   function openLayerSettings(layer, anchorBtn) {
@@ -1268,20 +1508,33 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
   function renderSidebar() {
     countEl.textContent = layers.length ? `${layers.length}` : '';
     emptyEl.hidden = layers.length > 0;
+    syncGizmoBar();
     listEl.innerHTML = '';
     layers.forEach((layer, idx) => {
       const row = document.createElement('div');
-      row.className = 'pxs-row';
+      row.className = 'pxs-row' + (layer.id === selectedLayerId ? ' active' : '');
+      row.dataset.layerId = layer.id;
+      row.title = 'Click to select & move in 3D · Double-click to focus camera';
       const badge = layer.kind === 'preset' ? `Preset · ${layer.planes.length}` : 'Plane';
       row.innerHTML = `
         <button type="button" class="pe-icon-btn ${layer.visible !== false ? '' : 'off'}" data-vis title="Show / hide">${layer.visible !== false ? '👁' : '◌'}</button>
-        <span class="pxs-name" title="${layer.name}">${layer.name}</span>
+        <span class="pxs-name" title="${layer.name} (double-click to focus)">${layer.name}</span>
         <span class="pxs-badge">${badge}</span>
         <button type="button" class="pe-icon-btn" data-gear title="Parallax map settings">⚙</button>
         <button type="button" class="pe-icon-btn" data-edit title="Edit in Parallax Editor">✎</button>
         <button type="button" class="pe-icon-btn" data-rm title="Remove layer">×</button>
       `;
-      row.querySelector('[data-vis]').onclick = () => {
+      row.onclick = e => {
+        if (e.target.closest('button')) return;
+        selectLayer(layer.id === selectedLayerId ? null : layer.id);
+      };
+      row.ondblclick = e => {
+        if (e.target.closest('button')) return;
+        e.preventDefault();
+        focusLayer(layer.id);
+      };
+      row.querySelector('[data-vis]').onclick = e => {
+        e.stopPropagation();
         layer.visible = layer.visible === false;
         applySettingsLive(layer);
         dbSaveScene(sceneKey(), layers);
@@ -1291,12 +1544,15 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
         e.stopPropagation();
         openLayerSettings(layer, e.currentTarget);
       };
-      row.querySelector('[data-edit]').onclick = () => {
+      row.querySelector('[data-edit]').onclick = e => {
+        e.stopPropagation();
         closeSettingsPop();
         openParallaxEditor(THREE, { initialLayer: layer, onSave: handleSave });
       };
-      row.querySelector('[data-rm]').onclick = () => {
+      row.querySelector('[data-rm]').onclick = e => {
+        e.stopPropagation();
         closeSettingsPop();
+        if (selectedLayerId === layer.id) selectedLayerId = null;
         layers.splice(idx, 1);
         dbSaveScene(sceneKey(), layers);
         renderSidebar();
@@ -1307,10 +1563,16 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
   }
 
   function handleSave({ mode, name, planes, replaceId }) {
+    let prevTransform = null;
     if (replaceId) {
       const i = layers.findIndex(l => l.id === replaceId);
-      if (i >= 0) layers.splice(i, 1);
+      if (i >= 0) {
+        const old = layers[i];
+        prevTransform = { tx: old.tx || 0, ty: old.ty || 0, tz: old.tz || 0, trot: old.trot || 0, tsx: old.tsx || 1, tsy: old.tsy || 1 };
+        layers.splice(i, 1);
+      }
     }
+    const baseTx = prevTransform || { tx: 0, ty: 0, tz: 0, trot: 0, tsx: 1, tsy: 1 };
     if (mode === 'preset') {
       const shared = structuredClone(planes[0]?.settings || defaultSettings());
       layers.push({
@@ -1318,6 +1580,7 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
         kind: 'preset',
         name,
         visible: true,
+        ...baseTx,
         settings: shared,
         planes: planes.map(p => ({ ...p, settings: structuredClone(shared) })),
       });
@@ -1329,6 +1592,7 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
           kind: 'individual',
           name: label,
           visible: p.visible !== false,
+          ...baseTx,
           settings: structuredClone(p.settings || defaultSettings()),
           planes: [structuredClone(p)],
         });
@@ -1346,11 +1610,12 @@ export function createParallaxSection(THREE, { host, scene = null, sceneKey }) {
 
   async function reload() {
     closeSettingsPop();
+    selectedLayerId = null;
     layers = await dbLoadScene(sceneKey());
     renderSidebar();
     await rebuild3D();
   }
 
   reload();
-  return { group, attachScene, reload, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
+  return { group, attachScene, reload, selectLayer, focusLayer, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
 }
