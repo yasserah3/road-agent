@@ -66,6 +66,7 @@ import { isImportedObjectMesh, markImportedAssetRoot, markImportedSceneRoot, col
 import { createBakedLight } from './web-baked.js';
 import { setupBakedErtPanel } from './baked-ert-panel.js';
 import { setupShotsPanel } from './shots-panel.js';
+import { openHtmlExportModal, applyHtmlExportCustomizations } from './html-export-modal.js';
 import { cameraPath, recordVideo } from './web-video.js';
 import { upscaleCanvas } from './ai-upscale.js';
 import { tracerUvSets } from './web-still-render.js';
@@ -3680,11 +3681,10 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
   }
   const folderMode = !forMobile && $('#webExportMode')?.value === 'folder';
   const suggestedFile = forMobile ? (projectName + fileSuffix + '.html') : (folderMode ? (projectName + '.zip') : (projectName + '.html'));
-  let saveHandle = null;
-  if (!(forMobile && webPublish.wantsURL()) && typeof window.showSaveFilePicker === 'function') {
-    saveHandle = await pickExportSaveFile(suggestedFile);
-    if (saveHandle === 'cancelled') { status.textContent = 'Export cancelled.'; return; }
-  }
+  const exportOpts = await openHtmlExportModal({ defaultFileName: suggestedFile, modeLabel: forMobile ? 'Export Mobile Scene' : 'Export Web Scene' });
+  if (!exportOpts) { status.textContent = 'Export cancelled.'; return; }
+  const saveHandle = exportOpts.fileHandle || null;
+  const chosenFileName = exportOpts.fileName || suggestedFile;
   busy = true; webExporting = true; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   const temporary = [];
   document.getElementById('webExportSizeReport')?.remove();document.getElementById('webExportMobileDownload')?.remove();
@@ -3885,7 +3885,9 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const textureNote=bakeNote+(textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'');
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
-      const phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true}),file=projectName+fileSuffix+'.html',mb=(phone.size/1048576).toFixed(1);
+      let phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});
+      phone = new Blob([await applyHtmlExportCustomizations(await phone.text(), exportOpts)], { type: 'text/html;charset=utf-8' });
+      const file=chosenFileName||projectName+fileSuffix+'.html',mb=(phone.size/1048576).toFixed(1);
       const phoneNote=(useBake?'Baked light: used (the sun stays live). ':'')+phoneSummary(lite,phone.size);
       if(webPublish.wantsURL()){status.textContent=`Saving ${file} (${mb} MB) to the network folder…`;await webPublish.publish(phone,projectName);status.textContent=`${textureNote}Mobile page saved to the network folder (${mb} MB). Open the URL in a browser, or copy the file from the path. ${phoneNote}`;}
       else{const mode=await downloadWebHTML(phone,file,saveHandle);status.textContent=`${textureNote}Mobile page ${mode==='saved'?'saved':'downloaded'}: ${saveHandle?.name||file} (${mb} MB), one file with everything in it. Send it to the phone and open it in Chrome; it needs no network. ${phoneNote}`;}
@@ -3893,11 +3895,16 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     }
     const folder=$('#webExportMode').value==='folder';
     const mobile=withMobile;
-    const html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    let html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    if (!folder) {
+      const rep = html.exportReport;
+      html = new Blob([await applyHtmlExportCustomizations(await html.text(), exportOpts)], { type: 'text/html;charset=utf-8' });
+      html.exportReport = rep;
+    }
     // single file: the phone page is built from its own lighter state
     let phoneNote='';
-    if(!folder&&mobile){const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});lite.stillRender=stillPhone;html.mobile=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});phoneNote=' '+phoneSummary(lite,html.mobile.size);}
-    const desktopFile=projectName+'.html',mobileFile=projectName+'-mobile.html';
+    if(!folder&&mobile){const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;});lite.stillRender=stillPhone;let mobBlob=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});html.mobile=new Blob([await applyHtmlExportCustomizations(await mobBlob.text(), exportOpts)],{type:'text/html;charset=utf-8'});phoneNote=' '+phoneSummary(lite,html.mobile.size);}
+    const desktopFile=chosenFileName||projectName+'.html',mobileFile=projectName+'-mobile.html';
     const outFile=folder?projectName+'.zip':desktopFile;
     await downloadWebHTML(html,outFile,saveHandle);
     // single file: the mobile page as a second save; clicking the button opens the Explorer Save dialog too
