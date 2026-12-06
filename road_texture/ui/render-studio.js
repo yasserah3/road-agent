@@ -20,12 +20,23 @@ const RES_MAP = {
   '4k': [3840, 2160],
 };
 
-function focalToFov(focalMm, sensorHeightMm = 24) {
-  return Number((2 * Math.atan(sensorHeightMm / (2 * Math.max(8, focalMm))) * 180 / Math.PI).toFixed(1));
+const SENSOR_PRESETS = {
+  '35mm':    { label: '35mm Full Frame (36 mm)', width: 36.0 },
+  'super35': { label: 'Super 35 Cinema (24.9 mm)', width: 24.9 },
+  'apsc':    { label: 'APS-C (23.6 mm)', width: 23.6 },
+  'mft':     { label: 'Micro 4/3 (17.3 mm)', width: 17.3 },
+  'medium':  { label: 'Medium Format (44 mm)', width: 44.0 },
+  'custom':  { label: 'Custom Sensor', width: 36.0 },
+};
+
+function focalToFov(focalMm, sensorWidthMm = 36, aspect = 16 / 9) {
+  const sensorH = Math.max(6, sensorWidthMm / Math.max(0.4, aspect));
+  return Number((2 * Math.atan(sensorH / (2 * Math.max(6, focalMm))) * 180 / Math.PI).toFixed(1));
 }
-function fovToFocal(fovDeg, sensorHeightMm = 24) {
+function fovToFocal(fovDeg, sensorWidthMm = 36, aspect = 16 / 9) {
+  const sensorH = Math.max(6, sensorWidthMm / Math.max(0.4, aspect));
   const rad = Math.max(5, Math.min(140, fovDeg)) * Math.PI / 180;
-  return Number((sensorHeightMm / (2 * Math.tan(rad / 2))).toFixed(1));
+  return Number((sensorH / (2 * Math.tan(rad / 2))).toFixed(1));
 }
 
 function defaultCameraData(index = 1) {
@@ -35,16 +46,46 @@ function defaultCameraData(index = 1) {
     visible: true,
     pos: [12, 5, 16],
     quat: [0, 0, 0, 1],
-    fov: 45,
-    focal: fovToFocal(45),
+    // Film / Sensor
+    sensorPreset: '35mm',
+    sensorWidth: 36.0,
+    sensorFit: 'auto', // 'auto' | 'horizontal' | 'vertical'
     aspect: '16:9',
-    near: 0.2,
-    far: 2000,
-    exposure: 0,
+    // Lens & POV
+    camType: 'perspective', // 'perspective' | 'orthographic'
+    fov: 45,
+    focal: fovToFocal(45, 36, 16 / 9),
+    zoom: 1.0,
+    shiftX: 0, // %
+    shiftY: 0, // %
+    tiltX: 0,
+    tiltY: 0,
+    autoVerticalTilt: false,
+    distortionType: 'none', // 'none' | 'cubic'
+    distortionAmt: 0,
+    // Depth of Field & Bokeh
     dof: false,
     fstop: 4.0,
     focusDist: 18,
+    apertureShape: 'circular', // 'circular' | 'bladed'
+    blades: 7,
+    bladeRotation: 0,
+    anisotropy: 0,
+    opticalVignetting: 0,
+    // Exposure, Shutter & Vignetting
+    exposure: 0,
+    iso: 100,
+    whiteBalance: 6500,
+    shutter: '1/125',
+    motionBlur: false,
+    vignetting: false,
+    vignetteAmt: 0.35,
+    // Clipping & Viewport Display
+    near: 0.2,
+    far: 2000,
     showFrustum: true,
+    showSafeAreas: false,
+    passepartout: 0.5,
   };
 }
 
@@ -255,6 +296,99 @@ function ensureStyles() {
       color: #fff; box-shadow: var(--glow);
     }
     .rs-btn.warn { border-color: rgba(251,191,36,.55); color: #fde68a; background: rgba(251,191,36,.12); }
+
+    #renderStudioPanel .rs-icon-btn.cam-active {
+      background: var(--grad-btn, linear-gradient(135deg,#4f46e5,#0e7490));
+      border-color: #22d3ee; color: #fff; box-shadow: 0 0 12px rgba(34,211,238,.45);
+    }
+    .rs-cam-sec {
+      border: 1px solid var(--line, #243049); border-radius: 8px; background: rgba(11,17,32,.48); overflow: hidden;
+    }
+    .rs-cam-sec > summary {
+      list-style: none; cursor: pointer; padding: 6px 9px; font-size: 11.5px; font-weight: 600;
+      color: var(--blue-ink, #a5b4fc); background: rgba(24,34,58,.6);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .rs-cam-sec > summary::-webkit-details-marker { display: none; }
+    .rs-cam-sec > summary::after { content: "▸"; font-size: 10px; color: var(--muted, #94a3b8); }
+    .rs-cam-sec[open] > summary::after { content: "▾"; color: var(--blue-ink, #a5b4fc); }
+    .rs-cam-sec-b { padding: 8px 9px; display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--line, #243049); }
+
+    /* Top-left 3D Viewport HUD (View/Camera dropdown + Split 1/2/3/4) */
+    #rsViewportHud {
+      position: absolute; left: 12px; top: 12px; z-index: 25;
+      display: flex; align-items: center; gap: 6px; padding: 4px 6px;
+      background: rgba(11, 17, 32, 0.84); border: 1px solid var(--line, #243049);
+      border-radius: 10px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 8px 24px rgba(2,6,23,.55);
+      font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif;
+    }
+    #rsViewportHud select, .rs-pane-hud select {
+      background: var(--field, #0c1427); border: 1px solid var(--line, #243049);
+      border-radius: 7px; color: var(--ink, #e2e8f0); padding: 4px 8px;
+      font-size: 12px; font-weight: 550; cursor: pointer; color-scheme: dark;
+    }
+    #rsViewportHud select:focus, .rs-pane-hud select:focus { outline: none; border-color: #818cf8; }
+    #rsViewportHud select option, #rsViewportHud select optgroup,
+    .rs-pane-hud select option, .rs-pane-hud select optgroup {
+      background: var(--panel, #111a2e); color: var(--ink, #e2e8f0);
+    }
+    .rs-split-grp {
+      display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+      border-radius: 7px; background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+    }
+    .rs-split-btn {
+      width: 24px; height: 24px; padding: 0; border-radius: 5px; border: 1px solid transparent;
+      background: transparent; color: var(--muted, #94a3b8); font-size: 11.5px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .rs-split-btn:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); }
+    .rs-split-btn.active {
+      background: var(--sel-bg, rgba(129,140,248,.24));
+      border-color: var(--sel-line, #a5b4fc); color: #fff;
+    }
+
+    /* Camera Perspective Safe-Area / Passepartout Overlay */
+    .rs-cam-overlay {
+      position: absolute; inset: 0; z-index: 15; pointer-events: none;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .rs-safe-box {
+      position: relative; width: 88%; height: 84%;
+      border: 1.5px solid rgba(34, 211, 238, 0.55); border-radius: 2px;
+      box-shadow: 0 0 0 9999px rgba(5, 8, 18, var(--rs-pass, 0.45));
+    }
+    .rs-safe-title {
+      position: absolute; inset: 7%; border: 1px dashed rgba(165, 180, 252, 0.5);
+    }
+    .rs-cam-pill {
+      position: absolute; top: 8px; right: 10px; padding: 3px 8px; border-radius: 999px;
+      background: rgba(11,17,32,.82); border: 1px solid rgba(34,211,238,.55);
+      color: #67e8f9; font-size: 11px; font-weight: 600;
+    }
+
+    /* Multi-Pane Split Viewport Grid (2, 3, 4 windows) */
+    .rs-split-grid {
+      position: absolute; inset: 0; z-index: 20; background: #070b14;
+      display: grid; gap: 3px; padding: 0;
+    }
+    .rs-split-grid.n2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
+    .rs-split-grid.n3 { grid-template-columns: 1.25fr 1fr; grid-template-rows: 1fr 1fr; }
+    .rs-split-grid.n3 .rs-pane:first-child { grid-row: 1 / span 2; }
+    .rs-split-grid.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+    .rs-pane {
+      position: relative; overflow: hidden; background: #0b1120;
+      border: 1.5px solid var(--line, #243049); cursor: grab;
+    }
+    .rs-pane:active { cursor: grabbing; }
+    .rs-pane.active { border-color: var(--sel-line, #a5b4fc); }
+    .rs-pane canvas { width: 100%; height: 100%; display: block; }
+    .rs-pane-hud {
+      position: absolute; left: 8px; top: 8px; z-index: 5;
+      display: flex; align-items: center; gap: 5px;
+    }
+    .rs-split-grid .rs-pane:first-child .rs-pane-hud { left: 132px; top: 12px; }
   `;
   document.head.appendChild(st);
 }
@@ -352,6 +486,9 @@ export function createRenderStudio(THREE, {
   let transformControls = null;
   let pickBound = false;
   let selectedCamId = null;
+  let activeCamViewId = null;
+  let savedSystemView = null;
+  let camOverlayEl = null;
   let gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale'
   let scaleDragStartFov = null;
   let activePop = null;
@@ -361,6 +498,14 @@ export function createRenderStudio(THREE, {
 
   // Active video recordings: vidId -> { recorder, chunks, canvas, ctx, raf, paused, startMs, elapsedMs, renderCam, target, stream }
   const activeRecs = new Map();
+
+  // Viewport HUD & Split-View state (initialized below after panel wiring)
+  let vpHudEl = null;
+  let vpViewSelect = null;
+  let splitCount = 1;
+  let splitGridEl = null;
+  let splitPanes = [];
+  let splitRaf = 0;
 
   // Build Render panel UI inside #renderStudioPanel
   if (panel) {
@@ -487,6 +632,8 @@ export function createRenderStudio(THREE, {
   function syncCamSelectionUI() {
     camListEl?.querySelectorAll('.rs-row').forEach(r => {
       r.classList.toggle('active', r.dataset.camId === selectedCamId);
+      const pvBtn = r.querySelector('[data-camview]');
+      if (pvBtn) pvBtn.classList.toggle('cam-active', r.dataset.camId === activeCamViewId);
     });
     for (const [id, rig] of rigById) setFrustumHighlight(rig, id === selectedCamId);
     syncGizmoBar();
@@ -495,7 +642,7 @@ export function createRenderStudio(THREE, {
   function syncCameraGizmo() {
     if (!transformControls) return;
     const rig = selectedCamId ? rigById.get(selectedCamId) : null;
-    if (rig && rig.visible && rig.parent === camGroup && camGroup.parent === curScene) {
+    if (rig && rig.visible && rig.parent === camGroup && camGroup.parent === curScene && selectedCamId !== activeCamViewId) {
       transformControls.setMode(gizmoMode);
       transformControls.attach(rig);
       transformControls.getHelper().visible = true;
@@ -511,17 +658,114 @@ export function createRenderStudio(THREE, {
     syncCameraGizmo();
   }
 
-  function viewThroughCamera(camData) {
+  function updateCamOverlay(camData) {
+    const host = document.getElementById('view3d');
+    if (!host) return;
+    if (!camData) {
+      if (camOverlayEl) { camOverlayEl.remove(); camOverlayEl = null; }
+      return;
+    }
+    if (!camOverlayEl) {
+      camOverlayEl = document.createElement('div');
+      camOverlayEl.className = 'rs-cam-overlay';
+      host.appendChild(camOverlayEl);
+    }
+    const pass = Math.max(0, Math.min(0.95, Number(camData.passepartout ?? 0.5)));
+    camOverlayEl.innerHTML = `
+      ${camData.showSafeAreas ? `<div class="rs-safe-box" style="--rs-pass:${pass}"><div class="rs-safe-title"></div></div>` : ''}
+      <div class="rs-cam-pill">🎥 ${camData.name.replace(/</g, '&lt;')} · ${Math.round(camData.focal || 29)}mm (${camData.fov || 45}°)</div>
+    `;
+  }
+
+  function applyCamDataToViewport(camData) {
     if (!camData || !curCamera || !curControls) return;
     captureRigTransform(camData);
     const pos = new THREE.Vector3(...camData.pos);
     const q = new THREE.Quaternion(...camData.quat).normalize();
+    if (camData.autoVerticalTilt) {
+      const eu = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      eu.x = 0; eu.z = 0;
+      q.setFromEuler(eu);
+    }
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
     curCamera.position.copy(pos);
     curCamera.fov = camData.fov || 45;
+    curCamera.zoom = Math.max(0.2, Math.min(8, Number(camData.zoom) || 1));
+    curCamera.near = Math.max(0.05, Number(camData.near) || 0.2);
+    curCamera.far = Math.max(50, Number(camData.far) || 2000);
+    const sx = Number(camData.shiftX) || 0;
+    const sy = Number(camData.shiftY) || 0;
+    const dom = curRenderer?.domElement;
+    if ((sx !== 0 || sy !== 0) && dom && dom.clientWidth && dom.clientHeight) {
+      const w = dom.clientWidth, h = dom.clientHeight;
+      curCamera.setViewOffset(w, h, -(sx / 100) * w, (sy / 100) * h, w, h);
+    } else {
+      curCamera.clearViewOffset();
+    }
     curCamera.updateProjectionMatrix();
     curControls.target.copy(pos).addScaledVector(forward, Math.max(4, camData.focusDist || 15));
     curControls.update();
+    updateCamOverlay(camData);
+  }
+
+  function enterCameraView(camData) {
+    if (!camData || !curCamera || !curControls) return;
+    // Restore previous active camera's rig if switching directly between two cameras
+    if (activeCamViewId && activeCamViewId !== camData.id) {
+      const prevCam = state.cameras.find(c => c.id === activeCamViewId);
+      const prevRig = rigById.get(activeCamViewId);
+      if (prevRig && prevCam) prevRig.visible = prevCam.visible !== false;
+    }
+    if (!savedSystemView) {
+      savedSystemView = {
+        pos: curCamera.position.clone(),
+        target: curControls.target.clone(),
+        fov: curCamera.fov,
+        zoom: curCamera.zoom || 1,
+        near: curCamera.near,
+        far: curCamera.far,
+      };
+    }
+    activeCamViewId = camData.id;
+    const rig = rigById.get(camData.id);
+    if (rig) rig.visible = false;
+    applyCamDataToViewport(camData);
+    syncCameraGizmo();
+    syncViewportHudOptions();
+    if (vpViewSelect) vpViewSelect.value = `cam:${camData.id}`;
+  }
+
+  function exitCameraView() {
+    if (!activeCamViewId) return;
+    const prevCam = state.cameras.find(c => c.id === activeCamViewId);
+    const prevRig = rigById.get(activeCamViewId);
+    if (prevRig && prevCam) prevRig.visible = prevCam.visible !== false;
+    activeCamViewId = null;
+    updateCamOverlay(null);
+    if (savedSystemView && curCamera && curControls) {
+      curCamera.position.copy(savedSystemView.pos);
+      curCamera.fov = savedSystemView.fov;
+      curCamera.zoom = savedSystemView.zoom;
+      curCamera.near = savedSystemView.near;
+      curCamera.far = savedSystemView.far;
+      curCamera.clearViewOffset();
+      curCamera.updateProjectionMatrix();
+      curControls.target.copy(savedSystemView.target);
+      curControls.update();
+    }
+    savedSystemView = null;
+    syncCameraGizmo();
+    if (vpViewSelect) vpViewSelect.value = 'perspective';
+  }
+
+  function toggleCameraView(camData) {
+    if (!camData) return;
+    if (activeCamViewId === camData.id) exitCameraView();
+    else enterCameraView(camData);
+  }
+
+  function viewThroughCamera(camData) {
+    enterCameraView(camData);
   }
 
   function matchCameraToViewport(camData) {
@@ -538,7 +782,7 @@ export function createRenderStudio(THREE, {
       Number(curCamera.quaternion.w.toFixed(6)),
     ];
     camData.fov = Number((curCamera.fov || 45).toFixed(1));
-    camData.focal = fovToFocal(camData.fov);
+    camData.focal = fovToFocal(camData.fov, camData.sensorWidth || 36, ASPECT_MAP[camData.aspect] || 16 / 9);
     const rig = rigById.get(camData.id);
     if (rig) {
       rig.position.set(...camData.pos);
@@ -556,9 +800,32 @@ export function createRenderStudio(THREE, {
       return c;
     }
     captureRigTransform(camData);
-    const c = new THREE.PerspectiveCamera(camData.fov || 45, width / height, Math.max(0.05, camData.near || 0.2), Math.max(50, camData.far || 2000));
+    const near = Math.max(0.05, camData.near || 0.2);
+    const far = Math.max(50, camData.far || 2000);
+    let c;
+    if (camData.camType === 'orthographic') {
+      const dist = Math.max(5, camData.focusDist || 18);
+      const halfH = Math.tan(THREE.MathUtils.degToRad((camData.fov || 45) * 0.5)) * dist / Math.max(0.2, camData.zoom || 1);
+      const halfW = halfH * (width / height);
+      c = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, near, far);
+    } else {
+      c = new THREE.PerspectiveCamera(camData.fov || 45, width / height, near, far);
+      c.zoom = Math.max(0.2, Math.min(8, Number(camData.zoom) || 1));
+    }
     c.position.set(...camData.pos);
-    c.quaternion.set(...camData.quat).normalize();
+    const q = new THREE.Quaternion(...camData.quat).normalize();
+    if (camData.autoVerticalTilt) {
+      const eu = new THREE.Euler().setFromQuaternion(q, 'YXZ');
+      eu.x = 0; eu.z = 0;
+      q.setFromEuler(eu);
+    }
+    c.quaternion.copy(q);
+    const sx = Number(camData.shiftX) || 0;
+    const sy = Number(camData.shiftY) || 0;
+    if ((sx !== 0 || sy !== 0) && c.setViewOffset) {
+      c.setViewOffset(width, height, -(sx / 100) * width, (sy / 100) * height, width, height);
+    }
+    c.updateProjectionMatrix();
     c.updateMatrixWorld(true);
     return c;
   }
@@ -576,6 +843,7 @@ export function createRenderStudio(THREE, {
       sel.innerHTML = optsHtml;
       if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
     });
+    syncViewportHudOptions();
   }
 
   function rebuildCameraRigs() {
@@ -588,7 +856,7 @@ export function createRenderStudio(THREE, {
 
     for (const camData of state.cameras) {
       const rig = buildCameraRig(THREE, camData);
-      rig.visible = camData.visible !== false;
+      rig.visible = (camData.visible !== false) && (camData.id !== activeCamViewId);
       rig.position.set(...(camData.pos || [12, 5, 16]));
       if (Array.isArray(camData.quat) && camData.quat.length === 4) {
         rig.quaternion.set(...camData.quat).normalize();
@@ -597,6 +865,7 @@ export function createRenderStudio(THREE, {
       rigById.set(camData.id, rig);
     }
     if (selectedCamId && !rigById.has(selectedCamId)) selectedCamId = null;
+    if (activeCamViewId && !rigById.has(activeCamViewId)) exitCameraView();
     syncCameraGizmo();
     syncCameraDropdowns();
   }
@@ -615,7 +884,7 @@ export function createRenderStudio(THREE, {
         Number(curCamera.quaternion.w.toFixed(6)),
       ];
       camData.fov = Number((curCamera.fov || 45).toFixed(1));
-      camData.focal = fovToFocal(camData.fov);
+      camData.focal = fovToFocal(camData.fov, camData.sensorWidth, ASPECT_MAP[camData.aspect] || 16 / 9);
     }
     state.cameras.push(camData);
     selectedCamId = camData.id;
@@ -651,49 +920,169 @@ export function createRenderStudio(THREE, {
     closePop();
     const pop = document.createElement('div');
     pop.className = 'rs-pop';
+    pop.style.width = '312px';
     const r = anchorBtn.getBoundingClientRect();
-    pop.style.left = Math.min(window.innerWidth - 320, Math.max(12, r.right + 10)) + 'px';
-    pop.style.top = Math.min(window.innerHeight - 480, Math.max(12, r.top - 24)) + 'px';
+    pop.style.left = Math.min(window.innerWidth - 332, Math.max(12, r.right + 10)) + 'px';
+    pop.style.top = Math.max(14, Math.min(window.innerHeight - 620, r.top - 120)) + 'px';
+    pop.style.maxHeight = 'calc(100vh - 28px)';
+
+    const inThisCam = activeCamViewId === camData.id;
+    const sw = camData.sensorWidth || 36;
+    const asp = ASPECT_MAP[camData.aspect] || (16 / 9);
 
     pop.innerHTML = `
       <div class="rs-pop-hdr">
-        <span>Camera Settings · ${camData.name}</span>
+        <span>Physical Camera · ${camData.name}</span>
         <button type="button" class="rs-icon-btn" data-close>×</button>
       </div>
       <div class="rs-field"><label>Camera Name</label><input type="text" data-c="name" value="${camData.name.replace(/"/g, '&quot;')}"></div>
-      <div class="rs-field">
-        <div class="rs-field-row"><span>Focal Length (mm)</span><span class="rs-val" data-cv="focal">${camData.focal} mm</span></div>
-        <input type="range" min="14" max="200" step="1" value="${camData.focal}" data-c="focal">
-      </div>
-      <div class="rs-field">
-        <div class="rs-field-row"><span>Field of View (°)</span><span class="rs-val" data-cv="fov">${camData.fov}°</span></div>
-        <input type="range" min="12" max="110" step="0.5" value="${camData.fov}" data-c="fov">
-      </div>
-      <div class="rs-field">
-        <label>Aspect Ratio</label>
-        <select data-c="aspect">
-          ${Object.keys(ASPECT_MAP).map(k => `<option value="${k}" ${camData.aspect === k ? 'selected' : ''}>${k}</option>`).join('')}
-        </select>
-      </div>
-      <div class="rs-grid-2">
-        <div class="rs-field"><label>Near Clip (m)</label><input type="number" step="0.1" min="0.05" value="${camData.near}" data-c="near"></div>
-        <div class="rs-field"><label>Far Clip (m)</label><input type="number" step="50" min="50" value="${camData.far}" data-c="far"></div>
-      </div>
-      <div class="rs-field">
-        <div class="rs-field-row"><span>Exposure Offset</span><span class="rs-val" data-cv="exposure">${Number(camData.exposure || 0).toFixed(2)} EV</span></div>
-        <input type="range" min="-2" max="2" step="0.05" value="${camData.exposure || 0}" data-c="exposure">
-      </div>
-      <div class="rs-grid-2">
-        <label class="rs-check"><input type="checkbox" data-c="dof" ${camData.dof ? 'checked' : ''}> Depth of Field</label>
-        <label class="rs-check"><input type="checkbox" data-c="showFrustum" ${camData.showFrustum !== false ? 'checked' : ''}> Show Frustum</label>
-      </div>
-      <div class="rs-grid-2">
-        <div class="rs-field"><label>Aperture (f-stop)</label><input type="number" step="0.5" min="1.2" max="22" value="${camData.fstop || 4}" data-c="fstop"></div>
-        <div class="rs-field"><label>Focus Dist (m)</label><input type="number" step="1" min="1" value="${camData.focusDist || 18}" data-c="focusDist"></div>
-      </div>
+
+      <details class="rs-cam-sec" open>
+        <summary>Film &amp; Sensor</summary>
+        <div class="rs-cam-sec-b">
+          <div class="rs-field">
+            <label>Sensor Preset</label>
+            <select data-c="sensorPreset">
+              ${Object.entries(SENSOR_PRESETS).map(([k, v]) => `<option value="${k}" ${(camData.sensorPreset || '35mm') === k ? 'selected' : ''}>${v.label}</option>`).join('')}
+            </select>
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field"><label>Sensor Width (mm)</label><input type="number" step="0.1" min="8" max="70" value="${sw}" data-c="sensorWidth"></div>
+            <div class="rs-field">
+              <label>Sensor Fit</label>
+              <select data-c="sensorFit">
+                <option value="auto" ${(camData.sensorFit || 'auto') === 'auto' ? 'selected' : ''}>Auto</option>
+                <option value="horizontal" ${camData.sensorFit === 'horizontal' ? 'selected' : ''}>Horizontal</option>
+                <option value="vertical" ${camData.sensorFit === 'vertical' ? 'selected' : ''}>Vertical</option>
+              </select>
+            </div>
+          </div>
+          <div class="rs-field">
+            <label>Aspect Ratio</label>
+            <select data-c="aspect">
+              ${Object.keys(ASPECT_MAP).map(k => `<option value="${k}" ${camData.aspect === k ? 'selected' : ''}>${k}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      </details>
+
+      <details class="rs-cam-sec" open>
+        <summary>Lens &amp; POV</summary>
+        <div class="rs-cam-sec-b">
+          <div class="rs-grid-2">
+            <div class="rs-field">
+              <label>Camera Type</label>
+              <select data-c="camType">
+                <option value="perspective" ${(camData.camType || 'perspective') === 'perspective' ? 'selected' : ''}>Perspective</option>
+                <option value="orthographic" ${camData.camType === 'orthographic' ? 'selected' : ''}>Orthographic</option>
+              </select>
+            </div>
+            <div class="rs-field"><label>Zoom Factor</label><input type="number" step="0.05" min="0.2" max="8" value="${camData.zoom || 1}" data-c="zoom"></div>
+          </div>
+          <div class="rs-field">
+            <div class="rs-field-row"><span>Focal Length (mm)</span><span class="rs-val" data-cv="focal">${camData.focal} mm</span></div>
+            <input type="range" min="10" max="250" step="1" value="${camData.focal}" data-c="focal">
+          </div>
+          <div class="rs-field">
+            <div class="rs-field-row"><span>POV / Field of View (°)</span><span class="rs-val" data-cv="fov">${camData.fov}°</span></div>
+            <input type="range" min="10" max="125" step="0.5" value="${camData.fov}" data-c="fov">
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field"><label>Lens Shift X (%)</label><input type="number" step="1" min="-50" max="50" value="${camData.shiftX || 0}" data-c="shiftX"></div>
+            <div class="rs-field"><label>Lens Shift Y (%)</label><input type="number" step="1" min="-50" max="50" value="${camData.shiftY || 0}" data-c="shiftY"></div>
+          </div>
+          <label class="rs-check"><input type="checkbox" data-c="autoVerticalTilt" ${camData.autoVerticalTilt ? 'checked' : ''}> Auto Vertical Tilt Correction (2-Point)</label>
+          <div class="rs-grid-2">
+            <div class="rs-field">
+              <label>Lens Distortion</label>
+              <select data-c="distortionType">
+                <option value="none" ${(camData.distortionType || 'none') === 'none' ? 'selected' : ''}>None</option>
+                <option value="cubic" ${camData.distortionType === 'cubic' ? 'selected' : ''}>Cubic</option>
+              </select>
+            </div>
+            <div class="rs-field"><label>Distortion Amt</label><input type="number" step="0.05" min="-1" max="1" value="${camData.distortionAmt || 0}" data-c="distortionAmt"></div>
+          </div>
+        </div>
+      </details>
+
+      <details class="rs-cam-sec">
+        <summary>Depth of Field &amp; Bokeh</summary>
+        <div class="rs-cam-sec-b">
+          <label class="rs-check"><input type="checkbox" data-c="dof" ${camData.dof ? 'checked' : ''}> Enable Depth of Field</label>
+          <div class="rs-grid-2">
+            <div class="rs-field"><label>Aperture (f-stop)</label><input type="number" step="0.2" min="1.0" max="32" value="${camData.fstop || 4}" data-c="fstop"></div>
+            <div class="rs-field"><label>Focus Distance (m)</label><input type="number" step="0.5" min="0.5" value="${camData.focusDist || 18}" data-c="focusDist"></div>
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field">
+              <label>Aperture Shape</label>
+              <select data-c="apertureShape">
+                <option value="circular" ${(camData.apertureShape || 'circular') === 'circular' ? 'selected' : ''}>Circular</option>
+                <option value="bladed" ${camData.apertureShape === 'bladed' ? 'selected' : ''}>Bladed</option>
+              </select>
+            </div>
+            <div class="rs-field"><label>Blades</label><input type="number" step="1" min="3" max="16" value="${camData.blades || 7}" data-c="blades"></div>
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field"><label>Rotation (°)</label><input type="number" step="5" min="-180" max="180" value="${camData.bladeRotation || 0}" data-c="bladeRotation"></div>
+            <div class="rs-field"><label>Anisotropy</label><input type="number" step="0.05" min="-1" max="1" value="${camData.anisotropy || 0}" data-c="anisotropy"></div>
+          </div>
+          <div class="rs-field">
+            <div class="rs-field-row"><span>Optical Vignetting</span><span class="rs-val" data-cv="opticalVignetting">${Number(camData.opticalVignetting || 0).toFixed(2)}</span></div>
+            <input type="range" min="0" max="1" step="0.05" value="${camData.opticalVignetting || 0}" data-c="opticalVignetting">
+          </div>
+        </div>
+      </details>
+
+      <details class="rs-cam-sec">
+        <summary>Exposure, Shutter &amp; Vignetting</summary>
+        <div class="rs-cam-sec-b">
+          <div class="rs-field">
+            <div class="rs-field-row"><span>Exposure Offset</span><span class="rs-val" data-cv="exposure">${Number(camData.exposure || 0).toFixed(2)} EV</span></div>
+            <input type="range" min="-3" max="3" step="0.05" value="${camData.exposure || 0}" data-c="exposure">
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field"><label>Target ISO</label><input type="number" step="50" min="50" max="6400" value="${camData.iso || 100}" data-c="iso"></div>
+            <div class="rs-field"><label>White Balance (K)</label><input type="number" step="100" min="2500" max="10000" value="${camData.whiteBalance || 6500}" data-c="whiteBalance"></div>
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field">
+              <label>Shutter Speed</label>
+              <select data-c="shutter">
+                ${['1/30','1/60','1/125','1/250','1/500','1/1000','1/2000'].map(s => `<option value="${s}" ${(camData.shutter || '1/125') === s ? 'selected' : ''}>${s} s</option>`).join('')}
+              </select>
+            </div>
+            <label class="rs-check" style="align-self:end;padding-bottom:6px"><input type="checkbox" data-c="motionBlur" ${camData.motionBlur ? 'checked' : ''}> Motion Blur</label>
+          </div>
+          <label class="rs-check"><input type="checkbox" data-c="vignetting" ${camData.vignetting ? 'checked' : ''}> Enable Vignetting</label>
+          <div class="rs-field">
+            <div class="rs-field-row"><span>Vignetting Amount</span><span class="rs-val" data-cv="vignetteAmt">${Number(camData.vignetteAmt ?? 0.35).toFixed(2)}</span></div>
+            <input type="range" min="0" max="1" step="0.05" value="${camData.vignetteAmt ?? 0.35}" data-c="vignetteAmt">
+          </div>
+        </div>
+      </details>
+
+      <details class="rs-cam-sec">
+        <summary>Clipping &amp; Viewport Display</summary>
+        <div class="rs-cam-sec-b">
+          <div class="rs-grid-2">
+            <div class="rs-field"><label>Clip Start (m)</label><input type="number" step="0.1" min="0.05" value="${camData.near || 0.2}" data-c="near"></div>
+            <div class="rs-field"><label>Clip End (m)</label><input type="number" step="50" min="50" value="${camData.far || 2000}" data-c="far"></div>
+          </div>
+          <div class="rs-grid-2">
+            <label class="rs-check"><input type="checkbox" data-c="showFrustum" ${camData.showFrustum !== false ? 'checked' : ''}> Show Frustum</label>
+            <label class="rs-check"><input type="checkbox" data-c="showSafeAreas" ${camData.showSafeAreas ? 'checked' : ''}> Safe Areas</label>
+          </div>
+          <div class="rs-field">
+            <div class="rs-field-row"><span>Passepartout</span><span class="rs-val" data-cv="passepartout">${Math.round((camData.passepartout ?? 0.5) * 100)}%</span></div>
+            <input type="range" min="0" max="0.95" step="0.05" value="${camData.passepartout ?? 0.5}" data-c="passepartout">
+          </div>
+        </div>
+      </details>
+
       <div class="rs-grid-2" style="padding-top:4px">
         <button type="button" class="rs-btn" data-match-vp>Match Viewport</button>
-        <button type="button" class="rs-btn primary" data-view-cam>Look Through</button>
+        <button type="button" class="rs-btn primary" data-view-cam>${inThisCam ? 'Exit Camera' : 'Enter Camera'}</button>
       </div>
     `;
     document.body.appendChild(pop);
@@ -702,46 +1091,101 @@ export function createRenderStudio(THREE, {
     const refreshRig = () => {
       const rig = rigById.get(camData.id);
       if (rig) updateCameraFrustum(THREE, rig, camData);
+      if (activeCamViewId === camData.id) applyCamDataToViewport(camData);
       persist();
       renderCameraList();
       syncCameraDropdowns();
       renderVideoList();
     };
 
-    pop.querySelector('[data-c="name"]').oninput = e => {
-      camData.name = e.target.value.trim() || 'Camera';
-      persist(); renderCameraList(); syncCameraDropdowns(); renderVideoList();
-    };
-    pop.querySelector('[data-c="focal"]').oninput = e => {
-      camData.focal = Number(e.target.value);
-      camData.fov = focalToFov(camData.focal);
+    const syncFovFromFocal = () => {
+      const curAsp = ASPECT_MAP[camData.aspect] || asp;
+      camData.fov = focalToFov(camData.focal, camData.sensorWidth || 36, curAsp);
       pop.querySelector('[data-cv="focal"]').textContent = `${camData.focal} mm`;
       pop.querySelector('[data-cv="fov"]').textContent = `${camData.fov}°`;
       pop.querySelector('[data-c="fov"]').value = camData.fov;
       refreshRig();
     };
+
+    pop.querySelector('[data-c="name"]').oninput = e => {
+      camData.name = e.target.value.trim() || 'Camera';
+      if (activeCamViewId === camData.id) updateCamOverlay(camData);
+      persist(); renderCameraList(); syncCameraDropdowns(); renderVideoList();
+    };
+    pop.querySelector('[data-c="sensorPreset"]').onchange = e => {
+      camData.sensorPreset = e.target.value;
+      const preset = SENSOR_PRESETS[camData.sensorPreset];
+      if (preset && camData.sensorPreset !== 'custom') {
+        camData.sensorWidth = preset.width;
+        pop.querySelector('[data-c="sensorWidth"]').value = preset.width;
+      }
+      syncFovFromFocal();
+    };
+    pop.querySelector('[data-c="sensorWidth"]').oninput = e => {
+      camData.sensorWidth = Math.max(8, Math.min(70, Number(e.target.value) || 36));
+      camData.sensorPreset = 'custom';
+      pop.querySelector('[data-c="sensorPreset"]').value = 'custom';
+      syncFovFromFocal();
+    };
+    pop.querySelector('[data-c="sensorFit"]').onchange = e => { camData.sensorFit = e.target.value; refreshRig(); };
+    pop.querySelector('[data-c="aspect"]').onchange = e => { camData.aspect = e.target.value; syncFovFromFocal(); };
+    pop.querySelector('[data-c="camType"]').onchange = e => { camData.camType = e.target.value; refreshRig(); };
+    pop.querySelector('[data-c="zoom"]').oninput = e => { camData.zoom = Math.max(0.2, Math.min(8, Number(e.target.value) || 1)); refreshRig(); };
+    pop.querySelector('[data-c="focal"]').oninput = e => { camData.focal = Number(e.target.value); syncFovFromFocal(); };
     pop.querySelector('[data-c="fov"]').oninput = e => {
       camData.fov = Number(e.target.value);
-      camData.focal = fovToFocal(camData.fov);
+      camData.focal = fovToFocal(camData.fov, camData.sensorWidth || 36, ASPECT_MAP[camData.aspect] || 16 / 9);
       pop.querySelector('[data-cv="fov"]').textContent = `${camData.fov}°`;
       pop.querySelector('[data-cv="focal"]').textContent = `${camData.focal} mm`;
       pop.querySelector('[data-c="focal"]').value = camData.focal;
       refreshRig();
     };
-    pop.querySelector('[data-c="aspect"]').onchange = e => { camData.aspect = e.target.value; refreshRig(); };
-    pop.querySelector('[data-c="near"]').oninput = e => { camData.near = Math.max(0.05, Number(e.target.value) || 0.2); persist(); };
-    pop.querySelector('[data-c="far"]').oninput = e => { camData.far = Math.max(50, Number(e.target.value) || 2000); persist(); };
+    pop.querySelector('[data-c="shiftX"]').oninput = e => { camData.shiftX = Number(e.target.value) || 0; refreshRig(); };
+    pop.querySelector('[data-c="shiftY"]').oninput = e => { camData.shiftY = Number(e.target.value) || 0; refreshRig(); };
+    pop.querySelector('[data-c="autoVerticalTilt"]').onchange = e => { camData.autoVerticalTilt = e.target.checked; refreshRig(); };
+    pop.querySelector('[data-c="distortionType"]').onchange = e => { camData.distortionType = e.target.value; persist(); };
+    pop.querySelector('[data-c="distortionAmt"]').oninput = e => { camData.distortionAmt = Number(e.target.value) || 0; persist(); };
+    pop.querySelector('[data-c="dof"]').onchange = e => { camData.dof = e.target.checked; persist(); };
+    pop.querySelector('[data-c="fstop"]').oninput = e => { camData.fstop = Math.max(1.0, Number(e.target.value) || 4); persist(); };
+    pop.querySelector('[data-c="focusDist"]').oninput = e => { camData.focusDist = Math.max(0.5, Number(e.target.value) || 18); refreshRig(); };
+    pop.querySelector('[data-c="apertureShape"]').onchange = e => { camData.apertureShape = e.target.value; persist(); };
+    pop.querySelector('[data-c="blades"]').oninput = e => { camData.blades = Math.max(3, Math.min(16, Number(e.target.value) || 7)); persist(); };
+    pop.querySelector('[data-c="bladeRotation"]').oninput = e => { camData.bladeRotation = Number(e.target.value) || 0; persist(); };
+    pop.querySelector('[data-c="anisotropy"]').oninput = e => { camData.anisotropy = Number(e.target.value) || 0; persist(); };
+    pop.querySelector('[data-c="opticalVignetting"]').oninput = e => {
+      camData.opticalVignetting = Number(e.target.value) || 0;
+      pop.querySelector('[data-cv="opticalVignetting"]').textContent = camData.opticalVignetting.toFixed(2);
+      persist();
+    };
     pop.querySelector('[data-c="exposure"]').oninput = e => {
       camData.exposure = Number(e.target.value);
       pop.querySelector('[data-cv="exposure"]').textContent = `${camData.exposure.toFixed(2)} EV`;
       persist();
     };
-    pop.querySelector('[data-c="dof"]').onchange = e => { camData.dof = e.target.checked; persist(); };
+    pop.querySelector('[data-c="iso"]').oninput = e => { camData.iso = Math.max(50, Number(e.target.value) || 100); persist(); };
+    pop.querySelector('[data-c="whiteBalance"]').oninput = e => { camData.whiteBalance = Math.max(2500, Number(e.target.value) || 6500); persist(); };
+    pop.querySelector('[data-c="shutter"]').onchange = e => { camData.shutter = e.target.value; persist(); };
+    pop.querySelector('[data-c="motionBlur"]').onchange = e => { camData.motionBlur = e.target.checked; persist(); };
+    pop.querySelector('[data-c="vignetting"]').onchange = e => { camData.vignetting = e.target.checked; persist(); };
+    pop.querySelector('[data-c="vignetteAmt"]').oninput = e => {
+      camData.vignetteAmt = Number(e.target.value) || 0;
+      pop.querySelector('[data-cv="vignetteAmt"]').textContent = camData.vignetteAmt.toFixed(2);
+      persist();
+    };
+    pop.querySelector('[data-c="near"]').oninput = e => { camData.near = Math.max(0.05, Number(e.target.value) || 0.2); refreshRig(); };
+    pop.querySelector('[data-c="far"]').oninput = e => { camData.far = Math.max(50, Number(e.target.value) || 2000); refreshRig(); };
     pop.querySelector('[data-c="showFrustum"]').onchange = e => { camData.showFrustum = e.target.checked; refreshRig(); };
-    pop.querySelector('[data-c="fstop"]').oninput = e => { camData.fstop = Math.max(1.0, Number(e.target.value) || 4); persist(); };
-    pop.querySelector('[data-c="focusDist"]').oninput = e => { camData.focusDist = Math.max(1, Number(e.target.value) || 18); persist(); };
+    pop.querySelector('[data-c="showSafeAreas"]').onchange = e => { camData.showSafeAreas = e.target.checked; refreshRig(); };
+    pop.querySelector('[data-c="passepartout"]').oninput = e => {
+      camData.passepartout = Number(e.target.value) || 0;
+      pop.querySelector('[data-cv="passepartout"]').textContent = `${Math.round(camData.passepartout * 100)}%`;
+      refreshRig();
+    };
     pop.querySelector('[data-match-vp]').onclick = () => { matchCameraToViewport(camData); closePop(); };
-    pop.querySelector('[data-view-cam]').onclick = () => { viewThroughCamera(camData); };
+    pop.querySelector('[data-view-cam]').onclick = e => {
+      toggleCameraView(camData);
+      e.currentTarget.textContent = activeCamViewId === camData.id ? 'Exit Camera' : 'Enter Camera';
+    };
     pop.querySelector('[data-close]').onclick = closePop;
   }
 
@@ -749,15 +1193,17 @@ export function createRenderStudio(THREE, {
     if (!camListEl) return;
     camListEl.innerHTML = '';
     state.cameras.forEach((camData, idx) => {
+      const inView = activeCamViewId === camData.id;
       const row = document.createElement('div');
       row.className = 'rs-row' + (camData.id === selectedCamId ? ' active' : '');
       row.dataset.camId = camData.id;
-      row.title = 'Click to select & transform in 3D · Double-click to look through camera';
+      row.title = 'Click to select & transform in 3D · Click 🎥 to toggle Camera Perspective';
       row.innerHTML = `
         <button type="button" class="rs-icon-btn ${camData.visible !== false ? '' : 'off'}" data-vis title="Show / hide camera rig">${camData.visible !== false ? '👁' : '◌'}</button>
         <span class="rs-name">${camData.name}</span>
         <span class="rs-badge">${Math.round(camData.focal || 29)}mm</span>
-        <button type="button" class="rs-icon-btn" data-gear title="Camera settings">⚙</button>
+        <button type="button" class="rs-icon-btn ${inView ? 'cam-active' : ''}" data-camview title="${inView ? 'Exit Camera Perspective (return to System Perspective)' : 'Enter Camera Perspective'}">🎥</button>
+        <button type="button" class="rs-icon-btn" data-gear title="Physical Camera settings">⚙</button>
         <button type="button" class="rs-icon-btn" data-rm title="Delete camera">×</button>
       `;
       row.onclick = e => {
@@ -768,13 +1214,17 @@ export function createRenderStudio(THREE, {
         if (e.target.closest('button')) return;
         e.preventDefault();
         selectCamera(camData.id);
-        viewThroughCamera(camData);
+        toggleCameraView(camData);
+      };
+      row.querySelector('[data-camview]').onclick = e => {
+        e.stopPropagation();
+        toggleCameraView(camData);
       };
       row.querySelector('[data-vis]').onclick = e => {
         e.stopPropagation();
         camData.visible = camData.visible === false;
         const rig = rigById.get(camData.id);
-        if (rig) rig.visible = camData.visible;
+        if (rig) rig.visible = camData.visible && activeCamViewId !== camData.id;
         if (!camData.visible && selectedCamId === camData.id) selectedCamId = null;
         syncCameraGizmo();
         persist();
@@ -787,6 +1237,7 @@ export function createRenderStudio(THREE, {
       row.querySelector('[data-rm]').onclick = e => {
         e.stopPropagation();
         closePop();
+        if (activeCamViewId === camData.id) exitCameraView();
         if (selectedCamId === camData.id) selectedCamId = null;
         state.cameras.splice(idx, 1);
         for (const v of state.videos) { if (v.cameraId === camData.id) v.cameraId = 'viewport'; }
@@ -1301,6 +1752,86 @@ export function createRenderStudio(THREE, {
     renderVideoList();
   }
 
+  function openVideoSettingsPopover(vid, anchorBtn) {
+    closePop();
+    const pop = document.createElement('div');
+    pop.className = 'rs-pop';
+    pop.style.width = '296px';
+    const r = anchorBtn.getBoundingClientRect();
+    pop.style.left = Math.min(window.innerWidth - 314, Math.max(12, r.right + 10)) + 'px';
+    pop.style.top = Math.min(window.innerHeight - 440, Math.max(12, r.top - 24)) + 'px';
+
+    pop.innerHTML = `
+      <div class="rs-pop-hdr">
+        <span>Video Settings · ${vid.name}</span>
+        <button type="button" class="rs-icon-btn" data-close>×</button>
+      </div>
+      <div class="rs-field"><label>Clip Name</label><input type="text" data-vp="name" value="${vid.name.replace(/"/g, '&quot;')}"></div>
+      <div class="rs-field">
+        <label>Assigned Camera</label>
+        <select data-vp="cameraId">
+          <option value="viewport" ${vid.cameraId === 'viewport' ? 'selected' : ''}>Active Viewport</option>
+          ${state.cameras.map(c => `<option value="${c.id}" ${vid.cameraId === c.id ? 'selected' : ''}>${c.name.replace(/</g, '&lt;')}</option>`).join('')}
+        </select>
+      </div>
+      <div class="rs-grid-2">
+        <div class="rs-field">
+          <label>Resolution</label>
+          <select data-vp="resolution">
+            <option value="720p" ${vid.resolution === '720p' ? 'selected' : ''}>720p (1280×720)</option>
+            <option value="1080p" ${vid.resolution === '1080p' ? 'selected' : ''}>1080p (1920×1080)</option>
+            <option value="1440p" ${vid.resolution === '1440p' ? 'selected' : ''}>1440p (2560×1440)</option>
+            <option value="4k" ${vid.resolution === '4k' ? 'selected' : ''}>4K (3840×2160)</option>
+          </select>
+        </div>
+        <div class="rs-field">
+          <label>Frame Rate</label>
+          <select data-vp="fps">
+            <option value="24" ${Number(vid.fps) === 24 ? 'selected' : ''}>24 fps</option>
+            <option value="30" ${Number(vid.fps) === 30 ? 'selected' : ''}>30 fps</option>
+            <option value="60" ${Number(vid.fps) === 60 ? 'selected' : ''}>60 fps</option>
+          </select>
+        </div>
+      </div>
+      <div class="rs-grid-2">
+        <div class="rs-field">
+          <label>Format / Codec</label>
+          <select data-vp="format">
+            <option value="webm-vp9" ${vid.format === 'webm-vp9' ? 'selected' : ''}>WebM (VP9)</option>
+            <option value="webm-vp8" ${vid.format === 'webm-vp8' ? 'selected' : ''}>WebM (VP8)</option>
+            <option value="mp4" ${vid.format === 'mp4' ? 'selected' : ''}>MP4 (H.264)</option>
+          </select>
+        </div>
+        <div class="rs-field">
+          <label>Aspect Ratio</label>
+          <select data-vp="aspect">
+            ${Object.keys(ASPECT_MAP).map(k => `<option value="${k}" ${vid.aspect === k ? 'selected' : ''}>${k}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="rs-field">
+        <div class="rs-field-row"><span>Video Bitrate</span><span class="rs-val" data-vp-br>${vid.bitrate} Mbps</span></div>
+        <input type="range" min="4" max="40" step="2" value="${vid.bitrate}" data-vp="bitrate">
+      </div>
+    `;
+    document.body.appendChild(pop);
+    activePop = pop;
+
+    const commit = () => { persist(); renderVideoList(); };
+    pop.querySelector('[data-vp="name"]').oninput = e => { vid.name = e.target.value.trim() || 'Clip'; commit(); };
+    pop.querySelector('[data-vp="cameraId"]').onchange = e => { vid.cameraId = e.target.value; commit(); };
+    pop.querySelector('[data-vp="resolution"]').onchange = e => { vid.resolution = e.target.value; commit(); };
+    pop.querySelector('[data-vp="fps"]').onchange = e => { vid.fps = Number(e.target.value) || 30; commit(); };
+    pop.querySelector('[data-vp="format"]').onchange = e => { vid.format = e.target.value; commit(); };
+    pop.querySelector('[data-vp="aspect"]').onchange = e => { vid.aspect = e.target.value; commit(); };
+    pop.querySelector('[data-vp="bitrate"]').oninput = e => {
+      vid.bitrate = Number(e.target.value) || 16;
+      pop.querySelector('[data-vp-br]').textContent = `${vid.bitrate} Mbps`;
+      commit();
+    };
+    pop.querySelector('[data-close]').onclick = closePop;
+  }
+
   function renderVideoList() {
     if (!vidListEl) return;
     vidListEl.innerHTML = '';
@@ -1331,7 +1862,10 @@ export function createRenderStudio(THREE, {
         vid.cameraId = e.target.value;
         persist();
       };
-      card.querySelector('[data-vgear]').onclick = () => openVideoSettingsModal(vid);
+      card.querySelector('[data-vgear]').onclick = e => {
+        e.stopPropagation();
+        openVideoSettingsPopover(vid, e.currentTarget);
+      };
       card.querySelector('[data-vrm]').onclick = () => {
         if (activeRecs.has(vid.id)) stopRecording(vid.id);
         state.videos.splice(idx, 1);
@@ -1346,6 +1880,246 @@ export function createRenderStudio(THREE, {
       if (stopBtn) stopBtn.onclick = () => stopRecording(vid.id);
 
       vidListEl.appendChild(card);
+    });
+  }
+
+  // ---------- Top-Left 3D Viewport HUD (View / Camera Switcher + 1 / 2 / 3 / 4 Split View)
+  const STANDARD_VIEWS = [
+    { value: 'perspective', label: 'Perspective' },
+    { value: 'front',       label: 'Front' },
+    { value: 'back',        label: 'Back' },
+    { value: 'left',        label: 'Left' },
+    { value: 'right',       label: 'Right' },
+    { value: 'top',         label: 'Top' },
+    { value: 'bottom',      label: 'Bottom' },
+  ];
+
+  function buildViewSelectHtml(selectedVal = 'perspective') {
+    const std = STANDARD_VIEWS.map(v => `<option value="${v.value}" ${selectedVal === v.value ? 'selected' : ''}>${v.label}</option>`).join('');
+    const cams = state.cameras.length
+      ? `<optgroup label="Cameras">${state.cameras.map(c => `<option value="cam:${c.id}" ${selectedVal === 'cam:' + c.id ? 'selected' : ''}>🎥 ${c.name.replace(/</g, '&lt;')}</option>`).join('')}</optgroup>`
+      : '';
+    return std + cams;
+  }
+
+  function applyStandardViewToCam(viewName, cam, target) {
+    if (!cam || !target) return;
+    const dist = Math.max(8, cam.position.distanceTo(target));
+    const dirs = {
+      perspective: new THREE.Vector3(0.65, 0.42, 0.78).normalize(),
+      front:       new THREE.Vector3(0, 0.01, 1).normalize(),
+      back:        new THREE.Vector3(0, 0.01, -1).normalize(),
+      left:        new THREE.Vector3(-1, 0.01, 0).normalize(),
+      right:       new THREE.Vector3(1, 0.01, 0).normalize(),
+      top:         new THREE.Vector3(0, 1, 0.01).normalize(),
+      bottom:      new THREE.Vector3(0, -1, 0.01).normalize(),
+    };
+    const d = dirs[viewName] || dirs.perspective;
+    cam.position.copy(target).addScaledVector(d, dist);
+    cam.lookAt(target);
+    cam.updateMatrixWorld(true);
+  }
+
+  function applyMainViewportSelection(val) {
+    if (!val) return;
+    if (val.startsWith('cam:')) {
+      const camData = state.cameras.find(c => c.id === val.slice(4));
+      if (camData) enterCameraView(camData);
+      return;
+    }
+    if (activeCamViewId) exitCameraView();
+    if (!curCamera || !curControls) return;
+    if (val !== 'perspective') {
+      applyStandardViewToCam(val, curCamera, curControls.target);
+      curControls.update();
+    }
+  }
+
+  function syncViewportHudOptions() {
+    if (vpViewSelect) {
+      const wanted = activeCamViewId ? `cam:${activeCamViewId}` : (vpViewSelect.value || 'perspective');
+      vpViewSelect.innerHTML = buildViewSelectHtml(wanted);
+      if ([...vpViewSelect.options].some(o => o.value === wanted)) vpViewSelect.value = wanted;
+    }
+    for (const pane of splitPanes) {
+      if (!pane.sel) continue;
+      const curVal = pane.view;
+      pane.sel.innerHTML = buildViewSelectHtml(curVal);
+      if ([...pane.sel.options].some(o => o.value === curVal)) pane.sel.value = curVal;
+      else { pane.view = 'perspective'; pane.sel.value = 'perspective'; }
+    }
+  }
+
+  function destroySplitView() {
+    if (splitRaf) { cancelAnimationFrame(splitRaf); splitRaf = 0; }
+    for (const p of splitPanes) { if (p.pipe) p.pipe.dispose(); }
+    splitPanes = [];
+    if (splitGridEl) { splitGridEl.remove(); splitGridEl = null; }
+  }
+
+  function setSplitView(n) {
+    const host = document.getElementById('view3d');
+    if (!host) return;
+    splitCount = Math.max(1, Math.min(4, Number(n) || 1));
+    if (vpViewSelect) vpViewSelect.hidden = splitCount > 1;
+    vpHudEl?.querySelectorAll('[data-split]').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.split) === splitCount);
+    });
+    destroySplitView();
+    if (splitCount === 1) return;
+
+    const defaults = splitCount === 2
+      ? ['perspective', state.cameras[0] ? `cam:${state.cameras[0].id}` : 'top']
+      : splitCount === 3
+        ? ['perspective', 'front', 'top']
+        : ['perspective', 'front', 'right', 'top'];
+
+    splitGridEl = document.createElement('div');
+    splitGridEl.className = `rs-split-grid n${splitCount}`;
+    host.appendChild(splitGridEl);
+
+    const baseTarget = curControls ? curControls.target.clone() : new THREE.Vector3(0, 0, 0);
+    const baseDist = curCamera ? Math.max(10, curCamera.position.distanceTo(baseTarget)) : 32;
+
+    defaults.forEach((defView, idx) => {
+      const paneEl = document.createElement('div');
+      paneEl.className = 'rs-pane' + (idx === 0 ? ' active' : '');
+      const canvas = document.createElement('canvas');
+      const hud = document.createElement('div');
+      hud.className = 'rs-pane-hud';
+      const sel = document.createElement('select');
+      sel.className = 'rs-hud-sel';
+      sel.innerHTML = buildViewSelectHtml(defView);
+      sel.value = defView;
+      hud.appendChild(sel);
+      paneEl.appendChild(canvas);
+      paneEl.appendChild(hud);
+      splitGridEl.appendChild(paneEl);
+
+      const paneCam = new THREE.PerspectiveCamera(45, 16 / 9, 0.2, 2000);
+      const paneTarget = baseTarget.clone();
+      paneCam.position.copy(paneTarget).add(new THREE.Vector3(0.65, 0.42, 0.78).normalize().multiplyScalar(baseDist));
+      if (!defView.startsWith('cam:')) applyStandardViewToCam(defView, paneCam, paneTarget);
+
+      const pane = {
+        el: paneEl, canvas, ctx: canvas.getContext('2d'), sel,
+        view: defView, cam: paneCam, target: paneTarget,
+        pipe: null, pix: null, imgData: null, rw: 0, rh: 0,
+      };
+
+      sel.onchange = e => {
+        pane.view = e.target.value;
+        if (!pane.view.startsWith('cam:')) applyStandardViewToCam(pane.view, pane.cam, pane.target);
+      };
+
+      // Interactive click-to-activate + drag-to-orbit + wheel-to-zoom per split pane
+      let dragging = false, lx = 0, ly = 0;
+      paneEl.addEventListener('pointerdown', e => {
+        if (e.target.closest('select')) return;
+        splitPanes.forEach(p => p.el.classList.toggle('active', p === pane));
+        dragging = true; lx = e.clientX; ly = e.clientY;
+        paneEl.setPointerCapture?.(e.pointerId);
+      });
+      paneEl.addEventListener('pointermove', e => {
+        if (!dragging || pane.view.startsWith('cam:')) return;
+        const dx = e.clientX - lx, dy = e.clientY - ly;
+        lx = e.clientX; ly = e.clientY;
+        const off = pane.cam.position.clone().sub(pane.target);
+        const sph = new THREE.Spherical().setFromVector3(off);
+        sph.theta -= dx * 0.007;
+        sph.phi = Math.max(0.08, Math.min(Math.PI - 0.08, sph.phi - dy * 0.007));
+        off.setFromSpherical(sph);
+        pane.cam.position.copy(pane.target).add(off);
+        pane.cam.lookAt(pane.target);
+      });
+      paneEl.addEventListener('pointerup', () => { dragging = false; });
+      paneEl.addEventListener('wheel', e => {
+        if (pane.view.startsWith('cam:')) return;
+        e.preventDefault();
+        const off = pane.cam.position.clone().sub(pane.target);
+        const factor = e.deltaY > 0 ? 1.1 : 0.9;
+        off.multiplyScalar(Math.max(0.2, Math.min(10, factor)));
+        if (off.length() > 2 && off.length() < 500) {
+          pane.cam.position.copy(pane.target).add(off);
+          pane.cam.lookAt(pane.target);
+        }
+      }, { passive: false });
+
+      splitPanes.push(pane);
+    });
+
+    let lastDraw = 0;
+    function tickSplit(now) {
+      if (splitCount <= 1 || !splitGridEl) return;
+      splitRaf = requestAnimationFrame(tickSplit);
+      if (now - lastDraw < 48 || !curRenderer || !curScene) return; // ~20fps smooth multi-pane
+      lastDraw = now;
+      const baseExp = curRenderer.toneMappingExposure || 1.0;
+
+      for (const p of splitPanes) {
+        const rect = p.el.getBoundingClientRect();
+        const w = Math.max(120, Math.min(720, Math.round(rect.width)));
+        const h = Math.max(90, Math.min(540, Math.round(rect.height)));
+        if (w !== p.rw || h !== p.rh) {
+          if (p.pipe) p.pipe.dispose();
+          p.rw = w; p.rh = h;
+          p.canvas.width = w; p.canvas.height = h;
+          p.pipe = createToneMapPipeline(w, h);
+          p.pix = new Uint8Array(w * h * 4);
+          p.imgData = p.ctx.createImageData(w, h);
+        }
+
+        let useCam;
+        let effExp = baseExp;
+        if (p.view.startsWith('cam:')) {
+          const cd = state.cameras.find(c => c.id === p.view.slice(4));
+          useCam = buildPerspectiveFromData(cd || 'viewport', w, h);
+          if (cd && cd.exposure) effExp = baseExp * Math.pow(2, cd.exposure);
+        } else {
+          p.cam.aspect = w / h;
+          p.cam.updateProjectionMatrix();
+          useCam = p.cam;
+        }
+
+        const restoreHelpers = p.view.startsWith('cam:') ? hideHelpersForRender() : null;
+        try {
+          p.pipe.renderToPixels(useCam, effExp, p.pix);
+        } finally {
+          if (restoreHelpers) restoreHelpers();
+        }
+        const out = p.imgData.data;
+        for (let y = 0; y < h; y++) {
+          const sr = (h - 1 - y) * w * 4;
+          const dr = y * w * 4;
+          out.set(p.pix.subarray(sr, sr + w * 4), dr);
+        }
+        p.ctx.putImageData(p.imgData, 0, 0);
+      }
+    }
+    splitRaf = requestAnimationFrame(tickSplit);
+  }
+
+  function ensureViewportHud() {
+    const host = document.getElementById('view3d');
+    if (!host || vpHudEl) return;
+    vpHudEl = document.createElement('div');
+    vpHudEl.id = 'rsViewportHud';
+    vpHudEl.innerHTML = `
+      <select class="rs-hud-sel" data-vp-view title="Switch 3D Viewport View or Camera">
+        ${buildViewSelectHtml('perspective')}
+      </select>
+      <div class="rs-split-grp" title="Split 3D Viewport into 1, 2, 3, or 4 windows">
+        <button type="button" class="rs-split-btn active" data-split="1">1</button>
+        <button type="button" class="rs-split-btn" data-split="2">2</button>
+        <button type="button" class="rs-split-btn" data-split="3">3</button>
+        <button type="button" class="rs-split-btn" data-split="4">4</button>
+      </div>
+    `;
+    host.appendChild(vpHudEl);
+    vpViewSelect = vpHudEl.querySelector('[data-vp-view]');
+    vpViewSelect.onchange = e => applyMainViewportSelection(e.target.value);
+    vpHudEl.querySelectorAll('[data-split]').forEach(btn => {
+      btn.onclick = () => setSplitView(Number(btn.dataset.split));
     });
   }
 
@@ -1396,17 +2170,23 @@ export function createRenderStudio(THREE, {
     if (ctx.controls) curControls = ctx.controls;
     if (curScene && camGroup.parent !== curScene) curScene.add(camGroup);
     ensureGizmo();
+    ensureViewportHud();
     syncCameraGizmo();
+    syncViewportHudOptions();
   }
 
   function reload() {
     closePop();
+    exitCameraView();
+    setSplitView(1);
     for (const vidId of [...activeRecs.keys()]) stopRecording(vidId);
     selectedCamId = null;
     state = loadState(sceneKey());
     rebuildCameraRigs();
     renderCameraList();
     renderVideoList();
+    ensureViewportHud();
+    syncViewportHudOptions();
   }
 
   attachScene({ scene, camera, renderer, composer, controls });
@@ -1418,6 +2198,9 @@ export function createRenderStudio(THREE, {
     reload,
     createCamera,
     selectCamera,
+    enterCameraView,
+    exitCameraView,
+    setSplitView,
     getCameras: () => state.cameras,
   };
 }
