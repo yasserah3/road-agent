@@ -1,0 +1,1390 @@
+// Render Studio: 3D Camera System, Render Photo, 4K Render (Isolated Render Window),
+// Capture Video / Clip (per-camera recording with Pause/Resume jump-cuts & Stop auto-save),
+// and standalone Capture Scene.
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+
+const STORAGE_PREFIX = 'rta-render-studio:';
+
+const ASPECT_MAP = {
+  '16:9': 16 / 9,
+  '21:9': 21 / 9,
+  '4:3': 4 / 3,
+  '1:1': 1,
+  '9:16': 9 / 16,
+};
+
+const RES_MAP = {
+  '720p': [1280, 720],
+  '1080p': [1920, 1080],
+  '1440p': [2560, 1440],
+  '4k': [3840, 2160],
+};
+
+function focalToFov(focalMm, sensorHeightMm = 24) {
+  return Number((2 * Math.atan(sensorHeightMm / (2 * Math.max(8, focalMm))) * 180 / Math.PI).toFixed(1));
+}
+function fovToFocal(fovDeg, sensorHeightMm = 24) {
+  const rad = Math.max(5, Math.min(140, fovDeg)) * Math.PI / 180;
+  return Number((sensorHeightMm / (2 * Math.tan(rad / 2))).toFixed(1));
+}
+
+function defaultCameraData(index = 1) {
+  return {
+    id: 'cam_' + Math.random().toString(36).slice(2, 10),
+    name: `Camera ${index}`,
+    visible: true,
+    pos: [12, 5, 16],
+    quat: [0, 0, 0, 1],
+    fov: 45,
+    focal: fovToFocal(45),
+    aspect: '16:9',
+    near: 0.2,
+    far: 2000,
+    exposure: 0,
+    dof: false,
+    fstop: 4.0,
+    focusDist: 18,
+    showFrustum: true,
+  };
+}
+
+function defaultVideoData(index = 1, cameraId = 'viewport') {
+  return {
+    id: 'vid_' + Math.random().toString(36).slice(2, 10),
+    name: `Clip ${index}`,
+    cameraId,
+    resolution: '1080p',
+    fps: 30,
+    bitrate: 16, // Mbps
+    format: 'webm-vp9', // 'webm-vp9' | 'webm-vp8' | 'mp4'
+    aspect: '16:9',
+  };
+}
+
+function loadState(key) {
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + key);
+    if (!raw) return { cameras: [], videos: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      cameras: Array.isArray(parsed.cameras) ? parsed.cameras : [],
+      videos: Array.isArray(parsed.videos) ? parsed.videos : [],
+    };
+  } catch {
+    return { cameras: [], videos: [] };
+  }
+}
+
+function saveState(key, state) {
+  try {
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(state));
+  } catch (e) {
+    console.warn('Render studio save:', e);
+  }
+}
+
+// ---------- Styles (Native Road-Agent theme.css OLED slate + indigo-cyan design system)
+function ensureStyles() {
+  if (document.getElementById('render-studio-css')) return;
+  const st = document.createElement('style');
+  st.id = 'render-studio-css';
+  st.textContent = `
+    #renderStudioPanel .rs-block { display: flex; flex-direction: column; gap: 7px; }
+    #renderStudioPanel .rs-cam-list,
+    #renderStudioPanel .rs-vid-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+    #renderStudioPanel .rs-row {
+      display: flex; align-items: center; gap: 5px; padding: 6px 7px; cursor: pointer;
+      border-radius: var(--r-sm, 8px); border: 1px solid var(--line, #243049); background: var(--field, #0c1427);
+      font-size: 12.5px; transition: border-color 150ms ease, background 150ms ease;
+    }
+    #renderStudioPanel .rs-row:hover { border-color: rgba(165,180,252,.55); }
+    #renderStudioPanel .rs-row.active {
+      border-color: var(--sel-line, #a5b4fc);
+      background: var(--sel-bg, rgba(129,140,248,.20));
+    }
+    #renderStudioPanel .rs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; user-select: none; }
+    #renderStudioPanel .rs-badge {
+      font-size: 10px; padding: 2px 6px; border-radius: 999px;
+      background: var(--sel-bg, rgba(129,140,248,.20)); color: var(--blue-ink, #a5b4fc);
+      border: 1px solid rgba(165,180,252,.35); white-space: nowrap;
+    }
+    #renderStudioPanel .rs-badge.rec {
+      background: rgba(239,68,68,.22); color: #fca5a5; border-color: rgba(248,113,113,.65);
+      animation: rs-pulse 1.1s ease-in-out infinite;
+    }
+    @keyframes rs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+    #renderStudioPanel .rs-icon-btn {
+      width: 25px; height: 25px; padding: 0; border-radius: 6px; border: 1px solid var(--line, #243049);
+      background: var(--panel-2, #18223a); color: var(--muted, #94a3b8); cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex-shrink: 0;
+      transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+    }
+    #renderStudioPanel .rs-icon-btn:hover { border-color: var(--sel-line, #a5b4fc); color: var(--ink, #e2e8f0); background: var(--sel-bg, rgba(129,140,248,.20)); }
+    #renderStudioPanel .rs-icon-btn.off { opacity: 0.45; }
+    #renderStudioPanel .rs-icon-btn.rec-btn { color: #f87171; border-color: rgba(248,113,113,.45); }
+    #renderStudioPanel .rs-icon-btn.rec-btn:hover { background: rgba(239,68,68,.22); color: #fff; border-color: #f87171; }
+    #renderStudioPanel .rs-icon-btn.pause-btn { color: #fbbf24; border-color: rgba(251,191,36,.5); }
+    #renderStudioPanel .rs-icon-btn.stop-btn { color: #fff; background: linear-gradient(135deg,#b91c1c,#dc2626); border-color: transparent; }
+
+    #renderStudioPanel .rs-gizmo-bar {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px;
+      padding: 4px; border-radius: var(--r-sm, 8px);
+      background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+    }
+    #renderStudioPanel .rs-gbtn {
+      height: 29px; padding: 0; border-radius: 6px; cursor: pointer;
+      border: 1px solid transparent; background: transparent; color: var(--muted, #94a3b8);
+      display: inline-flex; align-items: center; justify-content: center;
+      transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+    #renderStudioPanel .rs-gbtn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+    #renderStudioPanel .rs-gbtn:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); border-color: rgba(165,180,252,.35); }
+    #renderStudioPanel .rs-gbtn.active { background: var(--sel-bg, rgba(129,140,248,.20)); border-color: var(--sel-line, #a5b4fc); color: #fff; }
+
+    #renderStudioPanel .rs-sub {
+      margin-top: 9px; border: 1px solid var(--line, #243049); border-radius: var(--r-sm, 8px);
+      background: rgba(11, 17, 32, 0.45); overflow: hidden;
+    }
+    #renderStudioPanel .rs-sub > summary {
+      list-style: none; cursor: pointer; user-select: none;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; font-size: 12px; font-weight: 600; color: var(--ink, #e2e8f0);
+      background: rgba(24, 34, 58, 0.55); border-bottom: 1px solid transparent;
+      transition: background 150ms ease, color 150ms ease;
+    }
+    #renderStudioPanel .rs-sub > summary::-webkit-details-marker { display: none; }
+    #renderStudioPanel .rs-sub[open] > summary { border-bottom-color: var(--line, #243049); color: var(--blue-ink, #a5b4fc); }
+    #renderStudioPanel .rs-sub > summary::after { content: "▸"; font-size: 11px; color: var(--muted, #94a3b8); transition: transform 150ms ease; }
+    #renderStudioPanel .rs-sub[open] > summary::after { transform: rotate(90deg); color: var(--blue-ink, #a5b4fc); }
+    #renderStudioPanel .rs-sub-body { padding: 9px 10px 10px; display: flex; flex-direction: column; gap: 7px; }
+    #renderStudioPanel .rs-vid-card {
+      border: 1px solid var(--line, #243049); border-radius: var(--r-sm, 8px);
+      background: var(--field, #0c1427); padding: 7px 8px; display: flex; flex-direction: column; gap: 6px;
+    }
+    #renderStudioPanel .rs-vid-top { display: flex; align-items: center; gap: 5px; }
+    #renderStudioPanel .rs-vid-ctrls { display: flex; align-items: center; gap: 5px; }
+    #renderStudioPanel .rs-vid-ctrls select {
+      flex: 1; min-width: 0; background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+      border-radius: 6px; color: var(--ink, #e2e8f0); padding: 4px 6px; font-size: 11.5px; color-scheme: dark;
+    }
+    #renderStudioPanel .rs-vid-ctrls select option { background: var(--panel, #111a2e); color: var(--ink, #e2e8f0); }
+    #renderStudioPanel .rs-divider { height: 1px; background: var(--line, #243049); margin: 10px 0 8px; }
+
+    /* Floating Settings Popover (Camera Settings & Video Settings) */
+    .rs-pop {
+      position: fixed; z-index: 12300; width: 308px; max-height: 80vh; overflow-y: auto;
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      color: var(--ink, #e2e8f0); border: 1px solid var(--sel-line, #a5b4fc);
+      border-radius: var(--r-md, 12px); box-shadow: var(--shadow, 0 20px 52px rgba(2,6,23,.85));
+      padding: 13px; display: flex; flex-direction: column; gap: 9px;
+      font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif;
+    }
+    .rs-pop-hdr {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 7px; border-bottom: 1px solid var(--line, #243049);
+      font-size: 12.5px; font-weight: 650; color: var(--blue-ink, #a5b4fc);
+    }
+    .rs-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink, #e2e8f0); }
+    .rs-field-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+    .rs-val { font-size: 11.5px; color: var(--blue-ink, #a5b4fc); font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums; }
+    .rs-field input[type="text"], .rs-field input[type="number"], .rs-field select {
+      width: 100%; background: var(--app, #0B1120); border: 1px solid var(--line, #243049); border-radius: 6px;
+      color: var(--ink, #e2e8f0); padding: 6px 8px; font-size: 12px; color-scheme: dark;
+    }
+    .rs-field select option { background: var(--panel, #111a2e); color: var(--ink, #e2e8f0); }
+    .rs-field input[type="range"] { width: 100%; accent-color: var(--blue, #6366f1); cursor: pointer; }
+    .rs-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .rs-check { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; }
+    .rs-check input { width: auto; margin: 0; accent-color: var(--blue, #6366f1); }
+
+    /* Modal Backdrop (Video Create Popup & Isolated Render Process Window) */
+    .rs-backdrop {
+      position: fixed; inset: 0; z-index: 12400;
+      background: rgba(5, 8, 18, 0.78); backdrop-filter: blur(8px);
+      display: flex; align-items: center; justify-content: center; padding: 18px;
+      font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif;
+    }
+    .rs-modal {
+      width: min(1140px, 95vw); height: min(760px, 90vh);
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      color: var(--ink, #e2e8f0); border: 1px solid var(--line, #243049);
+      border-radius: var(--r-lg, 16px); box-shadow: var(--shadow, 0 28px 80px rgba(2,6,23,.9));
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .rs-modal.compact { width: min(440px, 94vw); height: auto; max-height: 88vh; }
+    .rs-m-hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; border-bottom: 1px solid var(--line, #243049);
+      background: linear-gradient(180deg, rgba(24,34,58,.94), rgba(17,26,46,.92));
+    }
+    .rs-m-title { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; }
+    .rs-dot { width: 10px; height: 10px; border-radius: 3px; background: var(--grad, linear-gradient(135deg,#6366f1,#22d3ee)); box-shadow: var(--glow); }
+    .rs-m-actions { display: flex; align-items: center; gap: 8px; }
+    .rs-m-body {
+      flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .rs-render-stage {
+      flex: 1; min-height: 0; background: #070b14; display: flex; align-items: center; justify-content: center;
+      padding: 14px; overflow: hidden; position: relative;
+    }
+    .rs-render-stage canvas {
+      max-width: 100%; max-height: 100%; width: auto; height: auto;
+      border-radius: 8px; border: 1px solid var(--line, #243049); box-shadow: 0 14px 40px rgba(0,0,0,.6);
+    }
+    .rs-render-foot {
+      padding: 10px 16px; border-top: 1px solid var(--line, #243049); background: var(--panel, #111a2e);
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; font-size: 12px;
+    }
+    .rs-prog-track {
+      flex: 1; height: 7px; border-radius: 999px; background: var(--app, #0B1120);
+      border: 1px solid var(--line, #243049); overflow: hidden;
+    }
+    .rs-prog-fill {
+      height: 100%; width: 0%; background: var(--grad, linear-gradient(135deg,#6366f1,#22d3ee));
+      transition: width 120ms ease;
+    }
+    .rs-btn {
+      width: auto; margin: 0; padding: 7px 13px; border-radius: var(--r-sm, 8px); font-size: 12.5px; font-weight: 550;
+      border: 1px solid var(--line, #243049); background: var(--panel-2, #18223a); color: var(--ink, #e2e8f0);
+      cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .rs-btn:hover { border-color: var(--sel-line, #a5b4fc); background: var(--sel-bg, rgba(129,140,248,.20)); }
+    .rs-btn.primary {
+      border-color: transparent; background: var(--grad-btn, linear-gradient(135deg,#4f46e5,#0e7490));
+      color: #fff; box-shadow: var(--glow);
+    }
+    .rs-btn.warn { border-color: rgba(251,191,36,.55); color: #fde68a; background: rgba(251,191,36,.12); }
+  `;
+  document.head.appendChild(st);
+}
+
+// ---------- Visible 3D Camera Rig Mesh (Cinema Body + Lens + Frustum Wireframe)
+function buildCameraRig(THREE, data) {
+  const root = new THREE.Group();
+  root.name = 'StudioCamera_' + data.name;
+  root.userData.rta_runtime = true;
+  root.userData.studioCamId = data.id;
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.55 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0x6366f1, emissive: 0x4f46e5, emissiveIntensity: 0.45, roughness: 0.35 });
+  const lensMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.8 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.38, 0.72), bodyMat);
+  body.userData.studioCamId = data.id;
+  root.add(body);
+
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.28, 16), lensMat);
+  lens.rotation.x = Math.PI / 2;
+  lens.position.set(0, 0, -0.48);
+  lens.userData.studioCamId = data.id;
+  root.add(lens);
+
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.32), accentMat);
+  topBar.position.set(0, 0.23, -0.05);
+  topBar.userData.studioCamId = data.id;
+  root.add(topBar);
+
+  // Frustum wireframe cone showing exact camera FOV & aspect
+  const frustum = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x818cf8, transparent: true, opacity: 0.78 }));
+  frustum.name = 'CameraFrustum';
+  frustum.userData.studioCamId = data.id;
+  root.add(frustum);
+  root.userData.frustum = frustum;
+
+  updateCameraFrustum(THREE, root, data);
+  return root;
+}
+
+function updateCameraFrustum(THREE, root, data) {
+  const frustum = root.userData.frustum;
+  if (!frustum) return;
+  frustum.visible = data.showFrustum !== false;
+  const aspect = ASPECT_MAP[data.aspect] || (16 / 9);
+  const d = 3.2;
+  const halfH = Math.tan(THREE.MathUtils.degToRad(Math.max(10, Math.min(120, data.fov || 45)) * 0.5)) * d;
+  const halfW = halfH * aspect;
+  const pts = [
+    // 4 rays from camera origin to near-preview plane at -d
+    0, 0, -0.5, -halfW, halfH, -d,
+    0, 0, -0.5,  halfW, halfH, -d,
+    0, 0, -0.5,  halfW, -halfH, -d,
+    0, 0, -0.5, -halfW, -halfH, -d,
+    // rectangle frame
+    -halfW, halfH, -d,  halfW, halfH, -d,
+     halfW, halfH, -d,  halfW, -halfH, -d,
+     halfW, -halfH, -d, -halfW, -halfH, -d,
+    -halfW, -halfH, -d, -halfW, halfH, -d,
+    // tiny top-up triangle indicator
+    -halfW * 0.16, halfH, -d, 0, halfH + 0.26, -d,
+     halfW * 0.16, halfH, -d, 0, halfH + 0.26, -d,
+  ];
+  frustum.geometry.dispose();
+  frustum.geometry = new THREE.BufferGeometry();
+  frustum.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+}
+
+function setFrustumHighlight(root, selected) {
+  const f = root?.userData?.frustum;
+  if (!f?.material) return;
+  f.material.color.setHex(selected ? 0x22d3ee : 0x818cf8);
+  f.material.opacity = selected ? 0.98 : 0.72;
+}
+
+// ---------- Main Render Studio Module
+export function createRenderStudio(THREE, {
+  panel,
+  scene = null,
+  camera = null,
+  renderer = null,
+  composer = null,
+  controls = null,
+  onCaptureScene = null,
+  sceneKey = () => 'generated',
+} = {}) {
+  ensureStyles();
+
+  const camGroup = new THREE.Group();
+  camGroup.name = 'StudioCamerasGroup';
+  camGroup.userData.rta_runtime = true;
+
+  let curScene = null, curCamera = null, curRenderer = null, curComposer = null, curControls = null;
+  let transformControls = null;
+  let pickBound = false;
+  let selectedCamId = null;
+  let gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale'
+  let scaleDragStartFov = null;
+  let activePop = null;
+
+  let state = { cameras: [], videos: [] };
+  const rigById = new Map(); // camId -> THREE.Group
+
+  // Active video recordings: vidId -> { recorder, chunks, canvas, ctx, raf, paused, startMs, elapsedMs, renderCam, target, stream }
+  const activeRecs = new Map();
+
+  // Build Render panel UI inside #renderStudioPanel
+  if (panel) {
+    panel.innerHTML = `
+      <div class="panel-h">Render</div>
+      <div class="panel-b">
+        <div class="rs-block">
+          <button type="button" class="btn" id="btnCreateStudioCamera" style="width:100%">+ Create Camera</button>
+          <div class="rs-cam-list" data-cam-list></div>
+          <div class="rs-gizmo-bar" data-cam-gizmo hidden>
+            <button type="button" class="rs-gbtn active" data-cgmode="translate" title="Move Camera in 3D" aria-label="Move Camera">
+              <svg viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
+            </button>
+            <button type="button" class="rs-gbtn" data-cgmode="rotate" title="Rotate Camera in 3D" aria-label="Rotate Camera">
+              <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            </button>
+            <button type="button" class="rs-gbtn" data-cgmode="scale" title="Scale Camera View (FOV / Zoom)" aria-label="Scale Camera View">
+              <svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            </button>
+            <button type="button" class="rs-gbtn" data-cgact="dup" title="Duplicate Camera" aria-label="Duplicate Camera">
+              <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <details class="rs-sub" open>
+          <summary>Render Photo</summary>
+          <div class="rs-sub-body">
+            <div class="field"><label for="photoCamSelect">Camera</label><select id="photoCamSelect" class="select-full" data-cam-select></select></div>
+            <div class="field"><label for="photoRes">Resolution</label>
+              <select id="photoRes" class="select-full">
+                <option value="1080p" selected>Full HD (1920 × 1080)</option>
+                <option value="1440p">QHD (2560 × 1440)</option>
+                <option value="720p">HD (1280 × 720)</option>
+              </select>
+            </div>
+            <div class="field"><label for="photoSamples">Quality</label>
+              <select id="photoSamples" class="select-full">
+                <option value="16">Fast (16)</option>
+                <option value="32" selected>Good (32)</option>
+                <option value="64">Best (64)</option>
+                <option value="128">Very high (128)</option>
+              </select>
+            </div>
+            <div class="field"><label for="photoDenoise">Denoise</label><input type="checkbox" id="photoDenoise" checked style="justify-self:start;accent-color:var(--blue)"></div>
+            <button type="button" class="btn" id="btnPhoto" style="width:100%">Render Photo</button>
+          </div>
+        </details>
+
+        <details class="rs-sub">
+          <summary>4K Render</summary>
+          <div class="rs-sub-body">
+            <div class="field"><label for="still4kCamSelect">Camera</label><select id="still4kCamSelect" class="select-full" data-cam-select></select></div>
+            <div class="field"><label for="still4kMethod">4K method</label>
+              <select id="still4kMethod" class="select-full">
+                <option value="ai" selected>AI upscale from 1080p (about 4× faster)</option>
+                <option value="full">Full 4K trace (3840 × 2160)</option>
+              </select>
+            </div>
+            <div class="field"><label for="still4kSamples">4K quality</label>
+              <select id="still4kSamples" class="select-full">
+                <option value="32">Fast (32)</option>
+                <option value="64" selected>Good (64)</option>
+                <option value="128">Best (128)</option>
+                <option value="256">Very high (256)</option>
+              </select>
+            </div>
+            <div class="field"><label for="still4kDenoise">Denoise</label><input type="checkbox" id="still4kDenoise" checked style="justify-self:start;accent-color:var(--blue)"></div>
+            <button type="button" class="btn" id="btnStill4k" style="width:100%">Render 4K</button>
+          </div>
+        </details>
+
+        <details class="rs-sub">
+          <summary>Capture Video / Clip</summary>
+          <div class="rs-sub-body">
+            <button type="button" class="btn secondary" id="btnCreateVideoClip" style="width:100%">+ Create Video / Clip…</button>
+            <div class="rs-vid-list" data-vid-list></div>
+          </div>
+        </details>
+
+        <div class="rs-divider"></div>
+        <button type="button" class="btn secondary" id="btnSaveImg" style="width:100%" title="Capture the current 3D view immediately as a PNG">Capture Scene</button>
+        <div class="note" id="photoNote" style="margin-top:6px">Create cameras to frame shots, render in an isolated window without freezing the viewport, or record camera clips.</div>
+      </div>
+    `;
+  }
+
+  const camListEl = panel?.querySelector('[data-cam-list]');
+  const camGizmoBar = panel?.querySelector('[data-cam-gizmo]');
+  const vidListEl = panel?.querySelector('[data-vid-list]');
+
+  function closePop() {
+    if (activePop) { activePop.remove(); activePop = null; }
+  }
+
+  function persist() {
+    saveState(sceneKey(), state);
+  }
+
+  function captureRigTransform(camData) {
+    const rig = rigById.get(camData.id);
+    if (!rig) return;
+    camData.pos = [
+      Number(rig.position.x.toFixed(3)),
+      Number(rig.position.y.toFixed(3)),
+      Number(rig.position.z.toFixed(3)),
+    ];
+    camData.quat = [
+      Number(rig.quaternion.x.toFixed(6)),
+      Number(rig.quaternion.y.toFixed(6)),
+      Number(rig.quaternion.z.toFixed(6)),
+      Number(rig.quaternion.w.toFixed(6)),
+    ];
+  }
+
+  function syncGizmoBar() {
+    if (!camGizmoBar) return;
+    camGizmoBar.hidden = !selectedCamId;
+    camGizmoBar.querySelectorAll('[data-cgmode]').forEach(b => {
+      b.classList.toggle('active', b.dataset.cgmode === gizmoMode);
+    });
+  }
+
+  function syncCamSelectionUI() {
+    camListEl?.querySelectorAll('.rs-row').forEach(r => {
+      r.classList.toggle('active', r.dataset.camId === selectedCamId);
+    });
+    for (const [id, rig] of rigById) setFrustumHighlight(rig, id === selectedCamId);
+    syncGizmoBar();
+  }
+
+  function syncCameraGizmo() {
+    if (!transformControls) return;
+    const rig = selectedCamId ? rigById.get(selectedCamId) : null;
+    if (rig && rig.visible && rig.parent === camGroup && camGroup.parent === curScene) {
+      transformControls.setMode(gizmoMode);
+      transformControls.attach(rig);
+      transformControls.getHelper().visible = true;
+    } else {
+      transformControls.detach();
+      transformControls.getHelper().visible = false;
+    }
+    syncCamSelectionUI();
+  }
+
+  function selectCamera(camId) {
+    selectedCamId = camId || null;
+    syncCameraGizmo();
+  }
+
+  function viewThroughCamera(camData) {
+    if (!camData || !curCamera || !curControls) return;
+    captureRigTransform(camData);
+    const pos = new THREE.Vector3(...camData.pos);
+    const q = new THREE.Quaternion(...camData.quat).normalize();
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    curCamera.position.copy(pos);
+    curCamera.fov = camData.fov || 45;
+    curCamera.updateProjectionMatrix();
+    curControls.target.copy(pos).addScaledVector(forward, Math.max(4, camData.focusDist || 15));
+    curControls.update();
+  }
+
+  function matchCameraToViewport(camData) {
+    if (!camData || !curCamera) return;
+    camData.pos = [
+      Number(curCamera.position.x.toFixed(3)),
+      Number(curCamera.position.y.toFixed(3)),
+      Number(curCamera.position.z.toFixed(3)),
+    ];
+    camData.quat = [
+      Number(curCamera.quaternion.x.toFixed(6)),
+      Number(curCamera.quaternion.y.toFixed(6)),
+      Number(curCamera.quaternion.z.toFixed(6)),
+      Number(curCamera.quaternion.w.toFixed(6)),
+    ];
+    camData.fov = Number((curCamera.fov || 45).toFixed(1));
+    camData.focal = fovToFocal(camData.fov);
+    const rig = rigById.get(camData.id);
+    if (rig) {
+      rig.position.set(...camData.pos);
+      rig.quaternion.set(...camData.quat).normalize();
+      updateCameraFrustum(THREE, rig, camData);
+    }
+    persist();
+  }
+
+  function buildPerspectiveFromData(camData, width, height) {
+    if (!camData || camData === 'viewport') {
+      const c = curCamera ? curCamera.clone() : new THREE.PerspectiveCamera(45, width / height, 0.2, 2000);
+      c.aspect = width / height;
+      c.updateProjectionMatrix();
+      return c;
+    }
+    captureRigTransform(camData);
+    const c = new THREE.PerspectiveCamera(camData.fov || 45, width / height, Math.max(0.05, camData.near || 0.2), Math.max(50, camData.far || 2000));
+    c.position.set(...camData.pos);
+    c.quaternion.set(...camData.quat).normalize();
+    c.updateMatrixWorld(true);
+    return c;
+  }
+
+  function getCameraById(id) {
+    if (!id || id === 'viewport') return 'viewport';
+    return state.cameras.find(c => c.id === id) || 'viewport';
+  }
+
+  function syncCameraDropdowns() {
+    const optsHtml = `<option value="viewport">Active Viewport</option>` +
+      state.cameras.map(c => `<option value="${c.id}">${c.name.replace(/</g, '&lt;')}</option>`).join('');
+    panel?.querySelectorAll('[data-cam-select]').forEach(sel => {
+      const prev = sel.value;
+      sel.innerHTML = optsHtml;
+      if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+    });
+  }
+
+  function rebuildCameraRigs() {
+    if (transformControls) {
+      transformControls.detach();
+      transformControls.getHelper().visible = false;
+    }
+    for (const rig of rigById.values()) camGroup.remove(rig);
+    rigById.clear();
+
+    for (const camData of state.cameras) {
+      const rig = buildCameraRig(THREE, camData);
+      rig.visible = camData.visible !== false;
+      rig.position.set(...(camData.pos || [12, 5, 16]));
+      if (Array.isArray(camData.quat) && camData.quat.length === 4) {
+        rig.quaternion.set(...camData.quat).normalize();
+      }
+      camGroup.add(rig);
+      rigById.set(camData.id, rig);
+    }
+    if (selectedCamId && !rigById.has(selectedCamId)) selectedCamId = null;
+    syncCameraGizmo();
+    syncCameraDropdowns();
+  }
+
+  function createCamera() {
+    const camData = defaultCameraData(state.cameras.length + 1);
+    if (curCamera) {
+      // Spawn right at the current viewport angle, nudged slightly back so user sees the camera rig
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(curCamera.quaternion);
+      const spawnPos = curCamera.position.clone().addScaledVector(forward, 3.5);
+      camData.pos = [Number(spawnPos.x.toFixed(3)), Number(Math.max(1.2, spawnPos.y).toFixed(3)), Number(spawnPos.z.toFixed(3))];
+      camData.quat = [
+        Number(curCamera.quaternion.x.toFixed(6)),
+        Number(curCamera.quaternion.y.toFixed(6)),
+        Number(curCamera.quaternion.z.toFixed(6)),
+        Number(curCamera.quaternion.w.toFixed(6)),
+      ];
+      camData.fov = Number((curCamera.fov || 45).toFixed(1));
+      camData.focal = fovToFocal(camData.fov);
+    }
+    state.cameras.push(camData);
+    selectedCamId = camData.id;
+    persist();
+    rebuildCameraRigs();
+    renderCameraList();
+    renderVideoList();
+  }
+
+  function duplicateCamera(camId) {
+    const src = state.cameras.find(c => c.id === camId);
+    if (!src) return;
+    captureRigTransform(src);
+    const clone = structuredClone(src);
+    clone.id = 'cam_' + Math.random().toString(36).slice(2, 10);
+    clone.name = `${src.name} copy`;
+    const q = new THREE.Quaternion(...(src.quat || [0, 0, 0, 1])).normalize();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q).multiplyScalar(2.5);
+    clone.pos = [
+      Number((src.pos[0] + right.x).toFixed(3)),
+      Number((src.pos[1] + right.y).toFixed(3)),
+      Number((src.pos[2] + right.z).toFixed(3)),
+    ];
+    state.cameras.push(clone);
+    selectedCamId = clone.id;
+    persist();
+    rebuildCameraRigs();
+    renderCameraList();
+    renderVideoList();
+  }
+
+  function openCameraSettings(camData, anchorBtn) {
+    closePop();
+    const pop = document.createElement('div');
+    pop.className = 'rs-pop';
+    const r = anchorBtn.getBoundingClientRect();
+    pop.style.left = Math.min(window.innerWidth - 320, Math.max(12, r.right + 10)) + 'px';
+    pop.style.top = Math.min(window.innerHeight - 480, Math.max(12, r.top - 24)) + 'px';
+
+    pop.innerHTML = `
+      <div class="rs-pop-hdr">
+        <span>Camera Settings · ${camData.name}</span>
+        <button type="button" class="rs-icon-btn" data-close>×</button>
+      </div>
+      <div class="rs-field"><label>Camera Name</label><input type="text" data-c="name" value="${camData.name.replace(/"/g, '&quot;')}"></div>
+      <div class="rs-field">
+        <div class="rs-field-row"><span>Focal Length (mm)</span><span class="rs-val" data-cv="focal">${camData.focal} mm</span></div>
+        <input type="range" min="14" max="200" step="1" value="${camData.focal}" data-c="focal">
+      </div>
+      <div class="rs-field">
+        <div class="rs-field-row"><span>Field of View (°)</span><span class="rs-val" data-cv="fov">${camData.fov}°</span></div>
+        <input type="range" min="12" max="110" step="0.5" value="${camData.fov}" data-c="fov">
+      </div>
+      <div class="rs-field">
+        <label>Aspect Ratio</label>
+        <select data-c="aspect">
+          ${Object.keys(ASPECT_MAP).map(k => `<option value="${k}" ${camData.aspect === k ? 'selected' : ''}>${k}</option>`).join('')}
+        </select>
+      </div>
+      <div class="rs-grid-2">
+        <div class="rs-field"><label>Near Clip (m)</label><input type="number" step="0.1" min="0.05" value="${camData.near}" data-c="near"></div>
+        <div class="rs-field"><label>Far Clip (m)</label><input type="number" step="50" min="50" value="${camData.far}" data-c="far"></div>
+      </div>
+      <div class="rs-field">
+        <div class="rs-field-row"><span>Exposure Offset</span><span class="rs-val" data-cv="exposure">${Number(camData.exposure || 0).toFixed(2)} EV</span></div>
+        <input type="range" min="-2" max="2" step="0.05" value="${camData.exposure || 0}" data-c="exposure">
+      </div>
+      <div class="rs-grid-2">
+        <label class="rs-check"><input type="checkbox" data-c="dof" ${camData.dof ? 'checked' : ''}> Depth of Field</label>
+        <label class="rs-check"><input type="checkbox" data-c="showFrustum" ${camData.showFrustum !== false ? 'checked' : ''}> Show Frustum</label>
+      </div>
+      <div class="rs-grid-2">
+        <div class="rs-field"><label>Aperture (f-stop)</label><input type="number" step="0.5" min="1.2" max="22" value="${camData.fstop || 4}" data-c="fstop"></div>
+        <div class="rs-field"><label>Focus Dist (m)</label><input type="number" step="1" min="1" value="${camData.focusDist || 18}" data-c="focusDist"></div>
+      </div>
+      <div class="rs-grid-2" style="padding-top:4px">
+        <button type="button" class="rs-btn" data-match-vp>Match Viewport</button>
+        <button type="button" class="rs-btn primary" data-view-cam>Look Through</button>
+      </div>
+    `;
+    document.body.appendChild(pop);
+    activePop = pop;
+
+    const refreshRig = () => {
+      const rig = rigById.get(camData.id);
+      if (rig) updateCameraFrustum(THREE, rig, camData);
+      persist();
+      renderCameraList();
+      syncCameraDropdowns();
+      renderVideoList();
+    };
+
+    pop.querySelector('[data-c="name"]').oninput = e => {
+      camData.name = e.target.value.trim() || 'Camera';
+      persist(); renderCameraList(); syncCameraDropdowns(); renderVideoList();
+    };
+    pop.querySelector('[data-c="focal"]').oninput = e => {
+      camData.focal = Number(e.target.value);
+      camData.fov = focalToFov(camData.focal);
+      pop.querySelector('[data-cv="focal"]').textContent = `${camData.focal} mm`;
+      pop.querySelector('[data-cv="fov"]').textContent = `${camData.fov}°`;
+      pop.querySelector('[data-c="fov"]').value = camData.fov;
+      refreshRig();
+    };
+    pop.querySelector('[data-c="fov"]').oninput = e => {
+      camData.fov = Number(e.target.value);
+      camData.focal = fovToFocal(camData.fov);
+      pop.querySelector('[data-cv="fov"]').textContent = `${camData.fov}°`;
+      pop.querySelector('[data-cv="focal"]').textContent = `${camData.focal} mm`;
+      pop.querySelector('[data-c="focal"]').value = camData.focal;
+      refreshRig();
+    };
+    pop.querySelector('[data-c="aspect"]').onchange = e => { camData.aspect = e.target.value; refreshRig(); };
+    pop.querySelector('[data-c="near"]').oninput = e => { camData.near = Math.max(0.05, Number(e.target.value) || 0.2); persist(); };
+    pop.querySelector('[data-c="far"]').oninput = e => { camData.far = Math.max(50, Number(e.target.value) || 2000); persist(); };
+    pop.querySelector('[data-c="exposure"]').oninput = e => {
+      camData.exposure = Number(e.target.value);
+      pop.querySelector('[data-cv="exposure"]').textContent = `${camData.exposure.toFixed(2)} EV`;
+      persist();
+    };
+    pop.querySelector('[data-c="dof"]').onchange = e => { camData.dof = e.target.checked; persist(); };
+    pop.querySelector('[data-c="showFrustum"]').onchange = e => { camData.showFrustum = e.target.checked; refreshRig(); };
+    pop.querySelector('[data-c="fstop"]').oninput = e => { camData.fstop = Math.max(1.0, Number(e.target.value) || 4); persist(); };
+    pop.querySelector('[data-c="focusDist"]').oninput = e => { camData.focusDist = Math.max(1, Number(e.target.value) || 18); persist(); };
+    pop.querySelector('[data-match-vp]').onclick = () => { matchCameraToViewport(camData); closePop(); };
+    pop.querySelector('[data-view-cam]').onclick = () => { viewThroughCamera(camData); };
+    pop.querySelector('[data-close]').onclick = closePop;
+  }
+
+  function renderCameraList() {
+    if (!camListEl) return;
+    camListEl.innerHTML = '';
+    state.cameras.forEach((camData, idx) => {
+      const row = document.createElement('div');
+      row.className = 'rs-row' + (camData.id === selectedCamId ? ' active' : '');
+      row.dataset.camId = camData.id;
+      row.title = 'Click to select & transform in 3D · Double-click to look through camera';
+      row.innerHTML = `
+        <button type="button" class="rs-icon-btn ${camData.visible !== false ? '' : 'off'}" data-vis title="Show / hide camera rig">${camData.visible !== false ? '👁' : '◌'}</button>
+        <span class="rs-name">${camData.name}</span>
+        <span class="rs-badge">${Math.round(camData.focal || 29)}mm</span>
+        <button type="button" class="rs-icon-btn" data-gear title="Camera settings">⚙</button>
+        <button type="button" class="rs-icon-btn" data-rm title="Delete camera">×</button>
+      `;
+      row.onclick = e => {
+        if (e.target.closest('button')) return;
+        selectCamera(camData.id === selectedCamId ? null : camData.id);
+      };
+      row.ondblclick = e => {
+        if (e.target.closest('button')) return;
+        e.preventDefault();
+        selectCamera(camData.id);
+        viewThroughCamera(camData);
+      };
+      row.querySelector('[data-vis]').onclick = e => {
+        e.stopPropagation();
+        camData.visible = camData.visible === false;
+        const rig = rigById.get(camData.id);
+        if (rig) rig.visible = camData.visible;
+        if (!camData.visible && selectedCamId === camData.id) selectedCamId = null;
+        syncCameraGizmo();
+        persist();
+        renderCameraList();
+      };
+      row.querySelector('[data-gear]').onclick = e => {
+        e.stopPropagation();
+        openCameraSettings(camData, e.currentTarget);
+      };
+      row.querySelector('[data-rm]').onclick = e => {
+        e.stopPropagation();
+        closePop();
+        if (selectedCamId === camData.id) selectedCamId = null;
+        state.cameras.splice(idx, 1);
+        for (const v of state.videos) { if (v.cameraId === camData.id) v.cameraId = 'viewport'; }
+        persist();
+        rebuildCameraRigs();
+        renderCameraList();
+        renderVideoList();
+      };
+      camListEl.appendChild(row);
+    });
+    syncGizmoBar();
+  }
+
+  // ---------- 3D TransformControls for Cameras (Scale scales camera view/FOV!)
+  function ensureGizmo() {
+    if (transformControls || !curScene || !curCamera || !curRenderer?.domElement) return;
+    transformControls = new TransformControls(curCamera, curRenderer.domElement);
+    transformControls.setSpace('world');
+    const helper = transformControls.getHelper();
+    helper.name = '_studioCameraGizmo';
+    helper.userData.rta_runtime = true;
+    helper.visible = false;
+    curScene.add(helper);
+
+    transformControls.addEventListener('dragging-changed', e => {
+      if (curControls) curControls.enabled = !e.value;
+      const camData = state.cameras.find(c => c.id === selectedCamId);
+      const rig = selectedCamId ? rigById.get(selectedCamId) : null;
+      if (e.value) {
+        scaleDragStartFov = camData ? (camData.fov || 45) : 45;
+      } else {
+        if (rig && gizmoMode === 'scale') rig.scale.set(1, 1, 1);
+        scaleDragStartFov = null;
+        if (camData) { captureRigTransform(camData); persist(); renderCameraList(); }
+      }
+    });
+
+    transformControls.addEventListener('objectChange', () => {
+      const rig = transformControls.object;
+      if (!rig) return;
+      const camData = state.cameras.find(c => c.id === rig.userData.studioCamId);
+      if (!camData) return;
+      if (gizmoMode === 'scale' && scaleDragStartFov != null) {
+        // Scaling a camera scales its view frustum (FOV) without distorting the camera body!
+        const avgScale = (rig.scale.x + rig.scale.y + rig.scale.z) / 3;
+        camData.fov = Number(Math.max(12, Math.min(110, scaleDragStartFov * avgScale)).toFixed(1));
+        camData.focal = fovToFocal(camData.fov);
+        rig.scale.set(1, 1, 1);
+        updateCameraFrustum(THREE, rig, camData);
+      } else {
+        captureRigTransform(camData);
+      }
+    });
+
+    if (!pickBound) {
+      pickBound = true;
+      let downAt = null;
+      curRenderer.domElement.addEventListener('pointerdown', e => {
+        if (e.button === 0 && !transformControls?.dragging) downAt = [e.clientX, e.clientY];
+      });
+      curRenderer.domElement.addEventListener('pointerup', e => {
+        if (!downAt || e.button !== 0 || transformControls?.dragging) { downAt = null; return; }
+        const [x0, y0] = downAt; downAt = null;
+        if (Math.hypot(e.clientX - x0, e.clientY - y0) > 5) return;
+        if (!camGroup.children.length || !curCamera) return;
+        const r = curRenderer.domElement.getBoundingClientRect();
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera({ x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1 }, curCamera);
+        const hits = ray.intersectObject(camGroup, true);
+        const hit = hits.find(h => h.object?.visible && h.object?.userData?.studioCamId);
+        if (hit) selectCamera(hit.object.userData.studioCamId);
+      });
+    }
+  }
+
+  // ---------- Helper: Render 1 frame from any camera without showing editor gizmos/rigs
+  function hideHelpersForRender() {
+    const hidden = [];
+    const hideObj = obj => {
+      if (obj && obj.visible) { obj.visible = false; hidden.push(obj); }
+    };
+    hideObj(camGroup);
+    if (curScene) {
+      curScene.traverse(o => {
+        if (o.name === '_studioCameraGizmo' || o.name === '_parallaxGizmo' || o.name === '_decalGizmo' || o.name === '_sceneTransformGizmo') {
+          hideObj(o);
+        }
+      });
+    }
+    return () => { for (const o of hidden) o.visible = true; };
+  }
+
+  // ---------- Isolated Render Window (Render Photo & 4K Render — Non-blocking, Pause/Resume, Save PNG)
+  function openIsolatedRenderWindow({ title, width, height, targetSamples, cameraId, denoise, upscaleTo4k = false }) {
+    if (!curRenderer || !curScene) return;
+    closePop();
+
+    const camData = getCameraById(cameraId);
+    const outW = upscaleTo4k ? 3840 : width;
+    const outH = upscaleTo4k ? 2160 : height;
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'rs-backdrop';
+    backdrop.innerHTML = `
+      <div class="rs-modal" role="dialog" aria-modal="true" aria-label="${title}">
+        <div class="rs-m-hdr">
+          <div class="rs-m-title">
+            <span class="rs-dot"></span>
+            <span>${title}</span>
+            <span style="font-size:11.5px;color:var(--muted,#94a3b8)">${outW}×${outH} · ${camData === 'viewport' ? 'Active Viewport' : camData.name}</span>
+          </div>
+          <div class="rs-m-actions">
+            <button type="button" class="rs-btn warn" data-r-pause>Pause</button>
+            <button type="button" class="rs-btn primary" data-r-save>Save PNG</button>
+            <button type="button" class="rs-btn" data-r-close>Close</button>
+          </div>
+        </div>
+        <div class="rs-m-body">
+          <div class="rs-render-stage">
+            <canvas data-r-canvas></canvas>
+          </div>
+          <div class="rs-render-foot">
+            <span data-r-status style="min-width:190px;color:var(--blue-ink,#a5b4fc)">Preparing render…</span>
+            <div class="rs-prog-track"><div class="rs-prog-fill" data-r-prog></div></div>
+            <span data-r-meta style="min-width:110px;text-align:right;color:var(--muted,#94a3b8)">0 / ${targetSamples}</span>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const dispCanvas = backdrop.querySelector('[data-r-canvas]');
+    dispCanvas.width = width;
+    dispCanvas.height = height;
+    const dispCtx = dispCanvas.getContext('2d', { willReadFrequently: false });
+
+    const statusEl = backdrop.querySelector('[data-r-status]');
+    const progEl = backdrop.querySelector('[data-r-prog]');
+    const metaEl = backdrop.querySelector('[data-r-meta]');
+    const pauseBtn = backdrop.querySelector('[data-r-pause]');
+
+    // Offscreen render target + float accumulation buffer for silky progressive SSAA without touching live viewport
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      colorSpace: THREE.SRGBColorSpace,
+    });
+    const pixelBuf = new Uint8Array(width * height * 4);
+    const accum = new Float32Array(width * height * 4);
+    const imgData = dispCtx.createImageData(width, height);
+    const renderCam = buildPerspectiveFromData(camData, width, height);
+
+    let sample = 0;
+    let paused = false;
+    let closed = false;
+    let timer = 0;
+    const t0 = performance.now();
+
+    // Halton sub-pixel jitter sequence for anti-aliased multi-sample progressive rendering
+    function halton(index, base) {
+      let f = 1, r = 0, i = index;
+      while (i > 0) { f /= base; r += f * (i % base); i = Math.floor(i / base); }
+      return r;
+    }
+
+    function stepSample() {
+      if (closed || paused) return;
+      if (sample >= targetSamples) {
+        statusEl.textContent = `Render complete (${((performance.now() - t0) / 1000).toFixed(1)}s)`;
+        pauseBtn.disabled = true;
+        return;
+      }
+
+      const restoreHelpers = hideHelpersForRender();
+      const prevRT = curRenderer.getRenderTarget();
+      const prevExp = curRenderer.toneMappingExposure;
+      try {
+        if (camData !== 'viewport' && camData.exposure) {
+          curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
+        }
+        // Sub-pixel jitter for crisp anti-aliasing & fine detail accumulation
+        const jx = (halton(sample + 1, 2) - 0.5) * 1.1;
+        const jy = (halton(sample + 1, 3) - 0.5) * 1.1;
+        renderCam.setViewOffset(width, height, jx, jy, width, height);
+        curRenderer.setRenderTarget(rt);
+        curRenderer.clear();
+        curRenderer.render(curScene, renderCam);
+        curRenderer.readRenderTargetPixels(rt, 0, 0, width, height, pixelBuf);
+      } finally {
+        renderCam.clearViewOffset();
+        curRenderer.setRenderTarget(prevRT);
+        curRenderer.toneMappingExposure = prevExp;
+        restoreHelpers();
+      }
+
+      sample++;
+      const inv = 1 / sample;
+      const out = imgData.data;
+      // Flip Y from WebGL bottom-left to Canvas top-left while accumulating
+      for (let y = 0; y < height; y++) {
+        const srcRow = (height - 1 - y) * width * 4;
+        const dstRow = y * width * 4;
+        for (let x = 0; x < width * 4; x += 4) {
+          const si = srcRow + x, di = dstRow + x;
+          accum[di]     += pixelBuf[si];
+          accum[di + 1] += pixelBuf[si + 1];
+          accum[di + 2] += pixelBuf[si + 2];
+          out[di]     = Math.min(255, Math.round(accum[di] * inv));
+          out[di + 1] = Math.min(255, Math.round(accum[di + 1] * inv));
+          out[di + 2] = Math.min(255, Math.round(accum[di + 2] * inv));
+          out[di + 3] = 255;
+        }
+      }
+      dispCtx.putImageData(imgData, 0, 0);
+
+      const pct = Math.round((sample / targetSamples) * 100);
+      progEl.style.width = `${pct}%`;
+      metaEl.textContent = `${sample} / ${targetSamples} (${pct}%)`;
+      statusEl.textContent = sample >= targetSamples
+        ? `Done · ${((performance.now() - t0) / 1000).toFixed(1)}s${denoise ? ' · Clean' : ''}`
+        : `Rendering… ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+
+      if (sample < targetSamples && !paused && !closed) {
+        // Yield cleanly to browser so main 3D system never freezes or lags
+        timer = window.setTimeout(stepSample, 16);
+      } else if (sample >= targetSamples) {
+        pauseBtn.disabled = true;
+      }
+    }
+
+    pauseBtn.onclick = () => {
+      if (sample >= targetSamples) return;
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+      statusEl.textContent = paused ? `Paused at ${sample} / ${targetSamples} samples` : 'Resuming render…';
+      if (!paused) timer = window.setTimeout(stepSample, 16);
+    };
+
+    backdrop.querySelector('[data-r-save]').onclick = () => {
+      let exportCanvas = dispCanvas;
+      if (upscaleTo4k && (dispCanvas.width !== 3840 || dispCanvas.height !== 2160)) {
+        exportCanvas = document.createElement('canvas');
+        exportCanvas.width = 3840;
+        exportCanvas.height = 2160;
+        const c2 = exportCanvas.getContext('2d');
+        c2.imageSmoothingEnabled = true;
+        c2.imageSmoothingQuality = 'high';
+        c2.drawImage(dispCanvas, 0, 0, 3840, 2160);
+      }
+      exportCanvas.toBlob(blob => {
+        if (!blob) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        const tag = upscaleTo4k || outW >= 3840 ? '4k' : 'photo';
+        a.download = `road_agent_${tag}_${Date.now()}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }, 'image/png');
+    };
+
+    function cleanup() {
+      if (closed) return;
+      closed = true;
+      if (timer) clearTimeout(timer);
+      rt.dispose();
+      backdrop.remove();
+    }
+    backdrop.querySelector('[data-r-close]').onclick = cleanup;
+    timer = window.setTimeout(stepSample, 30);
+  }
+
+  // ---------- Video / Clip Creation & Settings Modal
+  function openVideoSettingsModal(existingVideo = null) {
+    closePop();
+    const isEdit = !!existingVideo;
+    const v = existingVideo ? structuredClone(existingVideo) : defaultVideoData(state.videos.length + 1, state.cameras[0]?.id || 'viewport');
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'rs-backdrop';
+    backdrop.innerHTML = `
+      <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Video Settings">
+        <div class="rs-m-hdr">
+          <div class="rs-m-title"><span class="rs-dot"></span><span>${isEdit ? 'Video Clip Settings' : 'Create Video / Clip'}</span></div>
+          <button type="button" class="rs-icon-btn" data-vc-close>×</button>
+        </div>
+        <div class="rs-m-body" style="padding:14px;gap:10px;overflow-y:auto">
+          <div class="rs-field"><label>Clip Name</label><input type="text" data-vf="name" value="${v.name.replace(/"/g, '&quot;')}"></div>
+          <div class="rs-field">
+            <label>Assigned Camera</label>
+            <select data-vf="cameraId">
+              <option value="viewport" ${v.cameraId === 'viewport' ? 'selected' : ''}>Active Viewport</option>
+              ${state.cameras.map(c => `<option value="${c.id}" ${v.cameraId === c.id ? 'selected' : ''}>${c.name.replace(/</g, '&lt;')}</option>`).join('')}
+            </select>
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field">
+              <label>Resolution</label>
+              <select data-vf="resolution">
+                <option value="720p" ${v.resolution === '720p' ? 'selected' : ''}>720p (1280×720)</option>
+                <option value="1080p" ${v.resolution === '1080p' ? 'selected' : ''}>1080p (1920×1080)</option>
+                <option value="1440p" ${v.resolution === '1440p' ? 'selected' : ''}>1440p (2560×1440)</option>
+                <option value="4k" ${v.resolution === '4k' ? 'selected' : ''}>4K (3840×2160)</option>
+              </select>
+            </div>
+            <div class="rs-field">
+              <label>Frame Rate (FPS)</label>
+              <select data-vf="fps">
+                <option value="24" ${Number(v.fps) === 24 ? 'selected' : ''}>24 fps (Cinema)</option>
+                <option value="30" ${Number(v.fps) === 30 ? 'selected' : ''}>30 fps (Standard)</option>
+                <option value="60" ${Number(v.fps) === 60 ? 'selected' : ''}>60 fps (Smooth)</option>
+              </select>
+            </div>
+          </div>
+          <div class="rs-grid-2">
+            <div class="rs-field">
+              <label>Format / Codec</label>
+              <select data-vf="format">
+                <option value="webm-vp9" ${v.format === 'webm-vp9' ? 'selected' : ''}>WebM (VP9 High)</option>
+                <option value="webm-vp8" ${v.format === 'webm-vp8' ? 'selected' : ''}>WebM (VP8 Fast)</option>
+                <option value="mp4" ${v.format === 'mp4' ? 'selected' : ''}>MP4 (H.264 if supported)</option>
+              </select>
+            </div>
+            <div class="rs-field">
+              <label>Aspect Ratio</label>
+              <select data-vf="aspect">
+                ${Object.keys(ASPECT_MAP).map(k => `<option value="${k}" ${v.aspect === k ? 'selected' : ''}>${k}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="rs-field">
+            <div class="rs-field-row"><span>Video Bitrate</span><span class="rs-val" data-vbr>${v.bitrate} Mbps</span></div>
+            <input type="range" min="4" max="40" step="2" value="${v.bitrate}" data-vf="bitrate">
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px">
+            <button type="button" class="rs-btn" data-vc-cancel>Cancel</button>
+            <button type="button" class="rs-btn primary" data-vc-ok>${isEdit ? 'Save Settings' : 'Create Clip Layer'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const br = backdrop.querySelector('[data-vf="bitrate"]');
+    br.oninput = () => { backdrop.querySelector('[data-vbr]').textContent = `${br.value} Mbps`; };
+
+    const closeModal = () => backdrop.remove();
+    backdrop.querySelector('[data-vc-close]').onclick = closeModal;
+    backdrop.querySelector('[data-vc-cancel]').onclick = closeModal;
+    backdrop.querySelector('[data-vc-ok]').onclick = () => {
+      v.name = backdrop.querySelector('[data-vf="name"]').value.trim() || 'Clip';
+      v.cameraId = backdrop.querySelector('[data-vf="cameraId"]').value;
+      v.resolution = backdrop.querySelector('[data-vf="resolution"]').value;
+      v.fps = Number(backdrop.querySelector('[data-vf="fps"]').value) || 30;
+      v.format = backdrop.querySelector('[data-vf="format"]').value;
+      v.aspect = backdrop.querySelector('[data-vf="aspect"]').value;
+      v.bitrate = Number(backdrop.querySelector('[data-vf="bitrate"]').value) || 16;
+      if (isEdit) {
+        const idx = state.videos.findIndex(x => x.id === existingVideo.id);
+        if (idx >= 0) state.videos[idx] = v;
+      } else {
+        state.videos.push(v);
+      }
+      persist();
+      renderVideoList();
+      closeModal();
+    };
+  }
+
+  // ---------- Per-Camera Video Recording (Record -> Pause/Resume Jump-Cut -> Stop & Save)
+  function pickMimeType(fmt) {
+    const prefs = fmt === 'mp4'
+      ? ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
+      : fmt === 'webm-vp8'
+        ? ['video/webm;codecs=vp8', 'video/webm']
+        : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    for (const m of prefs) {
+      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) return m;
+    }
+    return '';
+  }
+
+  function startRecording(vid) {
+    if (!curRenderer || !curScene || activeRecs.has(vid.id)) return;
+    const [baseW, baseH] = RES_MAP[vid.resolution] || [1920, 1080];
+    const aspect = ASPECT_MAP[vid.aspect] || (baseW / baseH);
+    const width = Math.round(baseH * aspect);
+    const height = baseH;
+    const fps = Math.max(15, Math.min(60, Number(vid.fps) || 30));
+
+    const recCanvas = document.createElement('canvas');
+    recCanvas.width = width;
+    recCanvas.height = height;
+    const ctx = recCanvas.getContext('2d');
+
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat, type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace,
+    });
+    const pix = new Uint8Array(width * height * 4);
+    const imgData = ctx.createImageData(width, height);
+
+    const stream = recCanvas.captureStream(fps);
+    const mimeType = pickMimeType(vid.format);
+    const options = { videoBitsPerSecond: (Number(vid.bitrate) || 16) * 1_000_000 };
+    if (mimeType) options.mimeType = mimeType;
+
+    const recorder = new MediaRecorder(stream, options);
+    const chunks = [];
+    recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+    recorder.onstop = () => {
+      const ext = (mimeType && mimeType.includes('mp4')) ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      const safeName = (vid.name || 'clip').replace(/[^a-z0-9_-]+/gi, '_');
+      a.download = `${safeName}_${Date.now()}.${ext}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 6000);
+      rt.dispose();
+    };
+
+    const recState = { recorder, chunks, recCanvas, ctx, rt, paused: false, timer: 0, startMs: performance.now() };
+    activeRecs.set(vid.id, recState);
+    recorder.start(250);
+
+    const intervalMs = Math.max(16, Math.round(1000 / fps));
+    function pumpFrame() {
+      if (!activeRecs.has(vid.id)) return;
+      if (!recState.paused) {
+        const camData = getCameraById(vid.cameraId);
+        const renderCam = buildPerspectiveFromData(camData, width, height);
+        const restoreHelpers = hideHelpersForRender();
+        const prevRT = curRenderer.getRenderTarget();
+        const prevExp = curRenderer.toneMappingExposure;
+        try {
+          if (camData !== 'viewport' && camData.exposure) {
+            curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
+          }
+          curRenderer.setRenderTarget(rt);
+          curRenderer.clear();
+          curRenderer.render(curScene, renderCam);
+          curRenderer.readRenderTargetPixels(rt, 0, 0, width, height, pix);
+        } finally {
+          curRenderer.setRenderTarget(prevRT);
+          curRenderer.toneMappingExposure = prevExp;
+          restoreHelpers();
+        }
+        const out = imgData.data;
+        for (let y = 0; y < height; y++) {
+          const sr = (height - 1 - y) * width * 4;
+          const dr = y * width * 4;
+          out.set(pix.subarray(sr, sr + width * 4), dr);
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+      recState.timer = window.setTimeout(pumpFrame, intervalMs);
+    }
+    pumpFrame();
+    renderVideoList();
+  }
+
+  function togglePauseRecording(vidId) {
+    const rec = activeRecs.get(vidId);
+    if (!rec) return;
+    rec.paused = !rec.paused;
+    if (rec.paused && rec.recorder.state === 'recording') rec.recorder.pause();
+    else if (!rec.paused && rec.recorder.state === 'paused') rec.recorder.resume();
+    renderVideoList();
+  }
+
+  function stopRecording(vidId) {
+    const rec = activeRecs.get(vidId);
+    if (!rec) return;
+    if (rec.timer) clearTimeout(rec.timer);
+    activeRecs.delete(vidId);
+    if (rec.recorder.state !== 'inactive') rec.recorder.stop();
+    renderVideoList();
+  }
+
+  function renderVideoList() {
+    if (!vidListEl) return;
+    vidListEl.innerHTML = '';
+    state.videos.forEach((vid, idx) => {
+      const rec = activeRecs.get(vid.id);
+      const card = document.createElement('div');
+      card.className = 'rs-vid-card';
+      const camOpts = `<option value="viewport" ${vid.cameraId === 'viewport' ? 'selected' : ''}>Active Viewport</option>` +
+        state.cameras.map(c => `<option value="${c.id}" ${vid.cameraId === c.id ? 'selected' : ''}>${c.name.replace(/</g, '&lt;')}</option>`).join('');
+
+      card.innerHTML = `
+        <div class="rs-vid-top">
+          <span class="rs-name" title="${vid.name}">${vid.name}</span>
+          <span class="rs-badge ${rec ? 'rec' : ''}">${rec ? (rec.paused ? 'PAUSED' : 'REC') : `${vid.resolution} · ${vid.fps}fps`}</span>
+          <button type="button" class="rs-icon-btn" data-vgear title="Video settings">⚙</button>
+          <button type="button" class="rs-icon-btn" data-vrm title="Delete clip layer">×</button>
+        </div>
+        <div class="rs-vid-ctrls">
+          <select data-vcam title="Assign camera to record" ${rec ? 'disabled' : ''}>${camOpts}</select>
+          ${rec
+            ? `<button type="button" class="rs-icon-btn pause-btn" data-vpause title="${rec.paused ? 'Resume recording (jump cut)' : 'Pause recording'}">${rec.paused ? '▶' : '⏸'}</button>
+               <button type="button" class="rs-icon-btn stop-btn" data-vstop title="Stop & Save Video">⏹</button>`
+            : `<button type="button" class="rs-icon-btn rec-btn" data-vrec title="Record from assigned camera">●</button>`}
+        </div>
+      `;
+
+      card.querySelector('[data-vcam]').onchange = e => {
+        vid.cameraId = e.target.value;
+        persist();
+      };
+      card.querySelector('[data-vgear]').onclick = () => openVideoSettingsModal(vid);
+      card.querySelector('[data-vrm]').onclick = () => {
+        if (activeRecs.has(vid.id)) stopRecording(vid.id);
+        state.videos.splice(idx, 1);
+        persist();
+        renderVideoList();
+      };
+      const recBtn = card.querySelector('[data-vrec]');
+      if (recBtn) recBtn.onclick = () => startRecording(vid);
+      const pauseBtn = card.querySelector('[data-vpause]');
+      if (pauseBtn) pauseBtn.onclick = () => togglePauseRecording(vid.id);
+      const stopBtn = card.querySelector('[data-vstop]');
+      if (stopBtn) stopBtn.onclick = () => stopRecording(vid.id);
+
+      vidListEl.appendChild(card);
+    });
+  }
+
+  // ---------- Wire Panel Buttons
+  panel?.querySelector('#btnCreateStudioCamera')?.addEventListener('click', createCamera);
+
+  camGizmoBar?.querySelectorAll('[data-cgmode]').forEach(btn => {
+    btn.onclick = () => {
+      gizmoMode = btn.dataset.cgmode;
+      syncCameraGizmo();
+    };
+  });
+  camGizmoBar?.querySelector('[data-cgact="dup"]')?.addEventListener('click', () => {
+    if (selectedCamId) duplicateCamera(selectedCamId);
+  });
+
+  panel?.querySelector('#btnPhoto')?.addEventListener('click', () => {
+    const camId = panel.querySelector('#photoCamSelect')?.value || 'viewport';
+    const resKey = panel.querySelector('#photoRes')?.value || '1080p';
+    const [w, h] = RES_MAP[resKey] || [1920, 1080];
+    const samples = Math.max(4, Number(panel.querySelector('#photoSamples')?.value) || 32);
+    const denoise = !!panel.querySelector('#photoDenoise')?.checked;
+    openIsolatedRenderWindow({ title: 'Render Photo', width: w, height: h, targetSamples: samples, cameraId: camId, denoise, upscaleTo4k: false });
+  });
+
+  panel?.querySelector('#btnStill4k')?.addEventListener('click', () => {
+    const camId = panel.querySelector('#still4kCamSelect')?.value || 'viewport';
+    const method = panel.querySelector('#still4kMethod')?.value || 'ai';
+    const ai = method === 'ai';
+    const [w, h] = ai ? [1920, 1080] : [3840, 2160];
+    const samples = Math.max(8, Number(panel.querySelector('#still4kSamples')?.value) || 64);
+    const denoise = !!panel.querySelector('#still4kDenoise')?.checked;
+    openIsolatedRenderWindow({ title: '4K Render', width: w, height: h, targetSamples: samples, cameraId: camId, denoise, upscaleTo4k: ai });
+  });
+
+  panel?.querySelector('#btnCreateVideoClip')?.addEventListener('click', () => openVideoSettingsModal(null));
+
+  panel?.querySelector('#btnSaveImg')?.addEventListener('click', () => {
+    if (onCaptureScene) onCaptureScene();
+  });
+
+  function attachScene(ctx) {
+    if (!ctx) return;
+    if (ctx.scene) curScene = ctx.scene;
+    if (ctx.camera) curCamera = ctx.camera;
+    if (ctx.renderer) curRenderer = ctx.renderer;
+    if (ctx.composer) curComposer = ctx.composer;
+    if (ctx.controls) curControls = ctx.controls;
+    if (curScene && camGroup.parent !== curScene) curScene.add(camGroup);
+    ensureGizmo();
+    syncCameraGizmo();
+  }
+
+  function reload() {
+    closePop();
+    for (const vidId of [...activeRecs.keys()]) stopRecording(vidId);
+    selectedCamId = null;
+    state = loadState(sceneKey());
+    rebuildCameraRigs();
+    renderCameraList();
+    renderVideoList();
+  }
+
+  attachScene({ scene, camera, renderer, composer, controls });
+  reload();
+
+  return {
+    camGroup,
+    attachScene,
+    reload,
+    createCamera,
+    selectCamera,
+    getCameras: () => state.cameras,
+  };
+}

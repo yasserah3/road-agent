@@ -1331,16 +1331,13 @@
           <div class="note">Kept for the next time. They also apply to Render photo.</div>
         </div>
       </section>
-      <section class="panel">
-        <div class="panel-h">Photo render</div>
+      <section class="panel" id="renderStudioPanel">
+        <div class="panel-h">Render</div>
         <div class="panel-b">
-          <button class="btn" id="btnPhoto" disabled title="Trace the light for a photo-like still of this view">Render photo</button>
-          <div class="field"><label for="still4kMethod">4K method</label><select id="still4kMethod" class="select-full" title="AI upscale: the photo is traced at 1920 × 1080 (a quarter of the work), denoised, then an AI network (ESRGAN) doubles it to 3840 × 2160, drawing in fine detail. Full trace: every one of the 8 million pixels traced (slowest, the most exact)"><option value="ai" selected>AI upscale from 1080p (about 4× faster)</option><option value="full">Full 4K trace (slow, most exact)</option></select></div>
-          <div class="field"><label for="still4kSamples">4K quality</label><select id="still4kSamples" class="select-full" title="How many light paths per pixel before the grain is cleared (Denoise): more is cleaner and slower. Fast is fine for most stills"><option value="64">Fast (64)</option><option value="128" selected>Good (128)</option><option value="256">Best (256)</option><option value="512">Very high (512)</option></select></div>
-          <button class="btn secondary" id="btnStill4k" title="One click: the photo render at 3840 × 2160, traced to the 4K quality's samples, denoised and saved as a PNG (the Look and straight verticals included). The picture sharpens on screen with the time left; Stop and save keeps it as it is">Save 4K still</button>
-          <button class="btn secondary" id="btnSaveImg" disabled title="Save what the view shows now as a PNG">Save image</button>
-          <div class="field"><label for="photoDenoise">Denoise</label><input type="checkbox" id="photoDenoise" checked style="justify-self:start;accent-color:var(--blue)" title="Ticked: the photo's grain is cleared by Intel Open Image Denoise (as in Blender and Cycles), after 4 samples and again each time the samples grow four times over. Unticked: the raw samples"></div>
-          <div class="note" id="photoNote">Render photo traces the light through the scene (bounces, soft shadows, the sky's light): a still of this view that gets sharper for as long as the camera stays put, its grain cleared by Open Image Denoise. Moving the camera goes back to the live view. Save image keeps the view as a PNG.</div>
+          <button class="btn" id="btnPhoto" disabled>Render Photo</button>
+          <button class="btn secondary" id="btnStill4k">Render 4K</button>
+          <button class="btn secondary" id="btnSaveImg" disabled>Capture Scene</button>
+          <div class="note" id="photoNote">Loading Render Studio…</div>
         </div>
       </section>
       <section class="panel">
