@@ -1707,7 +1707,7 @@ export function createRenderStudio(THREE, {
   // ---------- Per-Camera Video Recording (Record -> Pause/Resume Jump-Cut -> Stop & Save)
   function pickMimeType(fmt) {
     const prefs = fmt === 'mp4'
-      ? ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
+      ? ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1.4d002a', 'video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm']
       : fmt === 'webm-vp8'
         ? ['video/webm;codecs=vp8', 'video/webm']
         : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
@@ -1860,6 +1860,20 @@ export function createRenderStudio(THREE, {
     const height = baseH;
     const fps = Math.max(15, Math.min(60, Number(vid.fps) || 30));
 
+    // Save current WebGL/Composer buffer dimensions and switch internal backing buffer
+    // to true native recording resolution (updateStyle=false keeps the 3D tab layout untouched!)
+    const prevPR = curRenderer.getPixelRatio();
+    const prevSize = curRenderer.getSize(new THREE.Vector2());
+    const prevAspect = curCamera ? curCamera.aspect : (width / height);
+    if (activeRecs.size === 0) {
+      curRenderer.setPixelRatio(1);
+      curRenderer.setSize(width, height, false);
+      if (curComposer) {
+        curComposer.setPixelRatio(1);
+        curComposer.setSize(width, height);
+      }
+    }
+
     const recCanvas = document.createElement('canvas');
     recCanvas.width = width;
     recCanvas.height = height;
@@ -1867,7 +1881,7 @@ export function createRenderStudio(THREE, {
 
     const stream = recCanvas.captureStream(fps);
     const mimeType = pickMimeType(vid.format);
-    const options = { videoBitsPerSecond: Math.max(12, Number(vid.bitrate) || 20) * 1_000_000 };
+    const options = { videoBitsPerSecond: Math.max(20, Number(vid.bitrate) || 28) * 1_000_000 };
     if (mimeType) options.mimeType = mimeType;
 
     const recorder = new MediaRecorder(stream, options);
@@ -1884,7 +1898,10 @@ export function createRenderStudio(THREE, {
       setTimeout(() => URL.revokeObjectURL(a.href), 6000);
     };
 
-    const recState = { recorder, chunks, recCanvas, ctx, paused: false, raf: 0, lastFrameMs: 0, startMs: performance.now() };
+    const recState = {
+      recorder, chunks, recCanvas, ctx, paused: false, raf: 0, lastFrameMs: 0, startMs: performance.now(),
+      prevPR, prevSize, prevAspect,
+    };
     activeRecs.set(vid.id, recState);
     recorder.start(1000);
 
@@ -1897,6 +1914,13 @@ export function createRenderStudio(THREE, {
       if (recState.paused) return;
       if (minFrameMs > 0 && now - recState.lastFrameMs < minFrameMs) return;
       recState.lastFrameMs = now;
+
+      // Ensure ResizeObserver didn't shrink backing buffer back to CSS size mid-recording
+      if (dom.width !== width || dom.height !== height) {
+        curRenderer.setPixelRatio(1);
+        curRenderer.setSize(width, height, false);
+        if (curComposer) { curComposer.setPixelRatio(1); curComposer.setSize(width, height); }
+      }
 
       const camData = getCameraById(vid.cameraId);
       const sameAsViewport = (camData === 'viewport') || (activeCamViewId && camData.id === activeCamViewId);
@@ -1914,17 +1938,19 @@ export function createRenderStudio(THREE, {
           curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
         }
         if (sameAsViewport) {
+          if (curCamera && Math.abs(curCamera.aspect - (width / height)) > 0.001) {
+            curCamera.aspect = width / height;
+            curCamera.updateProjectionMatrix();
+          }
           if (curComposer && curComposer.passes?.length) {
             curComposer.renderToScreen = true;
             curComposer.render();
           } else if (curCamera) {
             curRenderer.render(curScene, curCamera);
           }
-          drawDomCover(ctx, dom, width, height);
+          ctx.drawImage(dom, 0, 0, width, height);
         } else {
-          const domW = Math.max(1, dom.width || width);
-          const domH = Math.max(1, dom.height || height);
-          const renderCam = buildPerspectiveFromData(camData, domW, domH);
+          const renderCam = buildPerspectiveFromData(camData, width, height);
           if (curComposer && curComposer.passes?.length) {
             for (const pass of curComposer.passes) {
               if (pass && 'camera' in pass && pass.camera) {
@@ -1937,13 +1963,12 @@ export function createRenderStudio(THREE, {
           } else {
             curRenderer.render(curScene, renderCam);
           }
-          drawDomCover(ctx, dom, width, height);
+          ctx.drawImage(dom, 0, 0, width, height);
         }
       } finally {
         for (const [pass, origCam] of savedPassCams) pass.camera = origCam;
         curRenderer.toneMappingExposure = prevExp;
         restoreHelpers();
-        // Immediately restore the visible viewport frame before browser composites (zero flicker!)
         if (!sameAsViewport && curCamera) {
           if (curComposer && curComposer.passes?.length) curComposer.render();
           else curRenderer.render(curScene, curCamera);
@@ -1970,6 +1995,19 @@ export function createRenderStudio(THREE, {
     if (rec.raf) cancelAnimationFrame(rec.raf);
     activeRecs.delete(vidId);
     if (rec.recorder.state !== 'inactive') rec.recorder.stop();
+    // Restore original WebGL & Composer dimensions once all recordings have stopped
+    if (activeRecs.size === 0 && curRenderer) {
+      curRenderer.setPixelRatio(rec.prevPR);
+      curRenderer.setSize(rec.prevSize.x, rec.prevSize.y, false);
+      if (curComposer) {
+        curComposer.setPixelRatio(rec.prevPR);
+        curComposer.setSize(rec.prevSize.x, rec.prevSize.y);
+      }
+      if (curCamera) {
+        curCamera.aspect = rec.prevAspect;
+        curCamera.updateProjectionMatrix();
+      }
+    }
     renderVideoList();
   }
 
