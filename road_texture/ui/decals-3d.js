@@ -939,7 +939,11 @@ export function createSceneDecals3D(THREE, {
     const isSel = selectedIds.has(entry.id) || entry.id === selectedId;
     row.className = `d3d-row${isSel ? ' is-selected' : ''}${indented ? ' is-child' : ''}`;
     row.onclick = e => {
-      selectDecal(entry.id, e.shiftKey);
+      if (!e.shiftKey && selectedId === entry.id && selectedIds.size <= 1) {
+        selectDecal(null);
+      } else {
+        selectDecal(entry.id, e.shiftKey);
+      }
       attachGizmoToSelected();
       renderList();
       renderInspector();
