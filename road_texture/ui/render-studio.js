@@ -593,6 +593,8 @@ export function createRenderStudio(THREE, {
           </div>
         </details>
 
+        <div id="rsViewsSlot"></div>
+
         <div class="rs-divider"></div>
         <button type="button" class="btn secondary" id="btnSaveImg" style="width:100%" title="Capture the current 3D view immediately as a PNG">Capture Scene</button>
         <div class="note" id="photoNote" style="margin-top:6px">Create cameras to frame shots, render in an isolated window without freezing the viewport, or record camera clips.</div>
