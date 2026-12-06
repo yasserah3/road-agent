@@ -548,28 +548,48 @@ function ensureStyles() {
     .pe-check input { width: auto; margin: 0; accent-color: var(--blue, #6366f1); }
 
     /* 3D Sidebar Parallax Section — matches native .panel & .btn tokens */
+    #parallaxSectionPanel .pxs-top-actions { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
     #parallaxSectionPanel .pxs-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    #parallaxSectionPanel .pxs-tree-node { display: flex; flex-direction: column; gap: 5px; }
+    #parallaxSectionPanel .pxs-children {
+      display: flex; flex-direction: column; gap: 5px;
+      margin-left: 13px; padding-left: 10px;
+      border-left: 1.5px solid rgba(129,140,248,.38);
+    }
     #parallaxSectionPanel .pxs-row {
-      display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer;
+      position: relative;
+      display: flex; align-items: center; gap: 5px; padding: 6px 7px; cursor: pointer;
       border-radius: var(--r-sm, 8px); border: 1px solid var(--line, #243049); background: var(--field, #0c1427);
       font-size: 12.5px; transition: border-color 150ms ease, background 150ms ease;
+    }
+    #parallaxSectionPanel .pxs-row.is-child::before {
+      content: ""; position: absolute; left: -11px; top: 50%; width: 10px; height: 1.5px;
+      background: rgba(129,140,248,.38);
     }
     #parallaxSectionPanel .pxs-row:hover { border-color: rgba(165,180,252,.55); }
     #parallaxSectionPanel .pxs-row.active {
       border-color: var(--sel-line, #a5b4fc);
       background: var(--sel-bg, rgba(129,140,248,.20));
     }
+    #parallaxSectionPanel .pxs-twisty {
+      width: 18px; height: 22px; padding: 0; border: 0; background: transparent;
+      color: var(--muted, #94a3b8); font-size: 11px; cursor: pointer; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center; border-radius: 4px;
+    }
+    #parallaxSectionPanel .pxs-twisty:hover { color: var(--ink, #e2e8f0); background: rgba(129,140,248,.16); }
     #parallaxSectionPanel .pxs-gizmo-bar {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px;
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 8px;
       padding: 4px; border-radius: var(--r-sm, 8px);
       background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
     }
     #parallaxSectionPanel .pxs-gbtn {
-      padding: 5px 4px; border-radius: 6px; font-size: 11.5px; font-weight: 550; cursor: pointer;
+      height: 30px; padding: 0; border-radius: 6px; cursor: pointer;
       border: 1px solid transparent; background: transparent; color: var(--muted, #94a3b8);
+      display: inline-flex; align-items: center; justify-content: center;
       transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
     }
-    #parallaxSectionPanel .pxs-gbtn:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); }
+    #parallaxSectionPanel .pxs-gbtn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+    #parallaxSectionPanel .pxs-gbtn:hover { color: var(--ink, #e2e8f0); background: var(--panel-2, #18223a); border-color: rgba(165,180,252,.35); }
     #parallaxSectionPanel .pxs-gbtn.active {
       background: var(--sel-bg, rgba(129,140,248,.20));
       border-color: var(--sel-line, #a5b4fc);
@@ -577,9 +597,15 @@ function ensureStyles() {
     }
     #parallaxSectionPanel .pxs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; user-select: none; }
     #parallaxSectionPanel .pxs-badge {
-      font-size: 10.5px; padding: 2px 7px; border-radius: 999px;
+      font-size: 10px; padding: 2px 6px; border-radius: 999px;
       background: var(--sel-bg, rgba(129,140,248,.20)); color: var(--blue-ink, #a5b4fc);
       border: 1px solid rgba(165,180,252,.35); white-space: nowrap;
+    }
+    #parallaxSectionPanel .pxs-badge.inst {
+      background: rgba(34,211,238,.14); color: #67e8f9; border-color: rgba(34,211,238,.4);
+    }
+    #parallaxSectionPanel .pxs-badge.empty {
+      background: rgba(148,163,184,.12); color: var(--muted, #94a3b8); border-color: var(--line, #243049);
     }
     .pxs-settings-pop {
       position: fixed; z-index: 12200; width: 296px; max-height: 76vh; overflow-y: auto;
@@ -1166,15 +1192,29 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   panel.innerHTML = `
     <div class="panel-h">Parallax <small data-px-count></small></div>
     <div class="panel-b">
-      <button type="button" class="btn" id="btnOpenParallaxEditor" style="width:100%">Parallax Editor…</button>
+      <div class="pxs-top-actions">
+        <button type="button" class="btn" id="btnOpenParallaxEditor">Parallax Editor…</button>
+        <button type="button" class="btn secondary" id="btnAddEmptyParallax" title="Add empty parallax layer (click ✎ to edit and add a map)">+ Empty</button>
+      </div>
       <div class="pxs-list" data-px-list></div>
       <div class="pxs-gizmo-bar" data-px-gizmo hidden>
-        <button type="button" class="pxs-gbtn active" data-gmode="translate" title="Move in 3D">Move</button>
-        <button type="button" class="pxs-gbtn" data-gmode="rotate" title="Rotate in 3D">Rotate</button>
-        <button type="button" class="pxs-gbtn" data-gmode="scale" title="Scale in 3D">Scale</button>
-        <button type="button" class="pxs-gbtn" data-gmode="done" title="Finish editing (Esc)">Done</button>
+        <button type="button" class="pxs-gbtn active" data-gmode="translate" title="Move in 3D" aria-label="Move">
+          <svg viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
+        </button>
+        <button type="button" class="pxs-gbtn" data-gmode="rotate" title="Rotate in 3D" aria-label="Rotate">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+        <button type="button" class="pxs-gbtn" data-gmode="scale" title="Scale in 3D" aria-label="Scale">
+          <svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+        </button>
+        <button type="button" class="pxs-gbtn" data-gact="dup" title="Duplicate layer (independent copy)" aria-label="Duplicate">
+          <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button type="button" class="pxs-gbtn" data-gact="dup-inst" title="Duplicate as Instance (linked under main layer)" aria-label="Duplicate as Instance">
+          <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </button>
       </div>
-      <div class="note" data-px-empty style="margin-top:6px">Open Parallax Editor to create and apply parallax plane layers (Preset or Individual).</div>
+      <div class="note" data-px-empty style="margin-top:6px">Open Parallax Editor or add an Empty layer to place parallax rooms (Preset or Individual).</div>
     </div>
   `;
   if (host) host.appendChild(panel);
@@ -1352,10 +1392,14 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
   gizmoBar.querySelectorAll('[data-gmode]').forEach(btn => {
     btn.onclick = () => {
-      const m = btn.dataset.gmode;
-      if (m === 'done') { selectLayer(null); return; }
-      gizmoMode = m;
+      gizmoMode = btn.dataset.gmode;
       syncTransformAttachment();
+    };
+  });
+  gizmoBar.querySelectorAll('[data-gact]').forEach(btn => {
+    btn.onclick = () => {
+      if (!selectedLayerId) return;
+      duplicateLayer(selectedLayerId, btn.dataset.gact === 'dup-inst');
     };
   });
 
@@ -1500,10 +1544,22 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     const persist = () => {
       if (layer.kind === 'preset') {
         for (const p of layer.planes) p.settings = structuredClone(targetSettings);
+        layer.settings = structuredClone(targetSettings);
       } else {
         layer.settings = structuredClone(targetSettings);
+        if (layer.planes?.[0]) layer.planes[0].settings = structuredClone(targetSettings);
       }
       applySettingsLive(layer);
+      // If editing a MAIN layer (not an instance), propagate settings to all its linked instances.
+      // If editing an INSTANCE, only that instance changes.
+      if (!layer.instanceOf) {
+        for (const inst of layers) {
+          if (inst.instanceOf !== layer.id) continue;
+          inst.settings = structuredClone(targetSettings);
+          for (const p of inst.planes || []) p.settings = structuredClone(targetSettings);
+          applySettingsLive(inst);
+        }
+      }
       dbSaveScene(sceneKey(), layers);
     };
 
@@ -1525,99 +1581,220 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     pop.querySelector('[data-close-pop]').onclick = closeSettingsPop;
   }
 
+  function addEmptyLayer() {
+    closeSettingsPop();
+    const emptyCount = layers.filter(l => !l.instanceOf).length + 1;
+    const plane = defaultPlane(1);
+    const created = {
+      id: 'pxe_' + Math.random().toString(36).slice(2, 10),
+      kind: 'individual',
+      name: `Empty Layer ${emptyCount}`,
+      visible: true,
+      instanceOf: null,
+      expanded: true,
+      tx: 0, ty: 0, tz: 0, trot: 0, tsx: 1, tsy: 1,
+      settings: structuredClone(plane.settings),
+      planes: [plane],
+    };
+    layers.push(created);
+    selectedLayerId = created.id;
+    dbSaveScene(sceneKey(), layers);
+    renderSidebar();
+    rebuild3D().then(() => focusLayer(created.id));
+  }
+
+  function duplicateLayer(layerId, asInstance = false) {
+    const src = layers.find(l => l.id === layerId);
+    if (!src) return;
+    closeSettingsPop();
+    const masterId = asInstance ? (src.instanceOf || src.id) : null;
+    const master = masterId ? layers.find(l => l.id === masterId) : null;
+    if (master) master.expanded = true;
+
+    const clone = structuredClone(src);
+    clone.id = (asInstance ? 'pxinst_' : 'pxdup_') + Math.random().toString(36).slice(2, 10);
+    clone.instanceOf = master ? master.id : null;
+    clone.expanded = true;
+
+    const baseWidth = Math.max(2, (src.planes?.[0]?.scaleX || 6) * (src.tsx || 1));
+    clone.tx = Number(((src.tx || 0) + baseWidth + 0.6).toFixed(3));
+
+    if (asInstance && master) {
+      const instNum = layers.filter(l => l.instanceOf === master.id).length + 1;
+      clone.name = `${master.name} #${instNum}`;
+    } else {
+      clone.name = `${src.name} copy`;
+    }
+
+    layers.push(clone);
+    selectedLayerId = clone.id;
+    dbSaveScene(sceneKey(), layers);
+    renderSidebar();
+    rebuild3D();
+  }
+
+  function buildLayerRow(layer, { isChild = false, childCount = 0 } = {}) {
+    const row = document.createElement('div');
+    row.className = 'pxs-row' + (isChild ? ' is-child' : '') + (layer.id === selectedLayerId ? ' active' : '');
+    row.dataset.layerId = layer.id;
+    row.title = 'Click to select & move in 3D · Double-click to focus camera';
+
+    const hasMap = (layer.planes || []).some(p => !!p.mapUrl);
+    let badgeText = layer.kind === 'preset' ? `Preset · ${layer.planes.length}` : (hasMap ? 'Plane' : 'Empty');
+    let badgeCls = hasMap ? 'pxs-badge' : 'pxs-badge empty';
+    if (isChild) { badgeText = 'Inst'; badgeCls = 'pxs-badge inst'; }
+
+    const twistyHtml = (!isChild && childCount > 0)
+      ? `<button type="button" class="pxs-twisty" data-twisty title="${layer.expanded === false ? 'Expand instances' : 'Collapse instances'}">${layer.expanded === false ? '▸' : '▾'}</button>`
+      : '';
+
+    row.innerHTML = `
+      ${twistyHtml}
+      <button type="button" class="pe-icon-btn ${layer.visible !== false ? '' : 'off'}" data-vis title="Show / hide">${layer.visible !== false ? '👁' : '◌'}</button>
+      <span class="pxs-name" title="${layer.name} (double-click to focus)">${layer.name}</span>
+      <span class="${badgeCls}">${badgeText}</span>
+      <button type="button" class="pe-icon-btn" data-gear title="${isChild ? 'Instance settings (affects only this instance)' : (childCount ? 'Main layer settings (updates all instances)' : 'Parallax map settings')}">⚙</button>
+      <button type="button" class="pe-icon-btn" data-edit title="Edit in Parallax Editor">✎</button>
+      <button type="button" class="pe-icon-btn" data-rm title="Remove layer">×</button>
+    `;
+
+    const twisty = row.querySelector('[data-twisty]');
+    if (twisty) {
+      twisty.onclick = e => {
+        e.stopPropagation();
+        layer.expanded = layer.expanded === false;
+        dbSaveScene(sceneKey(), layers);
+        renderSidebar();
+      };
+    }
+
+    row.onclick = e => {
+      if (e.target.closest('button')) return;
+      selectLayer(layer.id === selectedLayerId ? null : layer.id);
+    };
+    row.ondblclick = e => {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      focusLayer(layer.id);
+    };
+    row.querySelector('[data-vis]').onclick = e => {
+      e.stopPropagation();
+      layer.visible = layer.visible === false;
+      applySettingsLive(layer);
+      dbSaveScene(sceneKey(), layers);
+      renderSidebar();
+    };
+    row.querySelector('[data-gear]').onclick = e => {
+      e.stopPropagation();
+      openLayerSettings(layer, e.currentTarget);
+    };
+    row.querySelector('[data-edit]').onclick = e => {
+      e.stopPropagation();
+      closeSettingsPop();
+      openParallaxEditor(THREE, { initialLayer: layer, onSave: handleSave });
+    };
+    row.querySelector('[data-rm]').onclick = e => {
+      e.stopPropagation();
+      closeSettingsPop();
+      if (selectedLayerId === layer.id) selectedLayerId = null;
+      // If removing a main layer that has instances, detach its instances so they remain usable at top level
+      for (const l of layers) {
+        if (l.instanceOf === layer.id) l.instanceOf = null;
+      }
+      const idx = layers.findIndex(l => l.id === layer.id);
+      if (idx >= 0) layers.splice(idx, 1);
+      dbSaveScene(sceneKey(), layers);
+      renderSidebar();
+      rebuild3D();
+    };
+    return row;
+  }
+
   function renderSidebar() {
     countEl.textContent = layers.length ? `${layers.length}` : '';
     emptyEl.hidden = layers.length > 0;
     syncGizmoBar();
     listEl.innerHTML = '';
-    layers.forEach((layer, idx) => {
-      const row = document.createElement('div');
-      row.className = 'pxs-row' + (layer.id === selectedLayerId ? ' active' : '');
-      row.dataset.layerId = layer.id;
-      row.title = 'Click to select & move in 3D · Double-click to focus camera';
-      const badge = layer.kind === 'preset' ? `Preset · ${layer.planes.length}` : 'Plane';
-      row.innerHTML = `
-        <button type="button" class="pe-icon-btn ${layer.visible !== false ? '' : 'off'}" data-vis title="Show / hide">${layer.visible !== false ? '👁' : '◌'}</button>
-        <span class="pxs-name" title="${layer.name} (double-click to focus)">${layer.name}</span>
-        <span class="pxs-badge">${badge}</span>
-        <button type="button" class="pe-icon-btn" data-gear title="Parallax map settings">⚙</button>
-        <button type="button" class="pe-icon-btn" data-edit title="Edit in Parallax Editor">✎</button>
-        <button type="button" class="pe-icon-btn" data-rm title="Remove layer">×</button>
-      `;
-      row.onclick = e => {
-        if (e.target.closest('button')) return;
-        selectLayer(layer.id === selectedLayerId ? null : layer.id);
-      };
-      row.ondblclick = e => {
-        if (e.target.closest('button')) return;
-        e.preventDefault();
-        focusLayer(layer.id);
-      };
-      row.querySelector('[data-vis]').onclick = e => {
-        e.stopPropagation();
-        layer.visible = layer.visible === false;
-        applySettingsLive(layer);
-        dbSaveScene(sceneKey(), layers);
-        renderSidebar();
-      };
-      row.querySelector('[data-gear]').onclick = e => {
-        e.stopPropagation();
-        openLayerSettings(layer, e.currentTarget);
-      };
-      row.querySelector('[data-edit]').onclick = e => {
-        e.stopPropagation();
-        closeSettingsPop();
-        openParallaxEditor(THREE, { initialLayer: layer, onSave: handleSave });
-      };
-      row.querySelector('[data-rm]').onclick = e => {
-        e.stopPropagation();
-        closeSettingsPop();
-        if (selectedLayerId === layer.id) selectedLayerId = null;
-        layers.splice(idx, 1);
-        dbSaveScene(sceneKey(), layers);
-        renderSidebar();
-        rebuild3D();
-      };
-      listEl.appendChild(row);
+
+    const byId = new Map(layers.map(l => [l.id, l]));
+    const roots = layers.filter(l => !l.instanceOf || !byId.has(l.instanceOf));
+
+    roots.forEach(root => {
+      const children = layers.filter(l => l.instanceOf === root.id);
+      const wrap = document.createElement('div');
+      wrap.className = 'pxs-tree-node';
+      wrap.appendChild(buildLayerRow(root, { isChild: false, childCount: children.length }));
+      if (children.length && root.expanded !== false) {
+        const sub = document.createElement('div');
+        sub.className = 'pxs-children';
+        children.forEach(ch => sub.appendChild(buildLayerRow(ch, { isChild: true, childCount: 0 })));
+        wrap.appendChild(sub);
+      }
+      listEl.appendChild(wrap);
     });
   }
 
   function handleSave({ mode, name, planes, replaceId }) {
-    let prevTransform = null;
+    let old = null, replaceIdx = -1;
     if (replaceId) {
-      const i = layers.findIndex(l => l.id === replaceId);
-      if (i >= 0) {
-        const old = layers[i];
-        prevTransform = { tx: old.tx || 0, ty: old.ty || 0, tz: old.tz || 0, trot: old.trot || 0, tsx: old.tsx || 1, tsy: old.tsy || 1 };
-        layers.splice(i, 1);
-      }
+      replaceIdx = layers.findIndex(l => l.id === replaceId);
+      if (replaceIdx >= 0) old = layers[replaceIdx];
     }
-    const baseTx = prevTransform || { tx: 0, ty: 0, tz: 0, trot: 0, tsx: 1, tsy: 1 };
+    const baseTx = old
+      ? { tx: old.tx || 0, ty: old.ty || 0, tz: old.tz || 0, trot: old.trot || 0, tsx: old.tsx || 1, tsy: old.tsy || 1 }
+      : { tx: 0, ty: 0, tz: 0, trot: 0, tsx: 1, tsy: 1 };
+
+    const keepId = old ? old.id : null;
+    const keepParent = old ? (old.instanceOf || null) : null;
+    const keepExpanded = old ? (old.expanded !== false) : true;
+    if (replaceIdx >= 0) layers.splice(replaceIdx, 1);
+
+    let savedPrimary = null;
     if (mode === 'preset') {
       const shared = structuredClone(planes[0]?.settings || defaultSettings());
-      layers.push({
-        id: 'pxp_' + Math.random().toString(36).slice(2, 10),
+      savedPrimary = {
+        id: keepId || ('pxp_' + Math.random().toString(36).slice(2, 10)),
         kind: 'preset',
         name,
-        visible: true,
+        visible: old ? old.visible !== false : true,
+        instanceOf: keepParent,
+        expanded: keepExpanded,
         ...baseTx,
         settings: shared,
         planes: planes.map(p => ({ ...p, settings: structuredClone(shared) })),
-      });
+      };
+      if (replaceIdx >= 0) layers.splice(replaceIdx, 0, savedPrimary);
+      else layers.push(savedPrimary);
     } else {
       planes.forEach((p, idx) => {
         const label = planes.length === 1 ? name : `${name} · ${p.name || ('Plane ' + (idx + 1))}`;
-        layers.push({
-          id: 'pxi_' + Math.random().toString(36).slice(2, 10),
+        const entry = {
+          id: (idx === 0 && keepId) ? keepId : ('pxi_' + Math.random().toString(36).slice(2, 10)),
           kind: 'individual',
           name: label,
           visible: p.visible !== false,
+          instanceOf: idx === 0 ? keepParent : null,
+          expanded: idx === 0 ? keepExpanded : true,
           ...baseTx,
           settings: structuredClone(p.settings || defaultSettings()),
           planes: [structuredClone(p)],
-        });
+        };
+        if (idx === 0) savedPrimary = entry;
+        if (idx === 0 && replaceIdx >= 0) layers.splice(replaceIdx, 0, entry);
+        else layers.push(entry);
       });
     }
+
+    // If a main layer was edited in Parallax Editor, sync its updated planes/map/settings to all child instances
+    if (savedPrimary && !savedPrimary.instanceOf) {
+      for (const inst of layers) {
+        if (inst.instanceOf !== savedPrimary.id) continue;
+        inst.kind = savedPrimary.kind;
+        inst.settings = structuredClone(savedPrimary.settings);
+        inst.planes = structuredClone(savedPrimary.planes);
+      }
+    }
+
     dbSaveScene(sceneKey(), layers);
     renderSidebar();
     rebuild3D();
@@ -1627,6 +1804,7 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     closeSettingsPop();
     openParallaxEditor(THREE, { onSave: handleSave });
   };
+  panel.querySelector('#btnAddEmptyParallax').onclick = addEmptyLayer;
 
   async function reload() {
     closeSettingsPop();
@@ -1637,5 +1815,5 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   }
 
   reload();
-  return { group, attachScene, reload, selectLayer, focusLayer, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
+  return { group, attachScene, reload, selectLayer, focusLayer, addEmptyLayer, duplicateLayer, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
 }
