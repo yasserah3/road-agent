@@ -619,6 +619,27 @@ function ensureStyles() {
       padding-bottom: 7px; border-bottom: 1px solid var(--line, #243049);
       font-size: 12.5px; font-weight: 600; color: var(--blue-ink, #a5b4fc);
     }
+    .pe-btn.dirty {
+      background: linear-gradient(135deg, #b91c1c, #dc2626) !important;
+      border-color: rgba(248, 113, 113, 0.7) !important;
+      color: #fff !important;
+      box-shadow: 0 6px 22px -6px rgba(239, 68, 68, 0.78) !important;
+    }
+    .pe-confirm-overlay {
+      position: fixed; inset: 0; z-index: 12500;
+      background: rgba(5, 8, 18, 0.72); backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .pe-confirm-card {
+      width: 100%; max-width: 390px;
+      background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
+      border: 1px solid var(--sel-line, #a5b4fc); border-radius: var(--r-md, 12px);
+      box-shadow: var(--shadow, 0 24px 60px rgba(2,6,23,.9));
+      padding: 18px; display: flex; flex-direction: column; gap: 12px; color: var(--ink, #e2e8f0);
+    }
+    .pe-confirm-title { font-size: 14px; font-weight: 650; color: #f87171; }
+    .pe-confirm-msg { font-size: 12.5px; color: var(--muted, #94a3b8); line-height: 1.5; }
+    .pe-confirm-btns { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
   `;
   document.head.appendChild(st);
 }
@@ -629,6 +650,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   const planes = initialLayer
     ? structuredClone(initialLayer.planes).map((p, idx) => ({ ...defaultPlane(idx + 1), ...p, settings: { ...defaultSettings(), ...(p.settings || {}) } }))
     : [defaultPlane(1)];
+  const isEditingLayer = !!initialLayer;
   let selectedId = planes[0]?.id || null;
   let activeTab = 'layers';
   let txMode = 'select'; // select | move | rotate | scale
@@ -637,6 +659,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   let stagedMapName = '';
   let stagedImg = null;
   let closed = false;
+  let dirty = false;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'pe-backdrop';
@@ -650,7 +673,8 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         </div>
         <div class="pe-actions">
           <span data-status style="font-size:11.5px;color:#94a3b8;margin-right:4px"></span>
-          <button type="button" class="pe-btn green" data-save-btn>Save ▾</button>
+          <button type="button" class="pe-btn green" data-save-btn>${isEditingLayer ? 'Save' : 'Save ▾'}</button>
+          ${isEditingLayer ? '' : `
           <div class="pe-save-menu" data-save-menu hidden>
             <button type="button" class="pe-save-opt" data-save-preset>
               <strong>Save all layers as Preset</strong>
@@ -660,7 +684,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
               <strong>Save as Individual layers</strong>
               <span>Saves each plane as its own separate layer &amp; settings</span>
             </button>
-          </div>
+          </div>`}
           <button type="button" class="pe-btn" data-close>Close</button>
         </div>
       </div>
@@ -744,6 +768,21 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   const $ = q => backdrop.querySelector(q);
   const $$ = q => [...backdrop.querySelectorAll(q)];
   const currentPlane = () => planes.find(p => p.id === selectedId) || planes[0] || null;
+
+  const saveBtn = $('[data-save-btn]');
+  function syncSaveBtn() {
+    if (!saveBtn) return;
+    saveBtn.classList.toggle('dirty', dirty);
+    saveBtn.textContent = isEditingLayer
+      ? (dirty ? 'Save *' : 'Save')
+      : (dirty ? 'Save * ▾' : 'Save ▾');
+  }
+  function markDirty() {
+    if (!dirty) {
+      dirty = true;
+      syncSaveBtn();
+    }
+  }
 
   // ---------- Three.js Viewport
   const vpHost = $('[data-vp]');
@@ -867,6 +906,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     }
     syncMesh(p);
     renderTransformInputs();
+    markDirty();
   });
 
   window.addEventListener('pointerup', () => {
@@ -913,6 +953,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         p.visible = !p.visible;
         syncMesh(p);
         renderLayerList();
+        markDirty();
       };
       const del = row.querySelector('[data-del]');
       if (del) del.onclick = () => {
@@ -920,6 +961,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         if (selectedId === p.id) selectedId = planes[0]?.id || null;
         renderUI();
         syncAllMeshes();
+        markDirty();
       };
       list.appendChild(row);
     });
@@ -971,6 +1013,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         renderLayoutPreview($('[data-height-canvas]'), stagedImg, s.layout);
       }
       syncMesh(p);
+      markDirty();
     };
     sliders.forEach(([k, , , , , fmt]) => {
       const inp = host.querySelector(`[data-prop="${k}"]`);
@@ -978,16 +1021,18 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
         s[k] = Number(inp.value);
         host.querySelector(`[data-pval="${k}"]`).textContent = fmt(s[k]);
         syncMesh(p);
+        markDirty();
       };
     });
     ['flipU', 'flipV'].forEach(k => {
       const cb = host.querySelector(`[data-prop-chk="${k}"]`);
-      cb.onchange = () => { s[k] = cb.checked; syncMesh(p); };
+      cb.onchange = () => { s[k] = cb.checked; syncMesh(p); markDirty(); };
     });
     host.querySelector('[data-reset-props]').onclick = () => {
       p.settings = defaultSettings();
       renderProperties();
       syncMesh(p);
+      markDirty();
     };
   }
 
@@ -998,6 +1043,8 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   }
 
   // ---------- Event Wiring
+  $('[data-name]').oninput = () => markDirty();
+
   $$('[data-tab]').forEach(btn => {
     btn.onclick = () => {
       activeTab = btn.dataset.tab;
@@ -1020,6 +1067,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     selectedId = next.id;
     renderUI();
     syncAllMeshes();
+    markDirty();
   };
 
   $('[data-dup-plane]').onclick = () => {
@@ -1033,6 +1081,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     selectedId = copy.id;
     renderUI();
     syncAllMeshes();
+    markDirty();
   };
 
   $$('[data-tx]').forEach(inp => {
@@ -1045,6 +1094,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       p[k] = k === 'scaleX' || k === 'scaleZ' ? Math.max(0.1, v) : v;
       if (k === 'rot') $('[data-rot-val]').textContent = `${p.rot}°`;
       syncMesh(p);
+      markDirty();
     };
   });
 
@@ -1094,6 +1144,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     p.mapName = stagedMapName;
     await syncMesh(p);
     renderLayerList();
+    markDirty();
     $('[data-status]').textContent = `Applied "${stagedMapName}" to ${p.name}.`;
   };
 
@@ -1105,30 +1156,75 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       await syncMesh(p);
     }
     renderLayerList();
+    markDirty();
     $('[data-status]').textContent = `Applied "${stagedMapName}" to all ${planes.length} planes.`;
   };
 
-  // Save Dropdown (Preset vs Individual)
+  // Save: direct save when editing an existing layer (no dropdown options); Preset vs Individual menu for new layers
   const saveMenu = $('[data-save-menu]');
-  $('[data-save-btn]').onclick = e => {
-    e.stopPropagation();
-    saveMenu.hidden = !saveMenu.hidden;
-  };
-  backdrop.addEventListener('click', e => {
-    if (!saveMenu.hidden && !e.target.closest('[data-save-menu]') && !e.target.closest('[data-save-btn]')) {
-      saveMenu.hidden = true;
-    }
-  });
-
-  const doSave = mode => {
+  const doSave = (mode, { closeAfter = true } = {}) => {
     const baseName = $('[data-name]').value.trim() || 'Parallax Layer';
     const cleanPlanes = planes.map(p => structuredClone(p));
-    saveMenu.hidden = true;
+    if (saveMenu) saveMenu.hidden = true;
     onSave?.({ mode, name: baseName, planes: cleanPlanes, replaceId: initialLayer?.id || null });
-    close();
+    dirty = false;
+    syncSaveBtn();
+    $('[data-status]').textContent = `Saved "${baseName}".`;
+    if (closeAfter) close();
   };
-  $('[data-save-preset]').onclick = () => doSave('preset');
-  $('[data-save-individual]').onclick = () => doSave('individual');
+
+  if (isEditingLayer) {
+    const editMode = initialLayer.kind === 'preset' ? 'preset' : 'individual';
+    saveBtn.onclick = () => doSave(editMode, { closeAfter: false });
+  } else {
+    saveBtn.onclick = e => {
+      e.stopPropagation();
+      if (saveMenu) saveMenu.hidden = !saveMenu.hidden;
+    };
+    backdrop.addEventListener('click', e => {
+      if (saveMenu && !saveMenu.hidden && !e.target.closest('[data-save-menu]') && !e.target.closest('[data-save-btn]')) {
+        saveMenu.hidden = true;
+      }
+    });
+    $('[data-save-preset]').onclick = () => doSave('preset', { closeAfter: true });
+    $('[data-save-individual]').onclick = () => doSave('individual', { closeAfter: true });
+  }
+
+  // Unsaved-changes confirmation prompt on Close / Escape
+  let confirmEl = null;
+  function showUnsavedPrompt() {
+    if (confirmEl) return;
+    confirmEl = document.createElement('div');
+    confirmEl.className = 'pe-confirm-overlay';
+    confirmEl.innerHTML = `
+      <div class="pe-confirm-card" role="alertdialog" aria-modal="true" aria-label="Unsaved changes">
+        <div class="pe-confirm-title">Unsaved Changes</div>
+        <div class="pe-confirm-msg">You have unsaved changes in this parallax layer. Do you want to save before closing?</div>
+        <div class="pe-confirm-btns">
+          <button type="button" class="pe-btn" data-c-cancel>Cancel</button>
+          <button type="button" class="pe-btn" data-c-discard style="border-color:rgba(248,113,113,.55);color:#fca5a5">Discard</button>
+          <button type="button" class="pe-btn primary" data-c-save>Save &amp; Close</button>
+        </div>
+      </div>
+    `;
+    const dismiss = () => { confirmEl?.remove(); confirmEl = null; };
+    confirmEl.querySelector('[data-c-cancel]').onclick = dismiss;
+    confirmEl.querySelector('[data-c-discard]').onclick = () => { dismiss(); close(); };
+    confirmEl.querySelector('[data-c-save]').onclick = () => {
+      dismiss();
+      const mode = isEditingLayer ? (initialLayer.kind === 'preset' ? 'preset' : 'individual') : (planes.length > 1 ? 'preset' : 'individual');
+      doSave(mode, { closeAfter: true });
+    };
+    backdrop.appendChild(confirmEl);
+  }
+
+  function requestClose() {
+    if (dirty) {
+      showUnsavedPrompt();
+      return;
+    }
+    close();
+  }
 
   // Lifecycle
   const resize = () => {
@@ -1142,12 +1238,18 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   ro.observe(vpHost);
   renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
 
-  const onKey = e => { if (e.key === 'Escape') close(); };
+  const onKey = e => {
+    if (e.key !== 'Escape') return;
+    if (confirmEl) { confirmEl.remove(); confirmEl = null; return; }
+    requestClose();
+  };
   window.addEventListener('keydown', onKey);
 
   function close() {
     if (closed) return;
     closed = true;
+    confirmEl?.remove();
+    confirmEl = null;
     window.removeEventListener('keydown', onKey);
     renderer.setAnimationLoop(null);
     ro.disconnect();
@@ -1158,7 +1260,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     renderer.dispose();
     backdrop.remove();
   }
-  $('[data-close]').onclick = close;
+  $('[data-close]').onclick = requestClose;
 
   renderUI();
   syncAllMeshes();
