@@ -4710,7 +4710,7 @@ function download(blob, name){
 const fileStem = () => String(importedScene?.name || 'scene').replace(/[^\w-]+/g, '_').slice(0, 40) || 'scene';
 const shotsPanel = setupShotsPanel({after: document.getElementById('viewVertical')?.closest('section'), host: document.querySelector('#pane-view3d aside'), mirrorHost: document.getElementById('rsViewsSlot'), api: {
   camera: () => camera, target: () => controls.target, sceneKey: () => importedScene?.id || 'road', busy: () => CAPTURE.busy,
-  fly: s => { if(!camera || CAPTURE.busy) return; if(floorView) closeFloorView(false); if(photo?.on) stopPhoto(); camera.fov = s.fov || camera.fov; camera.updateProjectionMatrix(); flyCamera(new THREE.Vector3(...s.position), new THREE.Vector3(...s.target), 1400); },
+  fly: s => { if(!camera || CAPTURE.busy) return; if(floorView) closeFloorView(false); if(photo?.on) stopPhoto(); const p = new THREE.Vector3(...s.position), t = new THREE.Vector3(...s.target); camera.fov = s.fov || camera.fov; camera.updateProjectionMatrix(); flyCamera(p, t, 1400); renderStudio?.flyRecordingCameras?.(p, t, s.fov || camera.fov, 1400); },
   stopVideo: () => { CAPTURE.stop = true; },
   video: async ({shots, seconds, width, height, progress}) => {
     if(!renderer || !world) throw new Error('Open a scene first.');
