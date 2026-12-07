@@ -5322,7 +5322,9 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
  }finally{busy=false;}
 };
 
-const is3DTabActive=()=>{const p=document.querySelector('#pane-view3d');return !!(p&&!p.hidden&&p.offsetParent!==null);};
+// #pane-view3d uses .tabpane { display: contents }, whose offsetParent is always null;
+// check #view3d (an actual positioned element inside it) instead.
+const is3DTabActive=()=>{const p=document.querySelector('#pane-view3d'),v=document.querySelector('#view3d');return !!(p&&!p.hidden&&v&&v.offsetParent!==null);};
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
 addEventListener('keydown',e=>{if(!is3DTabActive())return;if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();linkedStudio.removeSelected();}});
 
@@ -5480,7 +5482,7 @@ addEventListener('keydown',e=>{
  }
 });
 window.rtaViewportContextMenu=setupViewportContextMenu({
- host:document.querySelector('#pane-view3d'),
+ host:document.querySelector('#view3d')||document.querySelector('#pane-view3d'),
  getSceneAPI:()=>importedSceneUI,
  focusView:(view,ids)=>window.focus3DCameraView?.(view,ids),
  is3DActive:is3DTabActive

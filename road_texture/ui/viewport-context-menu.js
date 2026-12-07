@@ -166,13 +166,13 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
   function openMenu(clientX, clientY) {
     closeMenu();
     const api = getSceneAPI?.();
-    if (!api?.current) return;
+    const hasSceneDoc = !!api?.current;
 
-    const rawSel = api.selectedIds || [];
-    const selIds = rawSel.length ? rawSel : (api.selected ? [api.selected] : []);
+    const rawSel = hasSceneDoc ? (api.selectedIds || []) : [];
+    const selIds = rawSel.length ? rawSel : (hasSceneDoc && api.selected ? [api.selected] : []);
     const layerSelIds = selIds.filter(id => !String(id).startsWith('foliage:'));
-    const layers = api.layers || [];
-    const foliage = api.foliage || [];
+    const layers = hasSceneDoc ? (api.layers || []) : [];
+    const foliage = hasSceneDoc ? (api.foliage || []) : [];
     const selLayers = layers.filter(l => layerSelIds.includes(l.id));
     const hasSelection = selIds.length > 0;
 
@@ -182,7 +182,7 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
     };
 
     const items = [];
-    if (hasSelection) {
+    if (hasSceneDoc && hasSelection) {
       const primary = selLayers[0] || null;
       const primaryRole = primary ? api.normType(primary.role) : 'foliage';
       const primaryGroup = primary ? (primary.object_group || api.defaultGroup(primaryRole)) : '';
@@ -267,33 +267,35 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
       items.push({ icon: '⬅', label: 'Left view', meta: 'Selected', action: () => focusView('left', selIds) });
       items.push({ icon: '➡', label: 'Right view', meta: 'Selected', action: () => focusView('right', selIds) });
     } else {
-      items.push({ icon: '👁', label: 'Unhide all objects', meta: 'Instant', action: () => api.unhideAll() });
-      items.push({ icon: '🚫', label: 'Hide all objects', meta: 'Instant', action: () => api.hideAll() });
+      items.push({ icon: '👁', label: 'Unhide all objects', meta: 'Instant', disabled: !hasSceneDoc, action: () => api?.unhideAll?.() });
+      items.push({ icon: '🚫', label: 'Hide all objects', meta: 'Instant', disabled: !hasSceneDoc, action: () => api?.hideAll?.() });
       items.push({
         icon: '🗂',
         label: 'Hide object types',
+        disabled: !hasSceneDoc,
         submenu: TYPE_ITEMS.map(([tid, tName]) => ({
           icon: '🚫',
           label: tName,
           meta: String(typeCount(tid)),
-          disabled: typeCount(tid) === 0,
-          action: () => api.setTypeVisibility(tid, false),
+          disabled: !hasSceneDoc || typeCount(tid) === 0,
+          action: () => api?.setTypeVisibility?.(tid, false),
         })),
       });
 
       items.push('---');
 
-      items.push({ icon: '☑', label: 'Select all', meta: String(layers.length), action: () => api.selectAll() });
-      items.push({ icon: '☐', label: 'Unselect all', action: () => api.clearSelection() });
+      items.push({ icon: '☑', label: 'Select all', meta: hasSceneDoc ? String(layers.length) : '', disabled: !hasSceneDoc, action: () => api?.selectAll?.() });
+      items.push({ icon: '☐', label: 'Unselect all', disabled: !hasSceneDoc, action: () => api?.clearSelection?.() });
       items.push({
         icon: '🎯',
         label: 'Select by type',
+        disabled: !hasSceneDoc,
         submenu: TYPE_ITEMS.map(([tid, tName]) => ({
           icon: '•',
           label: tName,
           meta: String(typeCount(tid)),
-          disabled: typeCount(tid) === 0,
-          action: () => api.selectByType(tid),
+          disabled: !hasSceneDoc || typeCount(tid) === 0,
+          action: () => api?.selectByType?.(tid),
         })),
       });
 
@@ -309,11 +311,13 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
     menu.setAttribute('role', 'menu');
     const hdr = document.createElement('div');
     hdr.className = 'rta-ctx-hdr';
-    if (hasSelection) {
+    if (hasSceneDoc && hasSelection) {
       const pName = selLayers[0]?.name || (selIds.length === 1 ? 'Foliage' : `${selIds.length} objects`);
       hdr.textContent = selIds.length > 1 ? `${selIds.length} Objects Selected` : pName;
-    } else {
+    } else if (hasSceneDoc) {
       hdr.textContent = `3D Scene · ${layers.length} Objects`;
+    } else {
+      hdr.textContent = '3D Viewport';
     }
     menu.appendChild(hdr);
 
@@ -354,24 +358,30 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
   }
 
   host.addEventListener('pointerdown', e => {
-    if (e.button === 2 && e.target?.tagName === 'CANVAS') {
+    if (e.button === 2 && is3DActive?.()) {
+      if (e.target?.closest?.('.rta-ctx-menu, .rta-ctx-sub, input, textarea, select')) return;
       rDown = [e.clientX, e.clientY];
     }
   }, true);
 
+  // Prevent browser native context menu on the 3D viewport across all OSes.
   host.addEventListener('contextmenu', e => {
-    if (!is3DActive?.() || e.target?.tagName !== 'CANVAS') return;
-    if (rDown && Math.hypot(e.clientX - rDown[0], e.clientY - rDown[1]) > 6) {
-      rDown = null;
-      return; // user right-dragged to pan camera
-    }
-    rDown = null;
-    const api = getSceneAPI?.();
-    if (!api?.current) return;
+    if (!is3DActive?.()) return;
+    if (e.target?.closest?.('.rta-ctx-menu, .rta-ctx-sub, input, textarea, select')) return;
     e.preventDefault();
     e.stopPropagation();
+  }, true);
+
+  // Open on right-button pointerup when cursor moved <= 6px (works consistently on Windows,
+  // Linux, and macOS, while letting right-drag > 6px pan OrbitControls cleanly).
+  window.addEventListener('pointerup', e => {
+    if (e.button !== 2 || !rDown) return;
+    const start = rDown;
+    rDown = null;
+    if (!is3DActive?.()) return;
+    if (Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 6) return;
     openMenu(e.clientX, e.clientY);
-  });
+  }, true);
 
   window.addEventListener('pointerdown', e => {
     if (!menuEl) return;
