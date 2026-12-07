@@ -775,7 +775,7 @@ export async function applyHtmlExportCustomizations(html, opts) {
       out = out.replace('</head>', `<style id="rta-vid-load-css">#loadScreen,#loading{display:none!important}</style>\n</head>`);
       extraBody += `
 <div id="rtaVideoLoader" style="position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;transition:opacity .55s ease">
-  <video id="rtaLoadVideoEl" src="${dataUrl}" autoplay muted loop playsinline style="width:100%;height:100%;object-fit:cover"></video>
+  <video id="rtaLoadVideoEl" autoplay muted loop playsinline preload="auto" style="width:100%;height:100%;object-fit:cover"></video>
   <div style="position:absolute;bottom:48px;left:50%;transform:translateX(-50%);text-align:center;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px">
     <div id="rtaLoadHint" style="color:${t.ink};font:600 13px/1.4 system-ui,sans-serif;background:${t.panel};border:1px solid ${t.border};padding:9px 20px;border-radius:999px;backdrop-filter:blur(12px);box-shadow:0 8px 28px rgba(0,0,0,.45)">Loading 3D Experience…</div>
     <button id="rtaEnterSiteBtn" type="button" style="display:none;cursor:pointer;padding:13px 34px;border-radius:999px;border:1px solid ${t.border};background:${t.panel};color:${t.ink};font:700 15px/1 system-ui,sans-serif;letter-spacing:.05em;backdrop-filter:blur(14px);box-shadow:0 12px 36px rgba(0,0,0,.55),0 0 22px ${t.accent}44;transition:transform .18s ease,box-shadow .18s ease">Enter Website →</button>
@@ -784,7 +784,24 @@ export async function applyHtmlExportCustomizations(html, opts) {
 <script>
 (function(){
   var ov=document.getElementById('rtaVideoLoader'), hint=document.getElementById('rtaLoadHint'), btn=document.getElementById('rtaEnterSiteBtn'), vid=document.getElementById('rtaLoadVideoEl');
-  if(vid){ vid.play().catch(function(){}); }
+  var rawData=${JSON.stringify(dataUrl)};
+  var objUrl=null;
+  var startVid=function(src){
+    if(!vid) return;
+    vid.muted=true; vid.defaultMuted=true; vid.loop=true; vid.playsInline=true;
+    vid.src=src;
+    vid.load();
+    vid.play().catch(function(){});
+  };
+  try{
+    var parts=rawData.split(','), mime=(parts[0].match(/:(.*?);/)||[])[1]||'video/webm';
+    var bin=atob(parts[1]), arr=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    objUrl=URL.createObjectURL(new Blob([arr],{type:mime}));
+    startVid(objUrl);
+  }catch(_e){
+    startVid(rawData);
+  }
   var shown=false;
   var showEnter=function(){
     if(shown) return;
@@ -793,7 +810,6 @@ export async function applyHtmlExportCustomizations(html, opts) {
     if(btn){ btn.style.display='inline-flex'; btn.style.alignItems='center'; btn.style.gap='8px'; }
   };
   window.addEventListener('rta-scene-loaded', showEnter);
-  // Also watch #loadScreen removal in case rta-scene-loaded fired earlier
   var iv=setInterval(function(){
     var ls=document.getElementById('loadScreen');
     if(!ls || ls.style.opacity==='0'){ clearInterval(iv); showEnter(); }
@@ -804,7 +820,7 @@ export async function applyHtmlExportCustomizations(html, opts) {
     btn.onclick=function(){
       clearInterval(iv);
       ov.style.opacity='0';
-      setTimeout(function(){ if(vid) vid.pause(); ov.remove(); }, 560);
+      setTimeout(function(){ if(vid) vid.pause(); if(objUrl) URL.revokeObjectURL(objUrl); ov.remove(); }, 560);
     };
   }
 })();
@@ -823,12 +839,19 @@ export async function applyHtmlExportCustomizations(html, opts) {
       extraBody += `
 <button id="rtaContentVidBtn" type="button" style="position:fixed;${bPos}z-index:8800;cursor:pointer;font-family:system-ui,sans-serif;${bStyle}">${safeLbl}</button>
 <div id="rtaContentVidModal" style="position:fixed;inset:0;z-index:99998;background:#000;display:none;align-items:center;justify-content:center">
-  <video id="rtaContentVidEl" src="${dataUrl}" controls playsinline style="width:100%;height:100%;object-fit:contain"></video>
+  <video id="rtaContentVidEl" controls playsinline style="width:100%;height:100%;object-fit:contain"></video>
   <button id="rtaContentVidClose" type="button" style="position:absolute;top:18px;right:20px;padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(15,23,42,.82);color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer">✕ Return to Scene</button>
 </div>
 <script>
 (function(){
   var btn=document.getElementById('rtaContentVidBtn'), mod=document.getElementById('rtaContentVidModal'), vid=document.getElementById('rtaContentVidEl'), cls=document.getElementById('rtaContentVidClose');
+  var rawData=${JSON.stringify(dataUrl)};
+  try{
+    var parts=rawData.split(','), mime=(parts[0].match(/:(.*?);/)||[])[1]||'video/webm';
+    var bin=atob(parts[1]), arr=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+    if(vid) vid.src=URL.createObjectURL(new Blob([arr],{type:mime}));
+  }catch(_e){ if(vid) vid.src=rawData; }
   var hide=function(){ if(vid){ vid.pause(); vid.currentTime=0; } if(mod) mod.style.display='none'; };
   if(btn) btn.onclick=function(){ if(mod) mod.style.display='flex'; if(vid) vid.play().catch(function(){}); };
   if(cls) cls.onclick=hide;
