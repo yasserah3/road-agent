@@ -1,7 +1,7 @@
 // Standalone Client Editor for the exported HTML viewer. No editor dependencies.
 import { LOOK_PRESETS, LOOK_NEUTRAL } from './web-look.js';
 
-export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null }) {
+export function setupClientEditor({ THREE, scene, camera, controls = null, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null }) {
   const $ = id => document.getElementById(id) || window.__roadClientDoc?.getElementById(id);
   const panel = $('clientEditorPanel');
   const toggle = $('clientEditorToggle');
@@ -961,6 +961,668 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
       onGradeChange?.();
     };
   }
+
+  // --- Measure (Top View + Animated White Building Glow + Layout/Streets Shortest Path) ---
+  const mToggleBtn = $('ceMeasureToggle');
+  const mStatusEl = $('ceMeasureStatus');
+  const mResultBox = $('ceMeasureResult');
+  const mAEl = $('ceMeasureA');
+  const mBEl = $('ceMeasureB');
+  const mDistEl = $('ceMeasureDist');
+  const mMetaEl = $('ceMeasureMeta');
+  const mDirectEl = $('ceMeasureDirect');
+  const mClearBtn = $('ceMeasureClear');
+  const mRestoreCamBtn = $('ceMeasureRestoreCam');
+
+  let measureActive = false;
+  let measureStartObj = null;
+  let measureEndObj = null;
+  let measureHoverObj = null;
+  let measureHoverAlpha = 0;
+  let measureHoverGlow = null;
+  let measureStartGlow = null;
+  let measureEndGlow = null;
+  let measurePathGroup = null;
+  let measurePathDrawStart = 0;
+  let measurePathCurve = null;
+  let measurePathOrb = null;
+  let measurePathMeshes = [];
+  let measureAnimRaf = 0;
+  let measureDownPos = null;
+  let savedCamPose = null;
+  let camAnimRaf = 0;
+  let cachedStreetGrid = null;
+
+  const isBuildingNode = node => {
+    let cur = node;
+    while (cur && cur !== scene) {
+      const ro = cur.userData?.road_object;
+      if (ro) {
+        if (ro.kind === 'building' || ro.scene_role === 'building' || /building/i.test(ro.object_group || '')) return cur;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  };
+
+  const isStreetLayoutMesh = mesh => {
+    let cur = mesh;
+    while (cur && cur !== scene) {
+      const ro = cur.userData?.road_object;
+      if (ro) {
+        const role = String(ro.scene_role || ro.kind || '').toLowerCase();
+        const grp = String(ro.object_group || '').toLowerCase();
+        if (role === 'layout' && /street|road/.test(grp)) return 1; // Tier 1: exact type=layout & group=streets
+        if (/street|road/.test(grp)) return 2;
+      }
+      if (cur.userData?.rta_system_road === true) return 2; // Tier 2: system road mesh
+      cur = cur.parent;
+    }
+    if (/street|road|asphalt|lane|avenue|boulevard/i.test(mesh.name || '')) return 3; // Tier 3: name fallback
+    return 0;
+  };
+
+  const getObjDisplayName = obj => {
+    const ro = findRoadObject(obj);
+    return (ro?.properties?.name || ro?.name || obj?.name || 'Building').trim();
+  };
+
+  const animateCameraTo = (targetPos, targetLook, durationMs = 720) => {
+    if (!camera) return;
+    if (camAnimRaf) { cancelAnimationFrame(camAnimRaf); camAnimRaf = 0; }
+    const p0 = camera.position.clone();
+    const t0 = controls?.target ? controls.target.clone() : p0.clone().add(new THREE.Vector3(0, 0, -10).applyQuaternion(camera.quaternion));
+    const startTs = performance.now();
+    const step = now => {
+      const raw = Math.min(1, (now - startTs) / durationMs);
+      // Cubic ease-in-out
+      const k = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      camera.position.lerpVectors(p0, targetPos, k);
+      const curLook = new THREE.Vector3().lerpVectors(t0, targetLook, k);
+      if (controls?.target) {
+        controls.target.copy(curLook);
+        controls.update?.();
+      } else {
+        camera.lookAt(curLook);
+      }
+      onGradeChange?.();
+      if (raw < 1) camAnimRaf = requestAnimationFrame(step);
+      else camAnimRaf = 0;
+    };
+    camAnimRaf = requestAnimationFrame(step);
+  };
+
+  const flyCameraToTopView = () => {
+    if (!camera) return;
+    if (!savedCamPose) {
+      savedCamPose = {
+        pos: camera.position.clone(),
+        target: controls?.target ? controls.target.clone() : camera.position.clone().add(new THREE.Vector3(0, 0, -25).applyQuaternion(camera.quaternion)),
+      };
+    }
+    const box = new THREE.Box3();
+    scene.traverse(o => {
+      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.name === 'WeatherRain') return;
+      if (o.userData?.road_object?.kind === 'building' || isStreetLayoutMesh(o)) {
+        box.expandByObject(o);
+      }
+    });
+    if (box.isEmpty()) box.setFromObject(scene);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z, 60);
+    const fovRad = THREE.MathUtils.degToRad(camera.fov || 50);
+    const dist = Math.max(45, (span * 0.62) / Math.tan(fovRad * 0.5));
+    // Slight +0.02 Z offset avoids gimbal lock when looking straight down
+    animateCameraTo(new THREE.Vector3(center.x, box.max.y + dist, center.z + 0.02), new THREE.Vector3(center.x, center.y, center.z), 750);
+  };
+
+  const restorePrevCamera = () => {
+    if (savedCamPose) {
+      animateCameraTo(savedCamPose.pos, savedCamPose.target, 650);
+      savedCamPose = null;
+    } else if (home) {
+      home();
+    }
+  };
+
+  const buildWhiteGlowGroup = (obj, { name, baseOpacity = 0.25, ringColor = 0xffffff, withBeacon = false } = {}) => {
+    const grp = new THREE.Group();
+    grp.name = name || '__rta_measure_glow__';
+    grp.userData.webSelectionOverlay = true;
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: baseOpacity,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    grp.userData.glowMat = mat;
+
+    if (THREE.BoxHelper) {
+      const box = new THREE.BoxHelper(obj, 0xffffff);
+      box.material.transparent = true;
+      box.material.opacity = Math.min(1, baseOpacity * 2.2);
+      box.userData.webSelectionOverlay = true;
+      box.userData.rtaOwnGeo = true;
+      grp.userData.boxMat = box.material;
+      grp.add(box);
+    }
+
+    obj.updateMatrixWorld(true);
+    const meshes = [];
+    obj.traverse(n => { if (n.isMesh && n.visible && !n.userData?.webSelectionOverlay) meshes.push(n); });
+    for (const m of meshes.slice(0, 90)) {
+      if (!m.geometry) continue;
+      const ov = m.isInstancedMesh
+        ? new THREE.InstancedMesh(m.geometry, mat, m.count)
+        : new THREE.Mesh(m.geometry, mat);
+      if (m.isInstancedMesh && m.instanceMatrix) ov.instanceMatrix.copy(m.instanceMatrix);
+      ov.matrixAutoUpdate = false;
+      ov.matrix.copy(m.matrixWorld);
+      ov.matrixWorld.copy(m.matrixWorld);
+      ov.renderOrder = 1000;
+      ov.userData.webSelectionOverlay = true;
+      grp.add(ov);
+    }
+
+    if (withBeacon) {
+      const b = new THREE.Box3().setFromObject(obj);
+      const c = b.getCenter(new THREE.Vector3());
+      const rad = Math.max(2.5, Math.min(10, Math.max(b.max.x - b.min.x, b.max.z - b.min.z) * 0.28));
+      const ringGeo = new THREE.RingGeometry(rad * 0.68, rad, 36);
+      const ringMat = new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(c.x, b.max.y + 1.2, c.z);
+      ring.renderOrder = 1005;
+      ring.userData.webSelectionOverlay = true;
+      ring.userData.rtaOwnGeo = true;
+      grp.userData.beaconRing = ring;
+      grp.add(ring);
+    }
+    return grp;
+  };
+
+  const clearMeasureVisuals = ({ keepHover = false } = {}) => {
+    if (!keepHover && measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+    if (measureStartGlow) { disposeHighlightGroup(measureStartGlow); measureStartGlow = null; }
+    if (measureEndGlow) { disposeHighlightGroup(measureEndGlow); measureEndGlow = null; }
+    if (measurePathGroup) { disposeHighlightGroup(measurePathGroup); measurePathGroup = null; }
+    measurePathMeshes = [];
+    measurePathCurve = null;
+    measurePathOrb = null;
+    onGradeChange?.();
+  };
+
+  const ensureMeasureAnimLoop = () => {
+    if (measureAnimRaf) return;
+    const tick = now => {
+      const hasAny = measureActive || measureStartGlow || measureEndGlow || measurePathGroup;
+      if (!hasAny) { measureAnimRaf = 0; return; }
+      const tSec = now * 0.001;
+      let dirty = false;
+
+      // Smooth fade-in + gentle shimmer for hovered building white glow
+      if (measureHoverGlow?.userData?.glowMat) {
+        measureHoverAlpha = Math.min(1, measureHoverAlpha + 0.14);
+        const pulse = 0.22 + 0.08 * Math.sin(tSec * 4.2);
+        measureHoverGlow.userData.glowMat.opacity = pulse * measureHoverAlpha;
+        if (measureHoverGlow.userData.boxMat) measureHoverGlow.userData.boxMat.opacity = Math.min(0.95, 0.75 * measureHoverAlpha);
+        dirty = true;
+      }
+
+      // Smooth breathing white glow for Start (A) & End (B) buildings
+      for (const grp of [measureStartGlow, measureEndGlow]) {
+        if (!grp?.userData?.glowMat) continue;
+        const p = 0.20 + 0.14 * (0.5 + 0.5 * Math.sin(tSec * 2.8));
+        grp.userData.glowMat.opacity = p;
+        if (grp.userData.boxMat) grp.userData.boxMat.opacity = 0.65 + 0.3 * (0.5 + 0.5 * Math.sin(tSec * 2.8));
+        if (grp.userData.beaconRing) {
+          const s = 1 + 0.14 * Math.sin(tSec * 3.2);
+          grp.userData.beaconRing.scale.set(s, s, 1);
+        }
+        dirty = true;
+      }
+
+      // Progressive path draw-in animation (A -> B over 1.05s) + gliding luminous pulse orb
+      if (measurePathGroup && measurePathMeshes.length) {
+        const prog = Math.min(1, (now - measurePathDrawStart) / 1050);
+        const eased = 1 - Math.pow(1 - prog, 3);
+        for (const pm of measurePathMeshes) {
+          const total = pm.userData.totalIndexCount || 0;
+          if (total > 0) pm.geometry.setDrawRange(0, Math.floor(total * eased));
+        }
+        if (measurePathOrb && measurePathCurve) {
+          const u = prog < 1 ? eased : ((tSec * 0.28) % 1);
+          measurePathCurve.getPointAt(u, measurePathOrb.position);
+        }
+        dirty = true;
+      }
+
+      if (dirty) onGradeChange?.();
+      measureAnimRaf = requestAnimationFrame(tick);
+    };
+    measureAnimRaf = requestAnimationFrame(tick);
+  };
+
+  // --- Street / Layout Navigation Grid + A* Shortest Path ---
+  const buildStreetNavGrid = () => {
+    if (cachedStreetGrid) return cachedStreetGrid;
+    const tier1 = [], tier2 = [], tier3 = [];
+    scene.updateMatrixWorld(true);
+    scene.traverse(o => {
+      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || !o.geometry) return;
+      const tier = isStreetLayoutMesh(o);
+      if (tier === 1) tier1.push(o);
+      else if (tier === 2) tier2.push(o);
+      else if (tier === 3) tier3.push(o);
+    });
+    const streetMeshes = tier1.length ? tier1 : (tier2.length ? tier2 : tier3);
+    if (!streetMeshes.length) return null;
+
+    const bounds = new THREE.Box3();
+    for (const m of streetMeshes) bounds.expandByObject(m);
+    if (bounds.isEmpty()) return null;
+
+    const spanX = Math.max(10, bounds.max.x - bounds.min.x);
+    const spanZ = Math.max(10, bounds.max.z - bounds.min.z);
+    const cell = Math.max(2.0, Math.min(5.0, Math.max(spanX, spanZ) / 110));
+    const cols = Math.min(130, Math.max(8, Math.ceil(spanX / cell) + 1));
+    const rows = Math.min(130, Math.max(8, Math.ceil(spanZ / cell) + 1));
+    const walkable = new Uint8Array(cols * rows);
+    const heightY = new Float32Array(cols * rows);
+    const minX = bounds.min.x, minZ = bounds.min.z;
+
+    const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+    const markPt = (x, y, z) => {
+      const gx = Math.max(0, Math.min(cols - 1, Math.floor((x - minX) / cell)));
+      const gz = Math.max(0, Math.min(rows - 1, Math.floor((z - minZ) / cell)));
+      const idx = gx + gz * cols;
+      if (!walkable[idx] || y > heightY[idx]) heightY[idx] = y;
+      walkable[idx] = 1;
+    };
+
+    // Rasterize street mesh triangles into 2D XZ walkable grid
+    for (const m of streetMeshes) {
+      const pos = m.geometry.attributes?.position;
+      if (!pos) continue;
+      const index = m.geometry.index;
+      const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
+      const step = triCount > 18000 ? Math.ceil(triCount / 18000) : 1;
+      for (let t = 0; t < triCount; t += step) {
+        const i0 = index ? index.getX(t * 3) : t * 3;
+        const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+        vA.fromBufferAttribute(pos, i0).applyMatrix4(m.matrixWorld);
+        vB.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
+        vC.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
+        const tx0 = Math.max(0, Math.floor((Math.min(vA.x, vB.x, vC.x) - minX) / cell));
+        const tx1 = Math.min(cols - 1, Math.floor((Math.max(vA.x, vB.x, vC.x) - minX) / cell));
+        const tz0 = Math.max(0, Math.floor((Math.min(vA.z, vB.z, vC.z) - minZ) / cell));
+        const tz1 = Math.min(rows - 1, Math.floor((Math.max(vA.z, vB.z, vC.z) - minZ) / cell));
+        const avgY = (vA.y + vB.y + vC.y) / 3;
+        markPt(vA.x, vA.y, vA.z);
+        markPt(vB.x, vB.y, vB.z);
+        markPt(vC.x, vC.y, vC.z);
+        // Fill interior cells of larger road quads/triangles
+        const d0x = vB.x - vA.x, d0z = vB.z - vA.z;
+        const d1x = vC.x - vA.x, d1z = vC.z - vA.z;
+        const denom = d0x * d1z - d1x * d0z;
+        if (Math.abs(denom) < 1e-6) continue;
+        const invD = 1 / denom;
+        for (let gz = tz0; gz <= tz1; gz++) {
+          const pz = minZ + (gz + 0.5) * cell;
+          for (let gx = tx0; gx <= tx1; gx++) {
+            const px = minX + (gx + 0.5) * cell;
+            const qx = px - vA.x, qz = pz - vA.z;
+            const u = (qx * d1z - d1x * qz) * invD;
+            const v = (d0x * qz - qx * d0z) * invD;
+            if (u >= -0.05 && v >= -0.05 && (u + v) <= 1.05) {
+              const idx = gx + gz * cols;
+              if (!walkable[idx] || avgY > heightY[idx]) heightY[idx] = avgY;
+              walkable[idx] = 1;
+            }
+          }
+        }
+      }
+    }
+
+    const walkableList = [];
+    for (let i = 0; i < walkable.length; i++) if (walkable[i]) walkableList.push(i);
+    if (!walkableList.length) return null;
+
+    cachedStreetGrid = {
+      cols, rows, cell, minX, minZ, walkable, heightY, walkableList,
+      sourceLabel: tier1.length ? 'Layout / Streets' : (tier2.length ? 'Streets' : 'Road Surface'),
+    };
+    return cachedStreetGrid;
+  };
+
+  const findShortestStreetPath = (objA, objB) => {
+    const boxA = new THREE.Box3().setFromObject(objA);
+    const boxB = new THREE.Box3().setFromObject(objB);
+    const cA = boxA.getCenter(new THREE.Vector3());
+    const cB = boxB.getCenter(new THREE.Vector3());
+    const directDist = Math.hypot(cB.x - cA.x, cB.z - cA.z);
+    const grid = buildStreetNavGrid();
+    if (!grid) {
+      const y = Math.max(boxA.min.y, boxB.min.y) + 0.5;
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (no streets found)' };
+    }
+
+    const { cols, rows, cell, minX, minZ, walkable, heightY, walkableList, sourceLabel } = grid;
+    const cellToWorld = idx => {
+      const gx = idx % cols, gz = (idx / cols) | 0;
+      return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.45, minZ + (gz + 0.5) * cell);
+    };
+    const nearestCell = pt => {
+      let best = -1, bestD = Infinity;
+      for (const idx of walkableList) {
+        const gx = idx % cols, gz = (idx / cols) | 0;
+        const wx = minX + (gx + 0.5) * cell, wz = minZ + (gz + 0.5) * cell;
+        const d = (wx - pt.x) * (wx - pt.x) + (wz - pt.z) * (wz - pt.z);
+        if (d < bestD) { bestD = d; best = idx; }
+      }
+      return best;
+    };
+
+    const startIdx = nearestCell(cA);
+    const goalIdx = nearestCell(cB);
+    if (startIdx < 0 || goalIdx < 0) {
+      const y = Math.max(boxA.min.y, boxB.min.y) + 0.5;
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct' };
+    }
+
+    // 8-way A* over walkable street cells
+    const n = cols * rows;
+    const gScore = new Float32Array(n).fill(Infinity);
+    const cameFrom = new Int32Array(n).fill(-1);
+    const closed = new Uint8Array(n);
+    const gxGoal = goalIdx % cols, gzGoal = (goalIdx / cols) | 0;
+    const h = idx => Math.hypot((idx % cols) - gxGoal, ((idx / cols) | 0) - gzGoal);
+
+    // Simple binary heap for fast A*
+    const heap = [];
+    const push = (idx, f) => {
+      heap.push([idx, f]);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p][1] <= heap[i][1]) break;
+        [heap[p], heap[i]] = [heap[i], heap[p]];
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let i = 0;
+        while (true) {
+          let l = i * 2 + 1, r = i * 2 + 2, s = i;
+          if (l < heap.length && heap[l][1] < heap[s][1]) s = l;
+          if (r < heap.length && heap[r][1] < heap[s][1]) s = r;
+          if (s === i) break;
+          [heap[i], heap[s]] = [heap[s], heap[i]];
+          i = s;
+        }
+      }
+      return top[0];
+    };
+
+    gScore[startIdx] = 0;
+    push(startIdx, h(startIdx));
+    const dirs = [[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[1,1,1.4142]];
+    let found = false;
+
+    while (heap.length) {
+      const cur = pop();
+      if (cur === goalIdx) { found = true; break; }
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      const cx = cur % cols, cz = (cur / cols) | 0;
+      for (const [dx, dz, cost] of dirs) {
+        const nx = cx + dx, nz = cz + dz;
+        if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
+        const ni = nx + nz * cols;
+        if (closed[ni] || !walkable[ni]) continue;
+        const ng = gScore[cur] + cost;
+        if (ng < gScore[ni]) {
+          gScore[ni] = ng;
+          cameFrom[ni] = cur;
+          push(ni, ng + h(ni));
+        }
+      }
+    }
+
+    if (!found) {
+      const y = heightY[startIdx] + 0.5;
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (disconnected streets)' };
+    }
+
+    // Reconstruct raw grid path
+    const rawCells = [];
+    for (let cur = goalIdx; cur !== -1; cur = cameFrom[cur]) rawCells.push(cur);
+    rawCells.reverse();
+
+    // Line-of-sight string-pulling so path runs straight along streets & turns cleanly at corners
+    const hasWalkableLOS = (idx1, idx2) => {
+      const x1 = idx1 % cols, z1 = (idx1 / cols) | 0;
+      const x2 = idx2 % cols, z2 = (idx2 / cols) | 0;
+      const steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)) * 2;
+      for (let s = 1; s < steps; s++) {
+        const gx = Math.round(x1 + (x2 - x1) * (s / steps));
+        const gz = Math.round(z1 + (z2 - z1) * (s / steps));
+        if (!walkable[gx + gz * cols]) return false;
+      }
+      return true;
+    };
+    const smoothCells = [rawCells[0]];
+    let anchor = 0;
+    while (anchor < rawCells.length - 1) {
+      let far = rawCells.length - 1;
+      while (far > anchor + 1 && !hasWalkableLOS(rawCells[anchor], rawCells[far])) far--;
+      smoothCells.push(rawCells[far]);
+      anchor = far;
+    }
+
+    const pts = smoothCells.map(cellToWorld);
+    // Compute total metric length
+    let dist = 0;
+    for (let i = 1; i < pts.length; i++) dist += pts[i].distanceTo(pts[i - 1]);
+    return { pts, dist, directDist, mode: sourceLabel };
+  };
+
+  const renderAnimatedMeasurePath = pts => {
+    if (measurePathGroup) { disposeHighlightGroup(measurePathGroup); measurePathGroup = null; }
+    measurePathMeshes = [];
+    if (!pts || pts.length < 2) return;
+
+    const grp = new THREE.Group();
+    grp.name = '__rta_measure_path__';
+    grp.userData.webSelectionOverlay = true;
+
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.12);
+    measurePathCurve = curve;
+    const segs = Math.max(48, Math.min(260, pts.length * 16));
+
+    // Inner bright luminous white core tube
+    const coreGeo = new THREE.TubeGeometry(curve, segs, 0.36, 8, false);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.96, depthTest: false });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.renderOrder = 1003;
+    coreMesh.userData.webSelectionOverlay = true;
+    coreMesh.userData.rtaOwnGeo = true;
+    coreMesh.userData.totalIndexCount = coreGeo.index ? coreGeo.index.count : coreGeo.attributes.position.count;
+    coreGeo.setDrawRange(0, 0);
+    grp.add(coreMesh);
+
+    // Outer soft cyan-white glow halo tube
+    const haloGeo = new THREE.TubeGeometry(curve, segs, 0.85, 8, false);
+    const haloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.36, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    haloMesh.renderOrder = 1002;
+    haloMesh.userData.webSelectionOverlay = true;
+    haloMesh.userData.rtaOwnGeo = true;
+    haloMesh.userData.totalIndexCount = haloGeo.index ? haloGeo.index.count : haloGeo.attributes.position.count;
+    haloGeo.setDrawRange(0, 0);
+    grp.add(haloMesh);
+
+    // Traveling luminous pulse orb gliding along the path from A -> B
+    const orbGeo = new THREE.SphereGeometry(0.95, 16, 16);
+    const orbMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false });
+    const orb = new THREE.Mesh(orbGeo, orbMat);
+    orb.position.copy(pts[0]);
+    orb.renderOrder = 1006;
+    orb.userData.webSelectionOverlay = true;
+    orb.userData.rtaOwnGeo = true;
+    grp.add(orb);
+
+    measurePathMeshes = [coreMesh, haloMesh];
+    measurePathOrb = orb;
+    measurePathGroup = grp;
+    measurePathDrawStart = performance.now();
+    scene.add(grp);
+    ensureMeasureAnimLoop();
+  };
+
+  const updateMeasureStatus = () => {
+    if (!mStatusEl) return;
+    if (!measureActive) {
+      mStatusEl.innerHTML = 'Click <b>Start Measure</b> to switch to Top View and pick two buildings to measure the shortest street route.';
+    } else if (!measureStartObj) {
+      mStatusEl.innerHTML = '<b>Step 1:</b> Hover and click the <b>Start Building (A)</b>.';
+    } else if (!measureEndObj) {
+      mStatusEl.innerHTML = `<b>Step 2:</b> Start is <b>${getObjDisplayName(measureStartObj).replace(/</g, '&lt;')}</b>. Click the <b>Destination Building (B)</b>.`;
+    } else {
+      mStatusEl.innerHTML = 'Shortest street path measured! Click another building to start a new measurement, or click <b>Exit Measure</b>.';
+    }
+  };
+
+  const setMeasureActive = on => {
+    measureActive = !!on;
+    if (mToggleBtn) {
+      mToggleBtn.textContent = measureActive ? '✕ Exit Measure Mode' : '📐 Start Measure (Top View)';
+      mToggleBtn.style.background = measureActive ? 'rgba(52,245,197,.18)' : '';
+    }
+    if (measureActive) {
+      // Turn off Edit Material if it was active so pointer events never conflict
+      if (editMatActive && editMatChk) { editMatChk.checked = false; editMatChk.onchange(); }
+      cachedStreetGrid = null; // refresh street graph in case patches finished loading
+      flyCameraToTopView();
+      ensureMeasureAnimLoop();
+    } else {
+      if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+    }
+    updateMeasureStatus();
+  };
+
+  if (mToggleBtn) mToggleBtn.onclick = () => setMeasureActive(!measureActive);
+  if (mClearBtn) mClearBtn.onclick = () => {
+    measureStartObj = null;
+    measureEndObj = null;
+    clearMeasureVisuals();
+    if (mResultBox) mResultBox.hidden = true;
+    updateMeasureStatus();
+  };
+  if (mRestoreCamBtn) mRestoreCamBtn.onclick = () => {
+    setMeasureActive(false);
+    restorePrevCamera();
+  };
+
+  // Measure Hover (smooth white glow on hovered building) & Click (Select A -> Select B -> Shortest Street Path)
+  let mHoverRaf = 0, mPendingEvt = null;
+  window.addEventListener('pointermove', e => {
+    if (!measureActive || measureDownPos) return;
+    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) {
+      if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
+      return;
+    }
+    mPendingEvt = e;
+    if (mHoverRaf) return;
+    mHoverRaf = requestAnimationFrame(() => {
+      mHoverRaf = 0;
+      const ev = mPendingEvt; mPendingEvt = null;
+      if (!ev || !measureActive || measureDownPos) return;
+      const hit = raycastSceneAt(ev.clientX, ev.clientY);
+      const bldg = hit ? isBuildingNode(hit.object) : null;
+      if (!bldg || bldg === measureStartObj || bldg === measureEndObj) {
+        if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
+        return;
+      }
+      if (bldg !== measureHoverObj) {
+        if (measureHoverGlow) disposeHighlightGroup(measureHoverGlow);
+        measureHoverObj = bldg;
+        measureHoverAlpha = 0.05;
+        measureHoverGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_hover__', baseOpacity: 0.05 });
+        scene.add(measureHoverGlow);
+        ensureMeasureAnimLoop();
+      }
+    });
+  }, true);
+
+  window.addEventListener('pointerdown', e => {
+    if (!measureActive || e.button !== 0) return;
+    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
+    measureDownPos = [e.clientX, e.clientY];
+  }, true);
+
+  window.addEventListener('pointerup', e => {
+    if (!measureActive || !measureDownPos || e.button !== 0) return;
+    const dx = e.clientX - measureDownPos[0], dy = e.clientY - measureDownPos[1];
+    measureDownPos = null;
+    if (Math.hypot(dx, dy) > 8) return;
+    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
+
+    const hit = raycastSceneAt(e.clientX, e.clientY);
+    const bldg = hit ? isBuildingNode(hit.object) : null;
+    if (!bldg) return;
+    e.stopImmediatePropagation?.();
+    e.preventDefault?.();
+
+    if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+
+    if (!measureStartObj || (measureStartObj && measureEndObj)) {
+      // Start fresh selection with Building A
+      clearMeasureVisuals();
+      measureStartObj = bldg;
+      measureEndObj = null;
+      measureStartGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_start__', baseOpacity: 0.28, ringColor: 0xffffff, withBeacon: true });
+      scene.add(measureStartGlow);
+      if (mResultBox) mResultBox.hidden = false;
+      if (mAEl) mAEl.textContent = getObjDisplayName(bldg);
+      if (mBEl) mBEl.textContent = 'Select destination…';
+      if (mDistEl) mDistEl.textContent = '—';
+      if (mMetaEl) mMetaEl.textContent = '';
+      if (mDirectEl) mDirectEl.textContent = '';
+      ensureMeasureAnimLoop();
+      updateMeasureStatus();
+    } else if (bldg !== measureStartObj) {
+      // Select Destination Building B & compute shortest street path!
+      measureEndObj = bldg;
+      measureEndGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_end__', baseOpacity: 0.28, ringColor: 0x38bdf8, withBeacon: true });
+      scene.add(measureEndGlow);
+
+      const res = findShortestStreetPath(measureStartObj, measureEndObj);
+      renderAnimatedMeasurePath(res.pts);
+
+      const distStr = res.dist >= 1000 ? `${(res.dist / 1000).toFixed(2)} km` : `${res.dist.toFixed(1)} m`;
+      const walkMin = Math.max(1, Math.round(res.dist / 80));
+      const driveSec = Math.max(5, Math.round(res.dist / 8.33));
+      if (mResultBox) mResultBox.hidden = false;
+      if (mAEl) mAEl.textContent = getObjDisplayName(measureStartObj);
+      if (mBEl) mBEl.textContent = getObjDisplayName(measureEndObj);
+      if (mDistEl) mDistEl.textContent = distStr;
+      if (mMetaEl) mMetaEl.textContent = `Route: ${res.mode} · 🚶 ~${walkMin} min · 🚗 ~${driveSec}s`;
+      if (mDirectEl) mDirectEl.textContent = `Direct: ${res.directDist.toFixed(1)} m`;
+      updateMeasureStatus();
+    }
+  }, true);
 
   // --- Camera ---
   const camFov = $('ceCamFov'), camFovVal = $('ceCamFovVal'), camReset = $('ceCamReset');
