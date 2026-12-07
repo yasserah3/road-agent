@@ -1098,21 +1098,40 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
         target: controls?.target ? controls.target.clone() : camera.position.clone().add(new THREE.Vector3(0, 0, -25).applyQuaternion(camera.quaternion)),
       };
     }
-    const box = new THREE.Box3();
+    const mainBox = new THREE.Box3();
+    const heroBox = new THREE.Box3();
+    const fallbackBox = new THREE.Box3();
+    scene.updateMatrixWorld(true);
     scene.traverse(o => {
       if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.name === 'WeatherRain') return;
-      if (o.userData?.road_object?.kind === 'building' || isStreetLayoutMesh(o)) {
-        box.expandByObject(o);
+      const bNode = isBuildingNode(o);
+      if (bNode) {
+        const ro = findRoadObject(bNode);
+        const grp = String(ro?.object_group || '').toLowerCase();
+        if (grp === 'main_building') mainBox.expandByObject(o);
+        else if (grp !== 'surrounding') heroBox.expandByObject(o);
+        fallbackBox.expandByObject(o);
+      } else if (isStreetLayoutMesh(o)) {
+        fallbackBox.expandByObject(o);
       }
     });
-    if (box.isEmpty()) box.setFromObject(scene);
-    const center = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.z, 60);
+    const focusBox = !mainBox.isEmpty() ? mainBox : (!heroBox.isEmpty() ? heroBox : (!fallbackBox.isEmpty() ? fallbackBox : new THREE.Box3().setFromObject(scene)));
+    const isMainFocus = !mainBox.isEmpty() || !heroBox.isEmpty();
+    const center = focusBox.getCenter(new THREE.Vector3());
+    const size = focusBox.getSize(new THREE.Vector3());
     const fovRad = THREE.MathUtils.degToRad(camera.fov || 50);
-    const dist = Math.max(45, (span * 0.62) / Math.tan(fovRad * 0.5));
+    let dist;
+    if (isMainFocus) {
+      // Close top-down framing centered on the Main Building + its immediate surrounding streets & neighboring blocks
+      const mainSpan = Math.max(size.x, size.z, 30);
+      const viewSpan = Math.max(90, Math.min(230, mainSpan * 2.5));
+      dist = Math.max(55, (viewSpan * 0.54) / Math.tan(fovRad * 0.5));
+    } else {
+      const span = Math.max(size.x, size.z, 60);
+      dist = Math.max(45, (span * 0.62) / Math.tan(fovRad * 0.5));
+    }
     // Slight +0.02 Z offset avoids gimbal lock when looking straight down
-    animateCameraTo(new THREE.Vector3(center.x, box.max.y + dist, center.z + 0.02), new THREE.Vector3(center.x, center.y, center.z), 750);
+    animateCameraTo(new THREE.Vector3(center.x, focusBox.max.y + dist, center.z + 0.02), new THREE.Vector3(center.x, center.y, center.z), 750);
   };
 
   const restorePrevCamera = () => {
@@ -1843,7 +1862,10 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       flyCameraToTopView();
       ensureMeasureAnimLoop();
     } else {
-      if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+      measureStartObj = null;
+      measureEndObj = null;
+      clearMeasureVisuals();
+      if (mResultBox) mResultBox.hidden = true;
     }
     updateMeasureStatus();
   };
