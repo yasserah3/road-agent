@@ -18,11 +18,68 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   };
 
   /* ------------------------------------------------ console + status */
-  function log(msg, kind){
-    const li = document.createElement('li');
-    li.textContent = msg; if(kind) li.className = kind;
-    const ul = $('#log'); ul.appendChild(li); ul.scrollTop = ul.scrollHeight;
+  const MAX_CONSOLE_LINES = 1200;
+  let _lastConsoleSig = '', _lastConsoleAt = 0;
+  function consoleTimestamp(){
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
   }
+  function syncConsoleCount(){
+    const ul = $('#log'), badge = $('#consoleCount');
+    if(!ul || !badge) return;
+    const n = ul.children.length;
+    badge.textContent = String(n);
+    badge.hidden = n === 0;
+  }
+  function fillConsoleLine(li, msg, kind, source){
+    li.className = kind || '';
+    li.replaceChildren();
+    const ts = document.createElement('span');
+    ts.className = 'console-ts';
+    ts.textContent = `[${consoleTimestamp()}]`;
+    li.appendChild(ts);
+    if(source){
+      const tag = document.createElement('span');
+      tag.className = 'console-tag';
+      tag.textContent = source;
+      li.appendChild(tag);
+    }
+    li.appendChild(document.createTextNode(msg));
+  }
+  function log(msg, kind, source, opts){
+    const text = String(msg ?? '').replace(/\s+/g, ' ').trim();
+    if(!text) return null;
+    const ul = $('#log');
+    if(!ul) return null;
+    const replaceEl = opts && opts.replaceEl && opts.replaceEl.parentElement === ul ? opts.replaceEl : null;
+    const sig = `${source || ''}|${kind || ''}|${text}`;
+    const now = performance.now();
+    if(!replaceEl && sig === _lastConsoleSig && now - _lastConsoleAt < 350) return ul.lastElementChild;
+    _lastConsoleSig = sig;
+    _lastConsoleAt = now;
+    const li = replaceEl || document.createElement('li');
+    fillConsoleLine(li, text, kind, source);
+    if(!replaceEl){
+      ul.appendChild(li);
+      while(ul.children.length > MAX_CONSOLE_LINES) ul.firstElementChild.remove();
+      syncConsoleCount();
+    }
+    ul.scrollTop = ul.scrollHeight;
+    return li;
+  }
+  function clearConsole(){
+    const ul = $('#log');
+    if(!ul) return;
+    ul.replaceChildren();
+    _lastConsoleSig = '';
+    _lastConsoleAt = 0;
+    syncConsoleCount();
+    window.dispatchEvent(new CustomEvent('rta-console-cleared'));
+  }
+  $('#btnClearConsole')?.addEventListener('click', clearConsole);
+  window.rtaLog = log;
+  window.rtaClearConsole = clearConsole;
   const status = t => $('#status').textContent = t;
 
   /* A long job's line in the console: what it is doing, the time so far and the time
@@ -38,7 +95,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     const t0 = performance.now();
     const li = document.createElement('li'); li.className = 'hi job';
-    const ul = $('#log'); ul.appendChild(li); ul.scrollTop = ul.scrollHeight;
+    const ul = $('#log'); ul.appendChild(li); syncConsoleCount(); ul.scrollTop = ul.scrollHeight;
     let snap = null, ended = false, busy = false, timer = null;
     const draw = () => {
       if(ended) return;
@@ -49,7 +106,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         if(snap.left != null) s += ` · about ${fmtTime(snap.left)} left`;
         else if(snap.done != null && !snap.finished) s += ' · working out the time left';
       } else s += `${fmtTime(secs)} so far`;
-      li.textContent = s;
+      fillConsoleLine(li, s, 'proc job', 'Process');
     };
     const ask = async () => {
       if(ended || busy) return;
@@ -75,14 +132,20 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       done(ok, extra){
         if(ended) return; ended = true; clearInterval(timer); clearInterval(tick);
         const secs = (performance.now() - t0) / 1000;
-        li.className = ok ? 'ok' : 'bad';
-        li.textContent = `${name}: ${ok ? 'done' : 'stopped'} in ${fmtTime(secs)}` + (extra ? ` · ${extra}` : '');
+        const msg = `${name}: ${ok ? 'done' : 'stopped'} in ${fmtTime(secs)}` + (extra ? ` · ${extra}` : '');
+        if(!li.parentElement && ul){ ul.appendChild(li); syncConsoleCount(); }
+        fillConsoleLine(li, msg, ok ? 'ok' : 'bad', 'Process');
+        if(ul) ul.scrollTop = ul.scrollHeight;
       }
     };
   }
   window.trackJob = trackJob;
-  // a line from the 3D tab (ui/view3d.js) for the console
-  window.addEventListener('rta-log', e => log(String(e.detail), e.detail && e.detail.kind));
+  // a line from any module (3D tab, Render Studio, Video Edit, etc.) for the console
+  window.addEventListener('rta-log', e => {
+    const d = e.detail;
+    if(typeof d === 'string') log(d);
+    else if(d && typeof d === 'object') log(d.msg || d.text || String(d), d.kind, d.source, d.opts);
+  });
 
   async function api(path, opts){
     let job = null;

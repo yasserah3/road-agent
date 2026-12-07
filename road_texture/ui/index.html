@@ -460,10 +460,19 @@
   .empty{ color:var(--faint); font-size:12.5px; margin:0; }
 
   .console{ background:var(--field); border:1px solid var(--line); border-radius:6px; display:flex; flex-direction:column; min-height:0; }
-  .console .panel-h{ padding:8px 12px 4px; font-size:13.5px; }
-  .log{ list-style:none; margin:0; padding:0 12px 10px; overflow-y:auto; flex:1; font-family:'IBM Plex Mono',monospace; font-size:12.5px; }
-  .log li{ padding:1px 0; color:var(--muted); }
+  .console .panel-h{ padding:6px 10px 4px 12px; font-size:13.5px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .console-title{ display:inline-flex; align-items:center; gap:7px; min-width:0; }
+  .console-count{ font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:500; color:var(--faint); background:rgba(255,255,255,.06); border:1px solid var(--line); border-radius:999px; padding:1px 7px; line-height:1.35; }
+  .console-actions{ display:inline-flex; align-items:center; gap:4px; flex-shrink:0; }
+  .console-clear-btn{ display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; padding:0; border-radius:5px; border:1px solid transparent; background:transparent; color:var(--faint); cursor:pointer; transition:background .12s,border-color .12s,color .12s,transform .08s; }
+  .console-clear-btn:hover{ color:#fca5a5; background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.35); }
+  .console-clear-btn:active{ transform:scale(.94); }
+  .log{ list-style:none; margin:0; padding:0 12px 10px; overflow-y:auto; flex:1; font-family:'IBM Plex Mono',monospace; font-size:12px; line-height:1.45; }
+  .log li{ padding:1.5px 0; color:var(--muted); word-break:break-word; }
   .log li.ok{ color:var(--green); } .log li.bad{ color:var(--red); } .log li.hi{ color:var(--ink); }
+  .log li.warn{ color:#fbbf24; } .log li.proc{ color:#7dd3fc; }
+  .log .console-ts{ color:var(--faint); opacity:.72; margin-right:6px; user-select:none; }
+  .log .console-tag{ display:inline-block; font-size:10.5px; padding:0 5px; margin-right:6px; border-radius:3px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); color:var(--ink); opacity:.82; vertical-align:baseline; }
   .info{ overflow-y:auto; }
   .info dl.kv{ font-family:'IBM Plex Mono',monospace; gap:6px 16px; }
 
@@ -1715,7 +1724,19 @@
   <!-- ===================== SHARED BOTTOM ===================== -->
   <div class="bottom">
     <section class="console">
-      <div class="panel-h">Console</div>
+      <div class="panel-h">
+        <span class="console-title">Console <span class="console-count" id="consoleCount" hidden>0</span></span>
+        <span class="console-actions">
+          <button type="button" class="console-clear-btn" id="btnClearConsole" title="Empty console" aria-label="Empty console">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 4.2h11"/>
+              <path d="M5.8 4.2V2.9c0-.4.3-.7.7-.7h3c.4 0 .7.3.7.7v1.3"/>
+              <path d="M4.2 4.2l.7 8.9c.05.5.45.9.95.9h4.3c.5 0 .9-.4.95-.9l.7-8.9"/>
+              <path d="M6.6 6.8v4.6M9.4 6.8v4.6"/>
+            </svg>
+          </button>
+        </span>
+      </div>
       <ul class="log" id="log"></ul>
     </section>
     <section class="panel info">
@@ -1857,6 +1878,7 @@
 <script src="building-properties.js"></script>
 <script src="value-reset-undo.js"></script>
 <script src="app.js"></script>
+<script src="console-activity.js"></script>
 <link rel="stylesheet" href="studio.css">
 <script type="module" src="asset-scatter.js"></script>
 <script type="module" src="large-areas.js"></script>

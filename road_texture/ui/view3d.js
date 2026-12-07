@@ -2190,18 +2190,31 @@ function dropClean(){
 
 async function saveImage(){
   if(!renderer) return;
+  const t0 = performance.now();
+  window.rtaLog?.('Starting Capture Scene…', 'proc', 'Capture');
   // the photo as sharp as it is now: denoised again if it has had more samples since
   if(photo && photo.on && DENOISE && photo.pt.samples >= 1){
     const n = Math.floor(photo.pt.samples);
-    if(!photo.clean || photo.clean.at < n) await denoisePhoto(n);
+    if(!photo.clean || photo.clean.at < n){
+      window.rtaLog?.(`Denoising path-traced frame (${n} samples)…`, 'proc', 'Capture');
+      await denoisePhoto(n);
+    }
   }
+  window.rtaLog?.('Rendering 3D frame…', 'proc', 'Capture');
   draw();
+  const w = renderer.domElement.width, h = renderer.domElement.height;
+  window.rtaLog?.(`Encoding PNG (${w}×${h})…`, 'proc', 'Capture');
   renderer.domElement.toBlob(b => {
+    if(!b){ window.rtaLog?.('Capture Scene failed: empty PNG blob.', 'bad', 'Capture'); return; }
+    const fname = `scene_${time}${photo && photo.on ? '_photo' : ''}.png`;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(b);
-    a.download = `scene_${time}${photo && photo.on ? '_photo' : ''}.png`;
+    a.download = fname;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    const mb = (b.size / (1024 * 1024)).toFixed(2);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    window.rtaLog?.(`Exported ${fname} (${w}×${h}, ${mb} MB) in ${secs}s`, 'ok', 'Capture');
   }, 'image/png');
 }
 
