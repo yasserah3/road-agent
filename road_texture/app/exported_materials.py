@@ -101,6 +101,11 @@ DEFAULT_LIBRARY: list[tuple[str, list[dict[str, Any]]]] = [
         {"name": "Glossy Charcoal ABS", "pattern": "plastic_gloss", "color": "#343942", "color2": "#22262d", "roughness": 0.14, "metalness": 0.0, "clearcoat": 0.85, "seed": 239},
         {"name": "Soft-Touch Slate", "pattern": "plastic_matte", "color": "#64748b", "color2": "#4f5d72", "roughness": 0.68, "metalness": 0.0, "clearcoat": 0.05, "seed": 251},
     ]),
+    ("Grass", [
+        {"name": "Lush Lawn Grass", "pattern": "grass", "color": "#4f8a3e", "color2": "#2e5c24", "roughness": 0.86, "metalness": 0.0, "seed": 263},
+        {"name": "Dry Meadow Grass", "pattern": "grass", "color": "#8b924c", "color2": "#5d6230", "roughness": 0.90, "metalness": 0.0, "seed": 277},
+        {"name": "Golf Turf Grass", "pattern": "grass_turf", "color": "#3b7f36", "color2": "#2a6127", "roughness": 0.78, "metalness": 0.0, "seed": 293},
+    ]),
 ]
 
 
@@ -212,6 +217,17 @@ def _generate_pbr_maps(spec: dict[str, Any], size: int = 128) -> tuple[Image.Ima
                 t = 0.82 * wave + 0.18 * (0.5 + 0.5 * math.sin(nx * two_pi * 24.0))
                 h = 0.45 + 0.2 * wave
                 rv = base_rough + (0.5 - wave) * 0.10
+            elif pat in ("grass", "grass_turf"):
+                # Fine organic grass blades + subtle patchiness (or mown stripes for turf)
+                blade = _hash2(x, y // 2, seed) * 0.55 + n0 * 0.45
+                patch = 0.5 + 0.5 * math.sin(nx * two_pi * 3.0 + n2 * 2.5) * math.cos(ny * two_pi * 3.0)
+                if pat == "grass_turf":
+                    stripe = 0.5 + 0.5 * math.sin(nx * two_pi * 4.0)
+                    t = 0.45 * blade + 0.35 * stripe + 0.20 * patch
+                else:
+                    t = 0.55 * blade + 0.30 * patch + 0.15 * n1
+                h = 0.25 + 0.70 * blade
+                rv = base_rough + (0.5 - blade) * 0.14
             else:
                 # Plastic matte / gloss
                 t = 0.75 * n2 + 0.25 * n0 if pat == "plastic_matte" else 0.5 + 0.15 * math.sin((nx + ny) * two_pi)
@@ -315,37 +331,39 @@ def ensure_default_library(base_dir: Path) -> Path:
     """Ensure `exported_materials/Main Preset/<Category>/<Variant>/` exists on disk."""
     base_dir.mkdir(parents=True, exist_ok=True)
     main_dir = base_dir / MAIN_PRESET_NAME
-    if not main_dir.exists() or not any(main_dir.iterdir()):
-        for category, variants in DEFAULT_LIBRARY:
-            cat_dir = main_dir / category
-            cat_dir.mkdir(parents=True, exist_ok=True)
-            for spec in variants:
-                v_dir = cat_dir / spec["name"]
-                v_dir.mkdir(parents=True, exist_ok=True)
-                meta_path = v_dir / "material.json"
-                if not meta_path.exists():
-                    albedo, normal, rough_im, thumb = _generate_pbr_maps(spec)
-                    albedo.save(v_dir / "albedo.png", format="PNG")
-                    normal.save(v_dir / "normal.png", format="PNG")
-                    rough_im.save(v_dir / "roughness.png", format="PNG")
-                    thumb.save(v_dir / "thumb.png", format="PNG")
-                    meta = {
-                        "name": spec["name"],
-                        "category": category,
-                        "color": spec["color"],
-                        "roughness": spec["roughness"],
-                        "metalness": spec["metalness"],
-                        "opacity": spec.get("opacity", 1.0),
-                        "transmission": spec.get("transmission", 0.0),
-                        "sheen": spec.get("sheen", 0.0),
-                        "clearcoat": spec.get("clearcoat", 0.0),
-                        "repeat": [2, 2],
-                        "map": "albedo.png",
-                        "normalMap": "normal.png",
-                        "roughnessMap": "roughness.png",
-                        "thumbnail": "thumb.png",
-                    }
-                    meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    main_dir.mkdir(parents=True, exist_ok=True)
+    for category, variants in DEFAULT_LIBRARY:
+        cat_dir = main_dir / category
+        if cat_dir.exists() and any(cat_dir.iterdir()):
+            continue
+        cat_dir.mkdir(parents=True, exist_ok=True)
+        for spec in variants:
+            v_dir = cat_dir / spec["name"]
+            v_dir.mkdir(parents=True, exist_ok=True)
+            meta_path = v_dir / "material.json"
+            if not meta_path.exists():
+                albedo, normal, rough_im, thumb = _generate_pbr_maps(spec)
+                albedo.save(v_dir / "albedo.png", format="PNG")
+                normal.save(v_dir / "normal.png", format="PNG")
+                rough_im.save(v_dir / "roughness.png", format="PNG")
+                thumb.save(v_dir / "thumb.png", format="PNG")
+                meta = {
+                    "name": spec["name"],
+                    "category": category,
+                    "color": spec["color"],
+                    "roughness": spec["roughness"],
+                    "metalness": spec["metalness"],
+                    "opacity": spec.get("opacity", 1.0),
+                    "transmission": spec.get("transmission", 0.0),
+                    "sheen": spec.get("sheen", 0.0),
+                    "clearcoat": spec.get("clearcoat", 0.0),
+                    "repeat": [2, 2],
+                    "map": "albedo.png",
+                    "normalMap": "normal.png",
+                    "roughnessMap": "roughness.png",
+                    "thumbnail": "thumb.png",
+                }
+                meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return base_dir
 
 
