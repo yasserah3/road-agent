@@ -63,6 +63,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
     parent.add(loader.parseObject(item.object,geometries,materials,textures,loader.parseAnimations(initial.scene.animations||[])));
    }
    await viewer.refreshObjects();loaded++;
+   if(document.getElementById('rtaVideoLoader'))await new Promise(r=>requestAnimationFrame(r));
    window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
    await new Promise(resolve=>setTimeout(resolve,16));
   }

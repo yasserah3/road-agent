@@ -1044,10 +1044,16 @@ function initVideoEditor() {
     drawCompositeAtTime(rctx, width, height, tl, 0, true);
 
     const stream = recCanvas.captureStream(fps);
-    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm');
-    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 18_000_000 });
+    const mimeCandidates = [
+      'video/mp4;codecs=avc1.42E01E',
+      'video/webm;codecs=h264',
+      'video/webm;codecs=vp8',
+      'video/webm;codecs=vp9',
+      'video/webm',
+    ];
+    const mime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
+    const bps = mode === 'loading' ? 8_000_000 : 18_000_000;
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bps });
     const chunks = [];
     recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
 

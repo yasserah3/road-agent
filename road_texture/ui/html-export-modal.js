@@ -774,8 +774,8 @@ export async function applyHtmlExportCustomizations(html, opts) {
       const t = UI_THEMES[opts.themeKey] || UI_THEMES.glassDark;
       out = out.replace('</head>', `<style id="rta-vid-load-css">#loadScreen,#loading{display:none!important}</style>\n</head>`);
       extraBody += `
-<div id="rtaVideoLoader" style="position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;transition:opacity .55s ease">
-  <video id="rtaLoadVideoEl" autoplay muted loop playsinline preload="auto" style="width:100%;height:100%;object-fit:cover"></video>
+<div id="rtaVideoLoader" style="position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;transition:opacity .55s ease;will-change:opacity;transform:translateZ(0)">
+  <video id="rtaLoadVideoEl" autoplay muted loop playsinline preload="auto" style="width:100%;height:100%;object-fit:cover;will-change:transform;transform:translateZ(0)"></video>
   <div style="position:absolute;bottom:48px;left:50%;transform:translateX(-50%);text-align:center;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px">
     <div id="rtaLoadHint" style="color:${t.ink};font:600 13px/1.4 system-ui,sans-serif;background:${t.panel};border:1px solid ${t.border};padding:9px 20px;border-radius:999px;backdrop-filter:blur(12px);box-shadow:0 8px 28px rgba(0,0,0,.45)">Loading 3D Experience…</div>
     <button id="rtaEnterSiteBtn" type="button" style="display:none;cursor:pointer;padding:13px 34px;border-radius:999px;border:1px solid ${t.border};background:${t.panel};color:${t.ink};font:700 15px/1 system-ui,sans-serif;letter-spacing:.05em;backdrop-filter:blur(14px);box-shadow:0 12px 36px rgba(0,0,0,.55),0 0 22px ${t.accent}44;transition:transform .18s ease,box-shadow .18s ease">Enter Website →</button>
@@ -790,18 +790,12 @@ export async function applyHtmlExportCustomizations(html, opts) {
     if(!vid) return;
     vid.muted=true; vid.defaultMuted=true; vid.loop=true; vid.playsInline=true;
     vid.src=src;
-    vid.load();
     vid.play().catch(function(){});
   };
-  try{
-    var parts=rawData.split(','), mime=(parts[0].match(/:(.*?);/)||[])[1]||'video/webm';
-    var bin=atob(parts[1]), arr=new Uint8Array(bin.length);
-    for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
-    objUrl=URL.createObjectURL(new Blob([arr],{type:mime}));
+  fetch(rawData).then(function(r){ return r.blob(); }).then(function(b){
+    objUrl=URL.createObjectURL(b);
     startVid(objUrl);
-  }catch(_e){
-    startVid(rawData);
-  }
+  }).catch(function(){ startVid(rawData); });
   var shown=false;
   var showEnter=function(){
     if(shown) return;
@@ -812,8 +806,10 @@ export async function applyHtmlExportCustomizations(html, opts) {
   window.addEventListener('rta-scene-loaded', showEnter);
   var iv=setInterval(function(){
     var ls=document.getElementById('loadScreen');
+    var lt=document.getElementById('loadText');
+    if(!shown && hint && lt && lt.textContent) hint.textContent=lt.textContent;
     if(!ls || ls.style.opacity==='0'){ clearInterval(iv); showEnter(); }
-  }, 350);
+  }, 300);
   if(btn){
     btn.onmouseenter=function(){ btn.style.transform='scale(1.04)'; };
     btn.onmouseleave=function(){ btn.style.transform='scale(1)'; };
