@@ -470,7 +470,7 @@ async function viewerRuntime() {
       try {
         const clientCode = lookURL ? libs.clientEditor.replaceAll('./web-look.js', lookURL) : libs.clientEditor;
         const {setupClientEditor} = await import(moduleURL(clientCode));
-        clientEditor = setupClientEditor({THREE, scene, camera, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer});
+        clientEditor = setupClientEditor({THREE, scene, camera, controls, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer});
       } catch (error) { console.warn('Client editor could not start:', error); }
     }
     if (Array.isArray(data.levels) && data.levels.length) {
@@ -887,6 +887,7 @@ label{display:flex;align-items:center;gap:8px;white-space:nowrap}
   <button type="button" data-ce-tab="lamps" aria-pressed="false">Lamps</button>
   <button type="button" data-ce-tab="look" aria-pressed="false">Look / LUT</button>
   <button type="button" data-ce-tab="materials" aria-pressed="false">Materials</button>
+  <button type="button" data-ce-tab="measure" aria-pressed="false">Measure</button>
   <button type="button" data-ce-tab="camera" aria-pressed="false">Camera</button>
 </div>
 <div data-ce-pane="levels" hidden>
@@ -949,6 +950,21 @@ label{display:flex;align-items:center;gap:8px;white-space:nowrap}
     <label>Emissive<span id="ceMatEmissiveVal">0.00</span><input id="ceMatEmissive" type="range" min="0" max="5" step="0.1" value="0"></label>
     <button type="button" class="ce-btn" id="ceMatReset">Reset slot material</button>
   </details>
+</div>
+<div data-ce-pane="measure" hidden>
+  <button type="button" class="ce-btn" id="ceMeasureToggle" style="margin-top:0;font-weight:650;border-color:rgba(52,245,197,.45)">📐 Start Measure (Top View)</button>
+  <div class="ce-mat-status" id="ceMeasureStatus" style="margin-top:8px">Click <b>Start Measure</b> to switch to Top View and pick two buildings to measure the shortest street route.</div>
+  <div id="ceMeasureResult" hidden style="padding:10px 12px;border-radius:10px;background:rgba(11,17,32,.72);border:1px solid rgba(52,245,197,.35);display:flex;flex-direction:column;gap:6px;margin-top:8px">
+    <div style="display:flex;justify-content:space-between;font-size:11.5px"><span style="color:var(--hud-muted)">Start (A)</span><strong id="ceMeasureA" style="color:#fff">—</strong></div>
+    <div style="display:flex;justify-content:space-between;font-size:11.5px"><span style="color:var(--hud-muted)">Destination (B)</span><strong id="ceMeasureB" style="color:#fff">—</strong></div>
+    <div style="height:1px;background:rgba(255,255,255,.1);margin:2px 0"></div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:12px;color:var(--hud-muted)">Street Distance</span><strong id="ceMeasureDist" style="font-size:18px;color:var(--hud-accent)">—</strong></div>
+    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--hud-muted)"><span id="ceMeasureMeta"></span><span id="ceMeasureDirect"></span></div>
+  </div>
+  <div style="display:flex;gap:6px;margin-top:8px">
+    <button type="button" class="ce-btn" id="ceMeasureClear" style="margin-top:0;flex:1">Clear Path</button>
+    <button type="button" class="ce-btn" id="ceMeasureRestoreCam" style="margin-top:0;flex:1">Restore View</button>
+  </div>
 </div>
 <div data-ce-pane="camera" hidden>
   <label>Field of view<span id="ceCamFovVal">50°</span><input id="ceCamFov" type="range" min="25" max="90" step="1" value="50"></label>
