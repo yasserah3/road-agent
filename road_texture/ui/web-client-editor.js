@@ -1,7 +1,7 @@
 // Standalone Client Editor for the exported HTML viewer. No editor dependencies.
 import { LOOK_PRESETS, LOOK_NEUTRAL } from './web-look.js';
 
-export function setupClientEditor({ THREE, scene, camera, controls = null, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null }) {
+export function setupClientEditor({ THREE, scene, camera, controls = null, renderer = null, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null }) {
   const $ = id => document.getElementById(id) || window.__roadClientDoc?.getElementById(id);
   const panel = $('clientEditorPanel');
   const toggle = $('clientEditorToggle');
@@ -986,12 +986,50 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
   let measurePathDrawStart = 0;
   let measurePathCurve = null;
   let measurePathOrb = null;
+  let measurePathChevrons = [];
   let measurePathMeshes = [];
   let measureAnimRaf = 0;
   let measureDownPos = null;
   let savedCamPose = null;
   let camAnimRaf = 0;
   let cachedStreetGrid = null;
+
+  // Exposure-compensated HDR color helper so GPS route lines & glows stay vivid under physical sky / AgX / ACES
+  const gpsTrackedMats = new Set();
+  const gpsExposureBoost = () => {
+    const rExp = Number(renderer?.toneMappingExposure);
+    const gExp = Number(getGrade?.()?.settings?.exposure) || 0;
+    const eff = Math.max(0.015, (Number.isFinite(rExp) && rExp > 0 ? rExp : 0.25) * Math.pow(2, gExp));
+    return Math.min(45, Math.max(1.0, 1.45 / eff));
+  };
+  const makeGpsMat = (hex, opts = {}) => {
+    const { boostMul = 1.0, ...matOpts } = opts;
+    const mat = new THREE.MeshBasicMaterial({
+      color: hex,
+      fog: false,
+      toneMapped: false,
+      ...matOpts,
+    });
+    mat.userData = { ...(mat.userData || {}), gpsBaseHex: hex, gpsBoostMul: boostMul };
+    mat.color.setHex(hex).multiplyScalar(gpsExposureBoost() * boostMul);
+    gpsTrackedMats.add(mat);
+    return mat;
+  };
+  const syncGpsColors = () => {
+    const boost = gpsExposureBoost();
+    for (const mat of gpsTrackedMats) {
+      if (mat?.userData?.gpsBaseHex !== undefined) {
+        mat.color.setHex(mat.userData.gpsBaseHex).multiplyScalar(boost * (mat.userData.gpsBoostMul ?? 1.0));
+      }
+    }
+  };
+  const untrackAndDisposeMeasureGroup = grp => {
+    if (!grp) return;
+    grp.traverse(n => {
+      for (const m of [].concat(n.material || [])) gpsTrackedMats.delete(m);
+    });
+    disposeHighlightGroup(grp);
+  };
 
   const isBuildingNode = node => {
     let cur = node;
@@ -1086,12 +1124,11 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     }
   };
 
-  const buildWhiteGlowGroup = (obj, { name, baseOpacity = 0.25, ringColor = 0xffffff, withBeacon = false } = {}) => {
+  const buildWhiteGlowGroup = (obj, { name, baseOpacity = 0.25, ringColor = 0x4285f4, withBeacon = false } = {}) => {
     const grp = new THREE.Group();
     grp.name = name || '__rta_measure_glow__';
     grp.userData.webSelectionOverlay = true;
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+    const mat = makeGpsMat(0xffffff, {
       transparent: true,
       opacity: baseOpacity,
       depthWrite: false,
@@ -1099,13 +1136,19 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
+      boostMul: 0.75,
     });
     grp.userData.glowMat = mat;
 
     if (THREE.BoxHelper) {
       const box = new THREE.BoxHelper(obj, 0xffffff);
       box.material.transparent = true;
+      box.material.fog = false;
+      box.material.toneMapped = false;
       box.material.opacity = Math.min(1, baseOpacity * 2.2);
+      box.material.userData = { ...(box.material.userData || {}), gpsBaseHex: 0xffffff, gpsBoostMul: 1.0 };
+      box.material.color.setHex(0xffffff).multiplyScalar(gpsExposureBoost());
+      gpsTrackedMats.add(box.material);
       box.userData.webSelectionOverlay = true;
       box.userData.rtaOwnGeo = true;
       grp.userData.boxMat = box.material;
@@ -1132,27 +1175,55 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     if (withBeacon) {
       const b = new THREE.Box3().setFromObject(obj);
       const c = b.getCenter(new THREE.Vector3());
-      const rad = Math.max(2.5, Math.min(10, Math.max(b.max.x - b.min.x, b.max.z - b.min.z) * 0.28));
-      const ringGeo = new THREE.RingGeometry(rad * 0.68, rad, 36);
-      const ringMat = new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(c.x, b.max.y + 1.2, c.z);
-      ring.renderOrder = 1005;
-      ring.userData.webSelectionOverlay = true;
-      ring.userData.rtaOwnGeo = true;
-      grp.userData.beaconRing = ring;
-      grp.add(ring);
+      const rad = Math.max(2.5, Math.min(9, Math.max(b.max.x - b.min.x, b.max.z - b.min.z) * 0.25));
+      const beaconGroup = new THREE.Group();
+      beaconGroup.position.set(c.x, b.max.y + 1.4, c.z);
+
+      // Outer crisp white Google GPS pin ring
+      const outerGeo = new THREE.CircleGeometry(rad, 36);
+      const outerMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.15 });
+      const outerDisc = new THREE.Mesh(outerGeo, outerMat);
+      outerDisc.rotation.x = -Math.PI / 2;
+      outerDisc.renderOrder = 1005;
+      outerDisc.userData.webSelectionOverlay = true;
+      outerDisc.userData.rtaOwnGeo = true;
+      beaconGroup.add(outerDisc);
+
+      // Inner vibrant GPS dot (Google Blue for Start A, GPS Red for Destination B)
+      const innerGeo = new THREE.CircleGeometry(rad * 0.64, 36);
+      const innerMat = makeGpsMat(ringColor, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.1 });
+      const innerDisc = new THREE.Mesh(innerGeo, innerMat);
+      innerDisc.rotation.x = -Math.PI / 2;
+      innerDisc.position.y = 0.05;
+      innerDisc.renderOrder = 1006;
+      innerDisc.userData.webSelectionOverlay = true;
+      innerDisc.userData.rtaOwnGeo = true;
+      beaconGroup.add(innerDisc);
+
+      // Soft pulsing white outer halo ring
+      const pulseGeo = new THREE.RingGeometry(rad * 1.05, rad * 1.38, 36);
+      const pulseMat = makeGpsMat(ringColor, { transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+      const pulseRing = new THREE.Mesh(pulseGeo, pulseMat);
+      pulseRing.rotation.x = -Math.PI / 2;
+      pulseRing.position.y = -0.02;
+      pulseRing.renderOrder = 1004;
+      pulseRing.userData.webSelectionOverlay = true;
+      pulseRing.userData.rtaOwnGeo = true;
+      beaconGroup.add(pulseRing);
+
+      grp.userData.beaconRing = pulseRing;
+      grp.add(beaconGroup);
     }
     return grp;
   };
 
   const clearMeasureVisuals = ({ keepHover = false } = {}) => {
-    if (!keepHover && measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
-    if (measureStartGlow) { disposeHighlightGroup(measureStartGlow); measureStartGlow = null; }
-    if (measureEndGlow) { disposeHighlightGroup(measureEndGlow); measureEndGlow = null; }
-    if (measurePathGroup) { disposeHighlightGroup(measurePathGroup); measurePathGroup = null; }
+    if (!keepHover && measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+    if (measureStartGlow) { untrackAndDisposeMeasureGroup(measureStartGlow); measureStartGlow = null; }
+    if (measureEndGlow) { untrackAndDisposeMeasureGroup(measureEndGlow); measureEndGlow = null; }
+    if (measurePathGroup) { untrackAndDisposeMeasureGroup(measurePathGroup); measurePathGroup = null; }
     measurePathMeshes = [];
+    measurePathChevrons = [];
     measurePathCurve = null;
     measurePathOrb = null;
     onGradeChange?.();
@@ -1160,50 +1231,79 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
 
   const ensureMeasureAnimLoop = () => {
     if (measureAnimRaf) return;
+    const tmpPos = new THREE.Vector3();
+    const tmpTan = new THREE.Vector3();
     const tick = now => {
       const hasAny = measureActive || measureStartGlow || measureEndGlow || measurePathGroup;
       if (!hasAny) { measureAnimRaf = 0; return; }
-      const tSec = now * 0.001;
-      let dirty = false;
+      try {
+        const tSec = now * 0.001;
+        let dirty = false;
+        syncGpsColors();
 
-      // Smooth fade-in + gentle shimmer for hovered building white glow
-      if (measureHoverGlow?.userData?.glowMat) {
-        measureHoverAlpha = Math.min(1, measureHoverAlpha + 0.14);
-        const pulse = 0.22 + 0.08 * Math.sin(tSec * 4.2);
-        measureHoverGlow.userData.glowMat.opacity = pulse * measureHoverAlpha;
-        if (measureHoverGlow.userData.boxMat) measureHoverGlow.userData.boxMat.opacity = Math.min(0.95, 0.75 * measureHoverAlpha);
-        dirty = true;
-      }
-
-      // Smooth breathing white glow for Start (A) & End (B) buildings
-      for (const grp of [measureStartGlow, measureEndGlow]) {
-        if (!grp?.userData?.glowMat) continue;
-        const p = 0.20 + 0.14 * (0.5 + 0.5 * Math.sin(tSec * 2.8));
-        grp.userData.glowMat.opacity = p;
-        if (grp.userData.boxMat) grp.userData.boxMat.opacity = 0.65 + 0.3 * (0.5 + 0.5 * Math.sin(tSec * 2.8));
-        if (grp.userData.beaconRing) {
-          const s = 1 + 0.14 * Math.sin(tSec * 3.2);
-          grp.userData.beaconRing.scale.set(s, s, 1);
+        // Smooth fade-in + gentle shimmer for hovered building white glow
+        if (measureHoverGlow?.userData?.glowMat) {
+          measureHoverAlpha = Math.min(1, measureHoverAlpha + 0.14);
+          const pulse = 0.22 + 0.08 * Math.sin(tSec * 4.2);
+          measureHoverGlow.userData.glowMat.opacity = pulse * measureHoverAlpha;
+          if (measureHoverGlow.userData.boxMat) measureHoverGlow.userData.boxMat.opacity = Math.min(0.95, 0.78 * measureHoverAlpha);
+          dirty = true;
         }
-        dirty = true;
-      }
 
-      // Progressive path draw-in animation (A -> B over 1.05s) + gliding luminous pulse orb
-      if (measurePathGroup && measurePathMeshes.length) {
-        const prog = Math.min(1, (now - measurePathDrawStart) / 1050);
-        const eased = 1 - Math.pow(1 - prog, 3);
-        for (const pm of measurePathMeshes) {
-          const total = pm.userData.totalIndexCount || 0;
-          if (total > 0) pm.geometry.setDrawRange(0, Math.floor(total * eased));
+        // Smooth breathing white glow & pulsing GPS beacon for Start (A) & End (B) buildings
+        for (const grp of [measureStartGlow, measureEndGlow]) {
+          if (!grp?.userData?.glowMat) continue;
+          const p = 0.18 + 0.12 * (0.5 + 0.5 * Math.sin(tSec * 2.8));
+          grp.userData.glowMat.opacity = p;
+          if (grp.userData.boxMat) grp.userData.boxMat.opacity = 0.65 + 0.3 * (0.5 + 0.5 * Math.sin(tSec * 2.8));
+          if (grp.userData.beaconRing) {
+            const wave = (tSec * 0.85) % 1;
+            const s = 1 + 0.45 * wave;
+            grp.userData.beaconRing.scale.set(s, s, 1);
+            grp.userData.beaconRing.material.opacity = 0.65 * (1 - wave);
+          }
+          dirty = true;
         }
-        if (measurePathOrb && measurePathCurve) {
-          const u = prog < 1 ? eased : ((tSec * 0.28) % 1);
-          measurePathCurve.getPointAt(u, measurePathOrb.position);
-        }
-        dirty = true;
-      }
 
-      if (dirty) onGradeChange?.();
+        // Progressive Google GPS route draw-in (A -> B over 0.9s) + gliding white directional chevrons
+        if (measurePathGroup && measurePathMeshes.length) {
+          const prog = Math.max(0, Math.min(1, (now - measurePathDrawStart) / 900));
+          const eased = 1 - Math.pow(1 - prog, 3);
+          for (const pm of measurePathMeshes) {
+            const total = pm.userData.totalIndexCount || 0;
+            if (total > 0) {
+              const count = prog >= 1 ? total : Math.max(6, Math.floor((total * eased) / 3) * 3);
+              pm.geometry.setDrawRange(0, Math.min(total, count));
+            }
+          }
+          if (measurePathCurve && measurePathChevrons.length) {
+            const count = measurePathChevrons.length;
+            const flow = (tSec * 0.22) % 1;
+            for (let i = 0; i < count; i++) {
+              const ch = measurePathChevrons[i];
+              const u = Math.max(0.01, Math.min(0.99, ((i / count) + flow) % 1));
+              const vis = u <= eased && u > 0.03 && u < 0.97;
+              ch.visible = vis;
+              if (vis) {
+                measurePathCurve.getPointAt(u, tmpPos);
+                measurePathCurve.getTangentAt(u, tmpTan);
+                ch.position.set(tmpPos.x, tmpPos.y + 0.22, tmpPos.z);
+                ch.rotation.y = Math.atan2(tmpTan.x, tmpTan.z);
+              }
+            }
+          }
+          if (measurePathOrb && measurePathCurve) {
+            const u = Math.max(0, Math.min(1, prog < 1 ? eased : ((tSec * 0.28) % 1)));
+            measurePathCurve.getPointAt(u, tmpPos);
+            measurePathOrb.position.set(tmpPos.x, tmpPos.y + 0.26, tmpPos.z);
+          }
+          dirty = true;
+        }
+
+        if (dirty) onGradeChange?.();
+      } catch (err) {
+        console.warn('Measure animation:', err);
+      }
       measureAnimRaf = requestAnimationFrame(tick);
     };
     measureAnimRaf = requestAnimationFrame(tick);
@@ -1310,8 +1410,39 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     for (let i = 0; i < walkable.length; i++) if (walkable[i]) walkableList.push(i);
     if (!walkableList.length) return null;
 
+    // Multi-source BFS clearance from curb/non-walkable edges so A* prefers the center of streets like Google Maps GPS
+    const clearance = new Uint8Array(cols * rows);
+    const bfsQ = new Int32Array(cols * rows);
+    let qHead = 0, qTail = 0;
+    for (const idx of walkableList) {
+      const gx = idx % cols, gz = (idx / cols) | 0;
+      const isEdge = gx === 0 || gx === cols - 1 || gz === 0 || gz === rows - 1
+        || !walkable[idx - 1] || !walkable[idx + 1] || !walkable[idx - cols] || !walkable[idx + cols];
+      if (isEdge) {
+        clearance[idx] = 1;
+        bfsQ[qTail++] = idx;
+      }
+    }
+    while (qHead < qTail) {
+      const cur = bfsQ[qHead++];
+      const dNext = Math.min(255, clearance[cur] + 1);
+      const cx = cur % cols, cz = (cur / cols) | 0;
+      const nbrs = [
+        cx > 0 ? cur - 1 : -1,
+        cx < cols - 1 ? cur + 1 : -1,
+        cz > 0 ? cur - cols : -1,
+        cz < rows - 1 ? cur + cols : -1,
+      ];
+      for (const ni of nbrs) {
+        if (ni >= 0 && walkable[ni] && !clearance[ni]) {
+          clearance[ni] = dNext;
+          bfsQ[qTail++] = ni;
+        }
+      }
+    }
+
     cachedStreetGrid = {
-      cols, rows, cell, minX, minZ, maxSpan, walkable, heightY, walkableList,
+      cols, rows, cell, minX, minZ, maxSpan, walkable, clearance, heightY, walkableList,
       sourceLabel: tier1.length ? 'Layout / Streets' : (tier2.length ? 'Streets' : 'Road Surface'),
     };
     return cachedStreetGrid;
@@ -1323,16 +1454,21 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     const cA = boxA.getCenter(new THREE.Vector3());
     const cB = boxB.getCenter(new THREE.Vector3());
     const directDist = Math.hypot(cB.x - cA.x, cB.z - cA.z);
+    const clampEdgeXZ = (box, target, y) => new THREE.Vector3(
+      Math.max(box.min.x, Math.min(box.max.x, target.x)),
+      y,
+      Math.max(box.min.z, Math.min(box.max.z, target.z))
+    );
     const grid = buildStreetNavGrid();
     if (!grid) {
       const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (no streets found)', span: directDist };
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct (no streets found)', span: directDist };
     }
 
-    const { cols, rows, cell, minX, minZ, maxSpan, walkable, heightY, walkableList, sourceLabel } = grid;
+    const { cols, rows, cell, minX, minZ, maxSpan, walkable, clearance, heightY, walkableList, sourceLabel } = grid;
     const cellToWorld = idx => {
       const gx = idx % cols, gz = (idx / cols) | 0;
-      return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.65, minZ + (gz + 0.5) * cell);
+      return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.45, minZ + (gz + 0.5) * cell);
     };
     const nearestCell = pt => {
       let best = -1, bestD = Infinity;
@@ -1349,20 +1485,20 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     const goalIdx = nearestCell(cB);
     if (startIdx < 0 || goalIdx < 0) {
       const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct', span: maxSpan };
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct', span: maxSpan };
     }
 
     // If two adjacent buildings map to the same street cell, connect A -> streetPt -> B cleanly
     if (startIdx === goalIdx) {
       const sp = cellToWorld(startIdx);
-      const pA = new THREE.Vector3(cA.x, sp.y, cA.z);
-      const pB = new THREE.Vector3(cB.x, sp.y, cB.z);
+      const pA = clampEdgeXZ(boxA, sp, sp.y);
+      const pB = clampEdgeXZ(boxB, sp, sp.y);
       const pts = [pA, sp, pB];
       const dist = pA.distanceTo(sp) + sp.distanceTo(pB);
-      return { pts, dist, directDist, mode: sourceLabel, span: maxSpan };
+      return { pts, connectors: [], dist, directDist, mode: sourceLabel, span: maxSpan };
     }
 
-    // 8-way A* over walkable street cells
+    // 8-way A* over walkable street cells with gentle street-centerline preference
     const n = cols * rows;
     const gScore = new Float32Array(n).fill(Infinity);
     const cameFrom = new Int32Array(n).fill(-1);
@@ -1415,7 +1551,9 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
         if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
         const ni = nx + nz * cols;
         if (closed[ni] || !walkable[ni]) continue;
-        const ng = gScore[cur] + cost;
+        // Prefer center-of-road cells over curb-hugging cells (admissible penalty >= 0)
+        const edgePenalty = 0.42 / (1 + (clearance[ni] || 1));
+        const ng = gScore[cur] + cost + edgePenalty;
         if (ng < gScore[ni]) {
           gScore[ni] = ng;
           cameFrom[ni] = cur;
@@ -1426,7 +1564,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
 
     if (!found) {
       const y = heightY[startIdx] + 0.8;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (disconnected streets)', span: maxSpan };
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct (disconnected streets)', span: maxSpan };
     }
 
     const rawCells = [];
@@ -1436,11 +1574,14 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     const hasWalkableLOS = (idx1, idx2) => {
       const x1 = idx1 % cols, z1 = (idx1 / cols) | 0;
       const x2 = idx2 % cols, z2 = (idx2 / cols) | 0;
+      const minClr = Math.min(2, clearance[idx1] || 1, clearance[idx2] || 1);
       const steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)) * 2;
       for (let s = 1; s < steps; s++) {
         const gx = Math.round(x1 + (x2 - x1) * (s / steps));
         const gz = Math.round(z1 + (z2 - z1) * (s / steps));
-        if (!walkable[gx + gz * cols]) return false;
+        const k = gx + gz * cols;
+        if (!walkable[k]) return false;
+        if (minClr >= 2 && clearance[k] < 2) return false;
       }
       return true;
     };
@@ -1454,64 +1595,226 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     }
 
     const pts = smoothCells.map(cellToWorld);
-    let dist = 0;
+    const edgeA = clampEdgeXZ(boxA, pts[0], pts[0].y);
+    const edgeB = clampEdgeXZ(boxB, pts[pts.length - 1], pts[pts.length - 1].y);
+    const connectors = [];
+    if (edgeA.distanceTo(pts[0]) > 0.6) connectors.push([edgeA, pts[0]]);
+    if (edgeB.distanceTo(pts[pts.length - 1]) > 0.6) connectors.push([pts[pts.length - 1], edgeB]);
+
+    let dist = edgeA.distanceTo(pts[0]) + edgeB.distanceTo(pts[pts.length - 1]);
     for (let i = 1; i < pts.length; i++) dist += pts[i].distanceTo(pts[i - 1]);
-    return { pts, dist, directDist, mode: sourceLabel, span: maxSpan };
+    return { pts, connectors, dist, directDist, mode: sourceLabel, span: maxSpan };
   };
 
-  const renderAnimatedMeasurePath = (pts, span = 300) => {
-    if (measurePathGroup) { disposeHighlightGroup(measurePathGroup); measurePathGroup = null; }
+  // Flat ground-hugging ribbon geometry (miter-clamped along XZ) for crisp Google Maps GPS lines
+  const buildFlatRibbonGeo = (samples, halfWidth, yOffset = 0) => {
+    const n = samples.length;
+    const positions = new Float32Array(n * 2 * 3);
+    const indices = new Uint32Array((n - 1) * 6);
+    for (let i = 0; i < n; i++) {
+      const p = samples[i];
+      let tx = 0, tz = 0;
+      if (i === 0) {
+        tx = samples[1].x - p.x;
+        tz = samples[1].z - p.z;
+      } else if (i === n - 1) {
+        tx = p.x - samples[n - 2].x;
+        tz = p.z - samples[n - 2].z;
+      } else {
+        let ax = p.x - samples[i - 1].x, az = p.z - samples[i - 1].z;
+        let al = Math.hypot(ax, az) || 1;
+        ax /= al; az /= al;
+        let bx = samples[i + 1].x - p.x, bz = samples[i + 1].z - p.z;
+        let bl = Math.hypot(bx, bz) || 1;
+        bx /= bl; bz /= bl;
+        tx = ax + bx; tz = az + bz;
+        if (Math.hypot(tx, tz) < 1e-4) { tx = ax; tz = az; }
+      }
+      const tl = Math.hypot(tx, tz) || 1;
+      tx /= tl; tz /= tl;
+      const nx = -tz, nz = tx;
+      let miter = halfWidth;
+      if (i > 0 && i < n - 1) {
+        let ax = p.x - samples[i - 1].x, az = p.z - samples[i - 1].z;
+        const al = Math.hypot(ax, az) || 1;
+        ax /= al; az /= al;
+        const anx = -az, anz = ax;
+        const dot = Math.max(0.55, nx * anx + nz * anz);
+        miter = Math.min(halfWidth * 1.55, halfWidth / dot);
+      }
+      const y = p.y + yOffset;
+      const vi = i * 6;
+      positions[vi]     = p.x + nx * miter;
+      positions[vi + 1] = y;
+      positions[vi + 2] = p.z + nz * miter;
+      positions[vi + 3] = p.x - nx * miter;
+      positions[vi + 4] = y;
+      positions[vi + 5] = p.z - nz * miter;
+      if (i < n - 1) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        const ii = i * 6;
+        indices[ii]     = a; indices[ii + 1] = b; indices[ii + 2] = c;
+        indices[ii + 3] = b; indices[ii + 4] = d; indices[ii + 5] = c;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeBoundingSphere();
+    return geo;
+  };
+
+  const buildGpsChevronGeo = size => {
+    const s = new THREE.Shape();
+    // Clean Google Maps directional chevron pointing along +Z (in XZ after rotation.x = -PI/2)
+    s.moveTo(0, size * 0.65);
+    s.lineTo(size * 0.68, -size * 0.25);
+    s.lineTo(size * 0.42, -size * 0.55);
+    s.lineTo(0, size * 0.05);
+    s.lineTo(-size * 0.42, -size * 0.55);
+    s.lineTo(-size * 0.68, -size * 0.25);
+    s.closePath();
+    const geo = new THREE.ShapeGeometry(s);
+    geo.rotateX(Math.PI / 2);
+    return geo;
+  };
+
+  const renderAnimatedMeasurePath = (pts, span = 300, connectors = []) => {
+    if (measurePathGroup) { untrackAndDisposeMeasureGroup(measurePathGroup); measurePathGroup = null; }
     measurePathMeshes = [];
+    measurePathChevrons = [];
     if (!pts || pts.length < 2) return;
+
+    // Deduplicate near-identical points so CatmullRomCurve3 never gets zero-length segments
+    const cleanPts = [pts[0].clone()];
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].distanceTo(cleanPts[cleanPts.length - 1]) > 0.15) cleanPts.push(pts[i].clone());
+    }
+    if (cleanPts.length < 2) return;
+    if (cleanPts.length === 2) {
+      cleanPts.splice(1, 0, cleanPts[0].clone().lerp(cleanPts[1], 0.5));
+    }
 
     const grp = new THREE.Group();
     grp.name = '__rta_measure_path__';
     grp.userData.webSelectionOverlay = true;
 
-    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.12);
+    const curve = new THREE.CatmullRomCurve3(cleanPts, false, 'catmullrom', 0.14);
     measurePathCurve = curve;
-    const segs = Math.max(64, Math.min(300, pts.length * 18));
-    const rCore = Math.max(0.65, Math.min(2.2, span * 0.0032));
-    const rHalo = rCore * 2.3;
+    const totalLen = Math.max(1, curve.getLength());
+    const segs = Math.max(64, Math.min(360, Math.round(totalLen / 1.4)));
+    const sampled = curve.getSpacedPoints(segs);
 
-    // Inner bright luminous white core tube
-    const coreGeo = new THREE.TubeGeometry(curve, segs, rCore, 8, false);
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98, depthTest: false });
+    // Google Maps GPS blue route widths scaled cleanly to city size
+    const halfCore = Math.max(1.35, Math.min(3.6, span * 0.0048));
+    const halfBorder = halfCore * 1.48;
+
+    // 1. Outer deep-blue Google GPS border casing (#1a56db)
+    const borderGeo = buildFlatRibbonGeo(sampled, halfBorder, 0.08);
+    const borderMat = makeGpsMat(0x1a56db, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 0.95 });
+    const borderMesh = new THREE.Mesh(borderGeo, borderMat);
+    borderMesh.renderOrder = 1002;
+    borderMesh.userData.webSelectionOverlay = true;
+    borderMesh.userData.rtaOwnGeo = true;
+    borderMesh.userData.totalIndexCount = borderGeo.index.count;
+    borderGeo.setDrawRange(0, Math.min(borderGeo.index.count, 12));
+    grp.add(borderMesh);
+
+    // 2. Inner vibrant Google Maps GPS blue fill (#4285f4)
+    const coreGeo = buildFlatRibbonGeo(sampled, halfCore, 0.14);
+    const coreMat = makeGpsMat(0x4285f4, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.05 });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     coreMesh.renderOrder = 1003;
     coreMesh.userData.webSelectionOverlay = true;
     coreMesh.userData.rtaOwnGeo = true;
-    coreMesh.userData.totalIndexCount = coreGeo.index ? coreGeo.index.count : coreGeo.attributes.position.count;
-    coreGeo.setDrawRange(0, 0);
+    coreMesh.userData.totalIndexCount = coreGeo.index.count;
+    coreGeo.setDrawRange(0, Math.min(coreGeo.index.count, 12));
     grp.add(coreMesh);
 
-    // Outer soft cyan-white glow halo tube
-    const haloGeo = new THREE.TubeGeometry(curve, segs, rHalo, 8, false);
-    const haloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
-    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    haloMesh.renderOrder = 1002;
-    haloMesh.userData.webSelectionOverlay = true;
-    haloMesh.userData.rtaOwnGeo = true;
-    haloMesh.userData.totalIndexCount = haloGeo.index ? haloGeo.index.count : haloGeo.attributes.position.count;
-    haloGeo.setDrawRange(0, 0);
-    grp.add(haloMesh);
+    // 3. Rounded start & end caps so the Google GPS route ends smoothly
+    const capBorderGeo = new THREE.CircleGeometry(halfBorder, 24);
+    const capCoreGeo = new THREE.CircleGeometry(halfCore, 24);
+    for (const endPt of [sampled[0], sampled[sampled.length - 1]]) {
+      const cb = new THREE.Mesh(capBorderGeo, borderMat);
+      cb.rotation.x = -Math.PI / 2;
+      cb.position.set(endPt.x, endPt.y + 0.08, endPt.z);
+      cb.renderOrder = 1002;
+      cb.userData.webSelectionOverlay = true;
+      cb.userData.rtaOwnGeo = true;
+      grp.add(cb);
 
-    // Traveling luminous pulse orb gliding along the path from A -> B
-    const orbGeo = new THREE.SphereGeometry(rCore * 2.1, 16, 16);
-    const orbMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false });
+      const cc = new THREE.Mesh(capCoreGeo, coreMat);
+      cc.rotation.x = -Math.PI / 2;
+      cc.position.set(endPt.x, endPt.y + 0.14, endPt.z);
+      cc.renderOrder = 1003;
+      cc.userData.webSelectionOverlay = true;
+      cc.userData.rtaOwnGeo = true;
+      grp.add(cc);
+    }
+
+    // 4. Dotted walking connectors from building footprints to street entry/exit (Google Maps walking dots)
+    if (Array.isArray(connectors) && connectors.length) {
+      const dotOuterGeo = new THREE.CircleGeometry(halfCore * 0.52, 16);
+      const dotInnerGeo = new THREE.CircleGeometry(halfCore * 0.34, 16);
+      const dotWhiteMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.1 });
+      for (const [p0, p1] of connectors) {
+        const d = p0.distanceTo(p1);
+        const steps = Math.max(2, Math.min(10, Math.round(d / (halfCore * 1.9))));
+        for (let k = 1; k < steps; k++) {
+          const p = p0.clone().lerp(p1, k / steps);
+          const dOut = new THREE.Mesh(dotOuterGeo, borderMat);
+          dOut.rotation.x = -Math.PI / 2;
+          dOut.position.set(p.x, p.y + 0.10, p.z);
+          dOut.renderOrder = 1002;
+          dOut.userData.webSelectionOverlay = true;
+          dOut.userData.rtaOwnGeo = true;
+          grp.add(dOut);
+
+          const dIn = new THREE.Mesh(dotInnerGeo, dotWhiteMat);
+          dIn.rotation.x = -Math.PI / 2;
+          dIn.position.set(p.x, p.y + 0.15, p.z);
+          dIn.renderOrder = 1004;
+          dIn.userData.webSelectionOverlay = true;
+          dIn.userData.rtaOwnGeo = true;
+          grp.add(dIn);
+        }
+      }
+    }
+
+    // 5. Animated white Google GPS directional chevrons (> > >) gliding along the route from A -> B
+    const chevronCount = Math.max(4, Math.min(14, Math.round(totalLen / Math.max(16, halfCore * 10))));
+    const chevronGeo = buildGpsChevronGeo(halfCore * 0.92);
+    const chevronMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.2 });
+    const chevrons = [];
+    for (let i = 0; i < chevronCount; i++) {
+      const ch = new THREE.Mesh(chevronGeo, chevronMat);
+      ch.visible = false;
+      ch.renderOrder = 1005;
+      ch.userData.webSelectionOverlay = true;
+      ch.userData.rtaOwnGeo = true;
+      grp.add(ch);
+      chevrons.push(ch);
+    }
+
+    // 6. Crisp glowing white navigation bead gliding at the leading edge
+    const orbGeo = new THREE.CircleGeometry(halfCore * 1.15, 24);
+    const orbMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.25 });
     const orb = new THREE.Mesh(orbGeo, orbMat);
-    orb.position.copy(pts[0]);
+    orb.rotation.x = -Math.PI / 2;
+    orb.position.set(sampled[0].x, sampled[0].y + 0.26, sampled[0].z);
     orb.renderOrder = 1006;
     orb.userData.webSelectionOverlay = true;
     orb.userData.rtaOwnGeo = true;
     grp.add(orb);
 
-    measurePathMeshes = [coreMesh, haloMesh];
+    measurePathMeshes = [borderMesh, coreMesh];
+    measurePathChevrons = chevrons;
     measurePathOrb = orb;
     measurePathGroup = grp;
     measurePathDrawStart = performance.now();
     scene.add(grp);
     ensureMeasureAnimLoop();
+    onGradeChange?.();
   };
 
   const updateMeasureStatus = () => {
@@ -1540,7 +1843,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       flyCameraToTopView();
       ensureMeasureAnimLoop();
     } else {
-      if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+      if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
     }
     updateMeasureStatus();
   };
@@ -1563,7 +1866,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
   window.addEventListener('pointermove', e => {
     if (!measureActive || measureDownPos) return;
     if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) {
-      if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
+      if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
       return;
     }
     mPendingEvt = e;
@@ -1575,11 +1878,11 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       const hit = raycastSceneAt(ev.clientX, ev.clientY);
       const bldg = hit ? isBuildingNode(hit.object) : null;
       if (!bldg || bldg === measureStartObj || bldg === measureEndObj) {
-        if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
+        if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; onGradeChange?.(); }
         return;
       }
       if (bldg !== measureHoverObj) {
-        if (measureHoverGlow) disposeHighlightGroup(measureHoverGlow);
+        if (measureHoverGlow) untrackAndDisposeMeasureGroup(measureHoverGlow);
         measureHoverObj = bldg;
         measureHoverAlpha = 0.05;
         measureHoverGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_hover__', baseOpacity: 0.05 });
@@ -1608,14 +1911,14 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     e.stopImmediatePropagation?.();
     e.preventDefault?.();
 
-    if (measureHoverGlow) { disposeHighlightGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
+    if (measureHoverGlow) { untrackAndDisposeMeasureGroup(measureHoverGlow); measureHoverGlow = null; measureHoverObj = null; measureHoverAlpha = 0; }
 
     if (!measureStartObj || (measureStartObj && measureEndObj)) {
-      // Start fresh selection with Building A
+      // Start fresh selection with Building A (Google GPS Blue start marker)
       clearMeasureVisuals();
       measureStartObj = bldg;
       measureEndObj = null;
-      measureStartGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_start__', baseOpacity: 0.28, ringColor: 0xffffff, withBeacon: true });
+      measureStartGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_start__', baseOpacity: 0.28, ringColor: 0x4285f4, withBeacon: true });
       scene.add(measureStartGlow);
       if (mResultBox) mResultBox.hidden = false;
       if (mAEl) mAEl.textContent = getObjDisplayName(bldg);
@@ -1626,13 +1929,13 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       ensureMeasureAnimLoop();
       updateMeasureStatus();
     } else if (bldg !== measureStartObj) {
-      // Select Destination Building B & compute shortest street path!
+      // Select Destination Building B (Google GPS Red destination pin) & compute shortest street path!
       measureEndObj = bldg;
-      measureEndGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_end__', baseOpacity: 0.28, ringColor: 0x38bdf8, withBeacon: true });
+      measureEndGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_end__', baseOpacity: 0.28, ringColor: 0xef4444, withBeacon: true });
       scene.add(measureEndGlow);
 
       const res = findShortestStreetPath(measureStartObj, measureEndObj);
-      renderAnimatedMeasurePath(res.pts, res.span);
+      renderAnimatedMeasurePath(res.pts, res.span, res.connectors);
 
       const distStr = res.dist >= 1000 ? `${(res.dist / 1000).toFixed(2)} km` : `${res.dist.toFixed(1)} m`;
       const walkMin = Math.max(1, Math.round(res.dist / 80));
