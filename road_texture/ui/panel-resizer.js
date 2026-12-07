@@ -31,7 +31,7 @@ function injectResizerStyles() {
   document.head.appendChild(st);
 }
 
-export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = null } = {}) {
+export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = null, gridTarget = null, gridProp = null, gridIndex = 0 } = {}) {
   if (!el || el.querySelector(`:scope > .rta-rsz-${edge}`)) return;
   injectResizerStyles();
   if (getComputedStyle(el).position === 'static') el.classList.add('rta-rsz-host');
@@ -52,37 +52,83 @@ export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = 
     document.body.classList.add(cls);
     h.setPointerCapture?.(e.pointerId);
 
+    // Capture initial CSS Grid tracks if resizing a CSS Grid panel (e.g. .workspace sidebars / console)
+    let initTracks = null;
+    if (gridTarget && gridProp) {
+      const cs = getComputedStyle(gridTarget);
+      const raw = gridProp === 'cols' ? cs.gridTemplateColumns : cs.gridTemplateRows;
+      initTracks = raw.split(/\s+/).filter(Boolean);
+    }
+
+    let rafResize = 0;
+    const notifyResize = () => {
+      if (rafResize) return;
+      rafResize = requestAnimationFrame(() => {
+        rafResize = 0;
+        window.dispatchEvent(new Event('resize'));
+        if (onResize) onResize();
+      });
+    };
+
+    const applyGridTrack = pxVal => {
+      if (!gridTarget || !initTracks || initTracks.length <= gridIndex) return false;
+      const tracks = initTracks.slice();
+      // Keep the flexible center track as `1fr` so the viewport expands & shrinks smoothly!
+      if (gridProp === 'cols' && tracks.length === 3) {
+        tracks[1] = '1fr';
+      } else if (gridProp === 'rows' && tracks.length === 2) {
+        tracks[0] = '1fr';
+      }
+      tracks[gridIndex] = `${Math.round(pxVal)}px`;
+      if (gridProp === 'cols') gridTarget.style.gridTemplateColumns = tracks.join(' ');
+      else gridTarget.style.gridTemplateRows = tracks.join(' ');
+      el.style.width = '';
+      el.style.height = '';
+      el.style.maxHeight = '';
+      return true;
+    };
+
     const onMove = ev => {
       const dx = ev.clientX - x0, dy = ev.clientY - y0;
       if (edge === 'r') {
         const nw = Math.max(min, Math.min(max, w0 + dx));
-        el.style.width = nw + 'px';
-        el.style.flexBasis = nw + 'px';
+        if (!applyGridTrack(nw)) {
+          el.style.width = nw + 'px';
+          el.style.flexBasis = nw + 'px';
+        }
       } else if (edge === 'l') {
         const nw = Math.max(min, Math.min(max, w0 - dx));
-        el.style.width = nw + 'px';
-        el.style.flexBasis = nw + 'px';
+        if (!applyGridTrack(nw)) {
+          el.style.width = nw + 'px';
+          el.style.flexBasis = nw + 'px';
+        }
       } else if (edge === 't') {
         const nh = Math.max(min, Math.min(max, h0 - dy));
-        el.style.height = nh + 'px';
-        el.style.maxHeight = nh + 'px';
-        el.style.flex = `0 0 ${nh}px`;
+        if (!applyGridTrack(nh)) {
+          el.style.height = nh + 'px';
+          el.style.maxHeight = nh + 'px';
+          el.style.flex = `0 0 ${nh}px`;
+        }
       } else if (edge === 'b') {
         const nh = Math.max(min, Math.min(max, h0 + dy));
-        el.style.height = nh + 'px';
-        el.style.maxHeight = nh + 'px';
+        if (!applyGridTrack(nh)) {
+          el.style.height = nh + 'px';
+          el.style.maxHeight = nh + 'px';
+        }
       } else if (edge === 'br') {
         el.style.width = Math.max(min, Math.min(window.innerWidth - 24, w0 + dx)) + 'px';
         el.style.height = Math.max(180, Math.min(window.innerHeight - 24, h0 + dy)) + 'px';
       }
-      if (onResize) onResize();
+      notifyResize();
     };
     const onUp = () => {
       h.classList.remove('active');
       document.body.classList.remove(cls);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      if (rafResize) { cancelAnimationFrame(rafResize); rafResize = 0; }
       window.dispatchEvent(new Event('resize'));
+      if (onResize) onResize();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -91,10 +137,20 @@ export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = 
 
 function wireSystemResizers() {
   injectResizerStyles();
-  // Main app sidebars across Train, Generate, 3D, Dynamic Creation, Layout
+  const ws = document.querySelector('.workspace');
+  // Main app left & right sidebars across Train, Generate, 3D, Dynamic Creation, Layout
+  // Resize the actual .workspace CSS Grid columns so the center 3D/2D viewport resizes cleanly without overlap!
   document.querySelectorAll('.tabpane > aside.left').forEach(aside => {
-    attachResizeHandle(aside, 'r', { min: 220, max: 540 });
+    attachResizeHandle(aside, 'r', { min: 220, max: 620, gridTarget: ws, gridProp: 'cols', gridIndex: 0 });
   });
+  document.querySelectorAll('.tabpane > aside.right').forEach(aside => {
+    attachResizeHandle(aside, 'l', { min: 220, max: 620, gridTarget: ws, gridProp: 'cols', gridIndex: 2 });
+  });
+  const bottomBar = document.querySelector('.workspace > .bottom');
+  if (bottomBar) {
+    attachResizeHandle(bottomBar, 't', { min: 110, max: 420, gridTarget: ws, gridProp: 'rows', gridIndex: 1 });
+  }
+
   // Video Edit docks & bottom section
   const veLeft = document.querySelector('#pane-videoedit [data-zone="left"]');
   const veRight = document.querySelector('#pane-videoedit [data-zone="right"]');
