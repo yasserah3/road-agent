@@ -736,6 +736,142 @@ function initVideoEditor() {
     };
   }
 
+  // ---------- Non-Blocking Hover Window to Edit Existing Timeline Settings (on Double-Click)
+  let activeTlEditWin = null;
+  function openEditTimelineHover(tl, anchorRect = null) {
+    if (!tl) return;
+    if (activeTlEditWin) { activeTlEditWin.remove(); activeTlEditWin = null; }
+
+    const presets = ['1920x1080', '2560x1440', '3840x2160', '1280x720', '1080x1920'];
+    const curRes = `${tl.width}x${tl.height}`;
+    const isCustom = !presets.includes(curRes);
+
+    const win = document.createElement('div');
+    win.className = 'rs-float-win';
+    win.setAttribute('role', 'dialog');
+    win.setAttribute('aria-modal', 'false');
+    win.setAttribute('aria-label', `Edit Timeline Settings · ${tl.name}`);
+    win.style.width = '360px';
+    win.style.minWidth = '300px';
+    win.style.height = 'auto';
+    win.style.minHeight = '0';
+    const left = anchorRect
+      ? Math.max(16, Math.min(window.innerWidth - 380, Math.round(anchorRect.right + 12)))
+      : Math.max(16, Math.round((window.innerWidth - 360) * 0.5));
+    const top = anchorRect
+      ? Math.max(16, Math.min(window.innerHeight - 360, Math.round(anchorRect.top - 10)))
+      : Math.max(16, Math.round((window.innerHeight - 340) * 0.4));
+    win.style.left = left + 'px';
+    win.style.top = top + 'px';
+
+    win.innerHTML = `
+      <div class="rs-m-hdr" data-tle-drag style="cursor:grab;touch-action:none">
+        <div class="rs-m-title"><span class="rs-dot"></span><span>Timeline Settings</span></div>
+        <button type="button" class="rs-icon-btn" data-close title="Close">×</button>
+      </div>
+      <div class="rs-m-body" style="padding:14px;gap:10px;overflow:visible">
+        <div class="ve-fld"><label>Timeline Name</label><input type="text" data-tle="name" value="${tl.name.replace(/"/g, '&quot;')}"></div>
+        <div class="ve-row2">
+          <div class="ve-fld"><label>Resolution</label>
+            <select data-tle="res">
+              <option value="1920x1080" ${curRes === '1920x1080' ? 'selected' : ''}>1920 × 1080 (Full HD)</option>
+              <option value="2560x1440" ${curRes === '2560x1440' ? 'selected' : ''}>2560 × 1440 (QHD)</option>
+              <option value="3840x2160" ${curRes === '3840x2160' ? 'selected' : ''}>3840 × 2160 (4K UHD)</option>
+              <option value="1280x720" ${curRes === '1280x720' ? 'selected' : ''}>1280 × 720 (HD)</option>
+              <option value="1080x1920" ${curRes === '1080x1920' ? 'selected' : ''}>1080 × 1920 (9:16 Vertical)</option>
+              <option value="custom" ${isCustom ? 'selected' : ''}>Custom…</option>
+            </select>
+          </div>
+          <div class="ve-fld"><label>Frame Rate</label>
+            <select data-tle="fps">
+              <option value="24" ${tl.fps === 24 ? 'selected' : ''}>24 fps (Cinema)</option>
+              <option value="25" ${tl.fps === 25 ? 'selected' : ''}>25 fps (PAL)</option>
+              <option value="30" ${tl.fps === 30 ? 'selected' : ''}>30 fps</option>
+              <option value="50" ${tl.fps === 50 ? 'selected' : ''}>50 fps</option>
+              <option value="60" ${tl.fps === 60 ? 'selected' : ''}>60 fps (Smooth)</option>
+            </select>
+          </div>
+        </div>
+        <div class="ve-row2" data-tle-custom ${isCustom ? '' : 'hidden'}>
+          <div class="ve-fld"><label>Width (px)</label><input type="number" data-tle="w" min="320" max="7680" step="2" value="${tl.width}"></div>
+          <div class="ve-fld"><label>Height (px)</label><input type="number" data-tle="h" min="240" max="4320" step="2" value="${tl.height}"></div>
+        </div>
+        <div class="ve-fld"><label>Audio Sample Rate</label>
+          <select data-tle="sr">
+            <option value="48000" ${(tl.sampleRate || 48000) === 48000 ? 'selected' : ''}>48 kHz (Broadcast)</option>
+            <option value="44100" ${tl.sampleRate === 44100 ? 'selected' : ''}>44.1 kHz</option>
+          </select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px">
+          <button type="button" class="rs-btn" data-cancel>Cancel</button>
+          <button type="button" class="rs-btn primary" data-apply>Apply Changes</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(win);
+    activeTlEditWin = win;
+
+    // Smooth draggable hover window header
+    const hdr = win.querySelector('[data-tle-drag]');
+    let dragOff = null;
+    const onMove = ev => {
+      if (!dragOff) return;
+      ev.preventDefault();
+      win.style.left = Math.max(8, Math.min(window.innerWidth - win.offsetWidth - 8, ev.clientX - dragOff[0])) + 'px';
+      win.style.top = Math.max(8, Math.min(window.innerHeight - win.offsetHeight - 8, ev.clientY - dragOff[1])) + 'px';
+    };
+    const onUp = () => {
+      dragOff = null;
+      hdr.style.cursor = 'grab';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    hdr.addEventListener('pointerdown', ev => {
+      if (ev.target.closest('button')) return;
+      ev.preventDefault();
+      const r = win.getBoundingClientRect();
+      dragOff = [ev.clientX - r.left, ev.clientY - r.top];
+      hdr.style.cursor = 'grabbing';
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
+    const resSel = win.querySelector('[data-tle="res"]');
+    const customBox = win.querySelector('[data-tle-custom]');
+    resSel.onchange = () => {
+      const custom = resSel.value === 'custom';
+      customBox.hidden = !custom;
+      if (!custom) {
+        const [pw, ph] = resSel.value.split('x').map(Number);
+        win.querySelector('[data-tle="w"]').value = pw;
+        win.querySelector('[data-tle="h"]').value = ph;
+      }
+    };
+
+    const close = () => {
+      win.remove();
+      if (activeTlEditWin === win) activeTlEditWin = null;
+    };
+    win.querySelector('[data-close]').onclick = close;
+    win.querySelector('[data-cancel]').onclick = close;
+    win.querySelector('[data-apply]').onclick = () => {
+      tl.name = win.querySelector('[data-tle="name"]').value.trim() || tl.name;
+      if (resSel.value === 'custom') {
+        tl.width = Math.max(320, Math.min(7680, Number(win.querySelector('[data-tle="w"]').value) || tl.width));
+        tl.height = Math.max(240, Math.min(4320, Number(win.querySelector('[data-tle="h"]').value) || tl.height));
+      } else {
+        const [pw, ph] = resSel.value.split('x').map(Number);
+        tl.width = pw || tl.width;
+        tl.height = ph || tl.height;
+      }
+      tl.fps = Number(win.querySelector('[data-tle="fps"]').value) || tl.fps;
+      tl.sampleRate = Number(win.querySelector('[data-tle="sr"]').value) || 48000;
+      close();
+      renderAllPanels();
+      renderPreviewFrame();
+    };
+  }
+
   // ---------- Project (.raveproj) & Standalone Timeline (.ravetl) Save / Load
   async function saveProjectFile() {
     const payload = {
@@ -1247,13 +1383,20 @@ function initVideoEditor() {
           </div>
           ${timelines.length > 1 ? '<button type="button" class="ve-p-close" data-del-tl title="Delete timeline">×</button>' : ''}
         `;
+        row.title = 'Click to switch · Double-click to edit timeline settings';
         row.onclick = e => {
           if (e.target.closest('button')) return;
+          if (activeTimelineId === tl.id) return;
           activeTimelineId = tl.id;
           selectedClipId = null;
           playhead = 0;
           renderAllPanels();
           renderPreviewFrame();
+        };
+        row.ondblclick = e => {
+          if (e.target.closest('button')) return;
+          e.stopPropagation();
+          openEditTimelineHover(tl, row.getBoundingClientRect());
         };
         const delBtn = row.querySelector('[data-del-tl]');
         if (delBtn) delBtn.onclick = e => {
