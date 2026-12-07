@@ -1049,7 +1049,35 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     return null;
   };
 
+  const NON_ROAD_SURFACE_RE = /\b(sidewalk|sidewalks|kerb|kerbs|curb|curbs|block|blocks|grass|lawn|turf|garden|park|median|medians|island|islands|paving|pavement|terrain|ground|plaza|walkway|footpath|courtyard|lot|parcel|building|wall|roof)\b/i;
+  const OVERHEAD_ASSET_RE = /\b(foliage|palm|tree|trees|bush|bushes|plant|plants|lamp|lamps|light|pole|sign|signs|car|cars|vehicle|traffic|bench|trash|bin|person|people|cloud|rain|sky|star)\b/i;
+  const isNonRoadMaterial = mat => {
+    if (!mat) return false;
+    if (NON_ROAD_SURFACE_RE.test(mat.name || '')) return true;
+    // Detect untextured green grass/park slabs inside combined layout meshes
+    if (!mat.map && mat.color && mat.color.g > mat.color.r * 1.14 && mat.color.g > mat.color.b * 1.14 && mat.color.g > 0.12) return true;
+    return false;
+  };
+  const isOverheadOrSmallAsset = node => {
+    let cur = node;
+    while (cur && cur !== scene) {
+      if (cur.userData?.rta_foliage || cur.userData?.webSelectionOverlay || cur.userData?.rta_runtime) return true;
+      const ro = cur.userData?.road_object;
+      if (ro) {
+        const role = String(ro.scene_role || ro.kind || '').toLowerCase();
+        const grp = String(ro.object_group || '').toLowerCase();
+        if (role === 'foliage' || role === 'asset') return true;
+        if (OVERHEAD_ASSET_RE.test(grp)) return true;
+      }
+      if (OVERHEAD_ASSET_RE.test(cur.name || '')) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
   const isStreetLayoutMesh = mesh => {
+    // Never classify explicit block/sidewalk/grass/curb/median sub-meshes as drivable streets
+    if (NON_ROAD_SURFACE_RE.test(mesh.name || '') && !/street|road|asphalt|lane|avenue|boulevard/i.test(mesh.name || '')) return 0;
+    if (!Array.isArray(mesh.material) && isNonRoadMaterial(mesh.material) && !/street|road|asphalt/i.test(mesh.material?.name || '')) return 0;
     let cur = mesh;
     while (cur && cur !== scene) {
       const ro = cur.userData?.road_object;
@@ -1057,7 +1085,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
         const role = String(ro.scene_role || ro.kind || '').toLowerCase();
         const grp = String(ro.object_group || '').toLowerCase();
         if (role === 'layout' && /street|road/.test(grp)) return 1; // Tier 1: exact type=layout & group=streets
-        if (/street|road/.test(grp)) return 2;
+        if (/street|road/.test(grp) && role !== 'asset' && role !== 'foliage') return 2;
       }
       if (cur.userData?.rta_system_road === true) return 2; // Tier 2: system road mesh
       cur = cur.parent;
@@ -1338,9 +1366,12 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
   const buildStreetNavGrid = () => {
     if (cachedStreetGrid) return cachedStreetGrid;
     const tier1 = [], tier2 = [], tier3 = [];
+    const allVisibleMeshes = [];
     scene.updateMatrixWorld(true);
     scene.traverse(o => {
-      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || !o.geometry) return;
+      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.userData?.rta_runtime || !o.geometry) return;
+      if (o.name === 'WeatherRain' || o.name === 'stars') return;
+      allVisibleMeshes.push(o);
       const tier = isStreetLayoutMesh(o);
       if (tier === 1) tier1.push(o);
       else if (tier === 2) tier2.push(o);
@@ -1348,17 +1379,18 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     });
     const streetMeshes = tier1.length ? tier1 : (tier2.length ? tier2 : tier3);
     if (!streetMeshes.length) return null;
+    const streetMeshSet = new Set(streetMeshes);
 
     const bounds = new THREE.Box3();
     for (const m of streetMeshes) bounds.expandByObject(m);
     if (bounds.isEmpty()) return null;
 
-    // IMPORTANT: Never clamp cell size below span/GRID_MAX — otherwise large cities (>650m) get clipped!
+    // Higher-res grid (~1.0-2.5m cells) resolves narrow lanes, medians, and block curbs cleanly
     const spanX = Math.max(10, bounds.max.x - bounds.min.x);
     const spanZ = Math.max(10, bounds.max.z - bounds.min.z);
     const maxSpan = Math.max(spanX, spanZ);
-    const GRID_MAX = 180;
-    const cell = Math.max(1.5, maxSpan / GRID_MAX);
+    const GRID_MAX = 320;
+    const cell = Math.max(1.0, maxSpan / GRID_MAX);
     const cols = Math.max(8, Math.ceil(spanX / cell) + 1);
     const rows = Math.max(8, Math.ceil(spanZ / cell) + 1);
     const walkable = new Uint8Array(cols * rows);
@@ -1366,76 +1398,172 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     const minX = bounds.min.x, minZ = bounds.min.z;
 
     const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
-    const markPt = (x, y, z) => {
-      const gx = Math.max(0, Math.min(cols - 1, Math.floor((x - minX) / cell)));
-      const gz = Math.max(0, Math.min(rows - 1, Math.floor((z - minZ) / cell)));
-      const idx = gx + gz * cols;
-      if (!walkable[idx] || y > heightY[idx]) heightY[idx] = y;
-      walkable[idx] = 1;
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
+
+    // Shared tight triangle rasterizer (exact barycentric test — no bloated padding across blocks)
+    const rasterizeTri = (a, b, c, requireUpward, onCell) => {
+      if (requireUpward) {
+        e1.subVectors(b, a);
+        e2.subVectors(c, a);
+        nrm.crossVectors(e1, e2);
+        const len = nrm.length();
+        if (len < 1e-6 || Math.abs(nrm.y) / len < 0.45) return;
+      }
+      const triMinX = Math.min(a.x, b.x, c.x), triMaxX = Math.max(a.x, b.x, c.x);
+      const triMinZ = Math.min(a.z, b.z, c.z), triMaxZ = Math.max(a.z, b.z, c.z);
+      if (triMaxX < minX || triMinX > minX + cols * cell || triMaxZ < minZ || triMinZ > minZ + rows * cell) return;
+      const tx0 = Math.max(0, Math.floor((triMinX - minX) / cell));
+      const tx1 = Math.min(cols - 1, Math.floor((triMaxX - minX) / cell));
+      const tz0 = Math.max(0, Math.floor((triMinZ - minZ) / cell));
+      const tz1 = Math.min(rows - 1, Math.floor((triMaxZ - minZ) / cell));
+      const d0x = b.x - a.x, d0z = b.z - a.z;
+      const d1x = c.x - a.x, d1z = c.z - a.z;
+      const denom = d0x * d1z - d1x * d0z;
+      if (Math.abs(denom) < 1e-6) return;
+      const invD = 1 / denom;
+      for (let gz = tz0; gz <= tz1; gz++) {
+        const pz = minZ + (gz + 0.5) * cell;
+        for (let gx = tx0; gx <= tx1; gx++) {
+          const px = minX + (gx + 0.5) * cell;
+          const qx = px - a.x, qz = pz - a.z;
+          const u = (qx * d1z - d1x * qz) * invD;
+          const v = (d0x * qz - qx * d0z) * invD;
+          if (u >= -0.002 && v >= -0.002 && (u + v) <= 1.002) {
+            const triY = a.y + u * (b.y - a.y) + v * (c.y - a.y);
+            onCell(gx + gz * cols, triY);
+          }
+        }
+      }
     };
 
-    // Rasterize street mesh triangles into 2D XZ walkable grid
-    for (const m of streetMeshes) {
+    const iterMeshTris = (m, rangeStart, rangeCount, cb) => {
       const pos = m.geometry.attributes?.position;
-      if (!pos) continue;
+      if (!pos) return;
       const index = m.geometry.index;
-      const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
-      const step = triCount > 50000 ? Math.ceil(triCount / 50000) : 1;
+      const totalVerts = index ? index.count : pos.count;
+      const start = Math.max(0, rangeStart || 0);
+      const count = rangeCount != null ? Math.min(rangeCount, totalVerts - start) : (totalVerts - start);
+      const triCount = Math.floor(count / 3);
+      if (triCount <= 0) return;
+      const step = triCount > 80000 ? Math.ceil(triCount / 80000) : 1;
       for (let t = 0; t < triCount; t += step) {
-        const i0 = index ? index.getX(t * 3) : t * 3;
-        const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
-        const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+        const base = start + t * 3;
+        const i0 = index ? index.getX(base) : base;
+        const i1 = index ? index.getX(base + 1) : base + 1;
+        const i2 = index ? index.getX(base + 2) : base + 2;
         vA.fromBufferAttribute(pos, i0).applyMatrix4(m.matrixWorld);
         vB.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
         vC.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
-        const tx0 = Math.max(0, Math.floor((Math.min(vA.x, vB.x, vC.x) - minX) / cell));
-        const tx1 = Math.min(cols - 1, Math.floor((Math.max(vA.x, vB.x, vC.x) - minX) / cell));
-        const tz0 = Math.max(0, Math.floor((Math.min(vA.z, vB.z, vC.z) - minZ) / cell));
-        const tz1 = Math.min(rows - 1, Math.floor((Math.max(vA.z, vB.z, vC.z) - minZ) / cell));
-        const avgY = (vA.y + vB.y + vC.y) / 3;
-        markPt(vA.x, vA.y, vA.z);
-        markPt(vB.x, vB.y, vB.z);
-        markPt(vC.x, vC.y, vC.z);
-        const d0x = vB.x - vA.x, d0z = vB.z - vA.z;
-        const d1x = vC.x - vA.x, d1z = vC.z - vA.z;
-        const denom = d0x * d1z - d1x * d0z;
-        if (Math.abs(denom) < 1e-6) continue;
-        const invD = 1 / denom;
-        for (let gz = tz0; gz <= tz1; gz++) {
-          const pz = minZ + (gz + 0.5) * cell;
-          for (let gx = tx0; gx <= tx1; gx++) {
-            const px = minX + (gx + 0.5) * cell;
-            const qx = px - vA.x, qz = pz - vA.z;
-            const u = (qx * d1z - d1x * qz) * invD;
-            const v = (d0x * qz - qx * d0z) * invD;
-            if (u >= -0.08 && v >= -0.08 && (u + v) <= 1.08) {
-              const idx = gx + gz * cols;
-              if (!walkable[idx] || avgY > heightY[idx]) heightY[idx] = avgY;
-              walkable[idx] = 1;
-            }
+        cb(vA, vB, vC);
+      }
+    };
+
+    // Pass 1: Rasterize drivable street surfaces (splitting out non-road material sub-groups if combined)
+    const inlineBlockerGroups = [];
+    for (const m of streetMeshes) {
+      const mats = Array.isArray(m.material) ? m.material : null;
+      const groups = mats && Array.isArray(m.geometry.groups) && m.geometry.groups.length ? m.geometry.groups : null;
+      if (groups) {
+        for (const g of groups) {
+          const mat = mats[g.materialIndex];
+          if (isNonRoadMaterial(mat) && !/street|road|asphalt/i.test(mat?.name || '')) {
+            inlineBlockerGroups.push({ mesh: m, start: g.start, count: g.count, explicit: true });
+            continue;
           }
+          iterMeshTris(m, g.start, g.count, (a, b, c) => {
+            rasterizeTri(a, b, c, true, (idx, y) => {
+              if (!walkable[idx] || y > heightY[idx]) heightY[idx] = y;
+              walkable[idx] = 1;
+            });
+          });
+        }
+      } else {
+        iterMeshTris(m, 0, null, (a, b, c) => {
+          rasterizeTri(a, b, c, true, (idx, y) => {
+            if (!walkable[idx] || y > heightY[idx]) heightY[idx] = y;
+            walkable[idx] = 1;
+          });
+        });
+      }
+    }
+
+    // Bridge only sub-cell triangulation seams BEFORE obstacle carving (so blocks/medians are never bridged!)
+    const preWalk = new Uint8Array(walkable);
+    for (let gz = 1; gz < rows - 1; gz++) {
+      for (let gx = 1; gx < cols - 1; gx++) {
+        const idx = gx + gz * cols;
+        if (preWalk[idx]) continue;
+        if ((preWalk[idx - 1] && preWalk[idx + 1] && preWalk[idx - cols] && preWalk[idx + cols])) {
+          walkable[idx] = 1;
+          heightY[idx] = (heightY[idx - 1] + heightY[idx + 1] + heightY[idx - cols] + heightY[idx + cols]) * 0.25;
         }
       }
     }
 
-    // Bridge tiny 1-cell seams/gaps between road segments without spilling across city blocks
-    const rawWalk = new Uint8Array(walkable);
-    for (let gz = 1; gz < rows - 1; gz++) {
-      for (let gx = 1; gx < cols - 1; gx++) {
-        const idx = gx + gz * cols;
-        if (rawWalk[idx]) continue;
-        if ((rawWalk[idx - 1] && rawWalk[idx + 1]) || (rawWalk[idx - cols] && rawWalk[idx + cols])) {
-          walkable[idx] = 1;
-          heightY[idx] = rawWalk[idx - 1] ? heightY[idx - 1] : heightY[idx - cols];
-        }
+    // Pass 2: Top-down surface occlusion & building footprint carving.
+    // Any raised city block, grass plot, sidewalk/paving slab, median strip, or building sitting
+    // ON TOP OF the street mesh is carved out so routes NEVER cut across blocks or buildings!
+    let streetCountBeforeCarve = 0;
+    for (let i = 0; i < walkable.length; i++) if (walkable[i]) streetCountBeforeCarve++;
+    if (!streetCountBeforeCarve) return null;
+
+    const carved = new Uint8Array(walkable);
+    const carveCell = (idx, triY, isBuilding, explicitNonRoad) => {
+      if (!carved[idx]) return;
+      const sy = heightY[idx];
+      if (isBuilding) {
+        if (triY >= sy - 2.0 && triY <= sy + 35.0) carved[idx] = 0;
+      } else if (explicitNonRoad) {
+        if (triY >= sy - 0.02 && triY <= sy + 3.5) carved[idx] = 0;
+      } else {
+        // Any non-street flat surface raised >= 1.5 cm above the asphalt (e.g. grass block, sidewalk, median, curb)
+        if (triY > sy + 0.015 && triY <= sy + 3.5) carved[idx] = 0;
       }
+    };
+
+    for (const bg of inlineBlockerGroups) {
+      iterMeshTris(bg.mesh, bg.start, bg.count, (a, b, c) => {
+        rasterizeTri(a, b, c, true, (idx, y) => carveCell(idx, y, false, true));
+      });
+    }
+
+    const tmpBox = new THREE.Box3();
+    for (const m of allVisibleMeshes) {
+      if (streetMeshSet.has(m)) continue;
+      if (isOverheadOrSmallAsset(m)) continue;
+      if (m.name === 'ground' && m.geometry?.type === 'CircleGeometry') continue;
+      tmpBox.setFromObject(m);
+      if (tmpBox.isEmpty()) continue;
+      if (tmpBox.max.x < minX || tmpBox.min.x > minX + cols * cell || tmpBox.max.z < minZ || tmpBox.min.z > minZ + rows * cell) continue;
+
+      const isBldg = !!isBuildingNode(m);
+      const ro = findRoadObject(m);
+      const grp = String(ro?.object_group || '').toLowerCase();
+      const role = String(ro?.scene_role || ro?.kind || '').toLowerCase();
+      const explicitNonRoad = !isBldg && (
+        (role === 'layout' && !/street|road/.test(grp)) ||
+        NON_ROAD_SURFACE_RE.test(m.name || '') ||
+        NON_ROAD_SURFACE_RE.test(grp) ||
+        (!Array.isArray(m.material) && isNonRoadMaterial(m.material))
+      );
+
+      iterMeshTris(m, 0, null, (a, b, c) => {
+        rasterizeTri(a, b, c, !isBldg, (idx, y) => carveCell(idx, y, isBldg, explicitNonRoad));
+      });
+    }
+
+    let streetCountAfterCarve = 0;
+    for (let i = 0; i < carved.length; i++) if (carved[i]) streetCountAfterCarve++;
+    // Apply carving as long as it leaves open streets (>= 2% of pre-carve street cells)
+    if (streetCountAfterCarve >= Math.max(8, Math.floor(streetCountBeforeCarve * 0.02))) {
+      walkable.set(carved);
     }
 
     const walkableList = [];
     for (let i = 0; i < walkable.length; i++) if (walkable[i]) walkableList.push(i);
     if (!walkableList.length) return null;
 
-    // Multi-source BFS clearance from curb/non-walkable edges so A* prefers the center of streets like Google Maps GPS
+    // Pass 3: Multi-source BFS clearance from curb/block edges so A* hugs street centerlines
     const clearance = new Uint8Array(cols * rows);
     const bfsQ = new Int32Array(cols * rows);
     let qHead = 0, qTail = 0;
@@ -1495,25 +1623,32 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       const gx = idx % cols, gz = (idx / cols) | 0;
       return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.45, minZ + (gz + 0.5) * cell);
     };
-    const nearestCell = pt => {
-      let best = -1, bestD = Infinity;
+    // Snap to the nearest open street cell measured from the building's footprint perimeter,
+    // gently preferring street-centerline cells (clearance >= 2) over curb cells.
+    const nearestCellForBox = box => {
+      let best = -1, bestScore = Infinity;
+      const cx = (box.min.x + box.max.x) * 0.5, cz = (box.min.z + box.max.z) * 0.5;
       for (const idx of walkableList) {
         const gx = idx % cols, gz = (idx / cols) | 0;
         const wx = minX + (gx + 0.5) * cell, wz = minZ + (gz + 0.5) * cell;
-        const d = (wx - pt.x) * (wx - pt.x) + (wz - pt.z) * (wz - pt.z);
-        if (d < bestD) { bestD = d; best = idx; }
+        const ex = Math.max(box.min.x, Math.min(box.max.x, wx));
+        const ez = Math.max(box.min.z, Math.min(box.max.z, wz));
+        const edgeDist = Math.hypot(wx - ex, wz - ez);
+        const centerTie = Math.hypot(wx - cx, wz - cz) * 0.02;
+        const clrBonus = Math.min(1.8, (clearance[idx] - 1) * 0.6);
+        const score = edgeDist + centerTie - clrBonus;
+        if (score < bestScore) { bestScore = score; best = idx; }
       }
       return best;
     };
 
-    const startIdx = nearestCell(cA);
-    const goalIdx = nearestCell(cB);
+    const startIdx = nearestCellForBox(boxA);
+    const goalIdx = nearestCellForBox(boxB);
     if (startIdx < 0 || goalIdx < 0) {
       const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
       return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct', span: maxSpan };
     }
 
-    // If two adjacent buildings map to the same street cell, connect A -> streetPt -> B cleanly
     if (startIdx === goalIdx) {
       const sp = cellToWorld(startIdx);
       const pA = clampEdgeXZ(boxA, sp, sp.y);
@@ -1523,7 +1658,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       return { pts, connectors: [], dist, directDist, mode: sourceLabel, span: maxSpan };
     }
 
-    // 8-way A* over walkable street cells with gentle street-centerline preference
+    // 8-way A* over carved open street cells with strict no-corner-cutting & centerline preference
     const n = cols * rows;
     const gScore = new Float32Array(n).fill(Infinity);
     const cameFrom = new Int32Array(n).fill(-1);
@@ -1576,8 +1711,10 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
         if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
         const ni = nx + nz * cols;
         if (closed[ni] || !walkable[ni]) continue;
-        // Prefer center-of-road cells over curb-hugging cells (admissible penalty >= 0)
-        const edgePenalty = 0.42 / (1 + (clearance[ni] || 1));
+        // Never squeeze diagonally across a block corner
+        if (dx !== 0 && dz !== 0 && (!walkable[(cx + dx) + cz * cols] || !walkable[cx + (cz + dz) * cols])) continue;
+        // Strongly prefer the true center ridge of each street over curb-hugging cells
+        const edgePenalty = 1.65 / (1 + (clearance[ni] || 1));
         const ng = gScore[cur] + cost + edgePenalty;
         if (ng < gScore[ni]) {
           gScore[ni] = ng;
@@ -1596,17 +1733,28 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     for (let cur = goalIdx; cur !== -1; cur = cameFrom[cur]) rawCells.push(cur);
     rawCells.reverse();
 
+    // Strict supercover line-of-sight check: verifies ALL touched cells (floor & ceil) stay on open
+    // street and preserve street-centerline clearance so routes stay dead-center and never clip corners!
     const hasWalkableLOS = (idx1, idx2) => {
       const x1 = idx1 % cols, z1 = (idx1 / cols) | 0;
       const x2 = idx2 % cols, z2 = (idx2 / cols) | 0;
-      const minClr = Math.min(2, clearance[idx1] || 1, clearance[idx2] || 1);
-      const steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1)) * 2;
+      const minClr = Math.min(clearance[idx1] || 1, clearance[idx2] || 1);
+      const reqClr = minClr >= 3 ? minClr - 1 : minClr;
+      const steps = Math.max(4, Math.ceil(Math.hypot(x2 - x1, z2 - z1) * 4));
       for (let s = 1; s < steps; s++) {
-        const gx = Math.round(x1 + (x2 - x1) * (s / steps));
-        const gz = Math.round(z1 + (z2 - z1) * (s / steps));
-        const k = gx + gz * cols;
-        if (!walkable[k]) return false;
-        if (minClr >= 2 && clearance[k] < 2) return false;
+        const fx = x1 + (x2 - x1) * (s / steps);
+        const fz = z1 + (z2 - z1) * (s / steps);
+        const x0 = Math.floor(fx), x1c = Math.ceil(fx);
+        const z0 = Math.floor(fz), z1c = Math.ceil(fz);
+        for (let gz = z0; gz <= z1c; gz++) {
+          if (gz < 0 || gz >= rows) return false;
+          for (let gx = x0; gx <= x1c; gx++) {
+            if (gx < 0 || gx >= cols) return false;
+            const k = gx + gz * cols;
+            if (!walkable[k]) return false;
+            if (reqClr >= 2 && clearance[k] < reqClr) return false;
+          }
+        }
       }
       return true;
     };
@@ -1724,7 +1872,34 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     grp.name = '__rta_measure_path__';
     grp.userData.webSelectionOverlay = true;
 
-    const curve = new THREE.CatmullRomCurve3(cleanPts, false, 'catmullrom', 0.14);
+    // Build an exact straight-segment GPS path with tight intersection corner fillets
+    // (avoids Catmull-Rom overshoot/bowing off narrow streets on unequal-length blocks).
+    const curve = new THREE.CurvePath();
+    if (cleanPts.length === 2) {
+      curve.add(new THREE.LineCurve3(cleanPts[0], cleanPts[1]));
+    } else {
+      let prev = cleanPts[0].clone();
+      for (let i = 1; i < cleanPts.length - 1; i++) {
+        const cur = cleanPts[i];
+        const next = cleanPts[i + 1];
+        const dIn = prev.distanceTo(cur);
+        const dOut = cur.distanceTo(next);
+        const fillet = Math.min(3.2, dIn * 0.35, dOut * 0.35);
+        if (fillet > 0.25) {
+          const pBefore = cur.clone().lerp(prev, fillet / dIn);
+          const pAfter = cur.clone().lerp(next, fillet / dOut);
+          if (prev.distanceTo(pBefore) > 0.05) curve.add(new THREE.LineCurve3(prev, pBefore));
+          curve.add(new THREE.QuadraticBezierCurve3(pBefore, cur.clone(), pAfter));
+          prev = pAfter;
+        } else {
+          if (prev.distanceTo(cur) > 0.05) curve.add(new THREE.LineCurve3(prev, cur.clone()));
+          prev = cur.clone();
+        }
+      }
+      const last = cleanPts[cleanPts.length - 1];
+      if (prev.distanceTo(last) > 0.05) curve.add(new THREE.LineCurve3(prev, last.clone()));
+    }
+    if (!curve.curves.length) curve.add(new THREE.LineCurve3(cleanPts[0], cleanPts[cleanPts.length - 1]));
     measurePathCurve = curve;
     const totalLen = Math.max(1, curve.getLength());
     const segs = Math.max(64, Math.min(360, Math.round(totalLen / 1.4)));
