@@ -3681,7 +3681,36 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
   }
   const folderMode = !forMobile && $('#webExportMode')?.value === 'folder';
   const suggestedFile = forMobile ? (projectName + fileSuffix + '.html') : (folderMode ? (projectName + '.zip') : (projectName + '.html'));
-  const exportOpts = await openHtmlExportModal({ defaultFileName: suggestedFile, modeLabel: forMobile ? 'Export Mobile Scene' : 'Export Web Scene' });
+  const collectExportMaterials = rootObj => {
+    const out = [], seen = new Set();
+    const tc = document.createElement('canvas'); tc.width = 48; tc.height = 48;
+    const tctx = tc.getContext('2d');
+    rootObj?.traverse?.(o => {
+      if (!o.isMesh || o.userData?.rta_runtime) return;
+      for (const m of [].concat(o.material || [])) {
+        if (!m || seen.has(m.uuid)) continue;
+        seen.add(m.uuid);
+        const name = (m.name && m.name.trim()) || (o.name ? `${o.name} Mat` : `Material ${out.length + 1}`);
+        const color = m.color?.getStyle ? m.color.getStyle() : '#64748b';
+        let thumbUrl = '';
+        try {
+          const img = m.map?.image;
+          if (img && (img.width || img.naturalWidth)) {
+            tctx.clearRect(0, 0, 48, 48);
+            tctx.drawImage(img, 0, 0, 48, 48);
+            thumbUrl = tc.toDataURL('image/jpeg', 0.72);
+          }
+        } catch {}
+        out.push({ id: m.uuid, name, color, thumbUrl });
+      }
+    });
+    return out;
+  };
+  const exportOpts = await openHtmlExportModal({
+    defaultFileName: suggestedFile,
+    modeLabel: forMobile ? 'Export Mobile Scene' : 'Export Web Scene',
+    materials: collectExportMaterials(world || scene),
+  });
   if (!exportOpts) { status.textContent = 'Export cancelled.'; return; }
   const saveHandle = exportOpts.fileHandle || null;
   const chosenFileName = exportOpts.fileName || suggestedFile;
