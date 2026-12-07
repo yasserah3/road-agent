@@ -777,12 +777,13 @@ export async function applyHtmlExportCustomizations(html, opts) {
 <div id="rtaVideoLoader" style="position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;transition:opacity .55s ease;will-change:opacity;transform:translateZ(0)">
   <video id="rtaLoadVideoEl" autoplay muted loop playsinline preload="auto" style="width:100%;height:100%;object-fit:cover;will-change:transform;transform:translateZ(0)"></video>
   <div style="position:absolute;bottom:48px;left:50%;transform:translateX(-50%);text-align:center;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px">
-    <div id="rtaLoadHint" style="color:${t.ink};font:600 13px/1.4 system-ui,sans-serif;background:${t.panel};border:1px solid ${t.border};padding:9px 20px;border-radius:999px;backdrop-filter:blur(12px);box-shadow:0 8px 28px rgba(0,0,0,.45)">Loading 3D Experience…</div>
-    <button id="rtaEnterSiteBtn" type="button" style="display:none;cursor:pointer;padding:13px 34px;border-radius:999px;border:1px solid ${t.border};background:${t.panel};color:${t.ink};font:700 15px/1 system-ui,sans-serif;letter-spacing:.05em;backdrop-filter:blur(14px);box-shadow:0 12px 36px rgba(0,0,0,.55),0 0 22px ${t.accent}44;transition:transform .18s ease,box-shadow .18s ease">Enter Website →</button>
+    <div id="rtaLoadHint" style="color:${t.ink};font:600 13px/1.4 system-ui,sans-serif;background:rgba(11,17,32,.86);border:1px solid ${t.border};padding:9px 22px;border-radius:999px;box-shadow:0 8px 28px rgba(0,0,0,.55)">Loading 3D Experience…</div>
+    <button id="rtaEnterSiteBtn" type="button" style="display:none;cursor:pointer;padding:13px 34px;border-radius:999px;border:1px solid ${t.border};background:rgba(11,17,32,.90);color:${t.ink};font:700 15px/1 system-ui,sans-serif;letter-spacing:.05em;box-shadow:0 12px 36px rgba(0,0,0,.6),0 0 22px ${t.accent}44;transition:transform .18s ease,box-shadow .18s ease">Enter Website →</button>
   </div>
 </div>
 <script>
 (function(){
+  window.__rtaVideoLoaderActive=true;
   var ov=document.getElementById('rtaVideoLoader'), hint=document.getElementById('rtaLoadHint'), btn=document.getElementById('rtaEnterSiteBtn'), vid=document.getElementById('rtaLoadVideoEl');
   var rawData=${JSON.stringify(dataUrl)};
   var objUrl=null;
@@ -806,15 +807,15 @@ export async function applyHtmlExportCustomizations(html, opts) {
   window.addEventListener('rta-scene-loaded', showEnter);
   var iv=setInterval(function(){
     var ls=document.getElementById('loadScreen');
-    var lt=document.getElementById('loadText');
-    if(!shown && hint && lt && lt.textContent) hint.textContent=lt.textContent;
     if(!ls || ls.style.opacity==='0'){ clearInterval(iv); showEnter(); }
-  }, 300);
+  }, 350);
   if(btn){
     btn.onmouseenter=function(){ btn.style.transform='scale(1.04)'; };
     btn.onmouseleave=function(){ btn.style.transform='scale(1)'; };
     btn.onclick=function(){
       clearInterval(iv);
+      window.__rtaVideoLoaderActive=false;
+      window.roadViewer?.invalidate?.();
       ov.style.opacity='0';
       setTimeout(function(){ if(vid) vid.pause(); if(objUrl) URL.revokeObjectURL(objUrl); ov.remove(); }, 560);
     };

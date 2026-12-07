@@ -1228,11 +1228,14 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     for (const m of streetMeshes) bounds.expandByObject(m);
     if (bounds.isEmpty()) return null;
 
+    // IMPORTANT: Never clamp cell size below span/GRID_MAX — otherwise large cities (>650m) get clipped!
     const spanX = Math.max(10, bounds.max.x - bounds.min.x);
     const spanZ = Math.max(10, bounds.max.z - bounds.min.z);
-    const cell = Math.max(2.0, Math.min(5.0, Math.max(spanX, spanZ) / 110));
-    const cols = Math.min(130, Math.max(8, Math.ceil(spanX / cell) + 1));
-    const rows = Math.min(130, Math.max(8, Math.ceil(spanZ / cell) + 1));
+    const maxSpan = Math.max(spanX, spanZ);
+    const GRID_MAX = 180;
+    const cell = Math.max(1.5, maxSpan / GRID_MAX);
+    const cols = Math.max(8, Math.ceil(spanX / cell) + 1);
+    const rows = Math.max(8, Math.ceil(spanZ / cell) + 1);
     const walkable = new Uint8Array(cols * rows);
     const heightY = new Float32Array(cols * rows);
     const minX = bounds.min.x, minZ = bounds.min.z;
@@ -1252,7 +1255,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       if (!pos) continue;
       const index = m.geometry.index;
       const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
-      const step = triCount > 18000 ? Math.ceil(triCount / 18000) : 1;
+      const step = triCount > 50000 ? Math.ceil(triCount / 50000) : 1;
       for (let t = 0; t < triCount; t += step) {
         const i0 = index ? index.getX(t * 3) : t * 3;
         const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
@@ -1268,7 +1271,6 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
         markPt(vA.x, vA.y, vA.z);
         markPt(vB.x, vB.y, vB.z);
         markPt(vC.x, vC.y, vC.z);
-        // Fill interior cells of larger road quads/triangles
         const d0x = vB.x - vA.x, d0z = vB.z - vA.z;
         const d1x = vC.x - vA.x, d1z = vC.z - vA.z;
         const denom = d0x * d1z - d1x * d0z;
@@ -1281,7 +1283,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
             const qx = px - vA.x, qz = pz - vA.z;
             const u = (qx * d1z - d1x * qz) * invD;
             const v = (d0x * qz - qx * d0z) * invD;
-            if (u >= -0.05 && v >= -0.05 && (u + v) <= 1.05) {
+            if (u >= -0.08 && v >= -0.08 && (u + v) <= 1.08) {
               const idx = gx + gz * cols;
               if (!walkable[idx] || avgY > heightY[idx]) heightY[idx] = avgY;
               walkable[idx] = 1;
@@ -1291,12 +1293,25 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       }
     }
 
+    // Bridge tiny 1-cell seams/gaps between road segments without spilling across city blocks
+    const rawWalk = new Uint8Array(walkable);
+    for (let gz = 1; gz < rows - 1; gz++) {
+      for (let gx = 1; gx < cols - 1; gx++) {
+        const idx = gx + gz * cols;
+        if (rawWalk[idx]) continue;
+        if ((rawWalk[idx - 1] && rawWalk[idx + 1]) || (rawWalk[idx - cols] && rawWalk[idx + cols])) {
+          walkable[idx] = 1;
+          heightY[idx] = rawWalk[idx - 1] ? heightY[idx - 1] : heightY[idx - cols];
+        }
+      }
+    }
+
     const walkableList = [];
     for (let i = 0; i < walkable.length; i++) if (walkable[i]) walkableList.push(i);
     if (!walkableList.length) return null;
 
     cachedStreetGrid = {
-      cols, rows, cell, minX, minZ, walkable, heightY, walkableList,
+      cols, rows, cell, minX, minZ, maxSpan, walkable, heightY, walkableList,
       sourceLabel: tier1.length ? 'Layout / Streets' : (tier2.length ? 'Streets' : 'Road Surface'),
     };
     return cachedStreetGrid;
@@ -1310,14 +1325,14 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     const directDist = Math.hypot(cB.x - cA.x, cB.z - cA.z);
     const grid = buildStreetNavGrid();
     if (!grid) {
-      const y = Math.max(boxA.min.y, boxB.min.y) + 0.5;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (no streets found)' };
+      const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (no streets found)', span: directDist };
     }
 
-    const { cols, rows, cell, minX, minZ, walkable, heightY, walkableList, sourceLabel } = grid;
+    const { cols, rows, cell, minX, minZ, maxSpan, walkable, heightY, walkableList, sourceLabel } = grid;
     const cellToWorld = idx => {
       const gx = idx % cols, gz = (idx / cols) | 0;
-      return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.45, minZ + (gz + 0.5) * cell);
+      return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.65, minZ + (gz + 0.5) * cell);
     };
     const nearestCell = pt => {
       let best = -1, bestD = Infinity;
@@ -1333,8 +1348,18 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     const startIdx = nearestCell(cA);
     const goalIdx = nearestCell(cB);
     if (startIdx < 0 || goalIdx < 0) {
-      const y = Math.max(boxA.min.y, boxB.min.y) + 0.5;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct' };
+      const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct', span: maxSpan };
+    }
+
+    // If two adjacent buildings map to the same street cell, connect A -> streetPt -> B cleanly
+    if (startIdx === goalIdx) {
+      const sp = cellToWorld(startIdx);
+      const pA = new THREE.Vector3(cA.x, sp.y, cA.z);
+      const pB = new THREE.Vector3(cB.x, sp.y, cB.z);
+      const pts = [pA, sp, pB];
+      const dist = pA.distanceTo(sp) + sp.distanceTo(pB);
+      return { pts, dist, directDist, mode: sourceLabel, span: maxSpan };
     }
 
     // 8-way A* over walkable street cells
@@ -1345,7 +1370,6 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     const gxGoal = goalIdx % cols, gzGoal = (goalIdx / cols) | 0;
     const h = idx => Math.hypot((idx % cols) - gxGoal, ((idx / cols) | 0) - gzGoal);
 
-    // Simple binary heap for fast A*
     const heap = [];
     const push = (idx, f) => {
       heap.push([idx, f]);
@@ -1401,16 +1425,14 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     }
 
     if (!found) {
-      const y = heightY[startIdx] + 0.5;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (disconnected streets)' };
+      const y = heightY[startIdx] + 0.8;
+      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], dist: directDist, directDist, mode: 'Direct (disconnected streets)', span: maxSpan };
     }
 
-    // Reconstruct raw grid path
     const rawCells = [];
     for (let cur = goalIdx; cur !== -1; cur = cameFrom[cur]) rawCells.push(cur);
     rawCells.reverse();
 
-    // Line-of-sight string-pulling so path runs straight along streets & turns cleanly at corners
     const hasWalkableLOS = (idx1, idx2) => {
       const x1 = idx1 % cols, z1 = (idx1 / cols) | 0;
       const x2 = idx2 % cols, z2 = (idx2 / cols) | 0;
@@ -1432,13 +1454,12 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     }
 
     const pts = smoothCells.map(cellToWorld);
-    // Compute total metric length
     let dist = 0;
     for (let i = 1; i < pts.length; i++) dist += pts[i].distanceTo(pts[i - 1]);
-    return { pts, dist, directDist, mode: sourceLabel };
+    return { pts, dist, directDist, mode: sourceLabel, span: maxSpan };
   };
 
-  const renderAnimatedMeasurePath = pts => {
+  const renderAnimatedMeasurePath = (pts, span = 300) => {
     if (measurePathGroup) { disposeHighlightGroup(measurePathGroup); measurePathGroup = null; }
     measurePathMeshes = [];
     if (!pts || pts.length < 2) return;
@@ -1449,11 +1470,13 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
 
     const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.12);
     measurePathCurve = curve;
-    const segs = Math.max(48, Math.min(260, pts.length * 16));
+    const segs = Math.max(64, Math.min(300, pts.length * 18));
+    const rCore = Math.max(0.65, Math.min(2.2, span * 0.0032));
+    const rHalo = rCore * 2.3;
 
     // Inner bright luminous white core tube
-    const coreGeo = new THREE.TubeGeometry(curve, segs, 0.36, 8, false);
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.96, depthTest: false });
+    const coreGeo = new THREE.TubeGeometry(curve, segs, rCore, 8, false);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.98, depthTest: false });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     coreMesh.renderOrder = 1003;
     coreMesh.userData.webSelectionOverlay = true;
@@ -1463,8 +1486,8 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     grp.add(coreMesh);
 
     // Outer soft cyan-white glow halo tube
-    const haloGeo = new THREE.TubeGeometry(curve, segs, 0.85, 8, false);
-    const haloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.36, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
+    const haloGeo = new THREE.TubeGeometry(curve, segs, rHalo, 8, false);
+    const haloMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false });
     const haloMesh = new THREE.Mesh(haloGeo, haloMat);
     haloMesh.renderOrder = 1002;
     haloMesh.userData.webSelectionOverlay = true;
@@ -1474,7 +1497,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
     grp.add(haloMesh);
 
     // Traveling luminous pulse orb gliding along the path from A -> B
-    const orbGeo = new THREE.SphereGeometry(0.95, 16, 16);
+    const orbGeo = new THREE.SphereGeometry(rCore * 2.1, 16, 16);
     const orbMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false });
     const orb = new THREE.Mesh(orbGeo, orbMat);
     orb.position.copy(pts[0]);
@@ -1609,7 +1632,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, light
       scene.add(measureEndGlow);
 
       const res = findShortestStreetPath(measureStartObj, measureEndObj);
-      renderAnimatedMeasurePath(res.pts);
+      renderAnimatedMeasurePath(res.pts, res.span);
 
       const distStr = res.dist >= 1000 ? `${(res.dist / 1000).toFixed(2)} km` : `${res.dist.toFixed(1)} m`;
       const walkMin = Math.max(1, Math.round(res.dist / 80));

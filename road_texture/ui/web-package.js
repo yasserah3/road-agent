@@ -62,13 +62,14 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
     const parent=scene.getObjectByProperty('uuid',item.parent);if(!parent)throw new Error('Missing patch parent '+item.parent);
     parent.add(loader.parseObject(item.object,geometries,materials,textures,loader.parseAnimations(initial.scene.animations||[])));
    }
-   await viewer.refreshObjects();loaded++;
-   if(document.getElementById('rtaVideoLoader'))await new Promise(r=>requestAnimationFrame(r));
+   const hasVidLoader=!!document.getElementById('rtaVideoLoader');
+   if(!hasVidLoader)await viewer.refreshObjects();
+   loaded++;
    window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
-   await new Promise(resolve=>setTimeout(resolve,16));
+   await new Promise(resolve=>setTimeout(resolve,hasVidLoader?28:16));
   }
-  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;onScreen(loading.textContent,(manifest.patches.length+i)/(manifest.patches.length+manifest.details.length));await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);}
-  if(manifest.details.length)await viewer.refreshObjects();
+  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;onScreen(loading.textContent,(manifest.patches.length+i)/(manifest.patches.length+manifest.details.length));await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);if(document.getElementById('rtaVideoLoader'))await new Promise(r=>setTimeout(r,12));}
+  if(manifest.details.length||document.getElementById('rtaVideoLoader'))await viewer.refreshObjects();
   const actual=viewer.selection.list().length,expected=manifest.selectableObjects;
   if(expected!=null&&actual!==expected)throw new Error(`Expected ${expected} selectable objects; loaded ${actual}.`);
   const copies=new Set(viewer.selection.list().map(info=>info.copy_id));if(manifest.expectedBuildingCopies.some(id=>!copies.has(id)))throw new Error('Some building copies were not loaded.');
