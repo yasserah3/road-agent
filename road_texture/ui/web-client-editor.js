@@ -175,10 +175,10 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     };
   }
 
-  // --- Look & LUT ---
+  // --- Look & LUT + Light Shafts ---
   const lookSelect = $('ceLookPreset'), lookExp = $('ceLookExposure'), lookCon = $('ceLookContrast'),
     lookSat = $('ceLookSaturation'), lookWarm = $('ceLookWarmth'), lookVig = $('ceLookVignette'),
-    lookMix = $('ceLookLutMix'), lookReset = $('ceLookReset');
+    lookMix = $('ceLookLutMix'), lightShafts = $('ceLightShafts'), lookShafts = $('ceLookShafts'), lookReset = $('ceLookReset');
   const initialLook = { ...(getGrade?.()?.settings || LOOK_NEUTRAL) };
   if (lookSelect) {
     for (const [key, entry] of Object.entries(LOOK_PRESETS)) {
@@ -200,6 +200,9 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     set(lookWarm, 'ceLookWarmthVal', s.warmth ?? 0);
     set(lookVig, 'ceLookVignetteVal', s.vignette ?? 0);
     set(lookMix, 'ceLookLutMixVal', s.lut_mix ?? 1, x => Math.round(x * 100) + '%');
+    const shaftPct = Math.round(Math.min(2, Math.max(0, Number(s.shafts) || 0)) * 100);
+    set(lightShafts, 'ceLightShaftsVal', shaftPct, x => Math.round(x) + '%');
+    set(lookShafts, 'ceLookShaftsVal', shaftPct, x => Math.round(x) + '%');
   };
   const applyLookPatch = patch => {
     const g = getGrade?.();
@@ -216,6 +219,9 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
   }
   for (const [el, key] of [[lookExp, 'exposure'], [lookCon, 'contrast'], [lookSat, 'saturation'], [lookWarm, 'warmth'], [lookVig, 'vignette'], [lookMix, 'lut_mix']]) {
     if (el) el.oninput = () => applyLookPatch({ [key]: Number(el.value) });
+  }
+  for (const el of [lightShafts, lookShafts]) {
+    if (el) el.oninput = () => applyLookPatch({ shafts: Number(el.value) / 100 });
   }
   if (lookReset) lookReset.onclick = () => { if (lookSelect) lookSelect.value = 'neutral'; applyLookPatch(initialLook); };
   syncLookUI();

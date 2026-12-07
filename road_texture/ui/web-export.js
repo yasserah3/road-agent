@@ -381,8 +381,8 @@ async function viewerRuntime() {
     renderer.toneMappingExposure = data.exposure;
     // The look exported from the 3D tab (film, grade, LUT): applied after every frame and
     // independent of the lighting, so changing the sun, sky or exposure keeps it.
-    let grade = null;
-    const setLook = async look => {grade?.dispose(); grade = null; if ((!look && !data.dof?.on) || !libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null, sharp: data.camera?.sharp === false ? null : () => !floors?.handlesCamera && !heroMoving && !traffic?.settings?.enabled && !document.hidden});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
+    let grade = null, lighting = null;
+    const setLook = async look => {grade?.dispose(); grade = null; if (!libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null, sharp: data.camera?.sharp === false ? null : () => !floors?.handlesCamera && !heroMoving && !traffic?.settings?.enabled && !lighting?.isAnimating?.() && !document.hidden});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
     await setLook(data.look);
     // sharp when still: anything the visitor does starts the picture's averaging again
     for (const type of ['pointerdown','pointerup','wheel','keydown','keyup','input','change','resize']) addEventListener(type, () => grade?.markDirty?.(), true);
@@ -415,7 +415,7 @@ async function viewerRuntime() {
     const home = () => { camera.position.fromArray(data.camera.position); controls.target.fromArray(data.camera.target); controls.update(); navigation.constrain();depth.update(); };
     home();
     const {setupWebLighting,createWebShadowController,setRoomLibrary,pauseRooms} = await import(moduleURL(libs.lighting));
-    let lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
+    lighting = await setupWebLighting({THREE, scene, renderer, camera, controls, data, libs, moduleURL});
     const applyLevelInViewer = async lv => {
       if (!lv) return;
       const byCopy = new Map(), bySource = new Map();
@@ -601,7 +601,7 @@ async function viewerRuntime() {
     renderer.setAnimationLoop(now => {
       if(document.hidden||window.__rtaVideoLoaderActive){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
-      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!still?.active||!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0||!!clouds?.getSettings?.()?.enabled})){before=now;return;}
+      if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!still?.active||!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending||!!lighting?.isAnimating?.(),animated:waterTextures.size>0||!!clouds?.getSettings?.()?.enabled})){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
       floors?.tick(now);
       if(floors?.isOpen){before=now;return;}
@@ -904,6 +904,7 @@ label{display:flex;align-items:center;gap:8px;white-space:nowrap}
   <label><span id="sunPowerLabel" style="float:none">Sun strength</span><span id="sunPowerValue"></span><input id="sunPower" type="range" min="0" max="300" step="1" aria-label="Sun strength"></label>
   <label>Sky rotation<span id="skyRotateValue"></span><input id="skyRotate" type="range" min="0" max="359" step="1" aria-label="Sky rotation"></label>
   <label>Sky strength<span id="skyPowerValue"></span><input id="skyPower" type="range" min="-3" max="3" step="0.1" aria-label="Sky strength"></label>
+  <label title="Sun rays through the haze between buildings and trees (visible when facing the sun)">Light shafts<span id="ceLightShaftsVal">0%</span><input id="ceLightShafts" type="range" min="0" max="200" step="5" value="0" aria-label="Light shafts"></label>
   <label hidden><input id="bakedLight" type="checkbox" disabled> Use exported baked light</label>
   <button id="restoreLight" data-light-time="saved" hidden>Restore exported light</button><p id="lightingStatus" role="status" hidden></p>
   </div>
@@ -926,6 +927,7 @@ label{display:flex;align-items:center;gap:8px;white-space:nowrap}
   <label>Saturation<span id="ceLookSaturationVal">1.00</span><input id="ceLookSaturation" type="range" min="0" max="2" step="0.05" value="1"></label>
   <label>Warmth<span id="ceLookWarmthVal">0.00</span><input id="ceLookWarmth" type="range" min="-1" max="1" step="0.05" value="0"></label>
   <label>Vignette<span id="ceLookVignetteVal">0.00</span><input id="ceLookVignette" type="range" min="0" max="1" step="0.05" value="0"></label>
+  <label title="Sun rays through the haze between buildings and trees">Light shafts<span id="ceLookShaftsVal">0%</span><input id="ceLookShafts" type="range" min="0" max="200" step="5" value="0" aria-label="Light shafts"></label>
   <button type="button" class="ce-btn" id="ceLookReset">Reset look</button>
 </div>
 <div data-ce-pane="materials" hidden>
