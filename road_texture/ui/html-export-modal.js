@@ -64,16 +64,16 @@ function injectExportModalStyles() {
       font-family: 'IBM Plex Sans', Inter, system-ui, sans-serif; color: var(--ink, #e2e8f0);
     }
     .hem-card {
-      width: min(680px, 95vw); max-height: 90vh; overflow-y: auto;
+      width: min(680px, 95vw); max-height: 90vh; overflow: hidden;
       background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
       border: 1px solid var(--sel-line, #a5b4fc); border-radius: 16px;
       box-shadow: 0 28px 80px rgba(2,6,23,.92); display: flex; flex-direction: column;
     }
     .hem-hdr {
       display: flex; align-items: center; justify-content: space-between; padding: 14px 18px;
-      border-bottom: 1px solid var(--line, #243049); font-size: 14px; font-weight: 650;
+      border-bottom: 1px solid var(--line, #243049); font-size: 14px; font-weight: 650; flex-shrink: 0;
     }
-    .hem-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+    .hem-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; overflow-y: auto; }
     .hem-sec {
       border: 1px solid var(--line, #243049); border-radius: 10px; padding: 12px 14px;
       background: rgba(11,17,32,.48); display: flex; flex-direction: column; gap: 9px;
@@ -95,15 +95,31 @@ function injectExportModalStyles() {
       background: radial-gradient(circle at 30% 25%, #1e293b, #070b14);
       display: flex; align-items: center; justify-content: center;
     }
+    .hem-mat-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 7px; max-height: 156px; overflow-y: auto; padding-right: 2px; scrollbar-width: thin;
+    }
+    .hem-mat-card {
+      display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 8px;
+      background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+    }
+    .hem-mat-thumb {
+      width: 32px; height: 32px; border-radius: 6px; flex-shrink: 0;
+      border: 1px solid rgba(148,163,184,.28); object-fit: cover; background: #1e293b;
+    }
+    .hem-mat-name {
+      flex: 1; min-width: 0; font-size: 11px; font-weight: 550;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink, #e2e8f0);
+    }
     .hem-foot {
       padding: 12px 18px; border-top: 1px solid var(--line, #243049);
-      display: flex; justify-content: flex-end; gap: 8px;
+      display: flex; justify-content: flex-end; gap: 8px; flex-shrink: 0;
     }
   `;
   document.head.appendChild(st);
 }
 
-export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene' } = {}) {
+export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene', materials = [] } = {}) {
   injectExportModalStyles();
   const [loadingVids, contentVids] = await Promise.all([
     listMediaItems('loading_videos').catch(() => []),
@@ -112,6 +128,8 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
 
   return new Promise(resolve => {
     let pickedFileHandle = null;
+    const excludedMatIds = new Set();
+    const matList = Array.isArray(materials) ? materials : [];
     const back = document.createElement('div');
     back.className = 'hem-back';
     back.innerHTML = `
@@ -194,6 +212,16 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
               <div class="hem-preview-btn-box" data-btn-preview></div>
             </div>
           </div>
+
+          <!-- Section 5: Exported Materials (Per-export removal only) -->
+          <div class="hem-sec">
+            <div class="hem-row" style="justify-content:space-between">
+              <div class="hem-sec-t">5. Exported Materials <span data-mat-count style="font-weight:500;color:var(--muted,#94a3b8)"></span></div>
+              <button type="button" class="rs-btn" data-mat-restore style="padding:3px 9px;font-size:11px" hidden>Restore All</button>
+            </div>
+            <div style="font-size:11px;color:var(--muted,#94a3b8)">Materials packaged with this HTML export. Click × to exclude a material from <b>this export only</b> (other exports keep it).</div>
+            <div class="hem-mat-grid" data-mat-grid></div>
+          </div>
         </div>
         <div class="hem-foot">
           <button type="button" class="rs-btn" data-cancel>Cancel</button>
@@ -214,6 +242,39 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
     const btnStyleSel = back.querySelector('[data-btn-style]');
     const btnPosSel = back.querySelector('[data-btn-pos]');
     const btnPrev = back.querySelector('[data-btn-preview]');
+    const matGrid = back.querySelector('[data-mat-grid]');
+    const matCountEl = back.querySelector('[data-mat-count]');
+    const matRestoreBtn = back.querySelector('[data-mat-restore]');
+
+    function renderMaterialsGrid() {
+      const kept = matList.filter(m => !excludedMatIds.has(m.id));
+      matCountEl.textContent = `(${kept.length} of ${matList.length})`;
+      matRestoreBtn.hidden = excludedMatIds.size === 0;
+      matGrid.innerHTML = '';
+      if (!kept.length) {
+        matGrid.innerHTML = `<div style="grid-column:1/-1;font-size:11px;color:var(--muted,#94a3b8);padding:4px 0">${matList.length ? 'All materials excluded for this export.' : 'No scene materials detected yet.'}</div>`;
+        return;
+      }
+      for (const m of kept) {
+        const card = document.createElement('div');
+        card.className = 'hem-mat-card';
+        const thumbHtml = m.thumbUrl
+          ? `<img class="hem-mat-thumb" src="${m.thumbUrl}" alt="">`
+          : `<div class="hem-mat-thumb" style="background:${m.color || '#475569'}"></div>`;
+        card.innerHTML = `
+          ${thumbHtml}
+          <span class="hem-mat-name" title="${m.name.replace(/"/g, '&quot;')}">${m.name.replace(/</g, '&lt;')}</span>
+          <button type="button" class="rs-icon-btn" data-rm-mat title="Exclude from this export only" style="width:22px;height:22px">×</button>
+        `;
+        card.querySelector('[data-rm-mat]').onclick = () => {
+          excludedMatIds.add(m.id);
+          renderMaterialsGrid();
+        };
+        matGrid.appendChild(card);
+      }
+    }
+    matRestoreBtn.onclick = () => { excludedMatIds.clear(); renderMaterialsGrid(); };
+    renderMaterialsGrid();
 
     function updateUiPreview() {
       const t = UI_THEMES[themeSel.value] || UI_THEMES.glassDark;
@@ -283,12 +344,13 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
         buttonLabel: btnLabelInp.value.trim() || '▶ Watch Video',
         buttonStyle: btnStyleSel.value,
         buttonPosition: btnPosSel.value,
+        exportedMaterials: matList.filter(m => !excludedMatIds.has(m.id)),
       });
     };
   });
 }
 
-// Injects selected UI Theme, Looping Video Loading Screen (+ Enter Website button),
+// Injects selected UI Theme, Exported Materials catalog, Looping Video Loading Screen (+ Enter Website button),
 // and optional Content Video Button into the exported standalone HTML string!
 export async function applyHtmlExportCustomizations(html, opts) {
   if (!opts) return html;
@@ -299,6 +361,12 @@ export async function applyHtmlExportCustomizations(html, opts) {
   }
 
   let extraBody = '';
+
+  // 5. Exported Materials catalog (packaged with exported HTML for Client Editor)
+  if (Array.isArray(opts.exportedMaterials) && opts.exportedMaterials.length) {
+    const safeJson = JSON.stringify(opts.exportedMaterials).replace(/</g, '\\u003c');
+    extraBody += `\n<script id="rta-exported-materials">window.__RTA_EXPORTED_MATERIALS__=${safeJson};</script>`;
+  }
 
   // 3. Video Loading Screen (loops while scene loads in background, then shows Enter Website button)
   if (opts.loadingMode === 'video' && opts.loadingVideoId) {

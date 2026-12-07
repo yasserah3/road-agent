@@ -1650,12 +1650,54 @@ export function createRenderStudio(THREE, {
       }
       exportCanvas.toBlob(blob => {
         if (!blob) return;
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
         const tag = upscaleTo4k || outW >= 3840 ? '4k' : 'photo';
-        a.download = `road_agent_${tag}_${Date.now()}.png`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        const imgName = `${title} (${camData === 'viewport' ? 'Viewport' : camData.name})`;
+        const fileName = `road_agent_${tag}_${Date.now()}.png`;
+        const mb = (blob.size / (1024 * 1024)).toFixed(2);
+
+        const backdrop = document.createElement('div');
+        backdrop.className = 'rs-backdrop';
+        backdrop.innerHTML = `
+          <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Save Rendered Image">
+            <div class="rs-m-hdr">
+              <div class="rs-m-title"><span class="rs-dot"></span><span>Save Rendered Image</span></div>
+              <button type="button" class="rs-icon-btn" data-close>×</button>
+            </div>
+            <div class="rs-m-body" style="padding:16px;gap:12px">
+              <div style="font-size:12.5px;color:var(--muted,#94a3b8);line-height:1.5">
+                <strong style="color:var(--ink,#e2e8f0)">${imgName.replace(/</g, '&lt;')}</strong>
+                · ${outW}×${outH} · ${mb} MB
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <button type="button" class="rs-btn primary" data-is-sys>Save to System (Add to Image Edit Active Tab)</button>
+                <button type="button" class="rs-btn" data-is-pc>Save to PC (Explorer + Add to Image Edit)</button>
+                <button type="button" class="rs-btn" data-is-both>Save Both (System &amp; PC)</button>
+              </div>
+            </div>
+          </div>
+        `;
+        document.body.appendChild(backdrop);
+        const close = () => backdrop.remove();
+        backdrop.querySelector('[data-close]').onclick = close;
+
+        const sendToImageEdit = async () => {
+          const saved = await saveMediaItem({
+            bucket: 'system_images',
+            name: imgName,
+            mime: 'image/png',
+            width: outW,
+            height: outH,
+            blob,
+          });
+          window.dispatchEvent(new CustomEvent('rta-image-edit-add', { detail: { item: saved } }));
+        };
+        const savePc = async () => {
+          await saveBlobToPc(blob, fileName, { 'image/png': ['.png'] });
+        };
+
+        backdrop.querySelector('[data-is-sys]').onclick = async () => { await sendToImageEdit(); close(); };
+        backdrop.querySelector('[data-is-pc]').onclick = async () => { await savePc(); await sendToImageEdit(); close(); };
+        backdrop.querySelector('[data-is-both]').onclick = async () => { await sendToImageEdit(); await savePc(); close(); };
       }, 'image/png');
     };
 
