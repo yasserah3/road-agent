@@ -1049,8 +1049,8 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     return null;
   };
 
-  const NON_ROAD_SURFACE_RE = /\b(sidewalk|sidewalks|kerb|kerbs|curb|curbs|block|blocks|grass|lawn|turf|garden|park|median|medians|island|islands|paving|pavement|terrain|ground|plaza|walkway|footpath|courtyard|lot|parcel|building|wall|roof)\b/i;
-  const OVERHEAD_ASSET_RE = /\b(foliage|palm|tree|trees|bush|bushes|plant|plants|lamp|lamps|light|pole|sign|signs|car|cars|vehicle|traffic|bench|trash|bin|person|people|cloud|rain|sky|star)\b/i;
+  const NON_ROAD_SURFACE_RE = /\b(sidewalk|sidewalks|kerb|kerbs|curb|curbs|block|blocks|grass|lawn|turf|garden|park|median|medians|island|islands|paving|pavement|pavet|paver|pavers|terrain|ground|plaza|walkway|footpath|footway|courtyard|lot|parcel|building|wall|roof|divider|roundabout|planter|barrier|bollard|kiosk|fountain|statue|monument|fence|railing|stairs|step|deck|terrace)\b/i;
+  const PASSABLE_OVERLAY_RE = /\b(foliage|palm|tree|trees|bush|bushes|plant|plants|lamp|lamps|street_lamps|traffic_signs|sign|signs|car|cars|vehicle|traffic|person|people|cloud|rain|sky|star|crosswalk|marking|markings|zebra|line|lines|decal|decals)\b/i;
   const isNonRoadMaterial = mat => {
     if (!mat) return false;
     if (NON_ROAD_SURFACE_RE.test(mat.name || '')) return true;
@@ -1058,7 +1058,10 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     if (!mat.map && mat.color && mat.color.g > mat.color.r * 1.14 && mat.color.g > mat.color.b * 1.14 && mat.color.g > 0.12) return true;
     return false;
   };
-  const isOverheadOrSmallAsset = node => {
+  // Only exempt foliage canopies, moving/parked cars, street lamp poles/arms, traffic signs, and road decals/markings.
+  // Any solid raised object on the street (pavement, island, median, planter, wall, barrier, environment/street structure)
+  // MUST be treated as an obstacle so the route never crosses over it!
+  const isPassableStreetOverlay = node => {
     let cur = node;
     while (cur && cur !== scene) {
       if (cur.userData?.rta_foliage || cur.userData?.webSelectionOverlay || cur.userData?.rta_runtime) return true;
@@ -1066,16 +1069,17 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       if (ro) {
         const role = String(ro.scene_role || ro.kind || '').toLowerCase();
         const grp = String(ro.object_group || '').toLowerCase();
-        if (role === 'foliage' || role === 'asset') return true;
-        if (OVERHEAD_ASSET_RE.test(grp)) return true;
+        if (role === 'foliage') return true;
+        if (grp === 'cars' || grp === 'street_lamps' || grp === 'traffic_signs') return true;
+        if (PASSABLE_OVERLAY_RE.test(grp)) return true;
       }
-      if (OVERHEAD_ASSET_RE.test(cur.name || '')) return true;
+      if (PASSABLE_OVERLAY_RE.test(cur.name || '')) return true;
       cur = cur.parent;
     }
     return false;
   };
   const isStreetLayoutMesh = mesh => {
-    // Never classify explicit block/sidewalk/grass/curb/median sub-meshes as drivable streets
+    // Never classify explicit block/sidewalk/grass/curb/median/island/pavement sub-meshes as drivable streets
     if (NON_ROAD_SURFACE_RE.test(mesh.name || '') && !/street|road|asphalt|lane|avenue|boulevard/i.test(mesh.name || '')) return 0;
     if (!Array.isArray(mesh.material) && isNonRoadMaterial(mesh.material) && !/street|road|asphalt/i.test(mesh.material?.name || '')) return 0;
     let cur = mesh;
@@ -1395,13 +1399,16 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     const rows = Math.max(8, Math.ceil(spanZ / cell) + 1);
     const walkable = new Uint8Array(cols * rows);
     const heightY = new Float32Array(cols * rows);
+    const streetMinY = new Float32Array(cols * rows);
+    const streetMaxY = new Float32Array(cols * rows);
     const minX = bounds.min.x, minZ = bounds.min.z;
 
     const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
     const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
+    const instMat = new THREE.Matrix4(), worldInstMat = new THREE.Matrix4();
 
     // Shared tight triangle rasterizer (exact barycentric test — no bloated padding across blocks)
-    const rasterizeTri = (a, b, c, requireUpward, onCell) => {
+    const rasterizeTri = (a, b, c, requireUpward, onCell, coverEdges = false) => {
       if (requireUpward) {
         e1.subVectors(b, a);
         e2.subVectors(c, a);
@@ -1412,6 +1419,29 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       const triMinX = Math.min(a.x, b.x, c.x), triMaxX = Math.max(a.x, b.x, c.x);
       const triMinZ = Math.min(a.z, b.z, c.z), triMaxZ = Math.max(a.z, b.z, c.z);
       if (triMaxX < minX || triMinX > minX + cols * cell || triMaxZ < minZ || triMinZ > minZ + rows * cell) return;
+      const triMinY = Math.min(a.y, b.y, c.y), triMaxY = Math.max(a.y, b.y, c.y);
+
+      if (coverEdges) {
+        // Supercover triangle edges so thin raised curbs, median dividers, fences, and narrow islands
+        // (< 1 cell wide) can NEVER slip between grid cell centers!
+        const stepEdge = (p0, p1) => {
+          const dist = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+          const steps = Math.max(1, Math.ceil(dist / (cell * 0.45)));
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            const ex = p0.x + (p1.x - p0.x) * t;
+            const ey = p0.y + (p1.y - p0.y) * t;
+            const ez = p0.z + (p1.z - p0.z) * t;
+            const gx = Math.floor((ex - minX) / cell);
+            const gz = Math.floor((ez - minZ) / cell);
+            if (gx >= 0 && gx < cols && gz >= 0 && gz < rows) {
+              onCell(gx + gz * cols, ey, triMinY, triMaxY);
+            }
+          }
+        };
+        stepEdge(a, b); stepEdge(b, c); stepEdge(c, a);
+      }
+
       const tx0 = Math.max(0, Math.floor((triMinX - minX) / cell));
       const tx1 = Math.min(cols - 1, Math.floor((triMaxX - minX) / cell));
       const tz0 = Math.max(0, Math.floor((triMinZ - minZ) / cell));
@@ -1430,7 +1460,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
           const v = (d0x * qz - qx * d0z) * invD;
           if (u >= -0.002 && v >= -0.002 && (u + v) <= 1.002) {
             const triY = a.y + u * (b.y - a.y) + v * (c.y - a.y);
-            onCell(gx + gz * cols, triY);
+            onCell(gx + gz * cols, triY, triMinY, triMaxY);
           }
         }
       }
@@ -1445,21 +1475,44 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       const count = rangeCount != null ? Math.min(rangeCount, totalVerts - start) : (totalVerts - start);
       const triCount = Math.floor(count / 3);
       if (triCount <= 0) return;
-      const step = triCount > 80000 ? Math.ceil(triCount / 80000) : 1;
-      for (let t = 0; t < triCount; t += step) {
-        const base = start + t * 3;
-        const i0 = index ? index.getX(base) : base;
-        const i1 = index ? index.getX(base + 1) : base + 1;
-        const i2 = index ? index.getX(base + 2) : base + 2;
-        vA.fromBufferAttribute(pos, i0).applyMatrix4(m.matrixWorld);
-        vB.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
-        vC.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
-        cb(vA, vB, vC);
+      const instCount = m.isInstancedMesh ? Math.min(m.count || 0, 2000) : 1;
+      const budget = Math.max(1, Math.floor(80000 / Math.max(1, instCount)));
+      const step = triCount > budget ? Math.ceil(triCount / budget) : 1;
+      for (let inst = 0; inst < instCount; inst++) {
+        let mat = m.matrixWorld;
+        if (m.isInstancedMesh) {
+          m.getMatrixAt(inst, instMat);
+          worldInstMat.multiplyMatrices(m.matrixWorld, instMat);
+          mat = worldInstMat;
+        }
+        for (let t = 0; t < triCount; t += step) {
+          const base = start + t * 3;
+          const i0 = index ? index.getX(base) : base;
+          const i1 = index ? index.getX(base + 1) : base + 1;
+          const i2 = index ? index.getX(base + 2) : base + 2;
+          vA.fromBufferAttribute(pos, i0).applyMatrix4(mat);
+          vB.fromBufferAttribute(pos, i1).applyMatrix4(mat);
+          vC.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+          cb(vA, vB, vC);
+        }
       }
     };
 
     // Pass 1: Rasterize drivable street surfaces (splitting out non-road material sub-groups if combined)
     const inlineBlockerGroups = [];
+    const markStreetCell = (idx, y) => {
+      if (!walkable[idx]) {
+        walkable[idx] = 1;
+        heightY[idx] = y;
+        streetMinY[idx] = y;
+        streetMaxY[idx] = y;
+      } else {
+        if (y < streetMinY[idx]) streetMinY[idx] = y;
+        if (y > streetMaxY[idx]) streetMaxY[idx] = y;
+        // Keep the base street plane height (lowest surface) so overlapping raised slabs above it get detected!
+        if (y < heightY[idx]) heightY[idx] = y;
+      }
+    };
     for (const m of streetMeshes) {
       const mats = Array.isArray(m.material) ? m.material : null;
       const groups = mats && Array.isArray(m.geometry.groups) && m.geometry.groups.length ? m.geometry.groups : null;
@@ -1471,66 +1524,71 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
             continue;
           }
           iterMeshTris(m, g.start, g.count, (a, b, c) => {
-            rasterizeTri(a, b, c, true, (idx, y) => {
-              if (!walkable[idx] || y > heightY[idx]) heightY[idx] = y;
-              walkable[idx] = 1;
-            });
+            rasterizeTri(a, b, c, true, markStreetCell, false);
           });
         }
       } else {
         iterMeshTris(m, 0, null, (a, b, c) => {
-          rasterizeTri(a, b, c, true, (idx, y) => {
-            if (!walkable[idx] || y > heightY[idx]) heightY[idx] = y;
-            walkable[idx] = 1;
-          });
+          rasterizeTri(a, b, c, true, markStreetCell, false);
         });
       }
     }
 
-    // Bridge only sub-cell triangulation seams BEFORE obstacle carving (so blocks/medians are never bridged!)
+    // Bridge only sub-cell triangulation seams BEFORE obstacle carving (so blocks/medians/islands are never bridged!)
     const preWalk = new Uint8Array(walkable);
     for (let gz = 1; gz < rows - 1; gz++) {
       for (let gx = 1; gx < cols - 1; gx++) {
         const idx = gx + gz * cols;
         if (preWalk[idx]) continue;
-        if ((preWalk[idx - 1] && preWalk[idx + 1] && preWalk[idx - cols] && preWalk[idx + cols])) {
+        if (preWalk[idx - 1] && preWalk[idx + 1] && preWalk[idx - cols] && preWalk[idx + cols]) {
           walkable[idx] = 1;
-          heightY[idx] = (heightY[idx - 1] + heightY[idx + 1] + heightY[idx - cols] + heightY[idx + cols]) * 0.25;
+          const avg = (heightY[idx - 1] + heightY[idx + 1] + heightY[idx - cols] + heightY[idx + cols]) * 0.25;
+          heightY[idx] = streetMinY[idx] = streetMaxY[idx] = avg;
         }
       }
     }
 
-    // Pass 2: Top-down surface occlusion & building footprint carving.
-    // Any raised city block, grass plot, sidewalk/paving slab, median strip, or building sitting
-    // ON TOP OF the street mesh is carved out so routes NEVER cut across blocks or buildings!
+    // Pass 2: Universal top-down obstacle & overlapping raised-object carving.
+    // Even if the street is a single flat plane, ANY raised object overlapping it — pavement,
+    // sidewalk, traffic island, median, curb, planter, barrier, wall, environment prop, building,
+    // or a raised slab inside the street mesh itself — is carved out so the route NEVER crosses over it!
     let streetCountBeforeCarve = 0;
     for (let i = 0; i < walkable.length; i++) if (walkable[i]) streetCountBeforeCarve++;
     if (!streetCountBeforeCarve) return null;
 
     const carved = new Uint8Array(walkable);
-    const carveCell = (idx, triY, isBuilding, explicitNonRoad) => {
+
+    // 2a. Carve overlapping raised slabs sitting 3cm..2.5m directly above a flat street plane inside streetMeshes itself
+    for (let i = 0; i < carved.length; i++) {
+      if (!carved[i]) continue;
+      const dy = streetMaxY[i] - streetMinY[i];
+      if (dy >= 0.03 && dy <= 2.5) carved[i] = 0;
+    }
+
+    // 2b. Carve any non-street object resting on or raised above the street surface (ignoring high overhead spans > 2.2m above road)
+    const carveCell = (idx, triY, triMinY, triMaxY, isBuilding, explicitNonRoad) => {
       if (!carved[idx]) return;
       const sy = heightY[idx];
       if (isBuilding) {
-        if (triY >= sy - 2.0 && triY <= sy + 35.0) carved[idx] = 0;
+        if (triMinY <= sy + 6.0 && triMaxY >= sy - 2.0) carved[idx] = 0;
       } else if (explicitNonRoad) {
-        if (triY >= sy - 0.02 && triY <= sy + 3.5) carved[idx] = 0;
+        if (triMinY <= sy + 2.2 && triMaxY >= sy - 0.02) carved[idx] = 0;
       } else {
-        // Any non-street flat surface raised >= 1.5 cm above the asphalt (e.g. grass block, sidewalk, median, curb)
-        if (triY > sy + 0.015 && triY <= sy + 3.5) carved[idx] = 0;
+        // ANY raised geometry overlapping the street (>= 1.5 cm above the road, grounded within 2.2 m of road)
+        if (triMinY <= sy + 2.2 && triMaxY > sy + 0.015) carved[idx] = 0;
       }
     };
 
     for (const bg of inlineBlockerGroups) {
       iterMeshTris(bg.mesh, bg.start, bg.count, (a, b, c) => {
-        rasterizeTri(a, b, c, true, (idx, y) => carveCell(idx, y, false, true));
+        rasterizeTri(a, b, c, false, (idx, y, yMin, yMax) => carveCell(idx, y, yMin, yMax, false, true), true);
       });
     }
 
     const tmpBox = new THREE.Box3();
     for (const m of allVisibleMeshes) {
       if (streetMeshSet.has(m)) continue;
-      if (isOverheadOrSmallAsset(m)) continue;
+      if (isPassableStreetOverlay(m)) continue;
       if (m.name === 'ground' && m.geometry?.type === 'CircleGeometry') continue;
       tmpBox.setFromObject(m);
       if (tmpBox.isEmpty()) continue;
@@ -1547,15 +1605,17 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
         (!Array.isArray(m.material) && isNonRoadMaterial(m.material))
       );
 
+      // Rasterize ALL triangle orientations + triangle edges so thin raised curbs, islands, medians,
+      // pavements, walls, and barriers over a flat street plane are 100% carved out!
       iterMeshTris(m, 0, null, (a, b, c) => {
-        rasterizeTri(a, b, c, !isBldg, (idx, y) => carveCell(idx, y, isBldg, explicitNonRoad));
+        rasterizeTri(a, b, c, false, (idx, y, yMin, yMax) => carveCell(idx, y, yMin, yMax, isBldg, explicitNonRoad), true);
       });
     }
 
     let streetCountAfterCarve = 0;
     for (let i = 0; i < carved.length; i++) if (carved[i]) streetCountAfterCarve++;
-    // Apply carving as long as it leaves open streets (>= 2% of pre-carve street cells)
-    if (streetCountAfterCarve >= Math.max(8, Math.floor(streetCountBeforeCarve * 0.02))) {
+    // Apply carving as long as it leaves open streets (>= 1% of pre-carve street cells)
+    if (streetCountAfterCarve >= Math.max(8, Math.floor(streetCountBeforeCarve * 0.01))) {
       walkable.set(carved);
     }
 
