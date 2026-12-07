@@ -274,7 +274,7 @@
     }
     const isPaneOpen = id => {
       const p = document.getElementById(id);
-      return !!(p && !p.hidden && p.offsetParent !== null);
+      return !!(p && !p.hidden && (p.offsetParent !== null || getComputedStyle(p).display === 'contents'));
     };
     if (isPaneOpen('pane-videoedit') || isPaneOpen('pane-create') || isPaneOpen('pane-imageedit')) {
       return;
