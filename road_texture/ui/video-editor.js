@@ -392,6 +392,11 @@ function injectStyles() {
     .ve-tl-clip.v { background: linear-gradient(135deg, rgba(79,70,229,.78), rgba(14,116,144,.75)); color: #fff; }
     .ve-tl-clip.a { background: linear-gradient(135deg, rgba(5,150,105,.75), rgba(13,148,136,.72)); color: #ecfdf5; border-color: rgba(52,211,153,.55); }
     .ve-tl-clip.sel { outline: 2px solid #22d3ee; outline-offset: -1px; z-index: 4; }
+    .ve-tl-clip.muted { opacity: 0.42; filter: grayscale(0.75); border-style: dashed; }
+    .ve-tl-marquee {
+      position: absolute; border: 1.5px solid #22d3ee; background: rgba(34,211,238,.16);
+      pointer-events: none; z-index: 20; border-radius: 3px;
+    }
     .ve-tl-playhead {
       position: absolute; top: 0; bottom: 0; width: 2px; background: #f43f5e;
       z-index: 10; pointer-events: none;
@@ -454,6 +459,7 @@ function initVideoEditor() {
   let activeTimelineId = timelines[0].id;
   let mediaAssets = []; // { id, source:'system'|'import', name, kind:'video'|'audio', mime, width, height, fps, duration, url, videoEl, audioEl, blob }
   let selectedClipId = null;
+  let selectedClipIds = new Set();
   let activeTool = 'select'; // 'select' | 'blade' | 'trim' | 'slip'
   let snapEnabled = true;
   let linkVA = true;
@@ -1080,7 +1086,8 @@ function initVideoEditor() {
   }
 
   function drawCompositeAtTime(ctx, w, h, tl, t, isLivePlay = false) {
-    const activeClips = tl.clips.filter(c => c.kind === 'video' && t >= c.start && t < c.start + c.duration);
+    const mutedTrackIds = new Set((tl.videoTracks || []).filter(tr => tr.muted).map(tr => tr.id));
+    const activeClips = tl.clips.filter(c => c.kind === 'video' && !c.muted && !mutedTrackIds.has(c.trackId) && t >= c.start && t < c.start + c.duration);
     if (!activeClips.length) {
       ctx.save();
       ctx.fillStyle = tl.bgColor || '#050810';
@@ -2097,46 +2104,284 @@ function initVideoEditor() {
         });
       });
 
-      // Render clips on their tracks
+      // Sync vertical scroll between track headers (V1..Vn / A1..An) and lanes
+      const hdrsEl = body.querySelector('.ve-tl-headers');
+      const lanesWrap = body.querySelector('[data-lanes]');
+      if (hdrsEl && lanesWrap) {
+        lanesWrap.addEventListener('scroll', () => { hdrsEl.scrollTop = lanesWrap.scrollTop; });
+      }
+
+      // Helper: find the linked partner clip (video <-> audio)
+      const findLinkedPartner = clip => {
+        if (!clip) return null;
+        if (clip.linkedTo) return tl.clips.find(c => c.id === clip.linkedTo) || null;
+        return tl.clips.find(c => c.linkedTo === clip.id) || null;
+      };
+
+      const toggleMuteClips = clipsToToggle => {
+        if (!clipsToToggle.length) return;
+        const anyUnmuted = clipsToToggle.some(c => c.kind === 'audio' ? !c.audio?.muted : !c.muted);
+        for (const c of clipsToToggle) {
+          if (c.kind === 'audio') {
+            c.audio = c.audio || defaultAudioSettings();
+            c.audio.muted = anyUnmuted;
+            c.muted = anyUnmuted;
+          } else {
+            c.muted = anyUnmuted;
+          }
+        }
+        renderPanel('timeline');
+        renderPanel('audio');
+        renderPanel('inspector');
+        renderPreviewFrame();
+        setStatus(`${anyUnmuted ? 'Muted' : 'Unmuted'} ${clipsToToggle.length} clip(s).`);
+      };
+
+      const openClipContextMenu = (clip, clientX, clientY) => {
+        closeMenus();
+        const partner = findLinkedPartner(clip);
+        const isAudio = clip.kind === 'audio';
+        const isMuted = isAudio ? !!(clip.audio?.muted || clip.muted) : !!clip.muted;
+        const multiCount = selectedClipIds.size > 1 && selectedClipIds.has(clip.id) ? selectedClipIds.size : 0;
+
+        const menu = document.createElement('div');
+        menu.className = 've-dropdown';
+        menu.style.left = Math.min(window.innerWidth - 250, clientX) + 'px';
+        menu.style.top = Math.min(window.innerHeight - 280, clientY) + 'px';
+        menu.innerHTML = `
+          <button type="button" class="ve-dd-item" data-cm="mute"><span>${isMuted ? '🔊 Unmute' : '🔇 Mute'} ${isAudio ? 'Audio' : 'Clip'}</span><small>M</small></button>
+          <button type="button" class="ve-dd-item" data-cm="split"><span>✂ Split at Playhead</span></button>
+          <button type="button" class="ve-dd-item" data-cm="dup"><span>⧉ Duplicate ${isAudio ? 'Audio' : 'Clip'}</span></button>
+          ${partner ? `<button type="button" class="ve-dd-item" data-cm="unlink"><span>⛓‍💥 Unlink ${isAudio ? 'from Video' : 'Audio'}</span></button>` : ''}
+          <div class="ve-dd-div"></div>
+          <button type="button" class="ve-dd-item" data-cm="del-only" style="color:#fca5a5"><span>🗑 Delete ${isAudio ? 'Audio Only' : 'Video Clip Only'}</span><small>Del</small></button>
+          ${partner ? `<button type="button" class="ve-dd-item" data-cm="del-both" style="color:#f87171"><span>🗑 Delete ${isAudio ? 'Audio + Linked Video' : 'Clip + Linked Audio'}</span></button>` : ''}
+          ${multiCount ? `<div class="ve-dd-div"></div><button type="button" class="ve-dd-item" data-cm="del-multi" style="color:#f87171"><span>🗑 Delete All ${multiCount} Selected</span><small>Del</small></button>` : ''}
+        `;
+        document.body.appendChild(menu);
+        activeMenuEl = menu;
+
+        menu.querySelector('[data-cm="mute"]').onclick = () => {
+          closeMenus();
+          const list = multiCount ? tl.clips.filter(c => selectedClipIds.has(c.id)) : [clip];
+          toggleMuteClips(list);
+        };
+        menu.querySelector('[data-cm="split"]').onclick = () => {
+          closeMenus();
+          splitSpecificClip(clip, playhead);
+        };
+        menu.querySelector('[data-cm="dup"]').onclick = () => {
+          closeMenus();
+          const copy = structuredClone(clip);
+          copy.id = uid('cl');
+          copy.linkedTo = null;
+          copy.start = Number((clip.start + clip.duration + 0.1).toFixed(2));
+          tl.clips.push(copy);
+          selectedClipId = copy.id;
+          selectedClipIds = new Set([copy.id]);
+          renderAllPanels();
+          renderPreviewFrame();
+        };
+        const unlinkBtn = menu.querySelector('[data-cm="unlink"]');
+        if (unlinkBtn) unlinkBtn.onclick = () => {
+          closeMenus();
+          if (clip.linkedTo) clip.linkedTo = null;
+          if (partner && partner.linkedTo === clip.id) partner.linkedTo = null;
+          setStatus(`Unlinked "${clip.name}".`);
+        };
+        menu.querySelector('[data-cm="del-only"]').onclick = () => {
+          closeMenus();
+          if (partner && partner.linkedTo === clip.id) partner.linkedTo = null;
+          tl.clips = tl.clips.filter(c => c.id !== clip.id);
+          selectedClipIds.delete(clip.id);
+          if (selectedClipId === clip.id) selectedClipId = [...selectedClipIds][0] || null;
+          renderAllPanels();
+          renderPreviewFrame();
+        };
+        const delBothBtn = menu.querySelector('[data-cm="del-both"]');
+        if (delBothBtn) delBothBtn.onclick = () => {
+          closeMenus();
+          const ids = new Set([clip.id, partner.id]);
+          tl.clips = tl.clips.filter(c => !ids.has(c.id));
+          ids.forEach(id => selectedClipIds.delete(id));
+          if (ids.has(selectedClipId)) selectedClipId = [...selectedClipIds][0] || null;
+          renderAllPanels();
+          renderPreviewFrame();
+        };
+        const delMultiBtn = menu.querySelector('[data-cm="del-multi"]');
+        if (delMultiBtn) delMultiBtn.onclick = () => {
+          closeMenus();
+          deleteSelectedClip();
+        };
+      };
+
+      // Marquee drag on empty lane area to multi-select clips (and click empty lane to clear)
+      if (lanesWrap) {
+        lanesWrap.addEventListener('pointerdown', e => {
+          if (e.button !== 0 || e.target.closest('.ve-tl-clip, .ve-tl-ruler, .ve-tl-out-handle')) return;
+          const rect = lanesWrap.getBoundingClientRect();
+          const sx = e.clientX - rect.left + lanesWrap.scrollLeft;
+          const sy = e.clientY - rect.top + lanesWrap.scrollTop;
+          const box = document.createElement('div');
+          box.className = 've-tl-marquee';
+          box.style.left = sx + 'px';
+          box.style.top = sy + 'px';
+          box.style.width = '0px';
+          box.style.height = '0px';
+          let dragged = false;
+
+          const onMove = ev => {
+            const cx = ev.clientX - rect.left + lanesWrap.scrollLeft;
+            const cy = ev.clientY - rect.top + lanesWrap.scrollTop;
+            if (!dragged && Math.hypot(cx - sx, cy - sy) > 4) {
+              dragged = true;
+              lanesWrap.appendChild(box);
+            }
+            if (!dragged) return;
+            const x1 = Math.min(sx, cx), y1 = Math.min(sy, cy);
+            const w = Math.abs(cx - sx), h = Math.abs(cy - sy);
+            box.style.left = x1 + 'px';
+            box.style.top = y1 + 'px';
+            box.style.width = w + 'px';
+            box.style.height = h + 'px';
+          };
+          const onUp = ev => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            if (dragged) {
+              const bRect = box.getBoundingClientRect();
+              box.remove();
+              if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey) selectedClipIds.clear();
+              body.querySelectorAll('.ve-tl-clip').forEach(ce => {
+                const cr = ce.getBoundingClientRect();
+                const hit = !(cr.right < bRect.left || cr.left > bRect.right || cr.bottom < bRect.top || cr.top > bRect.bottom);
+                if (hit && ce.dataset.clipId) selectedClipIds.add(ce.dataset.clipId);
+              });
+              selectedClipId = [...selectedClipIds][selectedClipIds.size - 1] || null;
+            } else if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+              selectedClipIds.clear();
+              selectedClipId = null;
+            }
+            body.querySelectorAll('.ve-tl-clip').forEach(ce => ce.classList.toggle('sel', selectedClipIds.has(ce.dataset.clipId)));
+            renderPanel('inspector');
+            renderPanel('color');
+            renderPanel('audio');
+            renderPanel('editTools');
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+      }
+
+      // Render clips on their tracks (supports vertical cross-layer dragging, multi-select, mute visual, and right-click menu)
       for (const clip of tl.clips) {
         const lane = body.querySelector(`[data-lane="${clip.trackId}"]`);
         if (!lane) continue;
+        const isMuted = clip.kind === 'audio' ? !!(clip.audio?.muted || clip.muted) : !!clip.muted;
+        const isSel = selectedClipIds.has(clip.id) || clip.id === selectedClipId;
+        if (isSel) selectedClipIds.add(clip.id);
+
         const el = document.createElement('div');
-        el.className = `ve-tl-clip ${clip.kind === 'audio' ? 'a' : 'v'} ${clip.id === selectedClipId ? 'sel' : ''}`;
+        el.className = `ve-tl-clip ${clip.kind === 'audio' ? 'a' : 'v'}${isSel ? ' sel' : ''}${isMuted ? ' muted' : ''}`;
+        el.dataset.clipId = clip.id;
         el.style.left = `${Math.round(clip.start * pxPerSec)}px`;
         el.style.width = `${Math.max(24, Math.round(clip.duration * pxPerSec))}px`;
-        el.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${clip.name.replace(/</g, '&lt;')}</span><span style="opacity:.75;font-size:9.5px">${clip.duration.toFixed(1)}s</span>`;
+        el.title = 'Drag left/right to move in time · Drag up/down across V/A tracks · Ctrl+Click for multi-select · Right-click for options · M to mute · Del to delete';
+        el.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis">${isMuted ? '🔇 ' : ''}${clip.name.replace(/</g, '&lt;')}</span><span style="opacity:.75;font-size:9.5px">${clip.duration.toFixed(1)}s</span>`;
 
-        // Click select OR Blade split OR drag to reposition
-        let dragX0 = null, start0 = 0;
-        el.addEventListener('pointerdown', e => {
+        el.oncontextmenu = e => {
+          e.preventDefault();
           e.stopPropagation();
-          selectedClipId = clip.id;
+          if (!selectedClipIds.has(clip.id)) {
+            selectedClipIds = new Set([clip.id]);
+            selectedClipId = clip.id;
+            body.querySelectorAll('.ve-tl-clip').forEach(x => x.classList.toggle('sel', selectedClipIds.has(x.dataset.clipId)));
+          }
+          openClipContextMenu(clip, e.clientX, e.clientY);
+        };
+
+        // Click select (or Ctrl/Shift multi-select) + Horizontal & Cross-Layer Vertical Drag
+        el.addEventListener('pointerdown', e => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
           if (activeTool === 'blade') {
+            selectedClipId = clip.id;
+            selectedClipIds = new Set([clip.id]);
             const rect = lane.getBoundingClientRect();
             const splitT = (e.clientX - rect.left) / pxPerSec;
             splitSpecificClip(clip, splitT);
             return;
           }
-          dragX0 = e.clientX;
-          start0 = clip.start;
-          el.setPointerCapture?.(e.pointerId);
+          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            if (selectedClipIds.has(clip.id) && selectedClipIds.size > 1) {
+              selectedClipIds.delete(clip.id);
+              selectedClipId = [...selectedClipIds][selectedClipIds.size - 1] || null;
+            } else {
+              selectedClipIds.add(clip.id);
+              selectedClipId = clip.id;
+            }
+          } else {
+            if (!selectedClipIds.has(clip.id)) {
+              selectedClipIds = new Set([clip.id]);
+            }
+            selectedClipId = clip.id;
+          }
+          body.querySelectorAll('.ve-tl-clip').forEach(x => x.classList.toggle('sel', selectedClipIds.has(x.dataset.clipId)));
           renderPanel('inspector');
           renderPanel('color');
           renderPanel('audio');
           renderPanel('editTools');
-          body.querySelectorAll('.ve-tl-clip').forEach(x => x.classList.toggle('sel', x === el));
+
+          const x0 = e.clientX;
+          const movingClips = tl.clips.filter(c => selectedClipIds.has(c.id));
+          const initStarts = new Map(movingClips.map(c => [c.id, c.start]));
+          const clipEls = new Map();
+          body.querySelectorAll('.ve-tl-clip').forEach(node => {
+            if (node.dataset.clipId) clipEls.set(node.dataset.clipId, node);
+          });
+          const sameKindLanes = [...body.querySelectorAll('.ve-tl-lane')].filter(ln => {
+            const tid = ln.dataset.lane || '';
+            return clip.kind === 'audio' ? tid.startsWith('A') : tid.startsWith('V');
+          });
+
+          const onMove = ev => {
+            const dxSec = (ev.clientX - x0) / pxPerSec;
+            const minBase = Math.min(...movingClips.map(c => initStarts.get(c.id) || 0));
+            let clampedDx = Math.max(-minBase, dxSec);
+            // Snap primary clip to playhead
+            if (snapEnabled) {
+              const primaryNext = (initStarts.get(clip.id) || 0) + clampedDx;
+              if (Math.abs(primaryNext - playhead) < 0.25) {
+                clampedDx = playhead - (initStarts.get(clip.id) || 0);
+              }
+            }
+            for (const mc of movingClips) {
+              mc.start = Number(Math.max(0, (initStarts.get(mc.id) || 0) + clampedDx).toFixed(2));
+              const node = clipEls.get(mc.id);
+              if (node) node.style.left = `${Math.round(mc.start * pxPerSec)}px`;
+            }
+
+            // Cross-layer vertical dragging (V1 <-> V2 <-> V3... / A1 <-> A2 <-> A3...)
+            for (const ln of sameKindLanes) {
+              const lr = ln.getBoundingClientRect();
+              if (ev.clientY >= lr.top && ev.clientY <= lr.bottom) {
+                const targetTrack = ln.dataset.lane;
+                if (targetTrack && clip.trackId !== targetTrack) {
+                  clip.trackId = targetTrack;
+                  ln.appendChild(el);
+                }
+                break;
+              }
+            }
+            renderPreviewFrame();
+          };
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
         });
-        el.addEventListener('pointermove', e => {
-          if (dragX0 == null) return;
-          const dx = (e.clientX - dragX0) / pxPerSec;
-          let nextStart = Math.max(0, start0 + dx);
-          if (snapEnabled && Math.abs(nextStart - playhead) < 0.25) nextStart = playhead;
-          clip.start = Number(nextStart.toFixed(2));
-          el.style.left = `${Math.round(clip.start * pxPerSec)}px`;
-          renderPreviewFrame();
-        });
-        el.addEventListener('pointerup', () => { dragX0 = null; });
         lane.appendChild(el);
       }
     }
@@ -2150,11 +2395,13 @@ function initVideoEditor() {
     clip.duration = leftDur;
     const right = structuredClone(clip);
     right.id = uid('cl');
+    right.linkedTo = null;
     right.start = Number(atTime.toFixed(2));
     right.duration = rightDur;
     right.trimIn = Number(((clip.trimIn || 0) + leftDur).toFixed(2));
     tl.clips.push(right);
     selectedClipId = right.id;
+    selectedClipIds = new Set([right.id]);
     renderPanel('timeline');
     renderPreviewFrame();
   }
@@ -2167,11 +2414,20 @@ function initVideoEditor() {
 
   function deleteSelectedClip() {
     const tl = getTL();
-    if (!tl || !selectedClipId) return;
-    tl.clips = tl.clips.filter(c => c.id !== selectedClipId && c.linkedTo !== selectedClipId);
+    if (!tl) return;
+    const ids = new Set(selectedClipIds);
+    if (selectedClipId) ids.add(selectedClipId);
+    if (!ids.size) return;
+    // Clear linkedTo pointers on surviving partner clips
+    for (const c of tl.clips) {
+      if (c.linkedTo && ids.has(c.linkedTo)) c.linkedTo = null;
+    }
+    tl.clips = tl.clips.filter(c => !ids.has(c.id));
+    selectedClipIds.clear();
     selectedClipId = null;
     renderAllPanels();
     renderPreviewFrame();
+    setStatus(`Deleted ${ids.size} clip(s) from timeline.`);
   }
 
   // ---------- Top Menubar Dropdowns (File, Views, Workspace)
@@ -2490,6 +2746,45 @@ function initVideoEditor() {
       syncSystemClips();
       renderPreviewFrame();
     } else if (playing) {
+      togglePlay();
+    }
+  });
+
+  window.addEventListener('keydown', e => {
+    if (root.hidden || root.offsetParent === null) return;
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedClipIds.size > 0 || selectedClipId) {
+        e.preventDefault();
+        deleteSelectedClip();
+      }
+    } else if (e.key === 'm' || e.key === 'M') {
+      const tl = getTL();
+      if (!tl) return;
+      const ids = new Set(selectedClipIds);
+      if (selectedClipId) ids.add(selectedClipId);
+      const targets = tl.clips.filter(c => ids.has(c.id));
+      if (!targets.length) return;
+      e.preventDefault();
+      const anyUnmuted = targets.some(c => c.kind === 'audio' ? !(c.audio?.muted || c.muted) : !c.muted);
+      for (const c of targets) {
+        if (c.kind === 'audio') {
+          c.audio = c.audio || defaultAudioSettings();
+          c.audio.muted = anyUnmuted;
+          c.muted = anyUnmuted;
+        } else {
+          c.muted = anyUnmuted;
+        }
+      }
+      renderPanel('timeline');
+      renderPanel('audio');
+      renderPanel('inspector');
+      renderPreviewFrame();
+      setStatus(`${anyUnmuted ? 'Muted' : 'Unmuted'} ${targets.length} selected clip(s).`);
+    } else if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
       togglePlay();
     }
   });
