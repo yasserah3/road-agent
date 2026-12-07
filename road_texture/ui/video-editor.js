@@ -1004,19 +1004,50 @@ function initVideoEditor() {
   async function renderAndExportTimeline(mode) {
     const tl = getTL();
     if (!tl) return;
-    const totalDur = getTimelineDuration(tl);
+    if (playing) togglePlay();
+    const totalDur = Math.max(1, getTimelineDuration(tl));
     const fps = tl.fps || 30;
     const width = Math.min(1920, tl.width || 1920);
     const height = Math.min(1080, tl.height || 1080);
+
+    // Pre-seek all video clips to their starting trimIn and wait for readyState >= 2 so frame 0 is NEVER black
+    setStatus(`Preparing "${tl.name}" (${width}×${height} @ ${fps}fps, ${totalDur.toFixed(1)}s)…`);
+    const vidClips = tl.clips.filter(c => c.kind === 'video' && !c.muted);
+    const prepPromises = [];
+    for (const c of vidClips) {
+      const asset = mediaAssets.find(m => m.id === c.mediaId);
+      const v = asset?.videoEl;
+      if (!v) continue;
+      v.muted = true;
+      v.pause();
+      const initT = Math.max(0, c.trimIn || 0);
+      prepPromises.push(new Promise(res => {
+        const done = () => res();
+        const timer = setTimeout(done, 1200);
+        const onReady = () => { clearTimeout(timer); res(); };
+        if (Math.abs((v.currentTime || 0) - initT) < 0.04 && v.readyState >= 2) {
+          clearTimeout(timer); res();
+        } else {
+          v.addEventListener('seeked', onReady, { once: true });
+          try { v.currentTime = initT; } catch { clearTimeout(timer); res(); }
+        }
+      }));
+    }
+    await Promise.all(prepPromises);
 
     const recCanvas = document.createElement('canvas');
     recCanvas.width = width;
     recCanvas.height = height;
     const rctx = recCanvas.getContext('2d');
 
+    // Draw frame 0 immediately before starting MediaRecorder
+    drawCompositeAtTime(rctx, width, height, tl, 0, true);
+
     const stream = recCanvas.captureStream(fps);
-    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 20_000_000 });
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8') ? 'video/webm;codecs=vp8' : 'video/webm');
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 18_000_000 });
     const chunks = [];
     recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
 
@@ -1024,18 +1055,63 @@ function initVideoEditor() {
       recorder.onstop = () => resolve(new Blob(chunks, { type: mime }));
     });
 
-    const totalFrames = Math.max(1, Math.min(Math.round(totalDur * fps), fps * 20));
-    recorder.start(500);
-    setStatus(`Rendering "${tl.name}" (${width}×${height} @ ${fps}fps)…`);
+    recorder.start(250);
+    setStatus(`Rendering "${tl.name}" (${width}×${height} @ ${fps}fps)… 0%`);
 
-    for (let f = 0; f < totalFrames; f++) {
-      const t = f / fps;
-      drawCompositeAtTime(rctx, width, height, tl, t);
-      if (f % 10 === 0) {
-        setStatus(`Rendering "${tl.name}"… ${Math.round((f / totalFrames) * 100)}%`);
-        await new Promise(r => setTimeout(r, 12));
-      }
-    }
+    // Real-time rAF capture loop: plays active HTMLVideoElements smoothly so every frame is crisp & decoded (zero black frames!)
+    const activePlayingVids = new Set();
+    await new Promise(resolve => {
+      const startMs = performance.now();
+      let lastPct = -1;
+      const tick = now => {
+        const elapsedSec = (now - startMs) / 1000;
+        const t = Math.min(totalDur, elapsedSec);
+
+        // Start/pause underlying video elements cleanly for clips active at time `t`
+        const curActive = new Set();
+        for (const c of vidClips) {
+          const asset = mediaAssets.find(m => m.id === c.mediaId);
+          const v = asset?.videoEl;
+          if (!v) continue;
+          if (t >= c.start && t < c.start + c.duration) {
+            curActive.add(v);
+            const expectedT = Math.max(0, (c.trimIn || 0) + (t - c.start) * (c.speed || 1));
+            v.playbackRate = c.speed || 1;
+            if (!activePlayingVids.has(v)) {
+              try {
+                if (Math.abs((v.currentTime || 0) - expectedT) > 0.15) v.currentTime = expectedT;
+                v.play().catch(() => {});
+              } catch {}
+              activePlayingVids.add(v);
+            }
+          }
+        }
+        for (const v of [...activePlayingVids]) {
+          if (!curActive.has(v)) {
+            try { v.pause(); } catch {}
+            activePlayingVids.delete(v);
+          }
+        }
+
+        drawCompositeAtTime(rctx, width, height, tl, t, true);
+
+        const pct = Math.min(100, Math.round((t / totalDur) * 100));
+        if (pct !== lastPct && pct % 5 === 0) {
+          lastPct = pct;
+          setStatus(`Rendering "${tl.name}"… ${pct}% (${t.toFixed(1)}s / ${totalDur.toFixed(1)}s)`);
+        }
+
+        if (elapsedSec < totalDur) {
+          requestAnimationFrame(tick);
+        } else {
+          for (const v of activePlayingVids) { try { v.pause(); } catch {} }
+          activePlayingVids.clear();
+          resolve();
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+
     recorder.stop();
     const blob = await donePromise;
 
