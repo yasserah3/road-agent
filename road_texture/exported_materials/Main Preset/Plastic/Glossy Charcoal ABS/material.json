@@ -1,0 +1,19 @@
+{
+  "name": "Glossy Charcoal ABS",
+  "category": "Plastic",
+  "color": "#343942",
+  "roughness": 0.14,
+  "metalness": 0.0,
+  "opacity": 1.0,
+  "transmission": 0.0,
+  "sheen": 0.0,
+  "clearcoat": 0.85,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

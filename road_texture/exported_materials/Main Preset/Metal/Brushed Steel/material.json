@@ -1,0 +1,19 @@
+{
+  "name": "Brushed Steel",
+  "category": "Metal",
+  "color": "#b8c0c8",
+  "roughness": 0.28,
+  "metalness": 0.92,
+  "opacity": 1.0,
+  "transmission": 0.0,
+  "sheen": 0.0,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

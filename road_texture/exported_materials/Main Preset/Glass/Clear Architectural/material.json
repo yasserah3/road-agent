@@ -1,0 +1,19 @@
+{
+  "name": "Clear Architectural",
+  "category": "Glass",
+  "color": "#cfe6f2",
+  "roughness": 0.05,
+  "metalness": 0.05,
+  "opacity": 0.34,
+  "transmission": 0.86,
+  "sheen": 0.0,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

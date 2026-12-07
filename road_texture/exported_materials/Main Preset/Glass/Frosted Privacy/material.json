@@ -1,0 +1,19 @@
+{
+  "name": "Frosted Privacy",
+  "category": "Glass",
+  "color": "#dce7ee",
+  "roughness": 0.42,
+  "metalness": 0.02,
+  "opacity": 0.68,
+  "transmission": 0.45,
+  "sheen": 0.0,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

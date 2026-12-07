@@ -5065,6 +5065,8 @@ from app import web_publish as WP
 WP.register(app,WORK)
 from app import neural_render as NR
 NR.register(app)
+from app import exported_materials as EM
+EM.register(app, ROOT / "exported_materials")
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

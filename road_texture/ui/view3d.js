@@ -3682,29 +3682,43 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
   const folderMode = !forMobile && $('#webExportMode')?.value === 'folder';
   const suggestedFile = forMobile ? (projectName + fileSuffix + '.html') : (folderMode ? (projectName + '.zip') : (projectName + '.html'));
   const collectExportMaterials = rootObj => {
-    const out = [], seen = new Set();
+    const byId = new Map();
     const tc = document.createElement('canvas'); tc.width = 48; tc.height = 48;
     const tctx = tc.getContext('2d');
     rootObj?.traverse?.(o => {
       if (!o.isMesh || o.userData?.rta_runtime) return;
+      const objName = (o.name && o.name.trim()) || (o.parent?.name && o.parent.name.trim()) || o.uuid.slice(0, 8);
       for (const m of [].concat(o.material || [])) {
-        if (!m || seen.has(m.uuid)) continue;
-        seen.add(m.uuid);
-        const name = (m.name && m.name.trim()) || (o.name ? `${o.name} Mat` : `Material ${out.length + 1}`);
-        const color = m.color?.getStyle ? m.color.getStyle() : '#64748b';
-        let thumbUrl = '';
-        try {
-          const img = m.map?.image;
-          if (img && (img.width || img.naturalWidth)) {
-            tctx.clearRect(0, 0, 48, 48);
-            tctx.drawImage(img, 0, 0, 48, 48);
-            thumbUrl = tc.toDataURL('image/jpeg', 0.72);
-          }
-        } catch {}
-        out.push({ id: m.uuid, name, color, thumbUrl });
+        if (!m) continue;
+        let rec = byId.get(m.uuid);
+        if (!rec) {
+          const name = (m.name && m.name.trim()) || (objName ? `${objName} Mat` : `Material ${byId.size + 1}`);
+          const color = m.color?.getStyle ? m.color.getStyle() : '#64748b';
+          let thumbUrl = '';
+          try {
+            const img = m.map?.image;
+            if (img && (img.width || img.naturalWidth)) {
+              tctx.clearRect(0, 0, 48, 48);
+              tctx.drawImage(img, 0, 0, 48, 48);
+              thumbUrl = tc.toDataURL('image/jpeg', 0.72);
+            }
+          } catch {}
+          rec = {
+            id: m.uuid,
+            name,
+            color,
+            roughness: Number(m.roughness ?? 0.6),
+            metalness: Number(m.metalness ?? 0.0),
+            thumbUrl,
+            scopedToObjectsOnly: true,
+            ownerObjects: [],
+          };
+          byId.set(m.uuid, rec);
+        }
+        rec.ownerObjects.push({ objectName: objName, meshUuid: o.uuid });
       }
     });
-    return out;
+    return Array.from(byId.values());
   };
   const exportOpts = await openHtmlExportModal({
     defaultFileName: suggestedFile,
