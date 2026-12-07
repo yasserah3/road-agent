@@ -2,7 +2,7 @@
 // Capture Video / Clip (per-camera recording with Pause/Resume jump-cuts & Stop auto-save),
 // and standalone Capture Scene.
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { saveMediaItem, saveBlobToPc } from './media-store.js';
+import { saveMediaItem, saveMediaItemWithOverwritePrompt, saveBlobToPc } from './media-store.js';
 
 const STORAGE_PREFIX = 'rta-render-studio:';
 
@@ -2330,7 +2330,7 @@ export function createRenderStudio(THREE, {
       const close = () => backdrop.remove();
       backdrop.querySelector('[data-close]').onclick = close;
       const saveSys = async () => {
-        await saveMediaItem({
+        await saveMediaItemWithOverwritePrompt({
           bucket: 'system_clips',
           name: meta.name,
           mime: meta.mime,

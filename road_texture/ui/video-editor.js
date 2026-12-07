@@ -7,7 +7,7 @@
 // (Save as Loading Screen, Save as Content, Save to My PC).
 
 import {
-  saveMediaItem, listMediaItems, deleteMediaItem,
+  saveMediaItem, saveMediaItemWithOverwritePrompt, listMediaItems, deleteMediaItem,
   saveWorkspaceLayout, listWorkspaceLayouts, deleteWorkspaceLayout,
   saveBlobToPc,
 } from './media-store.js';
@@ -970,13 +970,19 @@ function initVideoEditor() {
     const blob = await donePromise;
 
     if (mode === 'loading') {
-      const label = window.prompt('Name for this Loading Screen video:', `${tl.name} Loading`) || `${tl.name} Loading`;
-      await saveMediaItem({ bucket: 'loading_videos', name: label, mime, width, height, fps, duration: totalDur, blob });
-      setStatus(`Saved "${label}" to Loading Screen Videos (ready in HTML Export!).`);
+      const rawName = window.prompt('Name for this Loading Screen video:', `${tl.name} Loading`);
+      if (rawName === null) { setStatus('Save cancelled.'); return; }
+      const label = rawName.trim() || `${tl.name} Loading`;
+      const res = await saveMediaItemWithOverwritePrompt({ bucket: 'loading_videos', name: label, mime, width, height, fps, duration: totalDur, blob });
+      if (res.cancelled) { setStatus('Save cancelled.'); return; }
+      setStatus(`${res.overwritten ? 'Overwrote' : 'Saved'} "${res.item.name}" in Loading Screen Videos (ready in HTML Export!).`);
     } else if (mode === 'content') {
-      const label = window.prompt('Name for this Content video:', `${tl.name} Content`) || `${tl.name} Content`;
-      await saveMediaItem({ bucket: 'content_videos', name: label, mime, width, height, fps, duration: totalDur, blob });
-      setStatus(`Saved "${label}" to Content Videos (ready in HTML Export!).`);
+      const rawName = window.prompt('Name for this Content video:', `${tl.name} Content`);
+      if (rawName === null) { setStatus('Save cancelled.'); return; }
+      const label = rawName.trim() || `${tl.name} Content`;
+      const res = await saveMediaItemWithOverwritePrompt({ bucket: 'content_videos', name: label, mime, width, height, fps, duration: totalDur, blob });
+      if (res.cancelled) { setStatus('Save cancelled.'); return; }
+      setStatus(`${res.overwritten ? 'Overwrote' : 'Saved'} "${res.item.name}" in Content Videos (ready in HTML Export!).`);
     } else {
       const safe = tl.name.replace(/[^a-z0-9_-]+/gi, '_');
       const saved = await saveBlobToPc(blob, `${safe}_${Date.now()}.webm`, { 'video/webm': ['.webm'] });
@@ -2068,6 +2074,8 @@ function initVideoEditor() {
         <button type="button" class="ve-dd-item" data-f="load-tl"><span>Load Timeline…</span><small>.ravetl</small></button>
         <div class="ve-dd-div"></div>
         <button type="button" class="ve-dd-item" data-f="import"><span>Import Media…</span><small>Video / Audio</small></button>
+        <div class="ve-dd-div"></div>
+        <button type="button" class="ve-dd-item" data-f="del-sys-vids" style="color:#fca5a5"><span>🗑 Delete Saved Videos from System…</span><small>Permanent</small></button>
       `;
       menu.querySelector('[data-f="new"]').onclick = () => {
         closeMenus();
@@ -2084,6 +2092,7 @@ function initVideoEditor() {
       menu.querySelector('[data-f="save-tl"]').onclick = () => { closeMenus(); saveActiveTimelineFile(); };
       menu.querySelector('[data-f="load-tl"]').onclick = () => { closeMenus(); projOpenInput.click(); };
       menu.querySelector('[data-f="import"]').onclick = () => { closeMenus(); fileImportInput.click(); };
+      menu.querySelector('[data-f="del-sys-vids"]').onclick = () => { closeMenus(); openDeleteSystemVideosModal(); };
     } else if (kind === 'views') {
       menu.innerHTML = PANEL_DEFS.map(p => `
         <button type="button" class="ve-dd-item" data-vp="${p.id}">
@@ -2186,6 +2195,129 @@ function initVideoEditor() {
       };
       list.appendChild(row);
     }
+  }
+
+  async function openDeleteSystemVideosModal() {
+    const [loadingVids, contentVids, sysClips] = await Promise.all([
+      listMediaItems('loading_videos').catch(() => []),
+      listMediaItems('content_videos').catch(() => []),
+      listMediaItems('system_clips').catch(() => []),
+    ]);
+    const allItems = [
+      ...loadingVids.map(v => ({ ...v, _cat: 'Loading Screen' })),
+      ...contentVids.map(v => ({ ...v, _cat: 'Content Video' })),
+      ...sysClips.map(v => ({ ...v, _cat: '3D System Clip' })),
+    ];
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'rs-backdrop';
+    backdrop.innerHTML = `
+      <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Delete Saved Videos from System" style="width:min(540px,94vw)">
+        <div class="rs-m-hdr">
+          <div class="rs-m-title"><span class="rs-dot" style="background:#ef4444"></span><span>Delete Saved Videos from System</span></div>
+          <button type="button" class="rs-icon-btn" data-close>×</button>
+        </div>
+        <div class="rs-m-body" style="padding:14px;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span style="font-size:11.5px;color:var(--muted,#94a3b8)">Select the saved videos you want to permanently delete from the system:</span>
+            <div style="display:flex;gap:6px">
+              <button type="button" class="rs-btn" data-sel-all style="padding:3px 9px;font-size:11px">Select All</button>
+              <button type="button" class="rs-btn" data-sel-none style="padding:3px 9px;font-size:11px">Clear</button>
+            </div>
+          </div>
+          <div data-dv-list style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;padding-right:2px"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--line,#243049)">
+            <button type="button" class="rs-btn" data-cancel>Cancel</button>
+            <button type="button" class="rs-btn primary" data-del-go disabled style="background:linear-gradient(135deg,#dc2626,#b91c1c);border-color:#f87171">Delete Selected Forever</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const listEl = backdrop.querySelector('[data-dv-list]');
+    const delBtn = backdrop.querySelector('[data-del-go]');
+    const selectedIds = new Set();
+
+    const syncBtn = () => {
+      delBtn.disabled = selectedIds.size === 0;
+      delBtn.textContent = selectedIds.size ? `Delete ${selectedIds.size} Video(s) Forever` : 'Delete Selected Forever';
+    };
+
+    const renderList = () => {
+      listEl.innerHTML = '';
+      if (!allItems.length) {
+        listEl.innerHTML = `<div style="font-size:12px;color:var(--muted,#94a3b8);padding:12px 4px">No saved videos found in the system.</div>`;
+        syncBtn();
+        return;
+      }
+      for (const it of allItems) {
+        const mb = ((it.size || it.blob?.size || 0) / (1024 * 1024)).toFixed(2);
+        const row = document.createElement('label');
+        row.className = 've-clip-card';
+        row.style.cursor = 'pointer';
+        row.style.margin = '0';
+        row.innerHTML = `
+          <input type="checkbox" data-dv-chk="${it.id}" ${selectedIds.has(it.id) ? 'checked' : ''} style="accent-color:#ef4444;flex-shrink:0">
+          <div class="ve-clip-meta">
+            <div class="ve-clip-name">${String(it.name || 'Untitled').replace(/</g, '&lt;')}</div>
+            <div class="ve-clip-sub">${it._cat} · ${it.width || 1920}×${it.height || 1080} · ${it.fps || 30}fps · ${mb} MB</div>
+          </div>
+        `;
+        row.querySelector('input').onchange = e => {
+          if (e.target.checked) selectedIds.add(it.id);
+          else selectedIds.delete(it.id);
+          syncBtn();
+        };
+        listEl.appendChild(row);
+      }
+      syncBtn();
+    };
+
+    const close = () => backdrop.remove();
+    backdrop.querySelector('[data-close]').onclick = close;
+    backdrop.querySelector('[data-cancel]').onclick = close;
+    backdrop.querySelector('[data-sel-all]').onclick = () => { allItems.forEach(it => selectedIds.add(it.id)); renderList(); };
+    backdrop.querySelector('[data-sel-none]').onclick = () => { selectedIds.clear(); renderList(); };
+
+    delBtn.onclick = () => {
+      if (!selectedIds.size) return;
+      const toDel = allItems.filter(it => selectedIds.has(it.id));
+      const confirmBack = document.createElement('div');
+      confirmBack.className = 'rs-backdrop';
+      confirmBack.style.zIndex = '13300';
+      confirmBack.innerHTML = `
+        <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Confirm Permanent Deletion">
+          <div class="rs-m-hdr">
+            <div class="rs-m-title"><span class="rs-dot" style="background:#ef4444"></span><span>Delete Forever?</span></div>
+            <button type="button" class="rs-icon-btn" data-cf="no">×</button>
+          </div>
+          <div class="rs-m-body" style="padding:14px;gap:12px">
+            <div style="font-size:12.5px;line-height:1.5;color:var(--ink,#e2e8f0)">
+              Are you sure you want to <b>permanently delete ${toDel.length} selected video(s)</b> from the system?
+              <br><span style="color:#fca5a5">This action cannot be undone — they will be deleted forever.</span>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button type="button" class="rs-btn" data-cf="no">Cancel</button>
+              <button type="button" class="rs-btn primary" data-cf="yes" style="background:linear-gradient(135deg,#dc2626,#b91c1c);border-color:#f87171">Yes, Delete Forever</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(confirmBack);
+      confirmBack.querySelectorAll('[data-cf="no"]').forEach(b => { b.onclick = () => confirmBack.remove(); });
+      confirmBack.querySelector('[data-cf="yes"]').onclick = async () => {
+        for (const it of toDel) {
+          await deleteMediaItem(it.id, it.bucket);
+        }
+        confirmBack.remove();
+        close();
+        await syncSystemClips();
+        setStatus(`Permanently deleted ${toDel.length} video(s) from the system.`);
+      };
+    };
+
+    renderList();
   }
 
   // ---------- Footer Top-Left Render & Save Popover (3 Options)
