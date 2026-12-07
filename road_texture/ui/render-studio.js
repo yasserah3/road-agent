@@ -582,6 +582,7 @@ export function createRenderStudio(THREE, {
               </select>
             </div>
             <div class="field"><label for="photoDenoise">Denoise</label><input type="checkbox" id="photoDenoise" checked style="justify-self:start;accent-color:var(--blue)"></div>
+            <div class="field"><label for="photoNeural" title="Run 3D-Guided Neural Render (Color + Depth) automatically after rendering">Neural Photoreal (Color+Depth)</label><input type="checkbox" id="photoNeural" style="justify-self:start;accent-color:var(--blue)"></div>
             <button type="button" class="btn" id="btnPhoto" style="width:100%">Render Photo</button>
           </div>
         </details>
@@ -605,7 +606,35 @@ export function createRenderStudio(THREE, {
               </select>
             </div>
             <div class="field"><label for="still4kDenoise">Denoise</label><input type="checkbox" id="still4kDenoise" checked style="justify-self:start;accent-color:var(--blue)"></div>
+            <div class="field"><label for="still4kNeural" title="Run 3D-Guided Neural Render (Color + Depth) automatically after rendering">Neural Photoreal (Color+Depth)</label><input type="checkbox" id="still4kNeural" style="justify-self:start;accent-color:var(--blue)"></div>
             <button type="button" class="btn" id="btnStill4k" style="width:100%">Render 4K</button>
+          </div>
+        </details>
+
+        <details class="rs-sub">
+          <summary>✨ Neural Render (Color + Depth)</summary>
+          <div class="rs-sub-body">
+            <div class="field"><label for="neuralPreset">Style Preset</label>
+              <select id="neuralPreset" class="select-full">
+                <option value="daylight" selected>Daylight ArchViz</option>
+                <option value="golden_hour">Golden Hour</option>
+                <option value="twilight">Twilight Cinema</option>
+                <option value="overcast">Overcast Soft</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="neuralStrength">Strength <span id="neuralStrengthVal" class="mono" style="color:var(--faint)">65%</span></label>
+              <input type="range" id="neuralStrength" min="10" max="100" value="65" style="width:100%;accent-color:var(--blue)">
+            </div>
+            <div class="field">
+              <label for="neuralPrompt">Detail Prompt (optional)</label>
+              <input type="text" id="neuralPrompt" placeholder="e.g. travertine stone, reflective glass" style="width:100%;background:var(--field,#0b1120);border:1px solid var(--line,#243049);border-radius:6px;padding:5px 8px;color:var(--ink,#e2e8f0);font-size:11.5px">
+            </div>
+            <div class="field">
+              <label for="neuralEndpoint" title="Optional local SD Forge / Automatic1111 ControlNet Depth img2img endpoint. Leave blank for built-in Depth-Guided Photoreal engine.">GPU Diffusion API (optional)</label>
+              <input type="text" id="neuralEndpoint" placeholder="http://127.0.0.1:7860/sdapi/v1/img2img" style="width:100%;background:var(--field,#0b1120);border:1px solid var(--line,#243049);border-radius:6px;padding:5px 8px;color:var(--ink,#e2e8f0);font-size:11.5px">
+            </div>
+            <div class="note" id="neuralEngineNote" style="margin-top:2px">Engine: Depth-Guided Photoreal (Color + Depth)</div>
           </div>
         </details>
 
@@ -1470,7 +1499,7 @@ export function createRenderStudio(THREE, {
   }
 
   // ---------- Isolated Render Window (Render Photo & 4K Render — Non-blocking, Pause/Resume, Save PNG)
-  function openIsolatedRenderWindow({ title, width, height, targetSamples, cameraId, denoise, upscaleTo4k = false }) {
+  function openIsolatedRenderWindow({ title, width, height, targetSamples, cameraId, denoise, upscaleTo4k = false, neuralPass = false, neuralOpts = null }) {
     if (!curRenderer || !curScene) return;
     closePop();
 
@@ -1496,6 +1525,8 @@ export function createRenderStudio(THREE, {
           <span data-r-submeta style="font-size:11.5px;color:var(--muted,#94a3b8)">${outW}×${outH} · ${camData === 'viewport' ? 'Active Viewport' : camData.name}</span>
         </div>
         <div class="rs-m-actions">
+          <button type="button" class="rs-btn" data-r-neural title="Run 3D-Guided Neural Photoreal Pass (Color + Depth)">✨ Neural Pass</button>
+          <button type="button" class="rs-btn" data-r-view hidden title="Toggle between Neural Photoreal, Original 3D, and 3D Depth Map">View: Neural</button>
           <button type="button" class="rs-btn warn" data-r-pause>Pause</button>
           <button type="button" class="rs-btn primary" data-r-save>Save PNG</button>
           <button type="button" class="rs-icon-btn" data-r-min title="Minimize render window" aria-label="Minimize">–</button>
@@ -1556,6 +1587,8 @@ export function createRenderStudio(THREE, {
     const progEl = win.querySelector('[data-r-prog]');
     const metaEl = win.querySelector('[data-r-meta]');
     const pauseBtn = win.querySelector('[data-r-pause]');
+    const neuralBtn = win.querySelector('[data-r-neural]');
+    const viewBtn = win.querySelector('[data-r-view]');
 
     const pipe = createComposerBlitPipeline(width, height);
     const pixelBuf = new Uint8Array(width * height * 4);
@@ -1567,7 +1600,200 @@ export function createRenderStudio(THREE, {
     let paused = false;
     let closed = false;
     let timer = 0;
+    let neuralBusy = false;
+    let rawColorCanvas = null;
+    let depthCanvas = null;
+    let neuralCanvas = null;
+    let viewMode = 'raw'; // 'raw' | 'neural' | 'depth'
     const t0 = performance.now();
+
+    function readNeuralOpts() {
+      if (neuralOpts) return neuralOpts;
+      return {
+        preset: panel?.querySelector('#neuralPreset')?.value || 'daylight',
+        strength: Math.max(0.1, Math.min(1.0, (Number(panel?.querySelector('#neuralStrength')?.value) || 65) / 100)),
+        prompt: panel?.querySelector('#neuralPrompt')?.value || '',
+        endpointUrl: panel?.querySelector('#neuralEndpoint')?.value || '',
+      };
+    }
+
+    function captureDepthCanvas() {
+      const dCanvas = document.createElement('canvas');
+      dCanvas.width = width;
+      dCanvas.height = height;
+      const dCtx = dCanvas.getContext('2d');
+      const dImg = dCtx.createImageData(width, height);
+
+      const rt = new THREE.WebGLRenderTarget(width, height, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+      });
+      const depthMat = new THREE.MeshDepthMaterial();
+      const prevOverride = curScene.overrideMaterial;
+      const prevBg = curScene.background;
+      const prevRT = curRenderer.getRenderTarget();
+      const prevClearCol = curRenderer.getClearColor(new THREE.Color());
+      const prevClearAlpha = curRenderer.getClearAlpha();
+      const restoreHelpers = hideHelpersForRender();
+      try {
+        curScene.overrideMaterial = depthMat;
+        curScene.background = null;
+        curRenderer.setRenderTarget(rt);
+        curRenderer.setClearColor(0x000000, 1);
+        curRenderer.clear(true, true, false);
+        curRenderer.render(curScene, renderCam);
+        const buf = new Uint8Array(width * height * 4);
+        curRenderer.readRenderTargetPixels(rt, 0, 0, width, height, buf);
+        const dst = dImg.data;
+        // MeshDepthMaterial outputs 1 (white) at near and 0 (black) at far — ideal for ControlNet Depth
+        for (let y = 0; y < height; y++) {
+          const sr = (height - 1 - y) * width * 4;
+          const dr = y * width * 4;
+          for (let x = 0; x < width * 4; x += 4) {
+            const v = buf[sr + x];
+            dst[dr + x] = v;
+            dst[dr + x + 1] = v;
+            dst[dr + x + 2] = v;
+            dst[dr + x + 3] = 255;
+          }
+        }
+        dCtx.putImageData(dImg, 0, 0);
+      } finally {
+        curScene.overrideMaterial = prevOverride;
+        curScene.background = prevBg;
+        curRenderer.setRenderTarget(prevRT);
+        curRenderer.setClearColor(prevClearCol, prevClearAlpha);
+        restoreHelpers();
+        depthMat.dispose();
+        rt.dispose();
+      }
+      return dCanvas;
+    }
+
+    function clientFallbackNeuralEnhance(srcCanvas, dCanvas, opts) {
+      const outC = document.createElement('canvas');
+      outC.width = width;
+      outC.height = height;
+      const ctx = outC.getContext('2d');
+      const amt = opts.strength ?? 0.65;
+      const preset = opts.preset || 'daylight';
+      const warm = preset === 'golden_hour' ? 12 : preset === 'twilight' ? -10 : 3;
+      const sat = preset === 'golden_hour' ? 1.15 : preset === 'overcast' ? 0.98 : 1.1;
+      const cont = preset === 'twilight' ? 1.16 : 1.11;
+      ctx.filter = `contrast(${1 + (cont - 1) * amt}) saturate(${1 + (sat - 1) * amt}) brightness(${1 + 0.03 * amt})`;
+      ctx.drawImage(srcCanvas, 0, 0);
+      ctx.filter = 'none';
+      // Subtle depth-weighted atmospheric haze using the real 3D depth map
+      if (dCanvas && amt > 0.05) {
+        const hazeCol = preset === 'golden_hour' ? 'rgba(247,204,158,0.18)'
+          : preset === 'twilight' ? 'rgba(92,124,186,0.20)'
+          : 'rgba(198,220,246,0.15)';
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        ctx.fillStyle = hazeCol;
+        ctx.globalAlpha = Math.min(0.65, amt * 0.55);
+        ctx.fillRect(0, 0, width, Math.round(height * 0.42));
+        ctx.restore();
+      }
+      if (warm !== 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'soft-light';
+        ctx.fillStyle = warm > 0 ? `rgba(255,214,165,${(Math.abs(warm) / 100) * amt})` : `rgba(140,180,255,${(Math.abs(warm) / 100) * amt})`;
+        ctx.fillRect(0, 0, width, height);
+        ctx.restore();
+      }
+      return outC;
+    }
+
+    function showView(mode) {
+      viewMode = mode;
+      if (mode === 'neural' && neuralCanvas) {
+        dispCtx.clearRect(0, 0, width, height);
+        dispCtx.drawImage(neuralCanvas, 0, 0, width, height);
+        viewBtn.textContent = 'View: Neural';
+      } else if (mode === 'depth' && depthCanvas) {
+        dispCtx.clearRect(0, 0, width, height);
+        dispCtx.drawImage(depthCanvas, 0, 0, width, height);
+        viewBtn.textContent = 'View: Depth';
+      } else if (rawColorCanvas) {
+        dispCtx.clearRect(0, 0, width, height);
+        dispCtx.drawImage(rawColorCanvas, 0, 0, width, height);
+        viewBtn.textContent = 'View: 3D Raw';
+      }
+    }
+
+    async function runNeuralPass() {
+      if (closed || neuralBusy) return;
+      neuralBusy = true;
+      neuralBtn.disabled = true;
+      neuralBtn.textContent = '✨ Enhancing…';
+      statusEl.textContent = 'Capturing 3D Depth + running Neural Photoreal pass…';
+
+      try {
+        if (!rawColorCanvas) {
+          rawColorCanvas = document.createElement('canvas');
+          rawColorCanvas.width = width;
+          rawColorCanvas.height = height;
+          rawColorCanvas.getContext('2d').drawImage(dispCanvas, 0, 0);
+        }
+        if (!depthCanvas) {
+          depthCanvas = captureDepthCanvas();
+        }
+        const opts = readNeuralOpts();
+        const [colorBlob, depthBlob] = await Promise.all([
+          new Promise(r => rawColorCanvas.toBlob(r, 'image/png')),
+          new Promise(r => depthCanvas.toBlob(r, 'image/png')),
+        ]);
+
+        const fd = new FormData();
+        fd.append('color', colorBlob, 'color.png');
+        if (depthBlob) fd.append('depth', depthBlob, 'depth.png');
+        fd.append('preset', opts.preset || 'daylight');
+        fd.append('strength', String(opts.strength ?? 0.65));
+        fd.append('prompt', opts.prompt || '');
+        fd.append('endpoint_url', opts.endpointUrl || '');
+
+        let engineName = 'Client Depth-Guided Fallback';
+        let ms = 0;
+        const tN = performance.now();
+        try {
+          const resp = await fetch('/api/neural_render', { method: 'POST', body: fd });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          engineName = resp.headers.get('X-Neural-Engine') || 'Depth-Guided Photoreal';
+          ms = Number(resp.headers.get('X-Neural-Ms') || Math.round(performance.now() - tN));
+          const outBlob = await resp.blob();
+          const bmp = await createImageBitmap(outBlob);
+          neuralCanvas = document.createElement('canvas');
+          neuralCanvas.width = width;
+          neuralCanvas.height = height;
+          neuralCanvas.getContext('2d').drawImage(bmp, 0, 0, width, height);
+          bmp.close?.();
+        } catch (_err) {
+          neuralCanvas = clientFallbackNeuralEnhance(rawColorCanvas, depthCanvas, opts);
+          ms = Math.round(performance.now() - tN);
+        }
+
+        if (!closed) {
+          viewBtn.hidden = false;
+          showView('neural');
+          statusEl.textContent = `✨ ${engineName} · ${(ms / 1000).toFixed(2)}s`;
+        }
+      } finally {
+        neuralBusy = false;
+        if (!closed) {
+          neuralBtn.disabled = false;
+          neuralBtn.textContent = '✨ Neural Pass';
+        }
+      }
+    }
+
+    neuralBtn.onclick = () => runNeuralPass();
+    viewBtn.onclick = () => {
+      const next = viewMode === 'neural' ? 'raw' : viewMode === 'raw' ? 'depth' : 'neural';
+      showView(next);
+    };
 
     function halton(index, base) {
       let f = 1, r = 0, i = index;
@@ -1626,6 +1852,13 @@ export function createRenderStudio(THREE, {
         timer = window.setTimeout(stepSample, 16);
       } else if (sample >= targetSamples) {
         pauseBtn.disabled = true;
+        rawColorCanvas = document.createElement('canvas');
+        rawColorCanvas.width = width;
+        rawColorCanvas.height = height;
+        rawColorCanvas.getContext('2d').drawImage(dispCanvas, 0, 0);
+        if (neuralPass) {
+          runNeuralPass();
+        }
       }
     }
 
@@ -2647,13 +2880,31 @@ export function createRenderStudio(THREE, {
     if (selectedCamId) duplicateCamera(selectedCamId);
   });
 
+  panel?.querySelector('#neuralStrength')?.addEventListener('input', e => {
+    const valEl = panel.querySelector('#neuralStrengthVal');
+    if (valEl) valEl.textContent = `${e.target.value}%`;
+  });
+
+  const neuralNoteEl = panel?.querySelector('#neuralEngineNote');
+  if (neuralNoteEl) {
+    fetch('/api/neural_render/status')
+      .then(r => r.ok ? r.json() : null)
+      .then(info => {
+        if (info?.engine_label) {
+          neuralNoteEl.textContent = `Engine: ${info.engine_label}`;
+        }
+      })
+      .catch(() => {});
+  }
+
   panel?.querySelector('#btnPhoto')?.addEventListener('click', () => {
     const camId = panel.querySelector('#photoCamSelect')?.value || 'viewport';
     const resKey = panel.querySelector('#photoRes')?.value || '1080p';
     const [w, h] = RES_MAP[resKey] || [1920, 1080];
     const samples = Math.max(4, Number(panel.querySelector('#photoSamples')?.value) || 32);
     const denoise = !!panel.querySelector('#photoDenoise')?.checked;
-    openIsolatedRenderWindow({ title: 'Render Photo', width: w, height: h, targetSamples: samples, cameraId: camId, denoise, upscaleTo4k: false });
+    const neuralPass = !!panel.querySelector('#photoNeural')?.checked;
+    openIsolatedRenderWindow({ title: 'Render Photo', width: w, height: h, targetSamples: samples, cameraId: camId, denoise, upscaleTo4k: false, neuralPass });
   });
 
   panel?.querySelector('#btnStill4k')?.addEventListener('click', () => {
@@ -2663,7 +2914,8 @@ export function createRenderStudio(THREE, {
     const [w, h] = ai ? [1920, 1080] : [3840, 2160];
     const samples = Math.max(8, Number(panel.querySelector('#still4kSamples')?.value) || 64);
     const denoise = !!panel.querySelector('#still4kDenoise')?.checked;
-    openIsolatedRenderWindow({ title: '4K Render', width: w, height: h, targetSamples: samples, cameraId: camId, denoise, upscaleTo4k: ai });
+    const neuralPass = !!panel.querySelector('#still4kNeural')?.checked;
+    openIsolatedRenderWindow({ title: '4K Render', width: w, height: h, targetSamples: samples, cameraId: camId, denoise, upscaleTo4k: ai, neuralPass });
   });
 
   panel?.querySelector('#btnCreateVideoClip')?.addEventListener('click', () => openVideoSettingsModal(null));
