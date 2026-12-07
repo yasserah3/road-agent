@@ -95,21 +95,56 @@ function injectExportModalStyles() {
       background: radial-gradient(circle at 30% 25%, #1e293b, #070b14);
       display: flex; align-items: center; justify-content: center;
     }
-    .hem-mat-grid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-      gap: 7px; max-height: 156px; overflow-y: auto; padding-right: 2px; scrollbar-width: thin;
+    .hem-mat-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
     }
-    .hem-mat-card {
-      display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 8px;
-      background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+    .hem-mat-btn-save.dirty {
+      background: linear-gradient(135deg, #dc2626, #b91c1c) !important;
+      border-color: #f87171 !important; color: #fff !important;
+      box-shadow: 0 0 12px rgba(239,68,68,.45);
+    }
+    .hem-mat-inline {
+      display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 8px;
+      background: rgba(15,23,42,.88); border: 1px solid var(--sel-line, #a5b4fc);
+    }
+    .hem-mat-tree {
+      display: flex; flex-direction: column; gap: 5px; max-height: 260px;
+      overflow-y: auto; padding-right: 2px; scrollbar-width: thin;
+    }
+    .hem-mat-cat {
+      flex-shrink: 0;
+      border-radius: 8px; background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+      overflow: hidden;
+    }
+    .hem-mat-cat-row {
+      display: flex; align-items: center; gap: 7px; padding: 6px 8px;
+    }
+    .hem-mat-exp {
+      width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--line, #243049);
+      background: var(--panel-2, #18223a); color: var(--blue-ink, #a5b4fc);
+      font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .hem-mat-exp:hover { border-color: var(--sel-line, #a5b4fc); color: #fff; }
+    .hem-mat-children {
+      display: flex; flex-direction: column; gap: 4px;
+      padding: 4px 8px 7px 34px; border-top: 1px solid rgba(36,48,73,.65);
+      background: rgba(8,13,26,.55);
+    }
+    .hem-mat-var {
+      display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: 6px;
+      background: rgba(17,26,46,.72); border: 1px solid rgba(36,48,73,.7);
     }
     .hem-mat-thumb {
-      width: 32px; height: 32px; border-radius: 6px; flex-shrink: 0;
+      width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0;
       border: 1px solid rgba(148,163,184,.28); object-fit: cover; background: #1e293b;
     }
     .hem-mat-name {
-      flex: 1; min-width: 0; font-size: 11px; font-weight: 550;
+      flex: 1; min-width: 0; font-size: 11.5px; font-weight: 550;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink, #e2e8f0);
+    }
+    .hem-mat-meta {
+      font-size: 10px; color: var(--muted, #94a3b8); white-space: nowrap;
     }
     .hem-foot {
       padding: 12px 18px; border-top: 1px solid var(--line, #243049);
@@ -119,17 +154,92 @@ function injectExportModalStyles() {
   document.head.appendChild(st);
 }
 
+const FALLBACK_MAIN_PRESET = [
+  { category: 'Wood', variants: [
+    { id: 'Main Preset/Wood/Warm Oak Plank', name: 'Warm Oak Plank', category: 'Wood', color: '#b98958', roughness: 0.58, metalness: 0.0 },
+    { id: 'Main Preset/Wood/Dark Walnut', name: 'Dark Walnut', category: 'Wood', color: '#5c3c27', roughness: 0.48, metalness: 0.0 },
+    { id: 'Main Preset/Wood/Natural Teak', name: 'Natural Teak', category: 'Wood', color: '#a87243', roughness: 0.54, metalness: 0.0 },
+  ]},
+  { category: 'Concrete', variants: [
+    { id: 'Main Preset/Concrete/Architectural Smooth', name: 'Architectural Smooth', category: 'Concrete', color: '#b9bab6', roughness: 0.78, metalness: 0.0 },
+    { id: 'Main Preset/Concrete/Board-Formed Raw', name: 'Board-Formed Raw', category: 'Concrete', color: '#9b9d98', roughness: 0.86, metalness: 0.0 },
+    { id: 'Main Preset/Concrete/Exposed Aggregate', name: 'Exposed Aggregate', category: 'Concrete', color: '#a7a49c', roughness: 0.90, metalness: 0.0 },
+  ]},
+  { category: 'Metal', variants: [
+    { id: 'Main Preset/Metal/Brushed Steel', name: 'Brushed Steel', category: 'Metal', color: '#b8c0c8', roughness: 0.28, metalness: 0.92 },
+    { id: 'Main Preset/Metal/Forged Dark Iron', name: 'Forged Dark Iron', category: 'Metal', color: '#45494e', roughness: 0.44, metalness: 0.88 },
+    { id: 'Main Preset/Metal/Warm Brushed Brass', name: 'Warm Brushed Brass', category: 'Metal', color: '#cfa95c', roughness: 0.26, metalness: 0.94 },
+  ]},
+  { category: 'Glass', variants: [
+    { id: 'Main Preset/Glass/Clear Architectural', name: 'Clear Architectural', category: 'Glass', color: '#cfe6f2', roughness: 0.05, metalness: 0.05, opacity: 0.34, transmission: 0.86 },
+    { id: 'Main Preset/Glass/Tinted Blue-Grey', name: 'Tinted Blue-Grey', category: 'Glass', color: '#5b7d94', roughness: 0.08, metalness: 0.12, opacity: 0.52, transmission: 0.65 },
+    { id: 'Main Preset/Glass/Frosted Privacy', name: 'Frosted Privacy', category: 'Glass', color: '#dce7ee', roughness: 0.42, metalness: 0.02, opacity: 0.68, transmission: 0.45 },
+  ]},
+  { category: 'Fabric', variants: [
+    { id: 'Main Preset/Fabric/Woven Linen Beige', name: 'Woven Linen Beige', category: 'Fabric', color: '#cfc3b0', roughness: 0.88, metalness: 0.0, sheen: 0.35 },
+    { id: 'Main Preset/Fabric/Charcoal Tweed', name: 'Charcoal Tweed', category: 'Fabric', color: '#4a4e54', roughness: 0.92, metalness: 0.0, sheen: 0.25 },
+    { id: 'Main Preset/Fabric/Navy Canvas Weave', name: 'Navy Canvas Weave', category: 'Fabric', color: '#344966', roughness: 0.86, metalness: 0.0, sheen: 0.30 },
+  ]},
+  { category: 'Silk', variants: [
+    { id: 'Main Preset/Silk/Ivory Satin Silk', name: 'Ivory Satin Silk', category: 'Silk', color: '#efe8dc', roughness: 0.28, metalness: 0.05, sheen: 0.85 },
+    { id: 'Main Preset/Silk/Champagne Shimmer', name: 'Champagne Shimmer', category: 'Silk', color: '#dcc3a1', roughness: 0.24, metalness: 0.10, sheen: 0.92 },
+    { id: 'Main Preset/Silk/Deep Emerald Silk', name: 'Deep Emerald Silk', category: 'Silk', color: '#1e6353', roughness: 0.26, metalness: 0.08, sheen: 0.90 },
+  ]},
+  { category: 'Aluminum', variants: [
+    { id: 'Main Preset/Aluminum/Brushed Silver', name: 'Brushed Silver', category: 'Aluminum', color: '#cfd6dd', roughness: 0.24, metalness: 0.95 },
+    { id: 'Main Preset/Aluminum/Anodized Bronze', name: 'Anodized Bronze', category: 'Aluminum', color: '#7b6552', roughness: 0.32, metalness: 0.88 },
+    { id: 'Main Preset/Aluminum/Matte Black Aluminum', name: 'Matte Black Aluminum', category: 'Aluminum', color: '#2d3137', roughness: 0.42, metalness: 0.82 },
+  ]},
+  { category: 'Plastic', variants: [
+    { id: 'Main Preset/Plastic/Matte White Polymer', name: 'Matte White Polymer', category: 'Plastic', color: '#e9edf2', roughness: 0.56, metalness: 0.0, clearcoat: 0.10 },
+    { id: 'Main Preset/Plastic/Glossy Charcoal ABS', name: 'Glossy Charcoal ABS', category: 'Plastic', color: '#343942', roughness: 0.14, metalness: 0.0, clearcoat: 0.85 },
+    { id: 'Main Preset/Plastic/Soft-Touch Slate', name: 'Soft-Touch Slate', category: 'Plastic', color: '#64748b', roughness: 0.68, metalness: 0.0, clearcoat: 0.05 },
+  ]},
+];
+
+function cloneTree(tree) {
+  return (tree || []).map(c => ({
+    category: c.category,
+    thumbnail: c.thumbnail || '',
+    variants: (c.variants || []).map(v => ({ ...v })),
+  }));
+}
+
+async function fetchPresetsFromServer(presetName = 'Main Preset') {
+  try {
+    const resp = await fetch(`/api/exported_materials/presets?preset=${encodeURIComponent(presetName)}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (data?.ok && Array.isArray(data.tree)) return data;
+  } catch {}
+  return {
+    ok: false,
+    root_path: 'road_texture/exported_materials',
+    presets: ['Main Preset'],
+    active_preset: 'Main Preset',
+    tree: cloneTree(FALLBACK_MAIN_PRESET),
+  };
+}
+
 export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene', materials = [] } = {}) {
   injectExportModalStyles();
-  const [loadingVids, contentVids] = await Promise.all([
+  const [loadingVids, contentVids, initialPresetData] = await Promise.all([
     listMediaItems('loading_videos').catch(() => []),
     listMediaItems('content_videos').catch(() => []),
+    fetchPresetsFromServer('Main Preset'),
   ]);
 
   return new Promise(resolve => {
     let pickedFileHandle = null;
-    const excludedMatIds = new Set();
-    const matList = Array.isArray(materials) ? materials : [];
+    const objectMatList = Array.isArray(materials) ? materials : [];
+    let presets = initialPresetData.presets || ['Main Preset'];
+    let activePreset = initialPresetData.active_preset || 'Main Preset';
+    let baseTree = cloneTree(initialPresetData.tree);
+    let workingTree = cloneTree(initialPresetData.tree);
+    const expandedCats = new Set();
+    let isDirty = false;
+    let pendingSlotTexDataUrl = '';
+
     const back = document.createElement('div');
     back.className = 'hem-back';
     back.innerHTML = `
@@ -213,14 +323,55 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
             </div>
           </div>
 
-          <!-- Section 5: Exported Materials (Per-export removal only) -->
+          <!-- Section 5: Exported Materials (Hierarchical Preset Tree synced with disk folders) -->
           <div class="hem-sec">
-            <div class="hem-row" style="justify-content:space-between">
+            <div class="hem-row" style="justify-content:space-between;flex-wrap:wrap">
               <div class="hem-sec-t">5. Exported Materials <span data-mat-count style="font-weight:500;color:var(--muted,#94a3b8)"></span></div>
-              <button type="button" class="rs-btn" data-mat-restore style="padding:3px 9px;font-size:11px" hidden>Restore All</button>
+              <div class="hem-mat-bar">
+                <select class="hem-sel" data-mat-preset style="width:auto;min-width:130px;padding:4px 8px;font-size:11.5px"></select>
+                <button type="button" class="rs-btn hem-mat-btn-save" data-mat-save style="padding:4px 10px;font-size:11.5px" title="Save current materials tree as a preset folder on disk">Save</button>
+                <button type="button" class="rs-btn" data-mat-update style="padding:4px 9px;font-size:11.5px" title="Rescan exported_materials folder on disk to load manually added folders">↻ Update</button>
+                <button type="button" class="rs-btn" data-mat-add-btn style="padding:4px 9px;font-size:11.5px" title="Add a new material slot">+ Add Slot</button>
+                <button type="button" class="rs-btn" data-mat-restore style="padding:4px 9px;font-size:11px" hidden>Restore</button>
+              </div>
             </div>
-            <div style="font-size:11px;color:var(--muted,#94a3b8)">Materials packaged with this HTML export. Click × to exclude a material from <b>this export only</b> (other exports keep it).</div>
-            <div class="hem-mat-grid" data-mat-grid></div>
+
+            <!-- Inline Save Preset Prompt -->
+            <div class="hem-mat-inline" data-mat-save-box hidden>
+              <div style="font-size:11.5px;font-weight:600;color:var(--blue-ink,#a5b4fc)">Save Materials Preset to Disk Folder</div>
+              <div class="hem-row">
+                <input type="text" class="hem-inp" data-mat-save-name placeholder="Preset name (e.g. Modern Villa Preset)" style="padding:5px 8px;font-size:12px">
+                <button type="button" class="rs-btn primary" data-mat-save-ok style="white-space:nowrap">Save Preset</button>
+                <button type="button" class="rs-btn" data-mat-save-cancel>Cancel</button>
+              </div>
+            </div>
+
+            <!-- Inline Add Material Slot Form -->
+            <div class="hem-mat-inline" data-mat-slot-box hidden>
+              <div style="font-size:11.5px;font-weight:600;color:var(--blue-ink,#a5b4fc)">Add New Material Slot</div>
+              <div class="hem-grid2">
+                <input type="text" class="hem-inp" data-slot-cat list="hemCatList" placeholder="Category (e.g. Wood, Stone…)" style="padding:5px 8px;font-size:12px">
+                <input type="text" class="hem-inp" data-slot-name placeholder="Material name (e.g. Smoked Oak)" style="padding:5px 8px;font-size:12px">
+              </div>
+              <datalist id="hemCatList"></datalist>
+              <div class="hem-row" style="flex-wrap:wrap">
+                <label style="display:flex;align-items:center;gap:5px;font-size:11px">Color <input type="color" data-slot-col value="#b8895a" style="width:28px;height:22px;border:1px solid var(--line);background:none;border-radius:4px;cursor:pointer"></label>
+                <label style="display:flex;align-items:center;gap:5px;font-size:11px">Rough <input type="number" data-slot-rough min="0" max="1" step="0.05" value="0.55" style="width:54px;background:var(--app);border:1px solid var(--line);border-radius:5px;color:var(--ink);padding:2px 5px;font-size:11px"></label>
+                <label style="display:flex;align-items:center;gap:5px;font-size:11px">Metal <input type="number" data-slot-metal min="0" max="1" step="0.05" value="0" style="width:54px;background:var(--app);border:1px solid var(--line);border-radius:5px;color:var(--ink);padding:2px 5px;font-size:11px"></label>
+                <label class="rs-btn" style="padding:3px 8px;font-size:11px;cursor:pointer">Texture… <input type="file" data-slot-file accept="image/png,image/jpeg,image/webp" hidden></label>
+                <span data-slot-file-lbl style="font-size:10.5px;color:var(--muted,#94a3b8)"></span>
+              </div>
+              <div class="hem-row" style="justify-content:flex-end">
+                <button type="button" class="rs-btn" data-slot-cancel>Cancel</button>
+                <button type="button" class="rs-btn primary" data-slot-ok>Add Slot</button>
+              </div>
+            </div>
+
+            <div style="font-size:11px;color:var(--muted,#94a3b8)" data-mat-hint>
+              Click <b>+</b> beside any material category to expand variants and remove individual items. Folder: <code style="font-size:10.5px">${(initialPresetData.root_path || 'road_texture/exported_materials').replace(/</g, '&lt;')}</code>
+            </div>
+            <div class="hem-mat-tree" data-mat-tree></div>
+            ${objectMatList.length ? `<div style="font-size:10.5px;color:var(--blue-ink,#a5b4fc)">+ ${objectMatList.length} imported object material(s) will be packaged strictly with their own objects.</div>` : ''}
           </div>
         </div>
         <div class="hem-foot">
@@ -242,39 +393,232 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
     const btnStyleSel = back.querySelector('[data-btn-style]');
     const btnPosSel = back.querySelector('[data-btn-pos]');
     const btnPrev = back.querySelector('[data-btn-preview]');
-    const matGrid = back.querySelector('[data-mat-grid]');
-    const matCountEl = back.querySelector('[data-mat-count]');
-    const matRestoreBtn = back.querySelector('[data-mat-restore]');
 
-    function renderMaterialsGrid() {
-      const kept = matList.filter(m => !excludedMatIds.has(m.id));
-      matCountEl.textContent = `(${kept.length} of ${matList.length})`;
-      matRestoreBtn.hidden = excludedMatIds.size === 0;
-      matGrid.innerHTML = '';
-      if (!kept.length) {
-        matGrid.innerHTML = `<div style="grid-column:1/-1;font-size:11px;color:var(--muted,#94a3b8);padding:4px 0">${matList.length ? 'All materials excluded for this export.' : 'No scene materials detected yet.'}</div>`;
+    const matTreeEl = back.querySelector('[data-mat-tree]');
+    const matCountEl = back.querySelector('[data-mat-count]');
+    const matPresetSel = back.querySelector('[data-mat-preset]');
+    const matSaveBtn = back.querySelector('[data-mat-save]');
+    const matUpdateBtn = back.querySelector('[data-mat-update]');
+    const matAddBtn = back.querySelector('[data-mat-add-btn]');
+    const matRestoreBtn = back.querySelector('[data-mat-restore]');
+    const matSaveBox = back.querySelector('[data-mat-save-box]');
+    const matSaveName = back.querySelector('[data-mat-save-name]');
+    const matSlotBox = back.querySelector('[data-mat-slot-box]');
+    const catDataList = back.querySelector('#hemCatList');
+
+    function setDirty(flag) {
+      isDirty = !!flag;
+      matSaveBtn.classList.toggle('dirty', isDirty);
+      matSaveBtn.textContent = isDirty ? 'Save *' : 'Save';
+      matRestoreBtn.hidden = !isDirty;
+    }
+
+    function syncPresetSelect() {
+      matPresetSel.innerHTML = presets.map(p => `<option value="${p.replace(/"/g, '&quot;')}" ${p === activePreset ? 'selected' : ''}>${p.replace(/</g, '&lt;')}</option>`).join('');
+      catDataList.innerHTML = workingTree.map(c => `<option value="${c.category.replace(/"/g, '&quot;')}">`).join('');
+    }
+
+    function renderMaterialsTree() {
+      const totalVars = workingTree.reduce((s, c) => s + (c.variants?.length || 0), 0);
+      matCountEl.textContent = `(${workingTree.length} categories · ${totalVars} materials)`;
+      syncPresetSelect();
+      matTreeEl.innerHTML = '';
+
+      if (!workingTree.length) {
+        matTreeEl.innerHTML = `<div style="font-size:11px;color:var(--muted,#94a3b8);padding:6px 2px">No materials in this export. Click <b>Restore</b> or <b>+ Add Slot</b>.</div>`;
         return;
       }
-      for (const m of kept) {
-        const card = document.createElement('div');
-        card.className = 'hem-mat-card';
-        const thumbHtml = m.thumbUrl
-          ? `<img class="hem-mat-thumb" src="${m.thumbUrl}" alt="">`
-          : `<div class="hem-mat-thumb" style="background:${m.color || '#475569'}"></div>`;
-        card.innerHTML = `
-          ${thumbHtml}
-          <span class="hem-mat-name" title="${m.name.replace(/"/g, '&quot;')}">${m.name.replace(/</g, '&lt;')}</span>
-          <button type="button" class="rs-icon-btn" data-rm-mat title="Exclude from this export only" style="width:22px;height:22px">×</button>
+
+      workingTree.forEach((cat, ci) => {
+        const isOpen = expandedCats.has(cat.category);
+        const catEl = document.createElement('div');
+        catEl.className = 'hem-mat-cat';
+        const firstVar = cat.variants[0] || {};
+        const catThumb = cat.thumbnail || firstVar.thumbnail || firstVar.textureDataUrl || '';
+        const catThumbHtml = catThumb
+          ? `<img class="hem-mat-thumb" src="${catThumb}" alt="">`
+          : `<div class="hem-mat-thumb" style="background:${firstVar.color || '#475569'}"></div>`;
+
+        catEl.innerHTML = `
+          <div class="hem-mat-cat-row">
+            <button type="button" class="hem-mat-exp" data-cat-toggle title="${isOpen ? 'Collapse' : 'Expand'} ${cat.category}">${isOpen ? '−' : '+'}</button>
+            ${catThumbHtml}
+            <span class="hem-mat-name" title="${cat.category.replace(/"/g, '&quot;')}">${cat.category.replace(/</g, '&lt;')} <span style="color:var(--muted,#94a3b8);font-weight:400">(${cat.variants.length})</span></span>
+            <button type="button" class="rs-icon-btn" data-cat-rm title="Remove entire ${cat.category} category from this export" style="width:22px;height:22px">×</button>
+          </div>
         `;
-        card.querySelector('[data-rm-mat]').onclick = () => {
-          excludedMatIds.add(m.id);
-          renderMaterialsGrid();
+
+        catEl.querySelector('[data-cat-toggle]').onclick = () => {
+          if (expandedCats.has(cat.category)) expandedCats.delete(cat.category);
+          else expandedCats.add(cat.category);
+          renderMaterialsTree();
         };
-        matGrid.appendChild(card);
-      }
+
+        catEl.querySelector('[data-cat-rm]').onclick = () => {
+          workingTree.splice(ci, 1);
+          setDirty(true);
+          renderMaterialsTree();
+        };
+
+        if (isOpen) {
+          const chBox = document.createElement('div');
+          chBox.className = 'hem-mat-children';
+          cat.variants.forEach((v, vi) => {
+            const vEl = document.createElement('div');
+            vEl.className = 'hem-mat-var';
+            const vThumb = v.thumbnail || v.textureDataUrl || '';
+            const vThumbHtml = vThumb
+              ? `<img class="hem-mat-thumb" src="${vThumb}" alt="">`
+              : `<div class="hem-mat-thumb" style="background:${v.color || '#475569'}"></div>`;
+            vEl.innerHTML = `
+              ${vThumbHtml}
+              <span class="hem-mat-name" title="${v.name.replace(/"/g, '&quot;')}">${v.name.replace(/</g, '&lt;')}</span>
+              <span class="hem-mat-meta">R:${Number(v.roughness ?? 0.5).toFixed(2)} M:${Number(v.metalness ?? 0).toFixed(2)}</span>
+              <button type="button" class="rs-icon-btn" data-var-rm title="Remove ${v.name} from this export" style="width:22px;height:22px">×</button>
+            `;
+            vEl.querySelector('[data-var-rm]').onclick = () => {
+              cat.variants.splice(vi, 1);
+              if (!cat.variants.length) workingTree.splice(ci, 1);
+              setDirty(true);
+              renderMaterialsTree();
+            };
+            chBox.appendChild(vEl);
+          });
+          catEl.appendChild(chBox);
+        }
+
+        matTreeEl.appendChild(catEl);
+      });
     }
-    matRestoreBtn.onclick = () => { excludedMatIds.clear(); renderMaterialsGrid(); };
-    renderMaterialsGrid();
+
+    async function loadPresetFromDisk(name) {
+      const data = await fetchPresetsFromServer(name);
+      presets = data.presets || ['Main Preset'];
+      activePreset = data.active_preset || name;
+      baseTree = cloneTree(data.tree);
+      workingTree = cloneTree(data.tree);
+      setDirty(false);
+      renderMaterialsTree();
+    }
+
+    matPresetSel.onchange = () => loadPresetFromDisk(matPresetSel.value);
+
+    matUpdateBtn.onclick = async () => {
+      matUpdateBtn.disabled = true;
+      matUpdateBtn.textContent = '↻ Updating…';
+      try {
+        await loadPresetFromDisk(activePreset);
+      } finally {
+        matUpdateBtn.disabled = false;
+        matUpdateBtn.textContent = '↻ Update';
+      }
+    };
+
+    matRestoreBtn.onclick = () => {
+      workingTree = cloneTree(baseTree);
+      setDirty(false);
+      renderMaterialsTree();
+    };
+
+    // Save Preset flow (prompts for name, writes folder hierarchy on disk)
+    matSaveBtn.onclick = () => {
+      matSlotBox.hidden = true;
+      matSaveBox.hidden = !matSaveBox.hidden;
+      if (!matSaveBox.hidden) {
+        matSaveName.value = activePreset === 'Main Preset' ? 'Custom Preset 1' : activePreset;
+        matSaveName.focus();
+        matSaveName.select();
+      }
+    };
+    back.querySelector('[data-mat-save-cancel]').onclick = () => { matSaveBox.hidden = true; };
+    back.querySelector('[data-mat-save-ok]').onclick = async () => {
+      const name = (matSaveName.value || '').trim();
+      if (!name) { matSaveName.focus(); return; }
+      const saveOkBtn = back.querySelector('[data-mat-save-ok]');
+      saveOkBtn.disabled = true;
+      saveOkBtn.textContent = 'Saving…';
+      try {
+        const resp = await fetch('/api/exported_materials/save_preset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, categories: workingTree }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          presets = data.presets || presets;
+          activePreset = data.active_preset || name;
+          baseTree = cloneTree(data.tree || workingTree);
+          workingTree = cloneTree(data.tree || workingTree);
+        } else {
+          // Offline fallback: keep preset in-session
+          if (!presets.includes(name)) presets.push(name);
+          activePreset = name;
+          baseTree = cloneTree(workingTree);
+        }
+        setDirty(false);
+        matSaveBox.hidden = true;
+        renderMaterialsTree();
+      } catch {
+        if (!presets.includes(name)) presets.push(name);
+        activePreset = name;
+        baseTree = cloneTree(workingTree);
+        setDirty(false);
+        matSaveBox.hidden = true;
+        renderMaterialsTree();
+      } finally {
+        saveOkBtn.disabled = false;
+        saveOkBtn.textContent = 'Save Preset';
+      }
+    };
+
+    // Add New Material Slot flow
+    matAddBtn.onclick = () => {
+      matSaveBox.hidden = true;
+      matSlotBox.hidden = !matSlotBox.hidden;
+      pendingSlotTexDataUrl = '';
+      back.querySelector('[data-slot-file-lbl]').textContent = '';
+    };
+    back.querySelector('[data-slot-cancel]').onclick = () => { matSlotBox.hidden = true; };
+    back.querySelector('[data-slot-file]').onchange = e => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      back.querySelector('[data-slot-file-lbl]').textContent = f.name;
+      const fr = new FileReader();
+      fr.onload = () => { pendingSlotTexDataUrl = String(fr.result || ''); };
+      fr.readAsDataURL(f);
+    };
+    back.querySelector('[data-slot-ok]').onclick = () => {
+      const catName = (back.querySelector('[data-slot-cat]').value || 'Custom').trim() || 'Custom';
+      const matName = (back.querySelector('[data-slot-name]').value || 'New Material').trim() || 'New Material';
+      const color = back.querySelector('[data-slot-col]').value || '#94a3b8';
+      const roughness = Math.max(0, Math.min(1, Number(back.querySelector('[data-slot-rough]').value) || 0.55));
+      const metalness = Math.max(0, Math.min(1, Number(back.querySelector('[data-slot-metal]').value) || 0));
+
+      let cat = workingTree.find(c => c.category.toLowerCase() === catName.toLowerCase());
+      if (!cat) {
+        cat = { category: catName, thumbnail: pendingSlotTexDataUrl, variants: [] };
+        workingTree.push(cat);
+      }
+      cat.variants.push({
+        id: `custom/${catName}/${matName}_${Date.now()}`,
+        name: matName,
+        category: cat.category,
+        color,
+        roughness,
+        metalness,
+        opacity: 1.0,
+        thumbnail: pendingSlotTexDataUrl,
+        textureDataUrl: pendingSlotTexDataUrl,
+      });
+      expandedCats.add(cat.category);
+      setDirty(true);
+      matSlotBox.hidden = true;
+      back.querySelector('[data-slot-name]').value = '';
+      pendingSlotTexDataUrl = '';
+      renderMaterialsTree();
+    };
+
+    renderMaterialsTree();
 
     function updateUiPreview() {
       const t = UI_THEMES[themeSel.value] || UI_THEMES.glassDark;
@@ -344,14 +688,27 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
         buttonLabel: btnLabelInp.value.trim() || '▶ Watch Video',
         buttonStyle: btnStyleSel.value,
         buttonPosition: btnPosSel.value,
-        exportedMaterials: matList.filter(m => !excludedMatIds.has(m.id)),
+        exportedMaterialsPreset: activePreset,
+        exportedMaterials: cloneTree(workingTree),
+        objectMaterials: objectMatList,
       });
     };
   });
 }
 
-// Injects selected UI Theme, Exported Materials catalog, Looping Video Loading Screen (+ Enter Website button),
-// and optional Content Video Button into the exported standalone HTML string!
+async function fetchAsDataUrl(url) {
+  if (!url || url.startsWith('data:')) return url || '';
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return '';
+    return await blobToDataUrl(await r.blob());
+  } catch {
+    return '';
+  }
+}
+
+// Injects selected UI Theme, Exported Materials hierarchical library, scoped Object Materials,
+// Looping Video Loading Screen (+ Enter Website button), and optional Content Video Button into the exported HTML!
 export async function applyHtmlExportCustomizations(html, opts) {
   if (!opts) return html;
   let out = html;
@@ -362,10 +719,46 @@ export async function applyHtmlExportCustomizations(html, opts) {
 
   let extraBody = '';
 
-  // 5. Exported Materials catalog (packaged with exported HTML for Client Editor)
+  // 5a. Hierarchical Exported Materials library (inlined as data URLs for standalone HTML)
   if (Array.isArray(opts.exportedMaterials) && opts.exportedMaterials.length) {
-    const safeJson = JSON.stringify(opts.exportedMaterials).replace(/</g, '\\u003c');
+    const packed = [];
+    for (const cat of opts.exportedMaterials) {
+      const pVars = [];
+      for (const v of (cat.variants || [])) {
+        const [thumbData, mapData, normData, roughData] = await Promise.all([
+          fetchAsDataUrl(v.textureDataUrl || v.thumbnail),
+          fetchAsDataUrl(v.textureDataUrl || v.map),
+          fetchAsDataUrl(v.normalMap),
+          fetchAsDataUrl(v.roughnessMap),
+        ]);
+        pVars.push({
+          id: v.id,
+          name: v.name,
+          category: cat.category,
+          color: v.color,
+          roughness: v.roughness,
+          metalness: v.metalness,
+          opacity: v.opacity ?? 1.0,
+          transmission: v.transmission ?? 0.0,
+          sheen: v.sheen ?? 0.0,
+          clearcoat: v.clearcoat ?? 0.0,
+          repeat: v.repeat || [2, 2],
+          thumbnail: thumbData,
+          map: mapData,
+          normalMap: normData,
+          roughnessMap: roughData,
+        });
+      }
+      if (pVars.length) packed.push({ category: cat.category, variants: pVars });
+    }
+    const safeJson = JSON.stringify({ preset: opts.exportedMaterialsPreset || 'Main Preset', categories: packed }).replace(/</g, '\\u003c');
     extraBody += `\n<script id="rta-exported-materials">window.__RTA_EXPORTED_MATERIALS__=${safeJson};</script>`;
+  }
+
+  // 5b. Imported Object Materials (scoped strictly to their owning objects only)
+  if (Array.isArray(opts.objectMaterials) && opts.objectMaterials.length) {
+    const safeObjJson = JSON.stringify(opts.objectMaterials).replace(/</g, '\\u003c');
+    extraBody += `\n<script id="rta-object-materials">window.__RTA_OBJECT_MATERIALS__=${safeObjJson};</script>`;
   }
 
   // 3. Video Loading Screen (loops while scene loads in background, then shows Enter Website button)

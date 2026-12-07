@@ -1,0 +1,19 @@
+{
+  "name": "Matte Black Aluminum",
+  "category": "Aluminum",
+  "color": "#2d3137",
+  "roughness": 0.42,
+  "metalness": 0.82,
+  "opacity": 1.0,
+  "transmission": 0.0,
+  "sheen": 0.0,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

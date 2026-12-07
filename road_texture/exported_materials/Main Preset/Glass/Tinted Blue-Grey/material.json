@@ -1,0 +1,19 @@
+{
+  "name": "Tinted Blue-Grey",
+  "category": "Glass",
+  "color": "#5b7d94",
+  "roughness": 0.08,
+  "metalness": 0.12,
+  "opacity": 0.52,
+  "transmission": 0.65,
+  "sheen": 0.0,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

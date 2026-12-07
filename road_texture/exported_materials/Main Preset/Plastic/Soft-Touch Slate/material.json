@@ -1,0 +1,19 @@
+{
+  "name": "Soft-Touch Slate",
+  "category": "Plastic",
+  "color": "#64748b",
+  "roughness": 0.68,
+  "metalness": 0.0,
+  "opacity": 1.0,
+  "transmission": 0.0,
+  "sheen": 0.0,
+  "clearcoat": 0.05,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Deep Emerald Silk",
+  "category": "Silk",
+  "color": "#1e6353",
+  "roughness": 0.26,
+  "metalness": 0.08,
+  "opacity": 1.0,
+  "transmission": 0.0,
+  "sheen": 0.9,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}
