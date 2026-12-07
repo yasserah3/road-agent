@@ -1680,7 +1680,10 @@ export function createRenderStudio(THREE, {
       dotEl?.classList.add('done');
       statusEl.style.color = '#4ade80';
       statusEl.textContent = label;
+      window.rtaLog?.(`${title}: ${label}`, 'ok', 'Render');
     }
+
+    window.rtaLog?.(`Started ${title} (${width}×${height}${upscaleTo4k ? ' → 3840×2160' : ''}, ${targetSamples} samples, camera: ${camData === 'viewport' ? 'Viewport' : camData.name})`, 'proc', 'Render');
 
     function clientFallbackNeuralEnhance(srcCanvas, dCanvas, opts) {
       const outC = document.createElement('canvas');
@@ -1924,6 +1927,9 @@ export function createRenderStudio(THREE, {
       const pct = Math.round((sample / targetSamples) * 100);
       progEl.style.width = `${pct}%`;
       metaEl.textContent = `${sample} / ${targetSamples} (${pct}%)`;
+      if (sample === 1 || sample === targetSamples || sample % Math.max(1, Math.round(targetSamples / 4)) === 0) {
+        window.rtaLog?.(`${title}: sample ${sample} / ${targetSamples} (${pct}%) · ${((performance.now() - t0) / 1000).toFixed(1)}s`, 'proc', 'Render');
+      }
 
       if (sample < targetSamples && !paused && !closed) {
         statusEl.textContent = `Rendering… ${((performance.now() - t0) / 1000).toFixed(1)}s`;
@@ -1948,12 +1954,15 @@ export function createRenderStudio(THREE, {
       paused = !paused;
       pauseBtn.textContent = paused ? 'Resume' : 'Pause';
       statusEl.textContent = paused ? `Paused at ${sample} / ${targetSamples} samples` : 'Resuming render…';
+      window.rtaLog?.(`${title}: ${paused ? `paused at ${sample}/${targetSamples} samples` : 'resumed'}`, paused ? 'warn' : 'proc', 'Render');
       if (!paused) timer = window.setTimeout(stepSample, 16);
     };
 
     win.querySelector('[data-r-save]').onclick = () => {
+      const tSave = performance.now();
       let exportCanvas = dispCanvas;
       if (upscaleTo4k && (dispCanvas.width !== 3840 || dispCanvas.height !== 2160)) {
+        window.rtaLog?.(`${title}: upscaling to 3840×2160…`, 'proc', 'Render');
         exportCanvas = document.createElement('canvas');
         exportCanvas.width = 3840;
         exportCanvas.height = 2160;
@@ -1962,12 +1971,14 @@ export function createRenderStudio(THREE, {
         c2.imageSmoothingQuality = 'high';
         c2.drawImage(dispCanvas, 0, 0, 3840, 2160);
       }
+      window.rtaLog?.(`${title}: encoding PNG (${exportCanvas.width}×${exportCanvas.height})…`, 'proc', 'Render');
       exportCanvas.toBlob(blob => {
-        if (!blob) return;
+        if (!blob) { window.rtaLog?.(`${title}: PNG encoding failed.`, 'bad', 'Render'); return; }
         const tag = upscaleTo4k || outW >= 3840 ? '4k' : 'photo';
         const imgName = `${title} (${camData === 'viewport' ? 'Viewport' : camData.name})`;
         const fileName = `road_agent_${tag}_${Date.now()}.png`;
         const mb = (blob.size / (1024 * 1024)).toFixed(2);
+        window.rtaLog?.(`${title}: PNG ready (${outW}×${outH}, ${mb} MB) in ${((performance.now() - tSave) / 1000).toFixed(1)}s`, 'ok', 'Render');
 
         const backdrop = document.createElement('div');
         backdrop.className = 'rs-backdrop';
@@ -2358,15 +2369,18 @@ export function createRenderStudio(THREE, {
       const ext = (mimeType && mimeType.includes('mp4')) ? 'mp4' : 'webm';
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
       const duration = Math.max(0.1, (performance.now() - recStartMs) / 1000);
+      const mb = (blob.size / (1024 * 1024)).toFixed(2);
+      window.rtaLog?.(`Recorded clip "${vid.name || 'Clip'}" (${width}×${height} @ ${fps}fps, ${duration.toFixed(1)}s, ${mb} MB)`, 'ok', 'Video');
       promptSaveRecordedVideo(blob, { name: vid.name || 'Clip', mime: mimeType || 'video/webm', ext, width, height, fps, duration });
     };
 
     const recState = {
       recorder, chunks, recCanvas, ctx, paused: false, raf: 0, lastFrameMs: 0, startMs: performance.now(),
-      prevPR, prevSize, prevAspect,
+      prevPR, prevSize, prevAspect, name: vid.name || 'Clip',
     };
     activeRecs.set(vid.id, recState);
     recorder.start(1000);
+    window.rtaLog?.(`Started recording "${vid.name || 'Clip'}" (${width}×${height} @ ${fps}fps)…`, 'proc', 'Video');
 
     const minFrameMs = fps >= 55 ? 0 : (1000 / fps) - 2;
     const dom = curRenderer.domElement;
