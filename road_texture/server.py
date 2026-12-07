@@ -5063,6 +5063,8 @@ from app import site_assets as SITE
 SITE.register(app, OBJECTS, mem)
 from app import web_publish as WP
 WP.register(app,WORK)
+from app import neural_render as NR
+NR.register(app)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 
