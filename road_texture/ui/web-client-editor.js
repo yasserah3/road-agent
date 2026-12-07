@@ -284,6 +284,423 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
       if (prev && Number(prev) < materials.length) matSelect.value = prev;
     }
   };
+
+  // --- Client Editor: Edit Material Mode + Hierarchical Exported Preset Tree ---
+  const editMatChk = $('ceEditMatMode');
+  const editMatWrap = $('ceEditMatToggleWrap');
+  const editMatStatus = $('ceEditMatStatus');
+  const matSlotsBox = $('ceMatSlotsBox');
+  const matObjTitle = $('ceMatObjTitle');
+  const matSlotsList = $('ceMatSlotsList');
+  const matBackObjBtn = $('ceMatBackObj');
+  const matPresetTitle = $('ceMatPresetTitle');
+  const matTreeEl = $('ceMatTree');
+
+  let editMatActive = false;
+  let editStage = 'idle'; // 'idle' | 'object' | 'slot'
+  let selectedObjRoot = null;
+  let selectedObjId = '';
+  let selectedObjName = '';
+  let selectedObjSlots = []; // array of entries from `materials` belonging to selectedObjRoot
+  let activeSlotEntry = null;
+  let selBoxHelper = null;
+  const ceExpandedCats = new Set();
+  const texLoader = new THREE.TextureLoader();
+  const presetMatCache = new Map();
+
+  const getExportedPreset = () => {
+    const raw = window.__RTA_EXPORTED_MATERIALS__;
+    if (!raw) return { preset: 'Main Preset', categories: [] };
+    if (Array.isArray(raw)) return { preset: 'Main Preset', categories: raw };
+    return { preset: raw.preset || 'Main Preset', categories: Array.isArray(raw.categories) ? raw.categories : [] };
+  };
+
+  const clearSelectionHighlight = () => {
+    if (selBoxHelper) {
+      selBoxHelper.parent?.remove(selBoxHelper);
+      selBoxHelper.geometry?.dispose?.();
+      selBoxHelper.material?.dispose?.();
+      selBoxHelper = null;
+      onGradeChange?.();
+    }
+  };
+
+  const setSelectionHighlight = obj => {
+    clearSelectionHighlight();
+    if (!obj || !THREE.BoxHelper) return;
+    try {
+      selBoxHelper = new THREE.BoxHelper(obj, 0x34f5c5);
+      selBoxHelper.userData.webSelectionOverlay = true;
+      scene.add(selBoxHelper);
+      onGradeChange?.();
+    } catch {}
+  };
+
+  const findLogicalObject = mesh => {
+    let cur = mesh;
+    while (cur && cur.parent && cur.parent !== scene) {
+      if (cur.userData?.roadObject || cur.userData?.buildingId || cur.userData?.objectId || cur.userData?.rta_object) return cur;
+      if (cur.parent.name === 'World' || cur.parent.name === 'Scene') return cur;
+      cur = cur.parent;
+    }
+    return mesh;
+  };
+
+  const buildPresetThreeMat = v => {
+    const key = v.id || `${v.category}::${v.name}`;
+    if (presetMatCache.has(key)) return presetMatCache.get(key).clone();
+    const isPhys = (v.transmission > 0) || (v.clearcoat > 0) || (v.sheen > 0);
+    const MatCtor = (isPhys && THREE.MeshPhysicalMaterial) ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+    const opts = {
+      name: v.name || 'Preset Material',
+      color: new THREE.Color(v.color || '#cccccc'),
+      roughness: Number(v.roughness ?? 0.55),
+      metalness: Number(v.metalness ?? 0.0),
+    };
+    if ((v.opacity ?? 1) < 0.99) {
+      opts.transparent = true;
+      opts.opacity = Number(v.opacity);
+    }
+    if (isPhys) {
+      if (v.transmission) opts.transmission = Number(v.transmission);
+      if (v.clearcoat) opts.clearcoat = Number(v.clearcoat);
+      if (v.sheen) opts.sheen = Number(v.sheen);
+    }
+    const mat = new MatCtor(opts);
+    const rep = Array.isArray(v.repeat) && v.repeat.length >= 2 ? v.repeat : [2, 2];
+    const loadTex = (url, isColor) => {
+      if (!url) return null;
+      const t = texLoader.load(url, () => { mat.needsUpdate = true; onGradeChange?.(); });
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(rep[0], rep[1]);
+      if (isColor && 'colorSpace' in t && THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    };
+    if (v.map) {
+      mat.map = loadTex(v.map, true);
+      mat.color.set('#ffffff');
+    }
+    if (v.normalMap) mat.normalMap = loadTex(v.normalMap, false);
+    if (v.roughnessMap) mat.roughnessMap = loadTex(v.roughnessMap, false);
+    presetMatCache.set(key, mat);
+    return mat.clone();
+  };
+
+  const applyPresetVariantToEntry = (entry, variant) => {
+    if (!entry || !variant) return;
+    const nextMat = buildPresetThreeMat(variant);
+    if (!originals.has(nextMat)) {
+      originals.set(nextMat, {
+        color: nextMat.color ? nextMat.color.getHex() : 0xffffff,
+        roughness: nextMat.roughness ?? 0.5,
+        metalness: nextMat.metalness ?? 0,
+        emissiveIntensity: nextMat.emissiveIntensity ?? 0,
+      });
+    }
+    baseMeshes.set(nextMat, entry.baseMat);
+    for (const ref of entry.refs) {
+      if (ref.isArray) ref.mesh.material[ref.slotIdx] = nextMat;
+      else ref.mesh.material = nextMat;
+    }
+    entry.m = nextMat;
+    activePackageChoice.set(entry.key, '');
+    syncMatUI();
+    onGradeChange?.();
+  };
+
+  const updateEditStatus = () => {
+    if (!editMatStatus) return;
+    if (!editMatActive) {
+      editMatStatus.innerHTML = 'Check <b>Edit Material</b> to select an object and pick its material slots.';
+    } else if (editStage === 'object') {
+      editMatStatus.innerHTML = '<b>Step 1 — Select Object:</b> Click any 3D object in the scene to inspect its material slots.';
+    } else if (editStage === 'slot') {
+      const slotLbl = activeSlotEntry ? activeSlotEntry.label : 'choose a slot';
+      editMatStatus.innerHTML = `<b>Step 2 — Material Slot:</b> Editing <b>${slotLbl.replace(/</g, '&lt;')}</b>. Click another surface on this object, pick a material below, or press <b>ESC</b> to choose another object.`;
+    }
+  };
+
+  const renderObjectSlots = () => {
+    if (!matSlotsBox || !matSlotsList) return;
+    const show = editMatActive && editStage === 'slot' && selectedObjSlots.length > 0;
+    matSlotsBox.hidden = !show;
+    if (!show) return;
+    if (matObjTitle) matObjTitle.textContent = `${selectedObjName || 'Object'} · ${selectedObjSlots.length} slot(s)`;
+    matSlotsList.replaceChildren();
+    selectedObjSlots.forEach((entry, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ce-slot-pill' + (entry === activeSlotEntry ? ' active' : '');
+      const shortName = (entry.m?.name || entry.label || `Slot ${i + 1}`).split(' · ').pop();
+      b.textContent = `${i + 1}. ${shortName}`;
+      b.onclick = () => {
+        activeSlotEntry = entry;
+        const idx = materials.indexOf(entry);
+        if (idx >= 0 && matSelect) matSelect.value = String(idx);
+        renderObjectSlots();
+        syncMatUI();
+        updateEditStatus();
+      };
+      matSlotsList.append(b);
+    });
+  };
+
+  const renderMaterialsTree = () => {
+    if (!matTreeEl) return;
+    const { preset, categories } = getExportedPreset();
+    if (matPresetTitle) {
+      matPresetTitle.textContent = selectedObjName
+        ? `Preset: ${preset} · ${selectedObjName}`
+        : `Exported Materials (${preset})`;
+    }
+    matTreeEl.replaceChildren();
+
+    // Build displayed categories:
+    // 1) If an object is selected and has special materials linked to it in the system, show them dynamically at top!
+    const displayCats = [];
+    const objPkgs = selectedObjId ? (packagesByObject.get(selectedObjId) || []) : [];
+    if (selectedObjRoot && objPkgs.length) {
+      const spCatName = `★ ${selectedObjName || 'Object'} (Linked)`;
+      ceExpandedCats.add(spCatName);
+      displayCats.push({
+        category: spCatName,
+        special: true,
+        variants: objPkgs.map(p => ({
+          id: p.id,
+          name: `${p.name} (${p.kind || 'pkg'})`,
+          color: p.mat?.color ? '#' + p.mat.color.getHexString() : '#64748b',
+          isPackage: true,
+          pkgId: p.id,
+        })),
+      });
+    }
+
+    // 2) Only the exported materials from the chosen preset (never the 351 raw scene materials)
+    for (const c of categories) {
+      if (c.variants?.length) displayCats.push({ ...c, special: false });
+    }
+
+    if (!displayCats.length) {
+      const empty = document.createElement('p');
+      empty.textContent = 'No exported preset materials found in this HTML.';
+      matTreeEl.append(empty);
+      return;
+    }
+
+    displayCats.forEach(cat => {
+      const isOpen = ceExpandedCats.has(cat.category);
+      const catEl = document.createElement('div');
+      catEl.className = 'ce-mat-cat' + (cat.special ? ' special' : '');
+      const firstV = cat.variants[0] || {};
+      const cThumb = firstV.thumbnail
+        ? `<img class="ce-mat-thumb" src="${firstV.thumbnail}" alt="">`
+        : `<span class="ce-mat-thumb" style="display:inline-block;background:${firstV.color || '#475569'}"></span>`;
+      const row = document.createElement('div');
+      row.className = 'ce-mat-cat-row';
+      row.innerHTML = `
+        <button type="button" class="ce-mat-exp" aria-expanded="${isOpen}">${isOpen ? '−' : '+'}</button>
+        ${cThumb}
+        <span style="flex:1;font-size:12px;font-weight:600;color:#e2e8f0">${cat.category.replace(/</g, '&lt;')} <span style="color:var(--hud-muted);font-weight:400">(${cat.variants.length})</span></span>
+      `;
+      row.querySelector('.ce-mat-exp').onclick = () => {
+        if (ceExpandedCats.has(cat.category)) ceExpandedCats.delete(cat.category);
+        else ceExpandedCats.add(cat.category);
+        renderMaterialsTree();
+      };
+      catEl.append(row);
+
+      if (isOpen) {
+        const ch = document.createElement('div');
+        ch.className = 'ce-mat-children';
+        cat.variants.forEach(v => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'ce-mat-var';
+          const vThumb = v.thumbnail
+            ? `<img class="ce-mat-thumb" src="${v.thumbnail}" alt="">`
+            : `<span class="ce-mat-thumb" style="display:inline-block;background:${v.color || '#475569'}"></span>`;
+          btn.innerHTML = `${vThumb}<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${(v.name || 'Material').replace(/</g, '&lt;')}</span>`;
+          btn.onclick = () => {
+            const target = activeSlotEntry || materials[Number(matSelect?.value || 0)];
+            if (!editMatActive || editStage !== 'slot' || !target) {
+              if (editMatStatus) {
+                editMatStatus.innerHTML = 'First check <b>Edit Material</b> and click an object in the 3D scene to choose a material slot.';
+              }
+              return;
+            }
+            if (v.isPackage) {
+              applyPackageToEntry(target, v.pkgId);
+              syncMatUI();
+              onGradeChange?.();
+            } else {
+              applyPresetVariantToEntry(target, v);
+            }
+          };
+          ch.append(btn);
+        });
+        catEl.append(ch);
+      }
+      matTreeEl.append(catEl);
+    });
+  };
+
+  const returnToObjectSelection = () => {
+    if (!editMatActive) return;
+    editStage = 'object';
+    selectedObjRoot = null;
+    selectedObjId = '';
+    selectedObjName = '';
+    selectedObjSlots = [];
+    activeSlotEntry = null;
+    clearSelectionHighlight();
+    renderObjectSlots();
+    renderMaterialsTree();
+    updateEditStatus();
+  };
+
+  const selectObjectForMaterialEdit = (hitMesh, faceMatIdx = 0) => {
+    collectMaterials();
+    const root = findLogicalObject(hitMesh);
+    const ro = findRoadObject(hitMesh) || findRoadObject(root);
+    selectedObjRoot = root;
+    selectedObjId = ro?.object_id || ro?.id || '';
+    selectedObjName = (ro?.properties?.name || ro?.name || root.name || hitMesh.name || 'Object').trim();
+
+    // Gather all material slot entries belonging to meshes under `root`
+    const meshesInRoot = new Set();
+    root.traverse(n => { if (n.isMesh) meshesInRoot.add(n); });
+    selectedObjSlots = materials.filter(entry => entry.refs.some(r => meshesInRoot.has(r.mesh)));
+    if (!selectedObjSlots.length) {
+      selectedObjSlots = materials.filter(entry => entry.refs.some(r => r.mesh === hitMesh));
+    }
+
+    // Pick the exact slot clicked on the mesh
+    const clickedSlot = selectedObjSlots.find(entry =>
+      entry.refs.some(r => r.mesh === hitMesh && (!r.isArray || r.slotIdx === faceMatIdx))
+    ) || selectedObjSlots[0] || null;
+
+    activeSlotEntry = clickedSlot;
+    if (activeSlotEntry && matSelect) {
+      const idx = materials.indexOf(activeSlotEntry);
+      if (idx >= 0) matSelect.value = String(idx);
+    }
+
+    editStage = 'slot';
+    setSelectionHighlight(root);
+    renderObjectSlots();
+    renderMaterialsTree();
+    syncMatUI();
+    updateEditStatus();
+  };
+
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  let downPos = null;
+
+  const isInsideSelectedRoot = mesh => {
+    let cur = mesh;
+    while (cur) {
+      if (cur === selectedObjRoot) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const onCanvasPointerDown = e => {
+    if (!editMatActive || e.button !== 0) return;
+    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
+    downPos = [e.clientX, e.clientY];
+  };
+
+  const onCanvasPointerUp = e => {
+    if (!editMatActive || !downPos || e.button !== 0) return;
+    const dx = e.clientX - downPos[0], dy = e.clientY - downPos[1];
+    downPos = null;
+    if (Math.hypot(dx, dy) > 6) return; // orbit drag, not a click
+    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
+
+    const canvas = document.querySelector('canvas');
+    if (!canvas || !camera) return;
+    const rect = canvas.getBoundingClientRect();
+    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    const pkgRoot = scene.getObjectByName('__rta_material_packages__');
+    const targets = [];
+    scene.traverse(o => {
+      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.name === 'WeatherRain') return;
+      if (pkgRoot && (o === pkgRoot || pkgRoot.contains(o))) return;
+      targets.push(o);
+    });
+    const hits = raycaster.intersectObjects(targets, false);
+    if (!hits.length) return;
+    const hit = hits[0];
+    const matIdx = hit.face?.materialIndex ?? 0;
+
+    // Prevent normal HTML click handlers while Edit Material mode is active
+    e.stopImmediatePropagation?.();
+    e.preventDefault?.();
+
+    if (editStage === 'object') {
+      selectObjectForMaterialEdit(hit.object, matIdx);
+    } else if (editStage === 'slot') {
+      if (isInsideSelectedRoot(hit.object)) {
+        const picked = selectedObjSlots.find(entry =>
+          entry.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === matIdx))
+        );
+        if (picked) {
+          activeSlotEntry = picked;
+          const idx = materials.indexOf(picked);
+          if (idx >= 0 && matSelect) matSelect.value = String(idx);
+          renderObjectSlots();
+          syncMatUI();
+          updateEditStatus();
+        }
+      }
+    }
+  };
+
+  window.addEventListener('pointerdown', onCanvasPointerDown, true);
+  window.addEventListener('pointerup', onCanvasPointerUp, true);
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && editMatActive && editStage === 'slot') {
+      e.preventDefault();
+      e.stopPropagation();
+      returnToObjectSelection();
+    }
+  }, true);
+
+  if (matBackObjBtn) matBackObjBtn.onclick = returnToObjectSelection;
+
+  if (editMatChk) {
+    editMatChk.onchange = () => {
+      editMatActive = !!editMatChk.checked;
+      editMatWrap?.classList.toggle('active', editMatActive);
+      if (editMatActive) {
+        editStage = 'object';
+        selectedObjRoot = null;
+        selectedObjId = '';
+        selectedObjName = '';
+        selectedObjSlots = [];
+        activeSlotEntry = null;
+        clearSelectionHighlight();
+      } else {
+        editStage = 'idle';
+        selectedObjRoot = null;
+        selectedObjId = '';
+        selectedObjName = '';
+        selectedObjSlots = [];
+        activeSlotEntry = null;
+        clearSelectionHighlight();
+      }
+      renderObjectSlots();
+      renderMaterialsTree();
+      updateEditStatus();
+    };
+  }
+
   const applyPackageToEntry = (entry, pkgId) => {
     if (!entry) return;
     const pkgs = entry.objectId ? (packagesByObject.get(entry.objectId) || []) : [];
@@ -327,7 +744,7 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     activePackageChoice.set(entry.key, pkgId || '');
   };
   const syncMatUI = () => {
-    const entry = materials[Number(matSelect?.value || 0)];
+    const entry = activeSlotEntry || materials[Number(matSelect?.value || 0)];
     const m = entry?.m;
     const disabled = !m;
     for (const el of [matColor, matRough, matMetal, matEmissive, matReset]) if (el) el.disabled = disabled;
@@ -345,14 +762,16 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     if (matMetal) { matMetal.value = m.metalness ?? 0; $('ceMatMetalnessVal').textContent = Number(matMetal.value).toFixed(2); }
     if (matEmissive) { matEmissive.value = m.emissiveIntensity ?? 0; $('ceMatEmissiveVal').textContent = Number(matEmissive.value).toFixed(2); }
   };
-  onMaterialsShown = () => { collectMaterials(); syncMatUI(); };
+  onMaterialsShown = () => { collectMaterials(); renderMaterialsTree(); renderObjectSlots(); syncMatUI(); updateEditStatus(); };
   if (matSelect) {
     collectMaterials();
+    renderMaterialsTree();
     syncMatUI();
+    updateEditStatus();
     matSelect.onchange = syncMatUI;
     if (matPkgSelect) {
       matPkgSelect.onchange = () => {
-        const entry = materials[Number(matSelect.value)];
+        const entry = activeSlotEntry || materials[Number(matSelect.value)];
         if (!entry) return;
         applyPackageToEntry(entry, matPkgSelect.value);
         syncMatUI();
@@ -360,25 +779,25 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
       };
     }
     matColor.oninput = () => {
-      const m = materials[Number(matSelect.value)]?.m;
+      const m = (activeSlotEntry || materials[Number(matSelect.value)])?.m;
       if (m?.color) { m.color.set(matColor.value); m.needsUpdate = true; onGradeChange?.(); }
     };
     matRough.oninput = () => {
-      const m = materials[Number(matSelect.value)]?.m;
+      const m = (activeSlotEntry || materials[Number(matSelect.value)])?.m;
       if (m) { m.roughness = Number(matRough.value); $('ceMatRoughnessVal').textContent = Number(matRough.value).toFixed(2); onGradeChange?.(); }
     };
     matMetal.oninput = () => {
-      const m = materials[Number(matSelect.value)]?.m;
+      const m = (activeSlotEntry || materials[Number(matSelect.value)])?.m;
       if (m) { m.metalness = Number(matMetal.value); $('ceMatMetalnessVal').textContent = Number(matMetal.value).toFixed(2); onGradeChange?.(); }
     };
     matEmissive.oninput = () => {
-      const m = materials[Number(matSelect.value)]?.m;
+      const m = (activeSlotEntry || materials[Number(matSelect.value)])?.m;
       if (m) { m.emissiveIntensity = Number(matEmissive.value); $('ceMatEmissiveVal').textContent = Number(matEmissive.value).toFixed(2); onGradeChange?.(); }
     };
     matReset.onclick = () => {
-      const entry = materials[Number(matSelect.value)];
+      const entry = activeSlotEntry || materials[Number(matSelect.value)];
       if (!entry) return;
-      if (activePackageChoice.get(entry.key)) applyPackageToEntry(entry, '');
+      applyPackageToEntry(entry, '');
       const m = entry.m, orig = m && originals.get(m);
       if (!m || !orig) return;
       if (m.color) m.color.setHex(orig.color);

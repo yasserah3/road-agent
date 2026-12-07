@@ -1,0 +1,19 @@
+{
+  "name": "Lush Lawn Grass",
+  "category": "Grass",
+  "color": "#4f8a3e",
+  "roughness": 0.86,
+  "metalness": 0.0,
+  "opacity": 1.0,
+  "transmission": 0.0,
+  "sheen": 0.0,
+  "clearcoat": 0.0,
+  "repeat": [
+    2,
+    2
+  ],
+  "map": "albedo.png",
+  "normalMap": "normal.png",
+  "roughnessMap": "roughness.png",
+  "thumbnail": "thumb.png"
+}

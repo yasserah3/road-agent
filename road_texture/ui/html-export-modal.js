@@ -195,6 +195,11 @@ const FALLBACK_MAIN_PRESET = [
     { id: 'Main Preset/Plastic/Glossy Charcoal ABS', name: 'Glossy Charcoal ABS', category: 'Plastic', color: '#343942', roughness: 0.14, metalness: 0.0, clearcoat: 0.85 },
     { id: 'Main Preset/Plastic/Soft-Touch Slate', name: 'Soft-Touch Slate', category: 'Plastic', color: '#64748b', roughness: 0.68, metalness: 0.0, clearcoat: 0.05 },
   ]},
+  { category: 'Grass', variants: [
+    { id: 'Main Preset/Grass/Lush Lawn Grass', name: 'Lush Lawn Grass', category: 'Grass', color: '#4f8a3e', roughness: 0.86, metalness: 0.0 },
+    { id: 'Main Preset/Grass/Dry Meadow Grass', name: 'Dry Meadow Grass', category: 'Grass', color: '#8b924c', roughness: 0.90, metalness: 0.0 },
+    { id: 'Main Preset/Grass/Golf Turf Grass', name: 'Golf Turf Grass', category: 'Grass', color: '#3b7f36', roughness: 0.78, metalness: 0.0 },
+  ]},
 ];
 
 function cloneTree(tree) {
@@ -371,7 +376,7 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
               Click <b>+</b> beside any material category to expand variants and remove individual items. Folder: <code style="font-size:10.5px">${(initialPresetData.root_path || 'road_texture/exported_materials').replace(/</g, '&lt;')}</code>
             </div>
             <div class="hem-mat-tree" data-mat-tree></div>
-            ${objectMatList.length ? `<div style="font-size:10.5px;color:var(--blue-ink,#a5b4fc)">+ ${objectMatList.length} imported object material(s) will be packaged strictly with their own objects.</div>` : ''}
+            ${objectMatList.length ? `<div style="font-size:10.5px;color:var(--muted,#94a3b8)">Info: ${objectMatList.length} existing material(s) on scene objects (kept on their own objects — <b>not</b> added to the Client Editor preset library).</div>` : ''}
           </div>
         </div>
         <div class="hem-foot">
@@ -752,13 +757,13 @@ export async function applyHtmlExportCustomizations(html, opts) {
       if (pVars.length) packed.push({ category: cat.category, variants: pVars });
     }
     const safeJson = JSON.stringify({ preset: opts.exportedMaterialsPreset || 'Main Preset', categories: packed }).replace(/</g, '\\u003c');
-    extraBody += `\n<script id="rta-exported-materials">window.__RTA_EXPORTED_MATERIALS__=${safeJson};</script>`;
+    out = out.replace('</head>', `<script id="rta-exported-materials">window.__RTA_EXPORTED_MATERIALS__=${safeJson};</script>\n</head>`);
   }
 
   // 5b. Imported Object Materials (scoped strictly to their owning objects only)
   if (Array.isArray(opts.objectMaterials) && opts.objectMaterials.length) {
     const safeObjJson = JSON.stringify(opts.objectMaterials).replace(/</g, '\\u003c');
-    extraBody += `\n<script id="rta-object-materials">window.__RTA_OBJECT_MATERIALS__=${safeObjJson};</script>`;
+    out = out.replace('</head>', `<script id="rta-object-materials">window.__RTA_OBJECT_MATERIALS__=${safeObjJson};</script>\n</head>`);
   }
 
   // 3. Video Loading Screen (loops while scene loads in background, then shows Enter Website button)
