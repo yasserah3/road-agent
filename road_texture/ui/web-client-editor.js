@@ -317,6 +317,8 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   let selectedObjSlots = []; // array of entries from `materials` belonging to selectedObjRoot
   let activeSlotEntry = null;
   let selHighlightGroup = null;
+  let hoverHighlightGroup = null;
+  let lastHoverKey = '';
   const ceExpandedCats = new Set();
   const texLoader = new THREE.TextureLoader();
   const presetMatCache = new Map();
@@ -328,16 +330,74 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     return { preset: raw.preset || 'Main Preset', categories: Array.isArray(raw.categories) ? raw.categories : [] };
   };
 
+  const disposeHighlightGroup = grp => {
+    if (!grp) return;
+    grp.traverse(n => {
+      if (n.geometry && n.userData?.rtaOwnGeo) n.geometry.dispose?.();
+      if (n.material) n.material.dispose?.();
+    });
+    grp.parent?.remove(grp);
+  };
+
+  const clearHoverHighlight = () => {
+    if (hoverHighlightGroup) {
+      disposeHighlightGroup(hoverHighlightGroup);
+      hoverHighlightGroup = null;
+      lastHoverKey = '';
+      onGradeChange?.();
+    }
+  };
+
   const clearSelectionHighlight = () => {
     if (selHighlightGroup) {
-      selHighlightGroup.traverse(n => {
-        if (n.geometry && n.userData?.rtaOwnGeo) n.geometry.dispose?.();
-        if (n.material) n.material.dispose?.();
-      });
-      selHighlightGroup.parent?.remove(selHighlightGroup);
+      disposeHighlightGroup(selHighlightGroup);
       selHighlightGroup = null;
       onGradeChange?.();
     }
+  };
+
+  const buildBlueHighlight = (obj, slotEntry, { name, colorHex = 0x3b82f6, opacity = 0.24, withBox = true } = {}) => {
+    const grp = new THREE.Group();
+    grp.name = name || '__rta_blue_selection__';
+    grp.userData.webSelectionOverlay = true;
+    if (withBox && THREE.BoxHelper) {
+      const box = new THREE.BoxHelper(obj, colorHex);
+      box.userData.webSelectionOverlay = true;
+      box.userData.rtaOwnGeo = true;
+      grp.add(box);
+    }
+    const blueMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const targetMeshes = slotEntry?.refs?.length
+      ? [...new Set(slotEntry.refs.map(r => r.mesh))]
+      : [];
+    if (!targetMeshes.length) {
+      obj.traverse(n => { if (n.isMesh && n.visible && !n.userData?.webSelectionOverlay) targetMeshes.push(n); });
+    }
+    obj.updateMatrixWorld(true);
+    for (const m of targetMeshes.slice(0, 80)) {
+      if (!m.geometry) continue;
+      const ov = m.isInstancedMesh
+        ? new THREE.InstancedMesh(m.geometry, blueMat, m.count)
+        : new THREE.Mesh(m.geometry, blueMat);
+      if (m.isInstancedMesh && m.instanceMatrix) {
+        ov.instanceMatrix.copy(m.instanceMatrix);
+      }
+      ov.matrixAutoUpdate = false;
+      ov.matrix.copy(m.matrixWorld);
+      ov.matrixWorld.copy(m.matrixWorld);
+      ov.renderOrder = 999;
+      ov.userData.webSelectionOverlay = true;
+      grp.add(ov);
+    }
+    return grp;
   };
 
   // Vivid Blue Selection Highlight (glowing blue bounding box + translucent blue surface tint)
@@ -345,55 +405,43 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     clearSelectionHighlight();
     if (!obj) return;
     try {
-      selHighlightGroup = new THREE.Group();
-      selHighlightGroup.name = '__rta_blue_selection__';
-      selHighlightGroup.userData.webSelectionOverlay = true;
-      if (THREE.BoxHelper) {
-        const box = new THREE.BoxHelper(obj, 0x3b82f6);
-        box.userData.webSelectionOverlay = true;
-        box.userData.rtaOwnGeo = true;
-        selHighlightGroup.add(box);
-      }
-      const blueMat = new THREE.MeshBasicMaterial({
-        color: 0x3b82f6,
-        transparent: true,
-        opacity: 0.24,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      });
-      const targetMeshes = slotEntry?.refs?.length
-        ? [...new Set(slotEntry.refs.map(r => r.mesh))]
-        : [];
-      if (!targetMeshes.length) {
-        obj.traverse(n => { if (n.isMesh && n.visible && !n.userData?.webSelectionOverlay) targetMeshes.push(n); });
-      }
-      obj.updateMatrixWorld(true);
-      for (const m of targetMeshes.slice(0, 60)) {
-        if (!m.geometry) continue;
-        const ov = m.isInstancedMesh
-          ? new THREE.InstancedMesh(m.geometry, blueMat, m.count)
-          : new THREE.Mesh(m.geometry, blueMat);
-        if (m.isInstancedMesh && m.instanceMatrix) {
-          ov.instanceMatrix.copy(m.instanceMatrix);
-        }
-        ov.matrixAutoUpdate = false;
-        ov.matrix.copy(m.matrixWorld);
-        ov.matrixWorld.copy(m.matrixWorld);
-        ov.renderOrder = 999;
-        ov.userData.webSelectionOverlay = true;
-        selHighlightGroup.add(ov);
-      }
+      selHighlightGroup = buildBlueHighlight(obj, slotEntry, { name: '__rta_blue_selection__', colorHex: 0x3b82f6, opacity: 0.26, withBox: true });
       scene.add(selHighlightGroup);
       onGradeChange?.();
     } catch {}
   };
 
+  // Live Blue Hover Outline across ALL 3D objects & slots while Edit Material is active
+  const setHoverHighlight = (obj, slotEntry = null) => {
+    const hKey = obj ? `${obj.uuid}::${slotEntry?.key || ''}` : '';
+    if (hKey === lastHoverKey) return;
+    clearHoverHighlight();
+    if (!obj) return;
+    lastHoverKey = hKey;
+    try {
+      hoverHighlightGroup = buildBlueHighlight(obj, slotEntry, { name: '__rta_blue_hover__', colorHex: 0x38bdf8, opacity: 0.16, withBox: !slotEntry });
+      scene.add(hoverHighlightGroup);
+      onGradeChange?.();
+    } catch {}
+  };
+
+  // Match the exact snake_case userData keys written by web-export.js so buildings/objects return their FULL root group with all material slots!
   const findLogicalObject = mesh => {
     let cur = mesh;
+    let roadObjAncestor = null;
     while (cur && cur.parent && cur.parent !== scene) {
-      if (cur.userData?.roadObject || cur.userData?.buildingId || cur.userData?.objectId || cur.userData?.rta_object) return cur;
+      const ud = cur.userData;
+      if (ud?.road_object || ud?.roadObject || ud?.rta_imported_asset || ud?.rta_foliage || ud?.rta_system_road) {
+        roadObjAncestor = cur;
+        break;
+      }
+      cur = cur.parent;
+    }
+    if (roadObjAncestor) return roadObjAncestor;
+    // Fallback: if mesh is inside a named multi-part group directly under scene/World, return that group
+    cur = mesh;
+    while (cur && cur.parent && cur.parent !== scene) {
+      if (cur.parent.name === 'World' || cur.parent.name === 'Scene' || cur.parent === scene) return cur;
       cur = cur.parent;
     }
     return mesh;
@@ -661,6 +709,8 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let downPos = null;
+  let hoverRaf = 0;
+  let pendingHoverEvt = null;
 
   const isInsideSelectedRoot = mesh => {
     let cur = mesh;
@@ -669,6 +719,54 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
       cur = cur.parent;
     }
     return false;
+  };
+
+  const raycastSceneAt = (clientX, clientY) => {
+    const canvas = document.querySelector('#viewport canvas') || document.querySelector('canvas');
+    if (!canvas || !camera) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    scene.updateMatrixWorld(false);
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    const pkgRoot = scene.getObjectByName('__rta_material_packages__');
+    const targets = [];
+    scene.traverse(o => {
+      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.name === 'WeatherRain') return;
+      if (pkgRoot && (o === pkgRoot || pkgRoot.contains(o))) return;
+      targets.push(o);
+    });
+    const hits = raycaster.intersectObjects(targets, false);
+    return hits.length ? hits[0] : null;
+  };
+
+  const onCanvasPointerMove = e => {
+    if (!editMatActive || downPos) { clearHoverHighlight(); return; }
+    if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) { clearHoverHighlight(); return; }
+    pendingHoverEvt = e;
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      const ev = pendingHoverEvt;
+      pendingHoverEvt = null;
+      if (!ev || !editMatActive || downPos) { clearHoverHighlight(); return; }
+      const hit = raycastSceneAt(ev.clientX, ev.clientY);
+      if (!hit) { clearHoverHighlight(); return; }
+      if (editStage === 'object') {
+        setHoverHighlight(findLogicalObject(hit.object), null);
+      } else if (editStage === 'slot' && isInsideSelectedRoot(hit.object)) {
+        const matIdx = hit.face?.materialIndex ?? 0;
+        const picked = selectedObjSlots.find(entry =>
+          entry.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === matIdx))
+        );
+        if (picked && picked !== activeSlotEntry) setHoverHighlight(selectedObjRoot, picked);
+        else clearHoverHighlight();
+      } else {
+        clearHoverHighlight();
+      }
+    });
   };
 
   const onCanvasPointerDown = e => {
@@ -684,24 +782,8 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     if (Math.hypot(dx, dy) > 8) return; // orbit drag, not a click
     if (e.target.closest?.('#clientEditorPanel, nav, aside, dialog, button')) return;
 
-    const canvas = document.querySelector('#viewport canvas') || document.querySelector('canvas');
-    if (!canvas || !camera) return;
-    const rect = canvas.getBoundingClientRect();
-    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    scene.updateMatrixWorld(false);
-    raycaster.setFromCamera(pointerNdc, camera);
-
-    const pkgRoot = scene.getObjectByName('__rta_material_packages__');
-    const targets = [];
-    scene.traverse(o => {
-      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.name === 'WeatherRain') return;
-      if (pkgRoot && (o === pkgRoot || pkgRoot.contains(o))) return;
-      targets.push(o);
-    });
-    const hits = raycaster.intersectObjects(targets, false);
-    if (!hits.length) return;
-    const hit = hits[0];
+    const hit = raycastSceneAt(e.clientX, e.clientY);
+    if (!hit) return;
     const matIdx = hit.face?.materialIndex ?? 0;
 
     // Prevent normal HTML click handlers while Edit Material mode is active
@@ -709,6 +791,7 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     e.preventDefault?.();
 
     if (editStage === 'object') {
+      clearHoverHighlight();
       selectObjectForMaterialEdit(hit.object, matIdx);
     } else if (editStage === 'slot') {
       if (isInsideSelectedRoot(hit.object)) {
@@ -716,6 +799,7 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
           entry.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === matIdx))
         );
         if (picked) {
+          clearHoverHighlight();
           activeSlotEntry = picked;
           const idx = materials.indexOf(picked);
           if (idx >= 0 && matSelect) matSelect.value = String(idx);
@@ -728,6 +812,7 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     }
   };
 
+  window.addEventListener('pointermove', onCanvasPointerMove, true);
   window.addEventListener('pointerdown', onCanvasPointerDown, true);
   window.addEventListener('pointerup', onCanvasPointerUp, true);
 
@@ -735,16 +820,18 @@ export function setupClientEditor({ THREE, scene, camera, lighting, getGrade, on
     if (e.key === 'Escape' && editMatActive && editStage === 'slot') {
       e.preventDefault();
       e.stopPropagation();
+      clearHoverHighlight();
       returnToObjectSelection();
     }
   }, true);
 
-  if (matBackObjBtn) matBackObjBtn.onclick = returnToObjectSelection;
+  if (matBackObjBtn) matBackObjBtn.onclick = () => { clearHoverHighlight(); returnToObjectSelection(); };
 
   if (editMatChk) {
     editMatChk.onchange = () => {
       editMatActive = !!editMatChk.checked;
       editMatWrap?.classList.toggle('active', editMatActive);
+      clearHoverHighlight();
       if (editMatActive) {
         editStage = 'object';
         selectedObjRoot = null;
