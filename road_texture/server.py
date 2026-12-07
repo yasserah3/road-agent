@@ -1335,18 +1335,31 @@ def property_image(image_id: str):
 
 @app.delete("/api/objects/{oid}")
 def delete_object(oid: str):
-    import shutil
+    import uuid
+    from app import session_trash as ST
     oid = _safe_id(oid)
     if not (OBJECTS / oid).exists():
         raise HTTPException(404, "unknown object")
     m = _object_meta(oid) or {}
-    shutil.rmtree(OBJECTS / oid, ignore_errors=True)
+    entry_id = uuid.uuid4().hex[:12]
+    removed_slot = None
     # an object in a package is one of its slots: the slot goes with it
     if m.get("package") and _package(m["package"]) is not None:
         pk = _package(m["package"])
+        removed_slot = next((sl for sl in pk["slots"] if sl["object"] == oid), None)
         pk["slots"] = [sl for sl in pk["slots"] if sl["object"] != oid]
         _save_package(m["package"], pk)
-    return {"ok": True}
+    payload_rel = ST.stash_path(WORK, entry_id, OBJECTS / oid)
+    rec = ST.push_entry(WORK, {
+        "id": entry_id,
+        "kind": "object",
+        "object_id": oid,
+        "name": m.get("name") or oid,
+        "package": m.get("package"),
+        "package_slot": removed_slot,
+        "payload_path": payload_rel,
+    })
+    return {"ok": True, "trash_entry_id": rec["id"]}
 
 
 # ------------------------------------------------------------------ buildings
@@ -1473,10 +1486,21 @@ def save_building(payload: dict):
 @app.delete("/api/buildings/{bid}")
 def delete_building(bid: str):
     """Delete a building; an object made from it stays (delete it in the Objects panel)."""
+    import uuid
+    from app import session_trash as ST
     with _building_lock:
-        bid, _ = _building(bid)
-        (BUILDINGS / ("%s.json" % bid)).unlink(missing_ok=True)
-    return {"ok": True}
+        bid, b = _building(bid)
+        entry_id = uuid.uuid4().hex[:12]
+        src = BUILDINGS / ("%s.json" % bid)
+        payload_rel = ST.stash_path(WORK, entry_id, src)
+        rec = ST.push_entry(WORK, {
+            "id": entry_id,
+            "kind": "building",
+            "building_id": bid,
+            "name": b.get("name") or bid,
+            "payload_path": payload_rel,
+        })
+    return {"ok": True, "trash_entry_id": rec["id"]}
 
 
 @app.post("/api/buildings/{bid}/object")
@@ -5041,6 +5065,88 @@ def _cleanup_after_start():
 
 
 app.router.add_event_handler("startup", _cleanup_after_start)
+
+import atexit
+from app import session_trash as SESSION_TRASH
+
+
+def _purge_session_trash_on_exit():
+    try:
+        SESSION_TRASH.purge_all(WORK, OBJECTS, clear_legacy_removed=False)
+    except Exception as e:
+        print("session_trash purge:", e)
+
+
+def _sweep_stale_session_trash_on_start():
+    # Remove any leftover session-trash from a previous session that terminated abruptly
+    try:
+        if SESSION_TRASH.trash_dir(WORK).exists():
+            SESSION_TRASH.purge_all(WORK, OBJECTS, clear_legacy_removed=False)
+    except Exception as e:
+        print("session_trash startup sweep:", e)
+
+
+app.router.add_event_handler("startup", _sweep_stale_session_trash_on_start)
+app.router.add_event_handler("shutdown", _purge_session_trash_on_exit)
+atexit.register(_purge_session_trash_on_exit)
+
+
+@app.get("/api/session-trash")
+def list_session_trash(scene_id: str = None):
+    entries = SESSION_TRASH.list_entries(WORK, scene_id=scene_id)
+    return {
+        "entries": [
+            {
+                "id": e.get("id"),
+                "kind": e.get("kind"),
+                "name": e.get("name"),
+                "scene_id": e.get("scene_id"),
+                "deleted_at": e.get("deleted_at"),
+            }
+            for e in entries
+        ],
+        "count": len(entries),
+        "bytes": SESSION_TRASH.trash_size_bytes(WORK),
+    }
+
+
+@app.post("/api/session-trash/undo")
+def undo_session_trash(payload: dict = None):
+    payload = payload if isinstance(payload, dict) else {}
+    entry_id = payload.get("entry_id")
+    kinds = payload.get("kinds")
+    if isinstance(kinds, list):
+        kinds = tuple(str(k) for k in kinds)
+    else:
+        kinds = ("object", "building")
+    with _building_lock:
+        entry = SESSION_TRASH.pop_entry(WORK, entry_id=entry_id, kinds=kinds)
+        if entry is None:
+            raise HTTPException(404, "No deleted object or building left to restore.")
+        kind = entry.get("kind")
+        if kind == "object":
+            oid = _safe_id(entry.get("object_id") or "")
+            if not SESSION_TRASH.restore_path(WORK, entry.get("payload_path"), OBJECTS / oid):
+                raise HTTPException(410, "Deleted object files are no longer available in session trash.")
+            if entry.get("package") and entry.get("package_slot") and _package(entry["package"]) is not None:
+                pk = _package(entry["package"])
+                if not any(sl.get("object") == oid for sl in pk.get("slots") or []):
+                    pk.setdefault("slots", []).append(entry["package_slot"])
+                    _save_package(entry["package"], pk)
+            return {"ok": True, "kind": "object", "id": oid, "name": entry.get("name") or oid}
+        if kind == "building":
+            bid = _safe_id(entry.get("building_id") or "")
+            if not SESSION_TRASH.restore_path(WORK, entry.get("payload_path"), BUILDINGS / ("%s.json" % bid)):
+                raise HTTPException(410, "Deleted building file is no longer available in session trash.")
+            return {"ok": True, "kind": "building", "id": bid, "name": entry.get("name") or bid}
+        raise HTTPException(400, f"Use the scene restore endpoint for {kind}.")
+
+
+@app.post("/api/session-trash/clear")
+def clear_session_trash():
+    with _building_lock:
+        res = SESSION_TRASH.purge_all(WORK, OBJECTS, clear_legacy_removed=False)
+    return {"ok": True, **res}
 from app import layout_surfaces as LS
 LS.register(app,WORK,OBJECTS,_building_lock,_object_meta)
 from app import object_materials as OM

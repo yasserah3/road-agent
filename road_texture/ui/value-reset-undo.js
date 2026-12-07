@@ -10,19 +10,29 @@
 
   if (!window.__rtaUndo) {
     window.__rtaUndo = {
-      push(fn) {
+      push(fn, meta) {
         if (typeof fn !== 'function' || isUndoing) return;
+        if (meta && typeof meta === 'object') fn._rtaUndoMeta = meta;
         stack.push(fn);
         if (stack.length > 120) stack.shift();
       },
       pop() {
         return stack.pop();
       },
+      clearTag(tag) {
+        if (!tag) return;
+        for (let i = stack.length - 1; i >= 0; i--) {
+          if (stack[i]?._rtaUndoMeta?.tag === tag) stack.splice(i, 1);
+        }
+      },
       get size() {
         return stack.length;
       },
     };
   }
+  window.addEventListener('rta-cleanup-done', () => {
+    window.__rtaUndo?.clearTag?.('session-trash');
+  });
 
   // --- Styles for compact Reset (↺) icon buttons ---
   const style = document.createElement('style');
@@ -260,6 +270,13 @@
       return;
     }
     if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && !isValueInput(t)) || t.tagName === 'SELECT')) {
+      return;
+    }
+    const isPaneOpen = id => {
+      const p = document.getElementById(id);
+      return !!(p && !p.hidden && p.offsetParent !== null);
+    };
+    if (isPaneOpen('pane-videoedit') || isPaneOpen('pane-create') || isPaneOpen('pane-imageedit')) {
       return;
     }
     const fn = window.__rtaUndo.pop?.() || stack.pop();

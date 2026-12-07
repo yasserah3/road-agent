@@ -2273,22 +2273,26 @@ function initVideoEditor() {
         };
         menu.querySelector('[data-cm="del-only"]').onclick = () => {
           closeMenus();
+          pushTimelineUndo(tl);
           if (partner && partner.linkedTo === clip.id) partner.linkedTo = null;
           tl.clips = tl.clips.filter(c => c.id !== clip.id);
           selectedClipIds.delete(clip.id);
           if (selectedClipId === clip.id) selectedClipId = [...selectedClipIds][0] || null;
           renderAllPanels();
           renderPreviewFrame();
+          setStatus(`Deleted "${clip.name}" (press Ctrl+Z to undo).`);
         };
         const delBothBtn = menu.querySelector('[data-cm="del-both"]');
         if (delBothBtn) delBothBtn.onclick = () => {
           closeMenus();
+          pushTimelineUndo(tl);
           const ids = new Set([clip.id, partner.id]);
           tl.clips = tl.clips.filter(c => !ids.has(c.id));
           ids.forEach(id => selectedClipIds.delete(id));
           if (ids.has(selectedClipId)) selectedClipId = [...selectedClipIds][0] || null;
           renderAllPanels();
           renderPreviewFrame();
+          setStatus(`Deleted "${clip.name}" and linked clip (press Ctrl+Z to undo).`);
         };
         const delMultiBtn = menu.querySelector('[data-cm="del-multi"]');
         if (delMultiBtn) delMultiBtn.onclick = () => {
@@ -2494,12 +2498,38 @@ function initVideoEditor() {
     splitSpecificClip(clip, playhead);
   }
 
+  const veUndoStack = [];
+  function pushTimelineUndo(tl) {
+    if (!tl) return;
+    veUndoStack.push({
+      tlId: tl.id,
+      clips: structuredClone(tl.clips || []),
+      selectedClipId,
+      selectedClipIds: [...selectedClipIds],
+    });
+    if (veUndoStack.length > 50) veUndoStack.shift();
+  }
+  function undoTimelineAction() {
+    const snap = veUndoStack.pop();
+    if (!snap) return false;
+    const tl = timelines.find(t => t.id === snap.tlId) || getTL();
+    if (!tl) return false;
+    tl.clips = structuredClone(snap.clips);
+    selectedClipId = snap.selectedClipId;
+    selectedClipIds = new Set(snap.selectedClipIds || []);
+    renderAllPanels();
+    renderPreviewFrame();
+    setStatus('Undone timeline change.');
+    return true;
+  }
+
   function deleteSelectedClip() {
     const tl = getTL();
     if (!tl) return;
     const ids = new Set(selectedClipIds);
     if (selectedClipId) ids.add(selectedClipId);
     if (!ids.size) return;
+    pushTimelineUndo(tl);
     // Clear linkedTo pointers on surviving partner clips
     for (const c of tl.clips) {
       if (c.linkedTo && ids.has(c.linkedTo)) c.linkedTo = null;
@@ -2509,7 +2539,7 @@ function initVideoEditor() {
     selectedClipId = null;
     renderAllPanels();
     renderPreviewFrame();
-    setStatus(`Deleted ${ids.size} clip(s) from timeline.`);
+    setStatus(`Deleted ${ids.size} clip(s) from timeline (press Ctrl+Z to undo).`);
   }
 
   // ---------- Top Menubar Dropdowns (File, Views, Workspace)
@@ -2837,9 +2867,19 @@ function initVideoEditor() {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
 
-    if (e.key === 'Delete' || e.key === 'Backspace') {
-      if (selectedClipIds.size > 0 || selectedClipId) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (undoTimelineAction()) {
         e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (selectedClipIds.size > 0 || selectedClipId) {
         deleteSelectedClip();
       }
     } else if (e.key === 'm' || e.key === 'M') {

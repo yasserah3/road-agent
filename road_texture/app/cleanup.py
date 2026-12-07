@@ -42,6 +42,7 @@ CATEGORIES = {
     'uploads': 'Unfinished uploads',
     'orphans': 'Objects of scenes that no longer exist',
     'deleted_scenes': 'Deleted scenes',
+    'session_trash': 'Deleted objects (session trash)',
     'road_models': 'Old generated 3D road models',
     'baked_light': 'Baked light of buildings that no longer exist',
 }
@@ -190,6 +191,18 @@ def plan(work, objects, mode='auto', now=None):
     for old in models[ROAD_MODELS_KEEP:]:
         if now - old.stat().st_mtime > ROAD_MODELS_AGE_S:
             add('road_models', old)
+
+    # session trash (deleted objects kept for Ctrl+Z undo): cleared immediately by manual Clean up
+    if mode == 'manual':
+        from app import session_trash as ST
+        tdir = ST.trash_dir(work)
+        has_legacy_removed = any(
+            doc and not doc.get('deleted') and (doc.get('removed_items') or doc.get('removed_foliage'))
+            for doc in scenes.values()
+        )
+        if tdir.exists() or has_legacy_removed:
+            tbytes = ST.trash_size_bytes(work)
+            out.append({'category': 'session_trash', 'path': tdir, 'bytes': tbytes, 'note': 'Session deleted objects'})
     return out
 
 
@@ -213,16 +226,21 @@ def run(work, objects, mode='auto', purge_scene=None, dry_run=False, now=None, r
         path = item['path']
         if not _inside(path, work):                           # never outside the workspace
             continue
+        freed_bytes = item['bytes']
         try:
             if not dry_run:
                 if item['category'] == 'deleted_scenes' and purge_scene:
                     purge_scene(item['scene'])
+                elif item['category'] == 'session_trash':
+                    from app import session_trash as ST
+                    res = ST.purge_all(work, objects, clear_legacy_removed=True)
+                    freed_bytes = max(freed_bytes, int(res.get('bytes') or 0))
                 else:
                     _remove(path)
                 if removed:
                     removed(item)
             report[item['category']]['count'] += 1
-            report[item['category']]['bytes'] += item['bytes']
+            report[item['category']]['bytes'] += freed_bytes
         except OSError as error:
             errors.append(f"{path.name}: {error}")
     total = sum(r['bytes'] for r in report.values())

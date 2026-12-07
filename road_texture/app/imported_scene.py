@@ -388,6 +388,16 @@ def register(app,work,objects,lock,meta_for,mem=None):
             'resolved_items':resolve_level_items(doc,lv),
             'foliage':resolve_level_foliage(doc,lv),
         } for lv in levels]
+        from app import session_trash as ST
+        trash_items=ST.list_entries(work,scene_id=doc['id'],kinds=('scene_layer','scene_level_instance','scene_foliage'))
+        legacy_items=doc.get('removed_items') or []
+        legacy_fol=doc.get('removed_foliage') or []
+        preview=[{'id':e.get('id'),'name':e.get('name') or 'Deleted object','kind':e.get('kind')} for e in trash_items[-10:]]
+        if not preview:
+            preview=[{'id':None,'name':it.get('name') or it.get('id') or 'Deleted object','kind':'legacy_layer'} for it in legacy_items[-10:]]
+            preview+=[{'id':None,'name':g.get('name') or g.get('id') or 'Deleted foliage','kind':'legacy_foliage'} for g in legacy_fol[-10:]]
+        out['deleted_count']=len(trash_items)+len(legacy_items)+len(legacy_fol)
+        out['deleted_preview']=preview
         return out
     def fail(error):
         from app.storage import is_full,message,StorageFullError
@@ -643,24 +653,119 @@ def register(app,work,objects,lock,meta_for,mem=None):
     @app.post('/api/imported-scenes/{sid}/layers/{lid}/delete')
     def delete_layer(sid:str,lid:str,payload:dict):
         try:
+            from app import session_trash as ST
             with lock:
                 doc=load(sid);check_revision(doc,payload)
                 active_lv=get_level(doc)
                 if not active_lv.get('is_main'):
                     insts=active_lv.get('instances') or []
-                    if not any(x['id']==lid for x in insts):raise ValueError('Level instance not found.')
+                    idx=next((k for k,x in enumerate(insts) if x['id']==lid),None)
+                    if idx is None:raise ValueError('Level instance not found.')
+                    inst=insts[idx]
+                    src_item=next((i for i in doc.get('items') or [] if i['id']==inst.get('source_id')),None)
+                    trash_rec=ST.push_entry(work,{
+                        'kind':'scene_level_instance','scene_id':sid,'level_id':active_lv['id'],
+                        'name':inst.get('name') or (src_item.get('name') if src_item else lid),
+                        'index':idx,'item':inst,
+                    })
                     active_lv['instances']=[x for x in insts if x['id']!=lid]
                     doc['revision']+=1;write(root/sid/'scene.json',doc)
-                    return response(doc)
-                item=next((i for i in doc['items'] if i['id']==lid),None)
-                if item is None:raise ValueError('Scene object not found.')
-                doc.setdefault('removed_items',[]).append(item)
-                doc['items']=[i for i in doc['items'] if i['id']!=lid]
+                    res=response(doc);res['trash_entry_id']=trash_rec['id'];return res
+                idx=next((k for k,i in enumerate(doc['items']) if i['id']==lid),None)
+                if idx is None:raise ValueError('Scene object not found.')
+                item=doc['items'][idx]
+                removed_lv_insts=[]
                 for lv in ensure_levels(doc):
                     if not lv.get('is_main'):
-                        lv['instances']=[x for x in lv.get('instances') or [] if x.get('source_id')!=lid]
+                        kept=[]
+                        for x in lv.get('instances') or []:
+                            if x.get('source_id')==lid:
+                                removed_lv_insts.append({'level_id':lv['id'],'instance':x})
+                            else:
+                                kept.append(x)
+                        lv['instances']=kept
+                trash_rec=ST.push_entry(work,{
+                    'kind':'scene_layer','scene_id':sid,'level_id':'main',
+                    'name':item.get('name') or lid,'index':idx,'item':item,
+                    'level_instances':removed_lv_insts,
+                })
+                doc['items']=[i for i in doc['items'] if i['id']!=lid]
                 doc['revision']+=1;write(root/sid/'scene.json',doc)
-                return response(doc)
+                res=response(doc);res['trash_entry_id']=trash_rec['id'];return res
+        except ValueError as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/layers/restore')
+    def restore_layer(sid:str,payload:dict=None):
+        """Restore the most recently deleted object (or a specific trash entry) back into this scene."""
+        try:
+            from app import session_trash as ST
+            payload=payload if isinstance(payload,dict) else {}
+            with lock:
+                doc=load(sid)
+                entry_id=payload.get('entry_id')
+                entry=ST.pop_entry(work,scene_id=sid,entry_id=entry_id,kinds=('scene_layer','scene_level_instance','scene_foliage'))
+                if entry is None and not entry_id:
+                    # Fallback for objects deleted before session-trash was introduced (stored in scene.json)
+                    rem_items=doc.get('removed_items') or []
+                    rem_fol=doc.get('removed_foliage') or []
+                    if rem_items:
+                        it=rem_items.pop()
+                        doc['removed_items']=rem_items
+                        entry={'kind':'scene_layer','scene_id':sid,'level_id':'main','name':it.get('name') or it.get('id'),'index':len(doc['items']),'item':it,'level_instances':[]}
+                    elif rem_fol:
+                        fg=rem_fol.pop()
+                        doc['removed_foliage']=rem_fol
+                        entry={'kind':'scene_foliage','scene_id':sid,'name':fg.get('name') or fg.get('id'),'index':len(doc.get('foliage') or []),'item':fg}
+                if entry is None:
+                    raise ValueError('No deleted objects left to restore in this scene.')
+                kind=entry.get('kind')
+                restored_item=entry.get('item')
+                if not isinstance(restored_item,dict):
+                    raise ValueError('Deleted object record is incomplete and cannot be restored.')
+                if kind=='scene_layer':
+                    oid=restored_item.get('object_id')
+                    if not oid or not meta_for(oid):
+                        raise ValueError(f"Object files for “{entry.get('name') or oid}” are no longer on disk.")
+                    if not any(i.get('id')==restored_item.get('id') for i in doc['items']):
+                        pos=entry.get('index')
+                        if isinstance(pos,int) and 0<=pos<=len(doc['items']):
+                            doc['items'].insert(pos,restored_item)
+                        else:
+                            doc['items'].append(restored_item)
+                    for lv_rec in entry.get('level_instances') or []:
+                        lv=next((x for x in ensure_levels(doc) if x['id']==lv_rec.get('level_id')),None)
+                        inst=lv_rec.get('instance')
+                        if lv and isinstance(inst,dict) and not any(x.get('id')==inst.get('id') for x in (lv.get('instances') or [])):
+                            lv.setdefault('instances',[]).append(inst)
+                elif kind=='scene_level_instance':
+                    lv=next((x for x in ensure_levels(doc) if x['id']==entry.get('level_id')),None)
+                    if lv is None:
+                        raise ValueError('The level this object belonged to no longer exists.')
+                    insts=lv.setdefault('instances',[])
+                    if not any(x.get('id')==restored_item.get('id') for x in insts):
+                        pos=entry.get('index')
+                        if isinstance(pos,int) and 0<=pos<=len(insts):
+                            insts.insert(pos,restored_item)
+                        else:
+                            insts.append(restored_item)
+                elif kind=='scene_foliage':
+                    oid=restored_item.get('object_id')
+                    if not oid or not meta_for(oid):
+                        raise ValueError(f"Foliage files for “{entry.get('name') or oid}” are no longer on disk.")
+                    groups=doc.setdefault('foliage',[])
+                    if not any(g.get('id')==restored_item.get('id') for g in groups):
+                        pos=entry.get('index')
+                        if isinstance(pos,int) and 0<=pos<=len(groups):
+                            groups.insert(pos,restored_item)
+                        else:
+                            groups.append(restored_item)
+                    doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
+                else:
+                    raise ValueError('Unsupported deleted object type.')
+                doc['revision']+=1;write(root/sid/'scene.json',doc)
+                res=response(doc)
+                res['restored']={'id':restored_item.get('id'),'name':entry.get('name') or restored_item.get('name') or 'Object','kind':kind}
+                return res
         except ValueError as e:fail(e)
 
     import_jobs={}
@@ -689,11 +794,16 @@ def register(app,work,objects,lock,meta_for,mem=None):
     def update_foliage(sid:str,fid:str,payload:dict):
         """Show or hide, rename, or remove ({remove:true}) a group of plants imported into the scene."""
         try:
+            from app import session_trash as ST
             with lock:
                 doc=load(sid);check_revision(doc,payload);groups=doc.get('foliage') or []
-                group=next((g for g in groups if g['id']==fid),None)
-                if group is None:raise ValueError('Plant group not found.')
-                if payload.get('remove'):doc.setdefault('removed_foliage',[]).append(group);doc['foliage']=[g for g in groups if g['id']!=fid]
+                idx=next((k for k,g in enumerate(groups) if g['id']==fid),None)
+                if idx is None:raise ValueError('Plant group not found.')
+                group=groups[idx]
+                trash_rec=None
+                if payload.get('remove'):
+                    trash_rec=ST.push_entry(work,{'kind':'scene_foliage','scene_id':sid,'name':group.get('name') or fid,'index':idx,'item':group})
+                    doc['foliage']=[g for g in groups if g['id']!=fid]
                 else:
                     if 'visible' in payload:group['visible']=bool(payload['visible'])
                     if payload.get('name'):group['name']=str(payload['name']).strip()[:160] or group['name']
@@ -708,7 +818,10 @@ def register(app,work,objects,lock,meta_for,mem=None):
                             if not math.isfinite(v) or not 0<=v<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
                             clean_ov[prop]={'enabled':bool(st.get('enabled',False)),'value':v}
                         group['material_override']=clean_ov
-                doc['revision']+=1;doc['foliage_edits']=int(doc.get('foliage_edits',0))+1;write(root/sid/'scene.json',doc);return response(doc)
+                doc['revision']+=1;doc['foliage_edits']=int(doc.get('foliage_edits',0))+1;write(root/sid/'scene.json',doc)
+                res=response(doc)
+                if trash_rec is not None:res['trash_entry_id']=trash_rec['id']
+                return res
         except ValueError as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/imports/start')
