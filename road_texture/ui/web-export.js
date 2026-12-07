@@ -599,7 +599,7 @@ async function viewerRuntime() {
     const lightSignature = () => [lightSun?.position.x, lightSun?.position.y, lightSun?.position.z, lightSun?.intensity, lightSun?.color.getHex(), scene.environment?.uuid, scene.environmentIntensity, scene.background?.uuid, scene.backgroundIntensity, scene.environmentRotation?.y, renderer.toneMappingExposure].join();
     let lastLightSig = '';
     renderer.setAnimationLoop(now => {
-      if(document.hidden){before=now;return;}
+      if(document.hidden||window.__rtaVideoLoaderActive){before=now;return;}
       // phones: no redrawing while nothing moves (battery, heat)
       if(mobileKit&&!mobileKit.wantsFrame(now,{dynamic:!!still?.active||!!traffic?.settings?.enabled||!!floors?.handlesCamera||heroMoving||!!floors?.isOpen||!!mobileCuller?.pending,animated:waterTextures.size>0||!!clouds?.getSettings?.()?.enabled})){before=now;return;}
       for(const t of waterTextures)t.offset.set(now*.000014,now*.000009);
