@@ -105,6 +105,7 @@ class UnrealFailures(unittest.TestCase):
                   "Ran out of memory allocating 5385822 (5.1 MiB) bytes. Last error msg: The paging file is too small for this operation to complete.")
         self.assertIn('ran out of memory (it was using 47.37 GiB)', D.failure_reason(memory, 'D:/work'))
         self.assertIn('GLTFExporter plugin is missing', D.failure_reason("Plugin 'GLTFExporter' failed to load because module could not be found", 'D:/'))
+        self.assertIn('119-character limit', D.failure_reason("Cache path C:/Users/fayrouz/Desktop/road-texture-agent (1)/road-texture-agent/workspace/imported-scenes/de84148a6382/imports/1db55db4f1b5/rta-datasmith-8ubzwkpy/DerivedDataCache is longer than 119 characters.", 'C:/'))
         self.assertIsNone(D.failure_reason('LogInit: Display: all fine', 'D:/'))
 
     def test_caches_inside_the_import_folder(self):
@@ -117,6 +118,20 @@ class UnrealFailures(unittest.TestCase):
             self.assertTrue(env['UE-ZenSubprocessDataPath'].startswith(work))
             self.assertEqual(env['UE-SharedDataCachePath'], 'None')
             self.assertTrue(Path(env['UE-LocalDataCachePath']).is_dir())
+
+    def test_long_workspace_path_falls_back_to_short_unreal_work_root(self):
+        import tempfile
+        from pathlib import Path
+        from app import datasmith_bridge as D
+        with tempfile.TemporaryDirectory() as base:
+            short = Path(base) / 's'
+            chosen_short = D.pick_work_root(short, env_override='')
+            self.assertEqual(chosen_short, short)
+            deep = Path(base) / 'road-texture-agent (1)' / 'road-texture-agent' / 'workspace' / 'imported-scenes' / 'de84148a6382' / 'imports' / '1db55db4f1b5'
+            chosen = D.pick_work_root(deep, env_override='')
+            with tempfile.TemporaryDirectory(prefix='ds_', dir=str(chosen)) as td:
+                env = D.unreal_environment(td)
+                self.assertLessEqual(len(env['UE-LocalDataCachePath']), 119)
 
     def test_too_little_room_is_refused_before_unreal_starts(self):
         import tempfile, shutil
