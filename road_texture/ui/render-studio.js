@@ -1672,38 +1672,117 @@ export function createRenderStudio(THREE, {
       return dCanvas;
     }
 
+    const dotEl = win.querySelector('.rs-dot');
+
+    function markRenderDone(label) {
+      pauseBtn.disabled = true;
+      pauseBtn.hidden = true;
+      dotEl?.classList.add('done');
+      statusEl.style.color = '#4ade80';
+      statusEl.textContent = label;
+    }
+
     function clientFallbackNeuralEnhance(srcCanvas, dCanvas, opts) {
       const outC = document.createElement('canvas');
       outC.width = width;
       outC.height = height;
       const ctx = outC.getContext('2d');
-      const amt = opts.strength ?? 0.65;
+      const amt = Math.max(0.05, Math.min(1.0, opts.strength ?? 0.65));
       const preset = opts.preset || 'daylight';
-      const warm = preset === 'golden_hour' ? 12 : preset === 'twilight' ? -10 : 3;
-      const sat = preset === 'golden_hour' ? 1.15 : preset === 'overcast' ? 0.98 : 1.1;
-      const cont = preset === 'twilight' ? 1.16 : 1.11;
-      ctx.filter = `contrast(${1 + (cont - 1) * amt}) saturate(${1 + (sat - 1) * amt}) brightness(${1 + 0.03 * amt})`;
+
       ctx.drawImage(srcCanvas, 0, 0);
-      ctx.filter = 'none';
-      // Subtle depth-weighted atmospheric haze using the real 3D depth map
-      if (dCanvas && amt > 0.05) {
-        const hazeCol = preset === 'golden_hour' ? 'rgba(247,204,158,0.18)'
-          : preset === 'twilight' ? 'rgba(92,124,186,0.20)'
-          : 'rgba(198,220,246,0.15)';
-        ctx.save();
-        ctx.globalCompositeOperation = 'screen';
-        ctx.fillStyle = hazeCol;
-        ctx.globalAlpha = Math.min(0.65, amt * 0.55);
-        ctx.fillRect(0, 0, width, Math.round(height * 0.42));
-        ctx.restore();
+      const srcData = ctx.getImageData(0, 0, width, height);
+      const px = srcData.data;
+
+      // Blurred depth & blurred color for real 3D Depth-Guided SSAO + micro-clarity
+      let dPx = null, dBlurPx = null;
+      if (dCanvas) {
+        const dc = document.createElement('canvas');
+        dc.width = width; dc.height = height;
+        const dctx = dc.getContext('2d');
+        dctx.drawImage(dCanvas, 0, 0);
+        dPx = dctx.getImageData(0, 0, width, height).data;
+
+        const dbc = document.createElement('canvas');
+        dbc.width = width; dbc.height = height;
+        const dbctx = dbc.getContext('2d');
+        dbctx.filter = `blur(${Math.max(3, Math.round(Math.min(width, height) * 0.006))}px)`;
+        dbctx.drawImage(dCanvas, 0, 0);
+        dBlurPx = dbctx.getImageData(0, 0, width, height).data;
       }
-      if (warm !== 0) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'soft-light';
-        ctx.fillStyle = warm > 0 ? `rgba(255,214,165,${(Math.abs(warm) / 100) * amt})` : `rgba(140,180,255,${(Math.abs(warm) / 100) * amt})`;
-        ctx.fillRect(0, 0, width, height);
-        ctx.restore();
+
+      const bc = document.createElement('canvas');
+      bc.width = width; bc.height = height;
+      const bctx = bc.getContext('2d');
+      bctx.filter = 'blur(1.4px)';
+      bctx.drawImage(srcCanvas, 0, 0);
+      const bPx = bctx.getImageData(0, 0, width, height).data;
+
+      const hazeRgb = preset === 'golden_hour' ? [0.97, 0.80, 0.62]
+        : preset === 'twilight' ? [0.38, 0.50, 0.74]
+        : preset === 'overcast' ? [0.82, 0.85, 0.89]
+        : [0.78, 0.86, 0.96];
+      const hazeAmt = preset === 'golden_hour' ? 0.26 : preset === 'twilight' ? 0.22 : preset === 'overcast' ? 0.16 : 0.20;
+      const warm = preset === 'golden_hour' ? 0.12 : preset === 'twilight' ? -0.08 : preset === 'overcast' ? -0.02 : 0.04;
+      const cFac = 1 + ((preset === 'twilight' ? 1.16 : preset === 'golden_hour' ? 1.14 : 1.10) - 1) * amt;
+      const sFac = 1 + ((preset === 'golden_hour' ? 1.16 : preset === 'overcast' ? 0.98 : 1.09) - 1) * amt;
+
+      for (let i = 0; i < px.length; i += 4) {
+        const r0 = px[i] / 255, g0 = px[i + 1] / 255, b0 = px[i + 2] / 255;
+        const dNear = dPx ? (dPx[i] / 255) : 0.5;
+        const dBlur = dBlurPx ? (dBlurPx[i] / 255) : dNear;
+        const geoMask = Math.max(0, Math.min(1, (dNear - 0.015) / 0.08));
+        const farMask = 1 - dNear;
+
+        // 1) Depth-guided contact SSAO in architectural recesses
+        const occl = Math.max(0, Math.min(1, (dBlur - dNear) * 6.5));
+        const ssao = 1 - 0.34 * occl * geoMask * amt;
+
+        // 2) Micro-surface clarity (high-pass detail masked to geometry)
+        const dGain = 0.52 * amt * geoMask;
+        let r = Math.max(0, Math.min(1, r0 + (r0 - bPx[i] / 255) * dGain)) * ssao;
+        let g = Math.max(0, Math.min(1, g0 + (g0 - bPx[i + 1] / 255) * dGain)) * ssao;
+        let b = Math.max(0, Math.min(1, b0 + (b0 - bPx[i + 2] / 255) * dGain)) * ssao;
+
+        // 3) Warm bounce GI shadow fill
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        const shFill = Math.max(0, 1 - lum * 2.5) * geoMask * 0.09 * amt;
+        r += shFill * 1.08;
+        g += shFill * 1.01;
+        b += shFill * 0.94;
+
+        // 4) Depth-weighted aerial perspective haze
+        const hf = Math.min(0.45, Math.pow(farMask, 1.8) * hazeAmt * amt) * geoMask;
+        r = r * (1 - hf) + hazeRgb[0] * hf;
+        g = g * (1 - hf) + hazeRgb[1] * hf;
+        b = b * (1 - hf) + hazeRgb[2] * hf;
+
+        // 5) Preset warmth + ACES-like filmic curve + contrast/saturation
+        r *= (1 + warm * amt);
+        b *= (1 - warm * 0.85 * amt);
+        const aces = v => {
+          const x = Math.max(0, v) * 1.12;
+          return Math.max(0, Math.min(1, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)));
+        };
+        const aMix = 0.45 * amt;
+        r = r * (1 - aMix) + aces(r) * aMix;
+        g = g * (1 - aMix) + aces(g) * aMix;
+        b = b * (1 - aMix) + aces(b) * aMix;
+
+        r = (r - 0.5) * cFac + 0.5;
+        g = (g - 0.5) * cFac + 0.5;
+        b = (b - 0.5) * cFac + 0.5;
+        const gr = 0.299 * r + 0.587 * g + 0.114 * b;
+        r = gr + (r - gr) * sFac;
+        g = gr + (g - gr) * sFac;
+        b = gr + (b - gr) * sFac;
+
+        // Final strength blend
+        px[i]     = Math.max(0, Math.min(255, Math.round((r0 * (1 - amt) + r * amt) * 255)));
+        px[i + 1] = Math.max(0, Math.min(255, Math.round((g0 * (1 - amt) + g * amt) * 255)));
+        px[i + 2] = Math.max(0, Math.min(255, Math.round((b0 * (1 - amt) + b * amt) * 255)));
       }
+      ctx.putImageData(srcData, 0, 0);
       return outC;
     }
 
@@ -1729,6 +1808,8 @@ export function createRenderStudio(THREE, {
       neuralBusy = true;
       neuralBtn.disabled = true;
       neuralBtn.textContent = '✨ Enhancing…';
+      dotEl?.classList.remove('done');
+      statusEl.style.color = 'var(--blue-ink,#a5b4fc)';
       statusEl.textContent = 'Capturing 3D Depth + running Neural Photoreal pass…';
 
       try {
@@ -1755,7 +1836,7 @@ export function createRenderStudio(THREE, {
         fd.append('prompt', opts.prompt || '');
         fd.append('endpoint_url', opts.endpointUrl || '');
 
-        let engineName = 'Client Depth-Guided Fallback';
+        let engineName = 'Depth-Guided Photoreal (Local)';
         let ms = 0;
         const tN = performance.now();
         try {
@@ -1778,7 +1859,7 @@ export function createRenderStudio(THREE, {
         if (!closed) {
           viewBtn.hidden = false;
           showView('neural');
-          statusEl.textContent = `✨ ${engineName} · ${(ms / 1000).toFixed(2)}s`;
+          markRenderDone(`✓ Done · ✨ ${engineName} (${(ms / 1000).toFixed(2)}s)`);
         }
       } finally {
         neuralBusy = false;
@@ -1804,8 +1885,7 @@ export function createRenderStudio(THREE, {
     function stepSample() {
       if (closed || paused) return;
       if (sample >= targetSamples) {
-        statusEl.textContent = `Render complete (${((performance.now() - t0) / 1000).toFixed(1)}s)`;
-        pauseBtn.disabled = true;
+        markRenderDone(`✓ Done · ${((performance.now() - t0) / 1000).toFixed(1)}s`);
         return;
       }
 
@@ -1844,20 +1924,21 @@ export function createRenderStudio(THREE, {
       const pct = Math.round((sample / targetSamples) * 100);
       progEl.style.width = `${pct}%`;
       metaEl.textContent = `${sample} / ${targetSamples} (${pct}%)`;
-      statusEl.textContent = sample >= targetSamples
-        ? `Done · ${((performance.now() - t0) / 1000).toFixed(1)}s${denoise ? ' · Clean' : ''}`
-        : `Rendering… ${((performance.now() - t0) / 1000).toFixed(1)}s`;
 
       if (sample < targetSamples && !paused && !closed) {
+        statusEl.textContent = `Rendering… ${((performance.now() - t0) / 1000).toFixed(1)}s`;
         timer = window.setTimeout(stepSample, 16);
       } else if (sample >= targetSamples) {
-        pauseBtn.disabled = true;
         rawColorCanvas = document.createElement('canvas');
         rawColorCanvas.width = width;
         rawColorCanvas.height = height;
         rawColorCanvas.getContext('2d').drawImage(dispCanvas, 0, 0);
         if (neuralPass) {
+          pauseBtn.disabled = true;
+          pauseBtn.hidden = true;
           runNeuralPass();
+        } else {
+          markRenderDone(`✓ Done · ${((performance.now() - t0) / 1000).toFixed(1)}s${denoise ? ' · Clean' : ''}`);
         }
       }
     }
