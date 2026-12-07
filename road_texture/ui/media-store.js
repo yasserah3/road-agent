@@ -93,6 +93,74 @@ export async function deleteMediaItem(id, bucket = null) {
   notifyMedia(bucket);
 }
 
+const BUCKET_LABELS = {
+  loading_videos: 'Loading Screen Videos',
+  content_videos: 'Content Videos',
+  system_clips: 'System 3D Clips',
+  system_images: 'System Images',
+};
+
+function promptOverwriteDialog(name, bucketLabel, count) {
+  return new Promise(resolve => {
+    const back = document.createElement('div');
+    back.className = 'rs-backdrop';
+    back.style.zIndex = '13200';
+    back.innerHTML = `
+      <div class="rs-modal compact" role="dialog" aria-modal="true" aria-label="Overwrite Existing Video">
+        <div class="rs-m-hdr">
+          <div class="rs-m-title"><span class="rs-dot" style="background:#f59e0b"></span><span>Overwrite Existing Video?</span></div>
+          <button type="button" class="rs-icon-btn" data-ow="cancel">×</button>
+        </div>
+        <div class="rs-m-body" style="padding:14px;gap:12px">
+          <div style="font-size:12.5px;line-height:1.5;color:var(--ink,#e2e8f0)">
+            A video named <b>"${String(name).replace(/</g, '&lt;')}"</b> already exists in <b>${bucketLabel}</b>${count > 1 ? ` (${count} copies)` : ''}.
+            <br><span style="color:var(--muted,#94a3b8)">Do you want to overwrite and replace it?</span>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+            <button type="button" class="rs-btn" data-ow="cancel">Cancel</button>
+            <button type="button" class="rs-btn" data-ow="copy">Save as New Copy</button>
+            <button type="button" class="rs-btn primary" data-ow="overwrite" style="background:linear-gradient(135deg,#dc2626,#b91c1c);border-color:#f87171">Overwrite &amp; Replace</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(back);
+    const done = choice => { back.remove(); resolve(choice); };
+    back.querySelectorAll('[data-ow]').forEach(b => { b.onclick = () => done(b.dataset.ow); });
+  });
+}
+
+// Saves a media item; if another item with the same name exists in the same bucket, prompts to overwrite & replace it.
+export async function saveMediaItemWithOverwritePrompt(opts) {
+  const bucket = opts.bucket || 'system_clips';
+  const cleanName = String(opts.name || 'Untitled').trim() || 'Untitled';
+  const existing = await listMediaItems(bucket).catch(() => []);
+  const norm = cleanName.toLowerCase();
+  const matches = existing.filter(it => String(it.name || '').trim().toLowerCase() === norm);
+
+  if (matches.length > 0) {
+    const choice = await promptOverwriteDialog(cleanName, BUCKET_LABELS[bucket] || bucket, matches.length);
+    if (choice === 'cancel') return { cancelled: true, item: null };
+    if (choice === 'overwrite') {
+      for (const m of matches) {
+        await deleteMediaItem(m.id, bucket);
+      }
+      const saved = await saveMediaItem({ ...opts, name: cleanName });
+      return { cancelled: false, overwritten: true, item: saved };
+    }
+    if (choice === 'copy') {
+      let n = 2;
+      const used = new Set(existing.map(it => String(it.name || '').trim().toLowerCase()));
+      let nextName = `${cleanName} (${n})`;
+      while (used.has(nextName.toLowerCase())) { n++; nextName = `${cleanName} (${n})`; }
+      const saved = await saveMediaItem({ ...opts, name: nextName });
+      return { cancelled: false, overwritten: false, item: saved };
+    }
+  }
+  const saved = await saveMediaItem({ ...opts, name: cleanName });
+  return { cancelled: false, overwritten: false, item: saved };
+}
+
 export async function saveWorkspaceLayout(name, layout) {
   const db = await openDb();
   const entry = { name: String(name || 'Default').trim() || 'Default', layout, updatedAt: Date.now() };
