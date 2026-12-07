@@ -766,26 +766,47 @@ export async function applyHtmlExportCustomizations(html, opts) {
     out = out.replace('</head>', `<script id="rta-object-materials">window.__RTA_OBJECT_MATERIALS__=${safeObjJson};</script>\n</head>`);
   }
 
-  // 3. Video Loading Screen (loops while scene loads in background, then shows Enter Website button)
+  // 3. Video Loading Screen (replaces boring bar, loops while scene loads in background, then shows UI-styled Enter Website button)
   if (opts.loadingMode === 'video' && opts.loadingVideoId) {
     const item = await getMediaItem(opts.loadingVideoId).catch(() => null);
     if (item?.blob) {
       const dataUrl = await blobToDataUrl(item.blob);
+      const t = UI_THEMES[opts.themeKey] || UI_THEMES.glassDark;
+      out = out.replace('</head>', `<style id="rta-vid-load-css">#loadScreen,#loading{display:none!important}</style>\n</head>`);
       extraBody += `
-<div id="rtaVideoLoader" style="position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;transition:opacity .5s ease">
-  <video src="${dataUrl}" autoplay muted loop playsinline style="width:100%;height:100%;object-fit:cover"></video>
-  <div style="position:absolute;bottom:48px;left:50%;transform:translateX(-50%);text-align:center;z-index:2">
-    <div id="rtaLoadHint" style="color:#e2e8f0;font:600 13px/1.4 system-ui,sans-serif;background:rgba(11,17,32,.65);padding:8px 18px;border-radius:999px;backdrop-filter:blur(8px)">Loading 3D Experience…</div>
-    <button id="rtaEnterSiteBtn" type="button" style="display:none;cursor:pointer;padding:13px 32px;border-radius:999px;border:1px solid rgba(255,255,255,.45);background:linear-gradient(135deg,#4f46e5,#0e7490);color:#fff;font:700 15px/1 system-ui,sans-serif;letter-spacing:.04em;box-shadow:0 12px 36px rgba(0,0,0,.6)">Enter Website</button>
+<div id="rtaVideoLoader" style="position:fixed;inset:0;z-index:99999;background:#000;display:flex;align-items:center;justify-content:center;transition:opacity .55s ease">
+  <video id="rtaLoadVideoEl" src="${dataUrl}" autoplay muted loop playsinline style="width:100%;height:100%;object-fit:cover"></video>
+  <div style="position:absolute;bottom:48px;left:50%;transform:translateX(-50%);text-align:center;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px">
+    <div id="rtaLoadHint" style="color:${t.ink};font:600 13px/1.4 system-ui,sans-serif;background:${t.panel};border:1px solid ${t.border};padding:9px 20px;border-radius:999px;backdrop-filter:blur(12px);box-shadow:0 8px 28px rgba(0,0,0,.45)">Loading 3D Experience…</div>
+    <button id="rtaEnterSiteBtn" type="button" style="display:none;cursor:pointer;padding:13px 34px;border-radius:999px;border:1px solid ${t.border};background:${t.panel};color:${t.ink};font:700 15px/1 system-ui,sans-serif;letter-spacing:.05em;backdrop-filter:blur(14px);box-shadow:0 12px 36px rgba(0,0,0,.55),0 0 22px ${t.accent}44;transition:transform .18s ease,box-shadow .18s ease">Enter Website →</button>
   </div>
 </div>
 <script>
 (function(){
-  var ov=document.getElementById('rtaVideoLoader'), hint=document.getElementById('rtaLoadHint'), btn=document.getElementById('rtaEnterSiteBtn');
-  var showEnter=function(){ if(hint)hint.style.display='none'; if(btn)btn.style.display='inline-block'; };
-  window.addEventListener('load', function(){ setTimeout(showEnter, 900); });
-  setTimeout(showEnter, 3500);
-  if(btn) btn.onclick=function(){ ov.style.opacity='0'; setTimeout(function(){ ov.remove(); }, 520); };
+  var ov=document.getElementById('rtaVideoLoader'), hint=document.getElementById('rtaLoadHint'), btn=document.getElementById('rtaEnterSiteBtn'), vid=document.getElementById('rtaLoadVideoEl');
+  if(vid){ vid.play().catch(function(){}); }
+  var shown=false;
+  var showEnter=function(){
+    if(shown) return;
+    shown=true;
+    if(hint) hint.style.display='none';
+    if(btn){ btn.style.display='inline-flex'; btn.style.alignItems='center'; btn.style.gap='8px'; }
+  };
+  window.addEventListener('rta-scene-loaded', showEnter);
+  // Also watch #loadScreen removal in case rta-scene-loaded fired earlier
+  var iv=setInterval(function(){
+    var ls=document.getElementById('loadScreen');
+    if(!ls || ls.style.opacity==='0'){ clearInterval(iv); showEnter(); }
+  }, 350);
+  if(btn){
+    btn.onmouseenter=function(){ btn.style.transform='scale(1.04)'; };
+    btn.onmouseleave=function(){ btn.style.transform='scale(1)'; };
+    btn.onclick=function(){
+      clearInterval(iv);
+      ov.style.opacity='0';
+      setTimeout(function(){ if(vid) vid.pause(); ov.remove(); }, 560);
+    };
+  }
 })();
 </script>`;
     }
