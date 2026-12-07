@@ -77,7 +77,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     syncConsoleCount();
     window.dispatchEvent(new CustomEvent('rta-console-cleared'));
   }
-  $('#btnClearConsole')?.addEventListener('click', clearConsole);
+  $('#btnClearConsole')?.addEventListener('click', () => {
+    const cmdPane = $('#consoleCmdPane');
+    if (cmdPane && !cmdPane.hidden && typeof window.rtaClearCommandConsole === 'function') {
+      window.rtaClearCommandConsole();
+    } else {
+      clearConsole();
+    }
+  });
   window.rtaLog = log;
   window.rtaClearConsole = clearConsole;
   const status = t => $('#status').textContent = t;

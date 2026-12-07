@@ -61,10 +61,11 @@ export function sceneLayerPoseMatrix(pose){
   const px=Number(pose?.position?.[0])||0,py=Number(pose?.position?.[1])||0,pz=Number(pose?.position?.[2])||0;
   const a=(Number(pose?.rotation_deg)||0)*Math.PI/180;
   const k=Number.isFinite(Number(pose?.scale))&&Number(pose.scale)>0?Number(pose.scale):1;
+  const sx=pose?.mirror_x?-k:k,sz=pose?.mirror_z?-k:k;
   return new THREE.Matrix4().compose(
     new THREE.Vector3(px,py,pz),
     new THREE.Quaternion(0,Math.sin(a/2),0,Math.cos(a/2)),
-    new THREE.Vector3(k,k,k)
+    new THREE.Vector3(sx,k,sz)
   );
 }
 
@@ -77,8 +78,21 @@ export function rememberSceneLayerPoses(root,layers=[]){
     const l=byId.get(cid);
     node.updateMatrix();
     node.userData._baseLocalMatrix=node.matrix.clone();
-    node.userData._basePose={position:[...(l.position||[0,0,0])],rotation_deg:Number(l.rotation_deg)||0,scale:Number(l.scale)||1};
+    node.userData._basePose={position:[...(l.position||[0,0,0])],rotation_deg:Number(l.rotation_deg)||0,scale:Number(l.scale)||1,mirror_x:!!l.mirror_x,mirror_z:!!l.mirror_z};
   });
+}
+
+export function setSceneLayersVisibleFast(root,visMap){
+  if(!root||!visMap||!visMap.size)return 0;
+  let found=0;
+  root.traverse(node=>{
+    const cid=node.userData?.road_object?.copy_id;
+    if(cid&&visMap.has(cid)){
+      node.visible=!!visMap.get(cid);
+      found++;
+    }
+  });
+  return found;
 }
 
 export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){
@@ -99,12 +113,12 @@ export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){
     if(!node.userData._basePose){
       const fp=node.userData.road_object?.floor_pose;
       if(fallbackBasePose){
-        node.userData._basePose={position:[...(fallbackBasePose.position||[0,0,0])],rotation_deg:Number(fallbackBasePose.rotation_deg)||0,scale:Number(fallbackBasePose.scale)||1};
+        node.userData._basePose={position:[...(fallbackBasePose.position||[0,0,0])],rotation_deg:Number(fallbackBasePose.rotation_deg)||0,scale:Number(fallbackBasePose.scale)||1,mirror_x:!!fallbackBasePose.mirror_x,mirror_z:!!fallbackBasePose.mirror_z};
       }else if(fp?.position){
         const qy=fp.quaternion?.[1]||0,qw=fp.quaternion?.[3]??1;
-        node.userData._basePose={position:[...fp.position],rotation_deg:Math.atan2(2*qy*qw,1-2*qy*qy)*180/Math.PI,scale:node.userData.road_object?.floor_scale?.[0]||1};
+        node.userData._basePose={position:[...fp.position],rotation_deg:Math.atan2(2*qy*qw,1-2*qy*qy)*180/Math.PI,scale:node.userData.road_object?.floor_scale?.[0]||1,mirror_x:false,mirror_z:false};
       }else{
-        node.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k};
+        node.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
       }
     }
     const P0=sceneLayerPoseMatrix(node.userData._basePose);

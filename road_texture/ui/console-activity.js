@@ -101,7 +101,7 @@
   document.addEventListener('click', e => {
     const target = e.target;
     if (!target || !target.closest) return;
-    if (target.closest('#btnClearConsole, section.console')) return;
+    if (target.closest('#btnClearConsole, section.console, .rta-cmd-help-pop')) return;
 
     const tab = target.closest('.tab[data-tab]');
     if (tab) {
@@ -126,7 +126,7 @@
   document.addEventListener('change', e => {
     const el = e.target;
     if (!el || el.nodeType !== 1) return;
-    if (el.closest?.('section.console')) return;
+    if (el.closest?.('section.console, .rta-cmd-help-pop')) return;
     const tag = el.tagName;
     if (tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') return;
 
