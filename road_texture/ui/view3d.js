@@ -2,7 +2,8 @@ import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, 
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
-import {applySceneLayerMaterialOverrides,applySceneLayerLivePatch,rememberSceneLayerPoses} from './scene-layer-material-overrides.js';
+import {applySceneLayerMaterialOverrides,applySceneLayerLivePatch,rememberSceneLayerPoses,setSceneLayersVisibleFast} from './scene-layer-material-overrides.js';
+import {setupViewportContextMenu} from './viewport-context-menu.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import { createParallaxMaps } from './parallax-maps.js';
 import { createParallaxSection } from './parallax-editor.js';
@@ -5027,7 +5028,7 @@ window.viewBuildingFloor=async(layerId,number)=>{
 window.sceneObjectRoot=oid=>{let root=null;world?.traverse(n=>{if(!root&&n.userData?.road_object?.object_id===oid)root=n;});return root;};
 window.applySceneMaterialValues=change=>{if(!world)return false;const changed=applyOriginalMaterialValues(THREE,world,change);if(changed){reflectionProbeEditor?.refresh();dropBakes();}return changed>0;};
 const loadingSceneLayers=new Set();
-window.applySceneLayerPatch=async(layer,basePose=null)=>{
+window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  if(!world||!layer)return false;
  let targetRoot=roadShown()?roadObjects.root:world;
  if(roadShown()&&!targetRoot&&layer.visible){
@@ -5036,13 +5037,15 @@ window.applySceneLayerPatch=async(layer,basePose=null)=>{
  if(!targetRoot)return false;
  const syncCachedDoc=doc=>{
   if(!doc)return;
-  const item=doc.items?.find(i=>i.id===layer.id);if(item)Object.assign(item,{name:layer.name,role:layer.role,object_group:layer.object_group||'',visible:layer.visible,position:[...layer.position],rotation_deg:layer.rotation_deg,scale:layer.scale,material_override:layer.material_override});
+  const item=doc.items?.find(i=>i.id===layer.id);if(item)Object.assign(item,{name:layer.name,role:layer.role,object_group:layer.object_group||'',visible:layer.visible,position:[...layer.position],rotation_deg:layer.rotation_deg,scale:layer.scale,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z,material_override:layer.material_override});
   const lyr=doc.layers?.find(l=>l.id===layer.id);if(lyr)Object.assign(lyr,layer);
  };
  syncCachedDoc(importedScene);syncCachedDoc(roadObjects.doc);
  const res=applySceneLayerLivePatch(targetRoot,layer,basePose);
  if(res.found>0){
-  reflectionProbeEditor?.refresh?.();dropBakes();return true;
+  accDirty=true;
+  if(!opts?.visibilityOnly){reflectionProbeEditor?.refresh?.();dropBakes();}
+  return true;
  }
  if(layer.visible&&layer.object_id&&!loadingSceneLayers.has(layer.id)){
   loadingSceneLayers.add(layer.id);
@@ -5051,31 +5054,183 @@ window.applySceneLayerPatch=async(layer,basePose=null)=>{
    await loadRelief(gltf);
    const wrapper=new THREE.Group();wrapper.name=layer.name||'Scene object';
    const a=(Number(layer.rotation_deg)||0)*Math.PI/180,k=Number(layer.scale)||1;
+   const sx=layer.mirror_x?-k:k,sz=layer.mirror_z?-k:k;
    gltf.scene.position.fromArray(layer.position||[0,0,0]);
    gltf.scene.quaternion.set(0,Math.sin(a/2),0,Math.cos(a/2));
-   gltf.scene.scale.setScalar(k);
+   gltf.scene.scale.set(sx,k,sz);
    wrapper.add(gltf.scene);
    wrapper.userData.road_object={
     id:layer.object_id+':'+layer.id,object_id:layer.object_id,copy_id:layer.id,name:layer.name,
     kind:layer.role==='building'?'building':'object',scene_role:layer.role,object_group:layer.object_group||'',
     format:layer.object?.format||'glb',properties:layer.object?.properties||{},
-    floor_scale:[k,k,k],floor_origin:[0,0,0],
+    floor_scale:[sx,k,sz],floor_origin:[0,0,0],
     floor_pose:{position:[...(layer.position||[0,0,0])],quaternion:[0,Math.sin(a/2),0,Math.cos(a/2)]}
    };
    if(importedScene)markImportedSceneRoot(wrapper);
    prepare(wrapper);
    wrapper.updateMatrix();
    wrapper.userData._baseLocalMatrix=wrapper.matrix.clone();
-   wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k};
+   wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
    targetRoot.add(wrapper);
    const latest=(importedScene?.layers||roadObjects.doc?.layers||[]).find(l=>l.id===layer.id)||layer;
    applySceneLayerLivePatch(targetRoot,latest);
-   reflectionProbeEditor?.refresh?.();dropBakes();
+   accDirty=true;
+   if(!opts?.visibilityOnly){reflectionProbeEditor?.refresh?.();dropBakes();}
    return true;
   }catch{return false;}
   finally{loadingSceneLayers.delete(layer.id);}
  }
  return false;
+};
+window.applySceneLayersVisibilityFast=(layerVisMap=null,folObjVisMap=null)=>{
+ const missing=[];
+ const targetRoot=roadShown()?roadObjects.root:world;
+ if(targetRoot&&layerVisMap&&layerVisMap.size){
+  const res=setSceneLayersVisibleFast(targetRoot,layerVisMap);
+  for(const [id,vis] of layerVisMap){
+   if(vis&&!res.matchedIds?.has(id))missing.push(id);
+  }
+  const syncDoc=doc=>{
+   if(!doc)return;
+   for(const arr of [doc.items,doc.layers]){
+    if(!Array.isArray(arr))continue;
+    for(const it of arr){if(layerVisMap.has(it.id))it.visible=!!layerVisMap.get(it.id);}
+   }
+  };
+  syncDoc(importedScene);syncDoc(roadObjects.doc);
+ }
+ if(folObjVisMap&&folObjVisMap.size&&plants?.fields){
+  for(const f of plants.fields){
+   const oid=f?.template?.userData?.rta_foliage?.object_id;
+   if(oid&&folObjVisMap.has(oid)){f.template.visible=!!folObjVisMap.get(oid);}
+  }
+ }
+ accDirty=true;
+ return missing;
+};
+window.focus3DCameraView=(view='top',targetIds=null)=>{
+ if(!world||!camera||!controls)return false;
+ const v=String(view||'top').toLowerCase();
+ const box=new THREE.Box3();
+ const expandByIds=ids=>{
+  const idSet=new Set((ids||[]).map(String));
+  if(!idSet.size)return;
+  world.traverse(n=>{
+   const cid=n.userData?.road_object?.copy_id;
+   if(cid&&idSet.has(String(cid))&&n.visible)box.expandByObject(n);
+  });
+  if(plants?.fields){
+   for(const id of idSet){
+    if(!id.startsWith('foliage:'))continue;
+    const fid=id.slice(8);
+    const grp=(importedScene?.foliage||[]).find(g=>g.id===fid);
+    const ent=grp&&plants.fieldByObjectId?.(grp.object_id);
+    const fb=ent&&plants.fieldWorldBounds?.(ent);
+    if(fb&&!fb.isEmpty())box.union(fb);
+   }
+  }
+ };
+ if(v==='selected'){
+  const sel=importedSceneUI?.selectedIds?.length?importedSceneUI.selectedIds:(importedSceneUI?.selected?[importedSceneUI.selected]:[]);
+  expandByIds(sel);
+ }else if(Array.isArray(targetIds)&&targetIds.length){
+  expandByIds(targetIds);
+ }else if(v!=='all'){
+  // No selection: focus closely on Main Building first, then any non-surrounding building, then full world.
+  const mainNodes=[],bldgNodes=[];
+  world.traverse(n=>{
+   const ro=n.userData?.road_object;
+   if(!ro||!n.visible)return;
+   const grp=String(ro.object_group||'').toLowerCase();
+   const role=String(ro.scene_role||ro.kind||'').toLowerCase();
+   if(grp==='main_building'||grp==='main building')mainNodes.push(n);
+   else if(role==='building'&&grp!=='surrounding')bldgNodes.push(n);
+  });
+  const pick=mainNodes.length?mainNodes:bldgNodes;
+  for(const n of pick)box.expandByObject(n);
+ }
+ if(box.isEmpty())box.setFromObject(world);
+ if(box.isEmpty())return false;
+ const c=box.getCenter(new THREE.Vector3());
+ const sz=box.getSize(new THREE.Vector3());
+ const span=Math.max(sz.x,sz.y,sz.z,6);
+ const fovRad=THREE.MathUtils.degToRad(camera.fov||45);
+ const fitDist=Math.max(8,(span*0.62)/Math.tan(fovRad*0.5));
+ let pos;
+ if(v==='top'){
+  const topSpan=Math.max(sz.x,sz.z,8);
+  const topDist=Math.max(12,(topSpan*0.68)/Math.tan(fovRad*0.5)+sz.y*0.5);
+  pos=new THREE.Vector3(c.x,c.y+topDist,c.z+Math.max(0.25,topDist*0.025));
+ }else if(v==='left'){
+  pos=new THREE.Vector3(c.x-fitDist*1.12,c.y+Math.max(sz.y*0.28,span*0.18),c.z);
+ }else if(v==='right'){
+  pos=new THREE.Vector3(c.x+fitDist*1.12,c.y+Math.max(sz.y*0.28,span*0.18),c.z);
+ }else if(v==='front'){
+  pos=new THREE.Vector3(c.x,c.y+Math.max(sz.y*0.28,span*0.18),c.z+fitDist*1.12);
+ }else if(v==='all'){
+  pos=new THREE.Vector3(c.x+fitDist*0.75,c.y+Math.max(fitDist*0.75,30),c.z+fitDist*0.95);
+ }else{
+  // 'main' / 'selected' hero 3/4 view
+  pos=new THREE.Vector3(c.x+fitDist*0.72,c.y+Math.max(sz.y*0.42,fitDist*0.52),c.z+fitDist*0.86);
+ }
+ flyCamera(pos,c,620);
+ return true;
+};
+window.set3DViewportQuality=(level='medium')=>{
+ const q=String(level||'medium').toLowerCase();
+ const mode=q==='low'?'low':(q==='max'||q==='high'||q==='maximum'?'max':'medium');
+ const dpr=window.devicePixelRatio||1;
+ const ratio=mode==='low'?0.75:(mode==='max'?Math.min(dpr,2.0):1.0);
+ if(mode==='low'){
+  VIEW.sharp=false;
+  LIGHT.mirror=false;
+  LIGHT.relief=0;
+  if(sun)sun.castShadow=false;
+  if(renderer){renderer.shadowMap.enabled=false;}
+  if(dof)dof.enabled=false;
+  if(gtao)gtao.enabled=false;
+ }else if(mode==='medium'){
+  VIEW.sharp=true;
+  LIGHT.mirror=true;
+  LIGHT.relief=0.6;
+  if(sun)sun.castShadow=true;
+  if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.needsUpdate=true;}
+  if(dof)dof.enabled=!!DOF.on;
+  if(gtao)gtao.enabled=!!DOF.on;
+ }else{
+  VIEW.sharp=true;
+  LIGHT.mirror=true;
+  LIGHT.relief=1.0;
+  if(sun)sun.castShadow=true;
+  if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.needsUpdate=true;}
+  if(dof)dof.enabled=!!DOF.on;
+  if(gtao)gtao.enabled=!!DOF.on;
+ }
+ if(renderer&&host){
+  const w=host.clientWidth||1,h=host.clientHeight||1;
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(w,h);
+  composer?.setPixelRatio?.(ratio);
+  composer?.setSize?.(w,h);
+ }
+ const sharpEl=$('#viewSharp');if(sharpEl)sharpEl.checked=VIEW.sharp!==false;
+ const mirEl=$('#liveMirror');if(mirEl)mirEl.checked=!!LIGHT.mirror;
+ const relEl=$('#reliefAmt'),relVal=$('#reliefAmtVal');
+ if(relEl){relEl.value=String(Math.round(LIGHT.relief*100));}
+ if(relVal){relVal.textContent=Math.round(LIGHT.relief*100)+'%';}
+ try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch{}
+ saveLight?.();
+ sunCascades?.refresh?.();
+ accDirty=true;
+ window.__rta3DQuality=mode;
+ return {level:mode,pixelRatio:ratio,shadows:!!renderer?.shadowMap?.enabled,sharp:!!VIEW.sharp,relief:LIGHT.relief};
+};
+window.trigger3DUpdateView=async()=>{
+ const btn=$('#btnScene3dUpdate');
+ if(btn&&!btn.disabled){btn.click();return 'Triggered Update 3D View.';}
+ if(importedScene?.id&&importedSceneUI?.refresh){await importedSceneUI.refresh();return 'Refreshed imported 3D scene view.';}
+ resize();accDirty=true;
+ return 'Refreshed 3D viewport.';
 };
 window.applySceneMaterialFromObject=async({objectId,slot,originalKey,all=false})=>{
  if(!world||!objectId)return false;
@@ -5323,6 +5478,12 @@ addEventListener('keydown',e=>{
   e.preventDefault();
   importedSceneUI.restoreLastDeleted();
  }
+});
+window.rtaViewportContextMenu=setupViewportContextMenu({
+ host:document.querySelector('#pane-view3d'),
+ getSceneAPI:()=>importedSceneUI,
+ focusView:(view,ids)=>window.focus3DCameraView?.(view,ids),
+ is3DActive:is3DTabActive
 });
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.

@@ -113,6 +113,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
       position:item.position,
       rotation_deg:item.rotation_deg,
       scale:item.scale,
+      mirror_x:!!item.mirror_x,
+      mirror_z:!!item.mirror_z,
       material_override:item.material_override
      });
      if(current&&res?.revision)current.revision=res.revision;
@@ -130,13 +132,15 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  }
  function applySingleLayerEdit(layer,patch,{immediate=false}={}){
   if(!current||!layer)return;
-  const basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:Number(layer.scale)||1};
+  const keys=Object.keys(patch||{});
+  const visibilityOnly=keys.length===1&&keys[0]==='visible';
+  const basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:Number(layer.scale)||1,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
   const item=current.items?.find(i=>i.id===layer.id);
   if(item)Object.assign(item,structuredClone(patch));
   Object.assign(layer,structuredClone(patch));
   if(patch.name&&layer.object){layer.object.name=patch.name;if(layer.object.properties)layer.object.properties.name=patch.name;}
-  window.applySceneLayerPatch?.(layer,basePose);
-  layerWindow.updateRow(layer.id,{name:layer.name,role:layer.role,visible:layer.visible});
+  window.applySceneLayerPatch?.(layer,basePose,{visibilityOnly});
+  layerWindow.updateRow(layer.id,{name:layer.name,role:layer.role,object_group:layer.object_group,visible:layer.visible});
   scheduleLayerSave(layer.id,immediate);
  }
  const run=async work=>{if(busy)return;lock(true);try{await flushLayerSaves();await work();}catch(e){status(e.message);onError(e.message);}finally{lock(false);}};
@@ -323,8 +327,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  }
  const layerWindow=createSceneLayerWindow({
   onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();},onFrame:frameLayer,
-  onVisibility:async(id,visible)=>{const lyr=current?.layers?.find(l=>l.id===id);if(lyr)applySingleLayerEdit(lyr,{visible},{immediate:true});},
-  onFoliageVisibility:async(gid,visible)=>{if(!current?.id)return;await show(await post('/api/imported-scenes/'+current.id+'/foliage/'+gid,{revision:current.revision,visible}),true);},
+  onVisibility:async(id,visible)=>{await setVisibilityFast([id],visible,[]);},
+  onFoliageVisibility:async(gid,visible)=>{await setVisibilityFast([],visible,[gid]);},
   onFoliageOptimize:async g=>{const entries=await plantEntries();const plant=entries.get(g.id);optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);},
   onSelectionChange:ids=>window.highlightSceneLayers?.(ids),
   renderInspector:renderLayerInspector,
@@ -635,11 +639,252 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     if(role==='building'&&objectGroup!=='surrounding'&&staged.native&&staged.tree?.length){status('Set the buildings and their floors.');const chosen=await reviewBuildingImport(staged);if(!chosen){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+chosen.buildings.length+' building'+(chosen.buildings.length===1?'':'s')+'…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply-buildings',{revision:current.revision,buildings:chosen.buildings,object_group:objectGroup}),false);layerWindow.open();return;}
     status('Review the import groups.');const groups=await reviewSceneImport(staged,role,objectGroup);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);layerWindow.open();});};
  }
+ const normType=r=>{const s=String(r||'').toLowerCase().trim();if(s==='street'||s==='streets'||s==='layout'||s==='layouts')return 'layout';if(s==='building'||s==='buildings')return 'building';if(s==='asset'||s==='assets')return 'asset';if(s==='foliage'||s==='plant'||s==='plants')return 'foliage';return s;};
+ const normGroupKey=g=>String(g||'').toLowerCase().trim().replace(/[\s-]+/g,'_');
  const select=(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();};
+ const selectIds=ids=>{layerWindow.setSelection(ids||[]);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();};
  const clearSelection=()=>{layerWindow.clearSelection();selectedLayer=null;window.syncSceneTransformGizmo?.();};
  const setTransformBtn=mode=>{panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.stMode===mode)));};
  panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>{b.onclick=()=>{const m=b.dataset.stMode;setTransformBtn(m);window.setSceneTransformMode?.(m);};});
  const applyLayerEdit=(lid,patch,opts)=>{const lyr=current?.layers?.find(l=>l.id===lid);if(lyr)applySingleLayerEdit(lyr,patch,opts);};
+
+ // Ultra-fast visibility toggle: flips Three.js node.visible in <1ms + 1 lightweight batch persist (zero GLB reload!)
+ async function setVisibilityFast(layerIds=[],visible=true,foliageIds=[]){
+  if(!current?.id)return 0;
+  const vis=!!visible;
+  const lMap=new Map(),fObjMap=new Map(),fIdMap=new Map();
+  const needSpawn=[];
+  for(const lid of layerIds){
+   const lyr=(current.layers||[]).find(l=>l.id===lid);
+   const it=(current.items||[]).find(i=>i.id===lid);
+   if(lyr){lyr.visible=vis;lMap.set(lid,vis);if(vis)needSpawn.push(lyr);}
+   if(it)it.visible=vis;
+  }
+  for(const fid of foliageIds){
+   const g=(current.foliage||[]).find(x=>x.id===fid);
+   if(g){g.visible=vis;fIdMap.set(fid,vis);if(g.object_id)fObjMap.set(g.object_id,vis);}
+  }
+  if(!lMap.size&&!fIdMap.size)return 0;
+  const missing=window.applySceneLayersVisibilityFast?.(lMap,fObjMap)||[];
+  layerWindow.batchUpdateVisibility(lMap,fIdMap);
+  if(fIdMap.size)renderPlants();
+  // If unhiding objects that weren't in the initial GLB (were saved hidden), stream them in cleanly
+  if(vis&&missing.length){
+   for(const lid of missing){
+    const lyr=needSpawn.find(l=>l.id===lid);
+    if(lyr)await window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
+   }
+  }
+  const sid=current.id;
+  post('/api/imported-scenes/'+sid+'/layers/batch',{
+   ids:[...lMap.keys()],
+   patch:lMap.size?{visible:vis}:{},
+   foliage_ids:[...fIdMap.keys()],
+   ...(fIdMap.size?{foliage_visible:vis}:{})
+  }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;}).catch(e=>status(e.message));
+  return lMap.size+fIdMap.size;
+ }
+
+ const matchLayersByType=type=>{
+  const t=normType(type);
+  if(t==='foliage')return {layerIds:[],foliageIds:(current?.foliage||[]).map(g=>g.id)};
+  return {layerIds:(current?.layers||[]).filter(l=>normType(l.role)===t).map(l=>l.id),foliageIds:[]};
+ };
+ const matchLayersByGroup=group=>{
+  const gk=normGroupKey(group);
+  const layerIds=(current?.layers||[]).filter(l=>normGroupKey(l.object_group||defaultGroup(normType(l.role)))===gk).map(l=>l.id);
+  const foliageIds=(current?.foliage||[]).filter(g=>normGroupKey(g.object_group||defaultGroup('foliage'))===gk).map(g=>g.id);
+  return {layerIds,foliageIds};
+ };
+
+ async function setTypeVisibility(type,visible){
+  const {layerIds,foliageIds}=matchLayersByType(type);
+  const n=await setVisibilityFast(layerIds,visible,foliageIds);
+  if(n)status(`${visible?'Shown':'Hidden'} ${n} ${roleNames[normType(type)]||type} object(s).`);
+  return n;
+ }
+ async function setGroupVisibility(group,visible){
+  const {layerIds,foliageIds}=matchLayersByGroup(group);
+  const n=await setVisibilityFast(layerIds,visible,foliageIds);
+  if(n)status(`${visible?'Shown':'Hidden'} ${n} object(s) in group “${group}”.`);
+  return n;
+ }
+ async function hideAll(){
+  const layerIds=(current?.layers||[]).map(l=>l.id);
+  const foliageIds=(current?.foliage||[]).map(g=>g.id);
+  const n=await setVisibilityFast(layerIds,false,foliageIds);
+  if(n)status(`Hidden all ${n} object(s).`);
+  return n;
+ }
+ async function unhideAll(){
+  const layerIds=(current?.layers||[]).map(l=>l.id);
+  const foliageIds=(current?.foliage||[]).map(g=>g.id);
+  const n=await setVisibilityFast(layerIds,true,foliageIds);
+  if(n)status(`Unhid all ${n} object(s).`);
+  return n;
+ }
+ async function hideSelected(){
+  const raw=layerWindow.getSelectedIds();
+  if(!raw.length&&selectedLayer)raw.push(selectedLayer);
+  const layerIds=raw.filter(id=>!String(id).startsWith('foliage:'));
+  const foliageIds=raw.filter(id=>String(id).startsWith('foliage:')).map(id=>String(id).slice(8));
+  const n=await setVisibilityFast(layerIds,false,foliageIds);
+  if(n){clearSelection();status(`Hidden ${n} selected object(s).`);}
+  return n;
+ }
+ function selectAll(){
+  const ids=(current?.layers||[]).map(l=>l.id);
+  selectIds(ids);
+  status(`Selected all ${ids.length} object(s).`);
+  return ids.length;
+ }
+ function invertSelection(){
+  const curSet=new Set(layerWindow.getSelectedIds());
+  const next=(current?.layers||[]).filter(l=>!curSet.has(l.id)).map(l=>l.id);
+  selectIds(next);
+  status(`Inverted selection (${next.length} object(s) selected).`);
+  return next.length;
+ }
+ function selectByType(type){
+  const {layerIds,foliageIds}=matchLayersByType(type);
+  const ids=[...layerIds,...foliageIds.map(id=>'foliage:'+id)];
+  selectIds(ids);
+  status(`Selected ${ids.length} ${roleNames[normType(type)]||type} object(s).`);
+  return ids.length;
+ }
+ function selectByGroup(group){
+  const {layerIds,foliageIds}=matchLayersByGroup(group);
+  const ids=[...layerIds,...foliageIds.map(id=>'foliage:'+id)];
+  selectIds(ids);
+  status(`Selected ${ids.length} object(s) in group “${group}”.`);
+  return ids.length;
+ }
+ async function moveSelectedToGroup(targetGroup){
+  if(!current?.id)return 0;
+  const gk=normGroupKey(targetGroup);
+  const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
+  if(!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
+  if(!ids.length)return 0;
+  const moved=[];
+  for(const lid of ids){
+   const lyr=(current.layers||[]).find(l=>l.id===lid);
+   if(!lyr)continue;
+   const r=normType(lyr.role);
+   const allowed=(OBJECT_GROUPS[r]||[]).map(([id])=>id);
+   if(!allowed.includes(gk))continue;
+   lyr.object_group=gk;
+   const it=(current.items||[]).find(i=>i.id===lid);
+   if(it)it.object_group=gk;
+   window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
+   moved.push(lid);
+  }
+  if(!moved.length)return 0;
+  const res=await post('/api/imported-scenes/'+current.id+'/layers/batch',{ids:moved,patch:{object_group:gk}});
+  if(res?.revision)current.revision=res.revision;
+  renderLayers();
+  selectIds(moved);
+  status(`Moved ${moved.length} object(s) to group “${gk}” (type unchanged).`);
+  return moved.length;
+ }
+ async function duplicateSelected(offset=[3,0,3]){
+  if(!current?.id)return 0;
+  const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
+  if(!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
+  if(!ids.length)return 0;
+  const res=await post('/api/imported-scenes/'+current.id+'/layers/duplicate',{ids,offset});
+  if(res?.revision)current.revision=res.revision;
+  const created=res?.created||[];
+  if(!created.length)return 0;
+  for(const lyr of created){
+   current.items.push(lyr);
+   current.layers.push(lyr);
+   await window.applySceneLayerPatch?.(lyr,null);
+  }
+  renderLayers();
+  selectIds(created.map(c=>c.id));
+  status(`Duplicated ${created.length} object(s).`);
+  return created.length;
+ }
+ async function mirrorSelected(axis='x'){
+  if(!current?.id)return 0;
+  const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
+  if(!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
+  if(!ids.length)return 0;
+  const ax=String(axis||'x').toLowerCase();
+  for(const lid of ids){
+   const lyr=(current.layers||[]).find(l=>l.id===lid);
+   if(!lyr)continue;
+   const patch=ax==='z'?{mirror_z:!lyr.mirror_z}:ax==='180'?{rotation_deg:((Number(lyr.rotation_deg)||0)+180)%360}:{mirror_x:!lyr.mirror_x};
+   applySingleLayerEdit(lyr,patch,{immediate:true});
+  }
+  status(`Mirrored ${ids.length} object(s) (${ax.toUpperCase()}).`);
+  return ids.length;
+ }
+ async function batchDelete(layerIds=[],foliageIds=[],label=''){
+  if(!current?.id||(!layerIds.length&&!foliageIds.length))return 0;
+  const sid=current.id;
+  let count=0;
+  await run(async()=>{
+   const doc=await post('/api/imported-scenes/'+sid+'/layers/batch-delete',{ids:layerIds,foliage_ids:foliageIds});
+   const tids=doc.trash_entry_ids||[];
+   count=tids.length;
+   clearSelection();
+   await show(doc,true,`Deleted ${count} ${label||'object(s)'} (saved in session trash — press Ctrl+Z to undo).`);
+   if(tids.length){
+    window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects(tids);},{tag:'session-trash',sceneId:sid});
+   }
+  });
+  return count;
+ }
+ async function deleteByType(type){
+  const {layerIds,foliageIds}=matchLayersByType(type);
+  return batchDelete(layerIds,foliageIds,`${roleNames[normType(type)]||type} object(s)`);
+ }
+ async function deleteByGroup(group){
+  const {layerIds,foliageIds}=matchLayersByGroup(group);
+  return batchDelete(layerIds,foliageIds,`object(s) in group “${group}”`);
+ }
+ function openEditorForSelected(initialTab='edit'){
+  const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
+  const lid=ids[0]||(!String(selectedLayer||'').startsWith('foliage:')?selectedLayer:null);
+  const layer=(current?.layers||[]).find(l=>l.id===lid);
+  if(!layer?.object)return false;
+  openObjectEditor(layer.object,{
+   initialTab,
+   onChange:async(change)=>{
+    if(change?.materialValues&&window.applySceneMaterialValues?.(change.materialValues))return;
+    if(change?.materialFromObject&&await window.applySceneMaterialFromObject?.(change.materialFromObject).catch(()=>false))return;
+    if(Array.isArray(change?.objectIds)&&change.objectIds.length&&window.reloadSceneObject){
+     let ok=true;for(const oid of [...new Set(change.objectIds)]){if(!await window.reloadSceneObject(oid).catch(()=>false)){ok=false;break;}}
+     if(ok)return;
+    }
+    if(!change?.all&&await window.reloadSceneObject?.(layer.object.id).catch(()=>false))return;
+    await show(await request('/api/imported-scenes/'+current.id),true);
+   },
+   onSaved:async ids=>{status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}
+  });
+  return true;
+ }
+
  const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
- $('retryImportedSceneServer').onclick=connect;connect();return {open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},select,clearSelection,setTransformBtn,applyLayerEdit,get selected(){return selectedLayer;},get selectedIds(){return layerWindow.getSelectedIds();},removeSelected:()=>{const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));if(!ids.length&&selectedLayer){if(String(selectedLayer).startsWith('foliage:')){const fid=String(selectedLayer).slice(8),grp=(current?.foliage||[]).find(g=>g.id===fid);if(grp)removeFoliageById(fid,grp.name);return;}ids.push(selectedLayer);}if(ids.length&&current)deleteLayersByIds(ids);},restoreLastDeleted:()=>restoreDeletedObjects(),get deletedCount(){return Number(current?.deleted_count||0);},refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),get current(){return current;}};
+ $('retryImportedSceneServer').onclick=connect;connect();
+ const api={
+  open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},
+  select,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
+  setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,
+  selectAll,invertSelection,selectByType,selectByGroup,
+  moveSelectedToGroup,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
+  OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
+  get selected(){return selectedLayer;},
+  get selectedIds(){return layerWindow.getSelectedIds();},
+  get layers(){return current?.layers||[];},
+  get foliage(){return current?.foliage||[];},
+  removeSelected:()=>{const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));if(!ids.length&&selectedLayer){if(String(selectedLayer).startsWith('foliage:')){const fid=String(selectedLayer).slice(8),grp=(current?.foliage||[]).find(g=>g.id===fid);if(grp)removeFoliageById(fid,grp.name);return;}ids.push(selectedLayer);}if(ids.length&&current)deleteLayersByIds(ids);},
+  restoreLastDeleted:()=>restoreDeletedObjects(),
+  get deletedCount(){return Number(current?.deleted_count||0);},
+  refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),
+  get current(){return current;}
+ };
+ window.rtaSceneAPI=api;
+ return api;
 }

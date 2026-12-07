@@ -1,0 +1,972 @@
+// Console "Command" tab with live ghost-text Tab autocomplete, filtered dropdown,
+// command history, "!" floating command reference window, and 3D scene command runner.
+(function () {
+  'use strict';
+  if (window.__rtaConsoleCommandsInstalled) return;
+  window.__rtaConsoleCommandsInstalled = true;
+
+  const $ = (s, r = document) => r.querySelector(s);
+
+  const TYPES = [
+    { id: 'building', label: 'Buildings', desc: 'Main buildings & surrounding buildings' },
+    { id: 'layout', label: 'Layout', desc: 'Streets & paving layout' },
+    { id: 'asset', label: 'Assets', desc: 'Street lamps, cars, traffic signs, street assets, environment' },
+    { id: 'foliage', label: 'Foliage', desc: 'Palm trees, trees & bushes' },
+  ];
+
+  const GROUPS = [
+    { id: 'main_building', type: 'building', desc: 'Main Building (Buildings)' },
+    { id: 'surrounding', type: 'building', desc: 'Surrounding (Buildings)' },
+    { id: 'street', type: 'layout', desc: 'Streets (Layout)' },
+    { id: 'paving', type: 'layout', desc: 'Paving (Layout)' },
+    { id: 'street_lamps', type: 'asset', desc: 'Street lamps (Assets)' },
+    { id: 'streets_assets', type: 'asset', desc: 'Streets assets (Assets)' },
+    { id: 'traffic_signs', type: 'asset', desc: 'Traffic signs (Assets)' },
+    { id: 'environment', type: 'asset', desc: 'Environment (Assets)' },
+    { id: 'cars', type: 'asset', desc: 'Cars (Assets)' },
+    { id: 'palm', type: 'foliage', desc: 'Palm (Foliage)' },
+    { id: 'trees', type: 'foliage', desc: 'Trees (Foliage)' },
+    { id: 'bushes', type: 'foliage', desc: 'Bushes (Foliage)' },
+  ];
+
+  const COMMANDS = [
+    // Visibility
+    { cmd: 'show type', syntax: 'show type <type>', argType: 'type', category: 'Visibility', desc: 'Show (unhide) all objects of a type (building, layout, asset, foliage)' },
+    { cmd: 'show group', syntax: 'show group <group>', argType: 'group', category: 'Visibility', desc: 'Show (unhide) all objects in a specific group (e.g. main_building, street)' },
+    { cmd: 'show all', syntax: 'show all', argType: null, category: 'Visibility', desc: 'Show (unhide) every object and foliage layer in the 3D scene' },
+    { cmd: 'hide type', syntax: 'hide type <type>', argType: 'type', category: 'Visibility', desc: 'Instantly hide all objects of a type (building, layout, asset, foliage)' },
+    { cmd: 'hide group', syntax: 'hide group <group>', argType: 'group', category: 'Visibility', desc: 'Instantly hide all objects in a specific group' },
+    { cmd: 'hide all', syntax: 'hide all', argType: null, category: 'Visibility', desc: 'Instantly hide all objects and foliage in the 3D scene' },
+    { cmd: 'hide selected', syntax: 'hide selected', argType: null, category: 'Visibility', desc: 'Instantly hide the currently selected object(s)' },
+    { cmd: 'isolate type', syntax: 'isolate type <type>', argType: 'type', category: 'Visibility', desc: 'Show ONLY objects of the given type and hide all other types' },
+    { cmd: 'isolate group', syntax: 'isolate group <group>', argType: 'group', category: 'Visibility', desc: 'Show ONLY objects in the given group and hide everything else' },
+
+    // Delete & Undo
+    { cmd: 'delete type', syntax: 'delete type <type>', argType: 'type', category: 'Delete', desc: 'Delete all objects of a type (moved to session trash; undoable with undo / Ctrl+Z)' },
+    { cmd: 'delete group', syntax: 'delete group <group>', argType: 'group', category: 'Delete', desc: 'Delete all objects in a group (moved to session trash; undoable with undo / Ctrl+Z)' },
+    { cmd: 'undo', syntax: 'undo', argType: null, category: 'Delete', desc: 'Restore the most recently deleted object(s) from session trash' },
+
+    // Quality & View
+    { cmd: 'quality low', syntax: 'quality low', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Low quality (0.75× scale, shadows & relief off for max FPS)' },
+    { cmd: 'quality medium', syntax: 'quality medium', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Medium quality (1.0× scale, PCF shadows, balanced relief)' },
+    { cmd: 'quality max', syntax: 'quality max', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Maximum quality (HiDPI up to 2×, soft shadows, full relief)' },
+    { cmd: 'update view', syntax: 'update view', argType: null, category: '3D View', desc: 'Update / rebuild the 3D tab scene view' },
+
+    // Selection
+    { cmd: 'select all', syntax: 'select all', argType: null, category: 'Selection', desc: 'Select all objects in the 3D scene' },
+    { cmd: 'select none', syntax: 'select none', argType: null, category: 'Selection', desc: 'Clear the current 3D selection' },
+    { cmd: 'select invert', syntax: 'select invert', argType: null, category: 'Selection', desc: 'Invert the current 3D selection' },
+    { cmd: 'select type', syntax: 'select type <type>', argType: 'type', category: 'Selection', desc: 'Select all objects belonging to a type' },
+    { cmd: 'select group', syntax: 'select group <group>', argType: 'group', category: 'Selection', desc: 'Select all objects belonging to a group' },
+
+    // Camera Focus
+    { cmd: 'focus top', syntax: 'focus top', argType: null, category: 'Camera', desc: 'Fly to Top View (selected object(s), or Main Building if none selected)' },
+    { cmd: 'focus left', syntax: 'focus left', argType: null, category: 'Camera', desc: 'Fly to Left View (selected object(s), or Main Building if none selected)' },
+    { cmd: 'focus right', syntax: 'focus right', argType: null, category: 'Camera', desc: 'Fly to Right View (selected object(s), or Main Building if none selected)' },
+    { cmd: 'focus front', syntax: 'focus front', argType: null, category: 'Camera', desc: 'Fly to Front View (selected object(s), or Main Building if none selected)' },
+    { cmd: 'focus main', syntax: 'focus main', argType: null, category: 'Camera', desc: 'Focus 3D camera closely on the Main Building' },
+    { cmd: 'focus selected', syntax: 'focus selected', argType: null, category: 'Camera', desc: 'Focus 3D camera on the currently selected object(s)' },
+    { cmd: 'focus all', syntax: 'focus all', argType: null, category: 'Camera', desc: 'Frame the entire 3D scene in the viewport' },
+
+    // Transform & Object Editor
+    { cmd: 'duplicate', syntax: 'duplicate', argType: null, category: 'Transform', desc: 'Duplicate the currently selected object(s)' },
+    { cmd: 'mirror', syntax: 'mirror <x|z|180>', argType: 'mirror', category: 'Transform', desc: 'Mirror selected object(s) along X, Z, or flip 180°' },
+    { cmd: 'moveto', syntax: 'moveto <group>', argType: 'group', category: 'Transform', desc: 'Move selected object(s) to another group within the same type' },
+    { cmd: 'edit', syntax: 'edit', argType: null, category: 'Editor', desc: 'Open Object Editor → Edit mode for the selected object' },
+    { cmd: 'materials', syntax: 'materials', argType: null, category: 'Editor', desc: 'Open Object Editor → Material editor for the selected object' },
+
+    // System
+    { cmd: 'stats', syntax: 'stats', argType: null, category: 'System', desc: 'Show counts of objects by type & group, visibility, quality, and trash' },
+    { cmd: 'cleanup', syntax: 'cleanup', argType: null, category: 'System', desc: 'Open the Clean up tool to free disk space & purge session trash' },
+    { cmd: 'clear', syntax: 'clear', argType: null, category: 'System', desc: 'Clear the Command console output' },
+    { cmd: 'help', syntax: 'help', argType: null, category: 'System', desc: 'Open the commands reference hover window (!)' },
+  ];
+
+  // Expose registry for inspection/tests
+  window.RTA_CONSOLE_COMMANDS = COMMANDS;
+
+  let helpPopEl = null;
+  let stylesMounted = false;
+  function ensureHelpStyles() {
+    if (stylesMounted) return;
+    stylesMounted = true;
+    const st = document.createElement('style');
+    st.id = 'rta-cmd-help-style';
+    st.textContent = `
+      .rta-cmd-help-pop {
+        position: fixed;
+        z-index: 12600;
+        width: min(640px, calc(100vw - 24px));
+        max-height: min(520px, calc(100vh - 48px));
+        display: flex;
+        flex-direction: column;
+        background: rgba(13, 19, 30, 0.98);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 1px solid rgba(96, 165, 250, 0.38);
+        border-radius: 10px;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255,255,255,0.04) inset;
+        color: #e6eef8;
+        font-family: inherit;
+        overflow: hidden;
+      }
+      .rta-cmd-help-hdr {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 14px;
+        border-bottom: 1px solid rgba(255,255,255,0.08);
+        background: rgba(30, 41, 59, 0.45);
+      }
+      .rta-cmd-help-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+      .rta-cmd-help-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: rgba(59, 130, 246, 0.25);
+        border: 1px solid rgba(96, 165, 250, 0.45);
+        color: #93c5fd;
+        font-weight: 800;
+        font-size: 12px;
+      }
+      .rta-cmd-help-search {
+        flex: 1;
+        max-width: 220px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 5px;
+        padding: 4px 8px;
+        color: #f1f5f9;
+        font-size: 11.5px;
+        outline: none;
+      }
+      .rta-cmd-help-search:focus { border-color: rgba(96, 165, 250, 0.7); }
+      .rta-cmd-help-close {
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        cursor: pointer;
+        font-size: 16px;
+        line-height: 1;
+        padding: 2px 6px;
+        border-radius: 4px;
+      }
+      .rta-cmd-help-close:hover { background: rgba(255,255,255,0.08); color: #fff; }
+      .rta-cmd-help-body {
+        overflow-y: auto;
+        padding: 10px 14px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .rta-cmd-help-cat {
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #60a5fa;
+        margin: 0 0 5px;
+      }
+      .rta-cmd-help-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      .rta-cmd-help-table tr {
+        border-bottom: 1px solid rgba(255,255,255,0.05);
+        cursor: pointer;
+        transition: background 0.08s;
+      }
+      .rta-cmd-help-table tr:hover {
+        background: rgba(59, 130, 246, 0.14);
+      }
+      .rta-cmd-help-table td {
+        padding: 5px 6px;
+        vertical-align: top;
+      }
+      .rta-cmd-help-code {
+        font-family: 'IBM Plex Mono', monospace;
+        font-weight: 600;
+        color: #93c5fd;
+        white-space: nowrap;
+        width: 190px;
+      }
+      .rta-cmd-help-desc {
+        color: #cbd5e1;
+      }
+      .rta-cmd-help-foot {
+        padding: 7px 14px;
+        border-top: 1px solid rgba(255,255,255,0.08);
+        font-size: 11px;
+        color: #94a3b8;
+        background: rgba(15, 23, 42, 0.55);
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function init() {
+    const tabLog = $('#tabConsoleLog');
+    const tabCmd = $('#tabConsoleCmd');
+    const logUl = $('#log');
+    const cmdPane = $('#consoleCmdPane');
+    const cmdLog = $('#cmdLog');
+    const cmdInput = $('#cmdInput');
+    const cmdGhost = $('#cmdGhost');
+    const cmdDropdown = $('#cmdDropdown');
+    const cmdTabHint = $('#cmdTabHint');
+    const helpBtn = $('#btnConsoleCmdHelp');
+    if (!tabLog || !tabCmd || !cmdPane || !cmdInput || !cmdLog) return;
+
+    const history = [];
+    let historyIdx = -1;
+    let suggestions = [];
+    let activeIdx = 0;
+
+    function ts() {
+      const d = new Date();
+      const p = n => String(n).padStart(2, '0');
+      return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+
+    function printCmd(msg, kind = '', tag = 'Cmd') {
+      const li = document.createElement('li');
+      li.className = kind || '';
+      const t = document.createElement('span');
+      t.className = 'console-ts';
+      t.textContent = `[${ts()}]`;
+      li.appendChild(t);
+      if (tag) {
+        const b = document.createElement('span');
+        b.className = 'console-tag';
+        b.textContent = tag;
+        li.appendChild(b);
+      }
+      li.appendChild(document.createTextNode(String(msg || '')));
+      cmdLog.appendChild(li);
+      while (cmdLog.children.length > 400) cmdLog.firstElementChild.remove();
+      cmdLog.scrollTop = cmdLog.scrollHeight;
+    }
+
+    function clearCmdLog() {
+      cmdLog.replaceChildren();
+    }
+    window.rtaClearCommandConsole = clearCmdLog;
+
+    function switchConsoleTab(mode) {
+      const isCmd = mode === 'command';
+      tabLog.classList.toggle('active', !isCmd);
+      tabLog.setAttribute('aria-selected', String(!isCmd));
+      tabCmd.classList.toggle('active', isCmd);
+      tabCmd.setAttribute('aria-selected', String(isCmd));
+      if (logUl) logUl.hidden = isCmd;
+      cmdPane.hidden = !isCmd;
+      if (isCmd) {
+        if (!cmdLog.children.length) {
+          printCmd('Command console ready. Type a command, press Tab to autocomplete, or click ! to view all commands.', 'hi', 'Info');
+        }
+        setTimeout(() => cmdInput.focus(), 10);
+      } else {
+        hideDropdown();
+      }
+    }
+    window.rtaSwitchConsoleTab = switchConsoleTab;
+
+    tabLog.addEventListener('click', () => switchConsoleTab('log'));
+    tabCmd.addEventListener('click', () => switchConsoleTab('command'));
+
+    function getDynamicGroups() {
+      const map = new Map(GROUPS.map(g => [g.id, g]));
+      const api = window.rtaSceneAPI;
+      for (const l of (api?.layers || [])) {
+        const g = String(l.object_group || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (g && !map.has(g)) {
+          map.set(g, { id: g, type: api?.normType?.(l.role) || l.role || 'asset', desc: `${g} (Scene group)` });
+        }
+      }
+      return [...map.values()];
+    }
+
+    // Build filtered autocomplete candidates for the current input string.
+    function computeSuggestions(rawInput) {
+      const raw = String(rawInput || '');
+      const lower = raw.toLowerCase();
+      const trimmedLeft = lower.replace(/^\s+/, '');
+      const hasTrailingSpace = /\s$/.test(lower);
+      const tokens = trimmedLeft ? trimmedLeft.split(/\s+/) : [];
+
+      if (!trimmedLeft) {
+        return COMMANDS.map(c => ({
+          insert: c.argType ? c.cmd + ' ' : c.cmd,
+          display: c.syntax,
+          desc: c.desc,
+          category: c.category,
+          complete: !c.argType,
+        }));
+      }
+
+      // Check if user is typing an argument for a command that takes one
+      for (const c of COMMANDS) {
+        if (!c.argType) continue;
+        const cTokens = c.cmd.split(' ');
+        const matchesPrefixTokens =
+          tokens.length >= cTokens.length &&
+          cTokens.every((ct, idx) => tokens[idx] === ct) &&
+          (tokens.length > cTokens.length || hasTrailingSpace);
+
+        if (matchesPrefixTokens) {
+          const argPart = hasTrailingSpace && tokens.length === cTokens.length
+            ? ''
+            : tokens.slice(cTokens.length).join(' ');
+          let pool = [];
+          if (c.argType === 'type') {
+            pool = TYPES.map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+          } else if (c.argType === 'group') {
+            pool = getDynamicGroups().map(g => ({ value: g.id, desc: g.desc, category: 'Group' }));
+          } else if (c.argType === 'mirror') {
+            pool = [
+              { value: 'x', desc: 'Mirror horizontally along X axis', category: 'Axis' },
+              { value: 'z', desc: 'Mirror depth-wise along Z axis', category: 'Axis' },
+              { value: '180', desc: 'Flip 180 degrees around Y axis', category: 'Axis' },
+            ];
+          }
+          const filtered = pool.filter(p => !argPart || p.value.startsWith(argPart) || p.value.includes(argPart));
+          // Sort prefix matches first
+          filtered.sort((a, b) => (b.value.startsWith(argPart) ? 1 : 0) - (a.value.startsWith(argPart) ? 1 : 0));
+          return filtered.map(p => ({
+            insert: `${c.cmd} ${p.value}`,
+            display: `${c.cmd} ${p.value}`,
+            desc: p.desc,
+            category: p.category,
+            complete: true,
+          }));
+        }
+      }
+
+      // Otherwise filter commands by startsWith first, then substring match on cmd/syntax/desc
+      const scored = [];
+      for (const c of COMMANDS) {
+        const cmdLow = c.cmd.toLowerCase();
+        const synLow = c.syntax.toLowerCase();
+        const descLow = c.desc.toLowerCase();
+        if (cmdLow.startsWith(trimmedLeft)) {
+          scored.push({ score: 0, c });
+        } else if (synLow.startsWith(trimmedLeft)) {
+          scored.push({ score: 1, c });
+        } else if (cmdLow.includes(trimmedLeft)) {
+          scored.push({ score: 2, c });
+        } else if (descLow.includes(trimmedLeft)) {
+          scored.push({ score: 3, c });
+        }
+      }
+      scored.sort((a, b) => a.score - b.score || a.c.cmd.localeCompare(b.c.cmd));
+      return scored.map(({ c }) => ({
+        insert: c.argType ? c.cmd + ' ' : c.cmd,
+        display: c.syntax,
+        desc: c.desc,
+        category: c.category,
+        complete: !c.argType,
+      }));
+    }
+
+    function updateGhost() {
+      const val = cmdInput.value;
+      const typedSpan = cmdGhost?.querySelector('.cmd-ghost-typed');
+      const restSpan = cmdGhost?.querySelector('.cmd-ghost-rest');
+      if (!typedSpan || !restSpan) return;
+      const cur = suggestions[activeIdx];
+      if (!val || !cur) {
+        typedSpan.textContent = '';
+        restSpan.textContent = '';
+        if (cmdTabHint) cmdTabHint.hidden = true;
+        return;
+      }
+      const lowVal = val.toLowerCase();
+      const target = cur.insert;
+      if (target.toLowerCase().startsWith(lowVal) && target.length > val.length) {
+        typedSpan.textContent = val;
+        restSpan.textContent = target.slice(val.length);
+        if (cmdTabHint) cmdTabHint.hidden = false;
+      } else {
+        typedSpan.textContent = '';
+        restSpan.textContent = '';
+        if (cmdTabHint) cmdTabHint.hidden = suggestions.length === 0;
+      }
+    }
+
+    function hideDropdown() {
+      if (cmdDropdown) cmdDropdown.hidden = true;
+      suggestions = [];
+      activeIdx = 0;
+      updateGhost();
+    }
+
+    function renderDropdown(openIfEmpty = false) {
+      const val = cmdInput.value;
+      if (!val && !openIfEmpty) {
+        hideDropdown();
+        return;
+      }
+      suggestions = computeSuggestions(val);
+      activeIdx = 0;
+      if (!suggestions.length) {
+        hideDropdown();
+        return;
+      }
+      cmdDropdown.replaceChildren();
+      suggestions.slice(0, 14).forEach((s, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cmd-opt' + (idx === activeIdx ? ' active' : '');
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(idx === activeIdx));
+        btn.innerHTML = `<span class="cmd-opt-cmd"></span><span class="cmd-opt-desc"></span><span class="cmd-opt-cat"></span>`;
+        btn.querySelector('.cmd-opt-cmd').textContent = s.display;
+        btn.querySelector('.cmd-opt-desc').textContent = s.desc;
+        btn.querySelector('.cmd-opt-cat').textContent = s.category;
+        btn.addEventListener('mousedown', e => {
+          e.preventDefault(); // keep focus in input
+          applyCompletion(idx, false);
+        });
+        cmdDropdown.appendChild(btn);
+      });
+      cmdDropdown.hidden = false;
+      updateGhost();
+    }
+
+    function highlightOption(nextIdx) {
+      const count = Math.min(suggestions.length, 14);
+      if (!count) return;
+      activeIdx = ((nextIdx % count) + count) % count;
+      const rows = cmdDropdown.querySelectorAll('.cmd-opt');
+      rows.forEach((row, i) => {
+        const on = i === activeIdx;
+        row.classList.toggle('active', on);
+        row.setAttribute('aria-selected', String(on));
+        if (on) row.scrollIntoView({ block: 'nearest' });
+      });
+      updateGhost();
+    }
+
+    function applyCompletion(idx = activeIdx, fromTab = true) {
+      const s = suggestions[idx];
+      if (!s) return false;
+      cmdInput.value = s.insert;
+      cmdInput.focus();
+      if (!s.complete) {
+        // Command needs an argument — immediately show argument suggestions!
+        renderDropdown(true);
+      } else {
+        // Complete command/argument filled; refresh dropdown/ghost cleanly
+        renderDropdown(false);
+        if (fromTab && suggestions.length === 1 && suggestions[0].insert.toLowerCase() === cmdInput.value.toLowerCase()) {
+          hideDropdown();
+        }
+      }
+      return true;
+    }
+
+    // ---------- Command Execution ----------
+    function requireScene() {
+      const api = window.rtaSceneAPI;
+      if (!api?.current) {
+        throw new Error('No 3D scene is open. Open or import a 3D scene first.');
+      }
+      return api;
+    }
+
+    function resolveTypeArg(raw) {
+      const t = String(raw || '').trim().toLowerCase();
+      if (!t) throw new Error('Specify a type: building, layout, asset, or foliage.');
+      if (['building', 'buildings', 'bldg'].includes(t)) return 'building';
+      if (['layout', 'layouts', 'road', 'roads'].includes(t)) return 'layout';
+      if (['asset', 'assets', 'object', 'objects'].includes(t)) return 'asset';
+      if (['foliage', 'plant', 'plants', 'vegetation'].includes(t)) return 'foliage';
+      throw new Error(`Unknown type "${raw}". Use: building, layout, asset, or foliage.`);
+    }
+
+    async function executeCommand(rawLine) {
+      const line = String(rawLine || '').trim();
+      if (!line) return;
+      history.unshift(line);
+      if (history.length > 80) history.pop();
+      historyIdx = -1;
+      printCmd(`> ${line}`, 'hi', 'Run');
+      window.rtaLog?.(`Command: ${line}`, 'hi', 'Command');
+
+      const parts = line.split(/\s+/);
+      const verb = parts[0].toLowerCase();
+      const sub = (parts[1] || '').toLowerCase();
+      const rest = parts.slice(2).join(' ').trim();
+
+      try {
+        // --- Visibility: show / view ---
+        if (verb === 'show' || verb === 'view' || verb === 'unhide') {
+          const api = requireScene();
+          if (sub === 'all' || !sub) {
+            const n = await api.unhideAll();
+            printCmd(`Shown all (${n} object(s) & foliage layers visible).`, 'ok');
+            return;
+          }
+          if (sub === 'type') {
+            const t = resolveTypeArg(rest);
+            const n = await api.setTypeVisibility(t, true);
+            printCmd(`Shown ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
+            return;
+          }
+          if (sub === 'group') {
+            if (!rest) throw new Error('Specify a group name (e.g. show group main_building).');
+            const n = await api.setGroupVisibility(rest, true);
+            printCmd(`Shown ${n} object(s) in group "${rest}".`, 'ok');
+            return;
+          }
+          throw new Error(`Unknown show target "${sub}". Try: show type <type>, show group <group>, or show all.`);
+        }
+
+        // --- Visibility: hide ---
+        if (verb === 'hide') {
+          const api = requireScene();
+          if (sub === 'all') {
+            const n = await api.hideAll();
+            printCmd(`Hidden all (${n} object(s) & foliage layers hidden).`, 'ok');
+            return;
+          }
+          if (sub === 'selected' || sub === 'sel') {
+            const n = await api.hideSelected();
+            printCmd(n ? `Hidden ${n} selected object(s).` : 'No object selected to hide.', n ? 'ok' : 'warn');
+            return;
+          }
+          if (sub === 'type') {
+            const t = resolveTypeArg(rest);
+            const n = await api.setTypeVisibility(t, false);
+            printCmd(`Hidden ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
+            return;
+          }
+          if (sub === 'group') {
+            if (!rest) throw new Error('Specify a group name (e.g. hide group surrounding).');
+            const n = await api.setGroupVisibility(rest, false);
+            printCmd(`Hidden ${n} object(s) in group "${rest}".`, 'ok');
+            return;
+          }
+          throw new Error(`Unknown hide target "${sub}". Try: hide type <type>, hide group <group>, hide all, or hide selected.`);
+        }
+
+        // --- Visibility: isolate ---
+        if (verb === 'isolate') {
+          const api = requireScene();
+          if (sub === 'type') {
+            const t = resolveTypeArg(rest);
+            await api.hideAll();
+            const n = await api.setTypeVisibility(t, true);
+            printCmd(`Isolated ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
+            return;
+          }
+          if (sub === 'group') {
+            if (!rest) throw new Error('Specify a group name (e.g. isolate group main_building).');
+            await api.hideAll();
+            const n = await api.setGroupVisibility(rest, true);
+            printCmd(`Isolated ${n} object(s) in group "${rest}".`, 'ok');
+            return;
+          }
+          throw new Error('Use: isolate type <type> or isolate group <group>.');
+        }
+
+        // --- Delete ---
+        if (verb === 'delete' || verb === 'remove' || verb === 'del') {
+          const api = requireScene();
+          if (sub === 'type') {
+            const t = resolveTypeArg(rest);
+            const n = await api.deleteByType(t);
+            printCmd(n ? `Deleted ${n} ${api.roleNames?.[t] || t} object(s) (in session trash — run "undo" or Ctrl+Z to restore).` : `No ${t} objects found to delete.`, n ? 'warn' : '');
+            return;
+          }
+          if (sub === 'group') {
+            if (!rest) throw new Error('Specify a group name (e.g. delete group cars).');
+            const n = await api.deleteByGroup(rest);
+            printCmd(n ? `Deleted ${n} object(s) in group "${rest}" (in session trash — run "undo" or Ctrl+Z to restore).` : `No objects found in group "${rest}".`, n ? 'warn' : '');
+            return;
+          }
+          throw new Error('Use: delete type <type> or delete group <group>.');
+        }
+
+        // --- Quality ---
+        if (verb === 'quality') {
+          const q = sub || 'medium';
+          if (!['low', 'medium', 'med', 'max', 'high', 'maximum'].includes(q)) {
+            throw new Error('Use: quality low, quality medium, or quality max.');
+          }
+          const norm = q === 'med' ? 'medium' : (q === 'high' || q === 'maximum' ? 'max' : q);
+          const res = window.set3DViewportQuality?.(norm);
+          if (!res) throw new Error('3D viewport is not initialized yet.');
+          printCmd(`3D viewport quality set to ${res.level.toUpperCase()} (pixelRatio ${res.pixelRatio.toFixed(2)}×, shadows ${res.shadows ? 'ON' : 'OFF'}, relief ${Math.round(res.relief * 100)}%).`, 'ok');
+          return;
+        }
+
+        // --- Update view ---
+        if (verb === 'update' && (!sub || sub === 'view' || sub === '3d')) {
+          const msg = await window.trigger3DUpdateView?.();
+          printCmd(msg || 'Updated 3D view.', 'ok');
+          return;
+        }
+
+        // --- Selection ---
+        if (verb === 'select') {
+          const api = requireScene();
+          if (sub === 'all') {
+            const n = api.selectAll();
+            printCmd(`Selected all ${n} object(s).`, 'ok');
+            return;
+          }
+          if (sub === 'none' || sub === 'clear' || sub === 'deselect') {
+            api.clearSelection();
+            printCmd('Cleared selection.', 'ok');
+            return;
+          }
+          if (sub === 'invert') {
+            const n = api.invertSelection();
+            printCmd(`Inverted selection (${n} object(s) selected).`, 'ok');
+            return;
+          }
+          if (sub === 'type') {
+            const t = resolveTypeArg(rest);
+            const n = api.selectByType(t);
+            printCmd(`Selected ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
+            return;
+          }
+          if (sub === 'group') {
+            if (!rest) throw new Error('Specify a group name (e.g. select group street).');
+            const n = api.selectByGroup(rest);
+            printCmd(`Selected ${n} object(s) in group "${rest}".`, 'ok');
+            return;
+          }
+          throw new Error('Use: select all | none | invert | type <type> | group <group>.');
+        }
+
+        // --- Camera Focus ---
+        if (verb === 'focus' || verb === 'cam' || verb === 'camera') {
+          const target = sub || 'main';
+          const allowed = ['top', 'left', 'right', 'front', 'main', 'selected', 'all'];
+          if (!allowed.includes(target)) {
+            throw new Error(`Unknown focus view "${target}". Use: ${allowed.join(', ')}.`);
+          }
+          const api = window.rtaSceneAPI;
+          const selIds = ['top', 'left', 'right', 'front'].includes(target)
+            ? (api?.selectedIds?.length ? api.selectedIds : (api?.selected ? [api.selected] : null))
+            : null;
+          const ok = window.focus3DCameraView?.(target, selIds);
+          if (!ok) throw new Error('No 3D scene loaded to focus.');
+          printCmd(`Camera focused: ${target.toUpperCase()} view${selIds?.length ? ` (${selIds.length} selected)` : target === 'all' ? ' (whole scene)' : ' (Main Building)'}.`, 'ok');
+          return;
+        }
+
+        // --- Transform & Editor ---
+        if (verb === 'duplicate' || verb === 'dup') {
+          const api = requireScene();
+          const n = await api.duplicateSelected();
+          printCmd(n ? `Duplicated ${n} selected object(s).` : 'No object selected to duplicate.', n ? 'ok' : 'warn');
+          return;
+        }
+        if (verb === 'mirror') {
+          const api = requireScene();
+          const ax = sub || 'x';
+          if (!['x', 'z', '180'].includes(ax)) throw new Error('Use: mirror x, mirror z, or mirror 180.');
+          const n = await api.mirrorSelected(ax);
+          printCmd(n ? `Mirrored ${n} selected object(s) (${ax.toUpperCase()}).` : 'No object selected to mirror.', n ? 'ok' : 'warn');
+          return;
+        }
+        if (verb === 'moveto' || verb === 'move') {
+          const api = requireScene();
+          const targetGroup = parts.slice(1).join(' ').trim();
+          if (!targetGroup) throw new Error('Specify target group within the same type (e.g. moveto surrounding).');
+          const n = await api.moveSelectedToGroup(targetGroup);
+          printCmd(n ? `Moved ${n} object(s) to group "${targetGroup}" (type unchanged).` : `No selected object matched a valid type for group "${targetGroup}".`, n ? 'ok' : 'warn');
+          return;
+        }
+        if (verb === 'edit') {
+          const api = requireScene();
+          const ok = api.openEditorForSelected('edit');
+          printCmd(ok ? 'Opened Object Editor → Edit mode.' : 'Select a scene object first.', ok ? 'ok' : 'warn');
+          return;
+        }
+        if (verb === 'materials' || verb === 'material' || verb === 'mat') {
+          const api = requireScene();
+          const ok = api.openEditorForSelected('materials');
+          printCmd(ok ? 'Opened Object Editor → Material editor.' : 'Select a scene object first.', ok ? 'ok' : 'warn');
+          return;
+        }
+
+        // --- Undo ---
+        if (verb === 'undo') {
+          const api = requireScene();
+          if (api.deletedCount > 0) {
+            await api.restoreLastDeleted();
+            printCmd('Restored last deleted object(s) from session trash.', 'ok');
+          } else {
+            printCmd('Nothing in session trash to undo.', 'warn');
+          }
+          return;
+        }
+
+        // --- Stats ---
+        if (verb === 'stats' || verb === 'info') {
+          const api = window.rtaSceneAPI;
+          const layers = api?.layers || [];
+          const fol = api?.foliage || [];
+          const vis = layers.filter(l => l.visible !== false).length;
+          const hid = layers.length - vis;
+          const byType = {};
+          for (const l of layers) {
+            const t = api?.normType?.(l.role) || l.role || 'asset';
+            byType[t] = (byType[t] || 0) + 1;
+          }
+          if (fol.length) byType.foliage = (byType.foliage || 0) + fol.length;
+          const summary = Object.entries(byType).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'none';
+          const q = (window.__rta3DQuality || 'medium').toUpperCase();
+          printCmd(`Objects: ${layers.length} (${vis} visible, ${hid} hidden) · Foliage: ${fol.length} · Types: ${summary} · Quality: ${q} · Trash: ${api?.deletedCount || 0}`, 'hi', 'Stats');
+          return;
+        }
+
+        // --- Cleanup ---
+        if (verb === 'cleanup' || verb === 'clean') {
+          const btn = $('#btnCleanup');
+          if (btn) { btn.click(); printCmd('Opened Clean up disk space tool.', 'ok'); }
+          else printCmd('Clean up button not found.', 'warn');
+          return;
+        }
+
+        // --- Clear ---
+        if (verb === 'clear' || verb === 'cls') {
+          clearCmdLog();
+          return;
+        }
+
+        // --- Help ---
+        if (verb === 'help' || verb === '?' || verb === '!') {
+          openHelpPopover();
+          printCmd(`Opened command reference (${COMMANDS.length} commands available).`, 'hi');
+          return;
+        }
+
+        throw new Error(`Unknown command "${line}". Press ! or type "help" to see all commands.`);
+      } catch (err) {
+        printCmd(err?.message || String(err), 'bad', 'Error');
+      }
+    }
+    window.rtaRunConsoleCommand = executeCommand;
+
+    // ---------- Input Events (live filter + Tab completion + history) ----------
+    cmdInput.addEventListener('input', () => {
+      renderDropdown(false);
+    });
+    cmdInput.addEventListener('focus', () => {
+      if (cmdInput.value) renderDropdown(false);
+    });
+    cmdInput.addEventListener('keydown', e => {
+      const ddOpen = cmdDropdown && !cmdDropdown.hidden && suggestions.length > 0;
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        if (!ddOpen) renderDropdown(true);
+        applyCompletion(activeIdx, true);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        if (ddOpen) {
+          e.preventDefault();
+          highlightOption(activeIdx + 1);
+        } else if (history.length && historyIdx > 0) {
+          e.preventDefault();
+          historyIdx--;
+          cmdInput.value = history[historyIdx] || '';
+          updateGhost();
+        } else if (historyIdx === 0) {
+          e.preventDefault();
+          historyIdx = -1;
+          cmdInput.value = '';
+          updateGhost();
+        } else {
+          e.preventDefault();
+          renderDropdown(true);
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        if (ddOpen) {
+          e.preventDefault();
+          highlightOption(activeIdx - 1);
+        } else if (history.length) {
+          e.preventDefault();
+          historyIdx = Math.min(history.length - 1, historyIdx + 1);
+          cmdInput.value = history[historyIdx] || '';
+          updateGhost();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (ddOpen) {
+          e.preventDefault();
+          hideDropdown();
+        }
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const text = cmdInput.value.trim();
+        hideDropdown();
+        cmdInput.value = '';
+        updateGhost();
+        if (text) executeCommand(text);
+      }
+    });
+
+    document.addEventListener('pointerdown', e => {
+      if (!cmdDropdown || cmdDropdown.hidden) return;
+      if (cmdPane.contains(e.target)) return;
+      hideDropdown();
+    }, true);
+
+    // ---------- "!" Floating Command Reference Hover Window ----------
+    function closeHelpPopover() {
+      if (helpPopEl) {
+        helpPopEl.remove();
+        helpPopEl = null;
+      }
+      helpBtn?.classList.remove('active');
+    }
+
+    function openHelpPopover() {
+      ensureHelpStyles();
+      if (helpPopEl) {
+        closeHelpPopover();
+        return;
+      }
+      const pop = document.createElement('div');
+      pop.className = 'rta-cmd-help-pop';
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', 'Console commands reference');
+
+      const hdr = document.createElement('div');
+      hdr.className = 'rta-cmd-help-hdr';
+      hdr.innerHTML = `<span class="rta-cmd-help-title"><span class="rta-cmd-help-badge">!</span>Console Commands</span>`;
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.className = 'rta-cmd-help-search';
+      search.placeholder = 'Filter commands…';
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'rta-cmd-help-close';
+      closeBtn.textContent = '×';
+      closeBtn.title = 'Close (Esc)';
+      closeBtn.onclick = closeHelpPopover;
+      hdr.append(search, closeBtn);
+
+      const body = document.createElement('div');
+      body.className = 'rta-cmd-help-body';
+
+      const foot = document.createElement('div');
+      foot.className = 'rta-cmd-help-foot';
+      foot.innerHTML = `<span>Click any command to insert it into the <b>Command</b> tab</span><span><b>Tab</b> autocomplete · <b>↑/↓</b> navigate · <b>Enter</b> run</span>`;
+
+      function renderBody(q = '') {
+        const needle = String(q || '').trim().toLowerCase();
+        body.replaceChildren();
+        const grouped = new Map();
+        for (const c of COMMANDS) {
+          if (needle && !c.syntax.toLowerCase().includes(needle) && !c.desc.toLowerCase().includes(needle) && !c.category.toLowerCase().includes(needle)) {
+            continue;
+          }
+          if (!grouped.has(c.category)) grouped.set(c.category, []);
+          grouped.get(c.category).push(c);
+        }
+        if (!grouped.size) {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'color:#94a3b8;font-size:12px;padding:10px 4px;';
+          empty.textContent = `No commands matching "${q}".`;
+          body.appendChild(empty);
+          return;
+        }
+        for (const [cat, list] of grouped) {
+          const sec = document.createElement('div');
+          const h = document.createElement('div');
+          h.className = 'rta-cmd-help-cat';
+          h.textContent = cat;
+          const tbl = document.createElement('table');
+          tbl.className = 'rta-cmd-help-table';
+          for (const c of list) {
+            const tr = document.createElement('tr');
+            const td1 = document.createElement('td');
+            td1.className = 'rta-cmd-help-code';
+            td1.textContent = c.syntax;
+            const td2 = document.createElement('td');
+            td2.className = 'rta-cmd-help-desc';
+            td2.textContent = c.desc;
+            tr.append(td1, td2);
+            tr.onclick = () => {
+              closeHelpPopover();
+              switchConsoleTab('command');
+              cmdInput.value = c.argType ? c.cmd + ' ' : c.cmd;
+              cmdInput.focus();
+              renderDropdown(true);
+            };
+            tbl.appendChild(tr);
+          }
+          sec.append(h, tbl);
+          body.appendChild(sec);
+        }
+      }
+
+      search.addEventListener('input', () => renderBody(search.value));
+      renderBody('');
+      pop.append(hdr, body, foot);
+      document.body.appendChild(pop);
+
+      // Anchor smoothly above the "!" button (clamped within viewport)
+      const br = helpBtn?.getBoundingClientRect();
+      const pr = pop.getBoundingClientRect();
+      let left = br ? br.right - pr.width : Math.round((window.innerWidth - pr.width) / 2);
+      let top = br ? br.top - pr.height - 8 : Math.round((window.innerHeight - pr.height) / 2);
+      if (left < 12) left = 12;
+      if (left + pr.width > window.innerWidth - 12) left = Math.max(12, window.innerWidth - pr.width - 12);
+      if (top < 12) top = Math.min(window.innerHeight - pr.height - 12, (br ? br.bottom + 8 : 12));
+      pop.style.left = Math.round(left) + 'px';
+      pop.style.top = Math.round(top) + 'px';
+
+      helpPopEl = pop;
+      helpBtn?.classList.add('active');
+    }
+
+    helpBtn?.addEventListener('click', e => {
+      e.stopPropagation();
+      openHelpPopover();
+    });
+
+    window.addEventListener('pointerdown', e => {
+      if (!helpPopEl) return;
+      if (helpPopEl.contains(e.target) || helpBtn?.contains(e.target)) return;
+      closeHelpPopover();
+    }, true);
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && helpPopEl) closeHelpPopover();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+})();

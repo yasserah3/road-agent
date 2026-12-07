@@ -188,6 +188,7 @@ def _glb_item_key(item,meta):
         'id':item['id'],'object_id':item['object_id'],'name':item['name'],'role':item['role'],
         'object_group':item.get('object_group') or '','position':item['position'],
         'rotation_deg':item['rotation_deg'],'scale':item['scale'],
+        'mirror_x':bool(item.get('mirror_x',False)),'mirror_z':bool(item.get('mirror_z',False)),
         'content_revision':meta.get('content_revision'),'format':meta.get('format'),
         'size':[meta.get('width_m'),meta.get('height_m'),meta.get('depth_m')],
         'properties':meta.get('properties'),
@@ -253,7 +254,9 @@ def render_native(root,objects,doc,meta_for):
                 images=[];materials=[];meshes=[];scatter={'objects':{'legacy':{'meta':{**meta,'scale':1,'turn':0},'parts':OB.load_saved(folder)}},'placements':[{'auto':{},'items':[{'id':'legacy','object':'legacy','x':0,'y':0,'a':0}]}]};M3._object_meshes(SimpleNamespace(kerb_surface=box(1e9,1e9,1e9+1,1e9+1)),scatter,1,1,1,0,0,0,images,materials,meshes);M3.write_glb_scene(path_legacy,meshes,materials,images)
             legacy,_=NG.read(path_legacy);ref={'source':'scene-source.glb','nodes':[r['node'] for r in NG.records(legacy)],'transform':np.eye(4).tolist()}
         else:ref=json.loads(refpath.read_text())
-        a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale'];pose=np.array([[c*k,0,s*k,item['position'][0]],[0,k,0,item['position'][1]],[-s*k,0,c*k,item['position'][2]],[0,0,0,1]])
+        a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale']
+        mx=-1.0 if item.get('mirror_x') else 1.0;mz=-1.0 if item.get('mirror_z') else 1.0
+        pose=np.array([[c*k*mx,0,s*k*mz,item['position'][0]],[0,k,0,item['position'][1]],[-s*k*mx,0,c*k*mz,item['position'][2]],[0,0,0,1]])
         info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
         info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
@@ -438,7 +441,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
             if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
             clean_override[prop]={'enabled':prop_enabled,'value':value}
         object_group=clean_object_group(role,it.get('object_group',original.get('object_group')))
-        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'scale':scale,'material_override':clean_override}
+        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'scale':scale,'mirror_x':bool(it.get('mirror_x',original.get('mirror_x',False))),'mirror_z':bool(it.get('mirror_z',original.get('mirror_z',False))),'material_override':clean_override}
 
     def sync_item_name_meta(item,original):
         if item['name']==original.get('name'):return
@@ -458,6 +461,251 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 doc=load(sid);out=response(doc);path=root/doc['id']/out['model']
                 safe_name=re.sub(r'[^A-Za-z0-9._-]+','-',str(doc.get('name') or 'imported-scene')).strip('-') or 'imported-scene'
                 return FileResponse(path,media_type='model/gltf-binary',filename=safe_name+'.glb')
+        except ValueError as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/layers/batch')
+    def batch_update_layers(sid:str,payload:dict):
+        """Fast lightweight batch update for visibility, object_group, mirror_x/z, or foliage visibility (no GLB rebuild)."""
+        try:
+            with lock:
+                doc=load(sid)
+                ids=set(payload.get('ids') or [])
+                patch=payload.get('patch') if isinstance(payload.get('patch'),dict) else {}
+                fol_ids=set(payload.get('foliage_ids') or [])
+                active_lv=get_level(doc)
+                updated_count=0
+                if ids and patch:
+                    if active_lv.get('is_main'):
+                        for idx,item in enumerate(doc['items']):
+                            if item['id'] not in ids:continue
+                            merged=dict(item)
+                            if 'visible' in patch:merged['visible']=bool(patch['visible'])
+                            if 'object_group' in patch:merged['object_group']=clean_object_group(item['role'],patch['object_group'])
+                            if 'mirror_x' in patch:merged['mirror_x']=bool(patch['mirror_x'])
+                            if 'mirror_z' in patch:merged['mirror_z']=bool(patch['mirror_z'])
+                            if 'rotation_deg' in patch:merged['rotation_deg']=float(patch['rotation_deg'])
+                            if 'rotation_delta' in patch:merged['rotation_deg']=float(item.get('rotation_deg',0))+float(patch['rotation_delta'])
+                            doc['items'][idx]=clean_layer_item(merged,item)
+                            updated_count+=1
+                    else:
+                        main_by_id={i['id']:i for i in doc['items']}
+                        for inst in active_lv.get('instances') or []:
+                            if inst['id'] not in ids:continue
+                            src=main_by_id.get(inst.get('source_id'))
+                            if not src:continue
+                            ov=dict(inst.get('overrides') or {})
+                            cur={**src,**ov,'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}
+                            merged=dict(cur)
+                            if 'visible' in patch:merged['visible']=bool(patch['visible'])
+                            if 'object_group' in patch:merged['object_group']=clean_object_group(cur['role'],patch['object_group'])
+                            if 'mirror_x' in patch:merged['mirror_x']=bool(patch['mirror_x'])
+                            if 'mirror_z' in patch:merged['mirror_z']=bool(patch['mirror_z'])
+                            if 'rotation_deg' in patch:merged['rotation_deg']=float(patch['rotation_deg'])
+                            if 'rotation_delta' in patch:merged['rotation_deg']=float(cur.get('rotation_deg',0))+float(patch['rotation_delta'])
+                            cleaned=clean_layer_item(merged,cur)
+                            for key in ('visible','object_group','mirror_x','mirror_z','rotation_deg'):
+                                if cleaned.get(key)==src.get(key):ov.pop(key,None)
+                                else:ov[key]=cleaned[key]
+                            inst['overrides']=ov
+                            updated_count+=1
+                fol_updated=0
+                if fol_ids and 'foliage_visible' in payload:
+                    vis=bool(payload['foliage_visible'])
+                    for g in doc.get('foliage') or []:
+                        if g['id'] in fol_ids:
+                            g['visible']=vis
+                            fol_updated+=1
+                    if fol_updated:
+                        doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
+                if updated_count or fol_updated:
+                    doc['revision']+=1
+                    write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'updated':updated_count,'foliage_updated':fol_updated}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/layers/duplicate')
+    def duplicate_layers(sid:str,payload:dict):
+        """Duplicate one or more scene layers with a small position offset (fast, no GLB rebuild)."""
+        try:
+            with lock:
+                doc=load(sid)
+                ids=list(payload.get('ids') or [])
+                off=payload.get('offset') or [3.0,0.0,3.0]
+                if not isinstance(off,list) or len(off)!=3:off=[3.0,0.0,3.0]
+                dx,dy,dz=float(off[0]),float(off[1]),float(off[2])
+                active_lv=get_level(doc)
+                created=[]
+                for lid in ids:
+                    if active_lv.get('is_main'):
+                        src=next((i for i in doc['items'] if i['id']==lid),None)
+                        if src is None:continue
+                        dup=json.loads(json.dumps(src))
+                        dup['id']=uid()
+                        dup['name']=(str(src.get('name') or 'Object')+' (Copy)')[:160]
+                        p=list(src.get('position') or [0,0,0])
+                        dup['position']=[float(p[0])+dx,float(p[1])+dy,float(p[2])+dz]
+                        doc['items'].append(dup)
+                        created.append({**dup,'object':{'id':dup['object_id'],**(meta_for(dup['object_id']) or {})}})
+                    else:
+                        inst=next((x for x in active_lv.get('instances') or [] if x['id']==lid),None)
+                        if inst is None:continue
+                        src=next((i for i in doc['items'] if i['id']==inst.get('source_id')),None)
+                        if src is None:continue
+                        ov=json.loads(json.dumps(inst.get('overrides') or {}))
+                        p=list(ov.get('position',src.get('position') or [0,0,0]))
+                        ov['position']=[float(p[0])+dx,float(p[1])+dy,float(p[2])+dz]
+                        ov['name']=(str(ov.get('name',src.get('name') or 'Object'))+' (Copy)')[:160]
+                        new_inst={'id':uid(),'source_id':src['id'],'object_id':src['object_id'],'overrides':ov}
+                        active_lv.setdefault('instances',[]).append(new_inst)
+                        merged={**src,**ov,'id':new_inst['id'],'source_id':src['id'],'object_id':src['object_id']}
+                        created.append({**merged,'object':{'id':src['object_id'],**(meta_for(src['object_id']) or {})}})
+                if not created:raise ValueError('No matching objects found to duplicate.')
+                doc['revision']+=1
+                write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'created':created}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/layers/batch-delete')
+    def batch_delete_layers(sid:str,payload:dict):
+        """Delete multiple layers and/or foliage groups in one atomic operation, moving all into session trash."""
+        try:
+            from app import session_trash as ST
+            with lock:
+                doc=load(sid)
+                ids=set(payload.get('ids') or [])
+                fol_ids=set(payload.get('foliage_ids') or [])
+                active_lv=get_level(doc)
+                trash_ids=[]
+                if ids:
+                    if active_lv.get('is_main'):
+                        kept=[]
+                        for idx,item in enumerate(doc['items']):
+                            if item['id'] not in ids:
+                                kept.append(item)
+                                continue
+                            removed_lv_insts=[]
+                            for lv in ensure_levels(doc):
+                                if not lv.get('is_main'):
+                                    lv_kept=[]
+                                    for x in lv.get('instances') or []:
+                                        if x.get('source_id')==item['id']:removed_lv_insts.append({'level_id':lv['id'],'instance':x})
+                                        else:lv_kept.append(x)
+                                    lv['instances']=lv_kept
+                            rec=ST.push_entry(work,{'kind':'scene_layer','scene_id':sid,'level_id':'main','name':item.get('name') or item['id'],'index':idx,'item':item,'level_instances':removed_lv_insts})
+                            trash_ids.append(rec['id'])
+                        doc['items']=kept
+                    else:
+                        kept=[]
+                        for idx,inst in enumerate(active_lv.get('instances') or []):
+                            if inst['id'] not in ids:
+                                kept.append(inst)
+                                continue
+                            rec=ST.push_entry(work,{'kind':'scene_level_instance','scene_id':sid,'level_id':active_lv['id'],'name':inst.get('name') or inst['id'],'index':idx,'item':inst})
+                            trash_ids.append(rec['id'])
+                        active_lv['instances']=kept
+                if fol_ids:
+                    groups=doc.get('foliage') or []
+                    f_kept=[]
+                    for idx,g in enumerate(groups):
+                        if g['id'] in fol_ids:
+                            rec=ST.push_entry(work,{'kind':'scene_foliage','scene_id':sid,'name':g.get('name') or g['id'],'index':idx,'item':g})
+                            trash_ids.append(rec['id'])
+                        else:
+                            f_kept.append(g)
+                    doc['foliage']=f_kept
+                    doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
+                if not trash_ids:raise ValueError('No matching objects found to delete.')
+                doc['revision']+=1
+                write(root/sid/'scene.json',doc)
+                res=response(doc)
+                res['trash_entry_ids']=trash_ids
+                return res
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/layers/restore')
+    def restore_layer(sid:str,payload:dict=None):
+        """Restore the most recently deleted object (or specific trash entry/entries) back into this scene."""
+        try:
+            from app import session_trash as ST
+            payload=payload if isinstance(payload,dict) else {}
+            with lock:
+                doc=load(sid)
+                req_ids=payload.get('entry_ids')
+                if isinstance(req_ids,list) and req_ids:
+                    targets=[str(x) for x in req_ids if x]
+                elif payload.get('entry_id'):
+                    targets=[str(payload.get('entry_id'))]
+                else:
+                    targets=[None]
+                restored_list=[]
+                for entry_id in targets:
+                    entry=ST.pop_entry(work,scene_id=sid,entry_id=entry_id,kinds=('scene_layer','scene_level_instance','scene_foliage'))
+                    if entry is None and not entry_id:
+                        # Fallback for objects deleted before session-trash was introduced (stored in scene.json)
+                        rem_items=doc.get('removed_items') or []
+                        rem_fol=doc.get('removed_foliage') or []
+                        if rem_items:
+                            it=rem_items.pop()
+                            doc['removed_items']=rem_items
+                            entry={'kind':'scene_layer','scene_id':sid,'level_id':'main','name':it.get('name') or it.get('id'),'index':len(doc['items']),'item':it,'level_instances':[]}
+                        elif rem_fol:
+                            fg=rem_fol.pop()
+                            doc['removed_foliage']=rem_fol
+                            entry={'kind':'scene_foliage','scene_id':sid,'name':fg.get('name') or fg.get('id'),'index':len(doc.get('foliage') or []),'item':fg}
+                    if entry is None:
+                        continue
+                    kind=entry.get('kind')
+                    restored_item=entry.get('item')
+                    if not isinstance(restored_item,dict):
+                        continue
+                    if kind=='scene_layer':
+                        oid=restored_item.get('object_id')
+                        if not oid or not meta_for(oid):
+                            raise ValueError(f"Object files for “{entry.get('name') or oid}” are no longer on disk.")
+                        if not any(i.get('id')==restored_item.get('id') for i in doc['items']):
+                            pos=entry.get('index')
+                            if isinstance(pos,int) and 0<=pos<=len(doc['items']):
+                                doc['items'].insert(pos,restored_item)
+                            else:
+                                doc['items'].append(restored_item)
+                        for lv_rec in entry.get('level_instances') or []:
+                            lv=next((x for x in ensure_levels(doc) if x['id']==lv_rec.get('level_id')),None)
+                            inst=lv_rec.get('instance')
+                            if lv and isinstance(inst,dict) and not any(x.get('id')==inst.get('id') for x in (lv.get('instances') or [])):
+                                lv.setdefault('instances',[]).append(inst)
+                    elif kind=='scene_level_instance':
+                        lv=next((x for x in ensure_levels(doc) if x['id']==entry.get('level_id')),None)
+                        if lv is None:
+                            raise ValueError('The level this object belonged to no longer exists.')
+                        insts=lv.setdefault('instances',[])
+                        if not any(x.get('id')==restored_item.get('id') for x in insts):
+                            pos=entry.get('index')
+                            if isinstance(pos,int) and 0<=pos<=len(insts):
+                                insts.insert(pos,restored_item)
+                            else:
+                                insts.append(restored_item)
+                    elif kind=='scene_foliage':
+                        oid=restored_item.get('object_id')
+                        if not oid or not meta_for(oid):
+                            raise ValueError(f"Foliage files for “{entry.get('name') or oid}” are no longer on disk.")
+                        groups=doc.setdefault('foliage',[])
+                        if not any(g.get('id')==restored_item.get('id') for g in groups):
+                            pos=entry.get('index')
+                            if isinstance(pos,int) and 0<=pos<=len(groups):
+                                groups.insert(pos,restored_item)
+                            else:
+                                groups.append(restored_item)
+                        doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
+                    else:
+                        raise ValueError('Unsupported deleted object type.')
+                    restored_list.append({'id':restored_item.get('id'),'name':entry.get('name') or restored_item.get('name') or 'Object','kind':kind})
+                if not restored_list:
+                    raise ValueError('No deleted objects left to restore in this scene.')
+                doc['revision']+=1;write(root/sid/'scene.json',doc)
+                res=response(doc)
+                res['restored']=restored_list[-1]
+                res['restored_items']=restored_list
+                return res
         except ValueError as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/layers/{lid}')
@@ -481,7 +729,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 current_merged={**src,**(inst.get('overrides') or {}),'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}
                 updated=clean_layer_item(payload,current_merged)
                 ov=dict(inst.get('overrides') or {})
-                for key in ('name','role','object_group','visible','position','rotation_deg','scale','material_override'):
+                for key in ('name','role','object_group','visible','position','rotation_deg','scale','mirror_x','mirror_z','material_override'):
                     if key in payload:
                         if updated.get(key)==src.get(key):ov.pop(key,None)
                         else:ov[key]=updated[key]
@@ -692,80 +940,6 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 doc['items']=[i for i in doc['items'] if i['id']!=lid]
                 doc['revision']+=1;write(root/sid/'scene.json',doc)
                 res=response(doc);res['trash_entry_id']=trash_rec['id'];return res
-        except ValueError as e:fail(e)
-
-    @app.post('/api/imported-scenes/{sid}/layers/restore')
-    def restore_layer(sid:str,payload:dict=None):
-        """Restore the most recently deleted object (or a specific trash entry) back into this scene."""
-        try:
-            from app import session_trash as ST
-            payload=payload if isinstance(payload,dict) else {}
-            with lock:
-                doc=load(sid)
-                entry_id=payload.get('entry_id')
-                entry=ST.pop_entry(work,scene_id=sid,entry_id=entry_id,kinds=('scene_layer','scene_level_instance','scene_foliage'))
-                if entry is None and not entry_id:
-                    # Fallback for objects deleted before session-trash was introduced (stored in scene.json)
-                    rem_items=doc.get('removed_items') or []
-                    rem_fol=doc.get('removed_foliage') or []
-                    if rem_items:
-                        it=rem_items.pop()
-                        doc['removed_items']=rem_items
-                        entry={'kind':'scene_layer','scene_id':sid,'level_id':'main','name':it.get('name') or it.get('id'),'index':len(doc['items']),'item':it,'level_instances':[]}
-                    elif rem_fol:
-                        fg=rem_fol.pop()
-                        doc['removed_foliage']=rem_fol
-                        entry={'kind':'scene_foliage','scene_id':sid,'name':fg.get('name') or fg.get('id'),'index':len(doc.get('foliage') or []),'item':fg}
-                if entry is None:
-                    raise ValueError('No deleted objects left to restore in this scene.')
-                kind=entry.get('kind')
-                restored_item=entry.get('item')
-                if not isinstance(restored_item,dict):
-                    raise ValueError('Deleted object record is incomplete and cannot be restored.')
-                if kind=='scene_layer':
-                    oid=restored_item.get('object_id')
-                    if not oid or not meta_for(oid):
-                        raise ValueError(f"Object files for “{entry.get('name') or oid}” are no longer on disk.")
-                    if not any(i.get('id')==restored_item.get('id') for i in doc['items']):
-                        pos=entry.get('index')
-                        if isinstance(pos,int) and 0<=pos<=len(doc['items']):
-                            doc['items'].insert(pos,restored_item)
-                        else:
-                            doc['items'].append(restored_item)
-                    for lv_rec in entry.get('level_instances') or []:
-                        lv=next((x for x in ensure_levels(doc) if x['id']==lv_rec.get('level_id')),None)
-                        inst=lv_rec.get('instance')
-                        if lv and isinstance(inst,dict) and not any(x.get('id')==inst.get('id') for x in (lv.get('instances') or [])):
-                            lv.setdefault('instances',[]).append(inst)
-                elif kind=='scene_level_instance':
-                    lv=next((x for x in ensure_levels(doc) if x['id']==entry.get('level_id')),None)
-                    if lv is None:
-                        raise ValueError('The level this object belonged to no longer exists.')
-                    insts=lv.setdefault('instances',[])
-                    if not any(x.get('id')==restored_item.get('id') for x in insts):
-                        pos=entry.get('index')
-                        if isinstance(pos,int) and 0<=pos<=len(insts):
-                            insts.insert(pos,restored_item)
-                        else:
-                            insts.append(restored_item)
-                elif kind=='scene_foliage':
-                    oid=restored_item.get('object_id')
-                    if not oid or not meta_for(oid):
-                        raise ValueError(f"Foliage files for “{entry.get('name') or oid}” are no longer on disk.")
-                    groups=doc.setdefault('foliage',[])
-                    if not any(g.get('id')==restored_item.get('id') for g in groups):
-                        pos=entry.get('index')
-                        if isinstance(pos,int) and 0<=pos<=len(groups):
-                            groups.insert(pos,restored_item)
-                        else:
-                            groups.append(restored_item)
-                    doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
-                else:
-                    raise ValueError('Unsupported deleted object type.')
-                doc['revision']+=1;write(root/sid/'scene.json',doc)
-                res=response(doc)
-                res['restored']={'id':restored_item.get('id'),'name':entry.get('name') or restored_item.get('name') or 'Object','kind':kind}
-                return res
         except ValueError as e:fail(e)
 
     import_jobs={}

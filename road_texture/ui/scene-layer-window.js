@@ -274,6 +274,19 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
    paint();
    onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
   },
+  setSelection(ids=[]){
+   const valid=new Set(allEntries().map(l=>l.id));
+   selectedIds.clear();
+   for(const id of ids)if(valid.has(id))selectedIds.add(id);
+   selected=[...selectedIds].at(-1)??null;
+   paint();
+   onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
+  },
+  batchUpdateVisibility(layerVisMap=null,folVisMap=null){
+   if(layerVisMap)for(const l of layers)if(layerVisMap.has(l.id))l.visible=!!layerVisMap.get(l.id);
+   if(folVisMap)for(const f of foliage)if(folVisMap.has(f.id))f.visible=!!folVisMap.get(f.id);
+   if(!host.hidden)paint();
+  },
   clearSelection(){selectedIds.clear();selected=null;paint();onSelectionChange?.([]);},
   getSelectedIds(){return [...selectedIds];},
   selectedId(){return selected;},
