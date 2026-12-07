@@ -470,7 +470,7 @@ async function viewerRuntime() {
       try {
         const clientCode = lookURL ? libs.clientEditor.replaceAll('./web-look.js', lookURL) : libs.clientEditor;
         const {setupClientEditor} = await import(moduleURL(clientCode));
-        clientEditor = setupClientEditor({THREE, scene, camera, controls, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer});
+        clientEditor = setupClientEditor({THREE, scene, camera, controls, renderer, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer});
       } catch (error) { console.warn('Client editor could not start:', error); }
     }
     if (Array.isArray(data.levels) && data.levels.length) {
