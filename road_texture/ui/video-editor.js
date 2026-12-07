@@ -98,6 +98,10 @@ function defaultTimeline(name = 'Timeline 1', opts = {}) {
     height: opts.height || 1080,
     fps: opts.fps || 30,
     sampleRate: opts.sampleRate || 48000,
+    customDuration: opts.customDuration ?? null, // null = auto-fit clips; number = explicit length in seconds
+    bgColor: opts.bgColor || '#000000',
+    scaleMode: opts.scaleMode || 'fit', // 'fit' | 'fill' | 'center'
+    startTC: opts.startTC || '00:00:00:00',
     videoTracks: [
       { id: 'V1', name: 'V1', muted: false, locked: false },
       { id: 'V2', name: 'V2', muted: false, locked: false },
@@ -396,6 +400,27 @@ function injectStyles() {
       content: ""; position: absolute; top: 0; left: -5px;
       border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 9px solid #f43f5e;
     }
+    .ve-tl-out-shade {
+      position: absolute; top: 24px; bottom: 0; right: 0;
+      background: repeating-linear-gradient(-45deg, rgba(2,6,23,.68), rgba(2,6,23,.68) 6px, rgba(15,23,42,.52) 6px, rgba(15,23,42,.52) 12px);
+      pointer-events: none; z-index: 6;
+    }
+    .ve-tl-out-handle {
+      position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px;
+      z-index: 12; cursor: ew-resize; touch-action: none;
+    }
+    .ve-tl-out-handle::before {
+      content: ""; position: absolute; top: 0; bottom: 0; left: 5px; width: 2px;
+      background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,.75);
+    }
+    .ve-tl-out-tag {
+      position: absolute; top: 2px; left: 7px; padding: 1px 5px; border-radius: 4px;
+      background: #f59e0b; color: #0b1120; font-size: 9.5px; font-weight: 800;
+      white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.5);
+    }
+    .ve-tl-out-handle:hover::before, .ve-tl-out-handle.dragging::before {
+      background: #fbbf24; width: 3px; left: 4.5px;
+    }
 
     /* Footer Bar with Top-Left Render & Save Button */
     .ve-footer {
@@ -457,9 +482,14 @@ function initVideoEditor() {
     const tl = getTL();
     return tl?.clips.find(c => c.id === selectedClipId) || null;
   }
-  function getTimelineDuration(tl = getTL()) {
+  function getAutoClipsDuration(tl = getTL()) {
     if (!tl || !tl.clips.length) return 10;
-    return Math.max(5, ...tl.clips.map(c => c.start + c.duration));
+    return Math.max(1, ...tl.clips.map(c => c.start + c.duration));
+  }
+  function getTimelineDuration(tl = getTL()) {
+    if (!tl) return 10;
+    if (Number.isFinite(tl.customDuration) && tl.customDuration > 0) return tl.customDuration;
+    return getAutoClipsDuration(tl);
   }
 
   function closeMenus() {
@@ -796,6 +826,29 @@ function initVideoEditor() {
           <div class="ve-fld"><label>Width (px)</label><input type="number" data-tle="w" min="320" max="7680" step="2" value="${tl.width}"></div>
           <div class="ve-fld"><label>Height (px)</label><input type="number" data-tle="h" min="240" max="4320" step="2" value="${tl.height}"></div>
         </div>
+        <div class="ve-row2">
+          <div class="ve-fld"><label>Timeline Length (sec)</label>
+            <div style="display:flex;gap:5px">
+              <input type="number" data-tle="dur" min="1" max="3600" step="0.5" value="${Number(getTimelineDuration(tl)).toFixed(1)}" style="flex:1">
+              <button type="button" class="rs-btn" data-tle-autofit title="Auto-fit timeline length to clips" style="padding:3px 7px;font-size:10.5px;white-space:nowrap">Auto</button>
+            </div>
+          </div>
+          <div class="ve-fld"><label>Start Timecode</label>
+            <input type="text" data-tle="stc" value="${(tl.startTC || '00:00:00:00').replace(/"/g, '&quot;')}" placeholder="00:00:00:00">
+          </div>
+        </div>
+        <div class="ve-row2">
+          <div class="ve-fld"><label>Scaling Mode</label>
+            <select data-tle="scale">
+              <option value="fit" ${(tl.scaleMode || 'fit') === 'fit' ? 'selected' : ''}>Scale to Fit</option>
+              <option value="fill" ${tl.scaleMode === 'fill' ? 'selected' : ''}>Fill / Crop</option>
+              <option value="center" ${tl.scaleMode === 'center' ? 'selected' : ''}>Center (No Scale)</option>
+            </select>
+          </div>
+          <div class="ve-fld"><label>Background Color</label>
+            <input type="color" data-tle="bg" value="${tl.bgColor || '#000000'}" style="width:100%;height:28px;padding:1px;border:1px solid var(--line,#243049);border-radius:6px;background:none;cursor:pointer">
+          </div>
+        </div>
         <div class="ve-fld"><label>Audio Sample Rate</label>
           <select data-tle="sr">
             <option value="48000" ${(tl.sampleRate || 48000) === 48000 ? 'selected' : ''}>48 kHz (Broadcast)</option>
@@ -838,6 +891,13 @@ function initVideoEditor() {
 
     const resSel = win.querySelector('[data-tle="res"]');
     const customBox = win.querySelector('[data-tle-custom]');
+    const durInp = win.querySelector('[data-tle="dur"]');
+    let useAutoDur = tl.customDuration == null;
+    durInp.oninput = () => { useAutoDur = false; };
+    win.querySelector('[data-tle-autofit]').onclick = () => {
+      useAutoDur = true;
+      durInp.value = Number(getAutoClipsDuration(tl)).toFixed(1);
+    };
     resSel.onchange = () => {
       const custom = resSel.value === 'custom';
       customBox.hidden = !custom;
@@ -866,6 +926,10 @@ function initVideoEditor() {
       }
       tl.fps = Number(win.querySelector('[data-tle="fps"]').value) || tl.fps;
       tl.sampleRate = Number(win.querySelector('[data-tle="sr"]').value) || 48000;
+      tl.customDuration = useAutoDur ? null : Math.max(1, Math.min(3600, Number(durInp.value) || getAutoClipsDuration(tl)));
+      tl.startTC = win.querySelector('[data-tle="stc"]').value.trim() || '00:00:00:00';
+      tl.scaleMode = win.querySelector('[data-tle="scale"]').value || 'fit';
+      tl.bgColor = win.querySelector('[data-tle="bg"]').value || '#000000';
       close();
       renderAllPanels();
       renderPreviewFrame();
@@ -1019,7 +1083,7 @@ function initVideoEditor() {
     const activeClips = tl.clips.filter(c => c.kind === 'video' && t >= c.start && t < c.start + c.duration);
     if (!activeClips.length) {
       ctx.save();
-      ctx.fillStyle = '#050810';
+      ctx.fillStyle = tl.bgColor || '#050810';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#475569';
       ctx.font = '600 18px "IBM Plex Sans", sans-serif';
@@ -1385,7 +1449,7 @@ function initVideoEditor() {
         row.innerHTML = `
           <div class="ve-clip-meta">
             <div class="ve-clip-name">${tl.name.replace(/</g, '&lt;')}</div>
-            <div class="ve-clip-sub">${tl.width}×${tl.height} · ${tl.fps}fps · ${tl.clips.length} clip(s)</div>
+            <div class="ve-clip-sub">${tl.width}×${tl.height} · ${tl.fps}fps · ${getTimelineDuration(tl).toFixed(1)}s · ${tl.clips.length} clip(s)</div>
           </div>
           ${timelines.length > 1 ? '<button type="button" class="ve-p-close" data-del-tl title="Delete timeline">×</button>' : ''}
         `;
@@ -1879,14 +1943,18 @@ function initVideoEditor() {
       }
 
       // --- BOTTOM TAB 1: EDIT TIMELINE (DUAL VIDEO + AUDIO) ---
-      const totalDur = Math.max(20, getTimelineDuration(tl) + 6);
+      const tlDur = getTimelineDuration(tl);
+      const totalDur = Math.max(20, tlDur + 8, getAutoClipsDuration(tl) + 6);
       const laneW = Math.round(totalDur * pxPerSec);
+      const outX = Math.round(tlDur * pxPerSec);
 
       body.innerHTML = btabHtml + `
         <div class="ve-tl-bar">
-          <div style="display:flex;align-items:center;gap:6px">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <button type="button" class="ve-tbtn" data-add-v>+ Video Track</button>
             <button type="button" class="ve-tbtn" data-add-a>+ Audio Track</button>
+            <span style="font-size:11px;color:#fbbf24;background:rgba(245,158,11,.14);border:1px solid rgba(245,158,11,.4);border-radius:6px;padding:2px 8px;font-weight:600" data-tl-len-lbl title="Drag the amber Out-Point bar on the timeline to change timeline length">Length: ${tlDur.toFixed(1)}s</span>
+            <button type="button" class="ve-tbtn" data-tl-autofit title="Snap timeline length back to fit clips">Auto Fit</button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:var(--muted,#94a3b8)">
             <span>Zoom</span>
@@ -1905,12 +1973,68 @@ function initVideoEditor() {
             ${tl.videoTracks.map(t => `<div class="ve-tl-lane" data-lane="${t.id}" style="width:${laneW}px"></div>`).join('')}
             <div class="ve-tl-split-line" style="width:${laneW}px"></div>
             ${tl.audioTracks.map(t => `<div class="ve-tl-lane" data-lane="${t.id}" style="width:${laneW}px"></div>`).join('')}
+            <div class="ve-tl-out-shade" data-out-shade style="left:${outX}px;width:${Math.max(0, laneW - outX)}px"></div>
+            <div class="ve-tl-out-handle" data-out-handle style="left:${outX}px" title="Drag left or right to adjust Timeline Length (Out Point)">
+              <span class="ve-tl-out-tag" data-out-tag>OUT ${tlDur.toFixed(1)}s</span>
+            </div>
             <div class="ve-tl-playhead" style="left:${Math.round(playhead * pxPerSec)}px"></div>
           </div>
         </div>
       `;
 
       body.querySelectorAll('[data-btab]').forEach(b => b.onclick = () => { activeBottomTab = b.dataset.btab; renderPanel('timeline'); });
+
+      body.querySelector('[data-tl-autofit]').onclick = () => {
+        tl.customDuration = null;
+        renderPanel('timeline');
+        renderPanel('timelines');
+      };
+
+      // DaVinci Resolve–style Draggable Timeline Length / Out-Point Handle
+      const outHandle = body.querySelector('[data-out-handle]');
+      const outShade = body.querySelector('[data-out-shade]');
+      const outTag = body.querySelector('[data-out-tag]');
+      const lenLbl = body.querySelector('[data-tl-len-lbl]');
+      if (outHandle) {
+        outHandle.addEventListener('pointerdown', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          const x0 = e.clientX;
+          const dur0 = getTimelineDuration(tl);
+          outHandle.classList.add('dragging');
+          const snapPts = tl.clips.map(c => c.start + c.duration);
+          const onMove = ev => {
+            ev.preventDefault();
+            let nextDur = Math.max(1.0, Math.min(3600, dur0 + (ev.clientX - x0) / pxPerSec));
+            if (snapEnabled) {
+              for (const sp of snapPts) {
+                if (Math.abs(nextDur - sp) < 0.22) { nextDur = sp; break; }
+              }
+            }
+            nextDur = Math.round(nextDur * 10) / 10;
+            tl.customDuration = nextDur;
+            const nx = Math.round(nextDur * pxPerSec);
+            outHandle.style.left = nx + 'px';
+            if (outShade) {
+              outShade.style.left = nx + 'px';
+              outShade.style.width = Math.max(0, laneW - nx) + 'px';
+            }
+            if (outTag) outTag.textContent = `OUT ${nextDur.toFixed(1)}s`;
+            if (lenLbl) lenLbl.textContent = `Length: ${nextDur.toFixed(1)}s`;
+          };
+          const onUp = () => {
+            outHandle.classList.remove('dragging');
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            if (playhead > getTimelineDuration(tl)) playhead = getTimelineDuration(tl);
+            renderPanel('timeline');
+            renderPanel('timelines');
+            renderPreviewFrame();
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+      }
 
       body.querySelector('[data-add-v]').onclick = () => {
         const n = tl.videoTracks.length + 1;
