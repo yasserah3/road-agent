@@ -150,18 +150,65 @@ def failure_reason(log, work_dir):
         return ("Unreal ran out of memory" + (f" (it was using {used.group(1)})" if used else "") + " while building the scene. "
                 "Close other programs and import again. If drive C: is nearly full, Windows cannot grow its paging file: free space on C: first, "
                 "or split the Datasmith scene into smaller parts.")
+    if re.search(r"Cache path .+ is longer than \d+ characters", text, re.I):
+        return ("Unreal Engine rejected the cache folder path because it exceeds Unreal's 119-character limit. "
+                "Set RTA_UNREAL_WORK to a short folder path (for example C:\\rta_ue or D:\\rta_ue) and import again.")
     if re.search(r"GLTFExporter", text) and re.search(r"(plugin|module).{0,80}(not found|could not be found|failed to load|missing)", text, re.I):
         return "Unreal's GLTFExporter plugin is missing or failed to load. Enable it (Edit > Plugins > glTF Exporter) in this Unreal installation."
     return None
 
 
+# Unreal Engine 5.8 FileSystemCacheStore.cpp enforces a hard 119-character limit on UE-LocalDataCachePath.
+# Adding "/ds_xxxxxxxx/ddc" adds 16 characters, so work_root must stay <= 94 chars to leave safe headroom.
+MAX_DDC_PATH_LEN = 110
+_WORK_ROOT_BUDGET = MAX_DDC_PATH_LEN - len("/ds_12345678/ddc")
+
+
+def _can_write_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = tempfile.mkdtemp(prefix="_p", dir=str(path))
+        Path(probe).rmdir()
+        return True
+    except OSError:
+        return False
+
+
+def pick_work_root(preferred, env_override=None):
+    """Choose a writable Unreal temp root short enough that <root>/ds_XXXXXXXX/ddc stays under Unreal's 119-char limit."""
+    configured = (os.environ.get("RTA_UNREAL_WORK", "") if env_override is None else str(env_override)).strip().strip('"')
+    base = Path(configured) if configured else Path(preferred)
+    candidates = [base]
+    anchor = base.anchor or Path(preferred).anchor
+    if anchor:
+        candidates.append(Path(anchor) / ".rta_ue")
+        candidates.append(Path(anchor) / "rta_ue")
+    try:
+        candidates.append(Path.home() / ".rta_ue")
+    except RuntimeError:
+        pass
+    candidates.append(Path(tempfile.gettempdir()) / "rta_ue")
+
+    seen = set()
+    for cand in candidates:
+        key = str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        if len(key) <= _WORK_ROOT_BUDGET and _can_write_dir(cand):
+            return cand
+    # Last resort: honor base even if long (Unreal will surface the clear cache-path message)
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
 def unreal_environment(work):
     """Unreal's caches inside this import's own folder (removed with it), never in the user's AppData on C:."""
     env = dict(os.environ)
-    ddc = Path(work) / "DerivedDataCache"
+    ddc = Path(work) / "ddc"
     ddc.mkdir(parents=True, exist_ok=True)
     env["UE-LocalDataCachePath"] = str(ddc)
-    env["UE-ZenSubprocessDataPath"] = str(Path(work) / "Zen")
+    env["UE-ZenSubprocessDataPath"] = str(Path(work) / "zen")
     env["UE-SharedDataCachePath"] = "None"
     return env
 
@@ -190,10 +237,10 @@ def convert(source,target_glb):
     if executable is None:raise ValueError(" ".join(errors))
     # Resolve the Datasmith sidecar explicitly for deterministic texture recovery.
     assets_folder=find_assets_folder(source)
-    # Unreal works in a folder of its own beside the import (or RTA_UNREAL_WORK), not in %TEMP% on C:
-    work_root=Path(os.environ.get("RTA_UNREAL_WORK","").strip() or target.parent);work_root.mkdir(parents=True,exist_ok=True)
+    # Pick a short writable temp root (same drive when possible) so UE-LocalDataCachePath stays < 119 chars
+    work_root=pick_work_root(target.parent)
     check_room(work_root,source)
-    with tempfile.TemporaryDirectory(prefix="rta-datasmith-",dir=str(work_root)) as temp:
+    with tempfile.TemporaryDirectory(prefix="ds_",dir=str(work_root)) as temp:
         temp=Path(temp);project=temp/"RTA_DatasmithBridge.uproject"
         project.write_text('{"FileVersion":3,"EngineAssociation":"'+version+'","Plugins":[{"Name":"DatasmithImporter","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"EditorScriptingUtilities","Enabled":true},{"Name":"DatasmithContent","Enabled":true},{"Name":"GLTFExporter","Enabled":true}]}',encoding="utf-8")
         script=temp/"import_export.py"
