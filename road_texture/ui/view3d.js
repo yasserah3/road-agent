@@ -3938,7 +3938,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     }
     const folder=$('#webExportMode').value==='folder';
     const mobile=withMobile;
-    let html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    let html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName,customizeHtml:h=>applyHtmlExportCustomizations(h,exportOpts)}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     if (!folder) {
       const rep = html.exportReport;
       html = new Blob([await applyHtmlExportCustomizations(await html.text(), exportOpts)], { type: 'text/html;charset=utf-8' });
