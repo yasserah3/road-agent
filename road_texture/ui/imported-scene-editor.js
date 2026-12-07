@@ -64,7 +64,7 @@ export async function reviewSceneImport(staged,fixedRole=null,defaultObjectGroup
 }
 
 export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,onLevelRules}){
- const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><p class="note" id="importedSceneLayerCount"></p><div id="sceneTransformBar" class="st-bar" role="toolbar" aria-label="Scene transform controls"><button type="button" class="st-btn" data-st-mode="select" aria-pressed="true" title="Select object"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></button><button type="button" class="st-btn" data-st-mode="translate" aria-pressed="false" title="Move object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg></button><button type="button" class="st-btn" data-st-mode="rotate" aria-pressed="false" title="Rotate object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="st-btn" data-st-mode="scale" aria-pressed="false" title="Scale object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button></div><div id="importedScenePlants" hidden><p class="note" style="margin:6px 0 4px"><b>Foliage (LOD)</b></p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
+ const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button><button class="btn secondary" id="restoreImportedObject" hidden title="Restore the last deleted object from session trash (Ctrl+Z)">Undo delete object</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><p class="note" id="importedSceneLayerCount"></p><div id="sceneTransformBar" class="st-bar" role="toolbar" aria-label="Scene transform controls"><button type="button" class="st-btn" data-st-mode="select" aria-pressed="true" title="Select object"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></button><button type="button" class="st-btn" data-st-mode="translate" aria-pressed="false" title="Move object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg></button><button type="button" class="st-btn" data-st-mode="rotate" aria-pressed="false" title="Rotate object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="st-btn" data-st-mode="scale" aria-pressed="false" title="Scale object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button></div><div id="importedScenePlants" hidden><p class="note" style="margin:6px 0 4px"><b>Foliage (LOD)</b></p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
  const style=document.createElement('style');style.textContent=`
 #importedScenePanel .scene-field,#sceneImportType input,#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
 #sceneImportType .rta-import-warn{color:#fcd34d}
@@ -143,11 +143,80 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const refreshList=async()=>{const d=await request('/api/imported-scenes');$('importedSceneChoice').replaceChildren(new Option('Choose a scene',''),...d.scenes.map(s=>new Option(s.name,s.id)));if(current)$('importedSceneChoice').value=current.id;};
  // the road's own objects (attach=road) are drawn on top of the generated road scene while it is shown
  const onRoad=doc=>doc?.attach==='road'&&road?.kind?.()==='road';
- const show=async(doc,keep=true)=>{dirtyLayers.clear();clearTimeout(saveTimer);current=doc;$('importedSceneName').value=doc.name;renderLayers();if(onRoad(doc))await road.show(doc);else await openScene(doc,keep);await refreshList();status(doc.layers.length+' imported objects · '+doc.layers.filter(l=>l.role==='building').length+' buildings. Floors are set when a building is imported.');};
+ const syncRestoreObjectBtn=doc=>{
+  const btn=$('restoreImportedObject');if(!btn)return;
+  const count=Number(doc?.deleted_count||0);
+  btn.hidden=!doc?.id||count<=0;
+  const last=(doc?.deleted_preview||[]).at(-1);
+  btn.textContent=count>1?`Undo delete (${count})`:'Undo delete object';
+  btn.title=last?`Restore “${last.name}” from session trash (Ctrl+Z)`:'Restore the last deleted object from session trash (Ctrl+Z)';
+ };
+ const show=async(doc,keep=true,customStatus=null)=>{dirtyLayers.clear();clearTimeout(saveTimer);current=doc;$('importedSceneName').value=doc.name;syncRestoreObjectBtn(doc);renderLayers();if(onRoad(doc))await road.show(doc);else await openScene(doc,keep);await refreshList();status(customStatus||(doc.layers.length+' imported objects · '+doc.layers.filter(l=>l.role==='building').length+' buildings. Floors are set when a building is imported.'));};
+ const restoreDeletedObjects=async(entryIds=null)=>{
+  if(!current?.id)return;
+  const sid=current.id;
+  await run(async()=>{
+   const list=Array.isArray(entryIds)&&entryIds.length?[...entryIds].reverse():[null];
+   const names=[];
+   let lastDoc=null;
+   for(const eid of list){
+    const body=eid?{entry_id:eid}:{};
+    try{
+     const doc=await post('/api/imported-scenes/'+sid+'/layers/restore',body);
+     lastDoc=doc;
+     if(doc.restored?.name)names.push(doc.restored.name);
+    }catch(err){
+     if(!lastDoc)throw err;
+     break;
+    }
+   }
+   if(lastDoc){
+    const label=names.length===1?`Restored “${names[0]}” from session trash.`:`Restored ${names.length} object(s) from session trash.`;
+    await show(lastDoc,true,label);
+    if(lastDoc.restored?.id&&lastDoc.restored?.kind!=='scene_foliage')select(lastDoc.restored.id,false);
+   }
+  });
+ };
+ const deleteLayersByIds=async ids=>{
+  if(!current?.id||!ids?.length)return;
+  const sid=current.id;
+  await run(async()=>{
+   const trashIds=[],names=[];
+   for(const lid of ids){
+    const lyr=(current.layers||[]).find(l=>l.id===lid);
+    if(lyr?.name)names.push(lyr.name);
+    const doc=await post('/api/imported-scenes/'+sid+'/layers/'+lid+'/delete',{revision:current.revision});
+    if(doc.trash_entry_id)trashIds.push(doc.trash_entry_id);
+    current=doc;
+   }
+   clearSelection();
+   const label=names.length===1?`Deleted “${names[0]}” (saved in session trash — press Ctrl+Z to undo).`:`Deleted ${ids.length} object(s) (saved in session trash — press Ctrl+Z to undo).`;
+   await show(current,true,label);
+   if(trashIds.length){
+    window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects(trashIds);},{tag:'session-trash',sceneId:sid});
+   }
+  });
+ };
+ const removeFoliageById=async(fid,name)=>{
+  if(!current?.id)return;
+  const sid=current.id;
+  await run(async()=>{
+   const doc=await post('/api/imported-scenes/'+sid+'/foliage/'+fid,{revision:current.revision,remove:true});
+   const tid=doc.trash_entry_id;
+   await show(doc,true,`Removed foliage “${name||fid}” (saved in session trash — press Ctrl+Z to undo).`);
+   if(tid){
+    window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects([tid]);},{tag:'session-trash',sceneId:sid});
+   }
+  });
+ };
+ $('restoreImportedObject').onclick=()=>{if(current?.id)restoreDeletedObjects();};
+ window.addEventListener('rta-cleanup-done',()=>{
+  if(current){current.deleted_count=0;current.deleted_preview=[];syncRestoreObjectBtn(current);}
+ });
  const save=async items=>show(await post('/api/imported-scenes/'+current.id,{revision:current.revision,name:$('importedSceneName').value,items}),true);
  const newScene=async(name)=>{current=await post('/api/imported-scenes',{name:name||$('importedSceneName').value||'Imported scene'});await show(current,false);return current;};
  // the scene that holds the objects on top of the generated road: the one there is, or a new one
- const roadScene=async()=>{let doc=road?.doc?.();if(!doc){const d=await request('/api/imported-scenes'),hit=(d.scenes||[]).filter(x=>x.attach==='road').at(-1);doc=hit?await request('/api/imported-scenes/'+hit.id):await post('/api/imported-scenes',{name:'Road objects',attach:'road'});}current=doc;$('importedSceneName').value=doc.name;renderLayers();await refreshList();return doc;};
+ const roadScene=async()=>{let doc=road?.doc?.();if(!doc){const d=await request('/api/imported-scenes'),hit=(d.scenes||[]).filter(x=>x.attach==='road').at(-1);doc=hit?await request('/api/imported-scenes/'+hit.id):await post('/api/imported-scenes',{name:'Road objects',attach:'road'});}current=doc;$('importedSceneName').value=doc.name;syncRestoreObjectBtn(doc);renderLayers();await refreshList();return doc;};
  function renderFoliageInspector(g,list){
   const curGroup=g.object_group||defaultGroup('foliage');
   const card=document.createElement('details');card.open=true;card.dataset.layer='foliage:'+g.id;
@@ -249,7 +318,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    const entries=await plantEntries();const plant=entries.get(g.id);
    optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);
   });
-  btn('Remove foliage',()=>saveFoliage({remove:true}));
+  btn('Remove foliage',()=>removeFoliageById(g.id,g.name));
   card.append(buttons);list.append(card);
  }
  const layerWindow=createSceneLayerWindow({
@@ -328,14 +397,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const button=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};
   button('Frame selected',()=>frameLayer(layers.map(l=>l.id)));
   button('Clear selection',()=>layerWindow.clearSelection());
-  button(`Delete selected (${layers.length})`,()=>run(async()=>{
-   for(const l of layers){
-    const doc=await post('/api/imported-scenes/'+current.id+'/layers/'+l.id+'/delete',{revision:current.revision});
-    current=doc;
-   }
-   layerWindow.clearSelection();
-   await show(current,true);
-  }));
+  button(`Delete selected (${layers.length})`,()=>deleteLayersByIds(layers.map(l=>l.id)));
   card.append(buttons);list.append(card);
  }
  function renderLayerInspector(layer,list){
@@ -432,7 +494,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     },
     onSaved:async ids=>{oeBtn.textContent=ids.length?'Object editor ('+ids.length+' pkg)…':'Object editor…';status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}
   }));
-  button('Delete object',()=>run(async()=>show(await post('/api/imported-scenes/'+current.id+'/layers/'+layer.id+'/delete',{revision:current.revision}),true)));
+  button('Delete object',()=>deleteLayersByIds([layer.id]));
   if(layer.role==='building'&&layer.object_group!=='surrounding'){
     // the floors window again: Auto / Manual floors, units and parallax, saved to this building
     button('Floors & units…',()=>run(async()=>{window.viewBuildingFloor?.(layer.id,null);const saved=await openBuildingFloors(layer.object.id);if(!saved)return;await show(await request('/api/imported-scenes/'+current.id),true);status('Floors and units saved for '+layer.name+'.');}));
@@ -474,7 +536,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    row.append(title,
     b(plant?.lod?'LOD ✓':'LOD…','Open LOD optimiser',()=>optimise(meta,`${g.count.toLocaleString('en-US')} copies in the scene`)),
     b(g.visible?'Hide':'Show',g.visible?'Hide foliage':'Show foliage',()=>run(async()=>{await show(await post('/api/imported-scenes/'+current.id+'/foliage/'+g.id,{revision:current.revision,visible:!g.visible}),true);})),
-    b('×','Remove foliage',()=>run(async()=>{await show(await post('/api/imported-scenes/'+current.id+'/foliage/'+g.id,{revision:current.revision,remove:true}),true);})));
+    b('×','Remove foliage',()=>removeFoliageById(g.id,g.name)));
    return row;}));
  }
  $('deleteImportedScene').onclick=()=>{if(!current)return;const scene=current;deleteDialog.querySelector('[data-scene-name]').textContent='“'+scene.name+'”';const count=(scene.items||[]).length;deleteDialog.querySelector('[data-scene-what]').textContent=count?count+(count===1?' object':' objects')+' in this scene.':'This scene is empty.';deleteDialog.querySelector('[data-delete-files]').checked=false;deleteDialog.querySelector('[data-keep-files]').checked=true;deleteSync();deleteDialog.showModal();deleteDialog.querySelector('[data-cancel]').focus();};
@@ -579,5 +641,5 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>{b.onclick=()=>{const m=b.dataset.stMode;setTransformBtn(m);window.setSceneTransformMode?.(m);};});
  const applyLayerEdit=(lid,patch,opts)=>{const lyr=current?.layers?.find(l=>l.id===lid);if(lyr)applySingleLayerEdit(lyr,patch,opts);};
  const connect=async()=>{lock(true);$('retryImportedSceneServer').hidden=true;status('Checking imported scene tools…');try{await refreshList();lock(false);onError('');status('Ready to create a scene or import objects.');}catch(e){status(e.message);onError(e.message);$('retryImportedSceneServer').hidden=false;$('retryImportedSceneServer').disabled=false;}};
- $('retryImportedSceneServer').onclick=connect;connect();return {open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},select,clearSelection,setTransformBtn,applyLayerEdit,get selected(){return selectedLayer;},get selectedIds(){return layerWindow.getSelectedIds();},removeSelected:()=>{const ids=layerWindow.getSelectedIds();if(!ids.length&&selectedLayer)ids.push(selectedLayer);if(ids.length&&current)run(async()=>{for(const lid of ids){current=await post('/api/imported-scenes/'+current.id+'/layers/'+lid+'/delete',{revision:current.revision});}clearSelection();await show(current,true);});},refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),get current(){return current;}};
+ $('retryImportedSceneServer').onclick=connect;connect();return {open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},select,clearSelection,setTransformBtn,applyLayerEdit,get selected(){return selectedLayer;},get selectedIds(){return layerWindow.getSelectedIds();},removeSelected:()=>{const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));if(!ids.length&&selectedLayer){if(String(selectedLayer).startsWith('foliage:')){const fid=String(selectedLayer).slice(8),grp=(current?.foliage||[]).find(g=>g.id===fid);if(grp)removeFoliageById(fid,grp.name);return;}ids.push(selectedLayer);}if(ids.length&&current)deleteLayersByIds(ids);},restoreLastDeleted:()=>restoreDeletedObjects(),get deletedCount(){return Number(current?.deleted_count||0);},refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),get current(){return current;}};
 }

@@ -12,7 +12,7 @@
     if (!engine || doc.getElementById('cleanupBtn')) return;
     const wrap = doc.createElement('div'); wrap.className = 'rta-clean';
     wrap.innerHTML = `<button type="button" id="cleanupBtn" class="rta-clean-btn" aria-haspopup="dialog" aria-expanded="false"
-        title="Frees disk space: old versions of imported scenes, leftovers of finished imports, unfinished uploads, objects of removed scenes, deleted scenes and old generated road models. Saved scenes, library objects, buildings, HTML projects and Memory are never touched.">
+        title="Frees disk space: old versions of imported scenes, leftovers of finished imports, unfinished uploads, objects of removed scenes, deleted scenes, deleted objects (session trash) and old generated road models. Saved scenes, library objects, buildings, HTML projects and Memory are never touched.">
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10.5 1.5 14.5 5.5M12.5 3.5 8 8M8 8l-1.5-1.5L2 11c-.6.6-.6 1.4 0 2l1 1c.6.6 1.4.6 2 0l4.5-4.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Clean up</span></button>`;
     engine.after(wrap);

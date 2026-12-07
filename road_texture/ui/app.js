@@ -5578,6 +5578,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     drawBridges(); renderPlacementBox(); saveScatter();
   });
   addEventListener('keydown', e => {
+    const gp = $('#pane-generate');
+    if(S.tab !== 'generate' || !gp || gp.hidden) return;
     if(!(S.gen.edit && S.gen.edit.kind === 'free') || e.target.closest?.('input,textarea,select,[contenteditable]')) return;
     if(e.key === 'r' || e.key === 'R'){ e.preventDefault(); freeTurn(e.shiftKey ? -15 : 15); }
     else if(e.key === 'Delete' || e.key === 'Backspace'){ e.preventDefault(); freeDelete(); }
@@ -6244,12 +6246,26 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       row.querySelector('.x:not(.turn)').addEventListener('click', async ev => {
         ev.stopPropagation();
         try{
-          await api('/api/objects/' + o.id, { method:'DELETE' });
+          const delRes = await api('/api/objects/' + o.id, { method:'DELETE' });
+          const removedPlacements = S.gen.placements.filter(p => p.object === o.id).map(p => structuredClone(p));
           S.gen.objects = S.gen.objects.filter(x => x.id !== o.id);
           S.gen.placements = S.gen.placements.filter(p => p.object !== o.id);
           if(S.gen[K.sel] === o.id) S.gen[K.sel] = null;
-          S.gen.plSel = -1; log(`Deleted ${o.name} and its placements.`);
+          S.gen.plSel = -1;
+          log(`Deleted ${o.name} (saved in session trash — press Ctrl+Z to undo).`);
           renderObjList(); saveScatter();
+          if(delRes?.trash_entry_id){
+            const tid = delRes.trash_entry_id;
+            window.__rtaUndo?.push?.(async () => {
+              try{
+                await api('/api/session-trash/undo', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ entry_id: tid, kinds: ['object'] }) });
+                await loadObjects();
+                if(removedPlacements.length){ S.gen.placements.push(...removedPlacements); }
+                renderObjList(); drawBridges(); saveScatter();
+                log(`Restored ${o.name} from session trash.`, 'ok');
+              }catch(e){ log('Could not restore ' + o.name + ': ' + e.message, 'bad'); }
+            }, { tag: 'session-trash' });
+          }
         }catch(err){ log(err.message, 'bad'); }
       });
       if(o.building){

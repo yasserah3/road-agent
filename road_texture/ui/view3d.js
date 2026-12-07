@@ -5154,8 +5154,9 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
  }finally{busy=false;}
 };
 
+const is3DTabActive=()=>{const p=document.querySelector('#pane-view3d');return !!(p&&!p.hidden&&p.offsetParent!==null);};
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
-addEventListener('keydown',e=>{if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest('input,textarea,select')){e.preventDefault();linkedStudio.removeSelected();}});
+addEventListener('keydown',e=>{if(!is3DTabActive())return;if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();linkedStudio.removeSelected();}});
 
 let selectionHighlightGroup=null;
 window.highlightSceneLayers=(ids=[])=>{
@@ -5301,7 +5302,15 @@ window.setSceneTransformMode=mode=>{
 let importedPickStart=null;
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!sceneTransformControls?.dragging)importedPickStart=[e.clientX,e.clientY];});
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS'||sceneTransformControls?.dragging)return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const meshHit=ray.intersectObject(world,true)[0]||null;const folHit=plants?.pick?.(ray.ray)||null;if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){selectedFoliageEntry=folHit.entry;const grp=(importedScene.foliage||[]).find(g=>g.object_id===folHit.object_id);if(grp)importedSceneUI.select('foliage:'+grp.id,false);else{importedSceneUI.clearSelection?.();window.syncSceneTransformGizmo?.();}hideInfoCard();showFoliageSelectionBox(folHit.entry);note(folHit.count>1?`Selected foliage scatter layer: ${folHit.name} (${folHit.count} copies). Use Move/Rotate/Scale gizmo to transform the whole scatter.`:`Selected individual plant: ${folHit.name}. Use Move/Rotate/Scale gizmo or open Scene layers.`);return;}selectedFoliageEntry=null;let n=meshHit?.object;while(n&&!n.userData.road_object)n=n.parent;if(n&&n.userData.road_object.object_group==='surrounding'){if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}return;}if(n){importedSceneUI.select(n.userData.road_object.copy_id,e.shiftKey);const count=importedSceneUI.selectedIds?.length||1;note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+n.userData.road_object.name+'. Hold Shift+click to select multiple objects.');if(!floorView&&count===1)showBuildingCard(n.userData.road_object);else hideInfoCard();}else if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}});
-addEventListener('keydown',e=>{if(e.key==='Delete'&&importedScene&&!document.querySelector('dialog[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)){e.preventDefault();importedSceneUI.removeSelected();}});
+addEventListener('keydown',e=>{
+ if(!is3DTabActive()||document.querySelector('dialog[open]'))return;
+ if(e.target?.closest?.('input,textarea,select,[contenteditable]'))return;
+ if(e.key==='Delete'&&importedScene){e.preventDefault();importedSceneUI.removeSelected();return;}
+ if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!e.defaultPrevented&&importedScene&&importedSceneUI.deletedCount>0){
+  e.preventDefault();
+  importedSceneUI.restoreLastDeleted();
+ }
+});
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
 let clipShownAt=0;

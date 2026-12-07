@@ -567,10 +567,32 @@ function pushUndo(){
   B.redo = [];
   if(B.undo.length > 60) B.undo.shift();
 }
+const deletedBuildingTrash = [];
+window.addEventListener('rta-cleanup-done', () => { deletedBuildingTrash.length = 0; });
+async function undoDeletedBuilding(){
+  const entry = deletedBuildingTrash.pop();
+  if(!entry) return;
+  try{
+    const res = await fetch('/api/session-trash/undo', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ entry_id: entry.tid, kinds: ['building'] }) });
+    const data = await res.json().catch(() => ({}));
+    if(!res.ok) throw new Error(data.detail || res.statusText);
+    await loadList(true);
+    if(data.id) await open(data.id);
+    say(`Restored building “${data.name || entry.name}” from session trash.`, 'ok');
+  }catch(error){
+    say('Could not restore building: ' + error.message, 'bad');
+  }
+}
 function undo(){
-  if(!B.cur) return;
+  if(!B.cur){
+    if(deletedBuildingTrash.length) undoDeletedBuilding();
+    return;
+  }
   if(B.siteDragging || B.paintDragging || B.draw || B.openingTool || B.openingDragging || B.featureDragging || B.stairTool || B.stairDragging){ cancelDraw(); return; }
-  if(!B.undo.length) return;
+  if(!B.undo.length){
+    if(deletedBuildingTrash.length) undoDeletedBuilding();
+    return;
+  }
   const previous = takeHistory(B.undo, B.cur);
   if(!previous){ renderAll(); return; }
   B.redo.push(snapshot(B.cur, B.sel));
@@ -687,17 +709,21 @@ $('#btnBdDelete').addEventListener('click', async () => {
   const wasLegacy = B.loadedLegacy;
   if(!confirm(`Delete the building "${b.name}"?` + (b.object ? ' The object made from it stays in the Objects panel.' : ''))) return;
   clearTimeout(B.timer); B.timer = null;
+  let trashId = null;
   try{
     await saveQueue.drain();
     if(b.revision > 0 || wasLegacy){
       const response = await fetch('/api/buildings/' + b.id, { method: 'DELETE' });
-      if(!response.ok) throw new Error((await response.json()).detail || response.statusText);
+      const body = await response.json().catch(() => ({}));
+      if(!response.ok) throw new Error(body.detail || response.statusText);
+      trashId = body.trash_entry_id || null;
     }
   }catch(error){ say('Building not deleted: ' + error.message, 'bad'); return; }
+  if(trashId) deletedBuildingTrash.push({ tid: trashId, name: b.name });
   if(B.cur !== b){ await loadList(true); return; }
   if(B.draw) endDraw();
   B.cur = null; B.sel = -1; B.undo = []; B.redo = [];
-  say(`Deleted the building ${b.name}.`);
+  say(trashId ? `Deleted building ${b.name} (saved in session trash — press Ctrl+Z to undo).` : `Deleted the building ${b.name}.`);
   $('#bdSaved').textContent = '';
   await loadList(true);if(modularEditor?.documents)await modularEditor.documents.closeTab(modularEditor.documents.active.key);renderAll();fit();
 });
