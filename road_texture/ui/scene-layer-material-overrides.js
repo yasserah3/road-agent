@@ -83,16 +83,18 @@ export function rememberSceneLayerPoses(root,layers=[]){
 }
 
 export function setSceneLayersVisibleFast(root,visMap){
-  if(!root||!visMap||!visMap.size)return 0;
+  const matchedIds=new Set();
+  if(!root||!visMap||!visMap.size)return {found:0,matchedIds};
   let found=0;
   root.traverse(node=>{
     const cid=node.userData?.road_object?.copy_id;
     if(cid&&visMap.has(cid)){
       node.visible=!!visMap.get(cid);
+      matchedIds.add(cid);
       found++;
     }
   });
-  return found;
+  return {found,matchedIds};
 }
 
 export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){

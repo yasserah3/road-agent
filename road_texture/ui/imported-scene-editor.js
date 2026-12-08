@@ -104,19 +104,20 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
      const [lid]=dirtyLayers;dirtyLayers.delete(lid);
      const item=current.items?.find(i=>i.id===lid);
      if(!item)continue;
-     const res=await post('/api/imported-scenes/'+current.id+'/layers/'+lid,{
+     const payload={
       revision:current.revision,
       name:item.name,
       role:item.role,
       object_group:item.object_group||defaultGroup(item.role),
-      visible:item.visible,
       position:item.position,
       rotation_deg:item.rotation_deg,
       scale:item.scale,
       mirror_x:!!item.mirror_x,
       mirror_z:!!item.mirror_z,
       material_override:item.material_override
-     });
+     };
+     if(!window.rtaIsIsolated?.())payload.visible=item.visible;
+     const res=await post('/api/imported-scenes/'+current.id+'/layers/'+lid,payload);
      if(current&&res?.revision)current.revision=res.revision;
     }
    }catch(e){status(e.message);onError(e.message);}
@@ -146,7 +147,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    selectedLayer=layerWindow.selectedId();
    window.syncSceneTransformGizmo?.();
   }
-  scheduleLayerSave(layer.id,immediate);
+  if(!(visibilityOnly&&window.rtaIsIsolated?.()))scheduleLayerSave(layer.id,immediate);
  }
  const run=async work=>{if(busy)return;lock(true);try{await flushLayerSaves();await work();}catch(e){status(e.message);onError(e.message);}finally{lock(false);}};
  const refreshList=async()=>{const d=await request('/api/imported-scenes');$('importedSceneChoice').replaceChildren(new Option('Choose a scene',''),...d.scenes.map(s=>new Option(s.name,s.id)));if(current)$('importedSceneChoice').value=current.id;};
@@ -160,7 +161,39 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   btn.textContent=count>1?`Undo delete (${count})`:'Undo delete object';
   btn.title=last?`Restore “${last.name}” from session trash (Ctrl+Z)`:'Restore the last deleted object from session trash (Ctrl+Z)';
  };
- const show=async(doc,keep=true,customStatus=null)=>{dirtyLayers.clear();clearTimeout(saveTimer);current=doc;$('importedSceneName').value=doc.name;syncRestoreObjectBtn(doc);renderLayers();if(onRoad(doc))await road.show(doc);else await openScene(doc,keep);await refreshList();status(customStatus||(doc.layers.length+' imported objects · '+doc.layers.filter(l=>l.role==='building').length+' buildings. Floors are set when a building is imported.'));};
+ const show=async(doc,keep=true,customStatus=null)=>{
+  dirtyLayers.clear();clearTimeout(saveTimer);
+  const prevId=current?.id||null;
+  const sameScene=!!(prevId&&doc?.id===prevId);
+  const preserveIso=sameScene&&!!window.rtaIsIsolated?.();
+  let prevDecalVis=null;
+  if(preserveIso){
+   const prevLayerVis=new Map((current.layers||[]).map(l=>[l.id,l.visible!==false]));
+   const prevFolVis=new Map((current.foliage||[]).map(g=>[g.id,g.visible!==false]));
+   prevDecalVis=window.rtaDecalsAPI?.captureVisibility?.()||null;
+   for(const arr of [doc.layers,doc.items]){
+    if(!Array.isArray(arr))continue;
+    for(const it of arr)if(prevLayerVis.has(it.id))it.visible=prevLayerVis.get(it.id);
+   }
+   for(const g of doc.foliage||[]){
+    if(prevFolVis.has(g.id))g.visible=prevFolVis.get(g.id);
+   }
+  }else if(!sameScene){
+   window.rtaClearIsolateState?.();
+  }
+  current=doc;$('importedSceneName').value=doc.name;syncRestoreObjectBtn(doc);renderLayers();
+  if(onRoad(doc))await road.show(doc);else await openScene(doc,keep);
+  if(preserveIso&&current?.id===doc.id){
+   const lMap=new Map((current.layers||[]).map(l=>[l.id,l.visible!==false]));
+   const fObjMap=new Map((current.foliage||[]).filter(g=>g.object_id).map(g=>[g.object_id,g.visible!==false]));
+   const anyFolVis=(current.foliage||[]).some(g=>g.visible!==false);
+   window.applySceneLayersVisibilityFast?.(lMap,fObjMap,{allFoliage:anyFolVis});
+   if(prevDecalVis)window.rtaDecalsAPI?.restoreVisibility?.(prevDecalVis);
+   layerWindow.refresh?.();
+  }
+  await refreshList();
+  status(customStatus||(doc.layers.length+' imported objects · '+doc.layers.filter(l=>l.role==='building').length+' buildings. Floors are set when a building is imported.'));
+ };
  const restoreDeletedObjects=async(entryIds=null)=>{
   if(!current?.id)return;
   const sid=current.id;
@@ -191,16 +224,18 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const sid=current.id;
   await run(async()=>{
    const trashIds=[],names=[];
+   let lastDoc=null,rev=current.revision;
    for(const lid of ids){
     const lyr=(current.layers||[]).find(l=>l.id===lid);
     if(lyr?.name)names.push(lyr.name);
-    const doc=await post('/api/imported-scenes/'+sid+'/layers/'+lid+'/delete',{revision:current.revision});
+    const doc=await post('/api/imported-scenes/'+sid+'/layers/'+lid+'/delete',{revision:rev});
     if(doc.trash_entry_id)trashIds.push(doc.trash_entry_id);
-    current=doc;
+    rev=doc.revision;
+    lastDoc=doc;
    }
    clearSelection();
    const label=names.length===1?`Deleted “${names[0]}” (saved in session trash — press Ctrl+Z to undo).`:`Deleted ${ids.length} object(s) (saved in session trash — press Ctrl+Z to undo).`;
-   await show(current,true,label);
+   if(lastDoc)await show(lastDoc,true,label);
    if(trashIds.length){
     window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects(trashIds);},{tag:'session-trash',sceneId:sid});
    }
@@ -223,7 +258,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   if(current){current.deleted_count=0;current.deleted_preview=[];syncRestoreObjectBtn(current);}
  });
  const save=async items=>show(await post('/api/imported-scenes/'+current.id,{revision:current.revision,name:$('importedSceneName').value,items}),true);
- const newScene=async(name)=>{current=await post('/api/imported-scenes',{name:name||$('importedSceneName').value||'Imported scene'});await show(current,false);return current;};
+ const newScene=async(name)=>{const doc=await post('/api/imported-scenes',{name:name||$('importedSceneName').value||'Imported scene'});await show(doc,false);return current;};
  // the scene that holds the objects on top of the generated road: the one there is, or a new one
  const roadScene=async()=>{let doc=road?.doc?.();if(!doc){const d=await request('/api/imported-scenes'),hit=(d.scenes||[]).filter(x=>x.attach==='road').at(-1);doc=hit?await request('/api/imported-scenes/'+hit.id):await post('/api/imported-scenes',{name:'Road objects',attach:'road'});}current=doc;$('importedSceneName').value=doc.name;syncRestoreObjectBtn(doc);renderLayers();await refreshList();return doc;};
  function renderFoliageInspector(g,list){
@@ -346,6 +381,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   insertAfter:panel,request,getScene:()=>current,getSkies,
   onDocUpdated:async doc=>{
    dirtyLayers.clear();clearTimeout(saveTimer);
+   window.rtaClearIsolateState?.();
    current=doc;selectedLayer=null;
    layerWindow.clearSelection();
    renderLayers();
@@ -546,14 +582,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    const meta={id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m};
    row.append(title,
     b(plant?.lod?'LOD ✓':'LOD…','Open LOD optimiser',()=>optimise(meta,`${g.count.toLocaleString('en-US')} copies in the scene`)),
-    b(g.visible?'Hide':'Show',g.visible?'Hide foliage':'Show foliage',()=>run(async()=>{await show(await post('/api/imported-scenes/'+current.id+'/foliage/'+g.id,{revision:current.revision,visible:!g.visible}),true);})),
+    b(g.visible?'Hide':'Show',g.visible?'Hide foliage':'Show foliage',()=>{setVisibilityFast([],!g.visible,[g.id]);}),
     b('×','Remove foliage',()=>removeFoliageById(g.id,g.name)));
    return row;}));
  }
  $('deleteImportedScene').onclick=()=>{if(!current)return;const scene=current;deleteDialog.querySelector('[data-scene-name]').textContent='“'+scene.name+'”';const count=(scene.items||[]).length;deleteDialog.querySelector('[data-scene-what]').textContent=count?count+(count===1?' object':' objects')+' in this scene.':'This scene is empty.';deleteDialog.querySelector('[data-delete-files]').checked=false;deleteDialog.querySelector('[data-keep-files]').checked=true;deleteSync();deleteDialog.showModal();deleteDialog.querySelector('[data-cancel]').focus();};
  deleteDialog.querySelector('[data-cancel]').onclick=()=>deleteDialog.close();
  deleteDialog.addEventListener('cancel',e=>{e.preventDefault();deleteDialog.close();});
- deleteDialog.querySelector('[data-confirm]').onclick=()=>{if(!current){deleteDialog.close();return;}const scene=current,deleteFiles=deleteDialog.querySelector('[data-delete-files]').checked;deleteDialog.close();run(async()=>{const name=scene.name,wasOnRoad=onRoad(scene);lastDeletedScene=deleteFiles?null:scene.id;await post('/api/imported-scenes/'+scene.id+'/delete',{revision:scene.revision,delete_files:deleteFiles});current=null;selectedLayer=null;$('restoreImportedScene').hidden=deleteFiles;renderLayers();$('importedSceneName').value='';try{if(wasOnRoad)await road.show(null);else await openScene({id:null,name:'No imported scene',items:[],layers:[],objects:0},false);}catch{onError('Scene deleted. The 3D renderer is unavailable.');}await refreshList();status(deleteFiles?'Deleted scene “'+name+'” and permanently removed its related files and data.':'Deleted scene “'+name+'”. Its files remain available for recovery.');});};
+ deleteDialog.querySelector('[data-confirm]').onclick=()=>{if(!current){deleteDialog.close();return;}const scene=current,deleteFiles=deleteDialog.querySelector('[data-delete-files]').checked;deleteDialog.close();run(async()=>{const name=scene.name,wasOnRoad=onRoad(scene);lastDeletedScene=deleteFiles?null:scene.id;await post('/api/imported-scenes/'+scene.id+'/delete',{revision:scene.revision,delete_files:deleteFiles});window.rtaClearIsolateState?.();current=null;selectedLayer=null;$('restoreImportedScene').hidden=deleteFiles;renderLayers();$('importedSceneName').value='';try{if(wasOnRoad)await road.show(null);else await openScene({id:null,name:'No imported scene',items:[],layers:[],objects:0},false);}catch{onError('Scene deleted. The 3D renderer is unavailable.');}await refreshList();status(deleteFiles?'Deleted scene “'+name+'” and permanently removed its related files and data.':'Deleted scene “'+name+'”. Its files remain available for recovery.');});};
  $('restoreImportedScene').onclick=()=>{if(lastDeletedScene)run(async()=>{await show(await post('/api/imported-scenes/'+lastDeletedScene+'/restore',{}),false);lastDeletedScene=null;$('restoreImportedScene').hidden=true;});};
  $('importedSceneChoice').onchange=()=>{$('deleteImportedScene').disabled=!current||$('importedSceneChoice').value!==current.id;};
  $('renameImportedScene').onclick=()=>{if(current)run(()=>save(current.items));else status('Create or open an imported scene first.');};
@@ -674,7 +710,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   }
   if(!lMap.size&&!fIdMap.size&&opts.allFoliage===undefined)return 0;
   const missing=window.applySceneLayersVisibilityFast?.(lMap,fObjMap,opts)||[];
-  layerWindow.batchUpdateVisibility(lMap,fIdMap);
+  layerWindow.batchUpdateVisibility(lMap,fIdMap,{resetListView:!!opts.resetListView});
   if(!vis){
    const hiddenSelIds=[...lMap.keys(),...[...fIdMap.keys()].map(id=>'foliage:'+id)];
    if(hiddenSelIds.length){
@@ -684,10 +720,10 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    }
   }
   if(fIdMap.size)renderPlants();
-  const shouldPersist=opts.persist!==false;
+  const shouldPersist=opts.persist!==undefined?!!opts.persist:!window.rtaIsIsolated?.();
   const sid=current.id;
   let savePromise=null;
-  if((lMap.size||fIdMap.size)&&(shouldPersist||(vis&&missing.length))){
+  if((lMap.size||fIdMap.size)&&shouldPersist){
    savePromise=post('/api/imported-scenes/'+sid+'/layers/batch',{
     ids:[...lMap.keys()],
     patch:lMap.size?{visible:vis}:{},
@@ -695,14 +731,24 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     ...(fIdMap.size?{foliage_visible:vis}:{})
    }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;return res;});
   }
-  // If unhiding objects that were saved hidden before the scene opened (not present in the loaded GLB),
-  // await the batch save and reload the merged scene GLB so native-ref transforms & meshes appear accurately.
+  // If unhiding objects that were saved hidden before the scene opened (not present in the loaded GLB):
+  // - When persisting (normal unhide), save and reload the merged scene GLB so native-ref transforms match.
+  // - When non-persistent (isolate mode), spawn only the missing mesh(es) locally without touching scene.json or reloading the scene.
   if(vis&&missing.length){
    try{
-    if(savePromise)await savePromise;
-    if(current?.id===sid){
-     const fresh=await request('/api/imported-scenes/'+sid);
-     if(current?.id===sid)await show(fresh,true);
+    if(shouldPersist){
+     if(savePromise)await savePromise;
+     if(current?.id===sid){
+      const fresh=await request('/api/imported-scenes/'+sid);
+      if(current?.id===sid)await show(fresh,true);
+     }
+    }else{
+     const missSet=new Set(missing);
+     for(const lyr of needSpawn){
+      if(missSet.has(lyr.id)&&lyr.visible){
+       await window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
+      }
+     }
     }
    }catch(e){status(e.message);}
   }else if(savePromise){
@@ -746,6 +792,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   return n;
  }
  async function unhideAll(opts={}){
+  if(opts.persist!==false)window.rtaClearIsolateState?.();
   const layerIds=(current?.layers||[]).map(l=>l.id);
   const foliageIds=(current?.foliage||[]).map(g=>g.id);
   const n=await setVisibilityFast(layerIds,true,foliageIds,{allFoliage:true,...opts});
@@ -1009,6 +1056,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},
   select,deselect,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
+  matchLayersByType,matchLayersByGroup,refreshLayerWindow:()=>layerWindow.refresh?.(),
   selectAll,invertSelection,selectByType,selectByGroup,
   moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
