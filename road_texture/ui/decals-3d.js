@@ -1,6 +1,15 @@
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { scatterArray } from './asset-scatter.js';
 import { openDecalEditor } from './decal-editor.js';
+import {
+  transformSettings,
+  createTransformModeWidget,
+  getQuatYawRad,
+  unwrapAngleStep,
+  rotateXZ,
+  localToWorldXZ,
+  worldToLocalXZ,
+} from './transform-settings.js';
 
 const ICONS = {
   select: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3l14 9-6 1.5L10 20z"/></svg>',
@@ -304,6 +313,7 @@ export function createSceneDecals3D(THREE, {
             <button type="button" class="d3d-tool-btn" data-new-group title="Create decal group" aria-label="Create decal group">${ICONS.folder}</button>
           </div>
         </div>
+        <div class="d3d-xf-bar" data-d3d-xf style="padding:5px 8px;border-bottom:1px solid var(--line);background:rgba(255,255,255,0.02)"></div>
         <div class="d3d-tree" data-placed-list></div>
         <div class="d3d-inspector" data-layer-inspector hidden></div>
       </div>
@@ -312,6 +322,7 @@ export function createSceneDecals3D(THREE, {
   if (host) host.append(panel);
 
   const $ = s => panel.querySelector(s);
+  $('[data-d3d-xf]')?.append(createTransformModeWidget({ compact: true }));
   const status = t => { $('[data-status]').textContent = t; };
   const group = new THREE.Group();
   group.name = '_decals3D';
@@ -377,7 +388,21 @@ export function createSceneDecals3D(THREE, {
   }
 
   // TransformControls gizmo for moving/rotating/scaling placed decals directly in 3D
-  const getQuatYawRad = q => Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+  function getEntryYawRad(ent) {
+    if (!ent) return 0;
+    const pts = ent.points || [];
+    if (pts.length > 1 || ent.arrayMeta) {
+      const a = ent.arrayMeta?.start || pts[0];
+      const b = ent.arrayMeta?.end || pts[pts.length - 1];
+      if (a && b) {
+        const dx = (b.x || 0) - (a.x || 0);
+        const dz = (b.z || 0) - (a.z || 0);
+        if (Math.hypot(dx, dz) > 1e-5) return Math.atan2(dx, dz);
+      }
+    }
+    const deg = Number(pts[0]?.rotDeg ?? ent.rotDeg) || 0;
+    return THREE.MathUtils.degToRad(deg);
+  }
   const decalGizmoPivot = new THREE.Object3D();
   decalGizmoPivot.name = '_decalGizmoPivot';
   decalGizmoPivot.userData.rta_runtime = true;
@@ -395,7 +420,7 @@ export function createSceneDecals3D(THREE, {
   }
   if (camera && renderer?.domElement) {
     transformControls = new TransformControls(camera, renderer.domElement);
-    transformControls.setSpace('world');
+    transformControls.setSpace(transformSettings.space);
     const helper = transformControls.getHelper();
     helper.name = '_decalGizmo';
     helper.userData.rta_runtime = true;
@@ -414,18 +439,27 @@ export function createSceneDecals3D(THREE, {
             .filter(id => entryRoots.has(id));
           if (!ids.length) return;
           pushDecalUndo(`decal ${gizmoMode}`);
+          const primaryId = (selectedId && ids.includes(selectedId)) ? selectedId : ids[0];
+          const primaryEnt = entries.find(x => x.id === primaryId);
+          const primaryYawRad = getEntryYawRad(primaryEnt);
           const items = [];
           for (const id of ids) {
             const ent = entries.find(x => x.id === id);
             const root = entryRoots.get(id);
             if (!ent || !root) continue;
+            if ((ent.points || []).length > 1 || ent.arrayMeta) ensureArrayMeta(ent);
             items.push({
               id,
               ent,
               root,
+              ownYawRad: getEntryYawRad(ent),
               origRootPos: root.position.clone(),
               origRootRotY: root.rotation.y,
+              origChildRots: root.children.map(ch => ch.rotation.y),
               origRotDeg: Number(ent.rotDeg) || 0,
+              origLocalRotDeg: ent.arrayMeta
+                ? (Number.isFinite(Number(ent.arrayMeta.localRotDeg)) ? Number(ent.arrayMeta.localRotDeg) : (Number(ent.rotDeg) || 0))
+                : null,
               origPoints: (ent.points || []).map(p => ({ x: p.x, y: p.y, z: p.z, rotDeg: p.rotDeg ?? ent.rotDeg ?? 0 })),
               origArrayStart: ent.arrayMeta?.start ? { ...ent.arrayMeta.start } : null,
               origArrayEnd: ent.arrayMeta?.end ? { ...ent.arrayMeta.end } : null,
@@ -436,6 +470,9 @@ export function createSceneDecals3D(THREE, {
           if (items.length) {
             decalDrag = {
               mode: gizmoMode,
+              dragSpace: transformSettings.space,
+              dragPivot: transformSettings.pivot,
+              primaryYawRad,
               pivotStart: decalGizmoPivot.position.clone(),
               lastYaw: getQuatYawRad(decalGizmoPivot.quaternion),
               accumYaw: 0,
@@ -460,13 +497,8 @@ export function createSceneDecals3D(THREE, {
           syncInspectorValues();
         }
       } else if (decalDrag) {
-        const wasScale = decalDrag.mode === 'scale';
         decalDrag = null;
-        if (wasScale) {
-          rebuildMeshes(true);
-        } else {
-          rebuildMeshes(true);
-        }
+        rebuildMeshes(true);
       }
       saveState();
       onChange();
@@ -490,11 +522,51 @@ export function createSceneDecals3D(THREE, {
       const d = decalDrag;
 
       if (d.mode === 'scale') {
+        const sxF = Math.max(0.05, obj.scale.x);
+        const szF = Math.max(0.05, obj.scale.z);
+        const px = d.pivotStart.x, pz = d.pivotStart.z;
+        const scalePos = (ox, oz) => {
+          if (d.dragSpace === 'local') {
+            const [lx, lz] = worldToLocalXZ(ox - px, oz - pz, d.primaryYawRad);
+            const [wx, wz] = localToWorldXZ(lx * sxF, lz * szF, d.primaryYawRad);
+            return [px + wx, pz + wz];
+          }
+          return [px + (ox - px) * sxF, pz + (oz - pz) * szF];
+        };
         for (const item of d.items) {
-          item.root.scale.copy(obj.scale);
-          item.ent.scaleX = Math.max(0.05, Math.min(20, Math.round(item.baseScaleX * obj.scale.x * 1000) / 1000));
-          item.ent.scaleZ = Math.max(0.05, Math.min(20, Math.round(item.baseScaleZ * obj.scale.z * 1000) / 1000));
+          const isArray = item.origPoints.length > 1 || !!item.ent.arrayMeta;
+          item.ent.scaleX = Math.max(0.05, Math.min(20, Math.round(item.baseScaleX * sxF * 1000) / 1000));
+          item.ent.scaleZ = Math.max(0.05, Math.min(20, Math.round(item.baseScaleZ * szF * 1000) / 1000));
           item.ent.scale = Math.round(((item.ent.scaleX + item.ent.scaleZ) * 0.5) * 1000) / 1000;
+          if (d.dragPivot === 'group' && (d.items.length > 1 || isArray)) {
+            for (let i = 0; i < item.origPoints.length; i++) {
+              const op = item.origPoints[i], pt = item.ent.points?.[i];
+              if (!pt) continue;
+              const [nx, nz] = scalePos(op.x, op.z);
+              pt.x = nx; pt.z = nz;
+            }
+            if (item.ent.arrayMeta) {
+              if (item.origArrayStart && item.ent.arrayMeta.start) {
+                const [nx, nz] = scalePos(item.origArrayStart.x, item.origArrayStart.z);
+                item.ent.arrayMeta.start.x = nx; item.ent.arrayMeta.start.z = nz;
+              }
+              if (item.origArrayEnd && item.ent.arrayMeta.end) {
+                const [nx, nz] = scalePos(item.origArrayEnd.x, item.origArrayEnd.z);
+                item.ent.arrayMeta.end.x = nx; item.ent.arrayMeta.end.z = nz;
+              }
+            }
+            const [nrx, nrz] = scalePos(item.origRootPos.x, item.origRootPos.z);
+            item.root.position.set(nrx, item.origRootPos.y, nrz);
+            item.root.scale.set(sxF, 1, szF);
+          } else if (isArray) {
+            // Individual pivot on an array: scale each copy in-place without stretching spacing
+            item.root.position.copy(item.origRootPos);
+            item.root.scale.set(1, 1, 1);
+            for (const ch of item.root.children) ch.scale.set(sxF, 1, szF);
+          } else {
+            item.root.position.copy(item.origRootPos);
+            item.root.scale.set(sxF, 1, szF);
+          }
         }
         syncInspectorValues();
         return;
@@ -504,27 +576,30 @@ export function createSceneDecals3D(THREE, {
         const dx = obj.position.x - d.pivotStart.x;
         const dy = obj.position.y - d.pivotStart.y;
         const dz = obj.position.z - d.pivotStart.z;
+        const localInd = d.dragSpace === 'local' && d.dragPivot === 'individual' && d.items.length > 1;
+        const [lx, lz] = localInd ? worldToLocalXZ(dx, dz, d.primaryYawRad) : [0, 0];
         for (const item of d.items) {
+          const [idx, idz] = localInd ? localToWorldXZ(lx, lz, item.ownYawRad) : [dx, dz];
           for (let i = 0; i < item.origPoints.length; i++) {
             const op = item.origPoints[i], pt = item.ent.points?.[i];
             if (!pt) continue;
-            pt.x = op.x + dx;
+            pt.x = op.x + idx;
             pt.y = op.y + dy;
-            pt.z = op.z + dz;
+            pt.z = op.z + idz;
           }
           if (item.ent.arrayMeta) {
             if (item.origArrayStart && item.ent.arrayMeta.start) {
-              item.ent.arrayMeta.start.x = item.origArrayStart.x + dx;
+              item.ent.arrayMeta.start.x = item.origArrayStart.x + idx;
               item.ent.arrayMeta.start.y = item.origArrayStart.y + dy;
-              item.ent.arrayMeta.start.z = item.origArrayStart.z + dz;
+              item.ent.arrayMeta.start.z = item.origArrayStart.z + idz;
             }
             if (item.origArrayEnd && item.ent.arrayMeta.end) {
-              item.ent.arrayMeta.end.x = item.origArrayEnd.x + dx;
+              item.ent.arrayMeta.end.x = item.origArrayEnd.x + idx;
               item.ent.arrayMeta.end.y = item.origArrayEnd.y + dy;
-              item.ent.arrayMeta.end.z = item.origArrayEnd.z + dz;
+              item.ent.arrayMeta.end.z = item.origArrayEnd.z + idz;
             }
           }
-          item.root.position.set(item.origRootPos.x + dx, item.origRootPos.y + dy, item.origRootPos.z + dz);
+          item.root.position.set(item.origRootPos.x + idx, item.origRootPos.y + dy, item.origRootPos.z + idz);
         }
         syncInspectorValues();
         return;
@@ -532,42 +607,63 @@ export function createSceneDecals3D(THREE, {
 
       if (d.mode === 'rotate') {
         const curYaw = getQuatYawRad(obj.quaternion);
-        let step = curYaw - d.lastYaw;
-        if (step > Math.PI) step -= Math.PI * 2;
-        if (step < -Math.PI) step += Math.PI * 2;
+        const step = unwrapAngleStep(curYaw, d.lastYaw);
         d.lastYaw = curYaw;
         d.accumYaw += step;
         const totalRad = d.accumYaw;
         const totalDeg = THREE.MathUtils.radToDeg(totalRad);
-        const cos = Math.cos(totalRad), sin = Math.sin(totalRad);
         const px = d.pivotStart.x, pz = d.pivotStart.z;
 
         for (const item of d.items) {
-          for (let i = 0; i < item.origPoints.length; i++) {
-            const op = item.origPoints[i], pt = item.ent.points?.[i];
-            if (!pt) continue;
-            const rx = op.x - px, rz = op.z - pz;
-            pt.x = px + rx * cos + rz * sin;
-            pt.z = pz - rx * sin + rz * cos;
-            pt.rotDeg = op.rotDeg + totalDeg;
-          }
-          if (item.ent.arrayMeta) {
-            if (item.origArrayStart && item.ent.arrayMeta.start) {
-              const rx = item.origArrayStart.x - px, rz = item.origArrayStart.z - pz;
-              item.ent.arrayMeta.start.x = px + rx * cos + rz * sin;
-              item.ent.arrayMeta.start.z = pz - rx * sin + rz * cos;
+          const isArray = item.origPoints.length > 1 || !!item.ent.arrayMeta;
+          if (d.dragPivot === 'individual') {
+            for (let i = 0; i < item.origPoints.length; i++) {
+              const op = item.origPoints[i], pt = item.ent.points?.[i];
+              if (!pt) continue;
+              pt.x = op.x;
+              pt.z = op.z;
+              pt.rotDeg = op.rotDeg + totalDeg;
             }
-            if (item.origArrayEnd && item.ent.arrayMeta.end) {
-              const rx = item.origArrayEnd.x - px, rz = item.origArrayEnd.z - pz;
-              item.ent.arrayMeta.end.x = px + rx * cos + rz * sin;
-              item.ent.arrayMeta.end.z = pz - rx * sin + rz * cos;
+            if (isArray && item.ent.arrayMeta && item.origLocalRotDeg != null) {
+              item.ent.arrayMeta.localRotDeg = item.origLocalRotDeg + totalDeg;
             }
+            item.ent.rotDeg = Math.round((item.origRotDeg + totalDeg) * 100) / 100;
+            item.root.position.copy(item.origRootPos);
+            if (isArray) {
+              item.root.rotation.y = item.origRootRotY;
+              for (let i = 0; i < item.root.children.length; i++) {
+                item.root.children[i].rotation.y = (item.origChildRots[i] ?? 0) + totalRad;
+              }
+            } else {
+              item.root.rotation.y = item.origRootRotY + totalRad;
+            }
+          } else {
+            for (let i = 0; i < item.origPoints.length; i++) {
+              const op = item.origPoints[i], pt = item.ent.points?.[i];
+              if (!pt) continue;
+              const [nx, nz] = rotateXZ(op.x, op.z, px, pz, totalRad);
+              pt.x = nx;
+              pt.z = nz;
+              pt.rotDeg = op.rotDeg + totalDeg;
+            }
+            if (item.ent.arrayMeta) {
+              if (item.origArrayStart && item.ent.arrayMeta.start) {
+                const [nx, nz] = rotateXZ(item.origArrayStart.x, item.origArrayStart.z, px, pz, totalRad);
+                item.ent.arrayMeta.start.x = nx;
+                item.ent.arrayMeta.start.z = nz;
+              }
+              if (item.origArrayEnd && item.ent.arrayMeta.end) {
+                const [nx, nz] = rotateXZ(item.origArrayEnd.x, item.origArrayEnd.z, px, pz, totalRad);
+                item.ent.arrayMeta.end.x = nx;
+                item.ent.arrayMeta.end.z = nz;
+              }
+            }
+            item.ent.rotDeg = Math.round((item.origRotDeg + totalDeg) * 100) / 100;
+            const [nrx, nrz] = rotateXZ(item.origRootPos.x, item.origRootPos.z, px, pz, totalRad);
+            item.root.position.x = nrx;
+            item.root.position.z = nrz;
+            item.root.rotation.y = item.origRootRotY + totalRad;
           }
-          item.ent.rotDeg = Math.round((item.origRotDeg + totalDeg) * 100) / 100;
-          const rrx = item.origRootPos.x - px, rrz = item.origRootPos.z - pz;
-          item.root.position.x = px + rrx * cos + rrz * sin;
-          item.root.position.z = pz - rrx * sin + rrz * cos;
-          item.root.rotation.y = item.origRootRotY + totalRad;
         }
         syncInspectorValues();
       }
@@ -806,16 +902,19 @@ export function createSceneDecals3D(THREE, {
       }
       cx /= ids.length; cy /= ids.length; cz /= ids.length;
       decalGizmoPivot.position.set(cx, cy, cz);
-      if (gizmoMode === 'scale' && ids.length === 1) {
-        const onlyRoot = entryRoots.get(ids[0]);
-        decalGizmoPivot.rotation.set(0, onlyRoot ? onlyRoot.rotation.y : 0, 0);
+      const primaryId = (selectedId && ids.includes(selectedId)) ? selectedId : ids[0];
+      const primaryEnt = entries.find(x => x.id === primaryId);
+      const primaryYaw = getEntryYawRad(primaryEnt);
+      const useLocal = transformSettings.space === 'local';
+      if (useLocal || (gizmoMode === 'scale' && ids.length === 1)) {
+        decalGizmoPivot.rotation.set(0, primaryYaw, 0);
       } else {
         decalGizmoPivot.rotation.set(0, 0, 0);
       }
       decalGizmoPivot.scale.set(1, 1, 1);
       decalGizmoPivot.updateMatrixWorld(true);
       syncDecalGizmoAxes(transformControls, gizmoMode);
-      transformControls.setSpace(gizmoMode === 'scale' ? 'local' : 'world');
+      transformControls.setSpace(useLocal || gizmoMode === 'scale' ? 'local' : 'world');
       transformControls.setMode(gizmoMode);
       transformControls.attach(decalGizmoPivot);
     } else {
@@ -1308,6 +1407,25 @@ export function createSceneDecals3D(THREE, {
     entry.points = pts;
   }
 
+  function getSelectionCentroidXZ(selEntries) {
+    let cx = 0, cz = 0, n = 0;
+    for (const ent of selEntries) {
+      const pts = ent.points || [];
+      if (pts.length) {
+        let ex = 0, ez = 0;
+        for (const p of pts) { ex += p.x; ez += p.z; }
+        cx += ex / pts.length;
+        cz += ez / pts.length;
+        n++;
+      } else if (ent.arrayMeta?.start && ent.arrayMeta?.end) {
+        cx += (ent.arrayMeta.start.x + ent.arrayMeta.end.x) * 0.5;
+        cz += (ent.arrayMeta.start.z + ent.arrayMeta.end.z) * 0.5;
+        n++;
+      }
+    }
+    return n ? [cx / n, cz / n] : [0, 0];
+  }
+
   function renderInspector() {
     const insp = $('[data-layer-inspector]');
     const entry = entries.find(x => x.id === selectedId);
@@ -1317,6 +1435,14 @@ export function createSceneDecals3D(THREE, {
       insp.hidden = true; insp.replaceChildren();
       return;
     }
+    const selEntries = (selectedIds.size > 0 ? [...selectedIds] : [entry.id])
+      .map(id => entries.find(x => x.id === id))
+      .filter(Boolean);
+    if (!selEntries.includes(entry)) selEntries.unshift(entry);
+    const multiCount = selEntries.length;
+    const isLocal = transformSettings.space === 'local';
+    const isInd = transformSettings.pivot === 'individual';
+
     const arrayMeta = ensureArrayMeta(entry);
     if (!arrayMeta && arrayEditMode) {
       arrayEditMode = false;
@@ -1325,7 +1451,12 @@ export function createSceneDecals3D(THREE, {
     insp.hidden = false;
     insp.style.display = 'flex';
     insp.innerHTML = `
+      ${multiCount > 1 ? `<div class="note" style="margin:0;color:var(--blue-ink,#a5b4fc)">${multiCount} decals selected · ${isLocal ? 'Local' : 'World'} · ${isInd ? 'Individual' : 'Whole'}</div>` : ''}
       <label class="d3d-insp-field">Layer name<input type="text" data-l-name class="scene-field"></label>
+      <div class="d3d-insp-grid2">
+        <label class="d3d-insp-field">${isLocal ? 'Local ΔX (m)' : 'Move ΔX (m)'}<input type="number" data-l-dx step="0.2" value="0"></label>
+        <label class="d3d-insp-field">${isLocal ? 'Local ΔZ (m)' : 'Move ΔZ (m)'}<input type="number" data-l-dz step="0.2" value="0"></label>
+      </div>
       <div class="d3d-insp-grid2">
         <label class="d3d-insp-field">Width (m)<input type="number" data-l-width min="0.1" max="200" step="0.2"></label>
         <label class="d3d-insp-field">Rotate (°)<input type="number" data-l-rot min="-360" max="360" step="5"></label>
@@ -1353,6 +1484,8 @@ export function createSceneDecals3D(THREE, {
       <label class="d3d-insp-field">Group<select data-l-group class="select-full"></select></label>
     `;
     const nameIn = insp.querySelector('[data-l-name]');
+    const dxIn = insp.querySelector('[data-l-dx]');
+    const dzIn = insp.querySelector('[data-l-dz]');
     const widthIn = insp.querySelector('[data-l-width]');
     const scaleXIn = insp.querySelector('[data-l-scalex]');
     const scaleZIn = insp.querySelector('[data-l-scalez]');
@@ -1430,75 +1563,151 @@ export function createSceneDecals3D(THREE, {
       entry.name = nameIn.value;
       saveState(); renderList();
     };
+    let prevDx = 0, prevDz = 0;
+    const applyMoveDelta = () => {
+      const rx = dxIn.value.trim(), rz = dzIn.value.trim();
+      if (!rx.length || !rz.length || rx === '-' || rz === '-' || rx === '.' || rz === '.') return;
+      const nx = Number(rx), nz = Number(rz);
+      if (!Number.isFinite(nx) || !Number.isFinite(nz)) return;
+      const stepX = nx - prevDx, stepZ = nz - prevDz;
+      if (stepX === 0 && stepZ === 0) return;
+      prevDx = nx; prevDz = nz;
+      pushDecalUndo('decal move');
+      const primaryYaw = getEntryYawRad(entry);
+      const useLocal = transformSettings.space === 'local';
+      const useInd = transformSettings.pivot === 'individual';
+      for (const ent of selEntries) {
+        let wx = stepX, wz = stepZ;
+        if (useLocal) {
+          const yaw = useInd ? getEntryYawRad(ent) : primaryYaw;
+          [wx, wz] = localToWorldXZ(stepX, stepZ, yaw);
+        }
+        for (const pt of (ent.points || [])) {
+          pt.x += wx;
+          pt.z += wz;
+        }
+        if (ent.arrayMeta) {
+          if (ent.arrayMeta.start) { ent.arrayMeta.start.x += wx; ent.arrayMeta.start.z += wz; }
+          if (ent.arrayMeta.end) { ent.arrayMeta.end.x += wx; ent.arrayMeta.end.z += wz; }
+        }
+      }
+      saveState(); rebuildMeshes(arrayEditMode);
+    };
+    dxIn.oninput = applyMoveDelta;
+    dzIn.oninput = applyMoveDelta;
     widthIn.oninput = () => {
       const v = Number(widthIn.value);
-      if (Number.isFinite(v) && v >= 0.1) { pushDecalUndo('decal width'); entry.width_m = v; saveState(); rebuildMeshes(arrayEditMode); }
+      if (Number.isFinite(v) && v >= 0.1) {
+        pushDecalUndo('decal width');
+        for (const ent of selEntries) ent.width_m = v;
+        saveState(); rebuildMeshes(arrayEditMode);
+      }
+    };
+    const applyScaleAxis = (axis, nextVal) => {
+      const curBase = Number(axis === 'x' ? (entry.scaleX ?? entry.scale) : (entry.scaleZ ?? entry.scale)) || 1;
+      const ratio = nextVal / Math.max(0.05, curBase);
+      if (!Number.isFinite(ratio) || ratio <= 0) return;
+      const sxF = axis === 'x' ? ratio : 1;
+      const szF = axis === 'z' ? ratio : 1;
+      const useGroup = transformSettings.pivot === 'group';
+      const useLocal = transformSettings.space === 'local';
+      const [cx, cz] = getSelectionCentroidXZ(selEntries);
+      const primaryYaw = getEntryYawRad(entry);
+      const scalePos = (ox, oz) => {
+        if (useLocal) {
+          const [lx, lz] = worldToLocalXZ(ox - cx, oz - cz, primaryYaw);
+          const [wx, wz] = localToWorldXZ(lx * sxF, lz * szF, primaryYaw);
+          return [cx + wx, cz + wz];
+        }
+        return [cx + (ox - cx) * sxF, cz + (oz - cz) * szF];
+      };
+      for (const ent of selEntries) {
+        const isArr = (ent.points || []).length > 1 || !!ent.arrayMeta;
+        const prevSx = Number(ent.scaleX ?? ent.scale) || 1;
+        const prevSz = Number(ent.scaleZ ?? ent.scale) || 1;
+        ent.scaleX = axis === 'x' ? Math.max(0.05, Math.min(20, Math.round(prevSx * ratio * 1000) / 1000)) : prevSx;
+        ent.scaleZ = axis === 'z' ? Math.max(0.05, Math.min(20, Math.round(prevSz * ratio * 1000) / 1000)) : prevSz;
+        ent.scale = Math.round(((ent.scaleX + ent.scaleZ) * 0.5) * 1000) / 1000;
+        if (useGroup && (selEntries.length > 1 || isArr)) {
+          for (const pt of (ent.points || [])) {
+            const [nx, nz] = scalePos(pt.x, pt.z);
+            pt.x = nx; pt.z = nz;
+          }
+          if (ent.arrayMeta) {
+            for (const endPt of [ent.arrayMeta.start, ent.arrayMeta.end]) {
+              if (!endPt) continue;
+              const [nx, nz] = scalePos(endPt.x, endPt.z);
+              endPt.x = nx; endPt.z = nz;
+            }
+          }
+        }
+      }
+      saveState(); rebuildMeshes(arrayEditMode);
     };
     scaleXIn.oninput = () => {
       const v = Number(scaleXIn.value);
       if (Number.isFinite(v) && v >= 0.05) {
         pushDecalUndo('decal scale X');
-        entry.scaleX = v;
-        entry.scaleZ = Number(entry.scaleZ ?? entry.scale) || 1;
-        entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
-        saveState(); rebuildMeshes(arrayEditMode);
+        applyScaleAxis('x', v);
       }
     };
     scaleZIn.oninput = () => {
       const v = Number(scaleZIn.value);
       if (Number.isFinite(v) && v >= 0.05) {
         pushDecalUndo('decal scale Z');
-        entry.scaleZ = v;
-        entry.scaleX = Number(entry.scaleX ?? entry.scale) || 1;
-        entry.scale = Math.round(((entry.scaleX + entry.scaleZ) * 0.5) * 1000) / 1000;
-        saveState(); rebuildMeshes(arrayEditMode);
+        applyScaleAxis('z', v);
       }
     };
     rotIn.oninput = () => {
       const v = Number(rotIn.value);
       if (!Number.isFinite(v)) return;
-      pushDecalUndo('decal rotation');
       const delta = v - (Number(entry.rotDeg) || 0);
       if (delta === 0) return;
-      const pts = entry.points || [];
-      if (pts.length > 1 || entry.arrayMeta) {
-        ensureArrayMeta(entry);
-        const rad = THREE.MathUtils.degToRad(delta);
-        const cos = Math.cos(rad), sin = Math.sin(rad);
-        let cx = 0, cz = 0;
-        if (pts.length) {
-          for (const pt of pts) { cx += pt.x; cz += pt.z; }
-          cx /= pts.length; cz /= pts.length;
-        } else if (entry.arrayMeta?.start && entry.arrayMeta?.end) {
-          cx = (entry.arrayMeta.start.x + entry.arrayMeta.end.x) * 0.5;
-          cz = (entry.arrayMeta.start.z + entry.arrayMeta.end.z) * 0.5;
-        }
-        for (const pt of pts) {
-          const rx = pt.x - cx, rz = pt.z - cz;
-          pt.x = cx + rx * cos + rz * sin;
-          pt.z = cz - rx * sin + rz * cos;
-          pt.rotDeg = (pt.rotDeg ?? 0) + delta;
-        }
-        if (entry.arrayMeta) {
-          for (const endPt of [entry.arrayMeta.start, entry.arrayMeta.end]) {
-            if (!endPt) continue;
-            const rx = endPt.x - cx, rz = endPt.z - cz;
-            endPt.x = cx + rx * cos + rz * sin;
-            endPt.z = cz - rx * sin + rz * cos;
+      pushDecalUndo('decal rotation');
+      const useInd = transformSettings.pivot === 'individual';
+      const rad = THREE.MathUtils.degToRad(delta);
+      const [cx, cz] = getSelectionCentroidXZ(selEntries);
+      for (const ent of selEntries) {
+        const pts = ent.points || [];
+        const isArr = pts.length > 1 || !!ent.arrayMeta;
+        if (isArr) ensureArrayMeta(ent);
+        if (useInd) {
+          for (const pt of pts) pt.rotDeg = (pt.rotDeg ?? 0) + delta;
+          if (isArr && ent.arrayMeta) {
+            const curLocal = Number.isFinite(Number(ent.arrayMeta.localRotDeg)) ? Number(ent.arrayMeta.localRotDeg) : (Number(ent.rotDeg) || 0);
+            ent.arrayMeta.localRotDeg = curLocal + delta;
+          }
+        } else {
+          for (const pt of pts) {
+            const [nx, nz] = rotateXZ(pt.x, pt.z, cx, cz, rad);
+            pt.x = nx;
+            pt.z = nz;
+            pt.rotDeg = (pt.rotDeg ?? 0) + delta;
+          }
+          if (ent.arrayMeta) {
+            for (const endPt of [ent.arrayMeta.start, ent.arrayMeta.end]) {
+              if (!endPt) continue;
+              const [nx, nz] = rotateXZ(endPt.x, endPt.z, cx, cz, rad);
+              endPt.x = nx;
+              endPt.z = nz;
+            }
           }
         }
-      } else {
-        for (const pt of pts) pt.rotDeg = (pt.rotDeg ?? 0) + delta;
+        ent.rotDeg = Math.round(((Number(ent.rotDeg) || 0) + delta) * 100) / 100;
       }
-      entry.rotDeg = v;
       saveState(); rebuildMeshes(arrayEditMode);
     };
     grpSel.onchange = () => {
       pushDecalUndo('group change');
-      entry.groupId = grpSel.value || null;
+      for (const ent of selEntries) ent.groupId = grpSel.value || null;
       saveState(); rebuildMeshes(arrayEditMode); renderList();
     };
   }
+
+  transformSettings.subscribe(() => {
+    if (!transformControls?.dragging) attachGizmoToSelected();
+    renderInspector();
+  });
 
   function setMode(next) {
     mode = next;
@@ -1629,7 +1838,7 @@ export function createSceneDecals3D(THREE, {
         };
         pushDecalUndo('place decal');
         entries.push(newEntry);
-        selectedId = newEntry.id;
+        selectDecal(newEntry.id, false);
         setPlacing(false);
         saveState(); rebuildMeshes(); renderList(); renderInspector();
         status(`Placed “${newEntry.name}”. Orbit normally or click Move/Rotate gizmo.`);
@@ -1678,7 +1887,7 @@ export function createSceneDecals3D(THREE, {
         };
         pushDecalUndo('place decal array');
         entries.push(newEntry);
-        selectedId = newEntry.id;
+        selectDecal(newEntry.id, false);
         arrayStart = null;
         setPlacing(false);
         saveState(); rebuildMeshes(); renderList(); renderInspector();
@@ -1737,7 +1946,7 @@ export function createSceneDecals3D(THREE, {
     if (entries.length || groups.length) pushDecalUndo('clear decals');
     entries = [];
     groups = [];
-    selectedId = null;
+    selectDecal(null);
     saveState(); rebuildMeshes(); renderList(); renderInspector();
     status('Cleared all 3D decals for this scene.');
   };
@@ -1910,6 +2119,8 @@ export function createSceneDecals3D(THREE, {
   const api = {
     group,
     reload: () => { loadEntries(); },
+    storageKey,
+    getSelectedIds: () => [...selectedIds],
     refresh: refreshDecals,
     isPlacing: () => placing,
     isDragging: () => !!transformControls?.dragging,
