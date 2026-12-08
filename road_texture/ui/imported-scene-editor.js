@@ -732,6 +732,42 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   if(n)status(`Unhid all ${n} object(s), foliage & decals.`);
   return n;
  }
+ function captureVisibility(){
+  return {
+   sceneId:current?.id||null,
+   layers:(current?.layers||[]).map(l=>[l.id,l.visible!==false]),
+   foliage:(current?.foliage||[]).map(g=>[g.id,g.visible!==false]),
+   decals:window.rtaDecalsAPI?.captureVisibility?.()||null,
+  };
+ }
+ async function restoreVisibility(snap){
+  if(!snap||!current?.id||(snap.sceneId&&snap.sceneId!==current.id)){
+   return await unhideAll();
+  }
+  const showL=[],hideL=[],showF=[],hideF=[];
+  const lSnap=new Map(snap.layers||[]);
+  const fSnap=new Map(snap.foliage||[]);
+  for(const l of (current.layers||[])){
+   const target=lSnap.has(l.id)?!!lSnap.get(l.id):true;
+   if(target)showL.push(l.id);else hideL.push(l.id);
+  }
+  for(const g of (current.foliage||[])){
+   const target=fSnap.has(g.id)?!!fSnap.get(g.id):true;
+   if(target)showF.push(g.id);else hideF.push(g.id);
+  }
+  // Restore any non-tracked foliage fields to visible if foliage wasn't all hidden before isolate
+  const hadAnyFolVis=showF.length>0||!(current.foliage||[]).length;
+  if(showL.length||showF.length||hadAnyFolVis){
+   await setVisibilityFast(showL,true,showF,hadAnyFolVis?{allFoliage:true}:{});
+  }
+  if(hideL.length||hideF.length){
+   await setVisibilityFast(hideL,false,hideF,{});
+  }
+  if(snap.decals)window.rtaDecalsAPI?.restoreVisibility?.(snap.decals);
+  else window.rtaDecalsAPI?.setAllVisible?.(true);
+  status(`Exited isolate mode — restored visibility (${showL.length} objects, ${showF.length} foliage visible).`);
+  return showL.length+showF.length;
+ }
  async function hideSelected(){
   const raw=layerWindow.getSelectedIds();
   if(!raw.length&&selectedLayer)raw.push(selectedLayer);
@@ -951,7 +987,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const api={
   open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},
   select,deselect,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
-  setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,
+  setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
   selectAll,invertSelection,selectByType,selectByGroup,
   moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
