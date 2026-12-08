@@ -59,7 +59,8 @@
     { cmd: 'select type', syntax: 'select type <type>', argType: 'type', category: 'Selection', desc: 'Select all objects belonging to a type' },
     { cmd: 'select group', syntax: 'select group <group>', argType: 'group', category: 'Selection', desc: 'Select all objects belonging to a group' },
 
-    // Camera Focus
+    // Camera Focus & Search
+    { cmd: 'find', aliases: ['search', 'goto', 'locate'], syntax: 'find <name>', argType: 'object_name', category: 'Camera', desc: 'Search object(s) by name, select, auto-focus & zoom closely in 3D view (aliases: search, goto)' },
     { cmd: 'focus top', syntax: 'focus top', argType: null, category: 'Camera', desc: 'Fly to Top View (selected object(s), or Main Building if none selected)' },
     { cmd: 'focus left', syntax: 'focus left', argType: null, category: 'Camera', desc: 'Fly to Left View (selected object(s), or Main Building if none selected)' },
     { cmd: 'focus right', syntax: 'focus right', argType: null, category: 'Camera', desc: 'Fly to Right View (selected object(s), or Main Building if none selected)' },
@@ -356,6 +357,38 @@
       return { ids, roles: [...roles], hasNonFoliage, validGroups, roleLabels };
     }
 
+    function getSceneObjects() {
+      const api = window.rtaSceneAPI;
+      const roleLabels = api?.roleNames || { building: 'Buildings', layout: 'Layout', asset: 'Assets', foliage: 'Foliage' };
+      const out = [];
+      for (const l of (api?.layers || [])) {
+        const role = api?.normType?.(l.role) || l.role || 'asset';
+        const grp = api?.groupLabel?.(role, l.object_group) || l.object_group || '';
+        out.push({
+          id: String(l.id),
+          name: String(l.name || 'Object'),
+          role,
+          roleLabel: roleLabels[role] || role,
+          groupLabel: grp,
+          visible: l.visible !== false,
+          isFoliage: false,
+        });
+      }
+      for (const f of (api?.foliage || [])) {
+        const grp = api?.groupLabel?.('foliage', f.object_group || 'trees') || f.object_group || 'Trees';
+        out.push({
+          id: 'foliage:' + f.id,
+          name: String(f.name || 'Foliage'),
+          role: 'foliage',
+          roleLabel: roleLabels.foliage || 'Foliage',
+          groupLabel: grp,
+          visible: f.visible !== false,
+          isFoliage: true,
+        });
+      }
+      return out;
+    }
+
     // Build filtered autocomplete candidates for the current input string.
     function computeSuggestions(rawInput) {
       const raw = String(rawInput || '');
@@ -377,16 +410,26 @@
       // Check if user is typing an argument for a command that takes one
       for (const c of COMMANDS) {
         if (!c.argType) continue;
-        const cTokens = c.cmd.split(' ');
-        const matchesPrefixTokens =
-          tokens.length >= cTokens.length &&
-          cTokens.every((ct, idx) => tokens[idx] === ct) &&
-          (tokens.length > cTokens.length || hasTrailingSpace);
+        const cmdVariants = [c.cmd, ...(c.aliases || [])];
+        let matchedVariant = null;
+        let matchedTokenLen = 0;
+        for (const variant of cmdVariants) {
+          const vTokens = variant.split(' ');
+          const ok =
+            tokens.length >= vTokens.length &&
+            vTokens.every((vt, idx) => tokens[idx] === vt) &&
+            (tokens.length > vTokens.length || hasTrailingSpace);
+          if (ok) {
+            matchedVariant = variant;
+            matchedTokenLen = vTokens.length;
+            break;
+          }
+        }
 
-        if (matchesPrefixTokens) {
-          const argPart = hasTrailingSpace && tokens.length === cTokens.length
+        if (matchedVariant) {
+          const argPart = hasTrailingSpace && tokens.length === matchedTokenLen
             ? ''
-            : tokens.slice(cTokens.length).join(' ');
+            : tokens.slice(matchedTokenLen).join(' ');
           let pool = [];
           if (c.argType === 'type') {
             pool = TYPES.map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
@@ -405,6 +448,20 @@
                 category: 'Select first',
               }));
             }
+          } else if (c.argType === 'object_name') {
+            const objs = getSceneObjects();
+            const seenNames = new Set();
+            for (const o of objs) {
+              const key = o.name.toLowerCase();
+              if (seenNames.has(key)) continue;
+              seenNames.add(key);
+              const meta = [o.roleLabel, o.groupLabel].filter(Boolean).join(' · ');
+              pool.push({
+                value: o.name,
+                desc: `${meta}${o.visible ? '' : ' (hidden)'}`,
+                category: o.roleLabel,
+              });
+            }
           } else if (c.argType === 'group') {
             pool = getDynamicGroups().map(g => ({ value: g.id, desc: g.desc, category: 'Group' }));
           } else if (c.argType === 'mirror') {
@@ -414,12 +471,21 @@
               { value: '180', desc: 'Flip 180 degrees around Y axis', category: 'Axis' },
             ];
           }
-          const filtered = pool.filter(p => !argPart || p.value.startsWith(argPart) || p.value.includes(argPart));
-          // Sort prefix matches first
-          filtered.sort((a, b) => (b.value.startsWith(argPart) ? 1 : 0) - (a.value.startsWith(argPart) ? 1 : 0));
+          const filtered = pool.filter(p => {
+            if (!argPart) return true;
+            const lv = p.value.toLowerCase();
+            return lv.startsWith(argPart) || lv.includes(argPart);
+          });
+          // Sort exact matches first, then prefix matches, then alphabetical
+          filtered.sort((a, b) => {
+            const al = a.value.toLowerCase(), bl = b.value.toLowerCase();
+            const aExact = al === argPart ? 0 : al.startsWith(argPart) ? 1 : 2;
+            const bExact = bl === argPart ? 0 : bl.startsWith(argPart) ? 1 : 2;
+            return aExact - bExact || al.localeCompare(bl);
+          });
           return filtered.map(p => ({
-            insert: `${c.cmd} ${p.value}`,
-            display: `${c.cmd} ${p.value}`,
+            insert: `${matchedVariant} ${p.value}`,
+            display: `${matchedVariant} ${p.value}`,
             desc: p.desc,
             category: p.category,
             complete: true,
@@ -427,26 +493,29 @@
         }
       }
 
-      // Otherwise filter commands by startsWith first, then substring match on cmd/syntax/desc
+      // Otherwise filter commands by startsWith first, then alias startsWith, then substring match on cmd/syntax/desc
       const scored = [];
       for (const c of COMMANDS) {
         const cmdLow = c.cmd.toLowerCase();
         const synLow = c.syntax.toLowerCase();
         const descLow = c.desc.toLowerCase();
+        const aliasHit = (c.aliases || []).find(a => a.toLowerCase().startsWith(trimmedLeft));
         if (cmdLow.startsWith(trimmedLeft)) {
-          scored.push({ score: 0, c });
+          scored.push({ score: 0, c, insertCmd: c.cmd });
+        } else if (aliasHit) {
+          scored.push({ score: 0, c, insertCmd: aliasHit });
         } else if (synLow.startsWith(trimmedLeft)) {
-          scored.push({ score: 1, c });
+          scored.push({ score: 1, c, insertCmd: c.cmd });
         } else if (cmdLow.includes(trimmedLeft)) {
-          scored.push({ score: 2, c });
+          scored.push({ score: 2, c, insertCmd: c.cmd });
         } else if (descLow.includes(trimmedLeft)) {
-          scored.push({ score: 3, c });
+          scored.push({ score: 3, c, insertCmd: c.cmd });
         }
       }
       scored.sort((a, b) => a.score - b.score || a.c.cmd.localeCompare(b.c.cmd));
-      return scored.map(({ c }) => ({
-        insert: c.argType ? c.cmd + ' ' : c.cmd,
-        display: c.syntax,
+      return scored.map(({ c, insertCmd }) => ({
+        insert: c.argType ? insertCmd + ' ' : insertCmd,
+        display: insertCmd !== c.cmd && c.argType ? `${insertCmd} <name>` : c.syntax,
         desc: c.desc,
         category: c.category,
         complete: !c.argType,
@@ -726,7 +795,54 @@
           throw new Error('Use: select all | none | invert | type <type> | group <group>.');
         }
 
-        // --- Camera Focus ---
+        // --- Camera Focus & Search ---
+        if (verb === 'find' || verb === 'search' || verb === 'goto' || verb === 'locate') {
+          const api = requireScene();
+          const query = parts.slice(1).join(' ').trim().replace(/^["']|["']$/g, '').trim();
+          if (!query) {
+            throw new Error('Specify an object name to search (e.g. find Main_Tower).');
+          }
+          const needle = query.toLowerCase();
+          const allObjs = getSceneObjects();
+          // Prefer exact case-insensitive match(es); otherwise return all substring matches (prefix matches first)
+          let matches = allObjs.filter(o => o.name.toLowerCase() === needle);
+          if (!matches.length) {
+            matches = allObjs
+              .filter(o => o.name.toLowerCase().includes(needle))
+              .sort((a, b) => {
+                const aPre = a.name.toLowerCase().startsWith(needle) ? 0 : 1;
+                const bPre = b.name.toLowerCase().startsWith(needle) ? 0 : 1;
+                return aPre - bPre || a.name.localeCompare(b.name);
+              });
+          }
+          if (!matches.length) {
+            throw new Error(`No object found matching "${query}".`);
+          }
+          const matchedIds = matches.map(m => m.id);
+          api.selectIds?.(matchedIds);
+          // Switch to 3D tab if another tab is currently active so the user sees the zoomed object immediately
+          const tab3d = $('.tab[data-tab="view3d"]');
+          const switchedTab = !!(tab3d && tab3d.getAttribute('aria-selected') !== 'true');
+          if (switchedTab) tab3d.click();
+          const doZoom = () => window.focus3DCameraView?.('zoom', matchedIds);
+          const zoomed = doZoom();
+          if (switchedTab) {
+            requestAnimationFrame(() => { doZoom(); });
+          }
+          const hiddenCount = matches.filter(m => !m.visible).length;
+          const hiddenNote = hiddenCount === matches.length
+            ? ' (currently hidden — run "show all" to reveal)'
+            : (hiddenCount > 0 ? ` (${hiddenCount} hidden)` : '');
+          if (matches.length === 1) {
+            const m = matches[0];
+            const meta = [m.roleLabel, m.groupLabel].filter(Boolean).join(' · ');
+            printCmd(`Found & zoomed to "${m.name}" (${meta})${hiddenNote}.`, zoomed || switchedTab ? 'ok' : 'warn');
+          } else {
+            const previewNames = matches.slice(0, 5).map(m => m.name).join(', ') + (matches.length > 5 ? `, +${matches.length - 5} more` : '');
+            printCmd(`Found & zoomed to ${matches.length} object(s) matching "${query}": ${previewNames}${hiddenNote}.`, zoomed || switchedTab ? 'ok' : 'warn');
+          }
+          return;
+        }
         if (verb === 'focus' || verb === 'cam' || verb === 'camera') {
           const target = sub || 'main';
           const allowed = ['top', 'left', 'right', 'front', 'main', 'selected', 'all'];

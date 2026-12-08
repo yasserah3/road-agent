@@ -5115,10 +5115,28 @@ window.focus3DCameraView=(view='top',targetIds=null)=>{
  const expandByIds=ids=>{
   const idSet=new Set((ids||[]).map(String));
   if(!idSet.size)return;
-  world.traverse(n=>{
-   const cid=n.userData?.road_object?.copy_id;
-   if(cid&&idSet.has(String(cid))&&n.visible)box.expandByObject(n);
-  });
+  const hiddenMatches=[];
+  const scanRoot=root=>{
+   if(!root)return;
+   root.traverse(n=>{
+    const ro=n.userData?.road_object;
+    if(!ro)return;
+    const cid=ro.copy_id!=null?String(ro.copy_id):'';
+    const oid=ro.object_id!=null?String(ro.object_id):'';
+    if((cid&&idSet.has(cid))||(oid&&idSet.has(oid))){
+     if(n.visible)box.expandByObject(n);
+     else hiddenMatches.push(n);
+    }
+   });
+  };
+  scanRoot(world);
+  if(roadObjects?.root&&roadObjects.root!==world&&!world.getObjectById(roadObjects.root.id)){
+   scanRoot(roadObjects.root);
+  }
+  // If matched object(s) are currently hidden, still expand their bounds so search/find can locate them.
+  if(box.isEmpty()&&hiddenMatches.length){
+   for(const n of hiddenMatches)box.expandByObject(n);
+  }
   if(plants?.fields){
    for(const id of idSet){
     if(!id.startsWith('foliage:'))continue;
@@ -5153,8 +5171,25 @@ window.focus3DCameraView=(view='top',targetIds=null)=>{
  if(box.isEmpty())return false;
  const c=box.getCenter(new THREE.Vector3());
  const sz=box.getSize(new THREE.Vector3());
- const span=Math.max(sz.x,sz.y,sz.z,6);
  const fovRad=THREE.MathUtils.degToRad(camera.fov||45);
+ if(v==='zoom'){
+  const sphere=box.getBoundingSphere(new THREE.Sphere());
+  const radius=Math.max(0.85,sphere.radius||Math.max(sz.x,sz.y,sz.z)*0.5);
+  const aspect=Math.max(0.6,camera.aspect||1.5);
+  const halfFov=Math.min(fovRad*0.5,Math.atan(Math.tan(fovRad*0.5)*aspect));
+  const zoomDist=Math.max(2.6,(radius/Math.sin(Math.max(0.15,halfFov)))*1.18);
+  // Keep a pleasant 3/4 view angle from the current camera azimuth (or default front-right 3/4)
+  let dx=camera.position.x-c.x,dz=camera.position.z-c.z;
+  const horiz=Math.hypot(dx,dz);
+  if(horiz>0.01){dx/=horiz;dz/=horiz;}
+  else{dx=0.64;dz=0.77;}
+  const elev=0.46; // ~27 deg elevation so object is framed clearly
+  const hScale=Math.cos(Math.asin(elev));
+  const pos=new THREE.Vector3(c.x+dx*zoomDist*hScale,c.y+Math.max(sz.y*0.25,zoomDist*elev),c.z+dz*zoomDist*hScale);
+  flyCamera(pos,c,540);
+  return true;
+ }
+ const span=Math.max(sz.x,sz.y,sz.z,6);
  const fitDist=Math.max(8,(span*0.62)/Math.tan(fovRad*0.5));
  let pos;
  if(v==='top'){
