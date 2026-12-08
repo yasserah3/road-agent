@@ -684,21 +684,29 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    }
   }
   if(fIdMap.size)renderPlants();
-  // If unhiding objects that weren't in the initial GLB (were saved hidden), stream them in cleanly
-  if(vis&&missing.length){
-   for(const lid of missing){
-    const lyr=needSpawn.find(l=>l.id===lid);
-    if(lyr)await window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
-   }
-  }
-  if(lMap.size||fIdMap.size){
-   const sid=current.id;
-   post('/api/imported-scenes/'+sid+'/layers/batch',{
+  const shouldPersist=opts.persist!==false;
+  const sid=current.id;
+  let savePromise=null;
+  if((lMap.size||fIdMap.size)&&(shouldPersist||(vis&&missing.length))){
+   savePromise=post('/api/imported-scenes/'+sid+'/layers/batch',{
     ids:[...lMap.keys()],
     patch:lMap.size?{visible:vis}:{},
     foliage_ids:[...fIdMap.keys()],
     ...(fIdMap.size?{foliage_visible:vis}:{})
-   }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;}).catch(e=>status(e.message));
+   }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;return res;});
+  }
+  // If unhiding objects that were saved hidden before the scene opened (not present in the loaded GLB),
+  // await the batch save and reload the merged scene GLB so native-ref transforms & meshes appear accurately.
+  if(vis&&missing.length){
+   try{
+    if(savePromise)await savePromise;
+    if(current?.id===sid){
+     const fresh=await request('/api/imported-scenes/'+sid);
+     if(current?.id===sid)await show(fresh,true);
+    }
+   }catch(e){status(e.message);}
+  }else if(savePromise){
+   savePromise.catch(e=>status(e.message));
   }
   return lMap.size+fIdMap.size;
  }
@@ -716,31 +724,31 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   return {layerIds,foliageIds};
  };
 
- async function setTypeVisibility(type,visible){
+ async function setTypeVisibility(type,visible,opts={}){
   const t=normType(type);
   const {layerIds,foliageIds}=matchLayersByType(t);
-  const n=await setVisibilityFast(layerIds,visible,foliageIds,t==='foliage'?{allFoliage:!!visible}:{});
+  const n=await setVisibilityFast(layerIds,visible,foliageIds,{...(t==='foliage'?{allFoliage:!!visible}:{}),...opts});
   if(n)status(`${visible?'Shown':'Hidden'} ${n} ${roleNames[t]||t} object(s).`);
   return n;
  }
- async function setGroupVisibility(group,visible){
+ async function setGroupVisibility(group,visible,opts={}){
   const {layerIds,foliageIds}=matchLayersByGroup(group);
-  const n=await setVisibilityFast(layerIds,visible,foliageIds);
+  const n=await setVisibilityFast(layerIds,visible,foliageIds,opts);
   if(n)status(`${visible?'Shown':'Hidden'} ${n} object(s) in group “${group}”.`);
   return n;
  }
- async function hideAll(){
+ async function hideAll(opts={}){
   const layerIds=(current?.layers||[]).map(l=>l.id);
   const foliageIds=(current?.foliage||[]).map(g=>g.id);
-  const n=await setVisibilityFast(layerIds,false,foliageIds,{allFoliage:false});
+  const n=await setVisibilityFast(layerIds,false,foliageIds,{allFoliage:false,...opts});
   window.rtaDecalsAPI?.setAllVisible?.(false);
   if(n)status(`Hidden all ${n} object(s), foliage & decals.`);
   return n;
  }
- async function unhideAll(){
+ async function unhideAll(opts={}){
   const layerIds=(current?.layers||[]).map(l=>l.id);
   const foliageIds=(current?.foliage||[]).map(g=>g.id);
-  const n=await setVisibilityFast(layerIds,true,foliageIds,{allFoliage:true});
+  const n=await setVisibilityFast(layerIds,true,foliageIds,{allFoliage:true,...opts});
   window.rtaDecalsAPI?.setAllVisible?.(true);
   if(n)status(`Unhid all ${n} object(s), foliage & decals.`);
   return n;
@@ -771,10 +779,10 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   // Restore any non-tracked foliage fields to visible if foliage wasn't all hidden before isolate
   const hadAnyFolVis=showF.length>0||!(current.foliage||[]).length;
   if(showL.length||showF.length||hadAnyFolVis){
-   await setVisibilityFast(showL,true,showF,hadAnyFolVis?{allFoliage:true}:{});
+   await setVisibilityFast(showL,true,showF,{...(hadAnyFolVis?{allFoliage:true}:{}),persist:false});
   }
   if(hideL.length||hideF.length){
-   await setVisibilityFast(hideL,false,hideF,{});
+   await setVisibilityFast(hideL,false,hideF,{persist:false});
   }
   if(snap.decals)window.rtaDecalsAPI?.restoreVisibility?.(snap.decals);
   else window.rtaDecalsAPI?.setAllVisible?.(true);
