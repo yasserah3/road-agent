@@ -141,6 +141,11 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   if(patch.name&&layer.object){layer.object.name=patch.name;if(layer.object.properties)layer.object.properties.name=patch.name;}
   window.applySceneLayerPatch?.(layer,basePose,{visibilityOnly});
   layerWindow.updateRow(layer.id,{name:layer.name,role:layer.role,object_group:layer.object_group,visible:layer.visible});
+  if(patch.visible===false){
+   layerWindow.deselect(layer.id);
+   selectedLayer=layerWindow.selectedId();
+   window.syncSceneTransformGizmo?.();
+  }
   scheduleLayerSave(layer.id,immediate);
  }
  const run=async work=>{if(busy)return;lock(true);try{await flushLayerSaves();await work();}catch(e){status(e.message);onError(e.message);}finally{lock(false);}};
@@ -670,6 +675,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   if(!lMap.size&&!fIdMap.size&&opts.allFoliage===undefined)return 0;
   const missing=window.applySceneLayersVisibilityFast?.(lMap,fObjMap,opts)||[];
   layerWindow.batchUpdateVisibility(lMap,fIdMap);
+  if(!vis){
+   const hiddenSelIds=[...lMap.keys(),...[...fIdMap.keys()].map(id=>'foliage:'+id)];
+   if(hiddenSelIds.length){
+    layerWindow.deselectMany(hiddenSelIds);
+    selectedLayer=layerWindow.selectedId();
+    window.syncSceneTransformGizmo?.();
+   }
+  }
   if(fIdMap.size)renderPlants();
   // If unhiding objects that weren't in the initial GLB (were saved hidden), stream them in cleanly
   if(vis&&missing.length){
@@ -690,16 +703,16 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   return lMap.size+fIdMap.size;
  }
 
- const matchLayersByType=type=>{
+ const matchLayersByType=(type,{visibleOnly=false}={})=>{
   const t=normType(type);
-  const layerIds=(current?.layers||[]).filter(l=>normType(l.role)===t).map(l=>l.id);
-  const foliageIds=t==='foliage'?(current?.foliage||[]).map(g=>g.id):[];
+  const layerIds=(current?.layers||[]).filter(l=>normType(l.role)===t&&(!visibleOnly||l.visible!==false)).map(l=>l.id);
+  const foliageIds=t==='foliage'?(current?.foliage||[]).filter(g=>!visibleOnly||g.visible!==false).map(g=>g.id):[];
   return {layerIds,foliageIds};
  };
- const matchLayersByGroup=group=>{
+ const matchLayersByGroup=(group,{visibleOnly=false}={})=>{
   const gk=normGroupKey(group);
-  const layerIds=(current?.layers||[]).filter(l=>normGroupKey(l.object_group||defaultGroup(normType(l.role)))===gk).map(l=>l.id);
-  const foliageIds=(current?.foliage||[]).filter(g=>normGroupKey(g.object_group||defaultGroup('foliage'))===gk).map(g=>g.id);
+  const layerIds=(current?.layers||[]).filter(l=>normGroupKey(l.object_group||defaultGroup(normType(l.role)))===gk&&(!visibleOnly||l.visible!==false)).map(l=>l.id);
+  const foliageIds=(current?.foliage||[]).filter(g=>normGroupKey(g.object_group||defaultGroup('foliage'))===gk&&(!visibleOnly||g.visible!==false)).map(g=>g.id);
   return {layerIds,foliageIds};
  };
 
@@ -778,30 +791,30 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   return n;
  }
  function selectAll(){
-  const ids=(current?.layers||[]).map(l=>l.id);
+  const ids=(current?.layers||[]).filter(l=>l.visible!==false).map(l=>l.id);
   selectIds(ids);
-  status(`Selected all ${ids.length} object(s).`);
+  status(`Selected all ${ids.length} visible object(s).`);
   return ids.length;
  }
  function invertSelection(){
   const curSet=new Set(layerWindow.getSelectedIds());
-  const next=(current?.layers||[]).filter(l=>!curSet.has(l.id)).map(l=>l.id);
+  const next=(current?.layers||[]).filter(l=>l.visible!==false&&!curSet.has(l.id)).map(l=>l.id);
   selectIds(next);
-  status(`Inverted selection (${next.length} object(s) selected).`);
+  status(`Inverted selection (${next.length} visible object(s) selected).`);
   return next.length;
  }
  function selectByType(type){
-  const {layerIds,foliageIds}=matchLayersByType(type);
+  const {layerIds,foliageIds}=matchLayersByType(type,{visibleOnly:true});
   const ids=[...layerIds,...foliageIds.map(id=>'foliage:'+id)];
   selectIds(ids);
-  status(`Selected ${ids.length} ${roleNames[normType(type)]||type} object(s).`);
+  status(`Selected ${ids.length} visible ${roleNames[normType(type)]||type} object(s).`);
   return ids.length;
  }
  function selectByGroup(group){
-  const {layerIds,foliageIds}=matchLayersByGroup(group);
+  const {layerIds,foliageIds}=matchLayersByGroup(group,{visibleOnly:true});
   const ids=[...layerIds,...foliageIds.map(id=>'foliage:'+id)];
   selectIds(ids);
-  status(`Selected ${ids.length} object(s) in group “${group}”.`);
+  status(`Selected ${ids.length} visible object(s) in group “${group}”.`);
   return ids.length;
  }
  async function moveSelectedToGroup(targetGroup){
