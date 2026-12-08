@@ -2624,19 +2624,20 @@ export function createRenderStudio(THREE, {
   // ---------- Top-Left 3D Viewport HUD (View / Camera Switcher + Dynamic Split Layout Icons)
   const STANDARD_VIEWS = [
     { value: 'perspective', label: 'Perspective' },
-    { value: 'front',       label: 'Front' },
-    { value: 'back',        label: 'Back' },
-    { value: 'left',        label: 'Left' },
-    { value: 'right',       label: 'Right' },
-    { value: 'top',         label: 'Top' },
+    { value: 'front',       label: 'Front (Ortho)' },
+    { value: 'back',        label: 'Back (Ortho)' },
+    { value: 'left',        label: 'Left (Ortho)' },
+    { value: 'right',       label: 'Right (Ortho)' },
+    { value: 'top',         label: 'Top (Ortho)' },
   ];
+  const ORTHO_VIEWS = new Set(['front', 'back', 'left', 'right', 'top']);
 
   let currentVpView = 'perspective';
   let savedPerspectivePose = null;
   let orbitAutoSwitchBound = false;
 
   function saveCurrentPerspectivePose() {
-    if (!curCamera || !curControls) return;
+    if (!curCamera || !curControls || curCamera.isOrthographicCamera) return;
     savedPerspectivePose = {
       pos: curCamera.position.clone(),
       target: curControls.target.clone(),
@@ -2667,20 +2668,24 @@ export function createRenderStudio(THREE, {
     const dom = curRenderer.domElement;
     let downPos = null;
     dom.addEventListener('pointerdown', e => {
-      // Left-drag without Shift/Ctrl = OrbitControls rotate
-      if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !transformControls?.dragging) {
+      // Left-drag without Shift/Ctrl = OrbitControls rotate (skip if any 3D transform gizmo is dragging)
+      if (e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !transformControls?.dragging && !window.isAnyTransformGizmoDragging?.()) {
         downPos = [e.clientX, e.clientY];
       } else {
         downPos = null;
       }
     });
     dom.addEventListener('pointermove', e => {
-      if (!downPos || transformControls?.dragging) return;
+      if (!downPos || transformControls?.dragging || window.isAnyTransformGizmoDragging?.()) {
+        downPos = null;
+        return;
+      }
       if (Math.hypot(e.clientX - downPos[0], e.clientY - downPos[1]) < 4) return;
       downPos = null;
       if (!activeCamViewId && currentVpView !== 'perspective') {
         currentVpView = 'perspective';
         if (vpViewSelect) vpViewSelect.value = 'perspective';
+        window.setViewportProjectionMode?.(false, { matchDistance: true });
       }
     });
     dom.addEventListener('pointerup', () => {
@@ -2699,16 +2704,16 @@ export function createRenderStudio(THREE, {
     return std + cams;
   }
 
-  function applyStandardViewToCam(viewName, cam, target) {
+  function applyStandardViewToCam(viewName, cam, target, fixedDist = null) {
     if (!cam || !target) return;
-    const dist = Math.max(8, cam.position.distanceTo(target));
+    const dist = Number.isFinite(fixedDist) && fixedDist > 0 ? fixedDist : Math.max(8, cam.position.distanceTo(target));
     const dirs = {
       perspective: new THREE.Vector3(0.65, 0.42, 0.78).normalize(),
-      front:       new THREE.Vector3(0, 0.01, 1).normalize(),
-      back:        new THREE.Vector3(0, 0.01, -1).normalize(),
-      left:        new THREE.Vector3(-1, 0.01, 0).normalize(),
-      right:       new THREE.Vector3(1, 0.01, 0).normalize(),
-      top:         new THREE.Vector3(0, 1, 0.01).normalize(),
+      front:       new THREE.Vector3(0, 0, 1),
+      back:        new THREE.Vector3(0, 0, -1),
+      left:        new THREE.Vector3(-1, 0, 0),
+      right:       new THREE.Vector3(1, 0, 0),
+      top:         new THREE.Vector3(0, 1, 1e-4).normalize(),
     };
     const d = dirs[viewName] || dirs.perspective;
     cam.position.copy(target).addScaledVector(d, dist);
@@ -2723,6 +2728,7 @@ export function createRenderStudio(THREE, {
       saveCurrentPerspectivePose();
     }
     if (val.startsWith('cam:')) {
+      window.setViewportProjectionMode?.(false, { matchDistance: false });
       const camData = state.cameras.find(c => c.id === val.slice(4));
       if (camData) {
         currentVpView = val;
@@ -2734,8 +2740,20 @@ export function createRenderStudio(THREE, {
     if (!curCamera || !curControls) return;
     currentVpView = val;
     if (val === 'perspective') {
+      window.setViewportProjectionMode?.(false, { matchDistance: false });
       restorePerspectivePose();
+    } else if (ORTHO_VIEWS.has(val)) {
+      const fovHalf = THREE.MathUtils.degToRad((curCamera.fov || 45) * 0.5);
+      const curDist = Math.max(8, curCamera.position.distanceTo(curControls.target));
+      const halfH = curCamera.isOrthographicCamera && curCamera._ortho?.halfH
+        ? curCamera._ortho.halfH
+        : Math.max(1, curDist * Math.tan(fovHalf) / Math.max(0.05, curCamera.zoom || 1));
+      const idealDist = Math.max(8, Math.min(2000, halfH / Math.max(0.05, Math.tan(fovHalf))));
+      applyStandardViewToCam(val, curCamera, curControls.target, idealDist);
+      window.setViewportProjectionMode?.(true, { halfHeight: halfH });
+      curControls.update();
     } else {
+      window.setViewportProjectionMode?.(false, { matchDistance: false });
       applyStandardViewToCam(val, curCamera, curControls.target);
       curControls.update();
     }
@@ -2787,6 +2805,9 @@ export function createRenderStudio(THREE, {
 
     const baseTarget = curControls ? curControls.target.clone() : new THREE.Vector3(0, 0, 0);
     const baseDist = curCamera ? Math.max(10, curCamera.position.distanceTo(baseTarget)) : 32;
+    const baseOrthoHalfH = curCamera?.isOrthographicCamera && curCamera._ortho?.halfH
+      ? curCamera._ortho.halfH
+      : Math.max(2, baseDist * Math.tan(THREE.MathUtils.degToRad(22.5)));
 
     defaults.forEach((defView, idx) => {
       const paneEl = document.createElement('div');
@@ -2804,6 +2825,7 @@ export function createRenderStudio(THREE, {
       splitGridEl.appendChild(paneEl);
 
       const paneCam = new THREE.PerspectiveCamera(45, 16 / 9, 0.2, 2000);
+      const paneOrthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, -4000, 8000);
       const paneTarget = baseTarget.clone();
       paneCam.position.copy(paneTarget).add(new THREE.Vector3(0.65, 0.42, 0.78).normalize().multiplyScalar(baseDist));
       paneCam.lookAt(paneTarget);
@@ -2814,7 +2836,7 @@ export function createRenderStudio(THREE, {
 
       const pane = {
         el: paneEl, canvas, ctx: canvas.getContext('2d'), sel,
-        view: defView, cam: paneCam, target: paneTarget,
+        view: defView, cam: paneCam, orthoCam: paneOrthoCam, orthoHalfH: baseOrthoHalfH, target: paneTarget,
         savedPerspPos: initPerspPos, savedPerspTarget: paneTarget.clone(),
         pipe: null, pix: null, imgData: null, rw: 0, rh: 0,
       };
@@ -2866,8 +2888,12 @@ export function createRenderStudio(THREE, {
       paneEl.addEventListener('wheel', e => {
         if (pane.view.startsWith('cam:')) return;
         e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.12 : 0.89;
+        if (ORTHO_VIEWS.has(pane.view)) {
+          pane.orthoHalfH = Math.max(0.5, Math.min(2000, pane.orthoHalfH * factor));
+          return;
+        }
         const off = pane.cam.position.clone().sub(pane.target);
-        const factor = e.deltaY > 0 ? 1.1 : 0.9;
         off.multiplyScalar(Math.max(0.2, Math.min(10, factor)));
         if (off.length() > 2 && off.length() < 500) {
           pane.cam.position.copy(pane.target).add(off);
@@ -2906,6 +2932,18 @@ export function createRenderStudio(THREE, {
           const cd = state.cameras.find(c => c.id === p.view.slice(4));
           useCam = buildPerspectiveFromData(cd || 'viewport', w, h);
           if (cd && cd.exposure) effExp = baseExp * Math.pow(2, cd.exposure);
+        } else if (ORTHO_VIEWS.has(p.view)) {
+          const asp = w / h;
+          const hh = Math.max(0.5, p.orthoHalfH || 25);
+          p.orthoCam.left = -hh * asp;
+          p.orthoCam.right = hh * asp;
+          p.orthoCam.top = hh;
+          p.orthoCam.bottom = -hh;
+          p.orthoCam.position.copy(p.cam.position);
+          p.orthoCam.quaternion.copy(p.cam.quaternion);
+          p.orthoCam.updateProjectionMatrix();
+          p.orthoCam.updateMatrixWorld(true);
+          useCam = p.orthoCam;
         } else {
           p.cam.aspect = w / h;
           p.cam.updateProjectionMatrix();

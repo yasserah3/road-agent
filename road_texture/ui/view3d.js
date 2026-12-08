@@ -186,6 +186,70 @@ function init(){
 
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
+  const origUpdateCameraProj = camera.updateProjectionMatrix.bind(camera);
+  camera._ortho = { active: false, halfH: 25 };
+  camera.updateProjectionMatrix = function(){
+    if(this._ortho?.active){
+      const asp = Math.max(0.1, this.aspect || 1);
+      const hh = Math.max(0.25, this._ortho.halfH || 25);
+      this.left = -hh * asp;
+      this.right = hh * asp;
+      this.top = hh;
+      this.bottom = -hh;
+      const z = Math.max(0.05, this.zoom || 1);
+      const dx = (this.right - this.left) / (2 * z);
+      const dy = (this.top - this.bottom) / (2 * z);
+      const cx = (this.right + this.left) / 2;
+      const cy = (this.top + this.bottom) / 2;
+      this.projectionMatrix.makeOrthographic(cx - dx, cx + dx, cy + dy, cy - dy, this.near, this.far, this.coordinateSystem);
+      this.projectionMatrixInverse.copy(this.projectionMatrix).invert();
+      return;
+    }
+    origUpdateCameraProj();
+  };
+  window.setViewportProjectionMode = (isOrtho, opts = {}) => {
+    if(!camera || !controls) return false;
+    const wantOrtho = !!isOrtho;
+    const fovRad = THREE.MathUtils.degToRad((camera.fov || 45) * 0.5);
+    if(wantOrtho){
+      const dist = Math.max(2, camera.position.distanceTo(controls.target));
+      const computedHalfH = dist * Math.tan(fovRad) / Math.max(0.05, camera.zoom || 1);
+      const halfH = Number.isFinite(opts.halfHeight) && opts.halfHeight > 0
+        ? opts.halfHeight
+        : (camera._ortho.active ? camera._ortho.halfH : computedHalfH);
+      camera._ortho.active = true;
+      camera._ortho.halfH = Math.max(0.25, Math.min(5000, halfH));
+      camera.isPerspectiveCamera = false;
+      camera.isOrthographicCamera = true;
+      camera.zoom = 1;
+      camera.near = -4000;
+      camera.far = 8000;
+      if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
+      controls.maxPolarAngle = Math.PI * 0.505;
+      camera.updateProjectionMatrix();
+      return true;
+    }
+    if(camera._ortho.active){
+      const prevHalfH = camera._ortho.halfH || 25;
+      camera._ortho.active = false;
+      camera.isOrthographicCamera = false;
+      camera.isPerspectiveCamera = true;
+      camera.near = 0.5;
+      camera.far = 8000;
+      camera.zoom = 1;
+      controls.maxPolarAngle = Math.PI * 0.495;
+      if(opts.matchDistance !== false){
+        const dir = camera.position.clone().sub(controls.target);
+        if(dir.lengthSq() > 1e-6){
+          const targetDist = Math.max(2, Math.min(controls.maxDistance || 2500, prevHalfH / Math.max(0.05, Math.tan(fovRad))));
+          camera.position.copy(controls.target).addScaledVector(dir.normalize(), targetDist);
+        }
+      }
+      applyLens();
+      controls.update();
+    }
+    return false;
+  };
   // Camera clip (3D tab > Camera clip): Auto fits the scene; Manual uses the typed near/far.
   let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
   sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
@@ -297,7 +361,9 @@ function placeGround(){
 // always had, about 25 mm)
 function applyLens(){
   if(!camera) return;
-  if(DOF.lens) camera.setFocalLength(DOF.lens); else camera.fov = linkedFov||45;
+  if(!camera.isOrthographicCamera){
+    if(DOF.lens) camera.setFocalLength(DOF.lens); else camera.fov = linkedFov||45;
+  }
   camera.updateProjectionMatrix();
 }
 
@@ -317,6 +383,19 @@ function resize(){
 function frame(c, r){
   // looking at the middle from the south-east, the whole place in view
   centre.copy(c); radius = r;
+  if(camera.isOrthographicCamera){
+    const dir = camera.position.clone().sub(controls.target);
+    if(dir.lengthSq() < 1e-6) dir.set(0, 1, 1e-4);
+    dir.normalize();
+    const halfH = Math.max(1.5, r * 1.15);
+    camera._ortho.halfH = halfH;
+    const dist = Math.max(8, Math.min(2000, halfH / Math.tan(THREE.MathUtils.degToRad((camera.fov || 45) * 0.5))));
+    controls.target.copy(c);
+    camera.position.copy(c).addScaledVector(dir, dist);
+    camera.updateProjectionMatrix();
+    controls.update();
+    return;
+  }
   camera.position.set(c.x + 0.55 * r, Math.max(0.6 * r, 30), c.z + 0.85 * r);
   controls.target.copy(c);
   controls.maxDistance = Math.max(400, 3 * r);
@@ -355,6 +434,7 @@ function rayAt(clientX, clientY){
 // the pivot moved along the line of sight onto the ground: the view does not move,
 // only the point it turns round (and pans by)
 function centrePivot(){
+  if(camera.isOrthographicCamera) return;
   camera.updateMatrixWorld();
   const dir = camera.getWorldDirection(new THREE.Vector3());
   const p = onGround(new THREE.Ray(camera.position.clone(), dir));
@@ -370,10 +450,36 @@ function onWheel(e){
   const dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
   const notches = THREE.MathUtils.clamp(-dy / 100, -4, 4);              // wheel up (forward): closer
   if(!notches) return;
+  let k = Math.pow(1 - ZOOM_STEP, notches);                         // under 1 closer, over 1 further
+  if(camera.isOrthographicCamera && camera._ortho?.active){
+    camera.updateMatrixWorld();
+    const b = renderer.domElement.getBoundingClientRect();
+    const ndcX = ((e.clientX - b.left) / Math.max(1, b.width)) * 2 - 1;
+    const ndcY = -((e.clientY - b.top) / Math.max(1, b.height)) * 2 + 1;
+    const oldHalfH = camera._ortho.halfH || 25;
+    const newHalfH = THREE.MathUtils.clamp(oldHalfH * k, 0.25, 5000);
+    const asp = Math.max(0.1, camera.aspect || 1);
+    const camRight = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+    const camUp = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+    const shift = new THREE.Vector3()
+      .addScaledVector(camRight, ndcX * (oldHalfH - newHalfH) * asp)
+      .addScaledVector(camUp, ndcY * (oldHalfH - newHalfH));
+    controls.target.add(shift);
+    camera.position.add(shift);
+    // Keep camera distance proportional to ortho frustum so TransformControls rotation speed stays smooth
+    const viewDir = camera.position.clone().sub(controls.target);
+    if(viewDir.lengthSq() > 1e-6){
+      const idealDist = Math.max(8, Math.min(2000, newHalfH / Math.tan(THREE.MathUtils.degToRad((camera.fov || 45) * 0.5))));
+      camera.position.copy(controls.target).addScaledVector(viewDir.normalize(), idealDist);
+    }
+    camera._ortho.halfH = newHalfH;
+    camera.updateProjectionMatrix();
+    controls.update();
+    return;
+  }
   const r = rayAt(e.clientX, e.clientY);
   // towards the ground under the mouse, or a point straight ahead of it (over the sky)
   const p = onGround(r) || r.origin.clone().addScaledVector(r.direction, camera.position.distanceTo(controls.target));
-  let k = Math.pow(1 - ZOOM_STEP, notches);                         // under 1 closer, over 1 further
   const h = camera.position.y - STREET_Y;
   if(k > 1) k = Math.min(k, controls.maxDistance / Math.max(camera.position.distanceTo(controls.target), 1e-6));
   else if(h * k < EYE_M){
@@ -5176,6 +5282,7 @@ window.focus3DCameraView=(view='top',targetIds=null)=>{
  const sz=box.getSize(new THREE.Vector3());
  const fovRad=THREE.MathUtils.degToRad(camera.fov||45);
  if(v==='zoom'){
+  window.setViewportProjectionMode?.(false,{matchDistance:false});
   const sphere=box.getBoundingSphere(new THREE.Sphere());
   const radius=Math.max(0.85,sphere.radius||Math.max(sz.x,sz.y,sz.z)*0.5);
   const aspect=Math.max(0.6,camera.aspect||1.5);
@@ -5194,18 +5301,36 @@ window.focus3DCameraView=(view='top',targetIds=null)=>{
  }
  const span=Math.max(sz.x,sz.y,sz.z,6);
  const fitDist=Math.max(8,(span*0.62)/Math.tan(fovRad*0.5));
+ if(v==='top'||v==='left'||v==='right'||v==='front'||v==='back'){
+  const asp=Math.max(0.2,camera.aspect||1.5);
+  let halfH;
+  if(v==='top'){
+   halfH=Math.max(2,sz.z*0.65,(sz.x*0.65)/asp);
+  }else if(v==='left'||v==='right'){
+   halfH=Math.max(2,sz.y*0.65,(sz.z*0.65)/asp);
+  }else{
+   halfH=Math.max(2,sz.y*0.65,(sz.x*0.65)/asp);
+  }
+  const dist=Math.max(12,Math.min(2000,halfH/Math.tan(fovRad*0.5)+span*0.5));
+  const dir=v==='top'?new THREE.Vector3(0,1,1e-4).normalize()
+   :v==='left'?new THREE.Vector3(-1,0,0)
+   :v==='right'?new THREE.Vector3(1,0,0)
+   :v==='back'?new THREE.Vector3(0,0,-1)
+   :new THREE.Vector3(0,0,1);
+  camera.position.copy(c).addScaledVector(dir,dist);
+  controls.target.copy(c);
+  camera.lookAt(c);
+  window.setViewportProjectionMode?.(true,{halfHeight:halfH});
+  controls.update();
+  const sel=document.querySelector('#rsViewportHud [data-vp-view]');
+  if(sel&&[...sel.options].some(o=>o.value===v))sel.value=v;
+  return true;
+ }
+ window.setViewportProjectionMode?.(false,{matchDistance:false});
+ const sel=document.querySelector('#rsViewportHud [data-vp-view]');
+ if(sel&&sel.value!=='perspective')sel.value='perspective';
  let pos;
- if(v==='top'){
-  const topSpan=Math.max(sz.x,sz.z,8);
-  const topDist=Math.max(12,(topSpan*0.68)/Math.tan(fovRad*0.5)+sz.y*0.5);
-  pos=new THREE.Vector3(c.x,c.y+topDist,c.z+Math.max(0.25,topDist*0.025));
- }else if(v==='left'){
-  pos=new THREE.Vector3(c.x-fitDist*1.12,c.y+Math.max(sz.y*0.28,span*0.18),c.z);
- }else if(v==='right'){
-  pos=new THREE.Vector3(c.x+fitDist*1.12,c.y+Math.max(sz.y*0.28,span*0.18),c.z);
- }else if(v==='front'){
-  pos=new THREE.Vector3(c.x,c.y+Math.max(sz.y*0.28,span*0.18),c.z+fitDist*1.12);
- }else if(v==='all'){
+ if(v==='all'){
   pos=new THREE.Vector3(c.x+fitDist*0.75,c.y+Math.max(fitDist*0.75,30),c.z+fitDist*0.95);
  }else{
   // 'main' / 'selected' hero 3/4 view
@@ -5403,6 +5528,14 @@ function showFoliageSelectionBox(entry){
  const h=new THREE.Box3Helper(b,0x4ade80);h.renderOrder=20;g.add(h);
  scene.add(g);selectionHighlightGroup=g;
 }
+const getQuatYawRad=q=>Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.x*q.x));
+function syncSceneGizmoAxes(tc,mode){
+ if(!tc)return;
+ const rot=mode==='rotate';
+ tc.showX=!rot;
+ tc.showY=true;
+ tc.showZ=!rot;
+}
 function ensureSceneTransformControls(){
  if(sceneTransformControls||!scene||!camera||!renderer?.domElement)return sceneTransformControls;
  sceneGizmoProxy=new THREE.Object3D();sceneGizmoProxy.name='_sceneGizmoProxy';sceneGizmoProxy.userData.rta_runtime=true;scene.add(sceneGizmoProxy);
@@ -5415,15 +5548,16 @@ function ensureSceneTransformControls(){
   if(e.value){
    const selIds=importedSceneUI.selectedIds||[];
    const selOne=importedSceneUI.selected;
+   const startYaw=getQuatYawRad(sceneGizmoProxy.quaternion);
    if(selectedFoliageEntry?.template){
     const t=selectedFoliageEntry.template;
-    sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
+    sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
    }else if(selOne&&String(selOne).startsWith('foliage:')){
     const fid=String(selOne).slice(8),grp=(sceneDoc?.foliage||[]).find(g=>g.id===fid);
     const entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
     if(entry?.template){
      const t=entry.template;
-     sceneGizmoDrag={kind:'foliage',entry,template:t,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
+     sceneGizmoDrag={kind:'foliage',entry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
     }
    }else{
     const ids=selIds.length?selIds:(selOne?[selOne]:[]);
@@ -5432,7 +5566,7 @@ function ensureSceneTransformControls(){
      const lyr=sceneDoc?.layers?.find(l=>l.id===id);
      if(lyr)snaps.push({id,position:[...(lyr.position||[0,0,0])],rotation_deg:Number(lyr.rotation_deg)||0,scale:Number(lyr.scale)||1});
     }
-    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone()};
+    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone()};
    }
   }else if(sceneGizmoDrag){
    const d=sceneGizmoDrag;sceneGizmoDrag=null;
@@ -5442,7 +5576,8 @@ function ensureSceneTransformControls(){
      if(cur)importedSceneUI.applyLayerEdit?.(s.id,{position:[...cur.position],rotation_deg:cur.rotation_deg,scale:cur.scale},{immediate:true});
     }
     const prevSnaps=d.snaps.map(s=>({...s,position:[...s.position]}));
-    window.__rtaUndo?.push(()=>{for(const s of prevSnaps)importedSceneUI.applyLayerEdit?.(s.id,{position:[...s.position],rotation_deg:s.rotation_deg,scale:s.scale},{immediate:true});window.syncSceneTransformGizmo?.();});
+    window.__rtaUndo?.push(()=>{for(const s of prevSnaps)importedSceneUI.applyLayerEdit?.(s.id,{position:[...s.position],rotation_deg:s.rotation_deg,scale:s.scale},{immediate:true});window.highlightSceneLayers?.(prevSnaps.map(s=>s.id));window.syncSceneTransformGizmo?.();});
+    window.highlightSceneLayers?.(d.snaps.map(s=>s.id));
    }else if(d.kind==='foliage'&&d.template){
     const t=d.template,ent=d.entry,op=d.origPos.clone(),or=d.origRot.clone(),os=d.origScale.clone();
     window.__rtaUndo?.push(()=>{t.position.copy(op);t.rotation.copy(or);t.scale.copy(os);t.updateMatrixWorld(true);sunCascades?.refresh?.();if(ent)showFoliageSelectionBox(ent);window.syncSceneTransformGizmo?.();});
@@ -5454,14 +5589,28 @@ function ensureSceneTransformControls(){
  });
  sceneTransformControls.addEventListener('objectChange',()=>{
   const d=sceneGizmoDrag;if(!d)return;
+  const curYaw=getQuatYawRad(sceneGizmoProxy.quaternion);
+  let yawStep=curYaw-d.lastYaw;
+  if(yawStep>Math.PI)yawStep-=Math.PI*2;
+  if(yawStep<-Math.PI)yawStep+=Math.PI*2;
+  d.lastYaw=curYaw;
+  d.accumYaw+=yawStep;
+  const dRad=d.accumYaw,dDeg=dRad*180/Math.PI;
   if(d.kind==='layers'){
    const dx=sceneGizmoProxy.position.x-d.proxyPos.x,dy=sceneGizmoProxy.position.y-d.proxyPos.y,dz=sceneGizmoProxy.position.z-d.proxyPos.z;
-   const dDeg=(sceneGizmoProxy.rotation.y-d.proxyRotY)*180/Math.PI;
    const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
    const sAvg=Math.max(0.001,(sx+sy+sz)/3);
+   const cos=Math.cos(dRad),sin=Math.sin(dRad),px=d.proxyPos.x,pz=d.proxyPos.z,multi=d.snaps.length>1;
    for(const s of d.snaps){
     if(sceneTransformMode==='translate')importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+dx,s.position[1]+dy,s.position[2]+dz]},{immediate:false});
-    else if(sceneTransformMode==='rotate')importedSceneUI.applyLayerEdit?.(s.id,{rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+    else if(sceneTransformMode==='rotate'){
+     if(multi){
+      const rx=s.position[0]-px,rz=s.position[2]-pz;
+      importedSceneUI.applyLayerEdit?.(s.id,{position:[px+rx*cos+rz*sin,s.position[1],pz-rx*sin+rz*cos],rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+     }else{
+      importedSceneUI.applyLayerEdit?.(s.id,{rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+     }
+    }
     else if(sceneTransformMode==='scale')importedSceneUI.applyLayerEdit?.(s.id,{scale:Math.max(0.0001,Math.min(10000,s.scale*sAvg))},{immediate:false});
    }
   }else if(d.kind==='foliage'&&d.template){
@@ -5469,7 +5618,7 @@ function ensureSceneTransformControls(){
    if(sceneTransformMode==='translate'){
     t.position.set(d.origPos.x+(sceneGizmoProxy.position.x-d.proxyPos.x),d.origPos.y+(sceneGizmoProxy.position.y-d.proxyPos.y),d.origPos.z+(sceneGizmoProxy.position.z-d.proxyPos.z));
    }else if(sceneTransformMode==='rotate'){
-    t.rotation.set(d.origRot.x,d.origRot.y+(sceneGizmoProxy.rotation.y-d.proxyRotY),d.origRot.z);
+    t.rotation.set(d.origRot.x,d.origRot.y+dRad,d.origRot.z);
    }else if(sceneTransformMode==='scale'){
     const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
     t.scale.set(Math.max(0.05,d.origScale.x*sx),Math.max(0.05,d.origScale.y*sy),Math.max(0.05,d.origScale.z*sz));
@@ -5480,6 +5629,7 @@ function ensureSceneTransformControls(){
  });
  return sceneTransformControls;
 }
+window.isAnyTransformGizmoDragging=()=>!!(sceneTransformControls?.dragging||window.rtaDecalsAPI?.isDragging?.());
 window.syncSceneTransformGizmo=()=>{
  if(!sceneTransformControls&&sceneTransformMode==='select')return;
  const tc=ensureSceneTransformControls();
@@ -5496,15 +5646,18 @@ window.syncSceneTransformGizmo=()=>{
   const box=plants?.fieldWorldBounds?.(entry);
   const c=(box&&!box.isEmpty())?box.getCenter(new THREE.Vector3()):entry.template.position.clone();
   sceneGizmoProxy.position.copy(c);sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
+  syncSceneGizmoAxes(tc,sceneTransformMode);
   tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
   return;
  }
  const ids=new Set((selIds.length?selIds:(selOne?[selOne]:[])).filter(x=>!String(x).startsWith('foliage:')));
  if(!ids.size){tc.detach();return;}
  const box=new THREE.Box3();
- world.traverse(n=>{const cid=n.userData.road_object?.copy_id;if(cid&&ids.has(cid)&&isNodeVisibleInScene(n))box.expandByObject(n);});
+ const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ targetRoot.traverse(n=>{const cid=n.userData.road_object?.copy_id;if(cid&&ids.has(cid)&&isNodeVisibleInScene(n))box.expandByObject(n);});
  if(box.isEmpty()){tc.detach();return;}
  sceneGizmoProxy.position.copy(box.getCenter(new THREE.Vector3()));sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
+ syncSceneGizmoAxes(tc,sceneTransformMode);
  tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
 };
 window.setSceneTransformMode=mode=>{

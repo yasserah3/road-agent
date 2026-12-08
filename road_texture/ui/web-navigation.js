@@ -27,6 +27,7 @@ export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=900
     return !bounds.isEmpty();
   }
   function update() {
+    if(camera.isOrthographicCamera)return false;
     if(mode==='manual'){
       if(Math.abs(camera.near-manualNear)<1e-6&&Math.abs(camera.far-manualFar)<1e-6)return false;
       camera.near=manualNear;camera.far=manualFar;camera.updateProjectionMatrix();return true;
