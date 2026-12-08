@@ -965,6 +965,7 @@ export function createSceneDecals3D(THREE, {
     eyeBtn.onclick = e => {
       e.stopPropagation();
       entry.visible = entry.visible === false;
+      if (!entry.visible) { deselectDecal(entry.id); attachGizmoToSelected(); renderInspector(); }
       saveState(); rebuildMeshes(); renderList();
     };
 
@@ -1050,6 +1051,11 @@ export function createSceneDecals3D(THREE, {
       eyeBtn.style.opacity = grp.visible !== false ? '1' : '0.4';
       eyeBtn.onclick = () => {
         grp.visible = grp.visible === false;
+        if (!grp.visible) {
+          for (const e of entries) if (e.groupId === grp.id) deselectDecal(e.id);
+          attachGizmoToSelected();
+          renderInspector();
+        }
         saveState(); rebuildMeshes(); renderList();
       };
 
@@ -1666,9 +1672,11 @@ export function createSceneDecals3D(THREE, {
     for (const e of entries) {
       if (e.groupId && gIds.has(e.groupId)) {
         e.visible = on;
+        if (!on) deselectDecal(e.id);
         count++;
       }
     }
+    if (!on) attachGizmoToSelected();
     saveState();
     rebuildMeshes();
     renderList();
@@ -1677,12 +1685,13 @@ export function createSceneDecals3D(THREE, {
   }
 
   function selectAllDecals() {
-    selectedIds = new Set(entries.map(e => e.id));
-    selectedId = entries.length ? entries[entries.length - 1].id : null;
+    const visibleEntries = group.visible ? entries.filter(e => isEntryVisible(e)) : [];
+    selectedIds = new Set(visibleEntries.map(e => e.id));
+    selectedId = visibleEntries.length ? visibleEntries[visibleEntries.length - 1].id : null;
     attachGizmoToSelected();
     renderList();
     renderInspector();
-    return entries.length;
+    return visibleEntries.length;
   }
 
   function clearDecalSelection() {

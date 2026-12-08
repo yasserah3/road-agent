@@ -322,6 +322,17 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
    onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
    return true;
   },
+  deselectMany(ids=[]){
+   let changed=false;
+   for(const id of ids){
+    if(selectedIds.delete(id))changed=true;
+   }
+   if(!changed)return false;
+   if(!selectedIds.has(selected))selected=[...selectedIds].at(-1)??null;
+   paint();
+   onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
+   return true;
+  },
   setSelection(ids=[]){
    const valid=new Set(allEntries().map(l=>l.id));
    selectedIds.clear();
