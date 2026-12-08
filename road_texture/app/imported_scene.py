@@ -242,12 +242,13 @@ def prune_scene_models(root,keep,age_s=0):
 
 
 def render_native(root,objects,doc,meta_for):
-    layers=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in doc['items']]
+    layers=[{**i,'object':{'id':i['object_id'],**(meta_for(i['object_id']) or {})}} for i in doc['items']]
     from app.object_materials import derived_source
     key_items=[];entries=[]
     for item in layers:
         if not item['visible']:continue
         meta=item['object'];refpath=objects/item['object_id']/'native-ref.json'
+        if not meta.get('format') and not refpath.exists() and not (objects/item['object_id']/'scene-source.glb').exists():continue
         if not refpath.exists():
             folder=objects/item['object_id'];path_legacy=folder/'scene-source.glb'
             if not path_legacy.exists():
@@ -257,7 +258,7 @@ def render_native(root,objects,doc,meta_for):
         a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale']
         mx=-1.0 if item.get('mirror_x') else 1.0;mz=-1.0 if item.get('mirror_z') else 1.0
         pose=np.array([[c*k*mx,0,s*k*mz,item['position'][0]],[0,k,0,item['position'][1]],[-s*k*mx,0,c*k*mz,item['position'][2]],[0,0,0,1]])
-        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta['format'],'properties':meta['properties'],'size_m':[meta['width_m']*k,meta['height_m']*k,meta['depth_m']*k],'floor_revision':meta['content_revision'],'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
+        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta.get('format','glb'),'properties':meta.get('properties',{}),'size_m':[float(meta.get('width_m',1))*k,float(meta.get('height_m',1))*k,float(meta.get('depth_m',1))*k],'floor_revision':meta.get('content_revision',''),'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
         info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
         try:src_sig=f'{source.name}:{source.stat().st_mtime_ns}:{source.stat().st_size}'
@@ -361,14 +362,14 @@ def register(app,work,objects,lock,meta_for,mem=None):
             oid=it.get('object_id')
             if oid:
                 oids.add(oid)
-                meta=meta_for(oid)
+                meta=meta_for(oid) or {}
                 if it.get('visible',True):tris+=int(meta.get('triangles') or 0)
         for g in fol:
             counts['foliage']+=1;counts['total']+=1
             oid=g.get('object_id')
             if oid:
                 oids.add(oid)
-                meta=meta_for(oid)
+                meta=meta_for(oid) or {}
                 if g.get('visible',True):tris+=int(meta.get('triangles') or 0)*max(1,int(g.get('count') or 1))
         size_bytes=sum(dir_size_bytes(objects/oid) for oid in oids)
         return {'size_mb':round(size_bytes/1048576,2),'triangles':int(tris),'counts':counts}
@@ -382,7 +383,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
         plain['revision']=doc['revision']-int(doc.get('foliage_edits',0))
         out=render_scene(root/doc['id'],objects,plain,meta_for);out['revision']=doc['revision']
         out['items']=active_items
-        out['layers']=[{**i,'object':{'id':i['object_id'],**meta_for(i['object_id'])}} for i in active_items]
+        out['layers']=[{**i,'object':{'id':i['object_id'],**(meta_for(i['object_id']) or {})}} for i in active_items]
         out['foliage']=resolve_level_foliage(doc,active_lv)
         out['active_level']=active_lv['id']
         out['levels']=[{
