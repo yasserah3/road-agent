@@ -1763,6 +1763,32 @@ export function createSceneDecals3D(THREE, {
     };
   }
 
+  function captureVisibility() {
+    return {
+      groupVisible: group.visible,
+      groups: groups.map(g => [g.id, g.visible !== false]),
+      entries: entries.map(e => [e.id, e.visible !== false]),
+    };
+  }
+
+  function restoreVisibility(snap) {
+    if (!snap || typeof snap !== 'object') return setAllVisible(true);
+    group.visible = snap.groupVisible !== false;
+    const gMap = new Map(snap.groups || []);
+    const eMap = new Map(snap.entries || []);
+    for (const g of groups) {
+      if (gMap.has(g.id)) g.visible = !!gMap.get(g.id);
+    }
+    for (const e of entries) {
+      if (eMap.has(e.id)) e.visible = !!eMap.get(e.id);
+    }
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    return entries.length;
+  }
+
   const api = {
     group,
     reload: () => { loadEntries(); },
@@ -1771,6 +1797,8 @@ export function createSceneDecals3D(THREE, {
     cancel: () => setPlacing(false),
     setAllVisible,
     setGroupVisible,
+    captureVisibility,
+    restoreVisibility,
     selectAll: selectAllDecals,
     clearSelection: clearDecalSelection,
     deleteAll: deleteAllDecals,
