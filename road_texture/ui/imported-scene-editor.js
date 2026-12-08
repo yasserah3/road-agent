@@ -762,11 +762,13 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  async function moveSelectedToGroup(targetGroup){
   if(!current?.id)return 0;
   const gk=normGroupKey(targetGroup);
-  const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
-  if(!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
-  if(!ids.length)return 0;
-  const moved=[];
-  for(const lid of ids){
+  const rawSel=layerWindow.getSelectedIds();
+  const selAll=rawSel.length?rawSel:(selectedLayer?[selectedLayer]:[]);
+  if(!selAll.length)return 0;
+  const layerIds=selAll.filter(id=>!String(id).startsWith('foliage:'));
+  const folIds=selAll.filter(id=>String(id).startsWith('foliage:')).map(id=>String(id).slice(8));
+  const moved=[],movedFol=[];
+  for(const lid of layerIds){
    const lyr=(current.layers||[]).find(l=>l.id===lid);
    if(!lyr)continue;
    const r=normType(lyr.role);
@@ -778,13 +780,82 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
    moved.push(lid);
   }
-  if(!moved.length)return 0;
-  const res=await post('/api/imported-scenes/'+current.id+'/layers/batch',{ids:moved,patch:{object_group:gk}});
+  const folAllowed=(OBJECT_GROUPS.foliage||[]).map(([id])=>id);
+  if(folIds.length&&folAllowed.includes(gk)){
+   for(const fid of folIds){
+    const fg=(current.foliage||[]).find(f=>f.id===fid);
+    if(!fg)continue;
+    fg.object_group=gk;
+    movedFol.push(fid);
+   }
+  }
+  if(!moved.length&&!movedFol.length)return 0;
+  const body={};
+  if(moved.length){body.ids=moved;body.patch={object_group:gk};}
+  if(movedFol.length){body.foliage_ids=movedFol;body.foliage_group=gk;}
+  const res=await post('/api/imported-scenes/'+current.id+'/layers/batch',body);
   if(res?.revision)current.revision=res.revision;
   renderLayers();
-  selectIds(moved);
-  status(`Moved ${moved.length} object(s) to group “${gk}” (type unchanged).`);
-  return moved.length;
+  selectIds([...moved,...movedFol.map(id=>'foliage:'+id)]);
+  status(`Moved ${moved.length+movedFol.length} selected object(s) to group “${gk}” (type unchanged).`);
+  return moved.length+movedFol.length;
+ }
+ async function changeSelectedType(targetType){
+  if(!current?.id)return {count:0,role:'',group:''};
+  const newRole=normType(targetType);
+  const defGrp=defaultGroup(newRole);
+  const rawSel=layerWindow.getSelectedIds();
+  const selAll=rawSel.length?rawSel:(selectedLayer?[selectedLayer]:[]);
+  const ids=selAll.filter(id=>!String(id).startsWith('foliage:'));
+  if(!ids.length)return {count:0,role:newRole,group:defGrp};
+  const changed=[];
+  for(const lid of ids){
+   const lyr=(current.layers||[]).find(l=>l.id===lid);
+   if(!lyr)continue;
+   lyr.role=newRole;
+   lyr.object_group=defGrp;
+   const it=(current.items||[]).find(i=>i.id===lid);
+   if(it){it.role=newRole;it.object_group=defGrp;}
+   window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
+   changed.push(lid);
+  }
+  if(!changed.length)return {count:0,role:newRole,group:defGrp};
+  const res=await post('/api/imported-scenes/'+current.id+'/layers/batch',{ids:changed,patch:{role:newRole,object_group:defGrp}});
+  if(res?.revision)current.revision=res.revision;
+  renderLayers();
+  selectIds(changed);
+  status(`Changed type of ${changed.length} selected object(s) to ${roleNames[newRole]||newRole} (${groupLabel(newRole,defGrp)}).`);
+  return {count:changed.length,role:newRole,group:defGrp};
+ }
+ async function batchRename(entries=[]){
+  if(!current?.id||!Array.isArray(entries)||!entries.length)return 0;
+  const renames=[],folRenames=[];
+  for(const e of entries){
+   const rawId=String(e?.id||'');
+   const newName=String(e?.name||'').trim().slice(0,160);
+   if(!rawId||!newName)continue;
+   if(e.isFoliage||rawId.startsWith('foliage:')){
+    const fid=rawId.startsWith('foliage:')?rawId.slice(8):rawId;
+    const fg=(current.foliage||[]).find(f=>f.id===fid);
+    if(fg&&fg.name!==newName){fg.name=newName;folRenames.push({id:fid,name:newName});}
+   }else{
+    const lyr=(current.layers||[]).find(l=>l.id===rawId);
+    if(lyr&&lyr.name!==newName){
+     lyr.name=newName;
+     const it=(current.items||[]).find(i=>i.id===rawId);
+     if(it)it.name=newName;
+     window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
+     renames.push({id:rawId,name:newName});
+    }
+   }
+  }
+  const total=renames.length+folRenames.length;
+  if(!total)return 0;
+  const res=await post('/api/imported-scenes/'+current.id+'/layers/batch-rename',{renames,foliage_renames:folRenames});
+  if(res?.revision)current.revision=res.revision;
+  renderLayers();
+  status(`Renamed ${total} object(s).`);
+  return total;
  }
  async function duplicateSelected(offset=[3,0,3]){
   if(!current?.id)return 0;
@@ -873,7 +944,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   select,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,
   selectAll,invertSelection,selectByType,selectByGroup,
-  moveSelectedToGroup,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
+  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
   get selected(){return selectedLayer;},
   get selectedIds(){return layerWindow.getSelectedIds();},
