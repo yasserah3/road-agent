@@ -111,7 +111,12 @@ function ensureDecals3DStyles() {
       overflow-y: auto;
       padding: 5px;
     }
+    #sceneDecals3DPanel .d3d-tree.drop-root-end {
+      padding-bottom: 12px;
+      border-bottom: 2.5px solid #22d3ee;
+    }
     #sceneDecals3DPanel .d3d-row {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 4px;
@@ -136,6 +141,7 @@ function ensureDecals3DStyles() {
       border-left: 1px solid rgba(255, 255, 255, 0.14);
     }
     #sceneDecals3DPanel .d3d-group {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 4px;
@@ -145,7 +151,37 @@ function ensureDecals3DStyles() {
       background: rgba(255, 255, 255, 0.04);
       border-radius: 5px;
       font-size: 12px;
+      cursor: grab;
     }
+    #sceneDecals3DPanel .d3d-row.dragging,
+    #sceneDecals3DPanel .d3d-group.dragging {
+      opacity: 0.42;
+    }
+    #sceneDecals3DPanel .d3d-group.drop-into,
+    #sceneDecals3DPanel .d3d-row.drop-into {
+      border-color: var(--accent, #22d3ee) !important;
+      background: rgba(34, 211, 238, 0.18) !important;
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.28);
+    }
+    #sceneDecals3DPanel .d3d-row.drop-before::after,
+    #sceneDecals3DPanel .d3d-row.drop-after::after,
+    #sceneDecals3DPanel .d3d-group.drop-before::after,
+    #sceneDecals3DPanel .d3d-group.drop-after::after {
+      content: "";
+      position: absolute;
+      left: 2px;
+      right: 2px;
+      height: 2.5px;
+      z-index: 5;
+      border-radius: 999px;
+      pointer-events: none;
+      background: linear-gradient(90deg, #6366f1, #22d3ee);
+      box-shadow: 0 0 8px rgba(34, 211, 238, 0.75);
+    }
+    #sceneDecals3DPanel .d3d-row.drop-before::after,
+    #sceneDecals3DPanel .d3d-group.drop-before::after { top: -3px; }
+    #sceneDecals3DPanel .d3d-row.drop-after::after,
+    #sceneDecals3DPanel .d3d-group.drop-after::after { bottom: -3px; }
     #sceneDecals3DPanel .d3d-name-btn {
       flex: 1 1 auto;
       min-width: 0;
@@ -1153,11 +1189,112 @@ export function createSceneDecals3D(THREE, {
     inp.onclick = e => e.stopPropagation();
   }
 
+  let decalTreeDrag = null;
+
+  function clearDecalDropIndicators() {
+    const box = $('[data-placed-list]');
+    if (!box) return;
+    box.classList.remove('drop-root-end');
+    box.querySelectorAll('.d3d-row, .d3d-group').forEach(el => {
+      el.classList.remove('drop-before', 'drop-after', 'drop-into', 'dragging');
+      delete el.dataset.dropZone;
+    });
+  }
+
+  function moveDecalEntriesByDrop(sourceIds, targetKind, targetId, zone) {
+    const srcSet = new Set((sourceIds || []).filter(Boolean));
+    if (!srcSet.size) return;
+    const moving = entries.filter(e => srcSet.has(e.id));
+    if (!moving.length) return;
+    if (targetKind === 'entry' && srcSet.has(targetId)) return;
+
+    pushDecalUndo('reorder decal layers');
+    const rest = entries.filter(e => !srcSet.has(e.id));
+
+    if (targetKind === 'root-end') {
+      for (const e of moving) e.groupId = null;
+      entries = [...rest, ...moving];
+    } else if (targetKind === 'group') {
+      const grp = groups.find(g => g.id === targetId);
+      if (!grp) return;
+      for (const e of moving) e.groupId = grp.id;
+      grp.collapsed = false;
+      let insertAt = -1;
+      for (let i = rest.length - 1; i >= 0; i--) {
+        if (rest[i].groupId === grp.id) { insertAt = i + 1; break; }
+      }
+      if (insertAt < 0) insertAt = rest.length;
+      rest.splice(insertAt, 0, ...moving);
+      entries = rest;
+    } else if (targetKind === 'entry') {
+      const tIdx = rest.findIndex(e => e.id === targetId);
+      if (tIdx < 0) {
+        entries = [...rest, ...moving];
+      } else {
+        const target = rest[tIdx];
+        const newGroupId = (target.groupId && groups.some(g => g.id === target.groupId)) ? target.groupId : null;
+        for (const e of moving) e.groupId = newGroupId;
+        rest.splice(zone === 'before' ? tIdx : tIdx + 1, 0, ...moving);
+        entries = rest;
+      }
+    }
+
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+  }
+
+  function moveDecalGroupByDrop(sourceGroupId, targetGroupId, zone) {
+    if (!sourceGroupId || sourceGroupId === targetGroupId) return;
+    const srcIdx = groups.findIndex(g => g.id === sourceGroupId);
+    if (srcIdx < 0) return;
+    pushDecalUndo('reorder decal groups');
+    const [grp] = groups.splice(srcIdx, 1);
+    if (zone === 'root-end') {
+      groups.push(grp);
+    } else {
+      const tIdx = groups.findIndex(g => g.id === targetGroupId);
+      if (tIdx < 0) groups.push(grp);
+      else groups.splice(zone === 'before' ? tIdx : tIdx + 1, 0, grp);
+    }
+    saveState();
+    renderList();
+  }
+
+  const placedListBox = $('[data-placed-list]');
+  placedListBox.addEventListener('dragover', e => {
+    if (!decalTreeDrag) return;
+    if (e.target.closest('.d3d-row, .d3d-group')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    placedListBox.querySelectorAll('.d3d-row, .d3d-group').forEach(el => {
+      el.classList.remove('drop-before', 'drop-after', 'drop-into');
+      delete el.dataset.dropZone;
+    });
+    placedListBox.classList.add('drop-root-end');
+  });
+  placedListBox.addEventListener('dragleave', e => {
+    if (e.target === placedListBox) placedListBox.classList.remove('drop-root-end');
+  });
+  placedListBox.addEventListener('drop', e => {
+    if (!decalTreeDrag || e.target.closest('.d3d-row, .d3d-group')) return;
+    e.preventDefault();
+    const drag = decalTreeDrag;
+    decalTreeDrag = null;
+    clearDecalDropIndicators();
+    if (drag.type === 'entry') moveDecalEntriesByDrop(drag.ids, 'root-end', null, 'root-end');
+    else if (drag.type === 'group') moveDecalGroupByDrop(drag.id, null, 'root-end');
+  });
+
   function makeLayerRow(entry, indented = false) {
     const d = decals.find(x => x.id === entry.decalId);
     const row = document.createElement('div');
     const isSel = selectedIds.has(entry.id) || entry.id === selectedId;
     row.className = `d3d-row${isSel ? ' is-selected' : ''}${indented ? ' is-child' : ''}`;
+    row.dataset.entryId = entry.id;
+    row.draggable = true;
+    row.title = 'Click to select · Shift+click to multi-select · Double-click name to rename · Drag to reorder or drop into a group';
     row.onclick = e => {
       if (!e.shiftKey && selectedId === entry.id && selectedIds.size <= 1) {
         selectDecal(null);
@@ -1169,6 +1306,58 @@ export function createSceneDecals3D(THREE, {
       renderInspector();
       if (selectedIds.size > 1) status(`Selected ${selectedIds.size} decals (Shift+click to toggle).`);
     };
+
+    row.addEventListener('dragstart', e => {
+      if (e.target.closest('.d3d-icon-btn, input')) { e.preventDefault(); return; }
+      const ids = (selectedIds.has(entry.id) && selectedIds.size > 1)
+        ? entries.filter(x => selectedIds.has(x.id)).map(x => x.id)
+        : [entry.id];
+      decalTreeDrag = { type: 'entry', id: entry.id, ids };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', entry.id);
+      requestAnimationFrame(() => row.classList.add('dragging'));
+    });
+    row.addEventListener('dragend', () => {
+      decalTreeDrag = null;
+      clearDecalDropIndicators();
+    });
+    row.addEventListener('dragover', e => {
+      if (!decalTreeDrag || decalTreeDrag.type !== 'entry') return;
+      if (decalTreeDrag.ids.includes(entry.id)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const zone = (e.clientY - rect.top) < rect.height * 0.5 ? 'before' : 'after';
+      placedListBox.classList.remove('drop-root-end');
+      placedListBox.querySelectorAll('.d3d-row, .d3d-group').forEach(el => {
+        if (el !== row) {
+          el.classList.remove('drop-before', 'drop-after', 'drop-into');
+          delete el.dataset.dropZone;
+        }
+      });
+      row.classList.remove('drop-into');
+      row.classList.toggle('drop-before', zone === 'before');
+      row.classList.toggle('drop-after', zone === 'after');
+      row.dataset.dropZone = zone;
+    });
+    row.addEventListener('dragleave', e => {
+      if (!row.contains(e.relatedTarget)) {
+        row.classList.remove('drop-before', 'drop-after', 'drop-into');
+        delete row.dataset.dropZone;
+      }
+    });
+    row.addEventListener('drop', e => {
+      if (!decalTreeDrag || decalTreeDrag.type !== 'entry') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const drag = decalTreeDrag;
+      const zone = row.dataset.dropZone || 'after';
+      decalTreeDrag = null;
+      clearDecalDropIndicators();
+      if (!drag.ids.includes(entry.id)) {
+        moveDecalEntriesByDrop(drag.ids, 'entry', entry.id, zone);
+      }
+    });
 
     const eyeBtn = document.createElement('button');
     eyeBtn.type = 'button';
@@ -1187,13 +1376,12 @@ export function createSceneDecals3D(THREE, {
     typeIcon.innerHTML = ICONS.layer;
     typeIcon.style.cssText = 'display:inline-flex;align-items:center;opacity:0.65;flex-shrink:0';
 
-    const nameBtn = document.createElement('button');
-    nameBtn.type = 'button';
+    const nameBtn = document.createElement('span');
     nameBtn.className = 'd3d-name-btn';
     const cnt = (entry.points || []).length;
     const label = entry.name || `${d?.name || 'Decal'}${cnt > 1 ? ` (${cnt})` : ''}`;
     nameBtn.textContent = label;
-    nameBtn.title = `${label} (double-click to rename)`;
+    nameBtn.title = `${label} (double-click to rename · drag to reorder)`;
     nameBtn.ondblclick = e => { e.stopPropagation(); startInlineRename(entry, nameBtn); };
 
     const renameBtn = document.createElement('button');
@@ -1249,6 +1437,66 @@ export function createSceneDecals3D(THREE, {
     for (const grp of groups) {
       const hdr = document.createElement('div');
       hdr.className = 'd3d-group';
+      hdr.dataset.groupId = grp.id;
+      hdr.draggable = true;
+      hdr.title = 'Drop decal layers here to group · Drag group header to reorder groups';
+
+      hdr.addEventListener('dragstart', e => {
+        if (e.target.closest('button, input')) { e.preventDefault(); return; }
+        decalTreeDrag = { type: 'group', id: grp.id };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', grp.id);
+        requestAnimationFrame(() => hdr.classList.add('dragging'));
+      });
+      hdr.addEventListener('dragend', () => {
+        decalTreeDrag = null;
+        clearDecalDropIndicators();
+      });
+      hdr.addEventListener('dragover', e => {
+        if (!decalTreeDrag) return;
+        if (decalTreeDrag.type === 'group' && decalTreeDrag.id === grp.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        placedListBox.classList.remove('drop-root-end');
+        placedListBox.querySelectorAll('.d3d-row, .d3d-group').forEach(el => {
+          if (el !== hdr) {
+            el.classList.remove('drop-before', 'drop-after', 'drop-into');
+            delete el.dataset.dropZone;
+          }
+        });
+        if (decalTreeDrag.type === 'entry') {
+          hdr.classList.remove('drop-before', 'drop-after');
+          hdr.classList.add('drop-into');
+          hdr.dataset.dropZone = 'into';
+        } else {
+          const rect = hdr.getBoundingClientRect();
+          const zone = (e.clientY - rect.top) < rect.height * 0.5 ? 'before' : 'after';
+          hdr.classList.remove('drop-into');
+          hdr.classList.toggle('drop-before', zone === 'before');
+          hdr.classList.toggle('drop-after', zone === 'after');
+          hdr.dataset.dropZone = zone;
+        }
+      });
+      hdr.addEventListener('dragleave', e => {
+        if (!hdr.contains(e.relatedTarget)) {
+          hdr.classList.remove('drop-before', 'drop-after', 'drop-into');
+          delete hdr.dataset.dropZone;
+        }
+      });
+      hdr.addEventListener('drop', e => {
+        if (!decalTreeDrag) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const drag = decalTreeDrag;
+        const zone = hdr.dataset.dropZone || (drag.type === 'entry' ? 'into' : 'after');
+        decalTreeDrag = null;
+        clearDecalDropIndicators();
+        if (drag.type === 'entry') {
+          moveDecalEntriesByDrop(drag.ids, 'group', grp.id, 'into');
+        } else if (drag.type === 'group' && drag.id !== grp.id) {
+          moveDecalGroupByDrop(drag.id, grp.id, zone);
+        }
+      });
 
       const foldBtn = document.createElement('button');
       foldBtn.type = 'button';
