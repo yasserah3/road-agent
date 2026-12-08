@@ -176,9 +176,11 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
     const selLayers = layers.filter(l => layerSelIds.includes(l.id));
     const hasSelection = selIds.length > 0;
 
-    const typeCount = t => {
-      if (t === 'foliage') return foliage.length;
-      return layers.filter(l => api.normType(l.role) === t).length;
+    const visibleLayers = layers.filter(l => l.visible !== false);
+    const visibleFoliage = foliage.filter(f => f.visible !== false);
+    const visibleTypeCount = t => {
+      const layerCnt = visibleLayers.filter(l => api.normType(l.role) === t).length;
+      return t === 'foliage' ? layerCnt + visibleFoliage.length : layerCnt;
     };
 
     const items = [];
@@ -246,7 +248,7 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
 
       items.push({ icon: '✕', label: 'Deselect', action: () => api.clearSelection() });
       items.push({ icon: '⇄', label: 'Invert selection', action: () => api.invertSelection() });
-      items.push({ icon: '☑', label: 'Select all', meta: String(layers.length), action: () => api.selectAll() });
+      items.push({ icon: '☑', label: 'Select all', meta: String(visibleLayers.length), disabled: visibleLayers.length === 0, action: () => api.selectAll() });
       items.push({
         icon: '◫',
         label: 'Select all by group',
@@ -276,15 +278,15 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
         submenu: TYPE_ITEMS.map(([tid, tName]) => ({
           icon: '🚫',
           label: tName,
-          meta: String(typeCount(tid)),
-          disabled: !hasSceneDoc || typeCount(tid) === 0,
+          meta: String(visibleTypeCount(tid)),
+          disabled: !hasSceneDoc || visibleTypeCount(tid) === 0,
           action: () => api?.setTypeVisibility?.(tid, false),
         })),
       });
 
       items.push('---');
 
-      items.push({ icon: '☑', label: 'Select all', meta: hasSceneDoc ? String(layers.length) : '', disabled: !hasSceneDoc, action: () => api?.selectAll?.() });
+      items.push({ icon: '☑', label: 'Select all', meta: hasSceneDoc ? String(visibleLayers.length) : '', disabled: !hasSceneDoc || visibleLayers.length === 0, action: () => api?.selectAll?.() });
       items.push({ icon: '☐', label: 'Unselect all', disabled: !hasSceneDoc, action: () => api?.clearSelection?.() });
       items.push({
         icon: '🎯',
@@ -293,8 +295,8 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
         submenu: TYPE_ITEMS.map(([tid, tName]) => ({
           icon: '•',
           label: tName,
-          meta: String(typeCount(tid)),
-          disabled: !hasSceneDoc || typeCount(tid) === 0,
+          meta: String(visibleTypeCount(tid)),
+          disabled: !hasSceneDoc || visibleTypeCount(tid) === 0,
           action: () => api?.selectByType?.(tid),
         })),
       });
