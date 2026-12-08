@@ -183,11 +183,28 @@ def split_review(parts,groups,selected,rect):
     validate_groups(reviewed,len(output));return output,reviewed
 
 
+def _yxz_rot_quat(rx_deg,ry_deg,rz_deg):
+    rx,ry,rz=math.radians(float(rx_deg or 0.0)),math.radians(float(ry_deg or 0.0)),math.radians(float(rz_deg or 0.0))
+    cx,sx=math.cos(rx),math.sin(rx);cy,sy=math.cos(ry),math.sin(ry);cz,sz=math.cos(rz),math.sin(rz)
+    R=np.array([
+        [cy*cz+sy*sx*sz, sy*sx*cz-cy*sz, sy*cx],
+        [cx*sz,          cx*cz,         -sx  ],
+        [cy*sx*sz-sy*cz, sy*sz+cy*sx*cz, cy*cx],
+    ],dtype=float)
+    hx,hy,hz=rx*0.5,ry*0.5,rz*0.5
+    c1,s1=math.cos(hy),math.sin(hy);c2,s2=math.cos(hx),math.sin(hx);c3,s3=math.cos(hz),math.sin(hz)
+    qx=s2*c1*c3+c2*s1*s3;qy=c2*s1*c3-s2*c1*s3;qz=c2*c1*s3-s2*s1*c3;qw=c2*c1*c3+s2*s1*s3
+    return R,[qx,qy,qz,qw]
+
+
 def _glb_item_key(item,meta):
     return {
         'id':item['id'],'object_id':item['object_id'],'name':item['name'],'role':item['role'],
         'object_group':item.get('object_group') or '','position':item['position'],
-        'rotation_deg':item['rotation_deg'],'scale':item['scale'],
+        'rotation_deg':item['rotation_deg'],
+        'rotation_x_deg':float(item.get('rotation_x_deg') or 0.0),
+        'rotation_z_deg':float(item.get('rotation_z_deg') or 0.0),
+        'scale':item['scale'],
         'mirror_x':bool(item.get('mirror_x',False)),'mirror_z':bool(item.get('mirror_z',False)),
         'content_revision':meta.get('content_revision'),'format':meta.get('format'),
         'size':[meta.get('width_m'),meta.get('height_m'),meta.get('depth_m')],
@@ -255,10 +272,12 @@ def render_native(root,objects,doc,meta_for):
                 images=[];materials=[];meshes=[];scatter={'objects':{'legacy':{'meta':{**meta,'scale':1,'turn':0},'parts':OB.load_saved(folder)}},'placements':[{'auto':{},'items':[{'id':'legacy','object':'legacy','x':0,'y':0,'a':0}]}]};M3._object_meshes(SimpleNamespace(kerb_surface=box(1e9,1e9,1e9+1,1e9+1)),scatter,1,1,1,0,0,0,images,materials,meshes);M3.write_glb_scene(path_legacy,meshes,materials,images)
             legacy,_=NG.read(path_legacy);ref={'source':'scene-source.glb','nodes':[r['node'] for r in NG.records(legacy)],'transform':np.eye(4).tolist()}
         else:ref=json.loads(refpath.read_text())
-        a=math.radians(item['rotation_deg']);c,s=math.cos(a),math.sin(a);k=item['scale']
+        R,q_xyzw=_yxz_rot_quat(item.get('rotation_x_deg',0),item.get('rotation_deg',0),item.get('rotation_z_deg',0));k=item['scale']
         mx=-1.0 if item.get('mirror_x') else 1.0;mz=-1.0 if item.get('mirror_z') else 1.0
-        pose=np.array([[c*k*mx,0,s*k*mz,item['position'][0]],[0,k,0,item['position'][1]],[-s*k*mx,0,c*k*mz,item['position'][2]],[0,0,0,1]])
-        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta.get('format','glb'),'properties':meta.get('properties',{}),'size_m':[float(meta.get('width_m',1))*k,float(meta.get('height_m',1))*k,float(meta.get('depth_m',1))*k],'floor_revision':meta.get('content_revision',''),'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':[0,math.sin(a/2),0,math.cos(a/2)]}}
+        pose=np.eye(4,dtype=float)
+        pose[:3,:3]=R@np.diag([k*mx,k,k*mz])
+        pose[:3,3]=item['position']
+        info={'id':item['object_id']+':'+item['id'],'object_id':item['object_id'],'copy_id':item['id'],'name':item['name'],'kind':'building' if item['role']=='building' else 'object','scene_role':item['role'],'object_group':item.get('object_group') or clean_object_group(item['role'],meta.get('object_group')),'format':meta.get('format','glb'),'properties':meta.get('properties',{}),'size_m':[float(meta.get('width_m',1))*k,float(meta.get('height_m',1))*k,float(meta.get('depth_m',1))*k],'floor_revision':meta.get('content_revision',''),'floor_scale':[k]*3,'floor_origin':[0,0,0],'floor_pose':{'position':item['position'],'quaternion':q_xyzw}}
         info['_material_source']=str((objects/item['object_id']/ref['source']).resolve())
         source=derived_source(objects/item['object_id'],(objects/item['object_id']/ref['source']).resolve())
         try:src_sig=f'{source.name}:{source.stat().st_mtime_ns}:{source.stat().st_size}'
@@ -426,8 +445,8 @@ def register(app,work,objects,lock,meta_for,mem=None):
             return response(doc)
 
     def clean_layer_item(it,original):
-        position=it.get('position',original['position']);scale=float(it.get('scale',original.get('scale',1)));rotation=float(it.get('rotation_deg',original.get('rotation_deg',0)));role=it.get('role',original['role'])
-        if role not in ROLES or not isinstance(position,list) or len(position)!=3 or not all(isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n) and abs(n)<1e7 for n in position) or not math.isfinite(scale) or not .0001<=scale<=10000 or not math.isfinite(rotation):raise ValueError('Use valid roles, positions, rotation and a positive scale.')
+        position=it.get('position',original['position']);scale=float(it.get('scale',original.get('scale',1)));rotation=float(it.get('rotation_deg',original.get('rotation_deg',0)));rot_x=float(it.get('rotation_x_deg',original.get('rotation_x_deg',0)));rot_z=float(it.get('rotation_z_deg',original.get('rotation_z_deg',0)));role=it.get('role',original['role'])
+        if role not in ROLES or not isinstance(position,list) or len(position)!=3 or not all(isinstance(n,(int,float)) and not isinstance(n,bool) and math.isfinite(n) and abs(n)<1e7 for n in position) or not math.isfinite(scale) or not .0001<=scale<=10000 or not math.isfinite(rotation) or not math.isfinite(rot_x) or not math.isfinite(rot_z):raise ValueError('Use valid roles, positions, rotation and a positive scale.')
         override=it.get('material_override',original.get('material_override')) or {}
         if not isinstance(override,dict):raise ValueError('Material override settings must be an object.')
         enabled=override.get('enabled',False)
@@ -442,7 +461,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
             if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
             clean_override[prop]={'enabled':prop_enabled,'value':value}
         object_group=clean_object_group(role,it.get('object_group',original.get('object_group')))
-        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'scale':scale,'mirror_x':bool(it.get('mirror_x',original.get('mirror_x',False))),'mirror_z':bool(it.get('mirror_z',original.get('mirror_z',False))),'material_override':clean_override}
+        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'rotation_x_deg':rot_x,'rotation_z_deg':rot_z,'scale':scale,'mirror_x':bool(it.get('mirror_x',original.get('mirror_x',False))),'mirror_z':bool(it.get('mirror_z',original.get('mirror_z',False))),'material_override':clean_override}
 
     def sync_item_name_meta(item,original):
         if item['name']==original.get('name'):return
@@ -796,7 +815,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 current_merged={**src,**(inst.get('overrides') or {}),'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}
                 updated=clean_layer_item(payload,current_merged)
                 ov=dict(inst.get('overrides') or {})
-                for key in ('name','role','object_group','visible','position','rotation_deg','scale','mirror_x','mirror_z','material_override'):
+                for key in ('name','role','object_group','visible','position','rotation_deg','rotation_x_deg','rotation_z_deg','scale','mirror_x','mirror_z','material_override'):
                     if key in payload:
                         if updated.get(key)==src.get(key):ov.pop(key,None)
                         else:ov[key]=updated[key]
@@ -823,7 +842,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                     src=main_by_id.get(main_id)
                     if src is None:continue
                     ov={}
-                    for key in ('name','role','object_group','visible','position','rotation_deg','scale','material_override'):
+                    for key in ('name','role','object_group','visible','position','rotation_deg','rotation_x_deg','rotation_z_deg','scale','material_override'):
                         if it.get(key)!=src.get(key):ov[key]=it[key]
                     instances.append({'id':uid(),'source_id':main_id,'object_id':src['object_id'],'overrides':ov})
                 if src_foliage_ids is None:

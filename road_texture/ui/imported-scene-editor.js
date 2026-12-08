@@ -113,6 +113,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
       object_group:item.object_group||defaultGroup(item.role),
       position:item.position,
       rotation_deg:item.rotation_deg,
+      rotation_x_deg:Number(item.rotation_x_deg)||0,
+      rotation_z_deg:Number(item.rotation_z_deg)||0,
       scale:item.scale,
       mirror_x:!!item.mirror_x,
       mirror_z:!!item.mirror_z,
@@ -137,7 +139,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   if(!current||!layer)return;
   const keys=Object.keys(patch||{});
   const visibilityOnly=keys.length===1&&keys[0]==='visible';
-  const basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:Number(layer.scale)||1,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
+  const basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,rotation_x_deg:Number(layer.rotation_x_deg)||0,rotation_z_deg:Number(layer.rotation_z_deg)||0,scale:Number(layer.scale)||1,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
   const item=current.items?.find(i=>i.id===layer.id);
   if(item)Object.assign(item,structuredClone(patch));
   Object.assign(layer,structuredClone(patch));
@@ -447,19 +449,42 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     applySingleLayerEdit(l,{position:[l.position[0]+wx,l.position[1]+dy,l.position[2]+wz]},{immediate:false});
    }
   };
+  const layerQuat=l=>new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(Number(l.rotation_x_deg)||0),THREE.MathUtils.degToRad(Number(l.rotation_deg)||0),THREE.MathUtils.degToRad(Number(l.rotation_z_deg)||0),'YXZ'));
+  const applyRotateDelta=(axis,d)=>{
+   const dRad=THREE.MathUtils.degToRad(d);
+   const axisVec=axis==='x'?new THREE.Vector3(1,0,0):axis==='z'?new THREE.Vector3(0,0,1):new THREE.Vector3(0,1,0);
+   const dq=new THREE.Quaternion().setFromAxisAngle(axisVec,dRad);
+   const useGroup=transformSettings.pivot==='group';
+   const loc=transformSettings.space==='local';
+   const gc=useGroup?groupCenter(layers):null;
+   const eOut=new THREE.Euler(0,0,0,'YXZ');
+   for(const l of layers){
+    const c=useGroup?gc:layerCenter(l);
+    const q0=layerQuat(l);
+    let q1,dqOrbit;
+    if(useGroup){
+     q1=dq.clone().multiply(q0).normalize();
+     dqOrbit=dq;
+    }else{
+     q1=(loc?q0.clone().multiply(dq):dq.clone().multiply(q0)).normalize();
+     dqOrbit=q1.clone().multiply(q0.clone().invert()).normalize();
+    }
+    const p=new THREE.Vector3(l.position[0]-c[0],l.position[1]-c[1],l.position[2]-c[2]).applyQuaternion(dqOrbit);
+    eOut.setFromQuaternion(q1,'YXZ');
+    applySingleLayerEdit(l,{
+     position:[c[0]+p.x,c[1]+p.y,c[2]+p.z],
+     rotation_x_deg:Number(THREE.MathUtils.radToDeg(eOut.x).toFixed(2)),
+     rotation_deg:Number(THREE.MathUtils.radToDeg(eOut.y).toFixed(2)),
+     rotation_z_deg:Number(THREE.MathUtils.radToDeg(eOut.z).toFixed(2)),
+    },{immediate:false});
+   }
+  };
   makeOffset(isLocal?'Local ΔX (m)':'Move ΔX (m)','0',d=>applyMoveDelta(d,0,0));
   makeOffset(isLocal?'Local ΔY (m)':'Move ΔY (m)','0',d=>applyMoveDelta(0,d,0));
   makeOffset(isLocal?'Local ΔZ (m)':'Move ΔZ (m)','0',d=>applyMoveDelta(0,0,d));
-  makeOffset('Rotate Δ (°)','0',d=>{
-   const dRad=THREE.MathUtils.degToRad(d);
-   const useGroup=transformSettings.pivot==='group';
-   const gc=useGroup?groupCenter(layers):null;
-   for(const l of layers){
-    const c=useGroup?gc:layerCenter(l);
-    const [nx,nz]=rotateXZ(l.position[0],l.position[2],c[0],c[2],dRad);
-    applySingleLayerEdit(l,{position:[nx,l.position[1],nz],rotation_deg:(Number(l.rotation_deg)||0)+d},{immediate:false});
-   }
-  });
+  makeOffset('Rot X Δ (°)','0',d=>applyRotateDelta('x',d));
+  makeOffset('Rot Y Δ (°)','0',d=>applyRotateDelta('y',d));
+  makeOffset('Rot Z Δ (°)','0',d=>applyRotateDelta('z',d));
   makeOffset('Scale ×','1',(_,next,oldVal)=>{
    if(next<=0.0001||oldVal<=0.0001)return;
    const ratio=next/oldVal;
@@ -508,8 +533,10 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   card.append(xfSlot);
   const isLocal=transformSettings.space==='local';
   const transforms=document.createElement('div');transforms.className='scene-transform';
-  const fields=(isLocal?['Local ΔX (m)','Local ΔY (m)','Local ΔZ (m)','Rotation (degrees)','Scale']:['X (m)','Y (m)','Z (m)','Rotation (degrees)','Scale']).map((label,i)=>{
-   const val=isLocal?(i<3?0:i===3?layer.rotation_deg:layer.scale):(i<3?layer.position[i]:i===3?layer.rotation_deg:layer.scale);
+  const fieldSpecs=isLocal
+   ?[['Local ΔX (m)',0],['Local ΔY (m)',0],['Local ΔZ (m)',0],['Rot X (°)',Number(layer.rotation_x_deg)||0],['Rot Y (°)',Number(layer.rotation_deg)||0],['Rot Z (°)',Number(layer.rotation_z_deg)||0],['Scale',layer.scale]]
+   :[['X (m)',layer.position[0]],['Y (m)',layer.position[1]],['Z (m)',layer.position[2]],['Rot X (°)',Number(layer.rotation_x_deg)||0],['Rot Y (°)',Number(layer.rotation_deg)||0],['Rot Z (°)',Number(layer.rotation_z_deg)||0],['Scale',layer.scale]];
+  const fields=fieldSpecs.map(([label,val])=>{
    const input=field(label,val,'number');transforms.append(input.parentElement);return input;
   });
   const gLabel=document.createElement('label'),objGroup=document.createElement('select');
@@ -575,26 +602,29 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    if(raw.some(v=>!v.length||v==='-'||v==='.'||v==='-.'))return;
    const nums=raw.map(Number);
    if(nums.some(n=>!Number.isFinite(n)))return;
-   if(nums.slice(0,3).some(n=>Math.abs(n)>=1e7)||nums[4]<0.0001||nums[4]>10000)return;
+   if(nums.slice(0,3).some(n=>Math.abs(n)>=1e7)||nums[6]<0.0001||nums[6]>10000)return;
    if(isLocal){
     if(idx<3){
      const dlx=nums[0]-prevLocal[0],dly=nums[1]-prevLocal[1],dlz=nums[2]-prevLocal[2];
      prevLocal=[nums[0],nums[1],nums[2]];
-     const [wx,wz]=localToWorldXZ(dlx,dlz,THREE.MathUtils.degToRad(Number(layer.rotation_deg)||0));
-     applySingleLayerEdit(layer,{position:[layer.position[0]+wx,layer.position[1]+dly,layer.position[2]+wz]},{immediate:false});
-    }else if(idx===3){
-     const dRad=THREE.MathUtils.degToRad(nums[3]-(Number(layer.rotation_deg)||0));
+     const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(Number(layer.rotation_x_deg)||0),THREE.MathUtils.degToRad(Number(layer.rotation_deg)||0),THREE.MathUtils.degToRad(Number(layer.rotation_z_deg)||0),'YXZ'));
+     const wOff=new THREE.Vector3(dlx,dly,dlz).applyQuaternion(q);
+     applySingleLayerEdit(layer,{position:[layer.position[0]+wOff.x,layer.position[1]+wOff.y,layer.position[2]+wOff.z]},{immediate:false});
+    }else if(idx>=3&&idx<=5){
+     const q0=new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(Number(layer.rotation_x_deg)||0),THREE.MathUtils.degToRad(Number(layer.rotation_deg)||0),THREE.MathUtils.degToRad(Number(layer.rotation_z_deg)||0),'YXZ'));
+     const q1=new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(nums[3]),THREE.MathUtils.degToRad(nums[4]),THREE.MathUtils.degToRad(nums[5]),'YXZ'));
+     const dq=q1.clone().multiply(q0.clone().invert()).normalize();
      const c=layerCenter(layer);
-     const [nx,nz]=rotateXZ(layer.position[0],layer.position[2],c[0],c[2],dRad);
-     applySingleLayerEdit(layer,{position:[nx,layer.position[1],nz],rotation_deg:nums[3]},{immediate:false});
+     const p=new THREE.Vector3(layer.position[0]-c[0],layer.position[1]-c[1],layer.position[2]-c[2]).applyQuaternion(dq);
+     applySingleLayerEdit(layer,{position:[c[0]+p.x,c[1]+p.y,c[2]+p.z],rotation_x_deg:nums[3],rotation_deg:nums[4],rotation_z_deg:nums[5]},{immediate:false});
     }else{
-     const ratio=nums[4]/(Number(layer.scale)||1);
+     const ratio=nums[6]/(Number(layer.scale)||1);
      const c=layerCenter(layer);
      const nx=c[0]+(layer.position[0]-c[0])*ratio,ny=c[1]+(layer.position[1]-c[1])*ratio,nz=c[2]+(layer.position[2]-c[2])*ratio;
-     applySingleLayerEdit(layer,{position:[nx,ny,nz],scale:nums[4]},{immediate:false});
+     applySingleLayerEdit(layer,{position:[nx,ny,nz],scale:nums[6]},{immediate:false});
     }
    }else{
-    applySingleLayerEdit(layer,{position:nums.slice(0,3),rotation_deg:nums[3],scale:nums[4]},{immediate:false});
+    applySingleLayerEdit(layer,{position:nums.slice(0,3),rotation_x_deg:nums[3],rotation_deg:nums[4],rotation_z_deg:nums[5],scale:nums[6]},{immediate:false});
    }
   }));
 

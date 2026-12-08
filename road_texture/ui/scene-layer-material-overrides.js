@@ -57,14 +57,20 @@ export function applySceneLayerMaterialOverrides(root,layers=[]){
   return changed;
 }
 
+export function sceneLayerQuat(pose){
+  const rx=(Number(pose?.rotation_x_deg)||0)*Math.PI/180;
+  const ry=(Number(pose?.rotation_deg)||0)*Math.PI/180;
+  const rz=(Number(pose?.rotation_z_deg)||0)*Math.PI/180;
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(rx,ry,rz,'YXZ'));
+}
+
 export function sceneLayerPoseMatrix(pose){
   const px=Number(pose?.position?.[0])||0,py=Number(pose?.position?.[1])||0,pz=Number(pose?.position?.[2])||0;
-  const a=(Number(pose?.rotation_deg)||0)*Math.PI/180;
   const k=Number.isFinite(Number(pose?.scale))&&Number(pose.scale)>0?Number(pose.scale):1;
   const sx=pose?.mirror_x?-k:k,sz=pose?.mirror_z?-k:k;
   return new THREE.Matrix4().compose(
     new THREE.Vector3(px,py,pz),
-    new THREE.Quaternion(0,Math.sin(a/2),0,Math.cos(a/2)),
+    sceneLayerQuat(pose),
     new THREE.Vector3(sx,k,sz)
   );
 }
@@ -78,7 +84,7 @@ export function rememberSceneLayerPoses(root,layers=[]){
     const l=byId.get(cid);
     node.updateMatrix();
     node.userData._baseLocalMatrix=node.matrix.clone();
-    node.userData._basePose={position:[...(l.position||[0,0,0])],rotation_deg:Number(l.rotation_deg)||0,scale:Number(l.scale)||1,mirror_x:!!l.mirror_x,mirror_z:!!l.mirror_z};
+    node.userData._basePose={position:[...(l.position||[0,0,0])],rotation_deg:Number(l.rotation_deg)||0,rotation_x_deg:Number(l.rotation_x_deg)||0,rotation_z_deg:Number(l.rotation_z_deg)||0,scale:Number(l.scale)||1,mirror_x:!!l.mirror_x,mirror_z:!!l.mirror_z};
   });
 }
 
@@ -104,7 +110,7 @@ export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){
   if(!copies.length)return {found:0};
 
   const P1=sceneLayerPoseMatrix(layer);
-  const a=(Number(layer.rotation_deg)||0)*Math.PI/180;
+  const q1=sceneLayerQuat(layer);
   const k=Number.isFinite(Number(layer.scale))&&Number(layer.scale)>0?Number(layer.scale):1;
 
   for(const node of copies){
@@ -115,12 +121,13 @@ export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){
     if(!node.userData._basePose){
       const fp=node.userData.road_object?.floor_pose;
       if(fallbackBasePose){
-        node.userData._basePose={position:[...(fallbackBasePose.position||[0,0,0])],rotation_deg:Number(fallbackBasePose.rotation_deg)||0,scale:Number(fallbackBasePose.scale)||1,mirror_x:!!fallbackBasePose.mirror_x,mirror_z:!!fallbackBasePose.mirror_z};
+        node.userData._basePose={position:[...(fallbackBasePose.position||[0,0,0])],rotation_deg:Number(fallbackBasePose.rotation_deg)||0,rotation_x_deg:Number(fallbackBasePose.rotation_x_deg)||0,rotation_z_deg:Number(fallbackBasePose.rotation_z_deg)||0,scale:Number(fallbackBasePose.scale)||1,mirror_x:!!fallbackBasePose.mirror_x,mirror_z:!!fallbackBasePose.mirror_z};
       }else if(fp?.position){
-        const qy=fp.quaternion?.[1]||0,qw=fp.quaternion?.[3]??1;
-        node.userData._basePose={position:[...fp.position],rotation_deg:Math.atan2(2*qy*qw,1-2*qy*qy)*180/Math.PI,scale:node.userData.road_object?.floor_scale?.[0]||1,mirror_x:false,mirror_z:false};
+        const q=new THREE.Quaternion(fp.quaternion?.[0]||0,fp.quaternion?.[1]||0,fp.quaternion?.[2]||0,fp.quaternion?.[3]??1);
+        const e=new THREE.Euler().setFromQuaternion(q,'YXZ');
+        node.userData._basePose={position:[...fp.position],rotation_deg:THREE.MathUtils.radToDeg(e.y),rotation_x_deg:THREE.MathUtils.radToDeg(e.x),rotation_z_deg:THREE.MathUtils.radToDeg(e.z),scale:node.userData.road_object?.floor_scale?.[0]||1,mirror_x:false,mirror_z:false};
       }else{
-        node.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
+        node.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,rotation_x_deg:Number(layer.rotation_x_deg)||0,rotation_z_deg:Number(layer.rotation_z_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
       }
     }
     const P0=sceneLayerPoseMatrix(node.userData._basePose);
@@ -135,7 +142,7 @@ export function applySceneLayerLivePatch(root,layer,fallbackBasePose=null){
       if(layer.name)ro.name=layer.name;
       if(layer.role){ro.scene_role=layer.role;ro.kind=layer.role==='building'?'building':'object';}
       if('object_group' in layer)ro.object_group=layer.object_group||'';
-      ro.floor_pose={position:[...(layer.position||[0,0,0])],quaternion:[0,Math.sin(a/2),0,Math.cos(a/2)]};
+      ro.floor_pose={position:[...(layer.position||[0,0,0])],quaternion:[q1.x,q1.y,q1.z,q1.w]};
       ro.floor_scale=[k,k,k];
     }
   }
