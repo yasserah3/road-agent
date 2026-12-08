@@ -7,7 +7,7 @@ from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
 from app import objects as OB,model3d as M3,imported_building as IB,native_glb as NG
 
-ROLES={'building','street','layout','asset'}
+ROLES={'building','street','layout','asset','foliage'}
 def uid():return uuid.uuid4().hex[:12]
 def safe(value):
     if not re.fullmatch('[0-9a-f]{12}',str(value)):raise ValueError('Invalid scene identity.')
@@ -465,7 +465,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
 
     @app.post('/api/imported-scenes/{sid}/layers/batch')
     def batch_update_layers(sid:str,payload:dict):
-        """Fast lightweight batch update for visibility, object_group, mirror_x/z, or foliage visibility (no GLB rebuild)."""
+        """Fast lightweight batch update for visibility, role/type, object_group, mirror_x/z, or foliage updates (no GLB rebuild)."""
         try:
             with lock:
                 doc=load(sid)
@@ -480,12 +480,22 @@ def register(app,work,objects,lock,meta_for,mem=None):
                             if item['id'] not in ids:continue
                             merged=dict(item)
                             if 'visible' in patch:merged['visible']=bool(patch['visible'])
-                            if 'object_group' in patch:merged['object_group']=clean_object_group(item['role'],patch['object_group'])
+                            if 'role' in patch:
+                                new_role=str(patch['role'] or '').strip().lower()
+                                if new_role in ROLES:
+                                    merged['role']=new_role
+                                    merged['object_group']=clean_object_group(new_role,patch.get('object_group',''))
+                            if 'object_group' in patch and 'role' not in patch:
+                                merged['object_group']=clean_object_group(merged['role'],patch['object_group'])
+                            if 'name' in patch and str(patch['name']).strip():
+                                merged['name']=str(patch['name']).strip()[:160]
                             if 'mirror_x' in patch:merged['mirror_x']=bool(patch['mirror_x'])
                             if 'mirror_z' in patch:merged['mirror_z']=bool(patch['mirror_z'])
                             if 'rotation_deg' in patch:merged['rotation_deg']=float(patch['rotation_deg'])
                             if 'rotation_delta' in patch:merged['rotation_deg']=float(item.get('rotation_deg',0))+float(patch['rotation_delta'])
-                            doc['items'][idx]=clean_layer_item(merged,item)
+                            cleaned=clean_layer_item(merged,item)
+                            doc['items'][idx]=cleaned
+                            if 'name' in patch:sync_item_name_meta(cleaned,item)
                             updated_count+=1
                     else:
                         main_by_id={i['id']:i for i in doc['items']}
@@ -497,23 +507,31 @@ def register(app,work,objects,lock,meta_for,mem=None):
                             cur={**src,**ov,'id':inst['id'],'source_id':src['id'],'object_id':src['object_id']}
                             merged=dict(cur)
                             if 'visible' in patch:merged['visible']=bool(patch['visible'])
-                            if 'object_group' in patch:merged['object_group']=clean_object_group(cur['role'],patch['object_group'])
+                            if 'role' in patch:
+                                new_role=str(patch['role'] or '').strip().lower()
+                                if new_role in ROLES:
+                                    merged['role']=new_role
+                                    merged['object_group']=clean_object_group(new_role,patch.get('object_group',''))
+                            if 'object_group' in patch and 'role' not in patch:
+                                merged['object_group']=clean_object_group(merged['role'],patch['object_group'])
+                            if 'name' in patch and str(patch['name']).strip():
+                                merged['name']=str(patch['name']).strip()[:160]
                             if 'mirror_x' in patch:merged['mirror_x']=bool(patch['mirror_x'])
                             if 'mirror_z' in patch:merged['mirror_z']=bool(patch['mirror_z'])
                             if 'rotation_deg' in patch:merged['rotation_deg']=float(patch['rotation_deg'])
                             if 'rotation_delta' in patch:merged['rotation_deg']=float(cur.get('rotation_deg',0))+float(patch['rotation_delta'])
                             cleaned=clean_layer_item(merged,cur)
-                            for key in ('visible','object_group','mirror_x','mirror_z','rotation_deg'):
+                            for key in ('visible','role','object_group','name','mirror_x','mirror_z','rotation_deg'):
                                 if cleaned.get(key)==src.get(key):ov.pop(key,None)
                                 else:ov[key]=cleaned[key]
                             inst['overrides']=ov
                             updated_count+=1
                 fol_updated=0
-                if fol_ids and 'foliage_visible' in payload:
-                    vis=bool(payload['foliage_visible'])
+                if fol_ids and ('foliage_visible' in payload or 'foliage_group' in payload):
                     for g in doc.get('foliage') or []:
                         if g['id'] in fol_ids:
-                            g['visible']=vis
+                            if 'foliage_visible' in payload:g['visible']=bool(payload['foliage_visible'])
+                            if 'foliage_group' in payload:g['object_group']=clean_object_group('foliage',payload['foliage_group'])
                             fol_updated+=1
                     if fol_updated:
                         doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
@@ -521,6 +539,54 @@ def register(app,work,objects,lock,meta_for,mem=None):
                     doc['revision']+=1
                     write(root/sid/'scene.json',doc)
                 return {'id':doc['id'],'revision':doc['revision'],'updated':updated_count,'foliage_updated':fol_updated}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/layers/batch-rename')
+    def batch_rename_layers(sid:str,payload:dict):
+        """Rename multiple scene objects and/or foliage layers in one atomic write (fast, no GLB rebuild)."""
+        try:
+            with lock:
+                doc=load(sid)
+                raw_renames=payload.get('renames') or []
+                raw_fol=payload.get('foliage_renames') or []
+                rename_map={str(r['id']):str(r['name']).strip()[:160] for r in raw_renames if isinstance(r,dict) and r.get('id') and str(r.get('name') or '').strip()}
+                fol_map={str(r['id']):str(r['name']).strip()[:160] for r in raw_fol if isinstance(r,dict) and r.get('id') and str(r.get('name') or '').strip()}
+                active_lv=get_level(doc)
+                renamed=0
+                fol_renamed=0
+                if rename_map:
+                    if active_lv.get('is_main'):
+                        for idx,item in enumerate(doc['items']):
+                            new_name=rename_map.get(item['id'])
+                            if not new_name or new_name==item.get('name'):continue
+                            old_item=dict(item)
+                            item['name']=new_name
+                            sync_item_name_meta(item,old_item)
+                            renamed+=1
+                    else:
+                        main_by_id={i['id']:i for i in doc['items']}
+                        for inst in active_lv.get('instances') or []:
+                            new_name=rename_map.get(inst['id'])
+                            if not new_name:continue
+                            src=main_by_id.get(inst.get('source_id'))
+                            if not src:continue
+                            ov=dict(inst.get('overrides') or {})
+                            if new_name==src.get('name'):ov.pop('name',None)
+                            else:ov['name']=new_name
+                            inst['overrides']=ov
+                            renamed+=1
+                if fol_map:
+                    for g in doc.get('foliage') or []:
+                        new_name=fol_map.get(g['id'])
+                        if not new_name or new_name==g.get('name'):continue
+                        g['name']=new_name
+                        fol_renamed+=1
+                    if fol_renamed:
+                        doc['foliage_edits']=int(doc.get('foliage_edits',0))+1
+                if renamed or fol_renamed:
+                    doc['revision']+=1
+                    write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'renamed':renamed,'foliage_renamed':fol_renamed}
         except (ValueError,TypeError,KeyError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}/layers/duplicate')

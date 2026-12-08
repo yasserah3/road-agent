@@ -69,9 +69,12 @@
     { cmd: 'focus all', syntax: 'focus all', argType: null, category: 'Camera', desc: 'Frame the entire 3D scene in the viewport' },
 
     // Transform & Object Editor
+    { cmd: 'settype', syntax: 'settype <type>', argType: 'type', category: 'Transform', desc: 'Change the type of selected object(s) only (building, layout, asset, foliage)' },
+    { cmd: 'setgroup', syntax: 'setgroup <group>', argType: 'selected_group', category: 'Transform', desc: 'Change the group of selected object(s) within their current type (lists groups for selected type)' },
+    { cmd: 'rename', syntax: 'rename', argType: null, category: 'Transform', desc: 'Open the tall Batch Renamer hover window to batch-rename selected or searched objects' },
     { cmd: 'duplicate', syntax: 'duplicate', argType: null, category: 'Transform', desc: 'Duplicate the currently selected object(s)' },
     { cmd: 'mirror', syntax: 'mirror <x|z|180>', argType: 'mirror', category: 'Transform', desc: 'Mirror selected object(s) along X, Z, or flip 180°' },
-    { cmd: 'moveto', syntax: 'moveto <group>', argType: 'group', category: 'Transform', desc: 'Move selected object(s) to another group within the same type' },
+    { cmd: 'moveto', syntax: 'moveto <group>', argType: 'selected_group', category: 'Transform', desc: 'Alias for setgroup — move selected object(s) to another group in the same type' },
     { cmd: 'edit', syntax: 'edit', argType: null, category: 'Editor', desc: 'Open Object Editor → Edit mode for the selected object' },
     { cmd: 'materials', syntax: 'materials', argType: null, category: 'Editor', desc: 'Open Object Editor → Material editor for the selected object' },
 
@@ -302,6 +305,57 @@
       return [...map.values()];
     }
 
+    function getSelectedContext() {
+      const api = window.rtaSceneAPI;
+      const rawSel = api?.selectedIds?.length ? api.selectedIds : (api?.selected ? [api.selected] : []);
+      const ids = [...new Set(rawSel.map(String).filter(Boolean))];
+      const roles = new Set();
+      let hasNonFoliage = false;
+      for (const id of ids) {
+        if (id.startsWith('foliage:')) {
+          roles.add('foliage');
+        } else {
+          const lyr = (api?.layers || []).find(l => l.id === id);
+          if (lyr) {
+            roles.add(api?.normType?.(lyr.role) || lyr.role || 'asset');
+            hasNonFoliage = true;
+          }
+        }
+      }
+      const roleLabels = api?.roleNames || { building: 'Buildings', layout: 'Layout', asset: 'Assets', foliage: 'Foliage' };
+      const groupsByType = api?.OBJECT_GROUPS || {
+        building: [['main_building', 'Main Building'], ['surrounding', 'Surrounding']],
+        layout: [['street', 'Streets'], ['paving', 'Paving']],
+        asset: [['street_lamps', 'Street lamps'], ['streets_assets', 'Streets assets'], ['traffic_signs', 'Traffic signs'], ['environment', 'Environment'], ['cars', 'Cars']],
+        foliage: [['palm', 'Palm'], ['trees', 'Trees'], ['bushes', 'Bushes']],
+      };
+      const validGroups = [];
+      const seen = new Set();
+      for (const r of roles) {
+        const typeLabel = roleLabels[r] || r;
+        for (const [gid, glabel] of (groupsByType[r] || [])) {
+          if (seen.has(gid)) continue;
+          seen.add(gid);
+          validGroups.push({
+            id: gid,
+            type: r,
+            label: glabel,
+            desc: `${glabel} (${typeLabel})`,
+          });
+        }
+        // Also include any custom group names already used on layers of this same type
+        for (const l of (api?.layers || [])) {
+          if ((api?.normType?.(l.role) || l.role) !== r) continue;
+          const g = String(l.object_group || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+          if (g && !seen.has(g)) {
+            seen.add(g);
+            validGroups.push({ id: g, type: r, label: g, desc: `${g} (${typeLabel})` });
+          }
+        }
+      }
+      return { ids, roles: [...roles], hasNonFoliage, validGroups, roleLabels };
+    }
+
     // Build filtered autocomplete candidates for the current input string.
     function computeSuggestions(rawInput) {
       const raw = String(rawInput || '');
@@ -336,6 +390,21 @@
           let pool = [];
           if (c.argType === 'type') {
             pool = TYPES.map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+          } else if (c.argType === 'selected_group') {
+            const ctx = getSelectedContext();
+            if (ctx.ids.length && ctx.validGroups.length) {
+              pool = ctx.validGroups.map(g => ({
+                value: g.id,
+                desc: g.desc,
+                category: ctx.roleLabels[g.type] || g.type,
+              }));
+            } else {
+              pool = getDynamicGroups().map(g => ({
+                value: g.id,
+                desc: `Select object(s) first — ${g.desc}`,
+                category: 'Select first',
+              }));
+            }
           } else if (c.argType === 'group') {
             pool = getDynamicGroups().map(g => ({ value: g.id, desc: g.desc, category: 'Group' }));
           } else if (c.argType === 'mirror') {
@@ -675,6 +744,64 @@
         }
 
         // --- Transform & Editor ---
+        if (verb === 'settype' || verb === 'changetype' || (verb === 'type' && sub)) {
+          const api = requireScene();
+          const ctx = getSelectedContext();
+          if (!ctx.ids.length) {
+            throw new Error('Select one or more objects first — settype only works on selected objects.');
+          }
+          if (!ctx.hasNonFoliage) {
+            throw new Error('Selected item(s) are Foliage scatter layers whose type cannot be changed. Select scene object(s) instead.');
+          }
+          const targetArg = parts.slice(1).join(' ').trim();
+          const newType = resolveTypeArg(targetArg);
+          const res = await api.changeSelectedType(newType);
+          if (!res?.count) {
+            throw new Error('No selected object could change type.');
+          }
+          const typeLabel = api.roleNames?.[res.role] || res.role;
+          const grpLabel = api.groupLabel?.(res.role, res.group) || res.group;
+          printCmd(`Changed type of ${res.count} selected object(s) → ${typeLabel} (group: ${grpLabel}).`, 'ok');
+          return;
+        }
+        if (verb === 'setgroup' || verb === 'changegroup' || verb === 'moveto' || verb === 'move') {
+          const api = requireScene();
+          const ctx = getSelectedContext();
+          if (!ctx.ids.length) {
+            throw new Error('Select one or more objects first — setgroup only works on selected objects.');
+          }
+          const rawGroup = parts.slice(1).join(' ').trim();
+          if (!rawGroup) {
+            const opts = ctx.validGroups.map(g => g.id).join(', ');
+            throw new Error(`Specify target group for the selected type (${opts || 'none'}).`);
+          }
+          const normKey = rawGroup.toLowerCase().replace(/[\s-]+/g, '_');
+          const matched = ctx.validGroups.find(g => g.id === normKey || g.label.toLowerCase() === rawGroup.toLowerCase());
+          if (!matched) {
+            const opts = ctx.validGroups.map(g => g.id).join(', ');
+            const typeNames = ctx.roles.map(r => ctx.roleLabels[r] || r).join(' / ');
+            throw new Error(`Group "${rawGroup}" is not in ${typeNames}. Valid groups: ${opts}.`);
+          }
+          const n = await api.moveSelectedToGroup(matched.id);
+          printCmd(n ? `Changed group of ${n} selected object(s) → ${matched.label} (${matched.id}, type unchanged).` : `No selected object matched group "${matched.id}".`, n ? 'ok' : 'warn');
+          return;
+        }
+        if (verb === 'rename' || verb === 'renamer' || verb === 'batchrename') {
+          requireScene();
+          if (typeof window.openBatchRenamer !== 'function') {
+            throw new Error('Batch Renamer module is not loaded.');
+          }
+          const initialMode = sub === 'search' ? 'search' : null;
+          window.openBatchRenamer(initialMode);
+          const ctx = getSelectedContext();
+          printCmd(
+            ctx.ids.length && initialMode !== 'search'
+              ? `Opened Batch Renamer window (${ctx.ids.length} selected object(s) loaded).`
+              : 'Opened Batch Renamer window (Search & Pick mode).',
+            'ok'
+          );
+          return;
+        }
         if (verb === 'duplicate' || verb === 'dup') {
           const api = requireScene();
           const n = await api.duplicateSelected();
@@ -687,14 +814,6 @@
           if (!['x', 'z', '180'].includes(ax)) throw new Error('Use: mirror x, mirror z, or mirror 180.');
           const n = await api.mirrorSelected(ax);
           printCmd(n ? `Mirrored ${n} selected object(s) (${ax.toUpperCase()}).` : 'No object selected to mirror.', n ? 'ok' : 'warn');
-          return;
-        }
-        if (verb === 'moveto' || verb === 'move') {
-          const api = requireScene();
-          const targetGroup = parts.slice(1).join(' ').trim();
-          if (!targetGroup) throw new Error('Specify target group within the same type (e.g. moveto surrounding).');
-          const n = await api.moveSelectedToGroup(targetGroup);
-          printCmd(n ? `Moved ${n} object(s) to group "${targetGroup}" (type unchanged).` : `No selected object matched a valid type for group "${targetGroup}".`, n ? 'ok' : 'warn');
           return;
         }
         if (verb === 'edit') {
