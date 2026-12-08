@@ -269,15 +269,41 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
     }
   }
 
+  function setObjectVisibility(oid, visible) {
+    const vis = !!visible;
+    let changed = 0;
+    for (const f of fields) {
+      if (f.template?.userData?.rta_foliage?.object_id === oid) {
+        f.template.visible = vis;
+        if (f.field?.group) f.field.group.visible = vis;
+        changed++;
+      }
+    }
+    return changed;
+  }
+
+  function setAllVisibility(visible) {
+    const vis = !!visible;
+    for (const f of fields) {
+      if (f.template) f.template.visible = vis;
+      if (f.field?.group) f.field.group.visible = vis;
+    }
+    return fields.length;
+  }
+
   return {
     optimiseWorld, importedScene, clear, pick, fieldByObjectId, fieldWorldBounds, applyMaterialOverride,
+    setObjectVisibility, setAllVisibility,
     update(camera) {
       // a field whose world was replaced (another scene opened) goes with it
       for (let i = fields.length - 1; i >= 0; i--) {
         let p = fields[i].template; while (p && p !== scene) p = p.parent;
         if (!p) { fields[i].field.dispose(); fields.splice(i, 1); lods.clear(); refresh(); }
       }
-      for (const f of fields) f.field.update(camera);
+      for (const f of fields) {
+        if (f.template && !f.template.visible) continue;
+        f.field.update(camera);
+      }
       stats();
     },
     get fields() { return fields.map(f => f.field); },

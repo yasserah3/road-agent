@@ -5083,7 +5083,7 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  }
  return false;
 };
-window.applySceneLayersVisibilityFast=(layerVisMap=null,folObjVisMap=null)=>{
+window.applySceneLayersVisibilityFast=(layerVisMap=null,folObjVisMap=null,opts={})=>{
  const missing=[];
  const targetRoot=roadShown()?roadObjects.root:world;
  if(targetRoot&&layerVisMap&&layerVisMap.size){
@@ -5100,10 +5100,12 @@ window.applySceneLayersVisibilityFast=(layerVisMap=null,folObjVisMap=null)=>{
   };
   syncDoc(importedScene);syncDoc(roadObjects.doc);
  }
- if(folObjVisMap&&folObjVisMap.size&&plants?.fields){
-  for(const f of plants.fields){
-   const oid=f?.template?.userData?.rta_foliage?.object_id;
-   if(oid&&folObjVisMap.has(oid)){f.template.visible=!!folObjVisMap.get(oid);}
+ if(opts&&opts.allFoliage!==undefined){
+  plants?.setAllVisibility?.(!!opts.allFoliage);
+ }
+ if(folObjVisMap&&folObjVisMap.size){
+  for(const [oid,vis] of folObjVisMap){
+   plants?.setObjectVisibility?.(oid,!!vis);
   }
  }
  accDirty=true;
@@ -5524,8 +5526,17 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
  const meshHit=allHits.find(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!h.object.userData?.rta_runtime)||null;
  const folHit=plants?.pick?.(ray.ray)||null;
  if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){
-  selectedFoliageEntry=folHit.entry;
   const grp=(sceneDoc.foliage||[]).find(g=>g.object_id===folHit.object_id);
+  if(e.altKey){
+   if(grp)importedSceneUI.deselect?.('foliage:'+grp.id);
+   if(selectedFoliageEntry===folHit.entry)selectedFoliageEntry=null;
+   window.highlightSceneLayers?.(importedSceneUI.selectedIds||[]);
+   window.syncSceneTransformGizmo?.();
+   hideInfoCard();
+   note(`Deselected foliage: ${folHit.name}.`);
+   return;
+  }
+  selectedFoliageEntry=folHit.entry;
   if(grp)importedSceneUI.select('foliage:'+grp.id,false);
   else{importedSceneUI.clearSelection?.();window.syncSceneTransformGizmo?.();}
   hideInfoCard();showFoliageSelectionBox(folHit.entry);
@@ -5540,15 +5551,24 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
   const cid=ro.copy_id;
   const inLayers=cid!=null&&(sceneDoc.layers||[]).some(l=>l.id===cid);
   if(!inLayers){
-   if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}
+   if(!e.shiftKey&&!e.altKey){importedSceneUI.clearSelection?.();hideInfoCard();}
    note(`"${ro.name||'Object'}" is not a Scene Layers object (Layout surface / external import). Manage it in its panel or import via Import objects…`);
+   return;
+  }
+  if(e.altKey){
+   const removed=importedSceneUI.deselect?.(cid);
+   const count=importedSceneUI.selectedIds?.length||0;
+   if(removed){
+    note(count?`Deselected ${ro.name} (${count} remaining selected).`:`Deselected ${ro.name}.`);
+   }
+   if(count!==1)hideInfoCard();
    return;
   }
   importedSceneUI.select(cid,e.shiftKey);
   const count=importedSceneUI.selectedIds?.length||1;
-  note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+ro.name+'. Hold Shift+click to select multiple objects.');
+  note(count>1?`Selected ${count} objects (Shift+click to add · Alt+click to deselect).`:'Selected '+ro.name+'. Shift+click to add more · Alt+click to deselect.');
   if(!floorView&&count===1)showBuildingCard(ro);else hideInfoCard();
- }else if(!e.shiftKey){
+ }else if(!e.shiftKey&&!e.altKey){
   importedSceneUI.clearSelection?.();hideInfoCard();
  }
 });

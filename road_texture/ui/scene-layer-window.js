@@ -25,7 +25,7 @@ export function filterSceneLayers(layers, query = '', role = '') {
  });
 }
 
-export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderFoliageInspector, renderMultiInspector, onSelectionChange}) {
+export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderFoliageInspector, renderMultiInspector, onSelectionChange}) {
  const host = document.createElement('section');host.id = 'sceneLayerWindow';host.hidden = true;
  host.setAttribute('role', 'dialog');host.setAttribute('aria-label', 'Scene layer explorer');
  host.innerHTML = `<header><strong>Scene layers</strong><div class="sl-hbtns"><button data-maximize aria-label="Maximize scene layers" title="Maximize / restore">⛶</button><button data-close aria-label="Close scene layers" title="Close">×</button></div></header><div class="sl-tools"><input data-search type="search" placeholder="Search objects or groups…" aria-label="Search scene layers"><select data-role aria-label="Filter object type"><option value="">All types</option></select><button data-collapse-all title="Collapse all groups">Collapse</button><button data-expand-all title="Expand all groups">Expand</button></div><div class="sl-columns"><span>Visible</span><span>Object / layer</span><span>Group</span><span>Frame</span></div><div data-rows role="tree" aria-label="Scene objects"></div><footer><button data-prev>Previous</button><span data-count role="status"></span><button data-next>Next</button></footer><div data-inspector class="sl-inspector"></div><p data-error role="alert"></p>`;
@@ -176,8 +176,19 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
        visible.checked = layer.visible;
       }
      };
-     const name = document.createElement('button');name.className = 'sl-name';name.textContent = layer.name;name.title = layer.name;name.disabled = busy;
-     name.onclick = e => onSelect(layer.id, !layer.isFoliage && e.shiftKey);
+     const name = document.createElement('button');name.className = 'sl-name';name.textContent = layer.name;name.title = `${layer.name} (Click to select · Shift+click to add · Alt+click to deselect)`;name.disabled = busy;
+     const handleDeselect = () => {
+      if (typeof onDeselect === 'function') onDeselect(layer.id);
+      else { selectedIds.delete(layer.id); if (!selectedIds.has(selected)) selected = [...selectedIds].at(-1) ?? null; paint(); onSelectionChange?.([...selectedIds].filter(x => !String(x).startsWith('foliage:'))); }
+     };
+     name.onclick = e => {
+      if (e.altKey) { e.preventDefault(); e.stopPropagation(); handleDeselect(); return; }
+      onSelect(layer.id, !layer.isFoliage && e.shiftKey);
+     };
+     row.onclick = e => {
+      if (!e.altKey || e.target === visible || e.target === action || e.target === name) return;
+      e.preventDefault(); e.stopPropagation(); handleDeselect();
+     };
      if (!layer.isFoliage) name.ondblclick = () => onFrame(layer.id);
      const type = document.createElement('span');type.textContent = gName;
      const action = document.createElement('button');
@@ -302,6 +313,14 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
    paint();
    scrollRowIntoView(focusId);
    onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
+  },
+  deselect(id){
+   if(id==null||!selectedIds.has(id))return false;
+   selectedIds.delete(id);
+   if(!selectedIds.has(selected))selected=[...selectedIds].at(-1)??null;
+   paint();
+   onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
+   return true;
   },
   setSelection(ids=[]){
    const valid=new Set(allEntries().map(l=>l.id));

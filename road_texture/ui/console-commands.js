@@ -12,6 +12,7 @@
     { id: 'layout', label: 'Layout', desc: 'Streets & paving layout' },
     { id: 'asset', label: 'Assets', desc: 'Street lamps, cars, traffic signs, street assets, environment' },
     { id: 'foliage', label: 'Foliage', desc: 'Palm trees, trees & bushes' },
+    { id: 'decal', label: 'Decals', desc: '3D decals & decal groups placed in the scene' },
   ];
 
   const GROUPS = [
@@ -31,18 +32,31 @@
 
   const COMMANDS = [
     // Visibility
-    { cmd: 'show type', syntax: 'show type <type>', argType: 'type', category: 'Visibility', desc: 'Show (unhide) all objects of a type (building, layout, asset, foliage)' },
+    { cmd: 'show type', syntax: 'show type <type>', argType: 'type', category: 'Visibility', desc: 'Show (unhide) all objects of a type (building, layout, asset, foliage, decal)' },
     { cmd: 'show group', syntax: 'show group <group>', argType: 'group', category: 'Visibility', desc: 'Show (unhide) all objects in a specific group (e.g. main_building, street)' },
-    { cmd: 'show all', syntax: 'show all', argType: null, category: 'Visibility', desc: 'Show (unhide) every object and foliage layer in the 3D scene' },
-    { cmd: 'hide type', syntax: 'hide type <type>', argType: 'type', category: 'Visibility', desc: 'Instantly hide all objects of a type (building, layout, asset, foliage)' },
+    { cmd: 'show all', syntax: 'show all', argType: null, category: 'Visibility', desc: 'Show (unhide) every object, foliage layer, and decal in the 3D scene' },
+    { cmd: 'hide type', syntax: 'hide type <type>', argType: 'type', category: 'Visibility', desc: 'Instantly hide all objects of a type (building, layout, asset, foliage, decal)' },
     { cmd: 'hide group', syntax: 'hide group <group>', argType: 'group', category: 'Visibility', desc: 'Instantly hide all objects in a specific group' },
-    { cmd: 'hide all', syntax: 'hide all', argType: null, category: 'Visibility', desc: 'Instantly hide all objects and foliage in the 3D scene' },
+    { cmd: 'hide all', syntax: 'hide all', argType: null, category: 'Visibility', desc: 'Instantly hide all objects, foliage, and decals in the 3D scene' },
     { cmd: 'hide selected', syntax: 'hide selected', argType: null, category: 'Visibility', desc: 'Instantly hide the currently selected object(s)' },
-    { cmd: 'isolate type', syntax: 'isolate type <type>', argType: 'type', category: 'Visibility', desc: 'Show ONLY objects of the given type and hide all other types' },
-    { cmd: 'isolate group', syntax: 'isolate group <group>', argType: 'group', category: 'Visibility', desc: 'Show ONLY objects in the given group and hide everything else' },
+    { cmd: 'isolate type', syntax: 'isolate type <type>', argType: 'type', category: 'Visibility', desc: 'Show ONLY objects of the given type (hides all other types, foliage & decals)' },
+    { cmd: 'isolate group', syntax: 'isolate group <group>', argType: 'group', category: 'Visibility', desc: 'Show ONLY objects in the given group (hides all other objects, foliage & decals)' },
+
+    // Decals
+    { cmd: 'decals show', aliases: ['show decals'], syntax: 'decals show', argType: null, category: 'Decals', desc: 'Show (unhide) all 3D decals in the scene' },
+    { cmd: 'decals hide', aliases: ['hide decals'], syntax: 'decals hide', argType: null, category: 'Decals', desc: 'Hide all 3D decals in the scene' },
+    { cmd: 'decals isolate', aliases: ['isolate decals'], syntax: 'decals isolate', argType: null, category: 'Decals', desc: 'Show ONLY 3D decals and hide all buildings, layout, assets & foliage' },
+    { cmd: 'decals show group', syntax: 'decals show group <group>', argType: 'decal_group', category: 'Decals', desc: 'Show all decals in a specific decal group' },
+    { cmd: 'decals hide group', syntax: 'decals hide group <group>', argType: 'decal_group', category: 'Decals', desc: 'Hide all decals in a specific decal group' },
+    { cmd: 'decals select all', syntax: 'decals select all', argType: null, category: 'Decals', desc: 'Select all 3D decals placed in the scene' },
+    { cmd: 'decals delete all', syntax: 'decals delete all', argType: null, category: 'Decals', desc: 'Delete all 3D decals in the current scene (undoable via Ctrl+Z)' },
+    { cmd: 'decals delete group', syntax: 'decals delete group <group>', argType: 'decal_group', category: 'Decals', desc: 'Delete a decal group and all decals inside it (undoable via Ctrl+Z)' },
+    { cmd: 'decals focus', syntax: 'decals focus', argType: null, category: 'Decals', desc: 'Focus & zoom the 3D camera onto visible decals' },
+    { cmd: 'decals editor', syntax: 'decals editor', argType: null, category: 'Decals', desc: 'Open the 3D Decal Editor window' },
+    { cmd: 'decals stats', syntax: 'decals stats', argType: null, category: 'Decals', desc: 'Show total/visible/hidden 3D decal counts and decal groups' },
 
     // Delete & Undo
-    { cmd: 'delete type', syntax: 'delete type <type>', argType: 'type', category: 'Delete', desc: 'Delete all objects of a type (moved to session trash; undoable with undo / Ctrl+Z)' },
+    { cmd: 'delete type', syntax: 'delete type <type>', argType: 'type', category: 'Delete', desc: 'Delete all objects of a type (building, layout, asset, foliage, decal)' },
     { cmd: 'delete group', syntax: 'delete group <group>', argType: 'group', category: 'Delete', desc: 'Delete all objects in a group (moved to session trash; undoable with undo / Ctrl+Z)' },
     { cmd: 'undo', syntax: 'undo', argType: null, category: 'Delete', desc: 'Restore the most recently deleted object(s) from session trash' },
 
@@ -56,7 +70,7 @@
     { cmd: 'select all', syntax: 'select all', argType: null, category: 'Selection', desc: 'Select all objects in the 3D scene' },
     { cmd: 'select none', syntax: 'select none', argType: null, category: 'Selection', desc: 'Clear the current 3D selection' },
     { cmd: 'select invert', syntax: 'select invert', argType: null, category: 'Selection', desc: 'Invert the current 3D selection' },
-    { cmd: 'select type', syntax: 'select type <type>', argType: 'type', category: 'Selection', desc: 'Select all objects belonging to a type' },
+    { cmd: 'select type', syntax: 'select type <type>', argType: 'type', category: 'Selection', desc: 'Select all objects belonging to a type (including decals)' },
     { cmd: 'select group', syntax: 'select group <group>', argType: 'group', category: 'Selection', desc: 'Select all objects belonging to a group' },
 
     // Camera Focus & Search
@@ -70,7 +84,7 @@
     { cmd: 'focus all', syntax: 'focus all', argType: null, category: 'Camera', desc: 'Frame the entire 3D scene in the viewport' },
 
     // Transform & Object Editor
-    { cmd: 'settype', syntax: 'settype <type>', argType: 'type', category: 'Transform', desc: 'Change the type of selected object(s) only (building, layout, asset, foliage)' },
+    { cmd: 'settype', syntax: 'settype <type>', argType: 'object_type', category: 'Transform', desc: 'Change the type of selected object(s) only (building, layout, asset, foliage)' },
     { cmd: 'setgroup', syntax: 'setgroup <group>', argType: 'selected_group', category: 'Transform', desc: 'Change the group of selected object(s) within their current type (lists groups for selected type)' },
     { cmd: 'rename', syntax: 'rename', argType: null, category: 'Transform', desc: 'Open the tall Batch Renamer hover window to batch-rename selected or searched objects' },
     { cmd: 'duplicate', syntax: 'duplicate', argType: null, category: 'Transform', desc: 'Duplicate the currently selected object(s)' },
@@ -80,7 +94,7 @@
     { cmd: 'materials', syntax: 'materials', argType: null, category: 'Editor', desc: 'Open Object Editor → Material editor for the selected object' },
 
     // System
-    { cmd: 'stats', syntax: 'stats', argType: null, category: 'System', desc: 'Show counts of objects by type & group, visibility, quality, and trash' },
+    { cmd: 'stats', syntax: 'stats', argType: null, category: 'System', desc: 'Show counts of objects by type & group, visibility, decals, quality, and trash' },
     { cmd: 'cleanup', syntax: 'cleanup', argType: null, category: 'System', desc: 'Open the Clean up tool to free disk space & purge session trash' },
     { cmd: 'clear', syntax: 'clear', argType: null, category: 'System', desc: 'Clear the Command console output' },
     { cmd: 'help', syntax: 'help', argType: null, category: 'System', desc: 'Open the commands reference hover window (!)' },
@@ -433,6 +447,15 @@
           let pool = [];
           if (c.argType === 'type') {
             pool = TYPES.map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+          } else if (c.argType === 'object_type') {
+            pool = TYPES.filter(t => t.id !== 'decal').map(t => ({ value: t.id, desc: `${t.label} — ${t.desc}`, category: 'Type' }));
+          } else if (c.argType === 'decal_group') {
+            const dGroups = window.rtaDecalsAPI?.getGroups?.() || [];
+            pool = dGroups.map(g => ({
+              value: g.name,
+              desc: `Decal group${g.visible ? '' : ' (hidden)'}`,
+              category: 'Decal group',
+            }));
           } else if (c.argType === 'selected_group') {
             const ctx = getSelectedContext();
             if (ctx.ids.length && ctx.validGroups.length) {
@@ -628,14 +651,22 @@
       return api;
     }
 
-    function resolveTypeArg(raw) {
+    function requireDecals() {
+      const d = window.rtaDecalsAPI;
+      if (!d) throw new Error('3D Decals system is not initialized yet. Open the 3D tab first.');
+      return d;
+    }
+
+    function resolveTypeArg(raw, { allowDecal = true } = {}) {
       const t = String(raw || '').trim().toLowerCase();
-      if (!t) throw new Error('Specify a type: building, layout, asset, or foliage.');
+      const listStr = allowDecal ? 'building, layout, asset, foliage, or decal' : 'building, layout, asset, or foliage';
+      if (!t) throw new Error(`Specify a type: ${listStr}.`);
       if (['building', 'buildings', 'bldg'].includes(t)) return 'building';
       if (['layout', 'layouts', 'road', 'roads'].includes(t)) return 'layout';
       if (['asset', 'assets', 'object', 'objects'].includes(t)) return 'asset';
       if (['foliage', 'plant', 'plants', 'vegetation'].includes(t)) return 'foliage';
-      throw new Error(`Unknown type "${raw}". Use: building, layout, asset, or foliage.`);
+      if (allowDecal && ['decal', 'decals'].includes(t)) return 'decal';
+      throw new Error(`Unknown type "${raw}". Use: ${listStr}.`);
     }
 
     async function executeCommand(rawLine) {
@@ -653,16 +684,109 @@
       const rest = parts.slice(2).join(' ').trim();
 
       try {
+        // --- Dedicated Decals commands ---
+        if (verb === 'decals' || verb === 'decal') {
+          const d = requireDecals();
+          const sub2 = (parts[2] || '').toLowerCase();
+          const rest2 = parts.slice(3).join(' ').trim();
+          if (sub === 'show' || sub === 'unhide' || sub === 'view') {
+            if (sub2 === 'group') {
+              if (!rest2) throw new Error('Specify a decal group name (e.g. decals show group Road Markings).');
+              const res = d.setGroupVisible(rest2, true);
+              if (!res.matchedGroups.length) throw new Error(`No decal group matching "${rest2}".`);
+              printCmd(`Shown ${res.count} decal(s) in group "${res.matchedGroups.join(', ')}".`, 'ok');
+              return;
+            }
+            const n = d.setAllVisible(true);
+            printCmd(`Shown all 3D decals (${n} decal(s) visible).`, 'ok');
+            return;
+          }
+          if (sub === 'hide') {
+            if (sub2 === 'group') {
+              if (!rest2) throw new Error('Specify a decal group name (e.g. decals hide group Road Markings).');
+              const res = d.setGroupVisible(rest2, false);
+              if (!res.matchedGroups.length) throw new Error(`No decal group matching "${rest2}".`);
+              printCmd(`Hidden ${res.count} decal(s) in group "${res.matchedGroups.join(', ')}".`, 'ok');
+              return;
+            }
+            const n = d.setAllVisible(false);
+            printCmd(`Hidden all 3D decals (${n} decal(s) hidden).`, 'ok');
+            return;
+          }
+          if (sub === 'isolate') {
+            const api = window.rtaSceneAPI;
+            if (api?.current) await api.hideAll();
+            const n = d.setAllVisible(true);
+            printCmd(`Isolated 3D decals (${n} decal(s) visible; all buildings, layout, assets & foliage hidden).`, 'ok');
+            return;
+          }
+          if (sub === 'select') {
+            if (sub2 === 'none' || sub2 === 'clear') {
+              d.clearSelection();
+              printCmd('Cleared decal selection.', 'ok');
+              return;
+            }
+            const n = d.selectAll();
+            printCmd(`Selected all ${n} decal(s).`, 'ok');
+            return;
+          }
+          if (sub === 'delete' || sub === 'clear' || sub === 'remove') {
+            if (sub2 === 'group') {
+              if (!rest2) throw new Error('Specify a decal group name to delete.');
+              const res = d.deleteGroup(rest2);
+              if (!res.matchedGroups.length) throw new Error(`No decal group matching "${rest2}".`);
+              printCmd(`Deleted decal group "${res.matchedGroups.join(', ')}" (${res.count} decal(s), undoable via Ctrl+Z).`, 'warn');
+              return;
+            }
+            const n = d.deleteAll();
+            printCmd(n ? `Deleted all ${n} decal(s) (undoable via Ctrl+Z).` : 'No decals in scene to delete.', n ? 'warn' : '');
+            return;
+          }
+          if (sub === 'focus' || sub === 'zoom') {
+            const ok = d.focusDecals();
+            if (!ok) throw new Error('No visible decals in the scene to focus.');
+            printCmd('Focused 3D camera on visible decals.', 'ok');
+            return;
+          }
+          if (sub === 'editor' || sub === 'edit' || sub === 'open') {
+            d.openEditor();
+            printCmd('Opened 3D Decal Editor.', 'ok');
+            return;
+          }
+          if (sub === 'stats' || sub === 'info' || !sub) {
+            const st = d.getStats();
+            const grpStr = st.groups.length
+              ? st.groups.map(g => `${g.name}: ${g.count}${g.visible ? '' : ' (hidden)'}`).join(' · ')
+              : 'none';
+            printCmd(`Decals: ${st.total} (${st.visible} visible, ${st.hidden} hidden) · Groups (${st.groupCount}): ${grpStr}`, 'hi', 'Decals');
+            return;
+          }
+          throw new Error(`Unknown decals command "${sub}". Use: decals show | hide | isolate | show group <name> | hide group <name> | select all | delete all | delete group <name> | focus | editor | stats.`);
+        }
+
         // --- Visibility: show / view ---
         if (verb === 'show' || verb === 'view' || verb === 'unhide') {
+          if (sub === 'decals' || sub === 'decal') {
+            const d = requireDecals();
+            const n = d.setAllVisible(true);
+            printCmd(`Shown all 3D decals (${n} decal(s) visible).`, 'ok');
+            return;
+          }
           const api = requireScene();
           if (sub === 'all' || !sub) {
             const n = await api.unhideAll();
-            printCmd(`Shown all (${n} object(s) & foliage layers visible).`, 'ok');
+            window.rtaDecalsAPI?.setAllVisible?.(true);
+            printCmd(`Shown all (${n} object(s) & foliage layers + decals visible).`, 'ok');
             return;
           }
           if (sub === 'type') {
             const t = resolveTypeArg(rest);
+            if (t === 'decal') {
+              const d = requireDecals();
+              const n = d.setAllVisible(true);
+              printCmd(`Shown all 3D decals (${n} decal(s) visible).`, 'ok');
+              return;
+            }
             const n = await api.setTypeVisibility(t, true);
             printCmd(`Shown ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
             return;
@@ -673,15 +797,22 @@
             printCmd(`Shown ${n} object(s) in group "${rest}".`, 'ok');
             return;
           }
-          throw new Error(`Unknown show target "${sub}". Try: show type <type>, show group <group>, or show all.`);
+          throw new Error(`Unknown show target "${sub}". Try: show type <type>, show group <group>, show decals, or show all.`);
         }
 
         // --- Visibility: hide ---
         if (verb === 'hide') {
+          if (sub === 'decals' || sub === 'decal') {
+            const d = requireDecals();
+            const n = d.setAllVisible(false);
+            printCmd(`Hidden all 3D decals (${n} decal(s) hidden).`, 'ok');
+            return;
+          }
           const api = requireScene();
           if (sub === 'all') {
             const n = await api.hideAll();
-            printCmd(`Hidden all (${n} object(s) & foliage layers hidden).`, 'ok');
+            window.rtaDecalsAPI?.setAllVisible?.(false);
+            printCmd(`Hidden all (${n} object(s), foliage & decals hidden).`, 'ok');
             return;
           }
           if (sub === 'selected' || sub === 'sel') {
@@ -691,6 +822,12 @@
           }
           if (sub === 'type') {
             const t = resolveTypeArg(rest);
+            if (t === 'decal') {
+              const d = requireDecals();
+              const n = d.setAllVisible(false);
+              printCmd(`Hidden all 3D decals (${n} decal(s) hidden).`, 'ok');
+              return;
+            }
             const n = await api.setTypeVisibility(t, false);
             printCmd(`Hidden ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
             return;
@@ -701,34 +838,62 @@
             printCmd(`Hidden ${n} object(s) in group "${rest}".`, 'ok');
             return;
           }
-          throw new Error(`Unknown hide target "${sub}". Try: hide type <type>, hide group <group>, hide all, or hide selected.`);
+          throw new Error(`Unknown hide target "${sub}". Try: hide type <type>, hide group <group>, hide decals, hide all, or hide selected.`);
         }
 
         // --- Visibility: isolate ---
         if (verb === 'isolate') {
+          if (sub === 'decals' || sub === 'decal') {
+            const d = requireDecals();
+            const api = window.rtaSceneAPI;
+            if (api?.current) await api.hideAll();
+            const n = d.setAllVisible(true);
+            printCmd(`Isolated 3D decals (${n} decal(s) visible; all buildings, layout, assets & foliage hidden).`, 'ok');
+            return;
+          }
           const api = requireScene();
           if (sub === 'type') {
             const t = resolveTypeArg(rest);
             await api.hideAll();
+            window.rtaDecalsAPI?.setAllVisible?.(false);
+            if (t === 'decal') {
+              const d = requireDecals();
+              const n = d.setAllVisible(true);
+              printCmd(`Isolated 3D decals (${n} decal(s) visible; all buildings, layout, assets & foliage hidden).`, 'ok');
+              return;
+            }
             const n = await api.setTypeVisibility(t, true);
-            printCmd(`Isolated ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
+            printCmd(`Isolated ${n} ${api.roleNames?.[t] || t} object(s) (other types, foliage & decals hidden).`, 'ok');
             return;
           }
           if (sub === 'group') {
             if (!rest) throw new Error('Specify a group name (e.g. isolate group main_building).');
             await api.hideAll();
+            window.rtaDecalsAPI?.setAllVisible?.(false);
             const n = await api.setGroupVisibility(rest, true);
-            printCmd(`Isolated ${n} object(s) in group "${rest}".`, 'ok');
+            printCmd(`Isolated ${n} object(s) in group "${rest}" (other objects, foliage & decals hidden).`, 'ok');
             return;
           }
-          throw new Error('Use: isolate type <type> or isolate group <group>.');
+          throw new Error('Use: isolate type <type>, isolate group <group>, or isolate decals.');
         }
 
         // --- Delete ---
         if (verb === 'delete' || verb === 'remove' || verb === 'del') {
+          if (sub === 'decals' || sub === 'decal') {
+            const d = requireDecals();
+            const n = d.deleteAll();
+            printCmd(n ? `Deleted all ${n} decal(s) (undoable via Ctrl+Z).` : 'No decals found to delete.', n ? 'warn' : '');
+            return;
+          }
           const api = requireScene();
           if (sub === 'type') {
             const t = resolveTypeArg(rest);
+            if (t === 'decal') {
+              const d = requireDecals();
+              const n = d.deleteAll();
+              printCmd(n ? `Deleted all ${n} decal(s) (undoable via Ctrl+Z).` : 'No decals found to delete.', n ? 'warn' : '');
+              return;
+            }
             const n = await api.deleteByType(t);
             printCmd(n ? `Deleted ${n} ${api.roleNames?.[t] || t} object(s) (in session trash — run "undo" or Ctrl+Z to restore).` : `No ${t} objects found to delete.`, n ? 'warn' : '');
             return;
@@ -739,7 +904,7 @@
             printCmd(n ? `Deleted ${n} object(s) in group "${rest}" (in session trash — run "undo" or Ctrl+Z to restore).` : `No objects found in group "${rest}".`, n ? 'warn' : '');
             return;
           }
-          throw new Error('Use: delete type <type> or delete group <group>.');
+          throw new Error('Use: delete type <type>, delete group <group>, or delete decals.');
         }
 
         // --- Quality ---
@@ -764,6 +929,12 @@
 
         // --- Selection ---
         if (verb === 'select') {
+          if (sub === 'decals' || sub === 'decal') {
+            const d = requireDecals();
+            const n = d.selectAll();
+            printCmd(`Selected all ${n} decal(s).`, 'ok');
+            return;
+          }
           const api = requireScene();
           if (sub === 'all') {
             const n = api.selectAll();
@@ -782,6 +953,12 @@
           }
           if (sub === 'type') {
             const t = resolveTypeArg(rest);
+            if (t === 'decal') {
+              const d = requireDecals();
+              const n = d.selectAll();
+              printCmd(`Selected all ${n} decal(s).`, 'ok');
+              return;
+            }
             const n = api.selectByType(t);
             printCmd(`Selected ${n} ${api.roleNames?.[t] || t} object(s).`, 'ok');
             return;
@@ -792,7 +969,7 @@
             printCmd(`Selected ${n} object(s) in group "${rest}".`, 'ok');
             return;
           }
-          throw new Error('Use: select all | none | invert | type <type> | group <group>.');
+          throw new Error('Use: select all | none | invert | type <type> | group <group> | decals.');
         }
 
         // --- Camera Focus & Search ---
@@ -870,7 +1047,7 @@
             throw new Error('Selected item(s) are Foliage scatter layers whose type cannot be changed. Select scene object(s) instead.');
           }
           const targetArg = parts.slice(1).join(' ').trim();
-          const newType = resolveTypeArg(targetArg);
+          const newType = resolveTypeArg(targetArg, { allowDecal: false });
           const res = await api.changeSelectedType(newType);
           if (!res?.count) {
             throw new Error('No selected object could change type.');
@@ -971,8 +1148,10 @@
           }
           if (fol.length) byType.foliage = (byType.foliage || 0) + fol.length;
           const summary = Object.entries(byType).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'none';
+          const dSt = window.rtaDecalsAPI?.getStats?.();
+          const decTxt = dSt ? ` · Decals: ${dSt.total} (${dSt.visible} visible)` : '';
           const q = (window.__rta3DQuality || 'medium').toUpperCase();
-          printCmd(`Objects: ${layers.length} (${vis} visible, ${hid} hidden) · Foliage: ${fol.length} · Types: ${summary} · Quality: ${q} · Trash: ${api?.deletedCount || 0}`, 'hi', 'Stats');
+          printCmd(`Objects: ${layers.length} (${vis} visible, ${hid} hidden) · Foliage: ${fol.length}${decTxt} · Types: ${summary} · Quality: ${q} · Trash: ${api?.deletedCount || 0}`, 'hi', 'Stats');
           return;
         }
 
