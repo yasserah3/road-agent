@@ -701,16 +701,19 @@
           if (snap.decals) window.rtaDecalsAPI?.restoreVisibility?.(snap.decals);
           else window.rtaDecalsAPI?.setAllVisible?.(true);
         }
+        api.refreshLayerWindow?.();
         printCmd('Exited isolate mode — restored pre-isolate visibility (objects, foliage & decals).', 'ok');
         return;
       }
       if (api?.current) await api.unhideAll?.();
       if (snap?.decals) window.rtaDecalsAPI?.restoreVisibility?.(snap.decals);
       else window.rtaDecalsAPI?.setAllVisible?.(true);
+      api?.refreshLayerWindow?.();
       printCmd('Exited isolate mode — all objects, foliage & decals visible.', 'ok');
     }
     window.rtaIsIsolated = () => !!isolateSnapshot;
     window.rtaExitIsolateMode = exitIsolateMode;
+    window.rtaClearIsolateState = () => { isolateSnapshot = null; };
 
     async function executeCommand(rawLine) {
       const line = String(rawLine || '').trim();
@@ -769,8 +772,9 @@
           if (sub === 'isolate') {
             capturePreIsolate();
             const api = window.rtaSceneAPI;
-            if (api?.current) await api.hideAll({ persist: false });
+            if (api?.current) await api.hideAll({ persist: false, resetListView: true });
             const n = d.setAllVisible(true);
+            api?.refreshLayerWindow?.();
             printCmd(`Isolated 3D decals (${n} decal(s) visible; run "unisolate" or "isolate exit" to restore).`, 'ok');
             return;
           }
@@ -902,8 +906,9 @@
             const d = requireDecals();
             capturePreIsolate();
             const api = window.rtaSceneAPI;
-            if (api?.current) await api.hideAll({ persist: false });
+            if (api?.current) await api.hideAll({ persist: false, resetListView: true });
             const n = d.setAllVisible(true);
+            api?.refreshLayerWindow?.();
             printCmd(`Isolated 3D decals (${n} decal(s) visible; run "unisolate" or "isolate exit" to restore).`, 'ok');
             return;
           }
@@ -911,36 +916,49 @@
           if (sub === 'selected' || sub === 'sel') {
             const ctx = getSelectedContext();
             if (!ctx.ids.length) throw new Error('Select one or more objects first to isolate.');
-            const layerIds = ctx.ids.filter(id => !id.startsWith('foliage:'));
-            const foliageIds = ctx.ids.filter(id => id.startsWith('foliage:')).map(id => id.slice(8));
+            const keepIds = [...ctx.ids];
+            const layerIds = keepIds.filter(id => !id.startsWith('foliage:'));
+            const foliageIds = keepIds.filter(id => id.startsWith('foliage:')).map(id => id.slice(8));
             capturePreIsolate();
-            await api.hideAll({ persist: false });
+            await api.hideAll({ persist: false, resetListView: true });
             window.rtaDecalsAPI?.setAllVisible?.(false);
-            const n = await api.setVisibilityFast(layerIds, true, foliageIds, { persist: false });
+            const n = await api.setVisibilityFast(layerIds, true, foliageIds, { persist: false, resetListView: true });
+            api.selectIds?.(keepIds);
             printCmd(`Isolated ${n} selected object(s) (run "unisolate" or "isolate exit" to restore).`, 'ok');
             return;
           }
           if (sub === 'type') {
             const t = resolveTypeArg(rest);
-            capturePreIsolate();
-            await api.hideAll({ persist: false });
-            window.rtaDecalsAPI?.setAllVisible?.(false);
             if (t === 'decal') {
               const d = requireDecals();
+              capturePreIsolate();
+              await api.hideAll({ persist: false, resetListView: true });
               const n = d.setAllVisible(true);
+              api.refreshLayerWindow?.();
               printCmd(`Isolated 3D decals (${n} decal(s) visible; run "unisolate" or "isolate exit" to restore).`, 'ok');
               return;
             }
-            const n = await api.setTypeVisibility(t, true, { persist: false });
+            const m = api.matchLayersByType?.(t);
+            if (m && !(m.layerIds.length + m.foliageIds.length)) {
+              throw new Error(`No ${api.roleNames?.[t] || t} objects found to isolate.`);
+            }
+            capturePreIsolate();
+            await api.hideAll({ persist: false, resetListView: true });
+            window.rtaDecalsAPI?.setAllVisible?.(false);
+            const n = await api.setTypeVisibility(t, true, { persist: false, resetListView: true });
             printCmd(`Isolated ${n} ${api.roleNames?.[t] || t} object(s) (run "unisolate" or "isolate exit" to restore).`, 'ok');
             return;
           }
           if (sub === 'group') {
             if (!rest) throw new Error('Specify a group name (e.g. isolate group main_building).');
+            const m = api.matchLayersByGroup?.(rest);
+            if (m && !(m.layerIds.length + m.foliageIds.length)) {
+              throw new Error(`No objects found in group "${rest}" to isolate.`);
+            }
             capturePreIsolate();
-            await api.hideAll({ persist: false });
+            await api.hideAll({ persist: false, resetListView: true });
             window.rtaDecalsAPI?.setAllVisible?.(false);
-            const n = await api.setGroupVisibility(rest, true, { persist: false });
+            const n = await api.setGroupVisibility(rest, true, { persist: false, resetListView: true });
             printCmd(`Isolated ${n} object(s) in group "${rest}" (run "unisolate" or "isolate exit" to restore).`, 'ok');
             return;
           }

@@ -4635,7 +4635,7 @@ window.importedSceneIslands=(sceneId,key,frame)=>{if(!world||!importedScene?.id|
 let plantsRefresh=0;
 function refreshPlants(){clearTimeout(plantsRefresh);plantsRefresh=setTimeout(()=>{
   if(!world||!plants)return;
-  if(importedScene?.id){plants.clear();plants.importedScene(world,importedScene.id).then(()=>{for(const g of importedScene?.foliage||[])if(g.material_override?.enabled)plants?.applyMaterialOverride?.(g.object_id,g.material_override);}).catch(e=>note('Plants not added: '+e.message,true));}
+  if(importedScene?.id){plants.clear();plants.importedScene(world,importedScene.id).then(()=>{const fol=importedScene?.foliage||[];const anyVis=fol.some(g=>g.visible!==false);if(window.rtaIsIsolated?.()&&!anyVis)plants?.setAllVisibility?.(false);for(const g of fol){if(g.visible===false&&g.object_id)plants?.setObjectVisibility?.(g.object_id,false);if(g.material_override?.enabled)plants?.applyMaterialOverride?.(g.object_id,g.material_override);}}).catch(e=>note('Plants not added: '+e.message,true));}
   else if(!roadPreview)plants.optimiseWorld(world).catch(e=>console.warn('Plants:',e));
 },400);}
 addEventListener('plants-changed',refreshPlants);

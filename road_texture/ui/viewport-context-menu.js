@@ -269,6 +269,9 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
       items.push({ icon: '⬅', label: 'Left view', meta: 'Selected', action: () => focusView('left', selIds) });
       items.push({ icon: '➡', label: 'Right view', meta: 'Selected', action: () => focusView('right', selIds) });
     } else {
+      if (window.rtaIsIsolated?.()) {
+        items.push({ icon: '↩', label: 'Exit isolate mode', meta: 'Restore', action: () => window.rtaExitIsolateMode?.() });
+      }
       items.push({ icon: '👁', label: 'Unhide all objects', meta: 'Instant', disabled: !hasSceneDoc, action: () => api?.unhideAll?.() });
       items.push({ icon: '🚫', label: 'Hide all objects', meta: 'Instant', disabled: !hasSceneDoc, action: () => api?.hideAll?.() });
       items.push({
