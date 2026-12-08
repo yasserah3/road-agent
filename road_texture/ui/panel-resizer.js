@@ -15,6 +15,9 @@ function injectResizerStyles() {
     .rta-rsz {
       position: absolute; z-index: 35; transition: background 140ms ease, box-shadow 140ms ease;
     }
+    .rta-rsz.rta-rsz-fixed {
+      position: fixed; z-index: 60;
+    }
     .rta-rsz-r { top: 0; bottom: 0; right: -3px; width: 7px; cursor: ${SVG_CUR_H}; }
     .rta-rsz-l { top: 0; bottom: 0; left: -3px; width: 7px; cursor: ${SVG_CUR_H}; }
     .rta-rsz-t { left: 0; right: 0; top: -3px; height: 7px; cursor: ${SVG_CUR_V}; }
@@ -31,15 +34,94 @@ function injectResizerStyles() {
   document.head.appendChild(st);
 }
 
-export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = null, gridTarget = null, gridProp = null, gridIndex = 0 } = {}) {
-  if (!el || el.querySelector(`:scope > .rta-rsz-${edge}`)) return;
+const FIXED_SYNCERS = new Set();
+let FIXED_OBSERVERS_READY = false;
+let FIXED_RAF = 0;
+
+function scheduleSyncAllFixed() {
+  if (FIXED_RAF) return;
+  FIXED_RAF = requestAnimationFrame(() => {
+    FIXED_RAF = 0;
+    for (const fn of FIXED_SYNCERS) fn();
+  });
+}
+
+function ensureFixedObservers() {
+  if (FIXED_OBSERVERS_READY) return;
+  FIXED_OBSERVERS_READY = true;
+  window.addEventListener('resize', scheduleSyncAllFixed);
+  window.addEventListener('scroll', scheduleSyncAllFixed, true);
+  const mo = new MutationObserver(scheduleSyncAllFixed);
+  mo.observe(document.body, {
+    attributes: true,
+    attributeFilter: ['hidden', 'style', 'class'],
+    subtree: true,
+    childList: true,
+  });
+}
+
+export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = null, gridTarget = null, gridProp = null, gridIndex = 0, fixed = false } = {}) {
+  if (!el) return;
+  if (!fixed && el.querySelector(`:scope > .rta-rsz-${edge}`)) return;
+  if (fixed && el.dataset[`rtaRsz_${edge}`]) return;
   injectResizerStyles();
-  if (getComputedStyle(el).position === 'static') el.classList.add('rta-rsz-host');
 
   const h = document.createElement('div');
-  h.className = `rta-rsz rta-rsz-${edge}`;
+  h.className = `rta-rsz rta-rsz-${edge}${fixed ? ' rta-rsz-fixed' : ''}`;
   h.title = 'Drag border to resize';
-  el.appendChild(h);
+
+  if (fixed) {
+    el.dataset[`rtaRsz_${edge}`] = '1';
+    document.body.appendChild(h);
+    const syncFixedPos = () => {
+      if (!el.isConnected) {
+        FIXED_SYNCERS.delete(syncFixedPos);
+        ro.disconnect();
+        h.remove();
+        return;
+      }
+      if (el.closest('[hidden]') || getComputedStyle(el).display === 'none') {
+        h.style.display = 'none';
+        return;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) {
+        h.style.display = 'none';
+        return;
+      }
+      h.style.display = 'block';
+      if (edge === 'r') {
+        h.style.left = `${Math.round(r.right - 2)}px`;
+        h.style.top = `${Math.round(r.top)}px`;
+        h.style.width = '8px';
+        h.style.height = `${Math.round(r.height)}px`;
+      } else if (edge === 'l') {
+        h.style.left = `${Math.round(r.left - 6)}px`;
+        h.style.top = `${Math.round(r.top)}px`;
+        h.style.width = '8px';
+        h.style.height = `${Math.round(r.height)}px`;
+      } else if (edge === 't') {
+        h.style.left = `${Math.round(r.left)}px`;
+        h.style.top = `${Math.round(r.top - 6)}px`;
+        h.style.width = `${Math.round(r.width)}px`;
+        h.style.height = '8px';
+      } else if (edge === 'b') {
+        h.style.left = `${Math.round(r.left)}px`;
+        h.style.top = `${Math.round(r.bottom - 2)}px`;
+        h.style.width = `${Math.round(r.width)}px`;
+        h.style.height = '8px';
+      }
+    };
+    const ro = new ResizeObserver(scheduleSyncAllFixed);
+    ro.observe(el);
+    if (gridTarget) ro.observe(gridTarget);
+    FIXED_SYNCERS.add(syncFixedPos);
+    ensureFixedObservers();
+    syncFixedPos();
+  } else {
+    if (getComputedStyle(el).position === 'static') el.classList.add('rta-rsz-host');
+    el.appendChild(h);
+  }
 
   h.addEventListener('pointerdown', e => {
     e.preventDefault();
@@ -62,6 +144,7 @@ export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = 
 
     let rafResize = 0;
     const notifyResize = () => {
+      scheduleSyncAllFixed();
       if (rafResize) return;
       rafResize = requestAnimationFrame(() => {
         rafResize = 0;
@@ -127,6 +210,7 @@ export function attachResizeHandle(el, edge, { min = 180, max = 720, onResize = 
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       if (rafResize) { cancelAnimationFrame(rafResize); rafResize = 0; }
+      scheduleSyncAllFixed();
       window.dispatchEvent(new Event('resize'));
       if (onResize) onResize();
     };
@@ -139,32 +223,32 @@ function wireSystemResizers() {
   injectResizerStyles();
   const ws = document.querySelector('.workspace');
   // Main app left & right sidebars across Train, Generate, 3D, Dynamic Creation, Layout
-  // Resize the actual .workspace CSS Grid columns so the center 3D/2D viewport resizes cleanly without overlap!
+  // Use fixed viewport-aligned border handles so scrolling inside a tall sidebar never hides the resizer!
   document.querySelectorAll('.tabpane > aside.left').forEach(aside => {
-    attachResizeHandle(aside, 'r', { min: 220, max: 620, gridTarget: ws, gridProp: 'cols', gridIndex: 0 });
+    attachResizeHandle(aside, 'r', { min: 220, max: 620, gridTarget: ws, gridProp: 'cols', gridIndex: 0, fixed: true });
   });
   document.querySelectorAll('.tabpane > aside.right').forEach(aside => {
-    attachResizeHandle(aside, 'l', { min: 220, max: 620, gridTarget: ws, gridProp: 'cols', gridIndex: 2 });
+    attachResizeHandle(aside, 'l', { min: 220, max: 620, gridTarget: ws, gridProp: 'cols', gridIndex: 2, fixed: true });
   });
   const bottomBar = document.querySelector('.workspace > .bottom');
   if (bottomBar) {
-    attachResizeHandle(bottomBar, 't', { min: 110, max: 420, gridTarget: ws, gridProp: 'rows', gridIndex: 1 });
+    attachResizeHandle(bottomBar, 't', { min: 110, max: 420, gridTarget: ws, gridProp: 'rows', gridIndex: 1, fixed: true });
   }
 
   // Video Edit docks & bottom section
   const veLeft = document.querySelector('#pane-videoedit [data-zone="left"]');
   const veRight = document.querySelector('#pane-videoedit [data-zone="right"]');
   const veBottom = document.querySelector('#pane-videoedit [data-zone="bottom"]');
-  if (veLeft) attachResizeHandle(veLeft, 'r', { min: 200, max: 520 });
-  if (veRight) attachResizeHandle(veRight, 'l', { min: 200, max: 520 });
-  if (veBottom) attachResizeHandle(veBottom, 't', { min: 190, max: 560 });
+  if (veLeft) attachResizeHandle(veLeft, 'r', { min: 200, max: 520, fixed: true });
+  if (veRight) attachResizeHandle(veRight, 'l', { min: 200, max: 520, fixed: true });
+  if (veBottom) attachResizeHandle(veBottom, 't', { min: 190, max: 560, fixed: true });
 
   // Image Edit sidebars
   const ieSides = document.querySelectorAll('#pane-imageedit .ie-side');
-  if (ieSides[0]) attachResizeHandle(ieSides[0], 'r', { min: 190, max: 460 });
-  if (ieSides[1]) attachResizeHandle(ieSides[1], 'l', { min: 190, max: 460 });
+  if (ieSides[0]) attachResizeHandle(ieSides[0], 'r', { min: 190, max: 460, fixed: true });
+  if (ieSides[1]) attachResizeHandle(ieSides[1], 'l', { min: 190, max: 460, fixed: true });
 
-  // Observe dynamically created floating windows (.rs-float-win, .rs-pop, .hem-card)
+  // Observe dynamically created floating windows (.rs-float-win, .rs-pop)
   const obs = new MutationObserver(muts => {
     for (const m of muts) {
       for (const n of m.addedNodes) {

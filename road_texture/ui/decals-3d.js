@@ -153,6 +153,19 @@ function ensureDecals3DStyles() {
       font-size: 12px;
       cursor: grab;
     }
+    #sceneDecals3DPanel .d3d-group.is-selected {
+      background: rgba(34, 167, 224, 0.16);
+      border-color: #22a7e0;
+    }
+    #sceneDecals3DPanel .d3d-group-sel {
+      flex: 1 1 20px;
+      min-width: 18px;
+      min-height: 22px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
     #sceneDecals3DPanel .d3d-row.dragging,
     #sceneDecals3DPanel .d3d-group.dragging {
       opacity: 0.42;
@@ -1434,12 +1447,44 @@ export function createSceneDecals3D(THREE, {
       return;
     }
 
+    const selectGroupElements = (targetGrp, { additive = false } = {}) => {
+      const members = entries.filter(x => x.groupId === targetGrp.id);
+      const visMembers = targetGrp.visible === false ? [] : members.filter(x => isEntryVisible(x));
+      if (!visMembers.length) {
+        status(members.length ? `Group “${targetGrp.name}” has no visible decals to select.` : `Group “${targetGrp.name}” is empty.`);
+        return;
+      }
+      if (additive) {
+        const allAlreadySelected = visMembers.every(x => selectedIds.has(x.id));
+        if (allAlreadySelected) {
+          for (const x of visMembers) selectedIds.delete(x.id);
+          if (selectedId && !selectedIds.has(selectedId)) selectedId = selectedIds.size ? [...selectedIds][0] : null;
+        } else {
+          for (const x of visMembers) selectedIds.add(x.id);
+          selectedId = selectedId || visMembers[0].id;
+        }
+      } else {
+        selectedIds = new Set(visMembers.map(x => x.id));
+        selectedId = visMembers[0].id;
+      }
+      attachGizmoToSelected();
+      renderList();
+      renderInspector();
+      status(selectedIds.size
+        ? `Selected ${selectedIds.size} decal${selectedIds.size === 1 ? '' : 's'} from group “${targetGrp.name}”.`
+        : 'Selection cleared.');
+    };
+
     for (const grp of groups) {
+      const grpChildren = entries.filter(x => x.groupId === grp.id);
+      const grpVisChildren = grp.visible === false ? [] : grpChildren.filter(x => isEntryVisible(x));
+      const grpAllSelected = grpVisChildren.length > 0 && grpVisChildren.every(x => selectedIds.has(x.id));
+
       const hdr = document.createElement('div');
-      hdr.className = 'd3d-group';
+      hdr.className = `d3d-group${grpAllSelected ? ' is-selected' : ''}`;
       hdr.dataset.groupId = grp.id;
       hdr.draggable = true;
-      hdr.title = 'Drop decal layers here to group · Drag group header to reorder groups';
+      hdr.title = 'Double-click beside name to select all decals in group · Drop decal layers here to group · Drag header to reorder';
 
       hdr.addEventListener('dragstart', e => {
         if (e.target.closest('button, input')) { e.preventDefault(); return; }
@@ -1528,12 +1573,36 @@ export function createSceneDecals3D(THREE, {
       const nameIn = document.createElement('input');
       nameIn.type = 'text';
       nameIn.className = 'd3d-name-input';
-      nameIn.style.cssText = 'background:transparent;border-color:transparent;font-weight:600';
+      const syncNameWidth = () => {
+        const len = Math.max(4, Math.min(22, (nameIn.value || '').length + 1));
+        nameIn.style.width = `${len}ch`;
+      };
+      nameIn.style.cssText = 'flex:0 1 auto;min-width:32px;max-width:100%;background:transparent;border-color:transparent;font-weight:600';
       nameIn.value = grp.name || 'Decal group';
+      syncNameWidth();
       nameIn.ariaLabel = 'Group name';
       nameIn.onfocus = () => { nameIn.style.borderColor = '#38bdf8'; nameIn.style.background = 'rgba(0,0,0,0.35)'; };
       nameIn.onblur = () => { nameIn.style.borderColor = 'transparent'; nameIn.style.background = 'transparent'; };
-      nameIn.oninput = () => { grp.name = nameIn.value.trim() || 'Decal group'; saveState(); renderInspector(); };
+      nameIn.oninput = () => { grp.name = nameIn.value.trim() || 'Decal group'; syncNameWidth(); saveState(); renderInspector(); };
+
+      const selectZone = document.createElement('span');
+      selectZone.className = 'd3d-group-sel';
+      selectZone.dataset.groupSelect = grp.id;
+      selectZone.title = 'Double-click to select all decals in this group (Shift+double-click to add)';
+      if (grpChildren.length > 0) {
+        const cntBadge = document.createElement('span');
+        cntBadge.className = 'd3d-badge';
+        cntBadge.textContent = `${grpChildren.length}`;
+        selectZone.append(cntBadge);
+      }
+
+      const onGroupDblSelect = e => {
+        if (e.target.closest('button, input')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        selectGroupElements(grp, { additive: e.shiftKey });
+      };
+      hdr.ondblclick = onGroupDblSelect;
 
       const dupBtn = document.createElement('button');
       dupBtn.type = 'button';
@@ -1593,10 +1662,10 @@ export function createSceneDecals3D(THREE, {
         openDeleteGroupPrompt(grp);
       };
 
-      hdr.append(foldBtn, eyeBtn, folderIcon, nameIn, dupBtn, delBtn);
+      hdr.append(foldBtn, eyeBtn, folderIcon, nameIn, selectZone, dupBtn, delBtn);
       box.append(hdr);
       if (!grp.collapsed) {
-        for (const e of entries.filter(x => x.groupId === grp.id)) {
+        for (const e of grpChildren) {
           box.append(makeLayerRow(e, true));
         }
       }
