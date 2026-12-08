@@ -326,7 +326,9 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   card.append(buttons);list.append(card);
  }
  const layerWindow=createSceneLayerWindow({
-  onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();},onFrame:frameLayer,
+  onSelect:(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();},
+  onDeselect:(id)=>{layerWindow.deselect(id);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();},
+  onFrame:frameLayer,
   onVisibility:async(id,visible)=>{await setVisibilityFast([id],visible,[]);},
   onFoliageVisibility:async(gid,visible)=>{await setVisibilityFast([],visible,[gid]);},
   onFoliageOptimize:async g=>{const entries=await plantEntries();const plant=entries.get(g.id);optimise({id:g.object_id,name:g.name,content_revision:plant?.content_revision,lod:plant?.lod,height_m:plant?.height_m},`${(g.count||0).toLocaleString('en-US')} copies in the scene`);},
@@ -642,14 +644,15 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const normType=r=>{const s=String(r||'').toLowerCase().trim();if(s==='street'||s==='streets'||s==='layout'||s==='layouts')return 'layout';if(s==='building'||s==='buildings')return 'building';if(s==='asset'||s==='assets')return 'asset';if(s==='foliage'||s==='plant'||s==='plants')return 'foliage';return s;};
  const normGroupKey=g=>String(g||'').toLowerCase().trim().replace(/[\s-]+/g,'_');
  const select=(id,shift=false)=>{layerWindow.select(id,{shift});selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();};
+ const deselect=(id)=>{const removed=layerWindow.deselect(id);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();return removed;};
  const selectIds=ids=>{layerWindow.setSelection(ids||[]);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();};
  const clearSelection=()=>{layerWindow.clearSelection();selectedLayer=null;window.syncSceneTransformGizmo?.();};
- const setTransformBtn=mode=>{panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.stMode===mode)));};
+ const setTransformBtn=mode=>panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.stMode===mode)));
  panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>{b.onclick=()=>{const m=b.dataset.stMode;setTransformBtn(m);window.setSceneTransformMode?.(m);};});
  const applyLayerEdit=(lid,patch,opts)=>{const lyr=current?.layers?.find(l=>l.id===lid);if(lyr)applySingleLayerEdit(lyr,patch,opts);};
 
  // Ultra-fast visibility toggle: flips Three.js node.visible in <1ms + 1 lightweight batch persist (zero GLB reload!)
- async function setVisibilityFast(layerIds=[],visible=true,foliageIds=[]){
+ async function setVisibilityFast(layerIds=[],visible=true,foliageIds=[],opts={}){
   if(!current?.id)return 0;
   const vis=!!visible;
   const lMap=new Map(),fObjMap=new Map(),fIdMap=new Map();
@@ -664,8 +667,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    const g=(current.foliage||[]).find(x=>x.id===fid);
    if(g){g.visible=vis;fIdMap.set(fid,vis);if(g.object_id)fObjMap.set(g.object_id,vis);}
   }
-  if(!lMap.size&&!fIdMap.size)return 0;
-  const missing=window.applySceneLayersVisibilityFast?.(lMap,fObjMap)||[];
+  if(!lMap.size&&!fIdMap.size&&opts.allFoliage===undefined)return 0;
+  const missing=window.applySceneLayersVisibilityFast?.(lMap,fObjMap,opts)||[];
   layerWindow.batchUpdateVisibility(lMap,fIdMap);
   if(fIdMap.size)renderPlants();
   // If unhiding objects that weren't in the initial GLB (were saved hidden), stream them in cleanly
@@ -675,20 +678,23 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     if(lyr)await window.applySceneLayerPatch?.(lyr,null,{visibilityOnly:true});
    }
   }
-  const sid=current.id;
-  post('/api/imported-scenes/'+sid+'/layers/batch',{
-   ids:[...lMap.keys()],
-   patch:lMap.size?{visible:vis}:{},
-   foliage_ids:[...fIdMap.keys()],
-   ...(fIdMap.size?{foliage_visible:vis}:{})
-  }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;}).catch(e=>status(e.message));
+  if(lMap.size||fIdMap.size){
+   const sid=current.id;
+   post('/api/imported-scenes/'+sid+'/layers/batch',{
+    ids:[...lMap.keys()],
+    patch:lMap.size?{visible:vis}:{},
+    foliage_ids:[...fIdMap.keys()],
+    ...(fIdMap.size?{foliage_visible:vis}:{})
+   }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;}).catch(e=>status(e.message));
+  }
   return lMap.size+fIdMap.size;
  }
 
  const matchLayersByType=type=>{
   const t=normType(type);
-  if(t==='foliage')return {layerIds:[],foliageIds:(current?.foliage||[]).map(g=>g.id)};
-  return {layerIds:(current?.layers||[]).filter(l=>normType(l.role)===t).map(l=>l.id),foliageIds:[]};
+  const layerIds=(current?.layers||[]).filter(l=>normType(l.role)===t).map(l=>l.id);
+  const foliageIds=t==='foliage'?(current?.foliage||[]).map(g=>g.id):[];
+  return {layerIds,foliageIds};
  };
  const matchLayersByGroup=group=>{
   const gk=normGroupKey(group);
@@ -698,9 +704,10 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  };
 
  async function setTypeVisibility(type,visible){
-  const {layerIds,foliageIds}=matchLayersByType(type);
-  const n=await setVisibilityFast(layerIds,visible,foliageIds);
-  if(n)status(`${visible?'Shown':'Hidden'} ${n} ${roleNames[normType(type)]||type} object(s).`);
+  const t=normType(type);
+  const {layerIds,foliageIds}=matchLayersByType(t);
+  const n=await setVisibilityFast(layerIds,visible,foliageIds,t==='foliage'?{allFoliage:!!visible}:{});
+  if(n)status(`${visible?'Shown':'Hidden'} ${n} ${roleNames[t]||t} object(s).`);
   return n;
  }
  async function setGroupVisibility(group,visible){
@@ -712,15 +719,17 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  async function hideAll(){
   const layerIds=(current?.layers||[]).map(l=>l.id);
   const foliageIds=(current?.foliage||[]).map(g=>g.id);
-  const n=await setVisibilityFast(layerIds,false,foliageIds);
-  if(n)status(`Hidden all ${n} object(s).`);
+  const n=await setVisibilityFast(layerIds,false,foliageIds,{allFoliage:false});
+  window.rtaDecalsAPI?.setAllVisible?.(false);
+  if(n)status(`Hidden all ${n} object(s), foliage & decals.`);
   return n;
  }
  async function unhideAll(){
   const layerIds=(current?.layers||[]).map(l=>l.id);
   const foliageIds=(current?.foliage||[]).map(g=>g.id);
-  const n=await setVisibilityFast(layerIds,true,foliageIds);
-  if(n)status(`Unhid all ${n} object(s).`);
+  const n=await setVisibilityFast(layerIds,true,foliageIds,{allFoliage:true});
+  window.rtaDecalsAPI?.setAllVisible?.(true);
+  if(n)status(`Unhid all ${n} object(s), foliage & decals.`);
   return n;
  }
  async function hideSelected(){
@@ -941,7 +950,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  $('retryImportedSceneServer').onclick=connect;connect();
  const api={
   open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},
-  select,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
+  select,deselect,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,
   selectAll,invertSelection,selectByType,selectByGroup,
   moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,

@@ -337,6 +337,12 @@ export function createSceneDecals3D(THREE, {
       selectedId = id;
     }
   }
+  function deselectDecal(id) {
+    if (!id || !selectedIds.has(id)) return false;
+    selectedIds.delete(id);
+    if (selectedId === id) selectedId = selectedIds.size ? [...selectedIds][selectedIds.size - 1] : null;
+    return true;
+  }
   let mode = 'single'; // 'single' | 'array'
   let gizmoMode = 'select'; // 'select' | 'translate' | 'rotate'
   let placing = false;
@@ -1454,19 +1460,34 @@ export function createSceneDecals3D(THREE, {
             return;
           }
         }
-        // Click a placed decal in 3D viewport to select it and attach Move/Rotate gizmo
-        if (group.children.length && camera) {
+        // Click a placed decal in 3D viewport to select (or Alt+click to deselect)
+        if (group.visible && group.children.length && camera) {
           const ray = new THREE.Raycaster();
           ray.setFromCamera(ndc, camera);
-          const hit = ray.intersectObject(group, true)[0];
+          const hit = ray.intersectObject(group, true).find(h => {
+            if (!h.object?.userData?.decalEntryId) return false;
+            for (let cur = h.object; cur; cur = cur.parent) if (cur.visible === false) return false;
+            return true;
+          });
           if (hit?.object?.userData?.decalEntryId) {
-            selectDecal(hit.object.userData.decalEntryId, e.shiftKey);
-            attachGizmoToSelected();
-            renderList();
-            renderInspector();
-            const entry = entries.find(x => x.id === selectedId);
-            if (selectedIds.size > 1) status(`Selected ${selectedIds.size} decals (Shift+click to toggle).`);
-            else if (entry) status(`Selected decal “${entry.name || 'Decal'}”.`);
+            const did = hit.object.userData.decalEntryId;
+            if (e.altKey) {
+              if (deselectDecal(did)) {
+                attachGizmoToSelected();
+                renderList();
+                renderInspector();
+                const entry = entries.find(x => x.id === did);
+                status(`Deselected decal “${entry?.name || 'Decal'}”.`);
+              }
+            } else {
+              selectDecal(did, e.shiftKey);
+              attachGizmoToSelected();
+              renderList();
+              renderInspector();
+              const entry = entries.find(x => x.id === selectedId);
+              if (selectedIds.size > 1) status(`Selected ${selectedIds.size} decals (Shift+click to toggle · Alt+click to deselect).`);
+              else if (entry) status(`Selected decal “${entry.name || 'Decal'}”.`);
+            }
           }
         }
         return;
@@ -1610,11 +1631,156 @@ export function createSceneDecals3D(THREE, {
   setGizmoMode('select');
   refreshDecals().then(loadEntries);
 
-  return {
+  function findDecalGroups(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return [];
+    const exact = groups.filter(g => String(g.name || '').toLowerCase() === q || g.id.toLowerCase() === q);
+    if (exact.length) return exact;
+    return groups.filter(g => String(g.name || '').toLowerCase().includes(q));
+  }
+
+  function setAllVisible(vis) {
+    const on = !!vis;
+    group.visible = on;
+    for (const g of groups) g.visible = on;
+    for (const e of entries) e.visible = on;
+    if (!on) {
+      selectDecal(null);
+      attachGizmoToSelected();
+    }
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    return entries.length;
+  }
+
+  function setGroupVisible(groupQuery, vis) {
+    const on = !!vis;
+    const matched = findDecalGroups(groupQuery);
+    if (!matched.length) return { matchedGroups: [], count: 0 };
+    if (on) group.visible = true;
+    const gIds = new Set(matched.map(g => g.id));
+    let count = 0;
+    for (const g of matched) g.visible = on;
+    for (const e of entries) {
+      if (e.groupId && gIds.has(e.groupId)) {
+        e.visible = on;
+        count++;
+      }
+    }
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    return { matchedGroups: matched.map(g => g.name), count };
+  }
+
+  function selectAllDecals() {
+    selectedIds = new Set(entries.map(e => e.id));
+    selectedId = entries.length ? entries[entries.length - 1].id : null;
+    attachGizmoToSelected();
+    renderList();
+    renderInspector();
+    return entries.length;
+  }
+
+  function clearDecalSelection() {
+    selectDecal(null);
+    attachGizmoToSelected();
+    renderList();
+    renderInspector();
+  }
+
+  function deleteAllDecals() {
+    const n = entries.length;
+    if (!n && !groups.length) return 0;
+    pushDecalUndo('delete all decals');
+    entries = [];
+    groups = [];
+    selectDecal(null);
+    attachGizmoToSelected();
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    return n;
+  }
+
+  function deleteDecalGroup(groupQuery) {
+    const matched = findDecalGroups(groupQuery);
+    if (!matched.length) return { matchedGroups: [], count: 0 };
+    pushDecalUndo('delete decal group');
+    const gIds = new Set(matched.map(g => g.id));
+    const before = entries.length;
+    entries = entries.filter(e => !e.groupId || !gIds.has(e.groupId));
+    groups = groups.filter(g => !gIds.has(g.id));
+    for (const id of [...selectedIds]) {
+      if (!entries.some(e => e.id === id)) selectedIds.delete(id);
+    }
+    if (selectedId && !entries.some(e => e.id === selectedId)) {
+      selectedId = selectedIds.size ? [...selectedIds][selectedIds.size - 1] : null;
+    }
+    attachGizmoToSelected();
+    saveState();
+    rebuildMeshes();
+    renderList();
+    renderInspector();
+    return { matchedGroups: matched.map(g => g.name), count: before - entries.length };
+  }
+
+  function focusDecals() {
+    if (!group.children.length || !camera || !controls) return false;
+    const box = new THREE.Box3();
+    group.traverse(n => {
+      if (n.isMesh && n.visible) box.expandByObject(n);
+    });
+    if (box.isEmpty()) return false;
+    const c = box.getCenter(new THREE.Vector3());
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    const radius = Math.max(1.2, sphere.radius || 2);
+    const fovRad = THREE.MathUtils.degToRad(camera.fov || 45);
+    const dist = Math.max(4, (radius / Math.sin(fovRad * 0.5)) * 1.25);
+    camera.position.set(c.x + dist * 0.55, c.y + dist * 0.72, c.z + dist * 0.65);
+    controls.target.copy(c);
+    controls.update();
+    return true;
+  }
+
+  function getStats() {
+    const vis = entries.filter(e => isEntryVisible(e)).length;
+    return {
+      total: entries.length,
+      visible: group.visible ? vis : 0,
+      hidden: entries.length - (group.visible ? vis : 0),
+      groupCount: groups.length,
+      groups: groups.map(g => ({
+        id: g.id,
+        name: g.name,
+        visible: g.visible !== false,
+        count: entries.filter(e => e.groupId === g.id).length,
+      })),
+    };
+  }
+
+  const api = {
     group,
     reload: () => { loadEntries(); },
     refresh: refreshDecals,
     isPlacing: () => placing,
     cancel: () => setPlacing(false),
+    setAllVisible,
+    setGroupVisible,
+    selectAll: selectAllDecals,
+    clearSelection: clearDecalSelection,
+    deleteAll: deleteAllDecals,
+    deleteGroup: deleteDecalGroup,
+    focusDecals,
+    openEditor: () => { $('[data-decal-editor]')?.click(); return true; },
+    getStats,
+    getGroups: () => groups.map(g => ({ id: g.id, name: g.name, visible: g.visible !== false })),
+    get count() { return entries.length; },
   };
+  window.rtaDecalsAPI = api;
+  return api;
 }
