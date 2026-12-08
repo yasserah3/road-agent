@@ -28,17 +28,18 @@ export function filterSceneLayers(layers, query = '', role = '') {
 export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderFoliageInspector, renderMultiInspector, onSelectionChange}) {
  const host = document.createElement('section');host.id = 'sceneLayerWindow';host.hidden = true;
  host.setAttribute('role', 'dialog');host.setAttribute('aria-label', 'Scene layer explorer');
- host.innerHTML = `<header><strong>Scene layers</strong><div class="sl-hbtns"><button data-maximize aria-label="Maximize scene layers" title="Maximize / restore">⛶</button><button data-close aria-label="Close scene layers" title="Close">×</button></div></header><div class="sl-tools"><input data-search type="search" placeholder="Search objects or groups…" aria-label="Search scene layers"><select data-role aria-label="Filter object type"><option value="">All types</option></select><button data-collapse-all title="Collapse all groups">Collapse</button><button data-expand-all title="Expand all groups">Expand</button></div><div class="sl-columns"><span>Visible</span><span>Object / layer</span><span>Group</span><span>Frame</span></div><div data-rows role="tree" aria-label="Scene objects"></div><footer><button data-prev>Previous</button><span data-count role="status"></span><button data-next>Next</button></footer><div data-inspector class="sl-inspector"></div><p data-error role="alert"></p>`;
+ host.innerHTML = `<header><strong>Scene layers</strong><div class="sl-hbtns"><button data-maximize aria-label="Maximize scene layers" title="Maximize / restore">⛶</button><button data-close aria-label="Close scene layers" title="Close">×</button></div></header><div class="sl-tools"><input data-search type="search" placeholder="Search objects or groups…" aria-label="Search scene layers"><select data-role aria-label="Filter object type"><option value="">All types</option></select><button data-vis-toggle hidden title="Toggle visible-only vs all objects">Visible only</button><button data-exit-isolate hidden title="Exit isolate mode and restore visibility">Exit isolate</button><button data-collapse-all title="Collapse all groups">Collapse</button><button data-expand-all title="Expand all groups">Expand</button></div><div class="sl-columns"><span>Visible</span><span>Object / layer</span><span>Group</span><span>Frame</span></div><div data-rows role="tree" aria-label="Scene objects"></div><footer><button data-prev>Previous</button><span data-count role="status"></span><button data-next>Next</button></footer><div data-inspector class="sl-inspector"></div><p data-error role="alert"></p>`;
  const style = document.createElement('style');style.textContent = `
  #sceneLayerWindow .sl-inspector .btn{width:auto;flex:1 1 140px;font-size:12px}
  #sceneLayerWindow{position:fixed;z-index:150;top:90px;left:320px;width:680px;max-width:94vw;height:75vh;max-height:85vh;min-width:320px;min-height:300px;resize:both;overflow:auto;box-sizing:border-box;background:var(--panel,#262b30);color:var(--ink,#e4e7ea);border:1px solid #607c91;border-radius:9px;box-shadow:0 12px 50px #0009;padding:12px;display:flex;flex-direction:column;gap:8px}
  #sceneLayerWindow.sl-max{top:12px!important;left:12px!important;width:calc(100vw - 24px)!important;height:calc(100vh - 24px)!important;max-width:none!important;max-height:none!important;resize:none}
- #sceneLayerWindow[hidden]{display:none}#sceneLayerWindow header{display:flex;justify-content:space-between;align-items:center;cursor:move;touch-action:none;user-select:none}#sceneLayerWindow .sl-hbtns{display:flex;gap:5px}#sceneLayerWindow button{cursor:pointer;background:#314959;color:inherit;border:1px solid #607c91;border-radius:4px;padding:5px 8px}#sceneLayerWindow button:disabled{opacity:.5;cursor:default}#sceneLayerWindow .sl-tools{display:flex;gap:6px;flex-wrap:wrap}#sceneLayerWindow input:not([type=checkbox]),#sceneLayerWindow select{background:#18242d;color:inherit;border:1px solid #607c91;border-radius:4px;padding:6px;box-sizing:border-box;min-width:0}#sceneLayerWindow [data-search]{flex:1;min-width:140px}#sceneLayerWindow [data-rows]{min-height:120px;flex:1;overflow:auto;border:1px solid #455561;border-radius:4px}#sceneLayerWindow .sl-row,#sceneLayerWindow .sl-columns,#sceneLayerWindow .sl-type-hdr,#sceneLayerWindow .sl-sub-hdr{display:grid;grid-template-columns:48px minmax(100px,1fr) 115px 60px;gap:5px;align-items:center;font-size:12px;padding:5px}#sceneLayerWindow .sl-type-hdr{background:#1d3140;border-bottom:1px solid #455561;font-weight:700;cursor:pointer;user-select:none}#sceneLayerWindow .sl-type-hdr:hover{background:#233b4d}#sceneLayerWindow .sl-sub-hdr{background:#192833;border-bottom:1px solid #384955;font-weight:600;cursor:pointer;user-select:none}#sceneLayerWindow .sl-sub-hdr:hover{background:#203342}#sceneLayerWindow .sl-sub-hdr .sl-grp-title{padding-left:14px}#sceneLayerWindow .sl-row .sl-name{padding-left:28px}#sceneLayerWindow .sl-grp-title{display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:transparent;border:0;padding:0;font:inherit;color:inherit}#sceneLayerWindow .sl-grp-cnt{font-size:11px;font-weight:400;opacity:.7}#sceneLayerWindow .sl-row:nth-child(even){background:#ffffff08}#sceneLayerWindow .sl-row[aria-selected=true]{background:#17618b}#sceneLayerWindow .sl-row input,#sceneLayerWindow .sl-type-hdr input,#sceneLayerWindow .sl-sub-hdr input{justify-self:center}#sceneLayerWindow .sl-name{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0}#sceneLayerWindow footer{display:flex;align-items:center;justify-content:space-between;font-size:12px}#sceneLayerWindow .sl-inspector{max-height:42%;overflow:auto}#sceneLayerWindow .sl-inspector label{display:block;font-size:12px;margin:6px 0}#sceneLayerWindow .scene-field{width:100%}#sceneLayerWindow .scene-transform{display:grid;grid-template-columns:1fr 1fr;gap:6px}#sceneLayerWindow .btn-row{display:flex;flex-wrap:wrap;gap:6px}#sceneLayerWindow [data-error]{margin:0;color:#ffbca3;font-size:12px}@media(max-width:800px){#sceneLayerWindow{left:3vw;width:94vw}}
+ #sceneLayerWindow[hidden]{display:none}#sceneLayerWindow header{display:flex;justify-content:space-between;align-items:center;cursor:move;touch-action:none;user-select:none}#sceneLayerWindow .sl-hbtns{display:flex;gap:5px}#sceneLayerWindow button{cursor:pointer;background:#314959;color:inherit;border:1px solid #607c91;border-radius:4px;padding:5px 8px}#sceneLayerWindow button:disabled{opacity:.5;cursor:default}#sceneLayerWindow .sl-tools{display:flex;gap:6px;flex-wrap:wrap}#sceneLayerWindow input:not([type=checkbox]),#sceneLayerWindow select{background:#18242d;color:inherit;border:1px solid #607c91;border-radius:4px;padding:6px;box-sizing:border-box;min-width:0}#sceneLayerWindow [data-search]{flex:1;min-width:140px}#sceneLayerWindow [data-rows]{min-height:120px;flex:1;overflow:auto;border:1px solid #455561;border-radius:4px}#sceneLayerWindow .sl-row,#sceneLayerWindow .sl-columns,#sceneLayerWindow .sl-type-hdr,#sceneLayerWindow .sl-sub-hdr{display:grid;grid-template-columns:48px minmax(100px,1fr) 115px 60px;gap:5px;align-items:center;font-size:12px;padding:5px}#sceneLayerWindow .sl-type-hdr{background:#1d3140;border-bottom:1px solid #455561;font-weight:700;cursor:pointer;user-select:none}#sceneLayerWindow .sl-type-hdr:hover{background:#233b4d}#sceneLayerWindow .sl-sub-hdr{background:#192833;border-bottom:1px solid #384955;font-weight:600;cursor:pointer;user-select:none}#sceneLayerWindow .sl-sub-hdr:hover{background:#203342}#sceneLayerWindow .sl-sub-hdr .sl-grp-title{padding-left:14px}#sceneLayerWindow .sl-row .sl-name{padding-left:28px}#sceneLayerWindow .sl-row.sl-hidden{opacity:.56}#sceneLayerWindow .sl-grp-title{display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;background:transparent;border:0;padding:0;font:inherit;color:inherit}#sceneLayerWindow .sl-grp-cnt{font-size:11px;font-weight:400;opacity:.7}#sceneLayerWindow .sl-row:nth-child(even){background:#ffffff08}#sceneLayerWindow .sl-row[aria-selected=true]{background:#17618b}#sceneLayerWindow .sl-row input,#sceneLayerWindow .sl-type-hdr input,#sceneLayerWindow .sl-sub-hdr input{justify-self:center}#sceneLayerWindow .sl-name{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;border:0}#sceneLayerWindow [data-vis-toggle].active{background:#1d4ed8;border-color:#60a5fa;color:#fff}#sceneLayerWindow [data-exit-isolate],#sceneLayerWindow .sl-reveal-btn.sl-exit-iso{background:#9a3412;border-color:#fb923c;color:#fff}#sceneLayerWindow [data-exit-isolate]:hover,#sceneLayerWindow .sl-reveal-btn.sl-exit-iso:hover{background:#c2410c}#sceneLayerWindow .sl-reveal-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;margin:6px;border:1px dashed #607c91;border-radius:6px;background:rgba(29,49,64,.65);font-size:11.5px;color:#cbd5e1;cursor:pointer}#sceneLayerWindow .sl-reveal-bar:hover{background:rgba(37,99,235,.22);border-color:#60a5fa;color:#fff}#sceneLayerWindow .sl-reveal-actions{display:flex;gap:6px;flex-shrink:0}#sceneLayerWindow .sl-reveal-btn{padding:3px 8px;font-size:11px;font-weight:600}#sceneLayerWindow footer{display:flex;align-items:center;justify-content:space-between;font-size:12px}#sceneLayerWindow .sl-inspector{max-height:42%;overflow:auto}#sceneLayerWindow .sl-inspector label{display:block;font-size:12px;margin:6px 0}#sceneLayerWindow .scene-field{width:100%}#sceneLayerWindow .scene-transform{display:grid;grid-template-columns:1fr 1fr;gap:6px}#sceneLayerWindow .btn-row{display:flex;flex-wrap:wrap;gap:6px}#sceneLayerWindow [data-error]{margin:0;color:#ffbca3;font-size:12px}@media(max-width:800px){#sceneLayerWindow{left:3vw;width:94vw}}
  `;
  document.head.append(style);document.body.append(host);
  const $ = selector => host.querySelector(selector);
  $('[data-role]').append(...TYPE_ORDER.map(id => new Option(roleNames[id], id)));
  let layers = [], foliage = [], selectedIds = new Set(), selected = null, page = 0, busy = false, maximized = false;
+ let showHiddenInList = false, lastHiddenCount = 0, lastVisibleCount = 0, lastHasMorePages = false, suppressScrollRevealUntil = 0;
  const collapsedTypes = new Set(), collapsedGroups = new Set();
  const pageSize = 250;
 
@@ -87,8 +88,24 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
 
  function paint() {
   const combined = allEntries();
-  const filtered = filterSceneLayers(combined, $('[data-search]').value, $('[data-role]').value);
+  const hiddenCount = combined.filter(e => !e.visible).length;
+  const visibleCount = combined.length - hiddenCount;
+  const isIsolated = !!window.rtaIsIsolated?.();
+  lastHiddenCount = hiddenCount;
+  lastVisibleCount = visibleCount;
+  if (hiddenCount === 0) showHiddenInList = false;
+  const visibleOnlyActive = !showHiddenInList && hiddenCount > 0 && visibleCount > 0;
+  const searchVal = $('[data-search]').value;
+  const roleVal = $('[data-role]').value;
+  const basePool = visibleOnlyActive ? combined.filter(e => e.visible) : combined;
+  const filtered = filterSceneLayers(basePool, searchVal, roleVal);
   page = Math.min(page, Math.max(0, Math.ceil(filtered.length / pageSize) - 1));
+  lastHasMorePages = (page + 1) * pageSize < filtered.length;
+  const visBtn = $('[data-vis-toggle]');
+  visBtn.hidden = hiddenCount === 0 || visibleCount === 0;
+  visBtn.classList.toggle('active', visibleOnlyActive);
+  visBtn.textContent = visibleOnlyActive ? `Visible only (${visibleCount})` : `Showing all (${combined.length})`;
+  $('[data-exit-isolate]').hidden = !isIsolated;
   const slice = filtered.slice(page * pageSize, (page + 1) * pageSize);
   const rowsHost = $('[data-rows]');
   rowsHost.replaceChildren();
@@ -164,7 +181,7 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
     if (gCollapsed) continue;
 
     for (const layer of items) {
-     const row = document.createElement('div');row.className = 'sl-row';row.dataset.layer = layer.id;row.setAttribute('role', 'treeitem');row.setAttribute('aria-selected', String(selectedIds.has(layer.id)));
+     const row = document.createElement('div');row.className = layer.visible ? 'sl-row' : 'sl-row sl-hidden';row.dataset.layer = layer.id;row.setAttribute('role', 'treeitem');row.setAttribute('aria-selected', String(selectedIds.has(layer.id)));
      const visible = document.createElement('input');visible.type = 'checkbox';visible.checked = layer.visible;visible.disabled = busy;visible.setAttribute('aria-label', 'Show ' + layer.name);
      visible.onchange = async () => {
       try {
@@ -202,8 +219,64 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
    }
   }
 
-  $('[data-count]').textContent = `${filtered.length ? page * pageSize + 1 : 0}–${Math.min(filtered.length, (page + 1) * pageSize)} of ${filtered.length} · ${combined.length} total${selectedIds.size > 1 ? ` · ${selectedIds.size} selected` : ''}`;
-  $('[data-prev]').disabled = page === 0;$('[data-next]').disabled = (page + 1) * pageSize >= filtered.length;
+  if (visibleOnlyActive && !lastHasMorePages) {
+   const allMatches = (searchVal || roleVal) ? filterSceneLayers(combined, searchVal, roleVal).length : combined.length;
+   const hiddenMatches = Math.max(0, allMatches - filtered.length);
+   const bar = document.createElement('div');
+   bar.className = 'sl-reveal-bar';
+   bar.dataset.revealBar = '1';
+   const msg = document.createElement('span');
+   if (filtered.length === 0 && hiddenMatches > 0) {
+    msg.textContent = `0 visible matches · ${hiddenMatches} hidden match${hiddenMatches === 1 ? '' : 'es'} — click or scroll down to show all`;
+   } else if (isIsolated) {
+    msg.textContent = `↓ Drag scroll to bottom (or click) to show all ${combined.length} objects (${hiddenCount} hidden in isolate mode)`;
+   } else {
+    msg.textContent = `↓ Drag scroll to bottom (or click) to show all ${combined.length} objects (${hiddenCount} hidden)`;
+   }
+   const actions = document.createElement('span');
+   actions.className = 'sl-reveal-actions';
+   const showAllBtn = document.createElement('button');
+   showAllBtn.type = 'button';
+   showAllBtn.className = 'sl-reveal-btn';
+   showAllBtn.dataset.showAllRows = '1';
+   showAllBtn.textContent = `Show all (${combined.length})`;
+   showAllBtn.onclick = e => {
+    e.stopPropagation();
+    const prevTop = rowsHost.scrollTop;
+    showHiddenInList = true;
+    paint();
+    rowsHost.scrollTop = prevTop;
+   };
+   actions.append(showAllBtn);
+   if (isIsolated) {
+    const exitBtn = document.createElement('button');
+    exitBtn.type = 'button';
+    exitBtn.className = 'sl-reveal-btn sl-exit-iso';
+    exitBtn.dataset.revealExitIsolate = '1';
+    exitBtn.textContent = 'Exit isolate';
+    exitBtn.onclick = async e => {
+     e.stopPropagation();
+     await window.rtaExitIsolateMode?.();
+     paint();
+    };
+    actions.append(exitBtn);
+   }
+   bar.onclick = () => {
+    const prevTop = rowsHost.scrollTop;
+    showHiddenInList = true;
+    paint();
+    rowsHost.scrollTop = prevTop;
+   };
+   bar.append(msg, actions);
+   rowsHost.append(bar);
+  }
+
+  const rangeStr = `${filtered.length ? page * pageSize + 1 : 0}–${Math.min(filtered.length, (page + 1) * pageSize)} of ${filtered.length}`;
+  const visNote = visibleOnlyActive
+   ? ` visible · ${hiddenCount} hidden`
+   : ` · ${combined.length} total${hiddenCount ? ` (${hiddenCount} hidden)` : ''}`;
+  $('[data-count]').textContent = `${rangeStr}${visNote}${selectedIds.size > 1 ? ` · ${selectedIds.size} selected` : ''}`;
+  $('[data-prev]').disabled = page === 0;$('[data-next]').disabled = !lastHasMorePages;
   const inspector = $('[data-inspector]');inspector.replaceChildren();
   const activeEntries = combined.filter(entry => selectedIds.has(entry.id));
   const activeLayers = activeEntries.filter(e => !e.isFoliage);
@@ -213,6 +286,39 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
   else if (activeFoliage.length === 1 && renderFoliageInspector) renderFoliageInspector(activeFoliage[0].raw, inspector);
   if (busy) inspector.querySelectorAll('button,input,select').forEach(node => node.disabled = true);
  }
+
+ const rowsEl = $('[data-rows]');
+ function revealHiddenOnScrollEnd() {
+  if (showHiddenInList || lastHiddenCount <= 0 || lastVisibleCount <= 0 || lastHasMorePages) return;
+  if (performance.now() < suppressScrollRevealUntil) return;
+  const prevTop = rowsEl.scrollTop;
+  showHiddenInList = true;
+  paint();
+  rowsEl.scrollTop = prevTop;
+ }
+ rowsEl.addEventListener('scroll', () => {
+  if (rowsEl.scrollTop > 0 && rowsEl.scrollTop + rowsEl.clientHeight >= rowsEl.scrollHeight - 6) {
+   revealHiddenOnScrollEnd();
+  }
+ });
+ rowsEl.addEventListener('wheel', e => {
+  if (e.deltaY > 0 && rowsEl.scrollTop + rowsEl.clientHeight >= rowsEl.scrollHeight - 4) {
+   revealHiddenOnScrollEnd();
+  }
+ }, { passive: true });
+ $('[data-vis-toggle]').onclick = () => {
+  showHiddenInList = !showHiddenInList;
+  page = 0;
+  if (!showHiddenInList) {
+   suppressScrollRevealUntil = performance.now() + 250;
+   rowsEl.scrollTop = 0;
+  }
+  paint();
+ };
+ $('[data-exit-isolate]').onclick = async () => {
+  await window.rtaExitIsolateMode?.();
+  paint();
+ };
 
  $('[data-search]').oninput = $('[data-role]').onchange = () => {page = 0;paint();};
  $('[data-prev]').onclick = () => {page--;paint();};$('[data-next]').onclick = () => {page++;paint();};
@@ -241,21 +347,25 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
   const all = allEntries();
   const target = all.find(l => l.id === targetId);
   if (!target) return;
+  if (!target.visible && !showHiddenInList) showHiddenInList = true;
   const r = normRole(target.role), g = normGroup(r, target.object_group);
   collapsedTypes.delete(r);
   collapsedGroups.delete(r + ':' + g);
   const searchEl = $('[data-search]');
   const roleEl = $('[data-role]');
-  let filtered = filterSceneLayers(all, searchEl.value, roleEl.value);
+  const hasHidden = all.some(e => !e.visible);
+  const hasVisible = all.some(e => e.visible);
+  const pool = (!showHiddenInList && hasHidden && hasVisible) ? all.filter(e => e.visible) : all;
+  let filtered = filterSceneLayers(pool, searchEl.value, roleEl.value);
   let index = filtered.findIndex(l => l.id === targetId);
   // If an active search/type filter hides the selected object, clear the blocking filter so it is visible
   if (index < 0 && (searchEl.value || roleEl.value)) {
    if (roleEl.value) roleEl.value = '';
-   filtered = filterSceneLayers(all, searchEl.value, roleEl.value);
+   filtered = filterSceneLayers(pool, searchEl.value, roleEl.value);
    index = filtered.findIndex(l => l.id === targetId);
    if (index < 0 && searchEl.value) {
     searchEl.value = '';
-    filtered = filterSceneLayers(all, '', '');
+    filtered = filterSceneLayers(pool, '', '');
     index = filtered.findIndex(l => l.id === targetId);
    }
   }
@@ -264,12 +374,23 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
 
  function scrollRowIntoView(targetId) {
   if (host.hidden || !targetId) return;
+  suppressScrollRevealUntil = performance.now() + 250;
   const row = host.querySelector(`.sl-row[data-layer="${CSS.escape(String(targetId))}"]`);
   row?.scrollIntoView?.({ block: 'nearest' });
  }
 
  return {
-  open(){host.hidden=false;if(selected)revealTarget(selected);paint();if(selected)scrollRowIntoView(selected);$('[data-search]').focus();},
+  open(){
+   host.hidden=false;
+   showHiddenInList=false;
+   page=0;
+   suppressScrollRevealUntil=performance.now()+250;
+   if(selected)revealTarget(selected);
+   paint();
+   if(selected)scrollRowIntoView(selected);
+   else rowsEl.scrollTop=0;
+   $('[data-search]').focus();
+  },
   setLayers(value){
    layers=value||[];
    const valid=new Set(allEntries().map(l=>l.id));
@@ -344,8 +465,15 @@ export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibil
    onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
   },
   batchUpdateVisibility(layerVisMap=null,folVisMap=null){
-   if(layerVisMap)for(const l of layers)if(layerVisMap.has(l.id))l.visible=!!layerVisMap.get(l.id);
-   if(folVisMap)for(const f of foliage)if(folVisMap.has(f.id))f.visible=!!folVisMap.get(f.id);
+   let hidAny=false;
+   if(layerVisMap)for(const l of layers)if(layerVisMap.has(l.id)){l.visible=!!layerVisMap.get(l.id);if(!l.visible)hidAny=true;}
+   if(folVisMap)for(const f of foliage)if(folVisMap.has(f.id)){f.visible=!!folVisMap.get(f.id);if(!f.visible)hidAny=true;}
+   if(hidAny){
+    showHiddenInList=false;
+    page=0;
+    suppressScrollRevealUntil=performance.now()+250;
+    rowsEl.scrollTop=0;
+   }
    if(!host.hidden)paint();
   },
   clearSelection(){selectedIds.clear();selected=null;paint();onSelectionChange?.([]);},
