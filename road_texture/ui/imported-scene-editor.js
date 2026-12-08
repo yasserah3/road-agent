@@ -954,6 +954,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   restoreLastDeleted:()=>restoreDeletedObjects(),
   get deletedCount(){return Number(current?.deleted_count||0);},
   refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),
+  syncRoadDoc:(doc)=>{if(!doc?.id)return;if(current?.id===doc.id&&current.revision===doc.revision)return;current=doc;$('importedSceneName').value=doc.name||'';syncRestoreObjectBtn(doc);renderLayers();},
   get current(){return current;}
  };
  window.rtaSceneAPI=api;
