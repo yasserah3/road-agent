@@ -8,6 +8,7 @@ import {createProjectLevelsPanel} from './project-levels-ui.js';
 import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
 import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,resolveAssetsFileList,packDatasmith,describeSize} from './datasmith-package.js';
+import {transformSettings,createTransformModeWidget,rotateXZ,localToWorldXZ} from './transform-settings.js';
 
 const roleNames={building:'Building',layout:'Layout',foliage:'Foliage',asset:'Assets',street:'Layout'};
 const OBJECT_GROUPS={
@@ -64,7 +65,8 @@ export async function reviewSceneImport(staged,fixedRole=null,defaultObjectGroup
 }
 
 export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,onLevelRules}){
- const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button><button class="btn secondary" id="restoreImportedObject" hidden title="Restore the last deleted object from session trash (Ctrl+Z)">Undo delete object</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><p class="note" id="importedSceneLayerCount"></p><div id="sceneTransformBar" class="st-bar" role="toolbar" aria-label="Scene transform controls"><button type="button" class="st-btn" data-st-mode="select" aria-pressed="true" title="Select object"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></button><button type="button" class="st-btn" data-st-mode="translate" aria-pressed="false" title="Move object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg></button><button type="button" class="st-btn" data-st-mode="rotate" aria-pressed="false" title="Rotate object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="st-btn" data-st-mode="scale" aria-pressed="false" title="Scale object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button></div><div id="importedScenePlants" hidden><p class="note" style="margin:6px 0 4px"><b>Foliage (LOD)</b></p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
+ const panel=document.createElement('section');panel.className='panel';panel.id='importedScenePanel';panel.innerHTML=`<div class="panel-h">Independent imported scene</div><div class="panel-b"><p class="note">Open a layout directly. No road texture or coordinates are required.</p><label class="note">Scene name<input id="importedSceneName" class="scene-field" placeholder="My imported layout" maxlength="160"></label><div class="btn-row"><button class="btn secondary" id="newImportedScene">New scene</button><button class="btn" id="importSceneObjects">Import objects…</button><button class="btn secondary" id="renameImportedScene">Save name</button><button class="btn secondary" id="deleteImportedScene" disabled>Delete scene</button><button class="btn secondary" id="restoreImportedScene" hidden>Undo delete scene</button><button class="btn secondary" id="restoreImportedObject" hidden title="Restore the last deleted object from session trash (Ctrl+Z)">Undo delete object</button></div><label class="note">Saved imported scenes<select class="scene-field" id="importedSceneChoice" aria-label="Saved imported scenes"></select></label><button class="btn secondary" id="openImportedScene">Open selected scene</button><button class="btn secondary" id="openSceneLayers">Scene layers…</button><p class="note" id="importedSceneLayerCount"></p><div id="sceneTransformBar" class="st-bar" role="toolbar" aria-label="Scene transform controls"><button type="button" class="st-btn" data-st-mode="select" aria-pressed="true" title="Select object"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/></svg></button><button type="button" class="st-btn" data-st-mode="translate" aria-pressed="false" title="Move object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg></button><button type="button" class="st-btn" data-st-mode="rotate" aria-pressed="false" title="Rotate object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button><button type="button" class="st-btn" data-st-mode="scale" aria-pressed="false" title="Scale object (gizmo)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button></div><div id="sceneTransformModeSlot" style="margin:0 0 8px"></div><div id="importedScenePlants" hidden><p class="note" style="margin:6px 0 4px"><b>Foliage (LOD)</b></p><div data-list></div></div><p class="note" id="importedSceneStatus" role="status"></p><button class="btn secondary" id="retryImportedSceneServer" hidden>Retry connection</button></div>`;document.querySelector('#pane-view3d .left').prepend(panel);
+ panel.querySelector('#sceneTransformModeSlot')?.append(createTransformModeWidget({compact:true}));
  const style=document.createElement('style');style.textContent=`
 #importedScenePanel .scene-field,#sceneImportType input,#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
 #sceneImportType .rta-import-warn{color:#fcd34d}
@@ -391,6 +393,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   onStatus:status
  });
  $('openSceneLayers').onclick=()=>layerWindow.open();
+ transformSettings.subscribe(()=>{layerWindow.refresh?.();});
+ const layerCenter=l=>window.getSceneLayerVisualCenter?.(l.id)||[...(l.position||[0,0,0])];
+ const groupCenter=list=>{
+  let cx=0,cy=0,cz=0;
+  for(const l of list){const c=layerCenter(l);cx+=c[0];cy+=c[1];cz+=c[2];}
+  const n=Math.max(1,list.length);
+  return [cx/n,cy/n,cz/n];
+ };
  function renderLayers(){renderPlants();levelsPanel?.render();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setFoliage(current?.foliage||[]);layerWindow.setLayers(layers);const folCount=(current?.foliage||[]).length;$('importedSceneLayerCount').textContent=layers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';}
  function renderMultiInspector(layers,list){
   const card=document.createElement('details');card.open=true;
@@ -408,7 +418,12 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    for(const l of layers)applySingleLayerEdit(l,{visible:visible.checked},{immediate:true});
   });
 
+  const xfSlot=document.createElement('div');xfSlot.style.margin='6px 0';
+  xfSlot.append(createTransformModeWidget({compact:true}));
+  card.append(xfSlot);
+
   const transforms=document.createElement('div');transforms.className='scene-transform';
+  const isLocal=transformSettings.space==='local';
   const makeOffset=(labelText,initial,onDelta)=>{
    const wrap=document.createElement('label'),input=document.createElement('input');
    wrap.textContent=labelText;input.type='number';input.step='any';input.className='scene-field';input.value=initial;
@@ -416,14 +431,48 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    input.addEventListener('input',()=>{
     const raw=input.value.trim();if(!raw.length||raw==='-'||raw==='.'||raw==='-.')return;
     const next=Number(raw);if(!Number.isFinite(next))return;
-    const delta=next-prev;if(!delta)return;prev=next;onDelta(delta,next);
+    const delta=next-prev;if(!delta)return;prev=next;onDelta(delta,next,prev-delta);
    });
    wrap.append(input);transforms.append(wrap);return input;
   };
-  makeOffset('Move ΔX (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0]+d,l.position[1],l.position[2]]},{immediate:false});});
-  makeOffset('Move ΔY (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0],l.position[1]+d,l.position[2]]},{immediate:false});});
-  makeOffset('Move ΔZ (m)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{position:[l.position[0],l.position[1],l.position[2]+d]},{immediate:false});});
-  makeOffset('Rotate Δ (°)','0',d=>{for(const l of layers)applySingleLayerEdit(l,{rotation_deg:(Number(l.rotation_deg)||0)+d},{immediate:false});});
+  const applyMoveDelta=(dx,dy,dz)=>{
+   const space=transformSettings.space,pivot=transformSettings.pivot;
+   const primaryYaw=THREE.MathUtils.degToRad(Number(layers[0]?.rotation_deg)||0);
+   for(const l of layers){
+    let wx=dx,wz=dz;
+    if(space==='local'){
+     const yaw=pivot==='individual'?THREE.MathUtils.degToRad(Number(l.rotation_deg)||0):primaryYaw;
+     [wx,wz]=localToWorldXZ(dx,dz,yaw);
+    }
+    applySingleLayerEdit(l,{position:[l.position[0]+wx,l.position[1]+dy,l.position[2]+wz]},{immediate:false});
+   }
+  };
+  makeOffset(isLocal?'Local ΔX (m)':'Move ΔX (m)','0',d=>applyMoveDelta(d,0,0));
+  makeOffset(isLocal?'Local ΔY (m)':'Move ΔY (m)','0',d=>applyMoveDelta(0,d,0));
+  makeOffset(isLocal?'Local ΔZ (m)':'Move ΔZ (m)','0',d=>applyMoveDelta(0,0,d));
+  makeOffset('Rotate Δ (°)','0',d=>{
+   const dRad=THREE.MathUtils.degToRad(d);
+   const useGroup=transformSettings.pivot==='group';
+   const gc=useGroup?groupCenter(layers):null;
+   for(const l of layers){
+    const c=useGroup?gc:layerCenter(l);
+    const [nx,nz]=rotateXZ(l.position[0],l.position[2],c[0],c[2],dRad);
+    applySingleLayerEdit(l,{position:[nx,l.position[1],nz],rotation_deg:(Number(l.rotation_deg)||0)+d},{immediate:false});
+   }
+  });
+  makeOffset('Scale ×','1',(_,next,oldVal)=>{
+   if(next<=0.0001||oldVal<=0.0001)return;
+   const ratio=next/oldVal;
+   const useGroup=transformSettings.pivot==='group';
+   const gc=useGroup?groupCenter(layers):null;
+   for(const l of layers){
+    const c=useGroup?gc:layerCenter(l);
+    const nextScale=Math.max(0.0001,Math.min(10000,(Number(l.scale)||1)*ratio));
+    const effRatio=nextScale/(Number(l.scale)||1);
+    const nx=c[0]+(l.position[0]-c[0])*effRatio,ny=c[1]+(l.position[1]-c[1])*effRatio,nz=c[2]+(l.position[2]-c[2])*effRatio;
+    applySingleLayerEdit(l,{position:[nx,ny,nz],scale:nextScale},{immediate:false});
+   }
+  });
   const uniqueRoles=[...new Set(layers.map(l=>l.role==='street'?'layout':l.role))];
   if(uniqueRoles.length===1){
    const r=uniqueRoles[0],gWrap=document.createElement('label'),gSel=document.createElement('select');
@@ -454,8 +503,15 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const field=(label,value,type='text')=>{const wrap=document.createElement('label'),input=document.createElement('input');wrap.textContent=label;input.type=type;input.className='scene-field';if(type==='number')input.step='any';input.value=value;wrap.append(input);card.append(wrap);return input;};
   const name=field('Object name',layer.name);
   const visibleWrap=document.createElement('label'),visible=document.createElement('input');visible.type='checkbox';visible.dataset.layerVisible='true';visible.checked=layer.visible;visibleWrap.append(visible,document.createTextNode(' Visible / included in export'));card.append(visibleWrap);
+  const xfSlot=document.createElement('div');xfSlot.style.margin='6px 0';
+  xfSlot.append(createTransformModeWidget({compact:true}));
+  card.append(xfSlot);
+  const isLocal=transformSettings.space==='local';
   const transforms=document.createElement('div');transforms.className='scene-transform';
-  const fields=['X (m)','Y (m)','Z (m)','Rotation (degrees)','Scale'].map((label,i)=>{const input=field(label,i<3?layer.position[i]:i===3?layer.rotation_deg:layer.scale,'number');transforms.append(input.parentElement);return input;});
+  const fields=(isLocal?['Local ΔX (m)','Local ΔY (m)','Local ΔZ (m)','Rotation (degrees)','Scale']:['X (m)','Y (m)','Z (m)','Rotation (degrees)','Scale']).map((label,i)=>{
+   const val=isLocal?(i<3?0:i===3?layer.rotation_deg:layer.scale):(i<3?layer.position[i]:i===3?layer.rotation_deg:layer.scale);
+   const input=field(label,val,'number');transforms.append(input.parentElement);return input;
+  });
   const gLabel=document.createElement('label'),objGroup=document.createElement('select');
   gLabel.textContent='Object group';objGroup.className='scene-field';objGroup.setAttribute('aria-label','Object group');
   objGroup.append(...groupOptions(curRole));objGroup.value=curGroup;
@@ -513,13 +569,33 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    applySingleLayerEdit(layer,{object_group:objGroup.value},{immediate:true});
   });
   visible.addEventListener('change',()=>applySingleLayerEdit(layer,{visible:visible.checked},{immediate:true}));
-  fields.forEach(input=>input.addEventListener('input',()=>{
+  let prevLocal=[0,0,0];
+  fields.forEach((input,idx)=>input.addEventListener('input',()=>{
    const raw=fields.map(f=>f.value.trim());
    if(raw.some(v=>!v.length||v==='-'||v==='.'||v==='-.'))return;
    const nums=raw.map(Number);
    if(nums.some(n=>!Number.isFinite(n)))return;
    if(nums.slice(0,3).some(n=>Math.abs(n)>=1e7)||nums[4]<0.0001||nums[4]>10000)return;
-   applySingleLayerEdit(layer,{position:nums.slice(0,3),rotation_deg:nums[3],scale:nums[4]},{immediate:false});
+   if(isLocal){
+    if(idx<3){
+     const dlx=nums[0]-prevLocal[0],dly=nums[1]-prevLocal[1],dlz=nums[2]-prevLocal[2];
+     prevLocal=[nums[0],nums[1],nums[2]];
+     const [wx,wz]=localToWorldXZ(dlx,dlz,THREE.MathUtils.degToRad(Number(layer.rotation_deg)||0));
+     applySingleLayerEdit(layer,{position:[layer.position[0]+wx,layer.position[1]+dly,layer.position[2]+wz]},{immediate:false});
+    }else if(idx===3){
+     const dRad=THREE.MathUtils.degToRad(nums[3]-(Number(layer.rotation_deg)||0));
+     const c=layerCenter(layer);
+     const [nx,nz]=rotateXZ(layer.position[0],layer.position[2],c[0],c[2],dRad);
+     applySingleLayerEdit(layer,{position:[nx,layer.position[1],nz],rotation_deg:nums[3]},{immediate:false});
+    }else{
+     const ratio=nums[4]/(Number(layer.scale)||1);
+     const c=layerCenter(layer);
+     const nx=c[0]+(layer.position[0]-c[0])*ratio,ny=c[1]+(layer.position[1]-c[1])*ratio,nz=c[2]+(layer.position[2]-c[2])*ratio;
+     applySingleLayerEdit(layer,{position:[nx,ny,nz],scale:nums[4]},{immediate:false});
+    }
+   }else{
+    applySingleLayerEdit(layer,{position:nums.slice(0,3),rotation_deg:nums[3],scale:nums[4]},{immediate:false});
+   }
   }));
 
   const buttons=document.createElement('div');buttons.className='btn-row';const button=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};

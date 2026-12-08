@@ -4,6 +4,14 @@
 // right-side Import Map + Apply Map, and Save as Preset or Individual layers.
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import {
+  transformSettings,
+  createTransformModeWidget,
+  getQuatYawRad,
+  localToWorldXZ,
+  worldToLocalXZ,
+  rotateXZ,
+} from './transform-settings.js';
 
 const DB_NAME = 'rta-parallax-editor';
 const DB_STORE = 'layers';
@@ -626,6 +634,28 @@ function ensureStyles() {
     #parallaxSectionPanel .pxs-badge.empty {
       background: rgba(148,163,184,.12); color: var(--muted, #94a3b8); border-color: var(--line, #243049);
     }
+    #parallaxSectionPanel .pxs-xf-slot {
+      margin-top: 6px;
+    }
+    #parallaxSectionPanel .pxs-xform {
+      margin-top: 7px; padding: 8px; border-radius: var(--r-sm, 8px);
+      background: var(--app, #0B1120); border: 1px solid var(--line, #243049);
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    #parallaxSectionPanel .pxs-xform-hdr {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 10.5px; color: var(--blue-ink, #a5b4fc); font-weight: 600;
+    }
+    #parallaxSectionPanel .pxs-xform-grid3 {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+    }
+    #parallaxSectionPanel .pxs-xform-field {
+      display: flex; flex-direction: column; gap: 2px; font-size: 10.5px; color: var(--faint, #8a96b2); margin: 0;
+    }
+    #parallaxSectionPanel .pxs-xform-field input {
+      width: 100%; box-sizing: border-box; margin: 0; padding: 4px 5px; font-size: 11.5px;
+      background: var(--field, #0c1427); border: 1px solid var(--line, #243049); border-radius: 5px; color: var(--ink, #e2e8f0);
+    }
     .pxs-settings-pop {
       position: fixed; z-index: 12200; width: 296px; max-height: 76vh; overflow-y: auto;
       background: linear-gradient(180deg, var(--panel-2, #18223a), var(--panel, #111a2e));
@@ -671,6 +701,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     : [defaultPlane(1)];
   const isEditingLayer = !!initialLayer;
   let selectedId = planes[0]?.id || null;
+  const selectedIds = new Set(selectedId ? [selectedId] : []);
   let activeTab = 'layers';
   let txMode = 'select'; // select | move | rotate | scale
   let wireframe = false;
@@ -725,11 +756,11 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
             <div class="pe-box" data-tx-box>
               <div class="pe-sec-h"><span>Transform (X / Z)</span><span data-tx-label style="color:var(--blue-ink,#a5b4fc)">Plane 1</span></div>
               <div class="pe-grid-2">
-                <div class="pe-field"><label>Move X (m)</label><input type="number" step="0.1" data-tx="x"></div>
-                <div class="pe-field"><label>Move Z (m)</label><input type="number" step="0.1" data-tx="z"></div>
+                <div class="pe-field"><label data-tx-xlabel>Move X (m)</label><input type="number" step="0.1" data-tx="x"></div>
+                <div class="pe-field"><label data-tx-zlabel>Move Z (m)</label><input type="number" step="0.1" data-tx="z"></div>
               </div>
               <div class="pe-field">
-                <div class="pe-field-row"><span>Rotate XZ (°)</span><span class="pe-val" data-rot-val>0°</span></div>
+                <div class="pe-field-row"><span data-tx-rotlabel>Rotate XZ (°)</span><span class="pe-val" data-rot-val>0°</span></div>
                 <input type="range" min="-180" max="180" step="1" data-tx="rot">
               </div>
               <div class="pe-grid-2">
@@ -751,12 +782,13 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
               <button type="button" class="pe-btn" data-mode="rotate">Rotate</button>
               <button type="button" class="pe-btn" data-mode="scale">Scale XZ</button>
             </div>
+            <div class="pe-vp-group" data-pe-xf></div>
             <div class="pe-vp-group">
               <button type="button" class="pe-btn" data-reset-view>Reset View</button>
               <button type="button" class="pe-btn" data-wire>Wireframe</button>
             </div>
           </div>
-          <div class="pe-vp-hint">Drag to orbit · Scroll to zoom · Click a plane to select · Use Move/Rotate/Scale XZ to adjust on plane</div>
+          <div class="pe-vp-hint">Drag to orbit · Scroll to zoom · Click a plane (Shift+click multi · Alt+click deselect) · Use World/Local &amp; Whole/Individual</div>
         </main>
 
         <aside class="pe-right">
@@ -786,7 +818,34 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
 
   const $ = q => backdrop.querySelector(q);
   const $$ = q => [...backdrop.querySelectorAll(q)];
+  const peXfWidget = createTransformModeWidget({ compact: true });
+  $('[data-pe-xf]')?.append(peXfWidget);
   const currentPlane = () => planes.find(p => p.id === selectedId) || planes[0] || null;
+  const selectedPlanes = () => {
+    const list = planes.filter(p => selectedIds.has(p.id));
+    if (list.length) return list;
+    const c = currentPlane();
+    return c ? [c] : [];
+  };
+  function selectPlane(id, { multi = false, deselect = false } = {}) {
+    if (!id) { selectedIds.clear(); selectedId = null; return; }
+    if (deselect) {
+      selectedIds.delete(id);
+      if (selectedId === id) selectedId = selectedIds.size ? [...selectedIds][selectedIds.size - 1] : null;
+    } else if (multi) {
+      if (selectedIds.has(id) && selectedIds.size > 1) {
+        selectedIds.delete(id);
+        if (selectedId === id) selectedId = [...selectedIds][selectedIds.size - 1];
+      } else {
+        selectedIds.add(id);
+        selectedId = id;
+      }
+    } else {
+      selectedIds.clear();
+      selectedIds.add(id);
+      selectedId = id;
+    }
+  }
 
   const saveBtn = $('[data-save-btn]');
   function syncSaveBtn() {
@@ -855,7 +914,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     mesh.position.set(Number(p.x) || 0, sz * 0.5, Number(p.z) || 0);
     mesh.rotation.set(0, THREE.MathUtils.degToRad(Number(p.rot) || 0), 0);
     mesh.scale.set(sx, sz, 1);
-    updateParallaxUniforms(mesh.material, p.settings, p.id === selectedId, [sx, sz]);
+    updateParallaxUniforms(mesh.material, p.settings, selectedIds.has(p.id), [sx, sz]);
   }
 
   function syncAllMeshes() {
@@ -888,16 +947,42 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     const hit = ray.intersectObjects(meshes, false)[0];
     if (hit) {
       const pid = hit.object.userData.planeId;
-      if (pid && pid !== selectedId) {
-        selectedId = pid;
-        renderUI();
-        syncAllMeshes();
+      if (pid) {
+        if (e.altKey) {
+          selectPlane(pid, { deselect: true });
+          renderUI(); syncAllMeshes();
+          return;
+        }
+        if (e.shiftKey || !selectedIds.has(pid)) {
+          selectPlane(pid, { multi: e.shiftKey });
+          renderUI(); syncAllMeshes();
+        }
       }
       if (txMode !== 'select') {
-        const p = currentPlane();
+        const list = selectedPlanes();
         const pt = new THREE.Vector3();
-        if (p && ray.ray.intersectPlane(groundPlane, pt)) {
-          dragState = { plane: p, startPt: pt.clone(), x0: p.x, z0: p.z, rot0: p.rot, sx0: p.scaleX, sz0: p.scaleZ, clientX: e.clientX };
+        if (list.length && ray.ray.intersectPlane(groundPlane, pt)) {
+          let cx = 0, cz = 0;
+          for (const pl of list) { cx += Number(pl.x) || 0; cz += Number(pl.z) || 0; }
+          cx /= list.length; cz /= list.length;
+          const primary = currentPlane() || list[0];
+          dragState = {
+            startPt: pt.clone(),
+            clientX: e.clientX,
+            cx,
+            cz,
+            dragSpace: transformSettings.space,
+            dragPivot: transformSettings.pivot,
+            primaryYaw: THREE.MathUtils.degToRad(Number(primary.rot) || 0),
+            items: list.map(pl => ({
+              plane: pl,
+              x0: Number(pl.x) || 0,
+              z0: Number(pl.z) || 0,
+              rot0: Number(pl.rot) || 0,
+              sx0: Number(pl.scaleX) || 6,
+              sz0: Number(pl.scaleZ) || 4,
+            })),
+          };
           controls.enabled = false;
         }
       }
@@ -906,24 +991,51 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
 
   window.addEventListener('pointermove', e => {
     if (!dragState || closed) return;
-    const p = dragState.plane;
     toRay(e);
     const pt = new THREE.Vector3();
     if (!ray.ray.intersectPlane(groundPlane, pt)) return;
     const dx = pt.x - dragState.startPt.x;
     const dz = pt.z - dragState.startPt.z;
-    if (txMode === 'move') {
-      p.x = Number((dragState.x0 + dx).toFixed(2));
-      p.z = Number((dragState.z0 + dz).toFixed(2));
-    } else if (txMode === 'rotate') {
-      p.rot = Math.round(dragState.rot0 + (e.clientX - dragState.clientX) * 0.6);
-      if (p.rot > 180) p.rot -= 360;
-      if (p.rot < -180) p.rot += 360;
-    } else if (txMode === 'scale') {
-      p.scaleX = Number(Math.max(0.2, dragState.sx0 + dx * 0.6).toFixed(2));
-      p.scaleZ = Number(Math.max(0.2, dragState.sz0 + dz * 0.6).toFixed(2));
+    const localInd = dragState.dragSpace === 'local' && dragState.dragPivot === 'individual' && dragState.items.length > 1;
+    const [lx, lz] = localInd ? worldToLocalXZ(dx, dz, dragState.primaryYaw) : [0, 0];
+    const deltaDeg = Math.round((e.clientX - dragState.clientX) * 0.6);
+    const deltaRad = THREE.MathUtils.degToRad(deltaDeg);
+    const sxRatio = Math.max(0.1, 1 + dx * 0.12);
+    const szRatio = Math.max(0.1, 1 + dz * 0.12);
+
+    for (const it of dragState.items) {
+      const p = it.plane;
+      if (txMode === 'move') {
+        const [idx, idz] = localInd ? localToWorldXZ(lx, lz, THREE.MathUtils.degToRad(it.rot0)) : [dx, dz];
+        p.x = Number((it.x0 + idx).toFixed(2));
+        p.z = Number((it.z0 + idz).toFixed(2));
+      } else if (txMode === 'rotate') {
+        let nr = it.rot0 + deltaDeg;
+        while (nr > 180) nr -= 360;
+        while (nr < -180) nr += 360;
+        p.rot = nr;
+        if (dragState.dragPivot === 'group' && dragState.items.length > 1) {
+          const [nx, nz] = rotateXZ(it.x0, it.z0, dragState.cx, dragState.cz, deltaRad);
+          p.x = Number(nx.toFixed(2));
+          p.z = Number(nz.toFixed(2));
+        }
+      } else if (txMode === 'scale') {
+        p.scaleX = Number(Math.max(0.2, it.sx0 * sxRatio).toFixed(2));
+        p.scaleZ = Number(Math.max(0.2, it.sz0 * szRatio).toFixed(2));
+        if (dragState.dragPivot === 'group' && dragState.items.length > 1) {
+          if (dragState.dragSpace === 'local') {
+            const [olx, olz] = worldToLocalXZ(it.x0 - dragState.cx, it.z0 - dragState.cz, dragState.primaryYaw);
+            const [wx, wz] = localToWorldXZ(olx * sxRatio, olz * szRatio, dragState.primaryYaw);
+            p.x = Number((dragState.cx + wx).toFixed(2));
+            p.z = Number((dragState.cz + wz).toFixed(2));
+          } else {
+            p.x = Number((dragState.cx + (it.x0 - dragState.cx) * sxRatio).toFixed(2));
+            p.z = Number((dragState.cz + (it.z0 - dragState.cz) * szRatio).toFixed(2));
+          }
+        }
+      }
+      syncMesh(p);
     }
-    syncMesh(p);
     renderTransformInputs();
     markDirty();
   });
@@ -936,13 +1048,21 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   });
 
   // ---------- UI Rendering
+  let prevModalLocal = [0, 0];
   function renderTransformInputs() {
+    const list = selectedPlanes();
     const p = currentPlane();
     $('[data-tx-box]').hidden = !p;
     if (!p) return;
-    $('[data-tx-label]').textContent = p.name;
-    $('[data-tx="x"]').value = p.x;
-    $('[data-tx="z"]').value = p.z;
+    const multi = list.length > 1;
+    const isLocal = transformSettings.space === 'local';
+    const isInd = transformSettings.pivot === 'individual';
+    $('[data-tx-label]').textContent = multi ? `${list.length} planes (${isLocal ? 'Local' : 'World'} · ${isInd ? 'Ind' : 'Whole'})` : p.name;
+    $('[data-tx-xlabel]').textContent = isLocal ? 'Local ΔX (m)' : (multi ? 'Move ΔX (m)' : 'Move X (m)');
+    $('[data-tx-zlabel]').textContent = isLocal ? 'Local ΔZ (m)' : (multi ? 'Move ΔZ (m)' : 'Move Z (m)');
+    prevModalLocal = [0, 0];
+    $('[data-tx="x"]').value = (isLocal || multi) ? 0 : p.x;
+    $('[data-tx="z"]').value = (isLocal || multi) ? 0 : p.z;
     $('[data-tx="rot"]').value = p.rot;
     $('[data-rot-val]').textContent = `${p.rot}°`;
     $('[data-tx="scaleX"]').value = p.scaleX;
@@ -955,7 +1075,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     list.innerHTML = '';
     planes.forEach((p, idx) => {
       const row = document.createElement('div');
-      row.className = 'pe-layer-row' + (p.id === selectedId ? ' active' : '');
+      row.className = 'pe-layer-row' + (selectedIds.has(p.id) ? ' active' : '');
       row.innerHTML = `
         <button type="button" class="pe-icon-btn ${p.visible ? '' : 'off'}" data-eye title="${p.visible ? 'Hide plane' : 'Show plane'}">${p.visible ? '👁' : '◌'}</button>
         <span class="pe-lname" title="${p.name}">${p.name}</span>
@@ -964,7 +1084,8 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       `;
       row.onclick = e => {
         if (e.target.closest('button')) return;
-        selectedId = p.id;
+        if (e.altKey) selectPlane(p.id, { deselect: true });
+        else selectPlane(p.id, { multi: e.shiftKey });
         renderUI();
         syncAllMeshes();
       };
@@ -977,7 +1098,11 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
       const del = row.querySelector('[data-del]');
       if (del) del.onclick = () => {
         planes.splice(idx, 1);
-        if (selectedId === p.id) selectedId = planes[0]?.id || null;
+        selectedIds.delete(p.id);
+        if (selectedId === p.id) {
+          selectedId = selectedIds.size ? [...selectedIds][selectedIds.size - 1] : (planes[0]?.id || null);
+          if (selectedId) selectedIds.add(selectedId);
+        }
         renderUI();
         syncAllMeshes();
         markDirty();
@@ -1083,7 +1208,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     const next = defaultPlane(planes.length + 1);
     next.x = Number(((planes.length % 4) * 6.5).toFixed(1));
     planes.push(next);
-    selectedId = next.id;
+    selectPlane(next.id);
     renderUI();
     syncAllMeshes();
     markDirty();
@@ -1097,7 +1222,7 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
     copy.name = src.name + ' copy';
     copy.x = Number((src.x + Math.max(1.5, src.scaleX + 0.5)).toFixed(2));
     planes.push(copy);
-    selectedId = copy.id;
+    selectPlane(copy.id);
     renderUI();
     syncAllMeshes();
     markDirty();
@@ -1106,15 +1231,75 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   $$('[data-tx]').forEach(inp => {
     inp.oninput = () => {
       const p = currentPlane();
-      if (!p) return;
+      const list = selectedPlanes();
+      if (!p || !list.length) return;
       const k = inp.dataset.tx;
       const v = Number(inp.value);
       if (!Number.isFinite(v)) return;
-      p[k] = k === 'scaleX' || k === 'scaleZ' ? Math.max(0.1, v) : v;
-      if (k === 'rot') $('[data-rot-val]').textContent = `${p.rot}°`;
-      syncMesh(p);
+      const multi = list.length > 1;
+      const isLocal = transformSettings.space === 'local';
+      const isInd = transformSettings.pivot === 'individual';
+      let cx = 0, cz = 0;
+      for (const pl of list) { cx += Number(pl.x) || 0; cz += Number(pl.z) || 0; }
+      cx /= list.length; cz /= list.length;
+      const primaryYaw = THREE.MathUtils.degToRad(Number(p.rot) || 0);
+
+      if (k === 'x' || k === 'z') {
+        if (!isLocal && !multi) {
+          p[k] = v;
+        } else {
+          const idxAxis = k === 'x' ? 0 : 1;
+          const step = v - prevModalLocal[idxAxis];
+          prevModalLocal[idxAxis] = v;
+          if (step === 0) return;
+          const dx = k === 'x' ? step : 0, dz = k === 'z' ? step : 0;
+          for (const pl of list) {
+            const [wx, wz] = isLocal
+              ? localToWorldXZ(dx, dz, isInd ? THREE.MathUtils.degToRad(Number(pl.rot) || 0) : primaryYaw)
+              : [dx, dz];
+            pl.x = Number(((Number(pl.x) || 0) + wx).toFixed(2));
+            pl.z = Number(((Number(pl.z) || 0) + wz).toFixed(2));
+          }
+        }
+      } else if (k === 'rot') {
+        const delta = v - (Number(p.rot) || 0);
+        const rad = THREE.MathUtils.degToRad(delta);
+        for (const pl of list) {
+          pl.rot = Math.round((Number(pl.rot) || 0) + delta);
+          if (!isInd && multi) {
+            const [nx, nz] = rotateXZ(Number(pl.x) || 0, Number(pl.z) || 0, cx, cz, rad);
+            pl.x = Number(nx.toFixed(2));
+            pl.z = Number(nz.toFixed(2));
+          }
+        }
+        $('[data-rot-val]').textContent = `${p.rot}°`;
+      } else if (k === 'scaleX' || k === 'scaleZ') {
+        const nextVal = Math.max(0.1, v);
+        const ratio = nextVal / Math.max(0.1, Number(p[k]) || 1);
+        for (const pl of list) {
+          pl[k] = Number(Math.max(0.1, (Number(pl[k]) || 1) * ratio).toFixed(2));
+          if (!isInd && multi) {
+            const sxF = k === 'scaleX' ? ratio : 1;
+            const szF = k === 'scaleZ' ? ratio : 1;
+            if (isLocal) {
+              const [olx, olz] = worldToLocalXZ((Number(pl.x) || 0) - cx, (Number(pl.z) || 0) - cz, primaryYaw);
+              const [wx, wz] = localToWorldXZ(olx * sxF, olz * szF, primaryYaw);
+              pl.x = Number((cx + wx).toFixed(2));
+              pl.z = Number((cz + wz).toFixed(2));
+            } else {
+              pl.x = Number((cx + ((Number(pl.x) || 0) - cx) * sxF).toFixed(2));
+              pl.z = Number((cz + ((Number(pl.z) || 0) - cz) * szF).toFixed(2));
+            }
+          }
+        }
+      }
+      for (const pl of list) syncMesh(pl);
       markDirty();
     };
+  });
+
+  const unsubModalXf = transformSettings.subscribe(() => {
+    if (!closed) renderTransformInputs();
   });
 
   $('[data-reset-view]').onclick = () => {
@@ -1267,6 +1452,8 @@ export function openParallaxEditor(THREE, { initialLayer = null, onSave } = {}) 
   function close() {
     if (closed) return;
     closed = true;
+    unsubModalXf?.();
+    peXfWidget?._unsubTransformSettings?.();
     confirmEl?.remove();
     confirmEl = null;
     window.removeEventListener('keydown', onKey);
@@ -1296,6 +1483,7 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   let curScene = null, curCamera = null, curRenderer = null, curControls = null;
   let transformControls = null;
   let selectedLayerId = null;
+  const selectedLayerIds = new Set();
   let gizmoMode = 'translate'; // 'translate' | 'rotate' | 'scale'
   let pickBound = false;
   let focusRaf = 0;
@@ -1305,6 +1493,12 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   const sceneMeshes = new Map(); // layerId -> THREE.Group
   const sceneTexCache = new Map();
   const sharedGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
+
+  const parallaxGizmoPivot = new THREE.Object3D();
+  parallaxGizmoPivot.name = '_parallaxGizmoPivot';
+  parallaxGizmoPivot.userData.rta_runtime = true;
+  parallaxGizmoPivot.userData.isParallaxPivot = true;
+  let pxDrag = null;
 
   // Mount Parallax Section panel in 3D tab left sidebar
   const panel = document.createElement('section');
@@ -1335,6 +1529,8 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
           <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         </button>
       </div>
+      <div class="pxs-xf-slot" data-px-xf-slot hidden></div>
+      <div class="pxs-xform" data-px-xform hidden></div>
       <div class="note" data-px-empty style="margin-top:6px">Open Parallax Editor or add an Empty layer to place parallax rooms (Preset or Individual).</div>
     </div>
   `;
@@ -1344,9 +1540,31 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   const emptyEl = panel.querySelector('[data-px-empty]');
   const countEl = panel.querySelector('[data-px-count]');
   const gizmoBar = panel.querySelector('[data-px-gizmo]');
+  const xfSlot = panel.querySelector('[data-px-xf-slot]');
+  const xformEl = panel.querySelector('[data-px-xform]');
+  xfSlot.append(createTransformModeWidget({ compact: true }));
+
+  function getActiveLayerIds() {
+    const ids = [...selectedLayerIds].filter(id => sceneMeshes.has(id));
+    if (!ids.length && selectedLayerId && sceneMeshes.has(selectedLayerId)) ids.push(selectedLayerId);
+    return ids;
+  }
+
+  function updatePlaneUniformSizes(lg) {
+    if (!lg) return;
+    const sxMul = Math.max(0.05, lg.scale.x);
+    const syMul = Math.max(0.05, lg.scale.y);
+    lg.traverse(n => {
+      if (n.isMesh && n.material?.uniforms?.uPlaneSize && n.userData.planeSize) {
+        n.material.uniforms.uPlaneSize.value.set(n.userData.planeSize[0] * sxMul, n.userData.planeSize[1] * syMul);
+      }
+    });
+  }
 
   function syncGizmoBar() {
-    gizmoBar.hidden = !selectedLayerId;
+    const hasSel = selectedLayerIds.size > 0 || !!selectedLayerId;
+    gizmoBar.hidden = !hasSel;
+    xfSlot.hidden = !hasSel;
     gizmoBar.querySelectorAll('[data-gmode]').forEach(b => {
       b.classList.toggle('active', b.dataset.gmode === gizmoMode);
     });
@@ -1354,25 +1572,220 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
   function syncRowActiveState() {
     listEl.querySelectorAll('.pxs-row').forEach(r => {
-      r.classList.toggle('active', r.dataset.layerId === selectedLayerId);
+      r.classList.toggle('active', selectedLayerIds.has(r.dataset.layerId));
     });
   }
 
   function updateSelectionHighlight() {
     for (const [id, lg] of sceneMeshes) {
-      const sel = id === selectedLayerId ? 1.0 : 0.0;
+      const sel = selectedLayerIds.has(id) ? 1.0 : 0.0;
       lg.traverse(n => {
         if (n.isMesh && n.material?.uniforms?.uSelected) n.material.uniforms.uSelected.value = sel;
       });
     }
   }
 
-  function syncTransformAttachment() {
-    if (!transformControls) return;
-    const lg = selectedLayerId ? sceneMeshes.get(selectedLayerId) : null;
-    if (lg && lg.visible && lg.parent === group && group.parent === curScene) {
+  function syncTransformInspectorValues() {
+    if (xformEl.hidden) return;
+    const ids = getActiveLayerIds();
+    if (ids.length !== 1) return;
+    const layer = layers.find(l => l.id === ids[0]);
+    if (!layer) return;
+    const isLocal = transformSettings.space === 'local';
+    if (!isLocal) {
+      const xIn = xformEl.querySelector('[data-px-in="x"]');
+      const yIn = xformEl.querySelector('[data-px-in="y"]');
+      const zIn = xformEl.querySelector('[data-px-in="z"]');
+      if (xIn && document.activeElement !== xIn) xIn.value = Number(layer.tx || 0).toFixed(2);
+      if (yIn && document.activeElement !== yIn) yIn.value = Number(layer.ty || 0).toFixed(2);
+      if (zIn && document.activeElement !== zIn) zIn.value = Number(layer.tz || 0).toFixed(2);
+    }
+    const rotIn = xformEl.querySelector('[data-px-in="rot"]');
+    if (rotIn && document.activeElement !== rotIn) rotIn.value = Number(layer.trot || 0).toFixed(1);
+    const sxIn = xformEl.querySelector('[data-px-in="sx"]');
+    if (sxIn && document.activeElement !== sxIn) sxIn.value = Number(layer.tsx || 1).toFixed(2);
+    const syIn = xformEl.querySelector('[data-px-in="sy"]');
+    if (syIn && document.activeElement !== syIn) syIn.value = Number(layer.tsy || 1).toFixed(2);
+  }
+
+  function renderTransformInspector() {
+    const ids = getActiveLayerIds();
+    const selLayers = ids.map(id => layers.find(l => l.id === id)).filter(Boolean);
+    if (!selLayers.length) {
+      xformEl.hidden = true;
+      xformEl.replaceChildren();
+      return;
+    }
+    const primary = layers.find(l => l.id === selectedLayerId) || selLayers[0];
+    const primaryLg = sceneMeshes.get(primary.id);
+    if (!primaryLg) { xformEl.hidden = true; return; }
+    const multi = selLayers.length > 1;
+    const isLocal = transformSettings.space === 'local';
+    const isInd = transformSettings.pivot === 'individual';
+    const useDeltaPos = isLocal || multi;
+
+    xformEl.hidden = false;
+    xformEl.innerHTML = `
+      <div class="pxs-xform-hdr">
+        <span>${multi ? `${selLayers.length} layers` : primary.name}</span>
+        <span>${isLocal ? 'Local' : 'World'} · ${isInd ? 'Individual' : 'Whole'}</span>
+      </div>
+      <div class="pxs-xform-grid3">
+        <label class="pxs-xform-field">${isLocal ? 'Local ΔX' : (multi ? 'Move ΔX' : 'X (m)')}<input type="number" step="0.1" data-px-in="x" value="${useDeltaPos ? 0 : Number(primary.tx || 0).toFixed(2)}"></label>
+        <label class="pxs-xform-field">${isLocal ? 'Local ΔY' : (multi ? 'Move ΔY' : 'Y (m)')}<input type="number" step="0.1" data-px-in="y" value="${useDeltaPos ? 0 : Number(primary.ty || 0).toFixed(2)}"></label>
+        <label class="pxs-xform-field">${isLocal ? 'Local ΔZ' : (multi ? 'Move ΔZ' : 'Z (m)')}<input type="number" step="0.1" data-px-in="z" value="${useDeltaPos ? 0 : Number(primary.tz || 0).toFixed(2)}"></label>
+      </div>
+      <div class="pxs-xform-grid3">
+        <label class="pxs-xform-field">${multi ? 'Rot Y Δ (°)' : 'Rot Y (°)'}<input type="number" step="5" data-px-in="rot" value="${multi ? 0 : Number(primary.trot || 0).toFixed(1)}"></label>
+        <label class="pxs-xform-field">Scale X<input type="number" step="0.1" min="0.05" data-px-in="sx" value="${Number(primary.tsx || 1).toFixed(2)}"></label>
+        <label class="pxs-xform-field">Scale Y<input type="number" step="0.1" min="0.05" data-px-in="sy" value="${Number(primary.tsy || 1).toFixed(2)}"></label>
+      </div>
+    `;
+
+    const xIn = xformEl.querySelector('[data-px-in="x"]');
+    const yIn = xformEl.querySelector('[data-px-in="y"]');
+    const zIn = xformEl.querySelector('[data-px-in="z"]');
+    const rotIn = xformEl.querySelector('[data-px-in="rot"]');
+    const sxIn = xformEl.querySelector('[data-px-in="sx"]');
+    const syIn = xformEl.querySelector('[data-px-in="sy"]');
+
+    const selItems = selLayers.map(l => ({ layer: l, lg: sceneMeshes.get(l.id) })).filter(it => !!it.lg);
+    const getCentroid = () => {
+      const c = new THREE.Vector3();
+      for (const it of selItems) c.add(it.lg.position);
+      if (selItems.length) c.divideScalar(selItems.length);
+      return c;
+    };
+    const commitAll = () => {
+      for (const it of selItems) {
+        updatePlaneUniformSizes(it.lg);
+        captureLayerTransform(it.layer);
+      }
+      syncTransformAttachment({ skipInspector: true });
+      dbSaveScene(sceneKey(), layers);
+    };
+
+    let prevPos = [0, 0, 0];
+    const onPosInput = () => {
+      const rx = xIn.value.trim(), ry = yIn.value.trim(), rz = zIn.value.trim();
+      if ([rx, ry, rz].some(v => !v.length || v === '-' || v === '.' || v === '-.')) return;
+      const nx = Number(rx), ny = Number(ry), nz = Number(rz);
+      if (![nx, ny, nz].every(Number.isFinite)) return;
+      if (!useDeltaPos && selItems.length === 1) {
+        const it = selItems[0];
+        const base = it.lg.userData.baseCenter || [0, 0, 0];
+        it.lg.position.set(base[0] + nx, base[1] + ny, base[2] + nz);
+        commitAll();
+        return;
+      }
+      const dx = nx - prevPos[0], dy = ny - prevPos[1], dz = nz - prevPos[2];
+      if (dx === 0 && dy === 0 && dz === 0) return;
+      prevPos = [nx, ny, nz];
+      const stepVec = new THREE.Vector3(dx, dy, dz);
+      const pQuat = primaryLg.quaternion.clone();
+      for (const it of selItems) {
+        if (transformSettings.space === 'local') {
+          const q = transformSettings.pivot === 'individual' ? it.lg.quaternion : pQuat;
+          it.lg.position.add(stepVec.clone().applyQuaternion(q));
+        } else {
+          it.lg.position.add(stepVec);
+        }
+      }
+      commitAll();
+    };
+    xIn.oninput = onPosInput;
+    yIn.oninput = onPosInput;
+    zIn.oninput = onPosInput;
+
+    let prevRot = multi ? 0 : Number(primary.trot || 0);
+    rotIn.oninput = () => {
+      const rv = rotIn.value.trim();
+      if (!rv.length || rv === '-' || rv === '.' || rv === '-.') return;
+      const nv = Number(rv);
+      if (!Number.isFinite(nv)) return;
+      const deltaDeg = nv - prevRot;
+      if (deltaDeg === 0) return;
+      prevRot = nv;
+      const dRad = THREE.MathUtils.degToRad(deltaDeg);
+      const dqY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dRad);
+      const c = getCentroid();
+      const ind = transformSettings.pivot === 'individual';
+      const loc = transformSettings.space === 'local';
+      for (const it of selItems) {
+        if (ind) {
+          if (loc) it.lg.quaternion.multiply(dqY).normalize();
+          else it.lg.quaternion.premultiply(dqY).normalize();
+        } else {
+          if (selItems.length > 1) {
+            it.lg.position.sub(c).applyQuaternion(dqY).add(c);
+          }
+          it.lg.quaternion.premultiply(dqY).normalize();
+        }
+      }
+      commitAll();
+    };
+
+    const onScaleInput = (axis, inp) => {
+      const raw = inp.value.trim();
+      if (!raw.length || raw === '-' || raw === '.') return;
+      const nv = Number(raw);
+      if (!Number.isFinite(nv) || nv < 0.05) return;
+      const curBase = axis === 'x' ? primaryLg.scale.x : primaryLg.scale.y;
+      const ratio = nv / Math.max(0.05, curBase);
+      if (!Number.isFinite(ratio) || ratio <= 0) return;
+      const sv = new THREE.Vector3(axis === 'x' ? ratio : 1, axis === 'y' ? ratio : 1, 1);
+      const c = getCentroid();
+      const useGroup = transformSettings.pivot === 'group' && selItems.length > 1;
+      const loc = transformSettings.space === 'local';
+      const pQuat = primaryLg.quaternion.clone();
+      const pQuatInv = pQuat.clone().invert();
+      for (const it of selItems) {
+        if (axis === 'x') it.lg.scale.x = Math.max(0.05, it.lg.scale.x * ratio);
+        else it.lg.scale.y = Math.max(0.05, it.lg.scale.y * ratio);
+        if (useGroup) {
+          const rel = it.lg.position.clone().sub(c);
+          if (loc) rel.applyQuaternion(pQuatInv).multiply(sv).applyQuaternion(pQuat);
+          else rel.multiply(sv);
+          it.lg.position.copy(c).add(rel);
+        }
+      }
+      commitAll();
+    };
+    sxIn.oninput = () => onScaleInput('x', sxIn);
+    syIn.oninput = () => onScaleInput('y', syIn);
+  }
+
+  function syncTransformAttachment({ skipInspector = false } = {}) {
+    if (!transformControls) {
+      updateSelectionHighlight();
+      syncGizmoBar();
+      syncRowActiveState();
+      if (!skipInspector) renderTransformInspector();
+      return;
+    }
+    const ids = getActiveLayerIds().filter(id => {
+      const lg = sceneMeshes.get(id);
+      return lg && lg.visible && lg.parent === group;
+    });
+    if (ids.length && group.parent === curScene) {
+      if (parallaxGizmoPivot.parent !== curScene) curScene.add(parallaxGizmoPivot);
+      const c = new THREE.Vector3();
+      for (const id of ids) c.add(sceneMeshes.get(id).position);
+      c.divideScalar(ids.length);
+      parallaxGizmoPivot.position.copy(c);
+      const primaryId = (selectedLayerId && ids.includes(selectedLayerId)) ? selectedLayerId : ids[0];
+      const primaryLg = sceneMeshes.get(primaryId);
+      const useLocal = transformSettings.space === 'local';
+      if (primaryLg && (useLocal || (gizmoMode === 'scale' && ids.length === 1))) {
+        parallaxGizmoPivot.quaternion.copy(primaryLg.quaternion);
+      } else {
+        parallaxGizmoPivot.quaternion.identity();
+      }
+      parallaxGizmoPivot.scale.set(1, 1, 1);
+      parallaxGizmoPivot.updateMatrixWorld(true);
+      transformControls.setSpace(useLocal || gizmoMode === 'scale' ? 'local' : 'world');
       transformControls.setMode(gizmoMode);
-      transformControls.attach(lg);
+      transformControls.attach(parallaxGizmoPivot);
       transformControls.getHelper().visible = true;
     } else {
       transformControls.detach();
@@ -1381,10 +1794,31 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     updateSelectionHighlight();
     syncGizmoBar();
     syncRowActiveState();
+    if (!skipInspector) renderTransformInspector();
   }
 
-  function selectLayer(layerId, { mode = null } = {}) {
-    selectedLayerId = layerId || null;
+  function selectLayer(layerId, { mode = null, multi = false, deselect = false } = {}) {
+    if (!layerId) {
+      selectedLayerIds.clear();
+      selectedLayerId = null;
+    } else if (deselect) {
+      selectedLayerIds.delete(layerId);
+      if (selectedLayerId === layerId) {
+        selectedLayerId = selectedLayerIds.size ? [...selectedLayerIds][selectedLayerIds.size - 1] : null;
+      }
+    } else if (multi) {
+      if (selectedLayerIds.has(layerId) && selectedLayerIds.size > 1) {
+        selectedLayerIds.delete(layerId);
+        if (selectedLayerId === layerId) selectedLayerId = [...selectedLayerIds][selectedLayerIds.size - 1];
+      } else {
+        selectedLayerIds.add(layerId);
+        selectedLayerId = layerId;
+      }
+    } else {
+      selectedLayerIds.clear();
+      selectedLayerIds.add(layerId);
+      selectedLayerId = layerId;
+    }
     if (mode) gizmoMode = mode;
     syncTransformAttachment();
   }
@@ -1439,7 +1873,7 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       Number(lg.quaternion.z.toFixed(6)),
       Number(lg.quaternion.w.toFixed(6)),
     ];
-    layer.trot = Number(THREE.MathUtils.radToDeg(lg.rotation.y).toFixed(1));
+    layer.trot = Number(THREE.MathUtils.radToDeg(getQuatYawRad(lg.quaternion)).toFixed(1));
     layer.tsx = Number(Math.max(0.05, lg.scale.x).toFixed(3));
     layer.tsy = Number(Math.max(0.05, lg.scale.y).toFixed(3));
     layer.tsz = Number(Math.max(0.05, lg.scale.z).toFixed(3));
@@ -1447,8 +1881,9 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
   function ensureGizmo() {
     if (transformControls || !curScene || !curCamera || !curRenderer?.domElement) return;
+    if (parallaxGizmoPivot.parent !== curScene) curScene.add(parallaxGizmoPivot);
     transformControls = new TransformControls(curCamera, curRenderer.domElement);
-    transformControls.setSpace('world');
+    transformControls.setSpace(transformSettings.space);
     const helper = transformControls.getHelper();
     helper.name = '_parallaxGizmo';
     helper.userData.rta_runtime = true;
@@ -1457,28 +1892,106 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
     transformControls.addEventListener('dragging-changed', e => {
       if (curControls) curControls.enabled = !e.value;
-      if (!e.value && selectedLayerId) {
-        const layer = layers.find(l => l.id === selectedLayerId);
-        if (layer) {
-          captureLayerTransform(layer);
-          dbSaveScene(sceneKey(), layers);
+      if (e.value) {
+        const ids = getActiveLayerIds().filter(id => {
+          const lg = sceneMeshes.get(id);
+          return lg && lg.visible && lg.parent === group;
+        });
+        const items = [];
+        for (const id of ids) {
+          const layer = layers.find(l => l.id === id);
+          const lg = sceneMeshes.get(id);
+          if (!layer || !lg) continue;
+          items.push({
+            id,
+            layer,
+            lg,
+            origPos: lg.position.clone(),
+            origQuat: lg.quaternion.clone(),
+            origScale: lg.scale.clone(),
+          });
         }
+        if (items.length) {
+          pxDrag = {
+            mode: gizmoMode,
+            dragSpace: transformSettings.space,
+            dragPivot: transformSettings.pivot,
+            pivotStart: parallaxGizmoPivot.position.clone(),
+            startQuat: parallaxGizmoPivot.quaternion.clone(),
+            startQuatInv: parallaxGizmoPivot.quaternion.clone().invert(),
+            items,
+          };
+        }
+      } else if (pxDrag) {
+        for (const it of pxDrag.items) {
+          updatePlaneUniformSizes(it.lg);
+          captureLayerTransform(it.layer);
+        }
+        pxDrag = null;
+        dbSaveScene(sceneKey(), layers);
+        syncTransformAttachment();
       }
     });
 
     transformControls.addEventListener('objectChange', () => {
-      const lg = transformControls.object;
-      if (!lg) return;
-      const layer = layers.find(l => l.id === lg.userData.parallaxLayerId);
-      if (layer) captureLayerTransform(layer);
-      // Keep OSL room aspect ratio accurate while scaling
-      const sxMul = Math.max(0.05, lg.scale.x);
-      const syMul = Math.max(0.05, lg.scale.y);
-      lg.traverse(n => {
-        if (n.isMesh && n.material?.uniforms?.uPlaneSize && n.userData.planeSize) {
-          n.material.uniforms.uPlaneSize.value.set(n.userData.planeSize[0] * sxMul, n.userData.planeSize[1] * syMul);
+      const obj = transformControls.object;
+      if (!obj || !pxDrag || !obj.userData?.isParallaxPivot) return;
+      const d = pxDrag;
+
+      if (d.mode === 'translate') {
+        const delta = obj.position.clone().sub(d.pivotStart);
+        const localInd = d.dragSpace === 'local' && d.dragPivot === 'individual' && d.items.length > 1;
+        const localDelta = localInd ? delta.clone().applyQuaternion(d.startQuatInv) : null;
+        for (const it of d.items) {
+          if (localInd) {
+            it.lg.position.copy(it.origPos).add(localDelta.clone().applyQuaternion(it.origQuat));
+          } else {
+            it.lg.position.copy(it.origPos).add(delta);
+          }
+          captureLayerTransform(it.layer);
         }
-      });
+      } else if (d.mode === 'rotate') {
+        const dqWorld = obj.quaternion.clone().multiply(d.startQuatInv);
+        const dqLocal = d.startQuatInv.clone().multiply(obj.quaternion);
+        for (const it of d.items) {
+          if (d.dragPivot === 'individual') {
+            it.lg.position.copy(it.origPos);
+            if (d.dragSpace === 'local') {
+              it.lg.quaternion.copy(it.origQuat).multiply(dqLocal).normalize();
+            } else {
+              it.lg.quaternion.copy(dqWorld).multiply(it.origQuat).normalize();
+            }
+          } else {
+            const rel = it.origPos.clone().sub(d.pivotStart).applyQuaternion(dqWorld);
+            it.lg.position.copy(d.pivotStart).add(rel);
+            it.lg.quaternion.copy(dqWorld).multiply(it.origQuat).normalize();
+          }
+          captureLayerTransform(it.layer);
+        }
+      } else if (d.mode === 'scale') {
+        const sx = Math.max(0.05, obj.scale.x);
+        const sy = Math.max(0.05, obj.scale.y);
+        const sz = Math.max(0.05, obj.scale.z);
+        const sv = new THREE.Vector3(sx, sy, sz);
+        for (const it of d.items) {
+          it.lg.scale.set(
+            Math.max(0.05, it.origScale.x * sx),
+            Math.max(0.05, it.origScale.y * sy),
+            Math.max(0.05, it.origScale.z * sz)
+          );
+          if (d.dragPivot === 'group' && d.items.length > 1) {
+            const rel = it.origPos.clone().sub(d.pivotStart);
+            if (d.dragSpace === 'local') rel.applyQuaternion(d.startQuatInv).multiply(sv).applyQuaternion(d.startQuat);
+            else rel.multiply(sv);
+            it.lg.position.copy(d.pivotStart).add(rel);
+          } else {
+            it.lg.position.copy(it.origPos);
+          }
+          updatePlaneUniformSizes(it.lg);
+          captureLayerTransform(it.layer);
+        }
+      }
+      syncTransformInspectorValues();
     });
 
     if (!pickBound) {
@@ -1498,11 +2011,13 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
         const hits = ray.intersectObject(group, true);
         const hit = hits.find(h => h.object?.visible && h.object?.userData?.parallaxLayerId);
         if (hit) {
-          selectLayer(hit.object.userData.parallaxLayerId);
+          const lid = hit.object.userData.parallaxLayerId;
+          if (e.altKey) selectLayer(lid, { deselect: true });
+          else selectLayer(lid, { multi: e.shiftKey });
         }
       });
       window.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && selectedLayerId && !document.querySelector('.pe-backdrop')) {
+        if (e.key === 'Escape' && (selectedLayerId || selectedLayerIds.size) && !document.querySelector('.pe-backdrop')) {
           selectLayer(null);
         }
       });
@@ -1520,11 +2035,16 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       if (ctx.controls) curControls = ctx.controls;
     }
     if (curScene && group.parent !== curScene) curScene.add(group);
+    if (curScene && parallaxGizmoPivot.parent !== curScene) curScene.add(parallaxGizmoPivot);
     ensureGizmo();
     syncTransformAttachment();
   }
 
   attachScene({ scene, camera, renderer, controls });
+
+  transformSettings.subscribe(() => {
+    if (!transformControls?.dragging) syncTransformAttachment();
+  });
 
   gizmoBar.querySelectorAll('[data-gmode]').forEach(btn => {
     btn.onclick = () => {
@@ -1609,7 +2129,12 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       group.add(lg);
       sceneMeshes.set(layer.id, lg);
     }
-    if (selectedLayerId && !sceneMeshes.has(selectedLayerId)) selectedLayerId = null;
+    for (const id of [...selectedLayerIds]) {
+      if (!sceneMeshes.has(id)) selectedLayerIds.delete(id);
+    }
+    if (selectedLayerId && !sceneMeshes.has(selectedLayerId)) {
+      selectedLayerId = selectedLayerIds.size ? [...selectedLayerIds][selectedLayerIds.size - 1] : null;
+    }
     syncTransformAttachment();
   }
 
@@ -1623,10 +2148,10 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     lg.traverse(n => {
       if (n.isMesh && n.material?.uniforms) {
         const ps = n.userData.planeSize ? [n.userData.planeSize[0] * sxMul, n.userData.planeSize[1] * syMul] : null;
-        updateParallaxUniforms(n.material, eff, layer.id === selectedLayerId, ps);
+        updateParallaxUniforms(n.material, eff, selectedLayerIds.has(layer.id), ps);
       }
     });
-    if (layer.id === selectedLayerId) syncTransformAttachment();
+    if (selectedLayerIds.has(layer.id)) syncTransformAttachment();
   }
 
   function openLayerSettings(layer, anchorBtn) {
@@ -1738,6 +2263,8 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       planes: [plane],
     };
     layers.push(created);
+    selectedLayerIds.clear();
+    selectedLayerIds.add(created.id);
     selectedLayerId = created.id;
     dbSaveScene(sceneKey(), layers);
     renderSidebar();
@@ -1781,6 +2308,8 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     }
 
     layers.push(clone);
+    selectedLayerIds.clear();
+    selectedLayerIds.add(clone.id);
     selectedLayerId = clone.id;
     dbSaveScene(sceneKey(), layers);
     renderSidebar();
@@ -1882,10 +2411,10 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
   function buildLayerRow(layer, { isChild = false, childCount = 0 } = {}) {
     const row = document.createElement('div');
-    row.className = 'pxs-row' + (isChild ? ' is-child' : '') + (layer.id === selectedLayerId ? ' active' : '');
+    row.className = 'pxs-row' + (isChild ? ' is-child' : '') + (selectedLayerIds.has(layer.id) ? ' active' : '');
     row.dataset.layerId = layer.id;
     row.draggable = true;
-    row.title = 'Click to select & move in 3D · Double-click to focus · Drag to reorder or drop onto a layer to instance';
+    row.title = 'Click to select · Shift+click to multi-select · Alt+click to deselect · Double-click to focus · Drag to reorder';
 
     const hasMap = (layer.planes || []).some(p => !!p.mapUrl);
     let badgeText = layer.kind === 'preset' ? `Preset · ${layer.planes.length}` : (hasMap ? 'Plane' : 'Empty');
@@ -1961,7 +2490,13 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
     row.onclick = e => {
       if (e.target.closest('button')) return;
-      selectLayer(layer.id === selectedLayerId ? null : layer.id);
+      if (e.altKey) {
+        selectLayer(layer.id, { deselect: true });
+      } else if (e.shiftKey) {
+        selectLayer(layer.id, { multi: true });
+      } else {
+        selectLayer(layer.id === selectedLayerId && selectedLayerIds.size <= 1 ? null : layer.id);
+      }
     };
     row.ondblclick = e => {
       if (e.target.closest('button')) return;
@@ -1987,7 +2522,10 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     row.querySelector('[data-rm]').onclick = e => {
       e.stopPropagation();
       closeSettingsPop();
-      if (selectedLayerId === layer.id) selectedLayerId = null;
+      selectedLayerIds.delete(layer.id);
+      if (selectedLayerId === layer.id) {
+        selectedLayerId = selectedLayerIds.size ? [...selectedLayerIds][selectedLayerIds.size - 1] : null;
+      }
       // If removing a main layer that has instances, detach its instances so they remain usable at top level
       for (const l of layers) {
         if (l.instanceOf === layer.id) l.instanceOf = null;
@@ -2105,6 +2643,7 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
 
   async function reload() {
     closeSettingsPop();
+    selectedLayerIds.clear();
     selectedLayerId = null;
     layers = await dbLoadScene(sceneKey());
     renderSidebar();
@@ -2112,5 +2651,21 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
   }
 
   reload();
-  return { group, attachScene, reload, selectLayer, focusLayer, addEmptyLayer, duplicateLayer, openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }) };
+  const api = {
+    group,
+    attachScene,
+    reload,
+    selectLayer,
+    focusLayer,
+    addEmptyLayer,
+    duplicateLayer,
+    isDragging: () => !!transformControls?.dragging,
+    getSelectedIds: () => [...selectedLayerIds],
+    getLayers: () => layers,
+    getGizmoPivot: () => parallaxGizmoPivot,
+    getTransformControls: () => transformControls,
+    openEditor: () => openParallaxEditor(THREE, { onSave: handleSave }),
+  };
+  window.rtaParallaxAPI = api;
+  return api;
 }

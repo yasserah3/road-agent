@@ -8,6 +8,7 @@ import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import { createParallaxMaps } from './parallax-maps.js';
 import { createParallaxSection } from './parallax-editor.js';
 import { createRenderStudio } from './render-studio.js';
+import { transformSettings, getQuatYawRad, unwrapAngleStep, rotateXZ, localToWorldXZ, worldToLocalXZ } from './transform-settings.js';
 import {createSceneDepthController, levelCamera} from './web-navigation.js';
 import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT,pauseRooms} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
@@ -5528,7 +5529,6 @@ function showFoliageSelectionBox(entry){
  const h=new THREE.Box3Helper(b,0x4ade80);h.renderOrder=20;g.add(h);
  scene.add(g);selectionHighlightGroup=g;
 }
-const getQuatYawRad=q=>Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.x*q.x));
 function syncSceneGizmoAxes(tc,mode){
  if(!tc)return;
  const rot=mode==='rotate';
@@ -5536,12 +5536,22 @@ function syncSceneGizmoAxes(tc,mode){
  tc.showY=true;
  tc.showZ=!rot;
 }
+window.getSceneLayerVisualCenter=(id)=>{
+ const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ if(!targetRoot||!id)return null;
+ const box=new THREE.Box3();
+ targetRoot.traverse(n=>{if(n.userData.road_object?.copy_id===id&&isNodeVisibleInScene(n))box.expandByObject(n);});
+ if(box.isEmpty())return null;
+ const c=box.getCenter(new THREE.Vector3());
+ return [c.x,c.y,c.z];
+};
 function ensureSceneTransformControls(){
  if(sceneTransformControls||!scene||!camera||!renderer?.domElement)return sceneTransformControls;
  sceneGizmoProxy=new THREE.Object3D();sceneGizmoProxy.name='_sceneGizmoProxy';sceneGizmoProxy.userData.rta_runtime=true;scene.add(sceneGizmoProxy);
  sceneTransformControls=new TransformControls(camera,renderer.domElement);
- sceneTransformControls.setSpace('world');
+ sceneTransformControls.setSpace(transformSettings.space);
  const helper=sceneTransformControls.getHelper();helper.name='_sceneTransformGizmo';helper.userData.rta_runtime=true;scene.add(helper);
+ transformSettings.subscribe(()=>{if(!sceneTransformControls?.dragging)window.syncSceneTransformGizmo?.();});
  sceneTransformControls.addEventListener('dragging-changed',e=>{
   if(controls)controls.enabled=!e.value;
   const sceneDoc=activeSceneDoc();
@@ -5549,24 +5559,31 @@ function ensureSceneTransformControls(){
    const selIds=importedSceneUI.selectedIds||[];
    const selOne=importedSceneUI.selected;
    const startYaw=getQuatYawRad(sceneGizmoProxy.quaternion);
+   const dragSpace=transformSettings.space;
+   const dragPivot=transformSettings.pivot;
    if(selectedFoliageEntry?.template){
     const t=selectedFoliageEntry.template;
-    sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
+    sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone(),dragSpace,dragPivot};
    }else if(selOne&&String(selOne).startsWith('foliage:')){
     const fid=String(selOne).slice(8),grp=(sceneDoc?.foliage||[]).find(g=>g.id===fid);
     const entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
     if(entry?.template){
      const t=entry.template;
-     sceneGizmoDrag={kind:'foliage',entry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
+     sceneGizmoDrag={kind:'foliage',entry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone(),dragSpace,dragPivot};
     }
    }else{
     const ids=selIds.length?selIds:(selOne?[selOne]:[]);
     const snaps=[];
     for(const id of ids){
      const lyr=sceneDoc?.layers?.find(l=>l.id===id);
-     if(lyr)snaps.push({id,position:[...(lyr.position||[0,0,0])],rotation_deg:Number(lyr.rotation_deg)||0,scale:Number(lyr.scale)||1});
+     if(lyr){
+      const pos=[...(lyr.position||[0,0,0])];
+      const ownCenter=window.getSceneLayerVisualCenter(id)||pos;
+      const rotDeg=Number(lyr.rotation_deg)||0;
+      snaps.push({id,position:pos,ownCenter,rotation_deg:rotDeg,rotRad:THREE.MathUtils.degToRad(rotDeg),scale:Number(lyr.scale)||1});
+     }
     }
-    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone()};
+    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,primaryRotRad:startYaw,proxyScale:sceneGizmoProxy.scale.clone(),dragSpace,dragPivot};
    }
   }else if(sceneGizmoDrag){
    const d=sceneGizmoDrag;sceneGizmoDrag=null;
@@ -5590,9 +5607,7 @@ function ensureSceneTransformControls(){
  sceneTransformControls.addEventListener('objectChange',()=>{
   const d=sceneGizmoDrag;if(!d)return;
   const curYaw=getQuatYawRad(sceneGizmoProxy.quaternion);
-  let yawStep=curYaw-d.lastYaw;
-  if(yawStep>Math.PI)yawStep-=Math.PI*2;
-  if(yawStep<-Math.PI)yawStep+=Math.PI*2;
+  const yawStep=unwrapAngleStep(curYaw,d.lastYaw);
   d.lastYaw=curYaw;
   d.accumYaw+=yawStep;
   const dRad=d.accumYaw,dDeg=dRad*180/Math.PI;
@@ -5600,18 +5615,32 @@ function ensureSceneTransformControls(){
    const dx=sceneGizmoProxy.position.x-d.proxyPos.x,dy=sceneGizmoProxy.position.y-d.proxyPos.y,dz=sceneGizmoProxy.position.z-d.proxyPos.z;
    const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
    const sAvg=Math.max(0.001,(sx+sy+sz)/3);
-   const cos=Math.cos(dRad),sin=Math.sin(dRad),px=d.proxyPos.x,pz=d.proxyPos.z,multi=d.snaps.length>1;
+   const useGroupPivot=d.dragPivot==='group'&&d.snaps.length>1;
+   const localIndivMove=d.dragSpace==='local'&&d.dragPivot==='individual'&&d.snaps.length>1;
+   const [lx,lz]=localIndivMove?worldToLocalXZ(dx,dz,d.primaryRotRad):[0,0];
+   const px=d.proxyPos.x,py=d.proxyPos.y,pz=d.proxyPos.z;
    for(const s of d.snaps){
-    if(sceneTransformMode==='translate')importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+dx,s.position[1]+dy,s.position[2]+dz]},{immediate:false});
-    else if(sceneTransformMode==='rotate'){
-     if(multi){
-      const rx=s.position[0]-px,rz=s.position[2]-pz;
-      importedSceneUI.applyLayerEdit?.(s.id,{position:[px+rx*cos+rz*sin,s.position[1],pz-rx*sin+rz*cos],rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+    if(sceneTransformMode==='translate'){
+     if(localIndivMove){
+      const [wx,wz]=localToWorldXZ(lx,lz,s.rotRad);
+      importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+wx,s.position[1]+dy,s.position[2]+wz]},{immediate:false});
      }else{
-      importedSceneUI.applyLayerEdit?.(s.id,{rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+      importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+dx,s.position[1]+dy,s.position[2]+dz]},{immediate:false});
      }
+    }else if(sceneTransformMode==='rotate'){
+     const cx=useGroupPivot?px:s.ownCenter[0];
+     const cz=useGroupPivot?pz:s.ownCenter[2];
+     const [nx,nz]=rotateXZ(s.position[0],s.position[2],cx,cz,dRad);
+     importedSceneUI.applyLayerEdit?.(s.id,{position:[nx,s.position[1],nz],rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+    }else if(sceneTransformMode==='scale'){
+     const nextScale=Math.max(0.0001,Math.min(10000,s.scale*sAvg));
+     const ratio=nextScale/(s.scale||1);
+     const cx=useGroupPivot?px:s.ownCenter[0];
+     const cy=useGroupPivot?py:s.ownCenter[1];
+     const cz=useGroupPivot?pz:s.ownCenter[2];
+     const nx=cx+(s.position[0]-cx)*ratio,ny=cy+(s.position[1]-cy)*ratio,nz=cz+(s.position[2]-cz)*ratio;
+     importedSceneUI.applyLayerEdit?.(s.id,{position:[nx,ny,nz],scale:nextScale},{immediate:false});
     }
-    else if(sceneTransformMode==='scale')importedSceneUI.applyLayerEdit?.(s.id,{scale:Math.max(0.0001,Math.min(10000,s.scale*sAvg))},{immediate:false});
    }
   }else if(d.kind==='foliage'&&d.template){
    const t=d.template;
@@ -5629,13 +5658,14 @@ function ensureSceneTransformControls(){
  });
  return sceneTransformControls;
 }
-window.isAnyTransformGizmoDragging=()=>!!(sceneTransformControls?.dragging||window.rtaDecalsAPI?.isDragging?.());
+window.isAnyTransformGizmoDragging=()=>!!(sceneTransformControls?.dragging||window.rtaDecalsAPI?.isDragging?.()||parallaxSection?.isDragging?.());
 window.syncSceneTransformGizmo=()=>{
  if(!sceneTransformControls&&sceneTransformMode==='select')return;
  const tc=ensureSceneTransformControls();
  const sceneDoc=activeSceneDoc();
  if(!tc||!world||!sceneDoc||sceneTransformMode==='select'){tc?.detach();return;}
  const selOne=importedSceneUI.selected,selIds=importedSceneUI.selectedIds||[];
+ const space=transformSettings.space;
  if(selectedFoliageEntry?.template||selOne&&String(selOne).startsWith('foliage:')){
   let entry=selectedFoliageEntry;
   if(!entry&&selOne&&String(selOne).startsWith('foliage:')){
@@ -5645,8 +5675,11 @@ window.syncSceneTransformGizmo=()=>{
   if(!entry?.template){tc.detach();return;}
   const box=plants?.fieldWorldBounds?.(entry);
   const c=(box&&!box.isEmpty())?box.getCenter(new THREE.Vector3()):entry.template.position.clone();
-  sceneGizmoProxy.position.copy(c);sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
+  sceneGizmoProxy.position.copy(c);
+  sceneGizmoProxy.rotation.set(0,space==='local'?entry.template.rotation.y:0,0);
+  sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
   syncSceneGizmoAxes(tc,sceneTransformMode);
+  tc.setSpace(space);
   tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
   return;
  }
@@ -5656,8 +5689,14 @@ window.syncSceneTransformGizmo=()=>{
  const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
  targetRoot.traverse(n=>{const cid=n.userData.road_object?.copy_id;if(cid&&ids.has(cid)&&isNodeVisibleInScene(n))box.expandByObject(n);});
  if(box.isEmpty()){tc.detach();return;}
- sceneGizmoProxy.position.copy(box.getCenter(new THREE.Vector3()));sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
+ const primaryId=selOne&&ids.has(selOne)?selOne:[...ids][0];
+ const primaryLyr=sceneDoc.layers?.find(l=>l.id===primaryId);
+ const primaryYaw=space==='local'?THREE.MathUtils.degToRad(Number(primaryLyr?.rotation_deg)||0):0;
+ sceneGizmoProxy.position.copy(box.getCenter(new THREE.Vector3()));
+ sceneGizmoProxy.rotation.set(0,primaryYaw,0);
+ sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
  syncSceneGizmoAxes(tc,sceneTransformMode);
+ tc.setSpace(space);
  tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
 };
 window.setSceneTransformMode=mode=>{

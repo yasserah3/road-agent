@@ -3,6 +3,7 @@
 // and standalone Capture Scene.
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { saveMediaItem, saveMediaItemWithOverwritePrompt, saveBlobToPc } from './media-store.js';
+import { transformSettings, createTransformModeWidget } from './transform-settings.js';
 
 const STORAGE_PREFIX = 'rta-render-studio:';
 
@@ -705,6 +706,7 @@ export function createRenderStudio(THREE, {
     if (!transformControls) return;
     const rig = selectedCamId ? rigById.get(selectedCamId) : null;
     if (rig && rig.visible && rig.parent === camGroup && camGroup.parent === curScene && selectedCamId !== activeCamViewId) {
+      transformControls.setSpace(transformSettings.space);
       transformControls.setMode(gizmoMode);
       transformControls.attach(rig);
       transformControls.getHelper().visible = true;
@@ -1360,7 +1362,10 @@ export function createRenderStudio(THREE, {
   function ensureGizmo() {
     if (transformControls || !curScene || !curCamera || !curRenderer?.domElement) return;
     transformControls = new TransformControls(curCamera, curRenderer.domElement);
-    transformControls.setSpace('world');
+    transformControls.setSpace(transformSettings.space);
+    transformSettings.subscribe(({ space }) => {
+      if (transformControls) transformControls.setSpace(space);
+    });
     const helper = transformControls.getHelper();
     helper.name = '_studioCameraGizmo';
     helper.userData.rta_runtime = true;
@@ -2998,6 +3003,7 @@ export function createRenderStudio(THREE, {
     vpHudEl.querySelectorAll('[data-split]').forEach(btn => {
       btn.onclick = () => setSplitView(Number(btn.dataset.split));
     });
+    vpHudEl.appendChild(createTransformModeWidget({ compact: true }));
   }
 
   // ---------- Wire Panel Buttons
