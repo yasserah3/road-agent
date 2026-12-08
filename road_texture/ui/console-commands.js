@@ -709,6 +709,8 @@
       else window.rtaDecalsAPI?.setAllVisible?.(true);
       printCmd('Exited isolate mode — all objects, foliage & decals visible.', 'ok');
     }
+    window.rtaIsIsolated = () => !!isolateSnapshot;
+    window.rtaExitIsolateMode = exitIsolateMode;
 
     async function executeCommand(rawLine) {
       const line = String(rawLine || '').trim();
