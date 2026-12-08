@@ -225,8 +225,40 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
  header.onpointerdown = e => {if(maximized||e.target.closest('button'))return;const r=host.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:r.left,top:r.top};header.setPointerCapture(e.pointerId);};
  header.onpointermove = e => {if(!drag)return;host.style.left=Math.max(0,Math.min(innerWidth-host.offsetWidth,drag.left+e.clientX-drag.x))+'px';host.style.top=Math.max(0,Math.min(innerHeight-50,drag.top+e.clientY-drag.y))+'px';};
  header.onpointerup = header.onpointercancel = () => drag = null;
+ function revealTarget(targetId) {
+  if (!targetId) return;
+  const all = allEntries();
+  const target = all.find(l => l.id === targetId);
+  if (!target) return;
+  const r = normRole(target.role), g = normGroup(r, target.object_group);
+  collapsedTypes.delete(r);
+  collapsedGroups.delete(r + ':' + g);
+  const searchEl = $('[data-search]');
+  const roleEl = $('[data-role]');
+  let filtered = filterSceneLayers(all, searchEl.value, roleEl.value);
+  let index = filtered.findIndex(l => l.id === targetId);
+  // If an active search/type filter hides the selected object, clear the blocking filter so it is visible
+  if (index < 0 && (searchEl.value || roleEl.value)) {
+   if (roleEl.value) roleEl.value = '';
+   filtered = filterSceneLayers(all, searchEl.value, roleEl.value);
+   index = filtered.findIndex(l => l.id === targetId);
+   if (index < 0 && searchEl.value) {
+    searchEl.value = '';
+    filtered = filterSceneLayers(all, '', '');
+    index = filtered.findIndex(l => l.id === targetId);
+   }
+  }
+  if (index >= 0) page = Math.floor(index / pageSize);
+ }
+
+ function scrollRowIntoView(targetId) {
+  if (host.hidden || !targetId) return;
+  const row = host.querySelector(`.sl-row[data-layer="${CSS.escape(String(targetId))}"]`);
+  row?.scrollIntoView?.({ block: 'nearest' });
+ }
+
  return {
-  open(){host.hidden=false;paint();$('[data-search]').focus();},
+  open(){host.hidden=false;if(selected)revealTarget(selected);paint();if(selected)scrollRowIntoView(selected);$('[data-search]').focus();},
   setLayers(value){
    layers=value||[];
    const valid=new Set(allEntries().map(l=>l.id));
@@ -265,13 +297,10 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
     selectedIds.clear();
     if(id!=null){selectedIds.add(id);selected=id;}else selected=null;
    }
-   const target=allEntries().find(l=>l.id===(selected??id));
-   if(target){
-    const r=normRole(target.role),g=normGroup(r,target.object_group);
-    collapsedTypes.delete(r);collapsedGroups.delete(r+':'+g);
-   }
-   const filtered=filterSceneLayers(allEntries(),$('[data-search]').value,$('[data-role]').value),index=filtered.findIndex(l=>l.id===(selected??id));if(index>=0)page=Math.floor(index/pageSize);
+   const focusId = selected ?? id;
+   revealTarget(focusId);
    paint();
+   scrollRowIntoView(focusId);
    onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
   },
   setSelection(ids=[]){
@@ -279,7 +308,9 @@ export function createSceneLayerWindow({onSelect, onFrame, onVisibility, onFolia
    selectedIds.clear();
    for(const id of ids)if(valid.has(id))selectedIds.add(id);
    selected=[...selectedIds].at(-1)??null;
+   if(selected)revealTarget(selected);
    paint();
+   if(selected)scrollRowIntoView(selected);
    onSelectionChange?.([...selectedIds].filter(x=>!String(x).startsWith('foliage:')));
   },
   batchUpdateVisibility(layerVisMap=null,folVisMap=null){

@@ -4496,6 +4496,7 @@ async function showRoadObjects(doc){
   if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);rememberSceneLayerPoses(root,doc.layers);applySceneLayerMaterialOverrides(root,doc.layers);}
   if(old){old.removeFromParent();disposeAreaModel(old);}
   roadObjects.root=root;attachRoadObjects();
+  if(doc&&sceneKind()==='road')importedSceneUI?.syncRoadDoc?.(doc);
   if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);
   return doc;
 }
@@ -5363,6 +5364,9 @@ const is3DTabActive=()=>{const p=document.querySelector('#pane-view3d'),v=docume
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
 addEventListener('keydown',e=>{if(!is3DTabActive())return;if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();linkedStudio.removeSelected();}});
 
+const activeSceneDoc=()=>importedScene||(roadShown()?roadObjects.doc:null);
+const isNodeVisibleInScene=o=>{for(let cur=o;cur;cur=cur.parent)if(cur.visible===false)return false;return true;};
+
 let selectionHighlightGroup=null;
 window.highlightSceneLayers=(ids=[])=>{
  if(selectionHighlightGroup){
@@ -5374,7 +5378,7 @@ window.highlightSceneLayers=(ids=[])=>{
  const group=new THREE.Group();group.name='_selectionHelpers';
  world.traverse(n=>{
   const cid=n.userData.road_object?.copy_id;
-  if(!cid||!idSet.has(cid))return;
+  if(!cid||!idSet.has(cid)||!isNodeVisibleInScene(n))return;
   const box=new THREE.Box3().setFromObject(n);
   if(box.isEmpty())return;
   const helper=new THREE.Box3Helper(box,0xff9f1c);
@@ -5405,6 +5409,7 @@ function ensureSceneTransformControls(){
  const helper=sceneTransformControls.getHelper();helper.name='_sceneTransformGizmo';helper.userData.rta_runtime=true;scene.add(helper);
  sceneTransformControls.addEventListener('dragging-changed',e=>{
   if(controls)controls.enabled=!e.value;
+  const sceneDoc=activeSceneDoc();
   if(e.value){
    const selIds=importedSceneUI.selectedIds||[];
    const selOne=importedSceneUI.selected;
@@ -5412,7 +5417,7 @@ function ensureSceneTransformControls(){
     const t=selectedFoliageEntry.template;
     sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone()};
    }else if(selOne&&String(selOne).startsWith('foliage:')){
-    const fid=String(selOne).slice(8),grp=(importedScene?.foliage||[]).find(g=>g.id===fid);
+    const fid=String(selOne).slice(8),grp=(sceneDoc?.foliage||[]).find(g=>g.id===fid);
     const entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
     if(entry?.template){
      const t=entry.template;
@@ -5422,7 +5427,7 @@ function ensureSceneTransformControls(){
     const ids=selIds.length?selIds:(selOne?[selOne]:[]);
     const snaps=[];
     for(const id of ids){
-     const lyr=importedScene?.layers?.find(l=>l.id===id);
+     const lyr=sceneDoc?.layers?.find(l=>l.id===id);
      if(lyr)snaps.push({id,position:[...(lyr.position||[0,0,0])],rotation_deg:Number(lyr.rotation_deg)||0,scale:Number(lyr.scale)||1});
     }
     if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),proxyRotY:sceneGizmoProxy.rotation.y,proxyScale:sceneGizmoProxy.scale.clone()};
@@ -5431,7 +5436,7 @@ function ensureSceneTransformControls(){
    const d=sceneGizmoDrag;sceneGizmoDrag=null;
    if(d.kind==='layers'){
     for(const s of d.snaps){
-     const cur=importedScene?.layers?.find(l=>l.id===s.id);
+     const cur=sceneDoc?.layers?.find(l=>l.id===s.id);
      if(cur)importedSceneUI.applyLayerEdit?.(s.id,{position:[...cur.position],rotation_deg:cur.rotation_deg,scale:cur.scale},{immediate:true});
     }
     const prevSnaps=d.snaps.map(s=>({...s,position:[...s.position]}));
@@ -5476,12 +5481,13 @@ function ensureSceneTransformControls(){
 window.syncSceneTransformGizmo=()=>{
  if(!sceneTransformControls&&sceneTransformMode==='select')return;
  const tc=ensureSceneTransformControls();
- if(!tc||!world||!importedScene||sceneTransformMode==='select'){tc?.detach();return;}
+ const sceneDoc=activeSceneDoc();
+ if(!tc||!world||!sceneDoc||sceneTransformMode==='select'){tc?.detach();return;}
  const selOne=importedSceneUI.selected,selIds=importedSceneUI.selectedIds||[];
  if(selectedFoliageEntry?.template||selOne&&String(selOne).startsWith('foliage:')){
   let entry=selectedFoliageEntry;
   if(!entry&&selOne&&String(selOne).startsWith('foliage:')){
-   const fid=String(selOne).slice(8),grp=(importedScene.foliage||[]).find(g=>g.id===fid);
+   const fid=String(selOne).slice(8),grp=(sceneDoc.foliage||[]).find(g=>g.id===fid);
    entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
   }
   if(!entry?.template){tc.detach();return;}
@@ -5494,7 +5500,7 @@ window.syncSceneTransformGizmo=()=>{
  const ids=new Set((selIds.length?selIds:(selOne?[selOne]:[])).filter(x=>!String(x).startsWith('foliage:')));
  if(!ids.size){tc.detach();return;}
  const box=new THREE.Box3();
- world.traverse(n=>{const cid=n.userData.road_object?.copy_id;if(cid&&ids.has(cid))box.expandByObject(n);});
+ world.traverse(n=>{const cid=n.userData.road_object?.copy_id;if(cid&&ids.has(cid)&&isNodeVisibleInScene(n))box.expandByObject(n);});
  if(box.isEmpty()){tc.detach();return;}
  sceneGizmoProxy.position.copy(box.getCenter(new THREE.Vector3()));sceneGizmoProxy.rotation.set(0,0,0);sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
  tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
@@ -5506,12 +5512,52 @@ window.setSceneTransformMode=mode=>{
 
 let importedPickStart=null;
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!sceneTransformControls?.dragging)importedPickStart=[e.clientX,e.clientY];});
-document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!importedScene||!world||!importedPickStart||e.target.tagName!=='CANVAS'||sceneTransformControls?.dragging)return;const start=importedPickStart;importedPickStart=null;if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const meshHit=ray.intersectObject(world,true)[0]||null;const folHit=plants?.pick?.(ray.ray)||null;if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){selectedFoliageEntry=folHit.entry;const grp=(importedScene.foliage||[]).find(g=>g.object_id===folHit.object_id);if(grp)importedSceneUI.select('foliage:'+grp.id,false);else{importedSceneUI.clearSelection?.();window.syncSceneTransformGizmo?.();}hideInfoCard();showFoliageSelectionBox(folHit.entry);note(folHit.count>1?`Selected foliage scatter layer: ${folHit.name} (${folHit.count} copies). Use Move/Rotate/Scale gizmo to transform the whole scatter.`:`Selected individual plant: ${folHit.name}. Use Move/Rotate/Scale gizmo or open Scene layers.`);return;}selectedFoliageEntry=null;let n=meshHit?.object;while(n&&!n.userData.road_object)n=n.parent;if(n&&n.userData.road_object.object_group==='surrounding'){if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}return;}if(n){importedSceneUI.select(n.userData.road_object.copy_id,e.shiftKey);const count=importedSceneUI.selectedIds?.length||1;note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+n.userData.road_object.name+'. Hold Shift+click to select multiple objects.');if(!floorView&&count===1)showBuildingCard(n.userData.road_object);else hideInfoCard();}else if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}});
+document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
+ const sceneDoc=activeSceneDoc();
+ if(!sceneDoc||!world||!importedPickStart||e.target.tagName!=='CANVAS'||sceneTransformControls?.dragging)return;
+ const start=importedPickStart;importedPickStart=null;
+ if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)return;
+ const r=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+ ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);
+ // Skip invisible meshes (hidden layers or inactive project levels) so they never block visible objects behind them
+ const allHits=ray.intersectObject(world,true);
+ const meshHit=allHits.find(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!h.object.userData?.rta_runtime)||null;
+ const folHit=plants?.pick?.(ray.ray)||null;
+ if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){
+  selectedFoliageEntry=folHit.entry;
+  const grp=(sceneDoc.foliage||[]).find(g=>g.object_id===folHit.object_id);
+  if(grp)importedSceneUI.select('foliage:'+grp.id,false);
+  else{importedSceneUI.clearSelection?.();window.syncSceneTransformGizmo?.();}
+  hideInfoCard();showFoliageSelectionBox(folHit.entry);
+  note(folHit.count>1?`Selected foliage scatter layer: ${folHit.name} (${folHit.count} copies). Use Move/Rotate/Scale gizmo to transform the whole scatter.`:`Selected individual plant: ${folHit.name}. Use Move/Rotate/Scale gizmo or open Scene layers.`);
+  return;
+ }
+ selectedFoliageEntry=null;
+ let n=meshHit?.object;
+ while(n&&!n.userData?.road_object)n=n.parent;
+ if(n){
+  const ro=n.userData.road_object;
+  const cid=ro.copy_id;
+  const inLayers=cid!=null&&(sceneDoc.layers||[]).some(l=>l.id===cid);
+  if(!inLayers){
+   if(!e.shiftKey){importedSceneUI.clearSelection?.();hideInfoCard();}
+   note(`"${ro.name||'Object'}" is not a Scene Layers object (Layout surface / external import). Manage it in its panel or import via Import objects…`);
+   return;
+  }
+  importedSceneUI.select(cid,e.shiftKey);
+  const count=importedSceneUI.selectedIds?.length||1;
+  note(count>1?`Selected ${count} objects (Shift+click to toggle more).`:'Selected '+ro.name+'. Hold Shift+click to select multiple objects.');
+  if(!floorView&&count===1)showBuildingCard(ro);else hideInfoCard();
+ }else if(!e.shiftKey){
+  importedSceneUI.clearSelection?.();hideInfoCard();
+ }
+});
 addEventListener('keydown',e=>{
  if(!is3DTabActive()||document.querySelector('dialog[open]'))return;
  if(e.target?.closest?.('input,textarea,select,[contenteditable]'))return;
- if(e.key==='Delete'&&importedScene){e.preventDefault();importedSceneUI.removeSelected();return;}
- if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!e.defaultPrevented&&importedScene&&importedSceneUI.deletedCount>0){
+ const sceneDoc=activeSceneDoc();
+ if(e.key==='Delete'&&sceneDoc){e.preventDefault();importedSceneUI.removeSelected();return;}
+ if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!e.defaultPrevented&&sceneDoc&&importedSceneUI.deletedCount>0){
   e.preventDefault();
   importedSceneUI.restoreLastDeleted();
  }
