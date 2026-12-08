@@ -214,14 +214,19 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    for(let i=0;i<8;i++){corner.set(i&1?shadowing.max.x:shadowing.min.x,i&2?shadowing.max.y:shadowing.min.y,i&4?shadowing.max.z:shadowing.min.z);czmin=Math.min(czmin,corner.dot(f));}
    camera.updateMatrixWorld();
    let farthest=0;for(let i=0;i<8;i++){corner.set(i&1?reach.max.x:reach.min.x,i&2?reach.max.y:reach.min.y,i&4?reach.max.z:reach.min.z);farthest=Math.max(farthest,corner.distanceTo(camera.position));}
-   const near=Math.max(camera.near,.05),shadowFar=Math.max(near*2,Math.min(camera.far,farthest));
-   const splits=cascadeSplits(near,shadowFar,count),tan=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+   const isOrtho=!!camera.isOrthographicCamera;
+   const near=isOrtho?Math.max(.05,Math.abs(camera.near)<1000?Math.max(camera.near,.05):.05):Math.max(camera.near,.05);
+   const shadowFar=Math.max(near*2,Math.min(camera.far,farthest));
+   const splits=cascadeSplits(near,shadowFar,count),tan=Math.tan(THREE.MathUtils.degToRad(camera.fov||45)/2);
+   const orthoHW=isOrtho?(camera.right-camera.left)/(2*(camera.zoom||1)):0;
+   const orthoHH=isOrtho?(camera.top-camera.bottom)/(2*(camera.zoom||1)):0;
    let redraw=false,from=near;
    lights.forEach((light,i)=>{
     const to=splits[i];far[i]=to;
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,sz0=Infinity,sz1=-Infinity;
     for(const d of [from,to])for(const sx of [-1,1])for(const sy of [-1,1]){
-     corner.set(sx*d*tan*camera.aspect,sy*d*tan,-d).applyMatrix4(camera.matrixWorld);
+     if(isOrtho)corner.set(sx*orthoHW,sy*orthoHH,-d).applyMatrix4(camera.matrixWorld);
+     else corner.set(sx*d*tan*camera.aspect,sy*d*tan,-d).applyMatrix4(camera.matrixWorld);
      const x=corner.dot(r),y=corner.dot(u),z=corner.dot(f);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);sz0=Math.min(sz0,z);sz1=Math.max(sz1,z);
     }
     // Clip the slice's depth to the scene: nothing to shadow beyond it.
