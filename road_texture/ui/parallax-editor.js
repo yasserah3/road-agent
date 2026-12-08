@@ -1600,8 +1600,12 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       if (yIn && document.activeElement !== yIn) yIn.value = Number(layer.ty || 0).toFixed(2);
       if (zIn && document.activeElement !== zIn) zIn.value = Number(layer.tz || 0).toFixed(2);
     }
+    const rotXIn = xformEl.querySelector('[data-px-in="rotx"]');
+    if (rotXIn && document.activeElement !== rotXIn) rotXIn.value = Number(layer.trotx || 0).toFixed(1);
     const rotIn = xformEl.querySelector('[data-px-in="rot"]');
     if (rotIn && document.activeElement !== rotIn) rotIn.value = Number(layer.trot || 0).toFixed(1);
+    const rotZIn = xformEl.querySelector('[data-px-in="rotz"]');
+    if (rotZIn && document.activeElement !== rotZIn) rotZIn.value = Number(layer.trotz || 0).toFixed(1);
     const sxIn = xformEl.querySelector('[data-px-in="sx"]');
     if (sxIn && document.activeElement !== sxIn) sxIn.value = Number(layer.tsx || 1).toFixed(2);
     const syIn = xformEl.querySelector('[data-px-in="sy"]');
@@ -1636,7 +1640,11 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
         <label class="pxs-xform-field">${isLocal ? 'Local ΔZ' : (multi ? 'Move ΔZ' : 'Z (m)')}<input type="number" step="0.1" data-px-in="z" value="${useDeltaPos ? 0 : Number(primary.tz || 0).toFixed(2)}"></label>
       </div>
       <div class="pxs-xform-grid3">
+        <label class="pxs-xform-field">${multi ? 'Rot X Δ (°)' : 'Rot X (°)'}<input type="number" step="5" data-px-in="rotx" value="${multi ? 0 : Number(primary.trotx || 0).toFixed(1)}"></label>
         <label class="pxs-xform-field">${multi ? 'Rot Y Δ (°)' : 'Rot Y (°)'}<input type="number" step="5" data-px-in="rot" value="${multi ? 0 : Number(primary.trot || 0).toFixed(1)}"></label>
+        <label class="pxs-xform-field">${multi ? 'Rot Z Δ (°)' : 'Rot Z (°)'}<input type="number" step="5" data-px-in="rotz" value="${multi ? 0 : Number(primary.trotz || 0).toFixed(1)}"></label>
+      </div>
+      <div class="pxs-xform-grid3" style="grid-template-columns:1fr 1fr">
         <label class="pxs-xform-field">Scale X<input type="number" step="0.1" min="0.05" data-px-in="sx" value="${Number(primary.tsx || 1).toFixed(2)}"></label>
         <label class="pxs-xform-field">Scale Y<input type="number" step="0.1" min="0.05" data-px-in="sy" value="${Number(primary.tsy || 1).toFixed(2)}"></label>
       </div>
@@ -1645,7 +1653,9 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     const xIn = xformEl.querySelector('[data-px-in="x"]');
     const yIn = xformEl.querySelector('[data-px-in="y"]');
     const zIn = xformEl.querySelector('[data-px-in="z"]');
+    const rotXIn = xformEl.querySelector('[data-px-in="rotx"]');
     const rotIn = xformEl.querySelector('[data-px-in="rot"]');
+    const rotZIn = xformEl.querySelector('[data-px-in="rotz"]');
     const sxIn = xformEl.querySelector('[data-px-in="sx"]');
     const syIn = xformEl.querySelector('[data-px-in="sy"]');
 
@@ -1697,33 +1707,56 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
     yIn.oninput = onPosInput;
     zIn.oninput = onPosInput;
 
-    let prevRot = multi ? 0 : Number(primary.trot || 0);
-    rotIn.oninput = () => {
-      const rv = rotIn.value.trim();
-      if (!rv.length || rv === '-' || rv === '.' || rv === '-.') return;
-      const nv = Number(rv);
-      if (!Number.isFinite(nv)) return;
-      const deltaDeg = nv - prevRot;
-      if (deltaDeg === 0) return;
-      prevRot = nv;
-      const dRad = THREE.MathUtils.degToRad(deltaDeg);
-      const dqY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dRad);
-      const c = getCentroid();
-      const ind = transformSettings.pivot === 'individual';
-      const loc = transformSettings.space === 'local';
-      for (const it of selItems) {
-        if (ind) {
-          if (loc) it.lg.quaternion.multiply(dqY).normalize();
-          else it.lg.quaternion.premultiply(dqY).normalize();
-        } else {
-          if (selItems.length > 1) {
-            it.lg.position.sub(c).applyQuaternion(dqY).add(c);
+    const bindRotAxis = (axis, inp, initVal) => {
+      if (!inp) return;
+      let prevVal = initVal;
+      const axisVec = axis === 'x' ? new THREE.Vector3(1, 0, 0) : axis === 'z' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+      inp.oninput = () => {
+        const rv = inp.value.trim();
+        if (!rv.length || rv === '-' || rv === '.' || rv === '-.') return;
+        const nv = Number(rv);
+        if (!Number.isFinite(nv)) return;
+        const ind = transformSettings.pivot === 'individual';
+        const loc = transformSettings.space === 'local';
+        if (!multi && !loc && selItems.length === 1) {
+          const rx = Number(rotXIn?.value);
+          const ry = Number(rotIn?.value);
+          const rz = Number(rotZIn?.value);
+          if ([rx, ry, rz].every(Number.isFinite)) {
+            prevVal = nv;
+            selItems[0].lg.quaternion.setFromEuler(new THREE.Euler(
+              THREE.MathUtils.degToRad(rx),
+              THREE.MathUtils.degToRad(ry),
+              THREE.MathUtils.degToRad(rz),
+              'YXZ'
+            ));
+            commitAll();
+            return;
           }
-          it.lg.quaternion.premultiply(dqY).normalize();
         }
-      }
-      commitAll();
+        const deltaDeg = nv - prevVal;
+        if (deltaDeg === 0) return;
+        prevVal = nv;
+        const dRad = THREE.MathUtils.degToRad(deltaDeg);
+        const dq = new THREE.Quaternion().setFromAxisAngle(axisVec, dRad);
+        const c = getCentroid();
+        for (const it of selItems) {
+          if (ind) {
+            if (loc) it.lg.quaternion.multiply(dq).normalize();
+            else it.lg.quaternion.premultiply(dq).normalize();
+          } else {
+            if (selItems.length > 1) {
+              it.lg.position.sub(c).applyQuaternion(dq).add(c);
+            }
+            it.lg.quaternion.premultiply(dq).normalize();
+          }
+        }
+        commitAll();
+      };
     };
+    bindRotAxis('x', rotXIn, multi ? 0 : Number(primary.trotx || 0));
+    bindRotAxis('y', rotIn, multi ? 0 : Number(primary.trot || 0));
+    bindRotAxis('z', rotZIn, multi ? 0 : Number(primary.trotz || 0));
 
     const onScaleInput = (axis, inp) => {
       const raw = inp.value.trim();
@@ -1873,7 +1906,10 @@ export function createParallaxSection(THREE, { host, scene = null, camera = null
       Number(lg.quaternion.z.toFixed(6)),
       Number(lg.quaternion.w.toFixed(6)),
     ];
+    const eYXZ = new THREE.Euler().setFromQuaternion(lg.quaternion, 'YXZ');
+    layer.trotx = Number(THREE.MathUtils.radToDeg(eYXZ.x).toFixed(1));
     layer.trot = Number(THREE.MathUtils.radToDeg(getQuatYawRad(lg.quaternion)).toFixed(1));
+    layer.trotz = Number(THREE.MathUtils.radToDeg(eYXZ.z).toFixed(1));
     layer.tsx = Number(Math.max(0.05, lg.scale.x).toFixed(3));
     layer.tsy = Number(Math.max(0.05, lg.scale.y).toFixed(3));
     layer.tsz = Number(Math.max(0.05, lg.scale.z).toFixed(3));

@@ -214,7 +214,13 @@ export function createAccumulator(THREE, {frames = 16} = {}){
       keep = camera.projectionMatrix.clone();
       if (n === 0) return;
       const i = (n % 64) + 1, x = halton(i, 2) - .5, y = halton(i, 3) - .5;
-      camera.projectionMatrix.elements[8] += 2 * x / size.x; camera.projectionMatrix.elements[9] += 2 * y / size.y;
+      if (camera.isOrthographicCamera) {
+        camera.projectionMatrix.elements[12] += 2 * x / size.x;
+        camera.projectionMatrix.elements[13] += 2 * y / size.y;
+      } else {
+        camera.projectionMatrix.elements[8] += 2 * x / size.x;
+        camera.projectionMatrix.elements[9] += 2 * y / size.y;
+      }
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     },
     unjitter(camera){ if (keep) { camera.projectionMatrix.copy(keep); camera.projectionMatrixInverse.copy(keep).invert(); keep = null; } },

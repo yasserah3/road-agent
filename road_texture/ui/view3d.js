@@ -2,7 +2,7 @@ import { buildingInfoRows, unitInfoRows, unitLabel, unitBoxColour, unitBoxLook, 
 import {compressStateTextures,compressionLibraries,queueTextureWarmup,exportTextureSources} from './texture-compression.js';
 import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
-import {applySceneLayerMaterialOverrides,applySceneLayerLivePatch,rememberSceneLayerPoses,setSceneLayersVisibleFast} from './scene-layer-material-overrides.js';
+import {applySceneLayerMaterialOverrides,applySceneLayerLivePatch,rememberSceneLayerPoses,setSceneLayersVisibleFast,sceneLayerQuat} from './scene-layer-material-overrides.js';
 import {setupViewportContextMenu} from './viewport-context-menu.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import { createParallaxMaps } from './parallax-maps.js';
@@ -228,6 +228,7 @@ function init(){
       if(host?.clientWidth && host?.clientHeight) camera.aspect = host.clientWidth / host.clientHeight;
       controls.maxPolarAngle = Math.PI * 0.505;
       camera.updateProjectionMatrix();
+      ACC?.reset?.(); accDirty = true;
       return true;
     }
     if(camera._ortho.active){
@@ -248,6 +249,7 @@ function init(){
       }
       applyLens();
       controls.update();
+      ACC?.reset?.(); accDirty = true;
     }
     return false;
   };
@@ -5145,7 +5147,7 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  if(!targetRoot)return false;
  const syncCachedDoc=doc=>{
   if(!doc)return;
-  const item=doc.items?.find(i=>i.id===layer.id);if(item)Object.assign(item,{name:layer.name,role:layer.role,object_group:layer.object_group||'',visible:layer.visible,position:[...layer.position],rotation_deg:layer.rotation_deg,scale:layer.scale,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z,material_override:layer.material_override});
+  const item=doc.items?.find(i=>i.id===layer.id);if(item)Object.assign(item,{name:layer.name,role:layer.role,object_group:layer.object_group||'',visible:layer.visible,position:[...layer.position],rotation_deg:layer.rotation_deg,rotation_x_deg:Number(layer.rotation_x_deg)||0,rotation_z_deg:Number(layer.rotation_z_deg)||0,scale:layer.scale,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z,material_override:layer.material_override});
   const lyr=doc.layers?.find(l=>l.id===layer.id);if(lyr)Object.assign(lyr,layer);
  };
  syncCachedDoc(importedScene);syncCachedDoc(roadObjects.doc);
@@ -5161,10 +5163,10 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
    const gltf=await new GLTFLoader().loadAsync('/api/objects/'+layer.object_id+'/materials/model?revision='+Date.now());
    await loadRelief(gltf);
    const wrapper=new THREE.Group();wrapper.name=layer.name||'Scene object';
-   const a=(Number(layer.rotation_deg)||0)*Math.PI/180,k=Number(layer.scale)||1;
+   const q=sceneLayerQuat(layer),k=Number(layer.scale)||1;
    const sx=layer.mirror_x?-k:k,sz=layer.mirror_z?-k:k;
    gltf.scene.position.fromArray(layer.position||[0,0,0]);
-   gltf.scene.quaternion.set(0,Math.sin(a/2),0,Math.cos(a/2));
+   gltf.scene.quaternion.copy(q);
    gltf.scene.scale.set(sx,k,sz);
    wrapper.add(gltf.scene);
    wrapper.userData.road_object={
@@ -5172,13 +5174,13 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
     kind:layer.role==='building'?'building':'object',scene_role:layer.role,object_group:layer.object_group||'',
     format:layer.object?.format||'glb',properties:layer.object?.properties||{},
     floor_scale:[sx,k,sz],floor_origin:[0,0,0],
-    floor_pose:{position:[...(layer.position||[0,0,0])],quaternion:[0,Math.sin(a/2),0,Math.cos(a/2)]}
+    floor_pose:{position:[...(layer.position||[0,0,0])],quaternion:[q.x,q.y,q.z,q.w]}
    };
    if(importedScene)markImportedSceneRoot(wrapper);
    prepare(wrapper);
    wrapper.updateMatrix();
    wrapper.userData._baseLocalMatrix=wrapper.matrix.clone();
-   wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
+   wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,rotation_x_deg:Number(layer.rotation_x_deg)||0,rotation_z_deg:Number(layer.rotation_z_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
    targetRoot.add(wrapper);
    const latest=(importedScene?.layers||roadObjects.doc?.layers||[]).find(l=>l.id===layer.id)||layer;
    applySceneLayerLivePatch(targetRoot,latest);
@@ -5529,12 +5531,11 @@ function showFoliageSelectionBox(entry){
  const h=new THREE.Box3Helper(b,0x4ade80);h.renderOrder=20;g.add(h);
  scene.add(g);selectionHighlightGroup=g;
 }
-function syncSceneGizmoAxes(tc,mode){
+function syncSceneGizmoAxes(tc){
  if(!tc)return;
- const rot=mode==='rotate';
- tc.showX=!rot;
+ tc.showX=true;
  tc.showY=true;
- tc.showZ=!rot;
+ tc.showZ=true;
 }
 window.getSceneLayerVisualCenter=(id)=>{
  const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
@@ -5558,18 +5559,19 @@ function ensureSceneTransformControls(){
   if(e.value){
    const selIds=importedSceneUI.selectedIds||[];
    const selOne=importedSceneUI.selected;
-   const startYaw=getQuatYawRad(sceneGizmoProxy.quaternion);
+   const startQuat=sceneGizmoProxy.quaternion.clone();
+   const startQuatInv=startQuat.clone().invert();
    const dragSpace=transformSettings.space;
    const dragPivot=transformSettings.pivot;
    if(selectedFoliageEntry?.template){
     const t=selectedFoliageEntry.template;
-    sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone(),dragSpace,dragPivot};
+    sceneGizmoDrag={kind:'foliage',entry:selectedFoliageEntry,template:t,proxyPos:sceneGizmoProxy.position.clone(),proxyQuat:startQuat,proxyQuatInv:startQuatInv,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origQuat:t.quaternion.clone(),origScale:t.scale.clone(),dragSpace,dragPivot};
    }else if(selOne&&String(selOne).startsWith('foliage:')){
     const fid=String(selOne).slice(8),grp=(sceneDoc?.foliage||[]).find(g=>g.id===fid);
     const entry=grp&&plants?.fieldByObjectId?.(grp.object_id);
     if(entry?.template){
      const t=entry.template;
-     sceneGizmoDrag={kind:'foliage',entry,template:t,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origRot:t.rotation.clone(),origScale:t.scale.clone(),dragSpace,dragPivot};
+     sceneGizmoDrag={kind:'foliage',entry,template:t,proxyPos:sceneGizmoProxy.position.clone(),proxyQuat:startQuat,proxyQuatInv:startQuatInv,proxyScale:sceneGizmoProxy.scale.clone(),origPos:t.position.clone(),origQuat:t.quaternion.clone(),origScale:t.scale.clone(),dragSpace,dragPivot};
     }
    }else{
     const ids=selIds.length?selIds:(selOne?[selOne]:[]);
@@ -5580,24 +5582,27 @@ function ensureSceneTransformControls(){
       const pos=[...(lyr.position||[0,0,0])];
       const ownCenter=window.getSceneLayerVisualCenter(id)||pos;
       const rotDeg=Number(lyr.rotation_deg)||0;
-      snaps.push({id,position:pos,ownCenter,rotation_deg:rotDeg,rotRad:THREE.MathUtils.degToRad(rotDeg),scale:Number(lyr.scale)||1});
+      const rotXDeg=Number(lyr.rotation_x_deg)||0;
+      const rotZDeg=Number(lyr.rotation_z_deg)||0;
+      const origQuat=sceneLayerQuat(lyr);
+      snaps.push({id,position:pos,ownCenter,rotation_deg:rotDeg,rotation_x_deg:rotXDeg,rotation_z_deg:rotZDeg,origQuat,origQuatInv:origQuat.clone().invert(),scale:Number(lyr.scale)||1});
      }
     }
-    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),lastYaw:startYaw,accumYaw:0,primaryRotRad:startYaw,proxyScale:sceneGizmoProxy.scale.clone(),dragSpace,dragPivot};
+    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),proxyQuat:startQuat,proxyQuatInv:startQuatInv,proxyScale:sceneGizmoProxy.scale.clone(),dragSpace,dragPivot};
    }
   }else if(sceneGizmoDrag){
    const d=sceneGizmoDrag;sceneGizmoDrag=null;
    if(d.kind==='layers'){
     for(const s of d.snaps){
      const cur=sceneDoc?.layers?.find(l=>l.id===s.id);
-     if(cur)importedSceneUI.applyLayerEdit?.(s.id,{position:[...cur.position],rotation_deg:cur.rotation_deg,scale:cur.scale},{immediate:true});
+     if(cur)importedSceneUI.applyLayerEdit?.(s.id,{position:[...cur.position],rotation_deg:cur.rotation_deg,rotation_x_deg:Number(cur.rotation_x_deg)||0,rotation_z_deg:Number(cur.rotation_z_deg)||0,scale:cur.scale},{immediate:true});
     }
     const prevSnaps=d.snaps.map(s=>({...s,position:[...s.position]}));
-    window.__rtaUndo?.push(()=>{for(const s of prevSnaps)importedSceneUI.applyLayerEdit?.(s.id,{position:[...s.position],rotation_deg:s.rotation_deg,scale:s.scale},{immediate:true});window.highlightSceneLayers?.(prevSnaps.map(s=>s.id));window.syncSceneTransformGizmo?.();});
+    window.__rtaUndo?.push(()=>{for(const s of prevSnaps)importedSceneUI.applyLayerEdit?.(s.id,{position:[...s.position],rotation_deg:s.rotation_deg,rotation_x_deg:s.rotation_x_deg,rotation_z_deg:s.rotation_z_deg,scale:s.scale},{immediate:true});window.highlightSceneLayers?.(prevSnaps.map(s=>s.id));window.syncSceneTransformGizmo?.();});
     window.highlightSceneLayers?.(d.snaps.map(s=>s.id));
    }else if(d.kind==='foliage'&&d.template){
-    const t=d.template,ent=d.entry,op=d.origPos.clone(),or=d.origRot.clone(),os=d.origScale.clone();
-    window.__rtaUndo?.push(()=>{t.position.copy(op);t.rotation.copy(or);t.scale.copy(os);t.updateMatrixWorld(true);sunCascades?.refresh?.();if(ent)showFoliageSelectionBox(ent);window.syncSceneTransformGizmo?.();});
+    const t=d.template,ent=d.entry,op=d.origPos.clone(),oq=d.origQuat.clone(),os=d.origScale.clone();
+    window.__rtaUndo?.push(()=>{t.position.copy(op);t.quaternion.copy(oq);t.scale.copy(os);t.updateMatrixWorld(true);sunCascades?.refresh?.();if(ent)showFoliageSelectionBox(ent);window.syncSceneTransformGizmo?.();});
     sunCascades?.refresh?.();
     if(ent)showFoliageSelectionBox(ent);
    }
@@ -5606,38 +5611,50 @@ function ensureSceneTransformControls(){
  });
  sceneTransformControls.addEventListener('objectChange',()=>{
   const d=sceneGizmoDrag;if(!d)return;
-  const curYaw=getQuatYawRad(sceneGizmoProxy.quaternion);
-  const yawStep=unwrapAngleStep(curYaw,d.lastYaw);
-  d.lastYaw=curYaw;
-  d.accumYaw+=yawStep;
-  const dRad=d.accumYaw,dDeg=dRad*180/Math.PI;
+  const dqWorld=sceneGizmoProxy.quaternion.clone().multiply(d.proxyQuatInv).normalize();
+  const dqLocal=d.proxyQuatInv.clone().multiply(sceneGizmoProxy.quaternion).normalize();
   if(d.kind==='layers'){
-   const dx=sceneGizmoProxy.position.x-d.proxyPos.x,dy=sceneGizmoProxy.position.y-d.proxyPos.y,dz=sceneGizmoProxy.position.z-d.proxyPos.z;
+   const deltaWorld=sceneGizmoProxy.position.clone().sub(d.proxyPos);
    const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
    const sAvg=Math.max(0.001,(sx+sy+sz)/3);
    const useGroupPivot=d.dragPivot==='group'&&d.snaps.length>1;
    const localIndivMove=d.dragSpace==='local'&&d.dragPivot==='individual'&&d.snaps.length>1;
-   const [lx,lz]=localIndivMove?worldToLocalXZ(dx,dz,d.primaryRotRad):[0,0];
-   const px=d.proxyPos.x,py=d.proxyPos.y,pz=d.proxyPos.z;
+   const deltaLocal=localIndivMove?deltaWorld.clone().applyQuaternion(d.proxyQuatInv):null;
+   const pivotVec=d.proxyPos;
+   const tmpPos=new THREE.Vector3(),tmpCenter=new THREE.Vector3(),tmpEuler=new THREE.Euler(0,0,0,'YXZ');
    for(const s of d.snaps){
     if(sceneTransformMode==='translate'){
      if(localIndivMove){
-      const [wx,wz]=localToWorldXZ(lx,lz,s.rotRad);
-      importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+wx,s.position[1]+dy,s.position[2]+wz]},{immediate:false});
+      const wOff=deltaLocal.clone().applyQuaternion(s.origQuat);
+      importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+wOff.x,s.position[1]+wOff.y,s.position[2]+wOff.z]},{immediate:false});
      }else{
-      importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+dx,s.position[1]+dy,s.position[2]+dz]},{immediate:false});
+      importedSceneUI.applyLayerEdit?.(s.id,{position:[s.position[0]+deltaWorld.x,s.position[1]+deltaWorld.y,s.position[2]+deltaWorld.z]},{immediate:false});
      }
     }else if(sceneTransformMode==='rotate'){
-     const cx=useGroupPivot?px:s.ownCenter[0];
-     const cz=useGroupPivot?pz:s.ownCenter[2];
-     const [nx,nz]=rotateXZ(s.position[0],s.position[2],cx,cz,dRad);
-     importedSceneUI.applyLayerEdit?.(s.id,{position:[nx,s.position[1],nz],rotation_deg:s.rotation_deg+dDeg},{immediate:false});
+     let qNew,dqOrbit;
+     if(useGroupPivot){
+      qNew=dqWorld.clone().multiply(s.origQuat).normalize();
+      dqOrbit=dqWorld;
+      tmpCenter.copy(pivotVec);
+     }else{
+      qNew=(d.dragSpace==='local'?s.origQuat.clone().multiply(dqLocal):dqWorld.clone().multiply(s.origQuat)).normalize();
+      dqOrbit=qNew.clone().multiply(s.origQuatInv).normalize();
+      tmpCenter.set(s.ownCenter[0],s.ownCenter[1],s.ownCenter[2]);
+     }
+     tmpPos.set(s.position[0],s.position[1],s.position[2]).sub(tmpCenter).applyQuaternion(dqOrbit).add(tmpCenter);
+     tmpEuler.setFromQuaternion(qNew,'YXZ');
+     importedSceneUI.applyLayerEdit?.(s.id,{
+      position:[tmpPos.x,tmpPos.y,tmpPos.z],
+      rotation_x_deg:Number(THREE.MathUtils.radToDeg(tmpEuler.x).toFixed(2)),
+      rotation_deg:Number(THREE.MathUtils.radToDeg(tmpEuler.y).toFixed(2)),
+      rotation_z_deg:Number(THREE.MathUtils.radToDeg(tmpEuler.z).toFixed(2)),
+     },{immediate:false});
     }else if(sceneTransformMode==='scale'){
      const nextScale=Math.max(0.0001,Math.min(10000,s.scale*sAvg));
      const ratio=nextScale/(s.scale||1);
-     const cx=useGroupPivot?px:s.ownCenter[0];
-     const cy=useGroupPivot?py:s.ownCenter[1];
-     const cz=useGroupPivot?pz:s.ownCenter[2];
+     const cx=useGroupPivot?pivotVec.x:s.ownCenter[0];
+     const cy=useGroupPivot?pivotVec.y:s.ownCenter[1];
+     const cz=useGroupPivot?pivotVec.z:s.ownCenter[2];
      const nx=cx+(s.position[0]-cx)*ratio,ny=cy+(s.position[1]-cy)*ratio,nz=cz+(s.position[2]-cz)*ratio;
      importedSceneUI.applyLayerEdit?.(s.id,{position:[nx,ny,nz],scale:nextScale},{immediate:false});
     }
@@ -5647,7 +5664,7 @@ function ensureSceneTransformControls(){
    if(sceneTransformMode==='translate'){
     t.position.set(d.origPos.x+(sceneGizmoProxy.position.x-d.proxyPos.x),d.origPos.y+(sceneGizmoProxy.position.y-d.proxyPos.y),d.origPos.z+(sceneGizmoProxy.position.z-d.proxyPos.z));
    }else if(sceneTransformMode==='rotate'){
-    t.rotation.set(d.origRot.x,d.origRot.y+dRad,d.origRot.z);
+    t.quaternion.copy(dqWorld).multiply(d.origQuat).normalize();
    }else if(sceneTransformMode==='scale'){
     const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
     t.scale.set(Math.max(0.05,d.origScale.x*sx),Math.max(0.05,d.origScale.y*sy),Math.max(0.05,d.origScale.z*sz));
@@ -5676,7 +5693,8 @@ window.syncSceneTransformGizmo=()=>{
   const box=plants?.fieldWorldBounds?.(entry);
   const c=(box&&!box.isEmpty())?box.getCenter(new THREE.Vector3()):entry.template.position.clone();
   sceneGizmoProxy.position.copy(c);
-  sceneGizmoProxy.rotation.set(0,space==='local'?entry.template.rotation.y:0,0);
+  if(space==='local')sceneGizmoProxy.quaternion.copy(entry.template.quaternion);
+  else sceneGizmoProxy.quaternion.identity();
   sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
   syncSceneGizmoAxes(tc,sceneTransformMode);
   tc.setSpace(space);
@@ -5691,9 +5709,9 @@ window.syncSceneTransformGizmo=()=>{
  if(box.isEmpty()){tc.detach();return;}
  const primaryId=selOne&&ids.has(selOne)?selOne:[...ids][0];
  const primaryLyr=sceneDoc.layers?.find(l=>l.id===primaryId);
- const primaryYaw=space==='local'?THREE.MathUtils.degToRad(Number(primaryLyr?.rotation_deg)||0):0;
  sceneGizmoProxy.position.copy(box.getCenter(new THREE.Vector3()));
- sceneGizmoProxy.rotation.set(0,primaryYaw,0);
+ if(space==='local'&&primaryLyr)sceneGizmoProxy.quaternion.copy(sceneLayerQuat(primaryLyr));
+ else sceneGizmoProxy.quaternion.identity();
  sceneGizmoProxy.scale.set(1,1,1);sceneGizmoProxy.updateMatrixWorld(true);
  syncSceneGizmoAxes(tc,sceneTransformMode);
  tc.setSpace(space);
