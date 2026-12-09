@@ -51,7 +51,7 @@
 
     // Scene & Editing
     { id: 'scene.duplicate', cat: 'Scene & Editing', label: 'Duplicate selected', run: () => { if (decals()) return decals().duplicateSelected(); window.rtaSceneAPI?.duplicateSelected?.(); } },
-    { id: 'scene.duplicate_instance', cat: 'Scene & Editing', label: 'Duplicate selected (Instance)', run: () => { if (decals()) return decals().duplicateSelected(); window.rtaSceneAPI?.duplicateSelected?.([3, 0, 3], { instance: true }); } },
+    { id: 'scene.duplicate_instance', cat: 'Scene & Editing', label: 'Duplicate selected (Instance)', run: () => { if (decals()) return decals().duplicateSelected({ linked: true }); window.rtaSceneAPI?.duplicateSelected?.([3, 0, 3], { instance: true }); } },
     { id: 'scene.delete', cat: 'Scene & Editing', label: 'Delete selected', run: () => { if (decals()) return decals().deleteSelected(); window.rtaSceneAPI?.removeSelected?.(); } },
     { id: 'scene.select_all', cat: 'Scene & Editing', label: 'Select all (visible in viewport)', run: () => { if (decals()) return decals().selectAll(); const ids = window.rtaSceneAPI?.selectAll?.() || []; window.highlightSceneLayers?.(ids); } },
     { id: 'scene.invert_sel', cat: 'Scene & Editing', label: 'Invert selection', run: () => { if (decals()) return decals().invertSelection(); const ids = window.rtaSceneAPI?.invertSelection?.() || []; window.highlightSceneLayers?.(ids); } },

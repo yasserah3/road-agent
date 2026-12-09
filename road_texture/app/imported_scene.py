@@ -664,6 +664,36 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 return {'id':doc['id'],'revision':doc['revision'],'created':created}
         except (ValueError,TypeError,KeyError) as e:fail(e)
 
+    @app.post('/api/imported-scenes/{sid}/layers/make-unique')
+    def make_layers_unique(sid:str,payload:dict):
+        """Make unique: a layer that shares its object with other layers (a linked instance, or a copy)
+        gets its own copy of that object, so editing its geometry or materials no longer changes the others."""
+        import shutil
+        try:
+            with lock:
+                doc=load(sid)
+                if not get_level(doc).get('is_main'):raise ValueError('Make unique works on the main level.')
+                ids=list(payload.get('ids') or [])
+                users={}
+                for i in doc['items']:users[i['object_id']]=users.get(i['object_id'],0)+1
+                updated=[]
+                for lid in ids:
+                    item=next((i for i in doc['items'] if i['id']==lid),None)
+                    if item is None:continue
+                    oid=item['object_id']
+                    if users.get(oid,0)>1 and (objects/oid).is_dir():
+                        new=uid()
+                        while (objects/new).exists():new=uid()
+                        shutil.copytree(objects/oid,objects/new,ignore=shutil.ignore_patterns('.edit-backup'))
+                        users[oid]-=1;users[new]=1;item['object_id']=new
+                    item.pop('instance_of',None);item.pop('is_instance',None)
+                    updated.append({'id':lid,'object_id':item['object_id'],'object':{'id':item['object_id'],**(meta_for(item['object_id']) or {})}})
+                if not updated:raise ValueError('No matching objects found to make unique.')
+                doc['revision']+=1
+                write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'updated':updated}
+        except (ValueError,TypeError,KeyError,OSError) as e:fail(e)
+
     @app.post('/api/imported-scenes/{sid}/layers/batch-delete')
     def batch_delete_layers(sid:str,payload:dict):
         """Delete multiple layers and/or foliage groups in one atomic operation, moving all into session trash."""

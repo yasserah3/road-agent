@@ -1186,6 +1186,29 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   status(`${opts.instance?'Instanced':'Duplicated'} ${created.length} object(s).`);
   return created;
  }
+ // Make unique: the selected objects get their own copy of the object they share (server copies it),
+ // and their live meshes their own geometry and materials (view3d.js makeSceneLayerUnique)
+ async function makeSelectedUnique(){
+  if(!current?.id)return 0;
+  const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
+  if(!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
+  if(!ids.length)return 0;
+  let n=0;
+  await run(async()=>{
+   const res=await post('/api/imported-scenes/'+current.id+'/layers/make-unique',{ids});
+   if(res?.revision)current.revision=res.revision;
+   for(const u of res?.updated||[]){
+    for(const arr of [current.items,current.layers]){
+     const l=(arr||[]).find(x=>x.id===u.id);
+     if(l){l.object_id=u.object_id;if(arr===current.layers)l.object=u.object;delete l.instance_of;delete l.is_instance;}
+    }
+    window.makeSceneLayerUnique?.(u.id,u.object_id,u.object);n++;
+   }
+   renderLayers();
+   status(`Made ${n} object${n===1?'':'s'} unique: ${n===1?'it keeps its':'they keep their'} own geometry and materials.`);
+  });
+  return n;
+ }
  async function duplicateSelected(offset=[3,0,3],opts={}){
   const created=await duplicateSelectedItems(offset,opts);
   return created.length;
@@ -1267,7 +1290,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
   matchLayersByType,matchLayersByGroup,refreshLayerWindow:()=>layerWindow.refresh?.(),
   selectAll,invertSelection,selectByType,selectByGroup,
-  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,batchDelete,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
+  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,makeSelectedUnique,batchDelete,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
   get selected(){return selectedLayer;},
   get selectedIds(){return layerWindow.getSelectedIds();},
