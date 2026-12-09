@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from './gltf-loader.js';
 import { mountObjectMaterials, mountObjectMaterialPackage, materialRequest } from './object-materials.js';
+import { packEdits, rememberEdits } from './geometry-edits.js';
 import {
   extractTopology,
   moveVertices,
@@ -1105,12 +1106,25 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
         updated++;
       }
     }
-    if (updated) {
-      status('Applied geometry & UV changes to “' + (object.name || object.id) + '” in scene.');
-    } else {
+    if (!updated) {
       status('Updated local preview mesh.');
+      await onChange();
+      return;
     }
-    await onChange();
+    // Keep the edit: saved with the object, so reloading the object or the scene shows it too
+    // (a plain reload from the object's model here would put the old mesh back)
+    try {
+      const blob = packEdits(liveRoot, editableMeshes.map(m => m.geometry));
+      const res = await fetch('/api/objects/' + encodeURIComponent(object.id) + '/geometry-edits', { method: 'PUT', body: blob });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'The edit could not be saved.');
+      const { geometry_edits: revision } = await res.json();
+      object.geometry_edits = revision;
+      rememberEdits(object.id, revision, await blob.arrayBuffer());
+      window.applySceneGeometryEdits?.(object.id, revision);
+      status('Applied geometry & UV changes to “' + (object.name || object.id) + '” in scene.');
+    } catch (err) {
+      status('Shown in the scene but not saved: ' + err.message);
+    }
   };
   $('[data-edit-apply]').onclick = applyToLiveScene;
   $('[data-uv-apply]').onclick = applyToLiveScene;
