@@ -2667,6 +2667,18 @@ export function createSceneDecals3D(THREE, {
     selectAll: selectAllDecals,
     clearSelection: clearDecalSelection,
     hasSelection: () => selectedList().length > 0,
+    // isolate selected (console-commands.js): only these decals shown, kept selected
+    isolate: ids => {
+      const keep = new Set((ids || []).filter(id => entries.some(x => x.id === id)));
+      if (!keep.size) return 0;
+      group.visible = true;
+      for (const g of groups) if (entries.some(e => e.groupId === g.id && keep.has(e.id))) g.visible = true;
+      for (const e of entries) e.visible = keep.has(e.id);
+      selectedIds = new Set(keep);
+      selectedId = [...keep].pop();
+      saveState(); rebuildMeshes(); attachGizmoToSelected(); renderList(); renderInspector();
+      return keep.size;
+    },
     // Box/Circle/Lasso in the viewport (view3d.js applyRegionSelection): the decals picked, as the selection
     setSelection: ids => {
       const known = (ids || []).filter(id => entries.some(x => x.id === id));
