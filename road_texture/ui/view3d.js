@@ -6118,9 +6118,33 @@ const collectVisibleLayerScreenBounds=(sceneDoc,rect)=>{
    }
   });
  });
+ // placed decals, picked by the same Box/Circle/Lasso (applyRegionSelection decides between them and objects)
+ const dg=decals3D?.group;
+ if(dg?.visible)dg.traverse(m=>{
+  const did=m.userData?.decalEntryId;
+  if(!did||!m.isMesh)return;
+  for(let c=m;c;c=c.parent)if(c.visible===false)return;
+  m.updateWorldMatrix(true,false);
+  b.setFromObject(m);
+  pushBox('decal:'+did,b);
+ });
  return out;
 };
-const applyRegionSelection=(matchedIds,{shift,alt})=>{
+const applyRegionSelection=(matchedIds,{shift,alt,enclosed})=>{
+ // decals in the region: they are selected (alone, as one selection) unless an object lies wholly inside
+ // the region too, then the objects are; a decal always sits on a surface the region also touches
+ const decalIds=[...new Set(matchedIds.filter(id=>String(id).startsWith('decal:')).map(id=>String(id).slice(6)))];
+ matchedIds=matchedIds.filter(id=>!String(id).startsWith('decal:'));
+ if(decalIds.length&&decals3D?.setSelection){
+  const curD=new Set(decals3D.getSelectedIds());
+  if(alt){
+   if(curD.size){for(const id of decalIds)curD.delete(id);decals3D.setSelection([...curD]);}
+  }else if(!matchedIds.some(id=>enclosed?.has(id))){
+   decals3D.setSelection(shift?[...new Set([...curD,...decalIds])]:decalIds);
+   hideInfoCard();
+   return;
+  }
+ }
  const cur=new Set(importedSceneUI.selectedIds||[]);
  let next;
  if(alt){
@@ -6140,6 +6164,8 @@ const applyRegionSelection=(matchedIds,{shift,alt})=>{
 
 let importedPickStart=null,regionDrag=null;
 const CIRCLE_RADIUS=44;
+// an object wholly under the circle brush (its screen box inside the circle)
+const circleHolds=(it,x,y)=>[[it.minX,it.minY],[it.maxX,it.minY],[it.minX,it.maxY],[it.maxX,it.maxY]].every(([px,py])=>Math.hypot(px-x,py-y)<=CIRCLE_RADIUS);
 document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{
  if(e.target.tagName!=='CANVAS'||e.button!==0||sceneTransformControls?.dragging)return;
  importedPickStart=[e.clientX,e.clientY];
@@ -6158,10 +6184,12 @@ document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{
    cEl.setAttribute('fill','rgba(96,165,250,0.12)');cEl.setAttribute('stroke','#facc15');cEl.setAttribute('stroke-width','1.5');cEl.setAttribute('stroke-dasharray','5 3');
    svg.appendChild(cEl);
    regionDrag.el=cEl;
+   regionDrag.enclosed=new Set();
    for(const it of items){
     if(Math.hypot(it.cx-e.clientX,it.cy-e.clientY)<=CIRCLE_RADIUS)regionDrag.circleHits.add(it.id);
+    if(circleHolds(it,e.clientX,e.clientY))regionDrag.enclosed.add(it.id);
    }
-   applyRegionSelection([...regionDrag.circleHits],{shift:regionDrag.shift,alt:regionDrag.alt});
+   applyRegionSelection([...regionDrag.circleHits],{shift:regionDrag.shift,alt:regionDrag.alt,enclosed:regionDrag.enclosed});
   }else if(sceneSelectTool==='box'){
    const rEl=document.createElementNS('http://www.w3.org/2000/svg','rect');
    rEl.setAttribute('fill','rgba(96,165,250,0.14)');rEl.setAttribute('stroke','#facc15');rEl.setAttribute('stroke-width','1.5');rEl.setAttribute('stroke-dasharray','5 3');
@@ -6191,8 +6219,9 @@ window.addEventListener('pointermove',e=>{
    if(!regionDrag.circleHits.has(it.id)&&Math.hypot(it.cx-e.clientX,it.cy-e.clientY)<=CIRCLE_RADIUS){
     regionDrag.circleHits.add(it.id);added=true;
    }
+   if(!regionDrag.enclosed.has(it.id)&&circleHolds(it,e.clientX,e.clientY)){regionDrag.enclosed.add(it.id);added=true;}
   }
-  if(added)applyRegionSelection([...regionDrag.circleHits],{shift:regionDrag.shift,alt:regionDrag.alt});
+  if(added)applyRegionSelection([...regionDrag.circleHits],{shift:regionDrag.shift,alt:regionDrag.alt,enclosed:regionDrag.enclosed});
  }else if(regionDrag.tool==='lasso'&&regionDrag.el){
   const last=regionDrag.pts[regionDrag.pts.length-1];
   if(!last||Math.hypot(e.clientX-last[0],e.clientY-last[1])>=4){
@@ -6212,10 +6241,12 @@ window.addEventListener('pointerup',e=>{
   const bx1=Math.min(rd.startX,e.clientX),by1=Math.min(rd.startY,e.clientY);
   const bx2=Math.max(rd.startX,e.clientX),by2=Math.max(rd.startY,e.clientY);
   const hits=rd.items.filter(it=>it.maxX>=bx1&&it.minX<=bx2&&it.maxY>=by1&&it.minY<=by2).map(it=>it.id);
-  applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt});
+  const enclosed=new Set(rd.items.filter(it=>it.minX>=bx1&&it.maxX<=bx2&&it.minY>=by1&&it.maxY<=by2).map(it=>it.id));
+  applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt,enclosed});
  }else if(rd.tool==='lasso'&&rd.pts.length>=3){
   const hits=rd.items.filter(it=>it.screenPts.some(pt=>pointInPoly(pt[0],pt[1],rd.pts))).map(it=>it.id);
-  applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt});
+  const enclosed=new Set(rd.items.filter(it=>it.screenPts.every(pt=>pointInPoly(pt[0],pt[1],rd.pts))).map(it=>it.id));
+  applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt,enclosed});
  }
 });
 // The scene layer drawn at a pointer position, read from the picture itself: each layer's meshes are
