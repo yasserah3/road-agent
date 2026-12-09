@@ -819,48 +819,90 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     let activeClusters = 0;
     let culledClusters = 0;
     let drawnTris = 0;
+    const debugMode = settings.debugView !== 'off' ? settings.debugView : null;
+    const isTriMode = debugMode === 'triangles';
+    const numColors = DEBUG_COLORS.length;
+    const debugMats = debugMode ? getDebugMaterials(debugMode) : null;
+
+    // Reusable scratch buffers (zero per-frame GC allocations)
+    const selClusters = [];
+    const clusterBuckets = Array.from({ length: numColors }, () => []);
+    const triCounts = new Int32Array(numColors);
+    const triOffsets = new Int32Array(numColors);
 
     for (const ent of entries) {
       const { mesh, geo, activeAttr, activeArr, isDoubleSide, parts } = ent;
       if (!mesh.visible) continue;
 
-      mesh.updateMatrixWorld();
-      invMat.copy(mesh.matrixWorld).invert();
-      localCamPos.copy(camera.position).applyMatrix4(invMat);
-
-      let meshScale = 1;
-      const me = mesh.matrixWorld.elements;
-      meshScale = Math.max(
-        Math.hypot(me[0], me[1], me[2]),
-        Math.hypot(me[4], me[5], me[6]),
-        Math.hypot(me[8], me[9], me[10]),
-        1e-4
-      );
-
-      if (settings.frustumCull) {
-        localProj.multiplyMatrices(worldProj, mesh.matrixWorld);
-        localFrustum.setFromProjectionMatrix(localProj);
+      if (ent.isInstanced && !debugMode) {
+        if (ent.lastDebugMode !== null) {
+          restoreEntry(ent);
+          ent.lastDebugMode = null;
+          ent.lastCutHash = 0;
+        }
+        continue;
       }
 
-      const debugMode = settings.debugView !== 'off' ? settings.debugView : null;
-      let writeOff = 0;
-      const newGroups = [];
-
       if (debugMode) {
-        const debugMats = getDebugMaterials(debugMode);
-        if (!ent.origMaterial) ent.origMaterial = mesh.material;
-        mesh.material = debugMats;
-        if (ent.sharedMeshes?.length) {
-          for (const sm of ent.sharedMeshes) {
-            if (!sm.origMaterial) sm.origMaterial = sm.mesh.material;
-            sm.mesh.material = debugMats;
+        if (ent.lastDebugMode !== debugMode) {
+          if (!ent.origMaterial) ent.origMaterial = mesh.material;
+          mesh.material = debugMats;
+          if (ent.sharedMeshes?.length) {
+            for (const sm of ent.sharedMeshes) {
+              if (!sm.origMaterial) sm.origMaterial = sm.mesh.material;
+              sm.mesh.material = debugMats;
+            }
           }
         }
-        const buckets = Array.from({ length: DEBUG_COLORS.length }, () => []);
-        const isTriMode = debugMode === 'triangles';
-        let triCounter = 0;
-        for (const part of parts) {
-          for (const c of part.clusters) {
+        // Instanced meshes don't depend on camera pose in debugMode — skip after first frame
+        if (ent.isInstanced && ent.lastDebugMode === debugMode && ent.lastWriteOff >= 0) {
+          activeClusters += ent.lastActiveClusters || 0;
+          drawnTris += ent.lastDrawnTris || 0;
+          continue;
+        }
+      } else if (ent.lastDebugMode) {
+        if (ent.origMaterial) {
+          mesh.material = ent.origMaterial;
+          ent.origMaterial = null;
+        }
+        if (ent.sharedMeshes?.length) {
+          for (const sm of ent.sharedMeshes) {
+            if (sm.origMaterial) {
+              sm.mesh.material = sm.origMaterial;
+              sm.origMaterial = null;
+            }
+          }
+        }
+      }
+
+      let meshScale = 1;
+      if (!ent.isInstanced) {
+        invMat.copy(mesh.matrixWorld).invert();
+        localCamPos.copy(camera.position).applyMatrix4(invMat);
+        const me = mesh.matrixWorld.elements;
+        meshScale = Math.max(
+          Math.hypot(me[0], me[1], me[2]),
+          Math.hypot(me[4], me[5], me[6]),
+          Math.hypot(me[8], me[9], me[10]),
+          1e-4
+        );
+        if (settings.frustumCull) {
+          localProj.multiplyMatrices(worldProj, mesh.matrixWorld);
+          localFrustum.setFromProjectionMatrix(localProj);
+        }
+      }
+
+      // Pass 1: select visible clusters & compute cutHash (FNV-1a 32-bit)
+      let cutHash = 2166136261 | 0;
+      let entActive = 0;
+      let entCulled = 0;
+      selClusters.length = 0;
+
+      if (debugMode) {
+        for (let pi = 0; pi < parts.length; pi++) {
+          const clusters = parts[pi].clusters;
+          for (let ci = 0; ci < clusters.length; ci++) {
+            const c = clusters[ci];
             if (ent.isInstanced) {
               if (c.level !== 0) continue;
             } else {
@@ -878,73 +920,29 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
               if (settings.frustumCull) {
                 tmpSphere.center.set(c.cx, c.cy, c.cz);
                 tmpSphere.radius = c.r;
-                if (!localFrustum.intersectsSphere(tmpSphere)) { culledClusters++; continue; }
+                if (!localFrustum.intersectsSphere(tmpSphere)) { entCulled++; continue; }
               }
               if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
                 const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
                 const vLen = Math.hypot(vx, vy, vz);
                 if (vLen > c.r * 1.1) {
                   const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
-                  if (dot > c.coneCutoff + c.r / vLen) { culledClusters++; continue; }
+                  if (dot > c.coneCutoff + c.r / vLen) { entCulled++; continue; }
                 }
               }
             }
-            if (isTriMode) {
-              const idx = c.indices;
-              for (let k = 0; k < idx.length; k += 3) {
-                const b = (triCounter++) % DEBUG_COLORS.length;
-                buckets[b].push(idx[k], idx[k + 1], idx[k + 2]);
-              }
-              activeClusters++;
-            } else {
-              buckets[c.id % DEBUG_COLORS.length].push(c);
-            }
-          }
-        }
-        for (let b = 0; b < buckets.length; b++) {
-          const list = buckets[b];
-          if (!list.length) continue;
-          const grpStart = writeOff;
-          if (isTriMode) {
-            if (writeOff + list.length <= activeArr.length) {
-              activeArr.set(list, writeOff);
-              writeOff += list.length;
-            }
-          } else {
-            for (const c of list) {
-              const idx = c.indices;
-              if (writeOff + idx.length <= activeArr.length) {
-                activeArr.set(idx, writeOff);
-                writeOff += idx.length;
-                activeClusters++;
-              }
-            }
-          }
-          if (writeOff > grpStart) {
-            newGroups.push({ start: grpStart, count: writeOff - grpStart, materialIndex: b });
+            selClusters.push(c);
+            cutHash = Math.imul(cutHash ^ (c.id + 1), 16777619);
+            entActive++;
           }
         }
       } else {
-        if (ent.isInstanced) {
-          restoreEntry(ent);
-          continue;
-        }
-        if (ent.origMaterial) {
-          mesh.material = ent.origMaterial;
-          ent.origMaterial = null;
-        }
-        if (ent.sharedMeshes?.length) {
-          for (const sm of ent.sharedMeshes) {
-            if (sm.origMaterial) {
-              sm.mesh.material = sm.origMaterial;
-              sm.origMaterial = null;
-            }
-          }
-        }
-        for (const part of parts) {
-          const grpStart = writeOff;
-          for (const c of part.clusters) {
-            // Calculate screen-space error of this cluster and its parent
+        for (let pi = 0; pi < parts.length; pi++) {
+          const part = parts[pi];
+          const clusters = part.clusters;
+          cutHash = Math.imul(cutHash ^ (pi + 101), 16777619);
+          for (let ci = 0; ci < clusters.length; ci++) {
+            const c = clusters[ci];
             let cErrPx, pErrPx;
             if (isOrtho) {
               cErrPx = c.error * meshScale * orthoFactor;
@@ -955,44 +953,121 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
               cErrPx = (c.error * meshScale * projScale) / dist;
               pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
             }
-
             if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
-
-            // Frustum cull
             if (settings.frustumCull) {
               tmpSphere.center.set(c.cx, c.cy, c.cz);
               tmpSphere.radius = c.r;
-              if (!localFrustum.intersectsSphere(tmpSphere)) {
-                culledClusters++;
-                continue;
-              }
+              if (!localFrustum.intersectsSphere(tmpSphere)) { entCulled++; continue; }
             }
-
-            // Normal-cone backface cluster cull
             if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
               const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
               const vLen = Math.hypot(vx, vy, vz);
               if (vLen > c.r * 1.1) {
                 const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
-                if (dot > c.coneCutoff + c.r / vLen) {
-                  culledClusters++;
-                  continue;
-                }
+                if (dot > c.coneCutoff + c.r / vLen) { entCulled++; continue; }
               }
             }
+            selClusters.push({ c, partIdx: pi });
+            cutHash = Math.imul(cutHash ^ (c.id + 1), 16777619);
+            entActive++;
+          }
+        }
+      }
 
-            const idx = c.indices;
+      culledClusters += entCulled;
+      activeClusters += entActive;
+
+      // Fast path: if cluster selection & debugMode haven't changed, skip copying & GPU upload
+      if (ent.lastDebugMode === debugMode && ent.lastCutHash === cutHash && ent.lastWriteOff >= 0) {
+        drawnTris += ent.lastDrawnTris || 0;
+        continue;
+      }
+
+      let writeOff = 0;
+      const newGroups = [];
+
+      if (isTriMode) {
+        // Zero-allocation 2-pass direct write into activeArr (O(1) bucket count per cluster)
+        triCounts.fill(0);
+        let triTotal = 0;
+        for (let si = 0; si < selClusters.length; si++) {
+          const triCount = (selClusters[si].indices.length / 3) | 0;
+          const q = (triCount / numColors) | 0;
+          const r = triCount % numColors;
+          if (q > 0) {
+            const addQ = q * 3;
+            for (let b = 0; b < numColors; b++) triCounts[b] += addQ;
+          }
+          for (let i = 0; i < r; i++) {
+            triCounts[(triTotal + i) % numColors] += 3;
+          }
+          triTotal += triCount;
+        }
+        let acc = 0;
+        for (let b = 0; b < numColors; b++) {
+          const cnt = triCounts[b];
+          triOffsets[b] = acc;
+          if (cnt > 0 && acc + cnt <= activeArr.length) {
+            newGroups.push({ start: acc, count: cnt, materialIndex: b });
+          }
+          acc += cnt;
+        }
+        writeOff = Math.min(acc, activeArr.length);
+        let triIdx = 0;
+        for (let si = 0; si < selClusters.length; si++) {
+          const idx = selClusters[si].indices;
+          for (let k = 0; k < idx.length; k += 3) {
+            const b = (triIdx++) % numColors;
+            const dst = triOffsets[b];
+            if (dst + 3 <= activeArr.length) {
+              activeArr[dst] = idx[k];
+              activeArr[dst + 1] = idx[k + 1];
+              activeArr[dst + 2] = idx[k + 2];
+              triOffsets[b] = dst + 3;
+            }
+          }
+        }
+      } else if (debugMode) {
+        for (let b = 0; b < numColors; b++) clusterBuckets[b].length = 0;
+        for (let si = 0; si < selClusters.length; si++) {
+          const c = selClusters[si];
+          clusterBuckets[c.id % numColors].push(c);
+        }
+        for (let b = 0; b < numColors; b++) {
+          const list = clusterBuckets[b];
+          if (!list.length) continue;
+          const grpStart = writeOff;
+          for (let li = 0; li < list.length; li++) {
+            const idx = list[li].indices;
             if (writeOff + idx.length <= activeArr.length) {
               activeArr.set(idx, writeOff);
               writeOff += idx.length;
-              activeClusters++;
             }
           }
-          newGroups.push({
-            start: grpStart,
-            count: writeOff - grpStart,
-            materialIndex: part.materialIndex,
-          });
+          if (writeOff > grpStart) {
+            newGroups.push({ start: grpStart, count: writeOff - grpStart, materialIndex: b });
+          }
+        }
+      } else {
+        let curPi = -1;
+        let grpStart = 0;
+        for (let si = 0; si < selClusters.length; si++) {
+          const item = selClusters[si];
+          if (item.partIdx !== curPi) {
+            if (curPi !== -1) {
+              newGroups.push({ start: grpStart, count: writeOff - grpStart, materialIndex: parts[curPi].materialIndex });
+            }
+            curPi = item.partIdx;
+            grpStart = writeOff;
+          }
+          const idx = item.c.indices;
+          if (writeOff + idx.length <= activeArr.length) {
+            activeArr.set(idx, writeOff);
+            writeOff += idx.length;
+          }
+        }
+        if (curPi !== -1) {
+          newGroups.push({ start: grpStart, count: writeOff - grpStart, materialIndex: parts[curPi].materialIndex });
         }
       }
 
@@ -1006,7 +1081,14 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         geo.clearGroups();
       }
       geo.setDrawRange(0, writeOff);
-      drawnTris += (writeOff / 3) | 0;
+
+      const entTris = (writeOff / 3) | 0;
+      ent.lastDebugMode = debugMode;
+      ent.lastCutHash = cutHash;
+      ent.lastWriteOff = writeOff;
+      ent.lastActiveClusters = entActive;
+      ent.lastDrawnTris = entTris;
+      drawnTris += entTris;
     }
 
     stats.activeClusters = activeClusters;
