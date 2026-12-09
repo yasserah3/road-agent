@@ -216,10 +216,7 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
         action: () => api.duplicateSelected(),
       });
       // objects that share their object with others (linked instances, copies): give them their own
-      const sharedIds = layerSelIds.filter(id => {
-        const l = layers.find(x => x.id === id);
-        return l && layers.filter(x => x.object_id === l.object_id).length > 1;
-      });
+      const sharedIds = typeof api.uniqueCandidates === 'function' ? api.uniqueCandidates(layerSelIds) : [];
       items.push({
         icon: '◇',
         label: 'Make unique',
