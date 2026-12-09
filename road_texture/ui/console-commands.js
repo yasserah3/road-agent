@@ -981,8 +981,20 @@
             printCmd(`Isolated 3D decals (${n} decal(s) visible; run "unisolate" or "isolate exit" to restore).`, 'ok');
             return;
           }
+          // selected decals: only they stay shown (a decal is selected like any other object)
+          if ((sub === 'selected' || sub === 'sel' || !sub) && window.rtaDecalsAPI?.hasSelection?.()) {
+            const d = window.rtaDecalsAPI;
+            const keep = d.getSelectedIds();
+            capturePreIsolate();
+            const sceneApi = window.rtaSceneAPI;
+            if (sceneApi?.current) await sceneApi.hideAll({ persist: false, resetListView: true });
+            const n = d.isolate(keep);
+            sceneApi?.refreshLayerWindow?.();
+            printCmd(`Isolated ${n} selected decal(s) (run "unisolate" or "isolate exit" to restore).`, 'ok');
+            return;
+          }
           const api = requireScene();
-          if (sub === 'selected' || sub === 'sel') {
+          if (sub === 'selected' || sub === 'sel' || !sub) {
             const ctx = getSelectedContext();
             if (!ctx.ids.length) throw new Error('Select one or more objects first to isolate.');
             const keepIds = [...ctx.ids];

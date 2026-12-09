@@ -63,7 +63,7 @@
       label: 'Isolate selected / Exit isolate',
       run: () => {
         if (window.rtaIsIsolated?.()) window.rtaExitIsolateMode?.();
-        else window.rtaRunConsoleCommand?.('isolate');
+        else window.rtaRunConsoleCommand?.('isolate selected');
       },
     },
     {
