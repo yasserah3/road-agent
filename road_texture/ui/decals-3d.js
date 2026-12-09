@@ -488,9 +488,9 @@ export function createSceneDecals3D(THREE, {
     helper.userData.rta_runtime = true;
     scene.add(helper);
 
-    // Shift+drag on the gizmo leaves a copy behind, as for objects (Alt+Shift too: decals have no instances)
-    let gizmoMods = { shift: false };
-    renderer.domElement.addEventListener('pointerdown', ev => { gizmoMods = { shift: !!ev.shiftKey }; }, true);
+    // Shift+drag on the gizmo leaves a copy behind, as for objects; Alt+Shift+drag a linked instance
+    let gizmoMods = { shift: false, alt: false };
+    renderer.domElement.addEventListener('pointerdown', ev => { gizmoMods = { shift: !!ev.shiftKey, alt: !!ev.altKey }; }, true);
     transformControls.addEventListener('dragging-changed', e => {
       if (controls) controls.enabled = !e.value;
       const obj = transformControls.object;
@@ -503,19 +503,19 @@ export function createSceneDecals3D(THREE, {
           const ids = (selectedIds.size > 0 ? [...selectedIds] : (selectedId ? [selectedId] : []))
             .filter(id => entryRoots.has(id));
           if (!ids.length) return;
-          pushDecalUndo(gizmoMods.shift ? 'duplicate decal' : `decal ${gizmoMode}`);
+          const linked = gizmoMods.shift && gizmoMods.alt;
+          pushDecalUndo(gizmoMods.shift ? (linked ? 'instance decal' : 'duplicate decal') : `decal ${gizmoMode}`);
           if (gizmoMods.shift) {
             for (const id of ids) {
               const at = entries.findIndex(x => x.id === id);
               if (at < 0) continue;
-              const copy = structuredClone(entries[at]);
-              copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-              copy.name = (entries[at].name || 'Decal') + ' copy';
+              const copy = copyEntry(entries[at], linked);
               entries.splice(at, 0, copy);   // the copy stays where it was; the selection moves on
             }
             rebuildMeshes(true);
             renderList();
-            status(`Duplicated ${ids.length} decal${ids.length === 1 ? '' : 's'}.`);
+            renderInspector();
+            status(`${linked ? 'Made a linked instance of' : 'Duplicated'} ${ids.length} decal${ids.length === 1 ? '' : 's'}.`);
           }
           const primaryId = (selectedId && ids.includes(selectedId)) ? selectedId : ids[0];
           const primaryEnt = entries.find(x => x.id === primaryId);
@@ -1124,12 +1124,21 @@ export function createSceneDecals3D(THREE, {
     }
   }
 
+  // A copy of a decal layer. A linked instance shares its data with the source (the decal picture and the
+  // width: change one, all change); its place, turn and scale stay its own. A plain copy is unlinked.
+  function copyEntry(src, linked = false) {
+    const copy = structuredClone(src);
+    copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    copy.name = (src.name || 'Decal') + (linked ? ' instance' : ' copy');
+    if (linked) copy.linkId = src.linkId || (src.linkId = 'dlk_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    else delete copy.linkId;
+    return copy;
+  }
+  const linkedCount = ent => (ent?.linkId ? entries.filter(x => x.linkId === ent.linkId).length : 0);
   function duplicateEntry(entry) {
     pushDecalUndo('duplicate decal');
     const idx = entries.findIndex(x => x.id === entry.id);
-    const copy = structuredClone(entry);
-    copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-    copy.name = (entry.name || 'Decal') + ' copy';
+    const copy = copyEntry(entry);
     copy.points = (copy.points || []).map(pt => ({ ...pt, x: pt.x + 1.5, z: pt.z + 1.5 }));
     if (copy.arrayMeta) {
       if (copy.arrayMeta.start) { copy.arrayMeta.start.x += 1.5; copy.arrayMeta.start.z += 1.5; }
@@ -1173,6 +1182,7 @@ export function createSceneDecals3D(THREE, {
     const newIds = [];
     for (const e of children) {
       const copy = structuredClone(e);
+      delete copy.linkId;
       copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       copy.groupId = newGrp.id;
       copy.name = uniqueName(e.name || 'Decal', usedDecalNames);
@@ -1453,6 +1463,13 @@ export function createSceneDecals3D(THREE, {
       badge.className = 'd3d-badge';
       badge.textContent = `×${cnt}`;
       row.append(badge);
+    }
+    if (linkedCount(entry) > 1) {
+      const link = document.createElement('span');
+      link.className = 'd3d-badge';
+      link.textContent = '⛓';
+      link.title = `Linked instance: shares picture and width with ${linkedCount(entry) - 1} other decal${linkedCount(entry) === 2 ? '' : 's'}`;
+      row.append(link);
     }
     row.append(renameBtn, dupBtn, delBtn);
     return row;
@@ -1878,6 +1895,10 @@ export function createSceneDecals3D(THREE, {
           <span>Adaptive</span>
         </label>
       </div>` : ''}
+      ${linkedCount(entry) > 1 ? `<div class="d3d-insp-field" style="display:flex;align-items:center;justify-content:space-between;gap:6px" data-l-linked>
+        <span class="note" style="margin:0">Linked instance · shares picture and width with ${linkedCount(entry) - 1} other${linkedCount(entry) === 2 ? '' : 's'}</span>
+        <button type="button" class="d3d-tool-btn" data-l-unlink title="Stop sharing: this decal keeps its own picture and width">Make unique</button>
+      </div>` : ''}
       <label class="d3d-insp-field">Group<select data-l-group class="select-full"></select></label>
     `;
     const nameIn = insp.querySelector('[data-l-name]');
@@ -1894,6 +1915,13 @@ export function createSceneDecals3D(THREE, {
     const editPtsBtn = insp.querySelector('[data-l-edit-pts]');
     const adaptiveChk = insp.querySelector('[data-l-adaptive]');
     const grpSel = insp.querySelector('[data-l-group]');
+    const unlinkBtn = insp.querySelector('[data-l-unlink]');
+    if (unlinkBtn) unlinkBtn.onclick = () => {
+      pushDecalUndo('make decal unique');
+      for (const ent of selEntries) delete ent.linkId;
+      saveState(); renderList(); renderInspector();
+      status(`“${entry.name || 'Decal'}” is unique now.`);
+    };
 
     nameIn.value = entry.name || '';
     widthIn.value = Number(entry.width_m) || 3;
@@ -2001,6 +2029,9 @@ export function createSceneDecals3D(THREE, {
       if (Number.isFinite(v) && v >= 0.1) {
         pushDecalUndo('decal width');
         for (const ent of selEntries) ent.width_m = v;
+        // linked instances share the width
+        const links = new Set(selEntries.map(x => x.linkId).filter(Boolean));
+        if (links.size) for (const ent of entries) if (links.has(ent.linkId)) ent.width_m = v;
         saveState(); rebuildMeshes(arrayEditMode);
       }
     };
@@ -2476,16 +2507,14 @@ export function createSceneDecals3D(THREE, {
 
   // The scene's shortcuts on selected decals (shortcuts.js): duplicate, delete, hide, unhide, invert, frame
   const selectedList = () => (selectedIds.size ? [...selectedIds] : (selectedId ? [selectedId] : [])).filter(id => entries.some(x => x.id === id));
-  function duplicateSelectedDecals() {
+  function duplicateSelectedDecals({ linked = false } = {}) {
     const ids = selectedList();
     if (!ids.length) return 0;
-    pushDecalUndo('duplicate decal');
+    pushDecalUndo(linked ? 'instance decal' : 'duplicate decal');
     const made = [];
     for (const id of ids) {
       const at = entries.findIndex(x => x.id === id);
-      const copy = structuredClone(entries[at]);
-      copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      copy.name = (entries[at].name || 'Decal') + ' copy';
+      const copy = copyEntry(entries[at], linked);
       copy.points = (copy.points || []).map(pt => ({ ...pt, x: pt.x + 1.5, z: pt.z + 1.5 }));
       if (copy.arrayMeta) {
         if (copy.arrayMeta.start) { copy.arrayMeta.start.x += 1.5; copy.arrayMeta.start.z += 1.5; }
@@ -2498,7 +2527,7 @@ export function createSceneDecals3D(THREE, {
     selectedId = made[made.length - 1];
     announceSelection();
     saveState(); rebuildMeshes(); renderList(); renderInspector();
-    status(`Duplicated ${made.length} decal${made.length === 1 ? '' : 's'}.`);
+    status(`${linked ? 'Made linked instances of' : 'Duplicated'} ${made.length} decal${made.length === 1 ? '' : 's'}.`);
     return made.length;
   }
   function deleteSelectedDecals() {
