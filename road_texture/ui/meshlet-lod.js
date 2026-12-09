@@ -291,6 +291,10 @@ export async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels
       level: 0,
       indices: m.indices,
       cx: m.cx, cy: m.cy, cz: m.cz, r: m.r,
+      // LOD sphere (what its error is measured from) and its parent's: a cluster and its parent
+      // decide with the very same numbers, so exactly one of them is drawn (no holes, no overlap)
+      lx: m.cx, ly: m.cy, lz: m.cz, lr: m.r,
+      plx: 0, ply: 0, plz: 0, plr: 0,
       cnx: m.cnx, cny: m.cny, cnz: m.cnz,
       coneCutoff: m.coneCutoff,
       coneValid: m.coneValid,
@@ -393,8 +397,19 @@ export async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels
       }
 
       const parentErr = Math.max(maxChildErr + 1e-4, maxChildErr + localErr);
+      // the parent's LOD sphere holds its children's: its projected error never falls below theirs
+      let sx0 = Infinity, sy0 = Infinity, sz0 = Infinity, sx1 = -Infinity, sy1 = -Infinity, sz1 = -Infinity;
+      for (const ch of children) {
+        sx0 = Math.min(sx0, ch.lx - ch.lr); sx1 = Math.max(sx1, ch.lx + ch.lr);
+        sy0 = Math.min(sy0, ch.ly - ch.lr); sy1 = Math.max(sy1, ch.ly + ch.lr);
+        sz0 = Math.min(sz0, ch.lz - ch.lr); sz1 = Math.max(sz1, ch.lz + ch.lr);
+      }
+      const plx = (sx0 + sx1) * 0.5, ply = (sy0 + sy1) * 0.5, plz = (sz0 + sz1) * 0.5;
+      let plr = 1e-4;
+      for (const ch of children) plr = Math.max(plr, Math.hypot(ch.lx - plx, ch.ly - ply, ch.lz - plz) + ch.lr);
       for (const ch of children) {
         ch.parentError = parentErr;
+        ch.plx = plx; ch.ply = ply; ch.plz = plz; ch.plr = plr;
       }
 
       const simpTris = (simpIndices.length / 3) | 0;
@@ -405,6 +420,8 @@ export async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels
         level: lvl,
         indices: simpIndices,
         cx: bounds.cx, cy: bounds.cy, cz: bounds.cz, r: bounds.r,
+        lx: plx, ly: ply, lz: plz, lr: plr,
+        plx: 0, ply: 0, plz: 0, plr: 0,
         cnx: bounds.cnx, cny: bounds.cny, cnz: bounds.cnz,
         coneCutoff: bounds.coneCutoff,
         coneValid: bounds.coneValid,
@@ -453,6 +470,11 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
   const worldProj = new THREE.Matrix4();
   const localProj = new THREE.Matrix4();
   const tmpSphere = new THREE.Sphere();
+  // every copy that draws a shared geometry is a view the cut must satisfy
+  const MAX_VIEWS = 12;
+  const viewPool = [];
+  const tmpV = new THREE.Vector3();
+  const visibleInScene = o => { for (let n = o; n; n = n.parent) if (!n.visible) return false; return true; };
 
   const listeners = new Set();
   const emitChange = () => {
@@ -790,7 +812,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     return getStats();
   }
 
-  function update(camera, viewportHeight = 900, { force = false, isMoving = true } = {}) {
+  function update(camera, viewportHeight = 900, { force = false, isMoving = true, shadows = false } = {}) {
     stats.enabled = settings.enabled && !paused;
     if (!settings.enabled || paused || !entries.length || !camera) return false;
 
@@ -823,6 +845,10 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     const isTriMode = debugMode === 'triangles';
     const numColors = DEBUG_COLORS.length;
     const debugMats = debugMode ? getDebugMaterials(debugMode) : null;
+    // the cut is only redone after the camera moves or turns past a step: culling keeps that
+    // much margin so nothing at the edges or turning towards the camera is missing in between
+    const turnTan = Math.tan(THREE.MathUtils.degToRad(Math.max(0.1, settings.updateTurnDeg)) * 1.5);
+    const moveM = Math.max(0, settings.updateMoveM) * 1.5;
 
     // Reusable scratch buffers (zero per-frame GC allocations)
     const selClusters = [];
@@ -831,8 +857,8 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     const triOffsets = new Int32Array(numColors);
 
     for (const ent of entries) {
-      const { mesh, geo, activeAttr, activeArr, isDoubleSide, parts } = ent;
-      if (!mesh.visible) continue;
+      const { mesh, geo, activeAttr, activeArr, parts } = ent;
+      if (ent.isInstanced ? !mesh.visible : !visibleInScene(mesh) && !ent.sharedMeshes.some(sm => visibleInScene(sm.mesh))) continue;
 
       if (ent.isInstanced && !debugMode) {
         if (ent.lastDebugMode !== null) {
@@ -875,22 +901,90 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         }
       }
 
-      let meshScale = 1;
+      // views: every visible copy drawing this geometry (local camera, scale, frustum)
+      let nViews = 0, bulkFactor = 0, frontOnly = true, castsShadow = false;
       if (!ent.isInstanced) {
-        invMat.copy(mesh.matrixWorld).invert();
-        localCamPos.copy(camera.position).applyMatrix4(invMat);
-        const me = mesh.matrixWorld.elements;
-        meshScale = Math.max(
-          Math.hypot(me[0], me[1], me[2]),
-          Math.hypot(me[4], me[5], me[6]),
-          Math.hypot(me[8], me[9], me[10]),
-          1e-4
-        );
-        if (settings.frustumCull) {
-          localProj.multiplyMatrices(worldProj, mesh.matrixWorld);
-          localFrustum.setFromProjectionMatrix(localProj);
+        const all = [mesh];
+        for (const sm of ent.sharedMeshes) all.push(sm.mesh);
+        const vis = all.filter(visibleInScene);
+        for (const m of vis) {
+          if (m.castShadow) castsShadow = true;
+          for (const mt of [].concat(m.material || [])) if (mt && mt.side !== THREE.FrontSide) frontOnly = false;
+        }
+        if (vis.length > MAX_VIEWS) {
+          // many copies: one detail level for all of them, from the nearest copy; no cluster culling
+          if (!geo.boundingSphere) geo.computeBoundingSphere();
+          const bs = geo.boundingSphere;
+          for (const m of vis) {
+            const me = m.matrixWorld.elements;
+            const sc = Math.max(Math.hypot(me[0], me[1], me[2]), Math.hypot(me[4], me[5], me[6]), Math.hypot(me[8], me[9], me[10]), 1e-4);
+            const f = isOrtho ? sc * orthoFactor
+              : sc * projScale / Math.max(0.1, tmpV.copy(bs.center).applyMatrix4(m.matrixWorld).distanceTo(camera.position) - bs.radius * sc);
+            if (f > bulkFactor) bulkFactor = f;
+          }
+        } else {
+          for (const m of vis) {
+            let v = viewPool[nViews];
+            if (!v) v = viewPool[nViews] = { inv: new THREE.Matrix4(), cam: new THREE.Vector3(), proj: new THREE.Matrix4(), frustum: new THREE.Frustum(), scale: 1, move: 0 };
+            v.inv.copy(m.matrixWorld).invert();
+            v.cam.copy(camera.position).applyMatrix4(v.inv);
+            const me = m.matrixWorld.elements;
+            v.scale = Math.max(Math.hypot(me[0], me[1], me[2]), Math.hypot(me[4], me[5], me[6]), Math.hypot(me[8], me[9], me[10]), 1e-4);
+            v.move = moveM / v.scale;
+            if (settings.frustumCull) {
+              v.proj.multiplyMatrices(worldProj, m.matrixWorld);
+              v.frustum.setFromProjectionMatrix(v.proj);
+            }
+            nViews++;
+          }
         }
       }
+      // faces facing away from the camera or outside the view still cast shadows into it
+      const cullOK = !ent.isInstanced && !bulkFactor && !(shadows && castsShadow);
+      const doFrustum = cullOK && settings.frustumCull;
+      const doCone = cullOK && settings.coneCull && frontOnly && !isOrtho;
+      // projected error in pixels of an error measured from a sphere (the largest over the views)
+      const projErr = (err, x, y, z, r) => {
+        if (!(err > 0)) return 0;
+        if (!Number.isFinite(err)) return Infinity;
+        if (bulkFactor) return err * bulkFactor;
+        let best = 0;
+        for (let vi = 0; vi < nViews; vi++) {
+          const v = viewPool[vi];
+          const px = isOrtho ? err * v.scale * orthoFactor
+            : (err * v.scale * projScale) / Math.max(0.1, (Math.hypot(v.cam.x - x, v.cam.y - y, v.cam.z - z) - r) * v.scale);
+          if (px > best) best = px;
+        }
+        return best;
+      };
+      // 0: not in the cut, 1: in the cut but culled, 2: drawn
+      const judge = c => {
+        if (!(projErr(c.error, c.lx ?? c.cx, c.ly ?? c.cy, c.lz ?? c.cz, c.lr ?? c.r) <= errPx)) return 0;
+        if (Number.isFinite(c.parentError) && !(projErr(c.parentError, c.plx, c.ply, c.plz, c.plr) > errPx)) return 0;
+        if (doFrustum) {
+          let inView = false;
+          for (let vi = 0; vi < nViews && !inView; vi++) {
+            const v = viewPool[vi];
+            const d = Math.hypot(v.cam.x - c.cx, v.cam.y - c.cy, v.cam.z - c.cz);
+            tmpSphere.center.set(c.cx, c.cy, c.cz);
+            tmpSphere.radius = c.r + v.move + d * turnTan;
+            inView = v.frustum.intersectsSphere(tmpSphere);
+          }
+          if (!inView) return 1;
+        }
+        if (doCone && c.coneValid) {
+          let away = true;
+          for (let vi = 0; vi < nViews && away; vi++) {
+            const v = viewPool[vi];
+            const vx = c.cx - v.cam.x, vy = c.cy - v.cam.y, vz = c.cz - v.cam.z;
+            const vLen = Math.hypot(vx, vy, vz);
+            const pad = c.r + v.move;
+            away = vLen > pad * 1.1 && (vx * c.cnx + vy * c.cny + vz * c.cnz) > c.coneCutoff * vLen + pad;
+          }
+          if (away) return 1;
+        }
+        return 2;
+      };
 
       // Pass 1: select visible clusters & compute cutHash (FNV-1a 32-bit)
       let cutHash = 2166136261 | 0;
@@ -906,30 +1000,9 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
             if (ent.isInstanced) {
               if (c.level !== 0) continue;
             } else {
-              let cErrPx, pErrPx;
-              if (isOrtho) {
-                cErrPx = c.error * meshScale * orthoFactor;
-                pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
-              } else {
-                const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
-                const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
-                cErrPx = (c.error * meshScale * projScale) / dist;
-                pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
-              }
-              if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
-              if (settings.frustumCull) {
-                tmpSphere.center.set(c.cx, c.cy, c.cz);
-                tmpSphere.radius = c.r;
-                if (!localFrustum.intersectsSphere(tmpSphere)) { entCulled++; continue; }
-              }
-              if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
-                const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
-                const vLen = Math.hypot(vx, vy, vz);
-                if (vLen > c.r * 1.1) {
-                  const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
-                  if (dot > c.coneCutoff + c.r / vLen) { entCulled++; continue; }
-                }
-              }
+              const j = judge(c);
+              if (j === 0) continue;
+              if (j === 1) { entCulled++; continue; }
             }
             selClusters.push(c);
             cutHash = Math.imul(cutHash ^ (c.id + 1), 16777619);
@@ -943,30 +1016,9 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
           cutHash = Math.imul(cutHash ^ (pi + 101), 16777619);
           for (let ci = 0; ci < clusters.length; ci++) {
             const c = clusters[ci];
-            let cErrPx, pErrPx;
-            if (isOrtho) {
-              cErrPx = c.error * meshScale * orthoFactor;
-              pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
-            } else {
-              const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
-              const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
-              cErrPx = (c.error * meshScale * projScale) / dist;
-              pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
-            }
-            if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
-            if (settings.frustumCull) {
-              tmpSphere.center.set(c.cx, c.cy, c.cz);
-              tmpSphere.radius = c.r;
-              if (!localFrustum.intersectsSphere(tmpSphere)) { entCulled++; continue; }
-            }
-            if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
-              const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
-              const vLen = Math.hypot(vx, vy, vz);
-              if (vLen > c.r * 1.1) {
-                const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
-                if (dot > c.coneCutoff + c.r / vLen) { entCulled++; continue; }
-              }
-            }
+            const j = judge(c);
+            if (j === 0) continue;
+            if (j === 1) { entCulled++; continue; }
             selClusters.push({ c, partIdx: pi });
             cutHash = Math.imul(cutHash ^ (c.id + 1), 16777619);
             entActive++;
