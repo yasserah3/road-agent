@@ -6147,6 +6147,62 @@ window.addEventListener('pointerup',e=>{
   applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt});
  }
 });
+// The scene layer drawn at a pointer position, read from the picture itself: each layer's meshes are
+// drawn in their own colour into a small target (only the pixel under the pointer). Used when the ray
+// finds no layer although one is shown there (a Layout/Street mesh whose triangles the CPU ray misses).
+// Surfaces that are not layers are skipped, as the ray pick skips them. Returns the layer's root or null
+let gpuPickRT=null,gpuPickMat=null;
+function gpuPickLayerAt(clientX,clientY,layerIds){
+ if(!renderer||!world||!camera)return null;
+ const r=renderer.domElement.getBoundingClientRect();
+ const w=Math.max(1,Math.round(r.width)),h=Math.max(1,Math.round(r.height));
+ const px=Math.floor(clientX-r.left),py=h-1-Math.floor(clientY-r.top);
+ if(px<0||py<0||px>=w||py>=h)return null;
+ const owners=[],ownerIndex=new Map(),meshOwner=new Map();
+ world.traverse(o=>{
+  if(!o.isMesh)return;
+  let n=o;while(n&&!n.userData?.road_object)n=n.parent;
+  for(let c=o;c;c=c.parent)if(c.userData?.rta_runtime)return;
+  const cid=n?.userData.road_object.copy_id;
+  if(cid==null||!layerIds.has(cid))return;
+  if(!ownerIndex.has(n)){ownerIndex.set(n,owners.length+1);owners.push(n);}
+  meshOwner.set(o,ownerIndex.get(n));
+ });
+ if(!owners.length)return null;
+ if(!gpuPickRT)gpuPickRT=new THREE.WebGLRenderTarget(w,h);else if(gpuPickRT.width!==w||gpuPickRT.height!==h)gpuPickRT.setSize(w,h);
+ if(!gpuPickMat){
+  gpuPickMat=new THREE.ShaderMaterial({
+   uniforms:{pickId:{value:new THREE.Vector3()},pickSkip:{value:0}},
+   vertexShader:'#include <common>\nvoid main(){\n#include <begin_vertex>\n#include <project_vertex>\n}',
+   fragmentShader:'uniform vec3 pickId;uniform float pickSkip;void main(){if(pickSkip>0.5)discard;gl_FragColor=vec4(pickId,1.0);}',
+   side:THREE.DoubleSide
+  });
+ }
+ gpuPickMat.onBeforeRender=(_r,_s,_c,_g,object)=>{
+  const id=meshOwner.get(object)||0;
+  gpuPickMat.uniforms.pickSkip.value=id?0:1;
+  gpuPickMat.uniforms.pickId.value.set((id&255)/255,((id>>8)&255)/255,((id>>16)&255)/255);
+  gpuPickMat.uniformsNeedUpdate=true;
+ };
+ const hidden=[];for(const c of scene.children)if(c!==world&&c.visible){c.visible=false;hidden.push(c);}
+ const keep={rt:renderer.getRenderTarget(),shadows:renderer.shadowMap.autoUpdate,bg:scene.background,fog:scene.fog,over:scene.overrideMaterial,
+  alpha:renderer.getClearAlpha(),colour:renderer.getClearColor(new THREE.Color())};
+ const out=new Uint8Array(4);
+ try{
+  renderer.shadowMap.autoUpdate=false;scene.background=null;scene.fog=null;scene.overrideMaterial=gpuPickMat;
+  gpuPickRT.scissor.set(px,py,1,1);gpuPickRT.scissorTest=true;
+  renderer.setRenderTarget(gpuPickRT);renderer.setClearColor(0x000000,0);
+  renderer.clear();renderer.render(scene,camera);
+  renderer.readRenderTargetPixels(gpuPickRT,px,py,1,1,out);
+ }finally{
+  gpuPickRT.scissorTest=false;
+  scene.overrideMaterial=keep.over;scene.background=keep.bg;scene.fog=keep.fog;renderer.shadowMap.autoUpdate=keep.shadows;
+  renderer.setClearColor(keep.colour,keep.alpha);renderer.setRenderTarget(keep.rt);
+  for(const c of hidden)c.visible=true;
+ }
+ const id=out[0]|(out[1]<<8)|(out[2]<<16);
+ return id>0&&id<=owners.length?owners[id-1]:null;
+}
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
  // a Box/Circle/Lasso drag selects on its own (window pointerup, which runs after this); a plain click
  // in those modes (no drag, not Circle) picks the object under the pointer, as in Tweak
@@ -6165,7 +6221,10 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
  const shown=allHits.filter(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!isRuntime(h.object));
  // the nearest object of the scene's layers under the pointer: a surface in front of it that is not a
  // layer (a Layout surface, the generated road, an overlay) does not stop the click
- const meshHit=shown.find(h=>layerIds.has(ownerOf(h.object)?.userData.road_object.copy_id))||shown[0]||null;
+ const layerHit=shown.find(h=>layerIds.has(ownerOf(h.object)?.userData.road_object.copy_id))||null;
+ const meshHit=layerHit||shown[0]||null;
+ // no layer along the ray: take the layer drawn under the pointer, if any (see gpuPickLayerAt)
+ const drawnLayer=layerHit?null:gpuPickLayerAt(e.clientX,e.clientY,layerIds);
  const folHit=plants?.pick?.(ray.ray)||null;
  if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){
   const grp=(sceneDoc.foliage||[]).find(g=>g.object_id===folHit.object_id);
@@ -6186,7 +6245,7 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
   return;
  }
  selectedFoliageEntry=null;
- let n=meshHit?.object;
+ let n=drawnLayer||meshHit?.object;
  while(n&&!n.userData?.road_object)n=n.parent;
  if(n){
   const ro=n.userData.road_object;
