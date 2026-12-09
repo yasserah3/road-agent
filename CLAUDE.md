@@ -12,6 +12,7 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
   - `view3d.js` — Three.js WebGL2 viewport, `ACC` frame accumulator, `sceneTransformControls`, Blender-style silhouette outline, Box/Circle/Lasso selection, `Shift+Drag` duplicate / `Alt+Shift+Drag` instance, physical sky & `setTime()`.
   - `imported-scene-editor.js` — Scene Layers UI, `#sceneTransformBar` (with Blender-style Select popover), instant live delete/restore (`removeSceneLayersLive`, `applySceneLayerPatch`).
   - `meshlet-lod.js` & `meshlet-worker.js` — Nanite-style meshlet DAG LOD, frustum/cone culling, parallel Web Worker builder, `clusters` & `triangles` debug views.
+  - `smart-search.js` — Smart search bar (`Ctrl+K`, action `sys.search`, `#smartSearchBtn`): indexes tabs, panels, buttons, controls, shortcut actions & console commands; live control proxies in results; opens the result's tab and unfolds its section.
   - `shortcuts.js` — Global keyboard shortcut manager, `Shortcuts` modal beside `Clean up`, `Default` / `Blender` / `3ds Max` / custom presets (`localStorage` key `rta.shortcuts.v1`).
   - `plants-3d.js` — Instanced foliage/array fields and exact `InstancedMesh` raycast picking.
   - `console-commands.js` — Command console (`meshlet ...`, `isolate`, `frame`, `view ortho`, etc.).
