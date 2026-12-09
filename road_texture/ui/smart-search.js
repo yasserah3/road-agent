@@ -43,10 +43,20 @@
     const c = h.cloneNode(true); c.querySelectorAll('small,button,select,input,.rta-bang').forEach(x => x.remove());
     return clean(c.textContent);
   }
+  // text with a space between its parts (a title and a second line inside one button read as two)
+  const INLINE = /^(B|I|EM|STRONG|MARK|U|SUP|SUB|ABBR|CODE|KBD|A)$/;
   function textOf(el) {
     const c = el.cloneNode(true);
     c.querySelectorAll('input,select,textarea,.mono,[id$="Val"],.rta-bang,svg,style,script').forEach(x => x.remove());
-    return clean(c.textContent);
+    let out = '';
+    const walk = n => {
+      for (const k of n.childNodes) {
+        if (k.nodeType === 3) out += k.nodeValue;
+        else if (k.nodeType === 1) { const sep = !INLINE.test(k.tagName); if (sep) out += ' '; walk(k); if (sep) out += ' '; }
+      }
+    };
+    walk(c);
+    return clean(out);
   }
   function controlLabel(el) {
     let t = '';
@@ -268,59 +278,86 @@
   }
 
   // ---------- the bar ----------
-  let root = null, input = null, list = null, foot = null, tabSel = null;
-  let index = [], results = [], active = 0, lastQuery = '';
+  let root = null, input = null, list = null, countEl = null, typeSel = null, tabSel = null;
+  let index = [], results = [], active = 0, lastQuery = '', pinned = null, clickTimer = 0;
+  const W = 380;   // about the size of 3ds Max's search box
 
   function ensureStyles() {
     if (doc.getElementById('rtaSmartSearchStyle')) return;
     const st = doc.createElement('style');
     st.id = 'rtaSmartSearchStyle';
     st.textContent = `
-      .rta-ss{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:10025;width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 96px);display:flex;flex-direction:column;background:var(--panel,#1c232b);color:var(--ink,#e4e7ea);border:1px solid var(--line,#384654);border-radius:12px;box-shadow:0 22px 60px rgba(0,0,0,.6),0 0 0 1px rgba(96,165,250,.08);overflow:hidden;font-size:13px}
+      .rta-ss{position:fixed;z-index:10025;width:${W}px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;background:var(--panel,#1c232b);color:var(--ink,#e4e7ea);border:1px solid var(--line,#384654);border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.55);overflow:hidden;font-size:12px}
       .rta-ss[hidden]{display:none}
-      .rta-ss-top{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line,#2e3945)}
+      .rta-ss-top{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px 0 4px;cursor:move;user-select:none}
+      .rta-ss-grip{flex:none;width:12px;color:#5d6f82;font-size:12px;line-height:1;text-align:center}
       .rta-ss-top svg{flex:none;color:#8fa6be}
-      .rta-ss-top input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font-size:15px;padding:4px 0}
-      .rta-ss-kbd{flex:none;font:11px ui-monospace,monospace;color:#93a8bc;border:1px solid #3c4b5c;border-radius:4px;padding:1px 6px}
-      .rta-ss-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line,#2e3945);background:rgba(0,0,0,.14)}
-      .rta-ss-seg{display:inline-flex;border:1px solid var(--line,#384654);border-radius:6px;overflow:hidden}
-      .rta-ss-seg button,.rta-ss-chip{background:var(--field,#141e28);color:#b9c7d4;border:0;padding:4px 10px;font-size:12px;cursor:pointer}
+      .rta-ss-top input{flex:1;min-width:0;height:24px;background:none;border:0;outline:0;color:inherit;font-size:13px;cursor:text}
+      .rta-ss-count{flex:none;font-size:10.5px;color:#7f95ab}
+      .rta-ss-kbd{flex:none;font:10px ui-monospace,monospace;color:#93a8bc;border:1px solid #3c4b5c;border-radius:3px;padding:0 4px}
+      .rta-ss-bar{display:flex;align-items:center;gap:5px;padding:4px 6px;border-top:1px solid var(--line,#2e3945);background:rgba(0,0,0,.14)}
+      .rta-ss-seg{display:inline-flex;flex:none;border:1px solid var(--line,#384654);border-radius:5px;overflow:hidden}
+      .rta-ss-seg button{background:var(--field,#141e28);color:#b9c7d4;border:0;padding:2px 7px;font-size:11px;cursor:pointer}
       .rta-ss-seg button+button{border-left:1px solid var(--line,#384654)}
-      .rta-ss-seg button[aria-pressed="true"],.rta-ss-chip[aria-pressed="true"]{background:#1d4ed8;color:#fff}
-      .rta-ss-chip{border:1px solid var(--line,#384654);border-radius:999px}
-      .rta-ss-chip:hover,.rta-ss-seg button:hover{border-color:#6ca7d4}
-      .rta-ss-sep{width:1px;height:18px;background:var(--line,#384654);margin:0 2px}
-      .rta-ss-bar select{margin-left:auto;background:var(--field,#141e28);color:var(--ink,#e4e7ea);border:1px solid var(--line,#384654);border-radius:6px;padding:3px 6px;font-size:12px}
-      .rta-ss-list{overflow:auto;padding:6px;min-height:0}
-      .rta-ss-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px;cursor:pointer}
-      .rta-ss-row[aria-selected="true"]{background:rgba(59,130,246,.16);box-shadow:inset 0 0 0 1px rgba(96,165,250,.35)}
+      .rta-ss-seg button[aria-pressed="true"]{background:#1d4ed8;color:#fff}
+      .rta-ss-bar select{flex:1;min-width:0;height:22px;background:var(--field,#141e28);color:var(--ink,#e4e7ea);border:1px solid var(--line,#384654);border-radius:5px;padding:0 4px;font-size:11px}
+      .rta-ss-list{overflow:auto;max-height:min(340px,calc(100vh - 140px));padding:3px;border-top:1px solid var(--line,#2e3945)}
+      .rta-ss-list:empty{display:none}
+      .rta-ss-row{display:flex;align-items:center;gap:7px;padding:3px 6px;border-radius:5px;cursor:pointer;user-select:none}
+      .rta-ss-row[aria-selected="true"]{background:rgba(59,130,246,.18);box-shadow:inset 0 0 0 1px rgba(96,165,250,.35)}
       .rta-ss-row:hover{background:rgba(255,255,255,.05)}
-      .rta-ss-type{flex:none;width:64px;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#7f95ab}
+      .rta-ss-type{flex:none;width:16px;height:16px;border-radius:4px;display:inline-grid;place-items:center;font-size:9.5px;font-weight:700;background:rgba(255,255,255,.06);color:#7f95ab}
       .rta-ss-type.control{color:#7dd3fc}.rta-ss-type.button{color:#a5b4fc}.rta-ss-type.feature{color:#86efac}.rta-ss-type.tab{color:#fcd34d}.rta-ss-type.command{color:#f0abfc}
-      .rta-ss-main{flex:1;min-width:0}
-      .rta-ss-lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .rta-ss-main{flex:1;min-width:0;line-height:1.25}
+      .rta-ss-lbl{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .rta-ss-lbl mark{background:none;color:#93c5fd;font-weight:600}
-      .rta-ss-path{font-size:11.5px;color:#8396a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      .rta-ss-ctl{flex:none;display:inline-flex;align-items:center;gap:8px}
-      .rta-ss-ctl input[type=range]{width:170px;accent-color:#3b82f6}
-      .rta-ss-ctl output{min-width:52px;text-align:right;font:11.5px ui-monospace,monospace;color:#cbd5e1}
-      .rta-ss-ctl select,.rta-ss-ctl input[type=text],.rta-ss-ctl input[type=number]{max-width:190px;background:var(--field,#141e28);color:var(--ink,#e4e7ea);border:1px solid var(--line,#384654);border-radius:5px;padding:3px 6px;font-size:12px}
-      .rta-ss-ctl input[type=number]{width:90px}
-      .rta-ss-ctl input[type=checkbox]{width:16px;height:16px;accent-color:#3b82f6}
-      .rta-ss-go{flex:none;background:var(--field,#141e28);color:#cbd5e1;border:1px solid var(--line,#384654);border-radius:5px;padding:3px 9px;font-size:12px;cursor:pointer}
+      .rta-ss-path{font-size:10px;color:#7f92a5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .rta-ss-ctl{flex:none;display:inline-flex;align-items:center;gap:4px;max-width:170px}
+      .rta-ss-ctl input[type=range]{width:92px;accent-color:#3b82f6}
+      .rta-ss-ctl output{min-width:34px;text-align:right;font:10.5px ui-monospace,monospace;color:#cbd5e1}
+      .rta-ss-ctl select,.rta-ss-ctl input[type=text],.rta-ss-ctl input[type=number]{max-width:120px;height:20px;background:var(--field,#141e28);color:var(--ink,#e4e7ea);border:1px solid var(--line,#384654);border-radius:4px;padding:0 4px;font-size:11px}
+      .rta-ss-ctl input[type=number]{width:62px}
+      .rta-ss-ctl input[type=checkbox]{width:14px;height:14px;margin:0;accent-color:#3b82f6}
+      .rta-ss-ctl input[type=color]{width:28px;height:18px;padding:0;border:1px solid var(--line,#384654);background:none}
+      .rta-ss-go{flex:none;height:20px;background:var(--field,#141e28);color:#cbd5e1;border:1px solid var(--line,#384654);border-radius:4px;padding:0 6px;font-size:10.5px;cursor:pointer}
       .rta-ss-go:hover{border-color:#60a5fa;color:#fff}
-      .rta-ss-empty{padding:22px 12px;text-align:center;color:#8396a8;line-height:1.6}
-      .rta-ss-foot{display:flex;justify-content:space-between;gap:10px;padding:7px 14px;border-top:1px solid var(--line,#2e3945);font-size:11.5px;color:#8396a8}
+      .rta-ss-pin{display:flex;justify-content:space-between;align-items:center;padding:2px 6px 4px;font-size:10.5px;color:#8396a8}
+      .rta-ss-pin button{background:none;border:0;color:#93c5fd;font-size:10.5px;cursor:pointer;padding:0}
+      .rta-ss-none{padding:8px;color:#8396a8;font-size:11.5px;text-align:center}
       .rta-ss-target{outline:2px solid #60a5fa !important;outline-offset:3px;border-radius:6px;box-shadow:0 0 0 7px rgba(59,130,246,.22) !important;transition:outline-color .3s,box-shadow .3s}
-      .rta-ss-open{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;margin-left:6px;border-radius:6px;border:1px solid var(--line,#384654);background:var(--field,#141e28);color:var(--ink,#dce7f2);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap}
-      .rta-ss-open:hover{border-color:#6ca7d4;background:#1b2c3b}
-      .rta-ss-open kbd{font:10.5px ui-monospace,monospace;color:#93a8bc;border:1px solid #3c4b5c;border-radius:4px;padding:0 5px}
+      .rta-sc-btn.rta-ss-open{width:30px;padding:0;justify-content:center}
       @media (prefers-reduced-motion: reduce){.rta-ss-target{transition:none}}
     `;
     doc.head.appendChild(st);
   }
 
   const searchKey = () => window.rtaShortcuts?.getBindings?.()['sys.search'] || '';
+  const TYPE_LETTER = { control: 'C', button: 'B', feature: 'F', tab: 'T', command: '›' };
+
+  // where the bar sits: where it was last dragged to, kept inside the window
+  function place() {
+    const w = root.offsetWidth || W, h = root.offsetHeight || 40;
+    let x = prefs.pos?.x, y = prefs.pos?.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { x = (innerWidth - w) / 2; y = 64; }
+    x = Math.min(Math.max(8, x), Math.max(8, innerWidth - w - 8));
+    y = Math.min(Math.max(8, y), Math.max(8, innerHeight - Math.min(h, 120) - 8));
+    root.style.left = Math.round(x) + 'px';
+    root.style.top = Math.round(y) + 'px';
+  }
+  function dragFrom(e) {
+    if (e.button !== 0 || e.target.closest('input,button,select')) return;
+    e.preventDefault();
+    const r = root.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const bar = e.currentTarget;
+    bar.setPointerCapture?.(e.pointerId);
+    const move = ev => { prefs.pos = { x: ev.clientX - dx, y: ev.clientY - dy }; place(); };
+    const up = () => {
+      bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('pointercancel', up);
+      const b = root.getBoundingClientRect(); prefs.pos = { x: b.left, y: b.top }; savePrefs();
+      input.focus();
+    };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+  }
 
   function ensureUI() {
     if (root) return;
@@ -331,30 +368,32 @@
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-label', 'Smart search');
     root.innerHTML = `
-      <div class="rta-ss-top">
-        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg>
-        <input type="text" id="rtaSmartSearchInput" placeholder="Search buttons, settings, sections, tabs, commands…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="rtaSmartSearchList">
+      <div class="rta-ss-top" title="Drag to move">
+        <span class="rta-ss-grip" aria-hidden="true">⠿</span>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg>
+        <input type="text" id="rtaSmartSearchInput" placeholder="Search…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="rtaSmartSearchList" aria-label="Search buttons, settings, sections, tabs and commands">
+        <span class="rta-ss-count" data-count></span>
         <span class="rta-ss-kbd">Esc</span>
       </div>
       <div class="rta-ss-bar">
         <span class="rta-ss-seg" role="group" aria-label="Where to search">
           <button type="button" data-scope="tab">This tab</button><button type="button" data-scope="all">All tabs</button>
         </span>
-        <span class="rta-ss-sep"></span>
-        ${TYPES.map(([k, n]) => `<button type="button" class="rta-ss-chip" data-type="${k}">${n}</button>`).join('')}
-        <select aria-label="Search in one tab"></select>
+        <select data-type-sel aria-label="Kind of result">${TYPES.map(([k, n]) => `<option value="${k}">${k === 'all' ? 'All kinds' : n}</option>`).join('')}</select>
+        <select data-tab-sel aria-label="Search in one tab"></select>
       </div>
-      <div class="rta-ss-list" id="rtaSmartSearchList" role="listbox" aria-label="Results"></div>
-      <div class="rta-ss-foot"><span>↑ ↓ move · Enter go there · click a control to change it here</span><span data-count></span></div>`;
+      <div class="rta-ss-list" id="rtaSmartSearchList" role="listbox" aria-label="Results"></div>`;
     doc.body.appendChild(root);
     input = root.querySelector('input');
     list = root.querySelector('.rta-ss-list');
-    foot = root.querySelector('[data-count]');
-    tabSel = root.querySelector('select');
-    root.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { prefs.scope = b.dataset.scope; savePrefs(); render(); input.focus(); });
-    root.querySelectorAll('[data-type]').forEach(b => b.onclick = () => { prefs.type = b.dataset.type; savePrefs(); render(); input.focus(); });
-    tabSel.onchange = () => { prefs.tab = tabSel.value; if (prefs.tab) prefs.scope = 'all'; savePrefs(); render(); input.focus(); };
-    input.addEventListener('input', () => { active = 0; render(); });
+    countEl = root.querySelector('[data-count]');
+    typeSel = root.querySelector('[data-type-sel]');
+    tabSel = root.querySelector('[data-tab-sel]');
+    root.querySelector('.rta-ss-top').addEventListener('pointerdown', dragFrom);
+    root.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => { prefs.scope = b.dataset.scope; if (prefs.scope === 'tab') prefs.tab = ''; savePrefs(); render(); input.focus(); });
+    typeSel.onchange = () => { prefs.type = typeSel.value; savePrefs(); pinned = null; render(); input.focus(); };
+    tabSel.onchange = () => { prefs.tab = tabSel.value; if (prefs.tab) prefs.scope = 'all'; savePrefs(); pinned = null; render(); input.focus(); };
+    input.addEventListener('input', () => { active = 0; pinned = null; render(); });
     input.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -367,12 +406,13 @@
       }
     });
     root.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pinned) { pinned = null; render(); input.focus(); } else close(); return; }
       const combo = window.rtaShortcuts?.normalizeEvent?.(e);
       if (combo && combo === searchKey()) { e.preventDefault(); e.stopPropagation(); close(); }
     });
     // a click anywhere else closes the bar
     doc.addEventListener('pointerdown', e => { if (!root.hidden && !root.contains(e.target)) close(); }, true);
+    addEventListener('resize', () => { if (!root.hidden) place(); });
   }
 
   function highlight(label, q) {
@@ -387,25 +427,29 @@
 
   function render() {
     root.querySelectorAll('[data-scope]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scope === prefs.scope)));
-    root.querySelectorAll('[data-type]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.type === prefs.type)));
+    typeSel.value = prefs.type;
     tabSel.innerHTML = `<option value="">Any tab</option>` + topTabs().map(t => `<option value="${t.dataset.tab}"${t.dataset.tab === prefs.tab ? ' selected' : ''}>${esc(clean(t.textContent))}</option>`).join('');
     tabSel.disabled = prefs.scope === 'tab';
     const q = input.value;
-    results = search(q);
+    results = pinned ? [pinned] : search(q);
     if (active >= results.length) active = 0;
     list.innerHTML = '';
-    if (!norm(q)) {
-      list.innerHTML = `<div class="rta-ss-empty">Type to find any button, setting, section, tab or command.<br>Try “sun strength”, “export”, “decal editor”.</div>`;
-      foot.textContent = `${index.length} things indexed`;
-      return;
-    }
+    countEl.textContent = '';
+    if (!norm(q)) return;
     if (!results.length) {
-      const where = prefs.scope === 'tab' ? ` in the ${tabName(currentTab())} tab` : (prefs.tab ? ` in the ${tabName(prefs.tab)} tab` : '');
-      list.innerHTML = `<div class="rta-ss-empty">Nothing found for “${esc(q)}”${where}.${prefs.scope === 'tab' || prefs.tab || prefs.type !== 'all' ? '<br>Try All tabs or the All filter.' : ''}</div>`;
-      foot.textContent = '';
+      const narrowed = prefs.scope === 'tab' || prefs.tab || prefs.type !== 'all';
+      list.innerHTML = `<div class="rta-ss-none">Nothing found${narrowed ? ' here. Try All tabs or All kinds.' : '.'}</div>`;
       return;
     }
+    countEl.textContent = pinned ? '1' : String(results.length) + (results.length === 80 ? '+' : '');
     const frag = doc.createDocumentFragment();
+    if (pinned) {
+      const bar = doc.createElement('div');
+      bar.className = 'rta-ss-pin';
+      bar.innerHTML = '<span>Only this result · Enter or click to go there</span><button type="button">Show all</button>';
+      bar.querySelector('button').onclick = () => { pinned = null; render(); input.focus(); };
+      frag.append(bar);
+    }
     results.forEach((it, i) => {
       const row = doc.createElement('div');
       row.className = 'rta-ss-row';
@@ -413,24 +457,38 @@
       row.setAttribute('role', 'option');
       const path = [it.tab ? tabName(it.tab) : '', it.where].filter(Boolean).join(' › ') || 'Everywhere';
       const off = it.el?.disabled ? ' · not available now' : '';
-      row.innerHTML = `<span class="rta-ss-type ${it.type}">${TYPE_NAME[it.type]}</span><span class="rta-ss-main"><div class="rta-ss-lbl">${highlight(it.label, q)}</div><div class="rta-ss-path">${esc(path + off)}</div></span>`;
+      row.title = `${TYPE_NAME[it.type]} · ${path}${off}\nClick: go there · Double-click: keep only this result`;
+      row.innerHTML = `<span class="rta-ss-type ${it.type}" aria-label="${TYPE_NAME[it.type]}">${TYPE_LETTER[it.type]}</span><span class="rta-ss-main"><div class="rta-ss-lbl">${highlight(it.label, q)}</div><div class="rta-ss-path">${esc(path + off)}</div></span>`;
       if (it.type === 'control') row.append(proxyFor(it));
       else if (it.type === 'button' && it.el) {
         const go = doc.createElement('button');
         go.type = 'button'; go.className = 'rta-ss-go'; go.textContent = 'Press'; go.disabled = !!it.el.disabled;
         go.title = 'Press this button without leaving the search';
         go.onclick = e => { e.stopPropagation(); if (it.tab && it.tab !== currentTab()) showTab(it.tab); it.el.click(); point(it.el); };
+        go.ondblclick = e => e.stopPropagation();
         row.append(go);
-      } else if (it.type === 'command') {
-        const k = doc.createElement('span'); k.className = 'rta-ss-kbd'; k.textContent = it.key || 'Run';
+      } else if (it.type === 'command' && it.key) {
+        const k = doc.createElement('span'); k.className = 'rta-ss-kbd'; k.textContent = it.key;
         row.append(k);
       }
-      row.addEventListener('click', () => goTo(it));
+      // click: go there (after a moment, so a double-click can keep just this result instead)
+      row.addEventListener('click', () => {
+        active = i; markActive(false);
+        clearTimeout(clickTimer);
+        if (pinned) { goTo(it); return; }
+        clickTimer = setTimeout(() => goTo(it), 240);
+      });
+      row.addEventListener('dblclick', e => {
+        e.preventDefault();
+        clearTimeout(clickTimer);
+        pinned = it; active = 0;
+        render();
+        input.focus();
+      });
       row.addEventListener('pointermove', () => { if (active !== i) { active = i; markActive(false); } });
       frag.append(row);
     });
     list.append(frag);
-    foot.textContent = `${results.length}${results.length === 80 ? '+' : ''} result${results.length === 1 ? '' : 's'}`;
     markActive(false);
   }
   function markActive(scroll) {
@@ -444,34 +502,39 @@
     index = buildIndex();
     root.hidden = false;
     input.value = lastQuery;
-    active = 0;
+    active = 0; pinned = null;
     render();
+    place();
     input.focus();
     input.select();
   }
   function close() {
     if (!root || root.hidden) return;
+    clearTimeout(clickTimer);
     lastQuery = input.value;
+    pinned = null;
     root.hidden = true;
   }
   const toggle = () => (root && !root.hidden ? close() : open());
 
-  // a button in the top bar, beside Shortcuts
+  // a search icon in the top bar, right after Shortcuts (same size and line)
   function mount() {
     if (doc.getElementById('smartSearchBtn')) return true;
-    const anchor = doc.getElementById('shortcutsBtn')?.parentElement;
-    if (!anchor) return false;
+    const sc = doc.getElementById('shortcutsBtn');
+    if (!sc) return false;
     ensureStyles();
     const b = doc.createElement('button');
-    b.type = 'button'; b.id = 'smartSearchBtn'; b.className = 'rta-ss-open';
-    b.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg><span>Search</span><kbd></kbd>`;
-    const keyText = () => { const k = searchKey(); b.querySelector('kbd').textContent = k; b.querySelector('kbd').hidden = !k; b.title = 'Smart search' + (k ? ` (${k})` : ''); };
+    b.type = 'button'; b.id = 'smartSearchBtn'; b.className = 'rta-sc-btn rta-ss-open';
+    b.innerHTML = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4 14 14"/></svg>`;
+    const keyText = () => { const k = searchKey(); b.title = 'Smart search' + (k ? ` (${k})` : ''); b.setAttribute('aria-label', b.title); };
     keyText();
+    b.style.marginLeft = '6px';
     b.addEventListener('pointerenter', keyText);
     b.addEventListener('click', () => { keyText(); toggle(); });
-    anchor.after(b);
+    sc.after(b);
     return true;
   }
+
   let tries = 0;
   const tryMount = () => { if (!mount() && tries++ < 40) setTimeout(tryMount, 150); };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', () => setTimeout(tryMount, 120));
