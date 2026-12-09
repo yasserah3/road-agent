@@ -3,10 +3,10 @@
 // triangle threshold, then selects & culls clusters each time the camera moves.
 import { MeshoptSimplifier } from './vendor/meshoptimizer/meshopt_simplifier.js';
 
-const STORAGE_KEY = 'rta.meshlet.settings.v1';
+const STORAGE_KEY = 'rta.meshlet.settings.v2';
 
 export const DEFAULT_MESHLET_SETTINGS = {
-  enabled: true,
+  enabled: false,
   minTriangles: 15000,
   clusterTriangles: 96,
   errorMovingPx: 1.5,
@@ -89,7 +89,7 @@ function loadSettings() {
 function sanitizeSettings(s) {
   const dv = String(s.debugView || 'off').toLowerCase();
   return {
-    enabled: s.enabled !== false,
+    enabled: s.enabled === true,
     minTriangles: Math.round(clampNum(s.minTriangles, 0, 5000000, DEFAULT_MESHLET_SETTINGS.minTriangles)),
     clusterTriangles: Math.round(clampNum(s.clusterTriangles, 16, 1024, DEFAULT_MESHLET_SETTINGS.clusterTriangles)),
     errorMovingPx: clampNum(s.errorMovingPx, 0.1, 32, DEFAULT_MESHLET_SETTINGS.errorMovingPx),
@@ -272,10 +272,13 @@ function partitionIntoMeshlets(posArr, indices, clusterTris) {
   return out;
 }
 
-function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels) {
+const yieldFrame = () => new Promise(r => setTimeout(r, 0));
+
+async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels, isCancelled = null) {
   const leafMeshlets = partitionIntoMeshlets(posArr, groupIndices, clusterTris);
   const clusters = [];
   let currentLevel = [];
+  let sliceStart = performance.now();
 
   for (const m of leafMeshlets) {
     const id = clusters.length;
@@ -296,7 +299,8 @@ function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels) {
   }
 
   for (let lvl = 1; lvl < maxLevels && currentLevel.length > 1; lvl++) {
-    // Sort currentLevel clusters spatially by Morton order of their centers so adjacent clusters merge together
+    if (isCancelled?.()) return null;
+    // Sort currentLevel clusters spatially so adjacent clusters merge together
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
     for (const c of currentLevel) {
@@ -310,6 +314,11 @@ function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels) {
     const nextLevel = [];
     const groupSize = 4;
     for (let i = 0; i < currentLevel.length; i += groupSize) {
+      if (performance.now() - sliceStart > 8) {
+        await yieldFrame();
+        if (isCancelled?.()) return null;
+        sliceStart = performance.now();
+      }
       const children = currentLevel.slice(i, i + groupSize);
       if (children.length === 1) {
         nextLevel.push(children[0]);
@@ -385,7 +394,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
   let rootObj = null;
   let paused = false;
   let simplifierReady = false;
-  let buildInProgress = false;
+  let buildToken = 0;
   let lastBuildKey = '';
 
   const entries = []; // { mesh, geo, origIndex, origGroups, activeAttr, activeArr, isDoubleSide, parts: [{ materialIndex, clusters }] }
@@ -463,6 +472,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
   }
 
   function clearAll() {
+    buildToken++;
     for (const ent of entries) {
       restoreEntry(ent);
       ent.activeAttr?.dispose?.();
@@ -494,111 +504,121 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     }
     const buildKey = `${settings.minTriangles}|${settings.clusterTriangles}|${settings.maxLevels}`;
     if (!force && buildKey === lastBuildKey && entries.length > 0) return getStats();
-    if (buildInProgress) return getStats();
-    buildInProgress = true;
 
-    try {
-      await ensureSimplifier();
-      clearAll();
-      lastBuildKey = buildKey;
+    clearAll();
+    const myToken = buildToken;
+    const isCancelled = () => myToken !== buildToken || !settings.enabled || paused;
+    lastBuildKey = buildKey;
 
-      let meshesTotal = 0;
-      let fullTrisTotal = 0;
-      let totalClusters = 0;
-      const seenGeos = new Map();
+    await ensureSimplifier();
+    if (isCancelled()) return getStats();
 
-      const candidates = [];
-      rootObj.traverse(o => {
-        if (!isEligibleMesh(o)) return;
-        meshesTotal++;
-        const geo = o.geometry;
-        const idxCount = geo.index ? geo.index.count : geo.attributes.position.count;
-        const triCount = (idxCount / 3) | 0;
-        fullTrisTotal += triCount;
-        if (triCount >= settings.minTriangles) {
-          candidates.push({ mesh: o, geo, triCount });
-        }
-      });
+    let meshesTotal = 0;
+    let fullTrisTotal = 0;
+    let totalClusters = 0;
+    const seenGeos = new Map();
 
-      stats.meshesTotal = meshesTotal;
-      stats.fullTris = fullTrisTotal;
-
-      for (const { mesh, geo } of candidates) {
-        // Avoid duplicating work if multiple meshes share the exact same geometry instance
-        if (seenGeos.has(geo)) continue;
-        seenGeos.set(geo, mesh);
-
-        const posAttr = geo.attributes.position;
-        const posArr = posAttr.array instanceof Float32Array
-          ? posAttr.array
-          : Float32Array.from(posAttr.array);
-
-        let origIndex = geo.index;
-        let fullIndices;
-        if (origIndex) {
-          fullIndices = origIndex.array instanceof Uint32Array
-            ? origIndex.array
-            : Uint32Array.from(origIndex.array);
-        } else {
-          fullIndices = new Uint32Array(posAttr.count);
-          for (let i = 0; i < posAttr.count; i++) fullIndices[i] = i;
-          origIndex = new THREE.BufferAttribute(fullIndices, 1);
-          geo.setIndex(origIndex);
-        }
-
-        const origGroups = geo.groups?.length ? geo.groups.map(g => ({ ...g })) : [];
-        const groupsToBuild = origGroups.length
-          ? origGroups
-          : [{ start: 0, count: fullIndices.length, materialIndex: 0 }];
-
-        const parts = [];
-        let maxActiveIndices = 0;
-        for (const grp of groupsToBuild) {
-          const end = Math.min(fullIndices.length, grp.start + grp.count);
-          if (end - grp.start < 3) continue;
-          const slice = fullIndices.subarray(grp.start, end);
-          const clusters = buildGroupDAG(posArr, slice, settings.clusterTriangles, settings.maxLevels);
-          totalClusters += clusters.length;
-          // Worst-case active indices for this group is the sum of leaf indices
-          let leafSum = 0;
-          for (const c of clusters) if (c.level === 0) leafSum += c.indices.length;
-          maxActiveIndices += Math.max(leafSum, slice.length);
-          parts.push({ materialIndex: grp.materialIndex ?? 0, clusters });
-        }
-
-        if (!parts.length) continue;
-
-        const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
-        const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
-        const activeAttr = new THREE.BufferAttribute(activeArr, 1);
-        activeAttr.setUsage(THREE.DynamicDrawUsage);
-
-        const mats = [].concat(mesh.material || []);
-        const isDoubleSide = mats.some(m => m?.side === THREE.DoubleSide);
-
-        entries.push({
-          mesh,
-          geo,
-          origIndex,
-          origGroups,
-          activeAttr,
-          activeArr,
-          isDoubleSide,
-          parts,
-          fullTris: (fullIndices.length / 3) | 0,
-        });
+    const candidates = [];
+    rootObj.traverse(o => {
+      if (!isEligibleMesh(o)) return;
+      meshesTotal++;
+      const geo = o.geometry;
+      const idxCount = geo.index ? geo.index.count : geo.attributes.position.count;
+      const triCount = (idxCount / 3) | 0;
+      fullTrisTotal += triCount;
+      if (triCount >= settings.minTriangles) {
+        candidates.push({ mesh: o, geo, triCount });
       }
+    });
+
+    stats.meshesTotal = meshesTotal;
+    stats.fullTris = fullTrisTotal;
+
+    let sliceStart = performance.now();
+    for (const { mesh, geo } of candidates) {
+      if (isCancelled()) return getStats();
+      if (seenGeos.has(geo)) continue;
+      seenGeos.set(geo, mesh);
+
+      if (performance.now() - sliceStart > 8) {
+        await yieldFrame();
+        if (isCancelled()) return getStats();
+        sliceStart = performance.now();
+      }
+
+      const posAttr = geo.attributes.position;
+      const posArr = posAttr.array instanceof Float32Array
+        ? posAttr.array
+        : Float32Array.from(posAttr.array);
+
+      let origIndex = geo.index;
+      let fullIndices;
+      if (origIndex) {
+        fullIndices = origIndex.array instanceof Uint32Array
+          ? origIndex.array
+          : Uint32Array.from(origIndex.array);
+      } else {
+        fullIndices = new Uint32Array(posAttr.count);
+        for (let i = 0; i < posAttr.count; i++) fullIndices[i] = i;
+        origIndex = new THREE.BufferAttribute(fullIndices, 1);
+        geo.setIndex(origIndex);
+      }
+
+      const origGroups = geo.groups?.length ? geo.groups.map(g => ({ ...g })) : [];
+      const groupsToBuild = origGroups.length
+        ? origGroups
+        : [{ start: 0, count: fullIndices.length, materialIndex: 0 }];
+
+      const parts = [];
+      let maxActiveIndices = 0;
+      for (const grp of groupsToBuild) {
+        const end = Math.min(fullIndices.length, grp.start + grp.count);
+        if (end - grp.start < 3) continue;
+        const slice = fullIndices.subarray(grp.start, end);
+        const clusters = await buildGroupDAG(posArr, slice, settings.clusterTriangles, settings.maxLevels, isCancelled);
+        if (!clusters || isCancelled()) return getStats();
+        totalClusters += clusters.length;
+        let leafSum = 0;
+        for (const c of clusters) if (c.level === 0) leafSum += c.indices.length;
+        maxActiveIndices += Math.max(leafSum, slice.length);
+        parts.push({ materialIndex: grp.materialIndex ?? 0, clusters });
+      }
+
+      if (!parts.length) continue;
+
+      const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
+      const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
+      const activeAttr = new THREE.BufferAttribute(activeArr, 1);
+      activeAttr.setUsage(THREE.DynamicDrawUsage);
+
+      const mats = [].concat(mesh.material || []);
+      const isDoubleSide = mats.some(m => m?.side === THREE.DoubleSide);
+
+      entries.push({
+        mesh,
+        geo,
+        origIndex,
+        origGroups,
+        activeAttr,
+        activeArr,
+        isDoubleSide,
+        parts,
+        fullTris: (fullIndices.length / 3) | 0,
+      });
 
       stats.meshletizedMeshes = entries.length;
       stats.totalClusters = totalClusters;
-      stats.ready = true;
       forceCut = true;
-      window.dispatchEvent(new CustomEvent('rta-meshlet-built', { detail: getStats() }));
-      emitChange();
-      return getStats();
-    } finally {
-      buildInProgress = false;
     }
+
+    if (isCancelled()) return getStats();
+    stats.meshletizedMeshes = entries.length;
+    stats.totalClusters = totalClusters;
+    stats.ready = true;
+    forceCut = true;
+    window.dispatchEvent(new CustomEvent('rta-meshlet-built', { detail: getStats() }));
+    emitChange();
+    return getStats();
   }
 
   function update(camera, viewportHeight = 900, { force = false, isMoving = true } = {}) {
