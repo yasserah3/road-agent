@@ -339,7 +339,7 @@ function init(){
   // Plants: optimised plants as instanced fields with levels of detail (ui/plants-3d.js)
   try{plants=createScenePlants(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,onChange:()=>sunCascades?.refresh()});}catch(e){console.error('Plants:',e);}
   try{trafficPanel=createTrafficPanel({THREE,scene,camera,renderer,controls,world:()=>world,host:document.querySelector('#pane-view3d > aside.left')});}catch(e){console.error('Traffic:',e);}
-  try{decals3D=createSceneDecals3D(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,camera,renderer,controls,world:()=>world,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Decals 3D:',e);}
+  try{decals3D=createSceneDecals3D(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,camera,renderer,controls,world:()=>world,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated',onSelect:releaseObjectsForDecals});}catch(e){console.error('Decals 3D:',e);}
   try{if(parallaxSection)parallaxSection.attachScene({scene,camera,renderer,controls});else parallaxSection=createParallaxSection(THREE,{host:document.querySelector('#pane-view3d > aside.left'),scene,camera,renderer,controls,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Parallax section:',e);}
   try{if(renderStudio)renderStudio.attachScene({scene,camera,renderer,composer,controls});else renderStudio=createRenderStudio(THREE,{panel:document.getElementById('renderStudioPanel'),scene,camera,renderer,composer,controls,onCaptureScene:saveImage,sceneKey:()=>linkedStudio?.project?.id||importedScene?.id||'generated'});}catch(e){console.error('Render studio:',e);}
   try{clouds3D=createCloudLayer(THREE,scene,CLOUDS);}catch(e){console.error('Clouds 3D:',e);}
@@ -5546,7 +5546,7 @@ window.addLayoutSurfaceToCurrentScene=async(item,position)=>{
 // #pane-view3d uses .tabpane { display: contents }, whose offsetParent is always null;
 // check #view3d (an actual positioned element inside it) instead.
 const is3DTabActive=()=>{const p=document.querySelector('#pane-view3d'),v=document.querySelector('#view3d');return !!(p&&!p.hidden&&v&&v.offsetParent!==null);};
-document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
+document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{if(!linkedStudio.active||!world||e.target!==renderer?.domElement||!importedPickStart||e.rtaDecalPick)return;const [x,y]=importedPickStart;if(Math.hypot(e.clientX-x,e.clientY-y)>5)return;const ray=new THREE.Raycaster(),r=renderer.domElement.getBoundingClientRect();ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);const hit=ray.intersectObject(world,true)[0];if(!hit)return;let n=hit.object,owner=null;while(n&&n!==world){if(n.userData.road_object){owner=n;break;}n=n.parent;}linkedStudio.select(owner||hit.object);});
 addEventListener('keydown',e=>{if(!is3DTabActive())return;if(e.key==='Delete'&&linkedStudio.active&&!document.querySelector('dialog[open]')&&!e.target.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();linkedStudio.removeSelected();}});
 
 const activeSceneDoc=()=>importedScene||(roadShown()?roadObjects.doc:null);
@@ -5670,7 +5670,18 @@ window.removeSceneLayersLive=(ids=[])=>{
  }
  return removed;
 };
+// a decal is selected like any other object: picking one lets the scene's objects go, and the other way
+// round (highlightSceneLayers below, called on every change of the objects' selection)
+function releaseObjectsForDecals(){
+ const had=(importedSceneUI?.selectedIds||[]).length||importedSceneUI?.selected||selectedFoliageEntry;
+ selectedFoliageEntry=null;
+ if(had)importedSceneUI?.clearSelection?.();
+ window.highlightSceneLayers?.([]);
+ hideInfoCard();
+ window.syncSceneTransformGizmo?.();
+}
 window.highlightSceneLayers=(ids=[])=>{
+ if(Array.isArray(ids)&&ids.length&&decals3D?.hasSelection?.())decals3D.clearSelection();
  if(selectionHighlightGroup){
   selectionHighlightGroup.traverse(c=>{if(c.userData?._disposeGeo)c.geometry?.dispose();});
   selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;
@@ -5733,6 +5744,7 @@ function showFoliageSelectionBox(entry){
  }
  clearFoliageOutline();
  if(!entry||!scene||!entry.field?.group)return;
+ if(decals3D?.hasSelection?.())decals3D.clearSelection();
  // every copy of the array gets the same blue silhouette as a selected layer: the mask meshes share
  // the field's instance matrices (counts are synced each frame in renderBlenderSelectionOutline)
  ensureBlenderOutlinePipeline();
@@ -6035,6 +6047,7 @@ window.getSceneSelectTool=()=>sceneSelectTool;
 window.setSceneTransformMode=mode=>{
  sceneTransformMode=['select','translate','rotate','scale'].includes(mode)?mode:'select';
  window.syncSceneTransformBtn?.(sceneTransformMode);
+ decals3D?.setGizmoMode?.(sceneTransformMode);
  window.syncSceneTransformGizmo();
 };
 
@@ -6284,6 +6297,14 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
  // no layer along the ray: take the layer drawn under the pointer, if any (see gpuPickLayerAt)
  const drawnLayer=layerHit?null:gpuPickLayerAt(e.clientX,e.clientY,layerIds);
  const folHit=plants?.pick?.(ray.ray)||null;
+ // a decal under the pointer (decals-3d.js marks the click): it is picked unless an object stands in
+ // front of it, and then the surface it lies on is not picked with it
+ const decalPick=e.rtaDecalPick;
+ if(decalPick&&!decalPick.done){
+  const near=Math.min(layerHit?layerHit.distance:Infinity,folHit?folHit.distance:Infinity);
+  if(near<decalPick.distance-0.05)decalPick.done=true;
+  else{decalPick.apply();return;}
+ }
  if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){
   const grp=(sceneDoc.foliage||[]).find(g=>g.object_id===folHit.object_id);
   if(e.altKey){
@@ -6335,6 +6356,7 @@ addEventListener('keydown',e=>{
  if(!is3DTabActive()||document.querySelector('dialog[open]'))return;
  if(e.target?.closest?.('input,textarea,select,[contenteditable]'))return;
  const sceneDoc=activeSceneDoc();
+ if(e.key==='Delete'&&decals3D?.hasSelection?.()){e.preventDefault();decals3D.deleteSelected();return;}
  if(e.key==='Delete'&&sceneDoc){e.preventDefault();importedSceneUI.removeSelected();return;}
  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!e.defaultPrevented&&sceneDoc&&importedSceneUI.deletedCount>0){
   e.preventDefault();

@@ -312,6 +312,7 @@ export function createSceneDecals3D(THREE, {
   world,
   sceneKey = () => 'default',
   onChange = () => {},
+  onSelect = () => {},
 } = {}) {
   ensureDecals3DStyles();
   const panel = document.createElement('section');
@@ -382,6 +383,10 @@ export function createSceneDecals3D(THREE, {
   let groups = [];
   let selectedId = null;
   let selectedIds = new Set();
+  // a decal is selected like any other object: the scene's objects are let go (see view3d.js)
+  function announceSelection() {
+    if (selectedIds.size || selectedId) { try { onSelect(); } catch (e) { console.warn('Decals 3D:', e); } }
+  }
   function selectDecal(id, multi = false) {
     if (!id) { selectedId = null; selectedIds.clear(); return; }
     if (multi) {
@@ -396,6 +401,7 @@ export function createSceneDecals3D(THREE, {
       selectedIds = new Set([id]);
       selectedId = id;
     }
+    announceSelection();
   }
   function deselectDecal(id) {
     if (!id || !selectedIds.has(id)) return false;
@@ -482,6 +488,9 @@ export function createSceneDecals3D(THREE, {
     helper.userData.rta_runtime = true;
     scene.add(helper);
 
+    // Shift+drag on the gizmo leaves a copy behind, as for objects (Alt+Shift too: decals have no instances)
+    let gizmoMods = { shift: false };
+    renderer.domElement.addEventListener('pointerdown', ev => { gizmoMods = { shift: !!ev.shiftKey }; }, true);
     transformControls.addEventListener('dragging-changed', e => {
       if (controls) controls.enabled = !e.value;
       const obj = transformControls.object;
@@ -494,7 +503,20 @@ export function createSceneDecals3D(THREE, {
           const ids = (selectedIds.size > 0 ? [...selectedIds] : (selectedId ? [selectedId] : []))
             .filter(id => entryRoots.has(id));
           if (!ids.length) return;
-          pushDecalUndo(`decal ${gizmoMode}`);
+          pushDecalUndo(gizmoMods.shift ? 'duplicate decal' : `decal ${gizmoMode}`);
+          if (gizmoMods.shift) {
+            for (const id of ids) {
+              const at = entries.findIndex(x => x.id === id);
+              if (at < 0) continue;
+              const copy = structuredClone(entries[at]);
+              copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+              copy.name = (entries[at].name || 'Decal') + ' copy';
+              entries.splice(at, 0, copy);   // the copy stays where it was; the selection moves on
+            }
+            rebuildMeshes(true);
+            renderList();
+            status(`Duplicated ${ids.length} decal${ids.length === 1 ? '' : 's'}.`);
+          }
           const primaryId = (selectedId && ids.includes(selectedId)) ? selectedId : ids[0];
           const primaryEnt = entries.find(x => x.id === primaryId);
           const primaryYawRad = getEntryYawRad(primaryEnt);
@@ -1165,6 +1187,7 @@ export function createSceneDecals3D(THREE, {
     if (newIds.length) {
       selectedIds = new Set(newIds);
       selectedId = newIds[0];
+      announceSelection();
     }
     saveState();
     rebuildMeshes();
@@ -1467,6 +1490,7 @@ export function createSceneDecals3D(THREE, {
         selectedIds = new Set(visMembers.map(x => x.id));
         selectedId = visMembers[0].id;
       }
+      announceSelection();
       attachGizmoToSelected();
       renderList();
       renderInspector();
@@ -2134,7 +2158,9 @@ export function createSceneDecals3D(THREE, {
     if (placing) status(next === 'array' ? 'Click start point in 3D viewport…' : 'Click on any surface in 3D viewport to place decal…');
   }
 
-  function setGizmoMode(next) {
+  function setGizmoMode(next, fromScene = false) {
+    // one transform mode for objects and decals: a decal button sets the scene's mode, which comes back here
+    if (!fromScene && typeof window.setSceneTransformMode === 'function') { window.setSceneTransformMode(next); return; }
     gizmoMode = next;
     panel.querySelectorAll('[data-gizmo]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gizmo === next)));
     attachGizmoToSelected();
@@ -2191,6 +2217,7 @@ export function createSceneDecals3D(THREE, {
           ray.setFromCamera(ndc, camera);
           const hHit = ray.intersectObject(arrayEditGroup, true)[0];
           if (hHit?.object?.userData?.arrayHandle) {
+            e.rtaDecalPick = { distance: -Infinity, done: false, apply() { this.done = true; } };   // the viewport click leaves it alone
             arrayEditMode = true;
             activeArrayHandle = hHit.object.userData.arrayHandle;
             attachGizmoToSelected();
@@ -2209,6 +2236,15 @@ export function createSceneDecals3D(THREE, {
             return true;
           });
           if (hit?.object?.userData?.decalEntryId) {
+            // the viewport's own click (view3d.js) runs after this one: it takes the pick when the decal is
+            // the nearest object (so the surface under it is not selected too) or drops it when an object
+            // stands in front; with no viewport click the pick is applied here
+            const pick = { distance: hit.distance, done: false, apply: () => { if (pick.done) return; pick.done = true; applyPick(); } };
+            e.rtaDecalPick = pick;
+            setTimeout(pick.apply, 0);
+            return;
+          }
+          function applyPick() {
             const did = hit.object.userData.decalEntryId;
             if (e.altKey) {
               if (deselectDecal(did)) {
@@ -2232,6 +2268,8 @@ export function createSceneDecals3D(THREE, {
         return;
       }
 
+      // placing: the click belongs to the decal, the surface it lands on is not selected by the viewport
+      e.rtaDecalPick = { distance: -Infinity, done: false, apply() { this.done = true; } };
       const hit = raycastSurface(ndc);
       if (!hit) { status('Click on a ground, road, or building surface.'); return; }
 
@@ -2422,6 +2460,7 @@ export function createSceneDecals3D(THREE, {
     const visibleEntries = group.visible ? entries.filter(e => isEntryVisible(e)) : [];
     selectedIds = new Set(visibleEntries.map(e => e.id));
     selectedId = visibleEntries.length ? visibleEntries[visibleEntries.length - 1].id : null;
+    announceSelection();
     attachGizmoToSelected();
     renderList();
     renderInspector();
@@ -2433,6 +2472,86 @@ export function createSceneDecals3D(THREE, {
     attachGizmoToSelected();
     renderList();
     renderInspector();
+  }
+
+  // The scene's shortcuts on selected decals (shortcuts.js): duplicate, delete, hide, unhide, invert, frame
+  const selectedList = () => (selectedIds.size ? [...selectedIds] : (selectedId ? [selectedId] : [])).filter(id => entries.some(x => x.id === id));
+  function duplicateSelectedDecals() {
+    const ids = selectedList();
+    if (!ids.length) return 0;
+    pushDecalUndo('duplicate decal');
+    const made = [];
+    for (const id of ids) {
+      const at = entries.findIndex(x => x.id === id);
+      const copy = structuredClone(entries[at]);
+      copy.id = 'd3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      copy.name = (entries[at].name || 'Decal') + ' copy';
+      copy.points = (copy.points || []).map(pt => ({ ...pt, x: pt.x + 1.5, z: pt.z + 1.5 }));
+      if (copy.arrayMeta) {
+        if (copy.arrayMeta.start) { copy.arrayMeta.start.x += 1.5; copy.arrayMeta.start.z += 1.5; }
+        if (copy.arrayMeta.end) { copy.arrayMeta.end.x += 1.5; copy.arrayMeta.end.z += 1.5; }
+      }
+      entries.splice(at + 1, 0, copy);
+      made.push(copy.id);
+    }
+    selectedIds = new Set(made);
+    selectedId = made[made.length - 1];
+    announceSelection();
+    saveState(); rebuildMeshes(); renderList(); renderInspector();
+    status(`Duplicated ${made.length} decal${made.length === 1 ? '' : 's'}.`);
+    return made.length;
+  }
+  function deleteSelectedDecals() {
+    const ids = new Set(selectedList());
+    if (!ids.size) return 0;
+    pushDecalUndo('delete decal');
+    entries = entries.filter(x => !ids.has(x.id));
+    selectDecal(null);
+    saveState(); rebuildMeshes(); renderList(); renderInspector();
+    status(`Deleted ${ids.size} decal${ids.size === 1 ? '' : 's'}.`);
+    onChange();
+    return ids.size;
+  }
+  function hideSelectedDecals() {
+    const ids = new Set(selectedList());
+    if (!ids.size) return 0;
+    for (const e of entries) if (ids.has(e.id)) e.visible = false;
+    selectDecal(null);
+    saveState(); rebuildMeshes(); renderList(); renderInspector();
+    status(`Hidden ${ids.size} decal${ids.size === 1 ? '' : 's'}.`);
+    return ids.size;
+  }
+  function unhideAllDecals() {
+    const hidden = entries.filter(e => e.visible === false);
+    if (!hidden.length) return 0;
+    for (const e of hidden) e.visible = true;
+    saveState(); rebuildMeshes(true); renderList(); renderInspector();
+    return hidden.length;
+  }
+  function invertDecalSelection() {
+    const visibleEntries = group.visible ? entries.filter(e => isEntryVisible(e)) : [];
+    const next = visibleEntries.filter(e => !selectedIds.has(e.id)).map(e => e.id);
+    selectedIds = new Set(next);
+    selectedId = next.length ? next[next.length - 1] : null;
+    announceSelection();
+    attachGizmoToSelected(); renderList(); renderInspector();
+    return next.length;
+  }
+  function frameSelectedDecals() {
+    const ids = selectedList();
+    if (!ids.length || !camera || !controls) return false;
+    const box = new THREE.Box3();
+    for (const id of ids) { const r = entryRoots.get(id); if (r) box.expandByObject(r); }
+    if (box.isEmpty()) return false;
+    const c = box.getCenter(new THREE.Vector3());
+    const radius = Math.max(1.2, box.getBoundingSphere(new THREE.Sphere()).radius || 2);
+    const dist = Math.max(4, (radius / Math.sin(THREE.MathUtils.degToRad(camera.fov || 45) * 0.5)) * 1.25);
+    const dir = camera.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-8) dir.set(0.55, 0.72, 0.65);
+    camera.position.copy(c).add(dir.normalize().multiplyScalar(dist));
+    controls.target.copy(c);
+    controls.update();
+    return true;
   }
 
   function deleteAllDecals() {
@@ -2547,6 +2666,15 @@ export function createSceneDecals3D(THREE, {
     restoreVisibility,
     selectAll: selectAllDecals,
     clearSelection: clearDecalSelection,
+    hasSelection: () => selectedList().length > 0,
+    duplicateSelected: duplicateSelectedDecals,
+    deleteSelected: deleteSelectedDecals,
+    hideSelected: hideSelectedDecals,
+    unhideAll: unhideAllDecals,
+    invertSelection: invertDecalSelection,
+    frameSelected: frameSelectedDecals,
+    // the scene's transform mode (Select/Move/Rotate/Scale), followed by the decal gizmo
+    setGizmoMode: m => { if (['select', 'translate', 'rotate', 'scale'].includes(m) && m !== gizmoMode) setGizmoMode(m, true); },
     deleteAll: deleteAllDecals,
     deleteGroup: deleteDecalGroup,
     focusDecals,
