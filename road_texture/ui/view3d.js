@@ -2360,7 +2360,7 @@ function draw(){
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   sceneDepth.update();clipReadout();
-  meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty});
+  if(meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty}))accDirty=true;
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
