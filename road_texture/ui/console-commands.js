@@ -1179,8 +1179,9 @@
               : ['triangles', 'triangle', 'tris', 'tri', 'wireframe', 'wire'].includes(rawMode) ? 'triangles'
               : ['off', 'none', 'normal', 'pbr'].includes(rawMode) ? 'off' : null;
             if (!mode) throw new Error('Use: meshlet view <off|clusters|triangles>.');
-            const s = mc.setSettings({ debugView: mode });
-            printCmd(`Meshlet visualization set to ${s.debugView.toUpperCase()}.`, 'ok');
+            const patch = mode === 'off' ? { debugView: 'off' } : { enabled: true, debugView: mode };
+            const s = mc.setSettings(patch);
+            printCmd(`Meshlet visualization set to ${s.debugView.toUpperCase()}${mode !== 'off' ? ' (all scene meshes)' : ''}.`, 'ok');
             return;
           }
           if (sub === 'rebuild') {

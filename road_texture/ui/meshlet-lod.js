@@ -446,12 +446,17 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
   function getDebugMaterials(mode) {
     if (mode === 'triangles') {
       if (!debugTriMats) {
-        debugTriMats = DEBUG_COLORS.map(c => new THREE.MeshBasicMaterial({ color: c, wireframe: true }));
+        debugTriMats = DEBUG_COLORS.map(c => new THREE.MeshBasicMaterial({ color: c }));
       }
       return debugTriMats;
     }
     if (!debugClusterMats) {
-      debugClusterMats = DEBUG_COLORS.map(c => new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+      debugClusterMats = DEBUG_COLORS.map(c => new THREE.MeshLambertMaterial({
+        color: c,
+        emissive: c,
+        emissiveIntensity: 0.45,
+        flatShading: true,
+      }));
     }
     return debugClusterMats;
   }
@@ -502,7 +507,9 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
       emitChange();
       return getStats();
     }
-    const buildKey = `${settings.minTriangles}|${settings.clusterTriangles}|${settings.maxLevels}`;
+    const debugActive = settings.debugView !== 'off';
+    const effectiveMinTris = debugActive ? 1 : settings.minTriangles;
+    const buildKey = `${effectiveMinTris}|${settings.clusterTriangles}|${settings.maxLevels}`;
     if (!force && buildKey === lastBuildKey && entries.length > 0) return getStats();
 
     clearAll();
@@ -526,7 +533,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
       const idxCount = geo.index ? geo.index.count : geo.attributes.position.count;
       const triCount = (idxCount / 3) | 0;
       fullTrisTotal += triCount;
-      if (triCount >= settings.minTriangles) {
+      if (triCount >= effectiveMinTris) {
         candidates.push({ mesh: o, geo, triCount });
       }
     });
@@ -681,6 +688,8 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         if (!ent.origMaterial) ent.origMaterial = mesh.material;
         mesh.material = getDebugMaterials(debugMode);
         const buckets = Array.from({ length: DEBUG_COLORS.length }, () => []);
+        const isTriMode = debugMode === 'triangles';
+        let triCounter = 0;
         for (const part of parts) {
           for (const c of part.clusters) {
             let cErrPx, pErrPx;
@@ -707,19 +716,35 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
                 if (dot > c.coneCutoff + c.r / vLen) { culledClusters++; continue; }
               }
             }
-            buckets[c.id % DEBUG_COLORS.length].push(c);
+            if (isTriMode) {
+              const idx = c.indices;
+              for (let k = 0; k < idx.length; k += 3) {
+                const b = (triCounter++) % DEBUG_COLORS.length;
+                buckets[b].push(idx[k], idx[k + 1], idx[k + 2]);
+              }
+              activeClusters++;
+            } else {
+              buckets[c.id % DEBUG_COLORS.length].push(c);
+            }
           }
         }
         for (let b = 0; b < buckets.length; b++) {
           const list = buckets[b];
           if (!list.length) continue;
           const grpStart = writeOff;
-          for (const c of list) {
-            const idx = c.indices;
-            if (writeOff + idx.length <= activeArr.length) {
-              activeArr.set(idx, writeOff);
-              writeOff += idx.length;
-              activeClusters++;
+          if (isTriMode) {
+            if (writeOff + list.length <= activeArr.length) {
+              activeArr.set(list, writeOff);
+              writeOff += list.length;
+            }
+          } else {
+            for (const c of list) {
+              const idx = c.indices;
+              if (writeOff + idx.length <= activeArr.length) {
+                activeArr.set(idx, writeOff);
+                writeOff += idx.length;
+                activeClusters++;
+              }
             }
           }
           if (writeOff > grpStart) {
@@ -812,11 +837,14 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     saveSettings(settings);
     stats.enabled = settings.enabled && !paused;
 
+    const prevDebug = prev.debugView !== 'off';
+    const nextDebug = settings.debugView !== 'off';
     const needRebuild =
       prev.enabled !== settings.enabled ||
       prev.minTriangles !== settings.minTriangles ||
       prev.clusterTriangles !== settings.clusterTriangles ||
-      prev.maxLevels !== settings.maxLevels;
+      prev.maxLevels !== settings.maxLevels ||
+      prevDebug !== nextDebug;
 
     if (!settings.enabled) {
       clearAll();
