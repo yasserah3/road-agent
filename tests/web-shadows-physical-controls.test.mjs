@@ -141,6 +141,24 @@ test('flat ground layers receive but do not cast shadows; shadow offsets follow 
   assert.ok(shadowBias(.01, 100).normalBias >= .02, 'close views keep a minimum offset');
 });
 
+test('a flat roof plane above the ground keeps its shadow (open building shells)', async () => {
+  const THREE = await import('../road_texture/ui/vendor/three/three.module.min.js');
+  const {flatGroundCastsNoShadow} = await import('../road_texture/ui/web-lighting.js');
+  const root = new THREE.Group();
+  const site = new THREE.Mesh(new THREE.PlaneGeometry(200, 200)); site.rotation.x = -Math.PI / 2;
+  const pavement = new THREE.Mesh(new THREE.BoxGeometry(40, .15, 3)); pavement.position.y = .1;
+  const roof = new THREE.Mesh(new THREE.PlaneGeometry(12, 10)); roof.rotation.x = -Math.PI / 2; roof.position.y = 9;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(30, .3, 8)); deck.position.y = 5;
+  for (const m of [site, pavement, roof, deck]) { m.castShadow = m.receiveShadow = true; root.add(m); }
+  assert.equal(flatGroundCastsNoShadow(THREE, root), 2);
+  assert.equal(site.castShadow, false); assert.equal(pavement.castShadow, false);
+  assert.equal(roof.castShadow, true, 'the roof shades the ground under the shell');
+  assert.equal(deck.castShadow, true, 'a raised deck or bridge casts its shadow');
+  // a roof loaded later is checked against the ground already found
+  const later = new THREE.Mesh(new THREE.PlaneGeometry(8, 8)); later.rotation.x = -Math.PI / 2; later.position.y = 12; later.castShadow = true; root.add(later);
+  assert.equal(flatGroundCastsNoShadow(THREE, root), 0); assert.equal(later.castShadow, true);
+});
+
 test('a huge ground plane does not stretch the cascades, and casters get a slope-scaled shadow offset',()=>{
  const scene=new THREE.Scene(),sun=new THREE.DirectionalLight();sun.castShadow=true;scene.add(sun,sun.target);
  // Dawn: the sun 4° above the horizon.

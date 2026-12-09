@@ -85,9 +85,23 @@ export function isFlatGround(THREE,mesh){
  const box=new THREE.Box3().setFromObject(mesh),size=box.getSize(new THREE.Vector3()),wide=Math.max(size.x,size.z);
  return wide>=2&&size.y<=Math.max(.35,wide*.01);
 }
+// Flat ground (roads, pavements, the site) casts no shadow on itself. Only flat meshes at the
+// ground's level count: no higher than GROUND_BAND above the widest flat surface (the site).
+// A flat roof, deck or bridge higher up keeps its shadow, so an open building shell (walls and
+// a roof plane) still shades the ground under it
+const GROUND_BAND=1.5;
 export function flatGroundCastsNoShadow(THREE,root){
  let count=0;root.updateWorldMatrix(true,true);
- root.traverse(n=>{if(!n.isMesh||!n.castShadow||n.userData.groundChecked||n.isInstancedMesh||n.isSkinnedMesh)return;n.userData.groundChecked=true;if(isFlatGround(THREE,n)){n.castShadow=false;n.userData.flatGroundNoShadow=true;count++;}});
+ const fresh=[],known=[];
+ root.traverse(n=>{
+  if(n.userData?.flatGroundNoShadow){known.push(new THREE.Box3().setFromObject(n));return;}
+  if(!n.isMesh||!n.castShadow||n.userData.groundChecked||n.isInstancedMesh||n.isSkinnedMesh)return;
+  n.userData.groundChecked=true;if(isFlatGround(THREE,n))fresh.push([n,new THREE.Box3().setFromObject(n)]);
+ });
+ if(!fresh.length)return 0;
+ let wide=-1,level=-Infinity;
+ for(const b of [...known,...fresh.map(f=>f[1])]){const a=(b.max.x-b.min.x)*(b.max.z-b.min.z);if(a>wide){wide=a;level=b.max.y;}}
+ for(const [n,b] of fresh){if(b.max.y<=level+GROUND_BAND){n.castShadow=false;n.userData.flatGroundNoShadow=true;count++;}}
  return count;
 }
 export function shadowBias(texel,depthRange){
