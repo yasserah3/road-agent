@@ -274,11 +274,15 @@ function partitionIntoMeshlets(posArr, indices, clusterTris) {
 
 const yieldFrame = () => new Promise(r => setTimeout(r, 0));
 
-async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels, isCancelled = null) {
+export async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels, isCancelled = null, sliceMs = 8) {
   const leafMeshlets = partitionIntoMeshlets(posArr, groupIndices, clusterTris);
   const clusters = [];
   let currentLevel = [];
   let sliceStart = performance.now();
+  const vertCount = (posArr.length / 3) | 0;
+  const stamp = new Uint32Array(vertCount);
+  const localOf = new Uint32Array(vertCount);
+  let stampGen = 0;
 
   for (const m of leafMeshlets) {
     const id = clusters.length;
@@ -314,7 +318,7 @@ async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels, isCan
     const nextLevel = [];
     const groupSize = 4;
     for (let i = 0; i < currentLevel.length; i += groupSize) {
-      if (performance.now() - sliceStart > 8) {
+      if (performance.now() - sliceStart > sliceMs) {
         await yieldFrame();
         if (isCancelled?.()) return null;
         sliceStart = performance.now();
@@ -342,17 +346,45 @@ async function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels, isCan
       let simpIndices = merged;
       let localErr = 0;
       try {
+        // Compact to the vertices this merge references: meshopt copies and scans the whole
+        // vertex buffer on every call, so passing the full mesh made large builds quadratic.
+        if (++stampGen >= 0xffffffff) { stamp.fill(0); stampGen = 1; }
+        const localIdx = new Uint32Array(merged.length);
+        const back = [];
+        let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
+        for (let k = 0; k < merged.length; k++) {
+          const g = merged[k];
+          if (stamp[g] !== stampGen) {
+            stamp[g] = stampGen;
+            localOf[g] = back.length;
+            back.push(g);
+            const x = posArr[g * 3], y = posArr[g * 3 + 1], z = posArr[g * 3 + 2];
+            if (x < mnx) mnx = x; if (x > mxx) mxx = x;
+            if (y < mny) mny = y; if (y > mxy) mxy = y;
+            if (z < mnz) mnz = z; if (z > mxz) mxz = z;
+          }
+          localIdx[k] = localOf[g];
+        }
+        const localPos = new Float32Array(back.length * 3);
+        for (let l = 0; l < back.length; l++) {
+          const g = back[l] * 3;
+          localPos[l * 3] = posArr[g];
+          localPos[l * 3 + 1] = posArr[g + 1];
+          localPos[l * 3 + 2] = posArr[g + 2];
+        }
+        const localScale = Math.max(1e-4, mxx - mnx, mxy - mny, mxz - mnz);
         const [resIdx, resErr] = MeshoptSimplifier.simplify(
-          merged,
-          posArr,
+          localIdx,
+          localPos,
           3,
           targetIdxCount,
           0.08,
           ['LockBorder']
         );
         if (resIdx && resIdx.length >= 3 && resIdx.length < merged.length) {
-          simpIndices = new Uint32Array(resIdx);
-          localErr = Math.max(1e-4, (Number(resErr) || 0.002) * diag * 0.5);
+          simpIndices = new Uint32Array(resIdx.length);
+          for (let k = 0; k < resIdx.length; k++) simpIndices[k] = back[resIdx[k]];
+          localErr = Math.max(1e-4, (Number(resErr) || 0.002) * localScale);
         } else {
           localErr = maxChildErr + diag * 0.005;
         }
@@ -433,6 +465,85 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     await MeshoptSimplifier.ready;
     simplifierReady = true;
     return true;
+  }
+
+  let workerPool = null;
+  let workerFailed = false;
+  let nextMsgId = 1;
+  function initWorkerPool() {
+    if (workerPool || workerFailed || typeof Worker === 'undefined') return workerPool;
+    try {
+      const count = Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 1));
+      const url = new URL('./meshlet-worker.js', import.meta.url);
+      workerPool = Array.from({ length: count }, () => {
+        const w = new Worker(url, { type: 'module' });
+        const pending = new Map();
+        const slot = { w, busy: false, pending };
+        w.onmessage = (e) => {
+          const { id, parts, error } = e.data || {};
+          const cb = pending.get(id);
+          if (!cb) return;
+          pending.delete(id);
+          slot.busy = false;
+          if (error) cb.reject(new Error(error));
+          else cb.resolve(parts);
+        };
+        w.onerror = () => {
+          workerFailed = true;
+          for (const cb of pending.values()) cb.reject(new Error('meshlet worker error'));
+          pending.clear();
+          slot.busy = false;
+        };
+        return slot;
+      });
+    } catch {
+      workerFailed = true;
+      workerPool = null;
+    }
+    return workerPool;
+  }
+
+  function workerSlots() {
+    const pool = initWorkerPool();
+    return pool && !workerFailed ? pool.length : 1;
+  }
+
+  async function buildSlices(posArr, slices, isCancelled) {
+    const pool = initWorkerPool();
+    if (pool && !workerFailed) {
+      const slot = pool.find(s => !s.busy) || pool[0];
+      if (slot && !slot.busy) {
+        slot.busy = true;
+        const id = nextMsgId++;
+        try {
+          const transfer = [posArr.buffer];
+          for (const s of slices) transfer.push(s.indices.buffer);
+          const parts = await new Promise((resolve, reject) => {
+            slot.pending.set(id, { resolve, reject });
+            slot.w.postMessage({
+              id,
+              posArr,
+              slices,
+              clusterTris: settings.clusterTriangles,
+              maxLevels: settings.maxLevels,
+            }, transfer);
+          });
+          return parts;
+        } catch {
+          slot.busy = false;
+          // Fall through to main-thread fallback
+        }
+      }
+    }
+    if (isCancelled?.()) return null;
+    await ensureSimplifier();
+    const parts = [];
+    for (const s of slices) {
+      const clusters = await buildGroupDAG(posArr, s.indices, settings.clusterTriangles, settings.maxLevels, isCancelled);
+      if (!clusters || isCancelled?.()) return null;
+      parts.push({ materialIndex: s.materialIndex, sliceLength: s.indices.length, clusters });
+    }
+    return parts;
   }
 
   const DEBUG_COLORS = [
@@ -525,8 +636,6 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     const myToken = buildToken;
     const isCancelled = () => myToken !== buildToken || !settings.enabled || paused;
     lastBuildKey = buildKey;
-
-    await ensureSimplifier();
     if (isCancelled()) return getStats();
 
     let meshesTotal = 0;
@@ -550,33 +659,38 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     stats.meshesTotal = meshesTotal;
     stats.fullTris = fullTrisTotal;
 
-    let sliceStart = performance.now();
-    for (const { mesh, geo } of candidates) {
-      if (isCancelled()) return getStats();
-      const existing = seenGeos.get(geo);
-      if (existing) {
-        if (existing !== true) {
-          existing.sharedMeshes.push({ mesh, origMaterial: null });
-          if (mesh.isInstancedMesh) existing.isInstanced = true;
-        }
-        continue;
+    // One build per unique geometry; every other mesh using it shares the result.
+    const byGeo = new Map();
+    for (const cand of candidates) {
+      const g = byGeo.get(cand.geo);
+      if (g) g.others.push(cand.mesh);
+      else byGeo.set(cand.geo, { mesh: cand.mesh, geo: cand.geo, others: [] });
+    }
+    const jobs = [...byGeo.values()];
+    stats.buildTotal = jobs.length;
+    stats.buildDone = 0;
+    let lastProgress = 0;
+    const progress = (changed = false) => {
+      stats.buildDone++;
+      const now = performance.now();
+      if (now - lastProgress > 250 || stats.buildDone === jobs.length) {
+        lastProgress = now;
+        window.dispatchEvent(new CustomEvent('rta-meshlet-progress', { detail: { done: stats.buildDone, total: jobs.length, meshes: entries.length } }));
+        if (changed && onChange) { try { onChange(getSettings(), getStats()); } catch {} }
       }
-      seenGeos.set(geo, true);
+    };
 
-      if (performance.now() - sliceStart > 8) {
-        await yieldFrame();
-        if (isCancelled()) return getStats();
-        sliceStart = performance.now();
-      }
-
+    const processJob = async ({ mesh, geo, others }) => {
+      let added = false;
       try {
         const posAttr = geo.attributes.position;
-        if (!posAttr || posAttr.count < 3) continue;
-        let posArr;
-        if (!posAttr.isInterleavedBufferAttribute && posAttr.array instanceof Float32Array && posAttr.array.length === posAttr.count * 3) {
-          posArr = posAttr.array;
+        if (!posAttr || posAttr.count < 3) return;
+        // Always a tight private copy: glTF attributes are views on the whole .bin buffer
+        // (or interleaved), and posting a view would copy the entire buffer per mesh.
+        const posArr = new Float32Array(posAttr.count * 3);
+        if (!posAttr.isInterleavedBufferAttribute && posAttr.itemSize === 3 && posAttr.array instanceof Float32Array && !posAttr.normalized) {
+          posArr.set(posAttr.array.subarray(0, posAttr.count * 3));
         } else {
-          posArr = new Float32Array(posAttr.count * 3);
           for (let i = 0; i < posAttr.count; i++) {
             posArr[i * 3] = posAttr.getX(i);
             posArr[i * 3 + 1] = posAttr.getY(i);
@@ -594,31 +708,35 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
           fullIndices = new Uint32Array(posAttr.count);
           for (let i = 0; i < posAttr.count; i++) fullIndices[i] = i;
           origIndex = new THREE.BufferAttribute(fullIndices, 1);
-          geo.setIndex(origIndex);
         }
 
         const origGroups = geo.groups?.length ? geo.groups.map(g => ({ ...g })) : [];
         const groupsToBuild = origGroups.length
           ? origGroups
           : [{ start: 0, count: fullIndices.length, materialIndex: 0 }];
-
-        const parts = [];
-        let maxActiveIndices = 0;
+        const slices = [];
         for (const grp of groupsToBuild) {
           const end = Math.min(fullIndices.length, grp.start + grp.count);
           if (end - grp.start < 3) continue;
-          const slice = fullIndices.subarray(grp.start, end);
-          const clusters = await buildGroupDAG(posArr, slice, settings.clusterTriangles, settings.maxLevels, isCancelled);
-          if (!clusters || isCancelled()) return getStats();
-          totalClusters += clusters.length;
-          let leafSum = 0;
-          for (const c of clusters) if (c.level === 0) leafSum += c.indices.length;
-          maxActiveIndices += Math.max(leafSum, slice.length);
-          parts.push({ materialIndex: grp.materialIndex ?? 0, clusters });
+          slices.push({ materialIndex: grp.materialIndex ?? 0, indices: fullIndices.slice(grp.start, end) });
         }
+        if (!slices.length) return;
 
-        if (!parts.length) continue;
+        const built = await buildSlices(posArr, slices, isCancelled);
+        if (!built || isCancelled()) return;
 
+        const parts = [];
+        let maxActiveIndices = 0;
+        for (const p of built) {
+          totalClusters += p.clusters.length;
+          let leafSum = 0;
+          for (const c of p.clusters) if (c.level === 0) leafSum += c.indices.length;
+          maxActiveIndices += Math.max(leafSum, p.sliceLength);
+          parts.push({ materialIndex: p.materialIndex, clusters: p.clusters });
+        }
+        if (!parts.length) return;
+
+        if (geo.index !== origIndex) geo.setIndex(origIndex);
         const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
         const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
         const activeAttr = new THREE.BufferAttribute(activeArr, 1);
@@ -629,27 +747,38 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
 
         const ent = {
           mesh,
-          sharedMeshes: [],
+          sharedMeshes: others.map(m => ({ mesh: m, origMaterial: null })),
           geo,
           origIndex,
           origGroups,
           activeAttr,
           activeArr,
           isDoubleSide,
-          isInstanced: !!mesh.isInstancedMesh,
+          isInstanced: !!mesh.isInstancedMesh || others.some(m => m.isInstancedMesh),
           parts,
           fullTris: (fullIndices.length / 3) | 0,
         };
         entries.push(ent);
-        seenGeos.set(geo, ent);
 
         stats.meshletizedMeshes = entries.length;
         stats.totalClusters = totalClusters;
         forceCut = true;
+        added = true;
       } catch (err) {
         console.warn('[meshlet] skipped mesh:', mesh?.name || '', err);
+      } finally {
+        progress(added);
       }
-    }
+    };
+
+    let nextJob = 0;
+    const runner = async () => {
+      while (nextJob < jobs.length) {
+        if (isCancelled()) return;
+        await processJob(jobs[nextJob++]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, workerSlots()) }, runner));
 
     if (isCancelled()) return getStats();
     stats.meshletizedMeshes = entries.length;
