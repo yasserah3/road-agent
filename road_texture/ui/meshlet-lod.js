@@ -1,0 +1,776 @@
+// Meshlet Cluster DAG LOD & Culling System (Nanite-style virtualized geometry for WebGL2)
+// Uses meshoptimizer to build a crack-free cluster hierarchy per mesh above a configurable
+// triangle threshold, then selects & culls clusters each time the camera moves.
+import { MeshoptSimplifier } from './vendor/meshoptimizer/meshopt_simplifier.js';
+
+const STORAGE_KEY = 'rta.meshlet.settings.v1';
+
+export const DEFAULT_MESHLET_SETTINGS = {
+  enabled: true,
+  minTriangles: 15000,
+  clusterTriangles: 96,
+  errorMovingPx: 1.5,
+  errorStillPx: 1.0,
+  frustumCull: true,
+  coneCull: true,
+  updateMoveM: 0.5,
+  updateTurnDeg: 1.0,
+  maxLevels: 4,
+};
+
+export const MESHLET_PRESETS = {
+  rtx2070: {
+    enabled: true,
+    minTriangles: 15000,
+    clusterTriangles: 96,
+    errorMovingPx: 1.5,
+    errorStillPx: 1.0,
+    frustumCull: true,
+    coneCull: true,
+    updateMoveM: 0.5,
+    updateTurnDeg: 1.0,
+    maxLevels: 4,
+  },
+  performance: {
+    enabled: true,
+    minTriangles: 6000,
+    clusterTriangles: 128,
+    errorMovingPx: 3.0,
+    errorStillPx: 1.8,
+    frustumCull: true,
+    coneCull: true,
+    updateMoveM: 1.0,
+    updateTurnDeg: 2.0,
+    maxLevels: 5,
+  },
+  quality: {
+    enabled: true,
+    minTriangles: 20000,
+    clusterTriangles: 64,
+    errorMovingPx: 1.0,
+    errorStillPx: 0.6,
+    frustumCull: true,
+    coneCull: true,
+    updateMoveM: 0.35,
+    updateTurnDeg: 0.75,
+    maxLevels: 4,
+  },
+  ultra: {
+    enabled: true,
+    minTriangles: 35000,
+    clusterTriangles: 64,
+    errorMovingPx: 0.6,
+    errorStillPx: 0.35,
+    frustumCull: true,
+    coneCull: false,
+    updateMoveM: 0.25,
+    updateTurnDeg: 0.5,
+    maxLevels: 3,
+  },
+};
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_MESHLET_SETTINGS };
+    const parsed = JSON.parse(raw);
+    return sanitizeSettings({ ...DEFAULT_MESHLET_SETTINGS, ...parsed });
+  } catch {
+    return { ...DEFAULT_MESHLET_SETTINGS };
+  }
+}
+
+function sanitizeSettings(s) {
+  return {
+    enabled: s.enabled !== false,
+    minTriangles: Math.round(clampNum(s.minTriangles, 0, 5000000, DEFAULT_MESHLET_SETTINGS.minTriangles)),
+    clusterTriangles: Math.round(clampNum(s.clusterTriangles, 16, 1024, DEFAULT_MESHLET_SETTINGS.clusterTriangles)),
+    errorMovingPx: clampNum(s.errorMovingPx, 0.1, 32, DEFAULT_MESHLET_SETTINGS.errorMovingPx),
+    errorStillPx: clampNum(s.errorStillPx, 0.05, 32, DEFAULT_MESHLET_SETTINGS.errorStillPx),
+    frustumCull: s.frustumCull !== false,
+    coneCull: s.coneCull !== false,
+    updateMoveM: clampNum(s.updateMoveM, 0, 100, DEFAULT_MESHLET_SETTINGS.updateMoveM),
+    updateTurnDeg: clampNum(s.updateTurnDeg, 0, 90, DEFAULT_MESHLET_SETTINGS.updateTurnDeg),
+    maxLevels: Math.round(clampNum(s.maxLevels, 1, 6, DEFAULT_MESHLET_SETTINGS.maxLevels)),
+  };
+}
+
+function saveSettings(s) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch {}
+}
+
+function computeMeshletBounds(posArr, indices, startTri, triCount) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let nxSum = 0, nySum = 0, nzSum = 0;
+
+  for (let t = 0; t < triCount; t++) {
+    const base = (startTri + t) * 3;
+    const i0 = indices[base] * 3;
+    const i1 = indices[base + 1] * 3;
+    const i2 = indices[base + 2] * 3;
+    const x0 = posArr[i0], y0 = posArr[i0 + 1], z0 = posArr[i0 + 2];
+    const x1 = posArr[i1], y1 = posArr[i1 + 1], z1 = posArr[i1 + 2];
+    const x2 = posArr[i2], y2 = posArr[i2 + 1], z2 = posArr[i2 + 2];
+
+    if (x0 < minX) minX = x0; if (x0 > maxX) maxX = x0;
+    if (y0 < minY) minY = y0; if (y0 > maxY) maxY = y0;
+    if (z0 < minZ) minZ = z0; if (z0 > maxZ) maxZ = z0;
+    if (x1 < minX) minX = x1; if (x1 > maxX) maxX = x1;
+    if (y1 < minY) minY = y1; if (y1 > maxY) maxY = y1;
+    if (z1 < minZ) minZ = z1; if (z1 > maxZ) maxZ = z1;
+    if (x2 < minX) minX = x2; if (x2 > maxX) maxX = x2;
+    if (y2 < minY) minY = y2; if (y2 > maxY) maxY = y2;
+    if (z2 < minZ) minZ = z2; if (z2 > maxZ) maxZ = z2;
+
+    const ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+    const vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+    const fnx = uy * vz - uz * vy;
+    const fny = uz * vx - ux * vz;
+    const fnz = ux * vy - uy * vx;
+    const fl = Math.hypot(fnx, fny, fnz);
+    if (fl > 1e-10) {
+      nxSum += fnx / fl;
+      nySum += fny / fl;
+      nzSum += fnz / fl;
+    }
+  }
+
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  let r2 = 0;
+  for (let t = 0; t < triCount; t++) {
+    const base = (startTri + t) * 3;
+    for (let k = 0; k < 3; k++) {
+      const iv = indices[base + k] * 3;
+      const dx = posArr[iv] - cx, dy = posArr[iv + 1] - cy, dz = posArr[iv + 2] - cz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2) r2 = d2;
+    }
+  }
+
+  // Normal cone for cluster backface culling
+  let coneValid = false;
+  let cnx = 0, cny = 1, cnz = 0, coneCutoff = 1;
+  const nLen = Math.hypot(nxSum, nySum, nzSum);
+  if (nLen > 1e-6) {
+    cnx = nxSum / nLen;
+    cny = nySum / nLen;
+    cnz = nzSum / nLen;
+    let minDot = 1;
+    for (let t = 0; t < triCount; t++) {
+      const base = (startTri + t) * 3;
+      const i0 = indices[base] * 3;
+      const i1 = indices[base + 1] * 3;
+      const i2 = indices[base + 2] * 3;
+      const ux = posArr[i1] - posArr[i0], uy = posArr[i1 + 1] - posArr[i0 + 1], uz = posArr[i1 + 2] - posArr[i0 + 2];
+      const vx = posArr[i2] - posArr[i0], vy = posArr[i2 + 1] - posArr[i0 + 1], vz = posArr[i2 + 2] - posArr[i0 + 2];
+      const fnx = uy * vz - uz * vy;
+      const fny = uz * vx - ux * vz;
+      const fnz = ux * vy - uy * vx;
+      const fl = Math.hypot(fnx, fny, fnz);
+      if (fl > 1e-10) {
+        const d = (fnx * cnx + fny * cny + fnz * cnz) / fl;
+        if (d < minDot) minDot = d;
+      }
+    }
+    if (minDot > 0.05) {
+      // cutoff = sin(halfAngle) + small eps; if dot(viewDir, coneAxis) > cutoff, all tris face away
+      const sinHalf = Math.sqrt(Math.max(0, 1 - minDot * minDot));
+      if (sinHalf < 0.96) {
+        coneValid = true;
+        coneCutoff = sinHalf + 0.02;
+      }
+    }
+  }
+
+  return {
+    cx, cy, cz,
+    r: Math.max(1e-4, Math.sqrt(r2)),
+    cnx, cny, cnz,
+    coneCutoff,
+    coneValid,
+  };
+}
+
+// Spatial morton-like bucket ordering so triangles in each meshlet are spatially compact
+function partitionIntoMeshlets(posArr, indices, clusterTris) {
+  const triCount = (indices.length / 3) | 0;
+  if (triCount <= clusterTris) {
+    return [{ indices: new Uint32Array(indices), ...computeMeshletBounds(posArr, indices, 0, triCount) }];
+  }
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const centX = new Float32Array(triCount);
+  const centY = new Float32Array(triCount);
+  const centZ = new Float32Array(triCount);
+
+  for (let t = 0; t < triCount; t++) {
+    const b = t * 3;
+    const i0 = indices[b] * 3, i1 = indices[b + 1] * 3, i2 = indices[b + 2] * 3;
+    const cx = (posArr[i0] + posArr[i1] + posArr[i2]) / 3;
+    const cy = (posArr[i0 + 1] + posArr[i1 + 1] + posArr[i2 + 1]) / 3;
+    const cz = (posArr[i0 + 2] + posArr[i1 + 2] + posArr[i2 + 2]) / 3;
+    centX[t] = cx; centY[t] = cy; centZ[t] = cz;
+    if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+    if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+    if (cz < minZ) minZ = cz; if (cz > maxZ) maxZ = cz;
+  }
+
+  const invX = 1023 / Math.max(1e-5, maxX - minX);
+  const invY = 1023 / Math.max(1e-5, maxY - minY);
+  const invZ = 1023 / Math.max(1e-5, maxZ - minZ);
+
+  const part1by2 = n => {
+    n &= 0x3ff;
+    n = (n ^ (n << 16)) & 0x30000ff;
+    n = (n ^ (n << 8)) & 0x300f00f;
+    n = (n ^ (n << 4)) & 0x30c30c3;
+    n = (n ^ (n << 2)) & 0x9249249;
+    return n >>> 0;
+  };
+
+  const keys = new Uint32Array(triCount);
+  const order = new Uint32Array(triCount);
+  for (let t = 0; t < triCount; t++) {
+    order[t] = t;
+    const qx = Math.min(1023, Math.max(0, ((centX[t] - minX) * invX) | 0));
+    const qy = Math.min(1023, Math.max(0, ((centY[t] - minY) * invY) | 0));
+    const qz = Math.min(1023, Math.max(0, ((centZ[t] - minZ) * invZ) | 0));
+    keys[t] = (part1by2(qx) | (part1by2(qy) << 1) | (part1by2(qz) << 2)) >>> 0;
+  }
+  order.sort((a, b) => keys[a] - keys[b]);
+
+  const sorted = new Uint32Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    const src = order[t] * 3;
+    const dst = t * 3;
+    sorted[dst] = indices[src];
+    sorted[dst + 1] = indices[src + 1];
+    sorted[dst + 2] = indices[src + 2];
+  }
+
+  const out = [];
+  for (let start = 0; start < triCount; start += clusterTris) {
+    const count = Math.min(clusterTris, triCount - start);
+    const slice = sorted.subarray(start * 3, (start + count) * 3);
+    out.push({
+      indices: new Uint32Array(slice),
+      ...computeMeshletBounds(posArr, sorted, start, count),
+    });
+  }
+  return out;
+}
+
+function buildGroupDAG(posArr, groupIndices, clusterTris, maxLevels) {
+  const leafMeshlets = partitionIntoMeshlets(posArr, groupIndices, clusterTris);
+  const clusters = [];
+  let currentLevel = [];
+
+  for (const m of leafMeshlets) {
+    const id = clusters.length;
+    const node = {
+      id,
+      level: 0,
+      indices: m.indices,
+      cx: m.cx, cy: m.cy, cz: m.cz, r: m.r,
+      cnx: m.cnx, cny: m.cny, cnz: m.cnz,
+      coneCutoff: m.coneCutoff,
+      coneValid: m.coneValid,
+      error: 0,
+      parentError: Infinity,
+      children: null,
+    };
+    clusters.push(node);
+    currentLevel.push(node);
+  }
+
+  for (let lvl = 1; lvl < maxLevels && currentLevel.length > 1; lvl++) {
+    // Sort currentLevel clusters spatially by Morton order of their centers so adjacent clusters merge together
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const c of currentLevel) {
+      if (c.cx < minX) minX = c.cx; if (c.cx > maxX) maxX = c.cx;
+      if (c.cy < minY) minY = c.cy; if (c.cy > maxY) maxY = c.cy;
+      if (c.cz < minZ) minZ = c.cz; if (c.cz > maxZ) maxZ = c.cz;
+    }
+    const diag = Math.max(1e-4, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ));
+    currentLevel.sort((a, b) => (a.cx + a.cy * 1.31 + a.cz * 1.73) - (b.cx + b.cy * 1.31 + b.cz * 1.73));
+
+    const nextLevel = [];
+    const groupSize = 4;
+    for (let i = 0; i < currentLevel.length; i += groupSize) {
+      const children = currentLevel.slice(i, i + groupSize);
+      if (children.length === 1) {
+        nextLevel.push(children[0]);
+        continue;
+      }
+
+      let totalIdxLen = 0;
+      let maxChildErr = 0;
+      for (const ch of children) {
+        totalIdxLen += ch.indices.length;
+        if (ch.error > maxChildErr) maxChildErr = ch.error;
+      }
+      const merged = new Uint32Array(totalIdxLen);
+      let off = 0;
+      for (const ch of children) {
+        merged.set(ch.indices, off);
+        off += ch.indices.length;
+      }
+
+      const targetIdxCount = Math.max(12, Math.floor((totalIdxLen / 3) * 0.5) * 3);
+      let simpIndices = merged;
+      let localErr = 0;
+      try {
+        const [resIdx, resErr] = MeshoptSimplifier.simplify(
+          merged,
+          posArr,
+          3,
+          targetIdxCount,
+          0.08,
+          ['LockBorder']
+        );
+        if (resIdx && resIdx.length >= 3 && resIdx.length < merged.length) {
+          simpIndices = new Uint32Array(resIdx);
+          localErr = Math.max(1e-4, (Number(resErr) || 0.002) * diag * 0.5);
+        } else {
+          localErr = maxChildErr + diag * 0.005;
+        }
+      } catch {
+        localErr = maxChildErr + diag * 0.005;
+      }
+
+      const parentErr = Math.max(maxChildErr + 1e-4, maxChildErr + localErr);
+      for (const ch of children) {
+        ch.parentError = parentErr;
+      }
+
+      const simpTris = (simpIndices.length / 3) | 0;
+      const bounds = computeMeshletBounds(posArr, simpIndices, 0, simpTris);
+      const pid = clusters.length;
+      const parentNode = {
+        id: pid,
+        level: lvl,
+        indices: simpIndices,
+        cx: bounds.cx, cy: bounds.cy, cz: bounds.cz, r: bounds.r,
+        cnx: bounds.cnx, cny: bounds.cny, cnz: bounds.cnz,
+        coneCutoff: bounds.coneCutoff,
+        coneValid: bounds.coneValid,
+        error: parentErr,
+        parentError: Infinity,
+        children: children.map(ch => ch.id),
+      };
+      clusters.push(parentNode);
+      nextLevel.push(parentNode);
+    }
+    currentLevel = nextLevel;
+  }
+
+  return clusters;
+}
+
+export function createMeshletController(THREE, { onChange = null } = {}) {
+  let settings = loadSettings();
+  let rootObj = null;
+  let paused = false;
+  let simplifierReady = false;
+  let buildInProgress = false;
+  let lastBuildKey = '';
+
+  const entries = []; // { mesh, geo, origIndex, origGroups, activeAttr, activeArr, isDoubleSide, parts: [{ materialIndex, clusters }] }
+  const stats = {
+    enabled: settings.enabled,
+    meshesTotal: 0,
+    meshletizedMeshes: 0,
+    totalClusters: 0,
+    activeClusters: 0,
+    culledClusters: 0,
+    fullTris: 0,
+    drawnTris: 0,
+    lastCutMs: 0,
+    ready: false,
+  };
+
+  const lastCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const lastCamQuat = new THREE.Quaternion();
+  let forceCut = true;
+
+  const invMat = new THREE.Matrix4();
+  const localCamPos = new THREE.Vector3();
+  const localFrustum = new THREE.Frustum();
+  const worldProj = new THREE.Matrix4();
+  const localProj = new THREE.Matrix4();
+  const tmpSphere = new THREE.Sphere();
+
+  const listeners = new Set();
+  const emitChange = () => {
+    for (const fn of listeners) { try { fn(getSettings(), getStats()); } catch {} }
+    if (onChange) { try { onChange(getSettings(), getStats()); } catch {} }
+  };
+
+  async function ensureSimplifier() {
+    if (simplifierReady) return true;
+    await MeshoptSimplifier.ready;
+    simplifierReady = true;
+    return true;
+  }
+
+  function restoreEntry(ent) {
+    if (!ent?.geo) return;
+    ent.geo.setIndex(ent.origIndex);
+    if (ent.origGroups?.length) {
+      ent.geo.groups = ent.origGroups.map(g => ({ ...g }));
+    } else {
+      ent.geo.clearGroups();
+    }
+    ent.geo.setDrawRange(0, Infinity);
+  }
+
+  function clearAll() {
+    for (const ent of entries) {
+      restoreEntry(ent);
+      ent.activeAttr?.dispose?.();
+    }
+    entries.length = 0;
+    stats.meshletizedMeshes = 0;
+    stats.totalClusters = 0;
+    stats.activeClusters = 0;
+    stats.culledClusters = 0;
+    stats.drawnTris = stats.fullTris;
+    stats.ready = false;
+  }
+
+  function isEligibleMesh(o) {
+    if (!o?.isMesh || o.isInstancedMesh || o.isSkinnedMesh) return false;
+    if (o.userData?.rta_runtime || o.userData?.rta_foliage || o.userData?.webSelectionOverlay) return false;
+    for (let p = o.parent; p; p = p.parent) {
+      if (p.userData?.rta_runtime || p.userData?.rta_foliage || p.userData?.webSelectionOverlay) return false;
+    }
+    return !!o.geometry?.attributes?.position;
+  }
+
+  async function build(targetRoot = rootObj, { force = false } = {}) {
+    rootObj = targetRoot;
+    if (!rootObj || !settings.enabled || paused) {
+      clearAll();
+      emitChange();
+      return getStats();
+    }
+    const buildKey = `${settings.minTriangles}|${settings.clusterTriangles}|${settings.maxLevels}`;
+    if (!force && buildKey === lastBuildKey && entries.length > 0) return getStats();
+    if (buildInProgress) return getStats();
+    buildInProgress = true;
+
+    try {
+      await ensureSimplifier();
+      clearAll();
+      lastBuildKey = buildKey;
+
+      let meshesTotal = 0;
+      let fullTrisTotal = 0;
+      let totalClusters = 0;
+      const seenGeos = new Map();
+
+      const candidates = [];
+      rootObj.traverse(o => {
+        if (!isEligibleMesh(o)) return;
+        meshesTotal++;
+        const geo = o.geometry;
+        const idxCount = geo.index ? geo.index.count : geo.attributes.position.count;
+        const triCount = (idxCount / 3) | 0;
+        fullTrisTotal += triCount;
+        if (triCount >= settings.minTriangles) {
+          candidates.push({ mesh: o, geo, triCount });
+        }
+      });
+
+      stats.meshesTotal = meshesTotal;
+      stats.fullTris = fullTrisTotal;
+
+      for (const { mesh, geo } of candidates) {
+        // Avoid duplicating work if multiple meshes share the exact same geometry instance
+        if (seenGeos.has(geo)) continue;
+        seenGeos.set(geo, mesh);
+
+        const posAttr = geo.attributes.position;
+        const posArr = posAttr.array instanceof Float32Array
+          ? posAttr.array
+          : Float32Array.from(posAttr.array);
+
+        let origIndex = geo.index;
+        let fullIndices;
+        if (origIndex) {
+          fullIndices = origIndex.array instanceof Uint32Array
+            ? origIndex.array
+            : Uint32Array.from(origIndex.array);
+        } else {
+          fullIndices = new Uint32Array(posAttr.count);
+          for (let i = 0; i < posAttr.count; i++) fullIndices[i] = i;
+          origIndex = new THREE.BufferAttribute(fullIndices, 1);
+          geo.setIndex(origIndex);
+        }
+
+        const origGroups = geo.groups?.length ? geo.groups.map(g => ({ ...g })) : [];
+        const groupsToBuild = origGroups.length
+          ? origGroups
+          : [{ start: 0, count: fullIndices.length, materialIndex: 0 }];
+
+        const parts = [];
+        let maxActiveIndices = 0;
+        for (const grp of groupsToBuild) {
+          const end = Math.min(fullIndices.length, grp.start + grp.count);
+          if (end - grp.start < 3) continue;
+          const slice = fullIndices.subarray(grp.start, end);
+          const clusters = buildGroupDAG(posArr, slice, settings.clusterTriangles, settings.maxLevels);
+          totalClusters += clusters.length;
+          // Worst-case active indices for this group is the sum of leaf indices
+          let leafSum = 0;
+          for (const c of clusters) if (c.level === 0) leafSum += c.indices.length;
+          maxActiveIndices += Math.max(leafSum, slice.length);
+          parts.push({ materialIndex: grp.materialIndex ?? 0, clusters });
+        }
+
+        if (!parts.length) continue;
+
+        const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
+        const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
+        const activeAttr = new THREE.BufferAttribute(activeArr, 1);
+        activeAttr.setUsage(THREE.DynamicDrawUsage);
+
+        const mats = [].concat(mesh.material || []);
+        const isDoubleSide = mats.some(m => m?.side === THREE.DoubleSide);
+
+        entries.push({
+          mesh,
+          geo,
+          origIndex,
+          origGroups,
+          activeAttr,
+          activeArr,
+          isDoubleSide,
+          parts,
+          fullTris: (fullIndices.length / 3) | 0,
+        });
+      }
+
+      stats.meshletizedMeshes = entries.length;
+      stats.totalClusters = totalClusters;
+      stats.ready = true;
+      forceCut = true;
+      window.dispatchEvent(new CustomEvent('rta-meshlet-built', { detail: getStats() }));
+      emitChange();
+      return getStats();
+    } finally {
+      buildInProgress = false;
+    }
+  }
+
+  function update(camera, viewportHeight = 900, { force = false, isMoving = true } = {}) {
+    stats.enabled = settings.enabled && !paused;
+    if (!settings.enabled || paused || !entries.length || !camera) return false;
+
+    const movedM = camera.position.distanceTo(lastCamPos);
+    const turnRad = 2 * Math.acos(Math.min(1, Math.abs(camera.quaternion.dot(lastCamQuat))));
+    const turnDeg = THREE.MathUtils.radToDeg(turnRad);
+
+    if (!force && !forceCut && movedM < settings.updateMoveM && turnDeg < settings.updateTurnDeg) {
+      return false;
+    }
+
+    forceCut = false;
+    lastCamPos.copy(camera.position);
+    lastCamQuat.copy(camera.quaternion);
+
+    const t0 = performance.now();
+    const errPx = isMoving ? settings.errorMovingPx : settings.errorStillPx;
+    const fovRad = THREE.MathUtils.degToRad(camera.fov || 45);
+    const projScale = Math.max(1, viewportHeight) / (2 * Math.tan(Math.max(0.05, fovRad) * 0.5));
+    const isOrtho = !!camera.isOrthographicCamera;
+    const orthoFactor = isOrtho ? Math.max(1, viewportHeight) / Math.max(0.5, (camera.top - camera.bottom) || 20) : 0;
+
+    camera.updateMatrixWorld();
+    worldProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+
+    let activeClusters = 0;
+    let culledClusters = 0;
+    let drawnTris = 0;
+
+    for (const ent of entries) {
+      const { mesh, geo, activeAttr, activeArr, isDoubleSide, parts } = ent;
+      if (!mesh.visible) continue;
+
+      mesh.updateMatrixWorld();
+      invMat.copy(mesh.matrixWorld).invert();
+      localCamPos.copy(camera.position).applyMatrix4(invMat);
+
+      let meshScale = 1;
+      const me = mesh.matrixWorld.elements;
+      meshScale = Math.max(
+        Math.hypot(me[0], me[1], me[2]),
+        Math.hypot(me[4], me[5], me[6]),
+        Math.hypot(me[8], me[9], me[10]),
+        1e-4
+      );
+
+      if (settings.frustumCull) {
+        localProj.multiplyMatrices(worldProj, mesh.matrixWorld);
+        localFrustum.setFromProjectionMatrix(localProj);
+      }
+
+      let writeOff = 0;
+      const newGroups = [];
+
+      for (const part of parts) {
+        const grpStart = writeOff;
+        for (const c of part.clusters) {
+          // Calculate screen-space error of this cluster and its parent
+          let cErrPx, pErrPx;
+          if (isOrtho) {
+            cErrPx = c.error * meshScale * orthoFactor;
+            pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
+          } else {
+            const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
+            const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
+            cErrPx = (c.error * meshScale * projScale) / dist;
+            pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
+          }
+
+          if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
+
+          // Frustum cull
+          if (settings.frustumCull) {
+            tmpSphere.center.set(c.cx, c.cy, c.cz);
+            tmpSphere.radius = c.r;
+            if (!localFrustum.intersectsSphere(tmpSphere)) {
+              culledClusters++;
+              continue;
+            }
+          }
+
+          // Normal-cone backface cluster cull
+          if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
+            const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
+            const vLen = Math.hypot(vx, vy, vz);
+            if (vLen > c.r * 1.1) {
+              const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
+              if (dot > c.coneCutoff + c.r / vLen) {
+                culledClusters++;
+                continue;
+              }
+            }
+          }
+
+          const idx = c.indices;
+          if (writeOff + idx.length <= activeArr.length) {
+            activeArr.set(idx, writeOff);
+            writeOff += idx.length;
+            activeClusters++;
+          }
+        }
+        newGroups.push({
+          start: grpStart,
+          count: writeOff - grpStart,
+          materialIndex: part.materialIndex,
+        });
+      }
+
+      if (geo.index !== activeAttr) geo.setIndex(activeAttr);
+      activeAttr.needsUpdate = true;
+      if (ent.origGroups.length) {
+        geo.groups = newGroups;
+      } else {
+        geo.clearGroups();
+      }
+      geo.setDrawRange(0, writeOff);
+      drawnTris += (writeOff / 3) | 0;
+    }
+
+    stats.activeClusters = activeClusters;
+    stats.culledClusters = culledClusters;
+    stats.drawnTris = drawnTris;
+    stats.lastCutMs = Math.round((performance.now() - t0) * 100) / 100;
+    return true;
+  }
+
+  function setSettings(patch = {}) {
+    const prev = settings;
+    settings = sanitizeSettings({ ...settings, ...patch });
+    saveSettings(settings);
+    stats.enabled = settings.enabled && !paused;
+
+    const needRebuild =
+      prev.enabled !== settings.enabled ||
+      prev.minTriangles !== settings.minTriangles ||
+      prev.clusterTriangles !== settings.clusterTriangles ||
+      prev.maxLevels !== settings.maxLevels;
+
+    if (!settings.enabled) {
+      clearAll();
+      emitChange();
+    } else if (needRebuild && rootObj) {
+      build(rootObj, { force: true });
+    } else {
+      forceCut = true;
+      emitChange();
+    }
+    return getSettings();
+  }
+
+  function applyPreset(name) {
+    const key = String(name || '').toLowerCase();
+    if (!MESHLET_PRESETS[key]) return null;
+    return setSettings(MESHLET_PRESETS[key]);
+  }
+
+  function setPaused(on) {
+    const next = !!on;
+    if (paused === next) return;
+    paused = next;
+    if (paused) {
+      for (const ent of entries) restoreEntry(ent);
+    } else if (settings.enabled && rootObj) {
+      if (!entries.length) build(rootObj, { force: true });
+      else forceCut = true;
+    }
+    stats.enabled = settings.enabled && !paused;
+  }
+
+  function getSettings() {
+    return { ...settings };
+  }
+
+  function getStats() {
+    return { ...stats, settings: getSettings() };
+  }
+
+  function subscribe(fn) {
+    if (typeof fn !== 'function') return () => {};
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  const api = {
+    getSettings,
+    setSettings,
+    applyPreset,
+    reset: () => setSettings(DEFAULT_MESHLET_SETTINGS),
+    getStats,
+    build,
+    update,
+    setPaused,
+    clear: clearAll,
+    forceUpdate: () => { forceCut = true; },
+    subscribe,
+    presets: Object.keys(MESHLET_PRESETS),
+  };
+  window.rtaMeshletController = api;
+  return api;
+}
