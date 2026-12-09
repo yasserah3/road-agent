@@ -105,6 +105,7 @@
       },
     },
     { id: 'sys.shortcuts', cat: 'Meshlet & System', label: 'Open Keyboard Shortcuts', run: () => openModal() },
+    { id: 'sys.search', cat: 'Meshlet & System', label: 'Smart search (find any button, setting or tab)', run: () => window.rtaSmartSearch?.toggle?.() },
 
     // Tabs & Windows (unbound by default: give them any key, as in 3ds Max)
     ...[['train', 'Train'], ['generate', 'Generate'], ['view3d', '3D'], ['create', 'Dynamic creation'], ['layout', 'Layout'],
@@ -258,6 +259,7 @@
       'meshlet.clusters': 'M',
       'meshlet.triangles': 'Shift+M',
       'sys.shortcuts': 'F1',
+      'sys.search': 'Ctrl+K',
     },
     Blender: {
       'tool.select': '0',
@@ -290,6 +292,7 @@
       'meshlet.clusters': 'M',
       'meshlet.triangles': 'Shift+M',
       'sys.shortcuts': 'F1',
+      'sys.search': 'Ctrl+K',
     },
     '3ds Max': {
       'tool.select': 'Q',
@@ -322,6 +325,7 @@
       'meshlet.clusters': 'M',
       'meshlet.triangles': 'Shift+M',
       'sys.shortcuts': 'F1',
+      'sys.search': 'Ctrl+K',
     },
   };
 
@@ -389,8 +393,19 @@
 
   window.addEventListener('keydown', e => {
     if (capturingId || picking) return;
-    if (isEditableTarget(e.target)) return;
     if (e.repeat) return;
+    // Smart search opens from anywhere, also from inside a field, when its key has Ctrl or Alt
+    // (or the field is a slider, check box or list, where keys type nothing)
+    if (state.bindings['sys.search'] && isEditableTarget(e.target)) {
+      const c = normalizeEvent(e), t = e.target;
+      const typing = t.isContentEditable || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !/^(range|checkbox|radio|color|button|submit|reset|file)$/i.test(t.type || ''));
+      if (c && c === state.bindings['sys.search'] && (!typing || /^(Ctrl|Alt)\+/.test(c))) {
+        e.preventDefault(); e.stopPropagation();
+        window.rtaSmartSearch?.toggle?.();
+        return;
+      }
+    }
+    if (isEditableTarget(e.target)) return;
     const combo = normalizeEvent(e);
     if (!combo) return;
     for (const act of allActions()) {
@@ -639,5 +654,8 @@
     listPresets: () => [...Object.keys(BUILTIN_PRESETS), ...Object.keys(state.customPresets)],
     getActivePreset: () => state.activePreset,
     normalizeEvent,
+    // for Smart search: every action with its key, and running one
+    listActions: () => allActions().map(a => ({ id: a.id, cat: a.cat, label: a.label, key: state.bindings[a.id] || '' })),
+    runAction: id => { const a = allActions().find(x => x.id === id); if (!a) return false; try { a.run(); } catch (err) { console.warn('[shortcuts]', id, err); } return true; },
   };
 })();
