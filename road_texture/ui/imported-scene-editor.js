@@ -209,44 +209,41 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   if(!current?.id)return;
   const sid=current.id;
   await run(async()=>{
-   const list=Array.isArray(entryIds)&&entryIds.length?[...entryIds].reverse():[null];
-   const names=[];
-   let lastDoc=null;
-   for(const eid of list){
-    const body=eid?{entry_id:eid}:{};
-    try{
-     const doc=await post('/api/imported-scenes/'+sid+'/layers/restore',body);
-     lastDoc=doc;
-     if(doc.restored?.name)names.push(doc.restored.name);
-    }catch(err){
-     if(!lastDoc)throw err;
-     break;
-    }
+   const body=Array.isArray(entryIds)&&entryIds.length?{entry_ids:entryIds}:{};
+   const doc=await post('/api/imported-scenes/'+sid+'/layers/restore',body);
+   const rlist=Array.isArray(doc.restored_list)?doc.restored_list:(doc.restored?[doc.restored]:[]);
+   const names=rlist.map(x=>x.name).filter(Boolean);
+   const label=names.length===1?`Restored “${names[0]}” from session trash.`:`Restored ${names.length||1} object(s) from session trash.`;
+   const hasFoliage=rlist.some(x=>x.kind==='scene_foliage');
+   if(hasFoliage||!rlist.length){
+    await show(doc,true,label);
+    if(doc.restored?.id&&doc.restored?.kind!=='scene_foliage')select(doc.restored.id,false);
+    return;
    }
-   if(lastDoc){
-    const label=names.length===1?`Restored “${names[0]}” from session trash.`:`Restored ${names.length} object(s) from session trash.`;
-    await show(lastDoc,true,label);
-    if(lastDoc.restored?.id&&lastDoc.restored?.kind!=='scene_foliage')select(lastDoc.restored.id,false);
+   current=doc;$('importedSceneName').value=doc.name||'';syncRestoreObjectBtn(doc);
+   const rIds=rlist.map(x=>x.id).filter(Boolean);
+   for(const rid of rIds){
+    const lyr=(doc.layers||[]).find(l=>l.id===rid);
+    if(lyr)await window.applySceneLayerPatch?.(lyr,null);
    }
+   renderLayers();
+   if(rIds.length)selectIds(rIds);
+   status(label);
   });
  };
  const deleteLayersByIds=async ids=>{
   if(!current?.id||!ids?.length)return;
   const sid=current.id;
   await run(async()=>{
-   const trashIds=[],names=[];
-   let lastDoc=null,rev=current.revision;
-   for(const lid of ids){
-    const lyr=(current.layers||[]).find(l=>l.id===lid);
-    if(lyr?.name)names.push(lyr.name);
-    const doc=await post('/api/imported-scenes/'+sid+'/layers/'+lid+'/delete',{revision:rev});
-    if(doc.trash_entry_id)trashIds.push(doc.trash_entry_id);
-    rev=doc.revision;
-    lastDoc=doc;
-   }
+   const names=ids.map(lid=>(current.layers||[]).find(l=>l.id===lid)?.name).filter(Boolean);
+   const doc=await post('/api/imported-scenes/'+sid+'/layers/batch-delete',{ids});
+   const trashIds=doc.trash_entry_ids||[];
    clearSelection();
+   current=doc;$('importedSceneName').value=doc.name||'';syncRestoreObjectBtn(doc);
+   window.removeSceneLayersLive?.(ids);
+   renderLayers();
    const label=names.length===1?`Deleted “${names[0]}” (saved in session trash — press Ctrl+Z to undo).`:`Deleted ${ids.length} object(s) (saved in session trash — press Ctrl+Z to undo).`;
-   if(lastDoc)await show(lastDoc,true,label);
+   status(label);
    if(trashIds.length){
     window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects(trashIds);},{tag:'session-trash',sceneId:sid});
    }
@@ -1183,7 +1180,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   status(`Mirrored ${ids.length} object(s) (${ax.toUpperCase()}).`);
   return ids.length;
  }
- async function batchDelete(layerIds=[],foliageIds=[],label=''){
+ async function batchDelete(layerIds=[],foliageIds=[],label='',opts={}){
   if(!current?.id||(!layerIds.length&&!foliageIds.length))return 0;
   const sid=current.id;
   let count=0;
@@ -1192,8 +1189,16 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    const tids=doc.trash_entry_ids||[];
    count=tids.length;
    clearSelection();
-   await show(doc,true,`Deleted ${count} ${label||'object(s)'} (saved in session trash — press Ctrl+Z to undo).`);
-   if(tids.length){
+   const msg=`Deleted ${count} ${label||'object(s)'} (saved in session trash — press Ctrl+Z to undo).`;
+   if(foliageIds?.length){
+    await show(doc,true,msg);
+   }else{
+    current=doc;$('importedSceneName').value=doc.name||'';syncRestoreObjectBtn(doc);
+    window.removeSceneLayersLive?.(layerIds);
+    renderLayers();
+    status(msg);
+   }
+   if(tids.length&&!opts?.skipUndo){
     window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects(tids);},{tag:'session-trash',sceneId:sid});
    }
   });

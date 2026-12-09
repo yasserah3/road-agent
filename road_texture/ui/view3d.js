@@ -2361,6 +2361,7 @@ function draw(){
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   sceneDepth.update();clipReadout();
   if(meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty}))accDirty=true;
+  syncSelectionOutlineTransforms();
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
@@ -5518,23 +5519,113 @@ addEventListener('keydown',e=>{if(!is3DTabActive())return;if(e.key==='Delete'&&l
 const activeSceneDoc=()=>importedScene||(roadShown()?roadObjects.doc:null);
 const isNodeVisibleInScene=o=>{for(let cur=o;cur;cur=cur.parent)if(cur.visible===false)return false;return true;};
 
-let selectionHighlightGroup=null;
+let selectionHighlightGroup=null,outlineMatActive=null,outlineMatPrev=null,originMatActive=null,originMatPrev=null;
+function makeBlenderOutlineMaterial(hexColor){
+ const mat=new THREE.MeshBasicMaterial({color:hexColor,side:THREE.BackSide,depthTest:true,depthWrite:false,toneMapped:false});
+ mat.onBeforeCompile=shader=>{
+  shader.vertexShader=shader.vertexShader
+   .replace('#include <project_vertex>',`
+    #include <project_vertex>
+    #ifdef USE_NORMAL
+     vec3 nView = normalize(normalMatrix * objectNormal);
+     vec4 clipN = projectionMatrix * vec4(nView, 0.0);
+     gl_Position.xy += normalize(clipN.xy + vec2(1e-6)) * 0.0045 * gl_Position.w;
+    #endif
+   `);
+ };
+ mat.customProgramCacheKey=()=>'rta_blender_outline_'+hexColor.toString(16);
+ return mat;
+}
+function syncSelectionOutlineTransforms(){
+ if(!selectionHighlightGroup)return;
+ for(const child of selectionHighlightGroup.children){
+  const src=child.userData?._outlineSrc;
+  if(!src)continue;
+  src.updateWorldMatrix(true,false);
+  if(child.isPoints){
+   const b=new THREE.Box3().setFromObject(src);
+   if(!b.isEmpty())b.getCenter(child.position);
+  }else{
+   child.matrix.copy(src.matrixWorld);
+   child.matrixWorldNeedsUpdate=true;
+  }
+ }
+}
+window.removeSceneLayersLive=(ids=[])=>{
+ if(!world||!Array.isArray(ids)||!ids.length)return 0;
+ const idSet=new Set(ids);
+ const roots=[world,roadObjects?.root].filter(Boolean);
+ let removed=0;
+ for(const r of roots){
+  const victims=[];
+  r.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid&&idSet.has(cid))victims.push(n);});
+  for(const v of victims){
+   v.removeFromParent();
+   removed++;
+  }
+ }
+ if(removed){
+  window.highlightSceneLayers?.(importedSceneUI?.selectedIds||[]);
+  window.syncSceneTransformGizmo?.();
+  accDirty=true;
+  reflectionProbeEditor?.refresh?.();
+  dropBakes();
+ }
+ return removed;
+};
 window.highlightSceneLayers=(ids=[])=>{
  if(selectionHighlightGroup){
-  selectionHighlightGroup.traverse(c=>{c.geometry?.dispose();c.material?.dispose();});
+  selectionHighlightGroup.traverse(c=>{if(c.userData?._disposeGeo)c.geometry?.dispose();});
   selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;
  }
  if(!scene||!world||!Array.isArray(ids)||!ids.length)return;
+ const activeId=ids[ids.length-1];
  const idSet=new Set(ids);
- const group=new THREE.Group();group.name='_selectionHelpers';
- world.traverse(n=>{
-  const cid=n.userData.road_object?.copy_id;
+ if(!outlineMatActive)outlineMatActive=makeBlenderOutlineMaterial(0x3b82f6);
+ if(!outlineMatPrev)outlineMatPrev=makeBlenderOutlineMaterial(0x1e3a8a);
+ if(!originMatActive)originMatActive=new THREE.PointsMaterial({color:0x60a5fa,size:6,sizeAttenuation:false,depthTest:false,depthWrite:false,toneMapped:false});
+ if(!originMatPrev)originMatPrev=new THREE.PointsMaterial({color:0x1d4ed8,size:5,sizeAttenuation:false,depthTest:false,depthWrite:false,toneMapped:false});
+
+ const group=new THREE.Group();group.name='_selectionHelpers';group.userData.rta_runtime=true;
+ const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ targetRoot.traverse(n=>{
+  const cid=n.userData?.road_object?.copy_id;
   if(!cid||!idSet.has(cid)||!isNodeVisibleInScene(n))return;
-  const box=new THREE.Box3().setFromObject(n);
-  if(box.isEmpty())return;
-  const helper=new THREE.Box3Helper(box,0xff9f1c);
-  helper.renderOrder=20;
-  group.add(helper);
+  const isActive=cid===activeId;
+  const mat=isActive?outlineMatActive:outlineMatPrev;
+  n.traverse(m=>{
+   if(!m.isMesh||!m.geometry||m.userData?.rta_runtime||!m.visible)return;
+   if(!m.geometry.attributes?.normal)m.geometry.computeVertexNormals?.();
+   let om;
+   if(m.isInstancedMesh){
+    om=new THREE.InstancedMesh(m.geometry,mat,m.count);
+    om.instanceMatrix.copy(m.instanceMatrix);
+    om.instanceMatrix.needsUpdate=true;
+   }else{
+    om=new THREE.Mesh(m.geometry,mat);
+   }
+   om.matrixAutoUpdate=false;
+   m.updateWorldMatrix(true,false);
+   om.matrix.copy(m.matrixWorld);
+   om.renderOrder=20;
+   om.frustumCulled=false;
+   om.userData.rta_runtime=true;
+   om.userData._outlineSrc=m;
+   group.add(om);
+  });
+  const b=new THREE.Box3().setFromObject(n);
+  if(!b.isEmpty()){
+   const pg=new THREE.BufferGeometry();
+   pg.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0],3));
+   const dot=new THREE.Points(pg,isActive?originMatActive:originMatPrev);
+   b.getCenter(dot.position);
+   dot.renderOrder=21;
+   dot.frustumCulled=false;
+   dot.userData.rta_runtime=true;
+   dot.userData._outlineSrc=n;
+   dot.userData._disposeGeo=true;
+   group.add(dot);
+  }
  });
  if(group.children.length){scene.add(group);selectionHighlightGroup=group;}
 };
@@ -5681,7 +5772,7 @@ function ensureSceneTransformControls(){
      window.highlightSceneLayers?.(createdIds);
      note(`${isInstance?'Instanced':'Duplicated'} ${createdIds.length} object(s).`);
      const undoIds=[...createdIds];
-     window.__rtaUndo?.push?.(()=>{importedSceneUI.batchDelete?.(undoIds,[],'duplicate');});
+     window.__rtaUndo?.push?.(()=>{importedSceneUI.batchDelete?.(undoIds,[],'duplicate',{skipUndo:true});});
     }
    }else if(d.kind==='layers'){
     for(const s of d.snaps){
@@ -5843,22 +5934,14 @@ const collectVisibleLayerScreenBounds=(sceneDoc,rect)=>{
  if(!sceneDoc?.layers?.length||!world||!camera)return out;
  const visIds=new Set(sceneDoc.layers.filter(l=>l.visible!==false).map(l=>l.id));
  const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
- const byId=new Map();
- targetRoot.traverse(n=>{
-  const cid=n.userData?.road_object?.copy_id;
-  if(!cid||!visIds.has(cid)||!isNodeVisibleInScene(n))return;
-  let b=byId.get(cid);
-  if(!b){b=new THREE.Box3();byId.set(cid,b);}
-  b.expandByObject(n);
- });
- const v=new THREE.Vector3();
- for(const [cid,b] of byId){
-  if(b.isEmpty())continue;
+ const v=new THREE.Vector3(),instMat=new THREE.Matrix4(),worldMat=new THREE.Matrix4(),b=new THREE.Box3();
+ const pushBox=(cid,box)=>{
+  if(!box||box.isEmpty())return;
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,anyInFront=false;
   const pts=[
-   [b.min.x,b.min.y,b.min.z],[b.max.x,b.min.y,b.min.z],[b.min.x,b.max.y,b.min.z],[b.max.x,b.max.y,b.min.z],
-   [b.min.x,b.min.y,b.max.z],[b.max.x,b.min.y,b.max.z],[b.min.x,b.max.y,b.max.z],[b.max.x,b.max.y,b.max.z],
-   [(b.min.x+b.max.x)*0.5,(b.min.y+b.max.y)*0.5,(b.min.z+b.max.z)*0.5]
+   [box.min.x,box.min.y,box.min.z],[box.max.x,box.min.y,box.min.z],[box.min.x,box.max.y,box.min.z],[box.max.x,box.max.y,box.min.z],
+   [box.min.x,box.min.y,box.max.z],[box.max.x,box.min.y,box.max.z],[box.min.x,box.max.y,box.max.z],[box.max.x,box.max.y,box.max.z],
+   [(box.min.x+box.max.x)*0.5,(box.min.y+box.max.y)*0.5,(box.min.z+box.max.z)*0.5]
   ];
   const screenPts=[];
   for(const p of pts){
@@ -5870,9 +5953,31 @@ const collectVisibleLayerScreenBounds=(sceneDoc,rect)=>{
    if(sx<minX)minX=sx;if(sx>maxX)maxX=sx;
    if(sy<minY)minY=sy;if(sy>maxY)maxY=sy;
   }
-  if(!anyInFront)continue;
+  if(!anyInFront)return;
   out.push({id:cid,minX,minY,maxX,maxY,cx:screenPts[8][0],cy:screenPts[8][1],screenPts});
- }
+ };
+ targetRoot.traverse(n=>{
+  const cid=n.userData?.road_object?.copy_id;
+  if(!cid||!visIds.has(cid)||!isNodeVisibleInScene(n))return;
+  n.traverse(m=>{
+   if(!m.isMesh||!m.geometry||m.userData?.rta_runtime||!m.visible)return;
+   m.updateWorldMatrix(true,false);
+   if(m.isInstancedMesh){
+    if(!m.geometry.boundingBox)m.geometry.computeBoundingBox();
+    const gBox=m.geometry.boundingBox;
+    if(!gBox)return;
+    for(let i=0;i<m.count;i++){
+     m.getMatrixAt(i,instMat);
+     worldMat.multiplyMatrices(m.matrixWorld,instMat);
+     b.copy(gBox).applyMatrix4(worldMat);
+     pushBox(cid,b);
+    }
+   }else{
+    b.setFromObject(m);
+    pushBox(cid,b);
+   }
+  });
+ });
  return out;
 };
 const applyRegionSelection=(matchedIds,{shift,alt})=>{
