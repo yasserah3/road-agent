@@ -1,0 +1,52 @@
+# CLAUDE.md — Road Texture Agent (`road-agent`)
+
+Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js 3D architectural/road scene editor.
+
+## Repository Structure
+- `road_texture/server.py` — FastAPI backend entrypoint (`uvicorn server:app` from `road_texture/`).
+- `road_texture/app/` — Backend modules:
+  - `imported_scene.py` — Imported 3D scenes, layers, batch duplicate (`instance` flag), batch delete, session trash restore.
+  - `cleanup.py`, `session_trash.py`, etc.
+- `road_texture/ui/` — Frontend ES modules & UI:
+  - `index.html` — Main shell, tabs (`#pane-view3d`), topbar (`#cleanupBtn`, `#shortcutsBtn`).
+  - `view3d.js` — Three.js WebGL2 viewport, `ACC` frame accumulator, `sceneTransformControls`, Blender-style silhouette outline, Box/Circle/Lasso selection, `Shift+Drag` duplicate / `Alt+Shift+Drag` instance, physical sky & `setTime()`.
+  - `imported-scene-editor.js` — Scene Layers UI, `#sceneTransformBar` (with Blender-style Select popover), instant live delete/restore (`removeSceneLayersLive`, `applySceneLayerPatch`).
+  - `meshlet-lod.js` & `meshlet-worker.js` — Nanite-style meshlet DAG LOD, frustum/cone culling, parallel Web Worker builder, `clusters` & `triangles` debug views.
+  - `shortcuts.js` — Global keyboard shortcut manager, `Shortcuts` modal beside `Clean up`, `Default` / `Blender` / `3ds Max` / custom presets (`localStorage` key `rta.shortcuts.v1`).
+  - `plants-3d.js` — Instanced foliage/array fields and exact `InstancedMesh` raycast picking.
+  - `console-commands.js` — Command console (`meshlet ...`, `isolate`, `frame`, `view ortho`, etc.).
+  - `decals-3d.js`, `parallax-editor.js`, `smart-cleanup.js`.
+
+## Git & Verification Workflow
+1. Always branch from `main`: `git checkout -b <type>/<name>`.
+2. Run syntax checks before committing:
+   - `node --check road_texture/ui/<modified>.js`
+   - `python3 -m py_compile road_texture/app/<modified>.py`
+   - `git diff --check`
+3. Verify changes with headless Playwright against `uvicorn server:app --host 127.0.0.1 --port 8797` (cwd `road_texture`). Note: in headless Chromium under SwiftShader, prefer `el.click()` inside `page.evaluate` when `#pane-view3d` is active to avoid Playwright's animation-stability timeout.
+4. Open a PR (`gh pr create --base main --head <branch>`), merge (`gh pr merge --merge --delete-branch`), and sync `main` (`git checkout main && git pull --ff-only origin main`).
+
+## Key Implemented Systems & Conventions
+
+### 1. Meshlet Cluster DAG (`meshlet-lod.js`, `meshlet-worker.js`)
+- `DEFAULT_MESHLET_SETTINGS` (`rta.meshlet.settings.v2`): `enabled: false`, `minTriangles: 15000`, `clusterTriangles: 96`, `errorMovingPx: 1.5`, `errorStillPx: 1.0`, `frustumCull: true`, `coneCull: true`, `maxLevels: 4`, `debugView: 'off'`.
+- `meshlet view clusters` / `meshlet view triangles` auto-enable meshlets and use `effectiveMinTris = 1` (including `InstancedMesh` and `InterleavedBufferAttribute` meshes) so all scene meshes are visualized.
+- `buildGroupDAG` compacts vertices per cluster merge ($O(\text{cluster})$) and runs in parallel across up to 6 Web Workers (`meshlet-worker.js`).
+- `update()` uses pre-allocated scratch buffers, $O(1)$ per-cluster triangle bucket counts, and 32-bit FNV-1a `cutHash` caching to skip unchanged GPU index uploads.
+- `view3d.js` sets `accDirty = true` whenever `meshletCtrl.update(...)` returns `true`.
+
+### 2. Selection, Outlines & Duplication (`view3d.js`, `imported-scene-editor.js`, `plants-3d.js`)
+- **Selection Modes**: `Tweak` (click), `Select Box` (marquee), `Select Circle` (brush), `Select Lasso` (freehand) via the Blender-style popover on `[data-st-mode="select"]`. Supports `Shift` (add) and `Alt` (subtract).
+- **Blender Silhouette Outlines**: `renderBlenderSelectionOutline()` renders a screen-space mask + 2 px edge shader after `ACC.present` / `composer.render` — active (last selected) object in bright blue (`#3b82f6`), previously selected objects in dark blue (`#1e3a8a`), visible from any angle.
+- **Array Picking**: `collectVisibleLayerScreenBounds()` emits per-mesh and per-instance boxes; `plants-3d.js` `pick()` raycasts actual visible `InstancedMesh` geometry so clicking between array items never selects the array.
+- **Shift+Drag / Alt+Shift+Drag**: Dragging Move/Rotate/Scale gizmos with `Shift` clones and duplicates immediately; `Alt+Shift` creates a linked instance (`instance_of`, sharing geometry/materials).
+- **Instant Delete & Undo**: `deleteLayersByIds`, `batchDelete`, and `restoreDeletedObjects` use `removeSceneLayersLive` and `applySceneLayerPatch` fast-cloning instead of rebuilding the full scene GLB.
+
+### 3. Shortcuts & Presets (`shortcuts.js`)
+- Mounted beside `#cleanupBtn` as `#shortcutsBtn` (hotkey `F1`).
+- Default transform hotkeys: `0` = Select, `1` = Move, `2` = Rotate, `3` = Scale, `Q` = Cycle Select Mode, `X` = World/Local, `V` = Whole/Individual.
+- Ignores keystrokes when focus is inside `<input>`, `<textarea>`, `<select>`, or `[contenteditable]`.
+
+### 4. Physical Sky & Time-of-Day (`view3d.js`)
+- `skyFor()` builds `1024×512` maps in `sky_worker.js`; `prewarmPhysicalSkies()` pre-warms `day`, `golden`, and `dawn` in the background after 3D init.
+- `nightEnvCache` caches Night PMREM and `horizon()` avoids synchronous `readRenderTargetPixels` stalls.
