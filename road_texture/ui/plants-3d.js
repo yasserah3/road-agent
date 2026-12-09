@@ -208,7 +208,7 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
       for (let i = 0; i < arr.length; i += STRIDE) {
         const sc = Math.max(0.05, arr[i + 4] || 1);
         sphere.center.set(arr[i], arr[i + 1] + h * 0.5 * sc, arr[i + 2]).applyMatrix4(mat);
-        sphere.radius = Math.max(r0, h * 0.5) * sc;
+        sphere.radius = Math.max(0.25, Math.min(r0, h * 0.55)) * sc;
         if (ray.intersectSphere(sphere, hit)) {
           const dist = ray.origin.distanceTo(hit);
           if (!best || dist < best.distance) {
