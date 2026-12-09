@@ -538,6 +538,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const button=(text,action)=>{const b=document.createElement('button');b.className='btn secondary';b.textContent=text;b.onclick=()=>{if(!busy)action();};buttons.append(b);return b;};
   button('Frame selected',()=>frameLayer(layers.map(l=>l.id)));
   button('Clear selection',()=>layerWindow.clearSelection());
+  const shared=uniqueCandidates(layers.map(l=>l.id));
+  if(shared.length){const b=button(`Make unique (${shared.length})`,()=>makeSelectedUnique());b.title='Give these objects their own geometry and materials: editing them no longer changes the objects they were copied from';}
   button(`Delete selected (${layers.length})`,()=>deleteLayersByIds(layers.map(l=>l.id)));
   card.append(buttons);list.append(card);
  }
@@ -667,6 +669,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     },
     onSaved:async ids=>{oeBtn.textContent=ids.length?'Object editor ('+ids.length+' pkg)…':'Object editor…';status('Saved '+ids.length+' packaged material(s) for '+layer.name+'.');}
   }));
+  if(uniqueCandidates([layer.id]).length){const b=button('Make unique',()=>makeSelectedUnique());b.title='Give this object its own geometry and materials: editing it no longer changes the objects it shares them with';}
   button('Delete object',()=>deleteLayersByIds([layer.id]));
   if(layer.role==='building'&&layer.object_group!=='surrounding'){
     // the floors window again: Auto / Manual floors, units and parallax, saved to this building
@@ -1188,6 +1191,14 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  }
  // Make unique: the selected objects get their own copy of the object they share (server copies it),
  // and their live meshes their own geometry and materials (view3d.js makeSceneLayerUnique)
+ // the objects of these that share their object with another (main level only: a level's objects
+ // are its main objects placed again)
+ const uniqueCandidates=ids=>{
+  const lv=(current?.levels||[]).find(l=>l.id===(current?.active_level||'main'));
+  if(lv&&!lv.is_main)return [];
+  const layers=current?.layers||[];
+  return (ids||[]).filter(id=>{const l=layers.find(x=>x.id===id);return l&&layers.some(x=>x.id!==id&&x.object_id===l.object_id);});
+ };
  async function makeSelectedUnique(){
   if(!current?.id)return 0;
   const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
@@ -1290,7 +1301,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
   matchLayersByType,matchLayersByGroup,refreshLayerWindow:()=>layerWindow.refresh?.(),
   selectAll,invertSelection,selectByType,selectByGroup,
-  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,makeSelectedUnique,batchDelete,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
+  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,makeSelectedUnique,uniqueCandidates,batchDelete,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
   get selected(){return selectedLayer;},
   get selectedIds(){return layerWindow.getSelectedIds();},
