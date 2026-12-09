@@ -235,12 +235,14 @@ const signed = v => (v > 0 ? '+' : '') + Math.round(v * 100);
 const KEEP = 'rta.view3d.look';
 const KEEP_CTX = 'rta.view3d.look.byContext';
 
-export function lookPanel(pass, changed, getSkyContext = null){
+// sceneState (optional): { get(), set(scene, { keepSky }) } for the sky, time of day, sky rotation and
+// strength and the clouds, which a saved look keeps with it and puts back when it is picked
+export function lookPanel(pass, changed, getSkyContext = null, sceneState = null){
   const $ = s => document.querySelector(s);
   const host = $('#lookSliders');
   if(!host) return;
   let looks = [], luts = [], chosen = 'p:neutral', base = null, loaded = false;
-  let activeSavedId = null, dirty = false;
+  let activeSavedId = null, dirty = false, applyingScene = false;
   let byContext = {};
   try{ byContext = JSON.parse(localStorage.getItem(KEEP_CTX) || '{}') || {}; }catch(e){ byContext = {}; }
   const keepCtx = () => { try{ localStorage.setItem(KEEP_CTX, JSON.stringify(byContext)); }catch(e){} };
@@ -330,10 +332,19 @@ export function lookPanel(pass, changed, getSkyContext = null){
     activeSavedId = kind === 'u' ? id : null;
     dirty = false;
     $('#lookName').value = kind === 'u' ? name : '';
-    if(!opts.fromSync && kind === 'u'){
+    const remember = () => {
+      if(opts.fromSync || kind !== 'u') return;
       const ctx = activeSkyCtx();
       if(ctx){ byContext[ctx] = id; keepCtx(); }
-    }
+    };
+    // its sky and clouds come back with it (picked for this sky: the sky and time stay as they are)
+    const look = kind !== 'p' ? looks.find(x => x.id === id) : null;
+    if(look && look.scene && sceneState && typeof sceneState.set === 'function'){
+      applyingScene = true;
+      Promise.resolve().then(() => sceneState.set(look.scene, { keepSky: !!opts.fromSync }))
+        .catch(e => console.warn('[look] sky and clouds:', e))
+        .finally(() => { applyingScene = false; remember(); });
+    }else remember();
     note(opts.fromSync ? `Loaded saved look "${name}" for this sky.`
       : kind === 'p' ? `${name}: a built-in look. Change anything, then Save to keep it as your own.`
       : `${name}: ${kind === 'u' ? 'your saved look' : 'a look that came with the program'}.`);
@@ -341,6 +352,8 @@ export function lookPanel(pass, changed, getSkyContext = null){
   }
 
   function syncForContext(ctx){
+    // a look putting back its own sky must not pick another look for that sky
+    if(applyingScene) return false;
     const key = ctx || activeSkyCtx();
     if(!key || !loaded) return false;
     const prefId = byContext[key];
@@ -377,6 +390,19 @@ export function lookPanel(pass, changed, getSkyContext = null){
     if(cur.lut && !luts.find(l => l.id === cur.lut)) cur.lut = null;
   }
 
+  const sceneNow = () => { try{ return sceneState && typeof sceneState.get === 'function' ? (sceneState.get() || null) : null; }catch(e){ return null; } };
+  // the sky's rotation or strength or the clouds changed by hand: the saved look has unsaved changes
+  const sceneEdited = e => {
+    if(!e.isTrusted || applyingScene) return;
+    const activeSaved = activeSavedId ? looks.find(l => l.source === 'yours' && l.id === activeSavedId) : null;
+    if(!activeSaved) return;
+    dirty = true; chosen = 'custom';
+    note(`Unsaved changes to "${activeSaved.name}" (sky or clouds) — click Save to update it.`, true);
+    show(); keep();
+  };
+  for(const [sel, ev] of [['#skyRotation', 'input'], ['#skyStrength', 'input'], ['#cloudsOn', 'change'], ['#cloudsHeight', 'input'], ['#cloudsDensity', 'input'], ['#cloudsSpeed', 'input']])
+    $(sel)?.addEventListener(ev, sceneEdited);
+
   // a slider or colour moved: mark unsaved changes while remembering the active saved look
   const edited = () => {
     dirty = true;
@@ -412,7 +438,7 @@ export function lookPanel(pass, changed, getSkyContext = null){
     const prior = looks.find(l => l.source === 'yours' && l.name === name);
     const target = sameActive || prior || null;
     const r = await fetch('/api/looks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, settings: cur, id: target ? target.id : undefined, sky_context: skyContext }) });
+      body: JSON.stringify({ name, settings: cur, id: target ? target.id : undefined, sky_context: skyContext, scene: sceneNow() }) });
     if(!r.ok){ note('Could not save the look: ' + (await r.text()), true); return; }
     const lk = await r.json();
     await load();
@@ -477,6 +503,8 @@ export function lookPanel(pass, changed, getSkyContext = null){
     const name = $('#lookName').value.trim() || (chosen === 'custom' ? `${base || 'My'} look` : base) || 'Look';
     const { lut, ...settings } = cur;
     const file = { format: 'road-texture-agent look', version: 1, name, settings };
+    const scene = sceneNow();
+    if(scene) file.scene = scene;
     if(lut){
       const r = await fetch('/api/looks/lut/' + lut);
       if(r.ok){ file.lut_cube = await r.text(); file.lut_name = (luts.find(l => l.id === lut) || {}).name || 'LUT'; }

@@ -989,8 +989,10 @@ def list_looks():
 
 @app.post("/api/looks")
 def save_look(payload: dict):
-    """Save a look: {"name", "settings", "id" (optional: overwrite your look with this id), "sky_context" (optional)}."""
-    lk = LOOKS.save_look(payload.get("name") or "My look", payload.get("settings") or {}, payload.get("id"), payload.get("sky_context"))
+    """Save a look: {"name", "settings", "id" (optional: overwrite your look with this id), "sky_context" (optional),
+    "scene" (optional: the sky, time of day, sky rotation and strength, clouds)}."""
+    lk = LOOKS.save_look(payload.get("name") or "My look", payload.get("settings") or {}, payload.get("id"), payload.get("sky_context"),
+                         payload.get("scene"))
     mem.record("look_save", "saved look %s" % lk["name"], {"id": lk["id"], "sky_context": lk.get("sky_context")})
     return lk
 

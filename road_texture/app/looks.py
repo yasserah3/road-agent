@@ -18,6 +18,7 @@ LUTs that ship with the program are in app/looks.
 import hashlib
 import io
 import json
+import math
 import re
 from pathlib import Path
 
@@ -144,6 +145,24 @@ SETTINGS = ("film", "exposure", "contrast", "brightness", "highlights", "shadows
             "shafts", "lut", "lut_mix")
 
 
+def clean_scene(p):
+    """The sky and clouds a look keeps with it (sky, time of day, rotation, strength, clouds):
+    short names, each a yes/no, a number or a short text."""
+    if not isinstance(p, dict):
+        return None
+    out = {}
+    for k, v in list(p.items())[:24]:
+        if not isinstance(k, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", k):
+            continue
+        if isinstance(v, bool):
+            out[k] = v
+        elif isinstance(v, (int, float)) and math.isfinite(v):
+            out[k] = float(v)
+        elif isinstance(v, str):
+            out[k] = v[:80]
+    return out or None
+
+
 def clean_settings(p):
     """A look's settings, only the known ones: numbers as numbers, colours as #rrggbb."""
     out = {}
@@ -241,10 +260,13 @@ class Store:
                     "source": "yours"}
             if lk.get("sky_context"):
                 item["sky_context"] = str(lk["sky_context"])[:120]
+            scene = clean_scene(lk.get("scene"))
+            if scene:
+                item["scene"] = scene
             out.append(item)
         return out
 
-    def save_look(self, name, settings, lid=None, sky_context=None):
+    def save_look(self, name, settings, lid=None, sky_context=None, scene=None):
         lid = lid if lid and re.fullmatch(r"[0-9a-f]{12}", str(lid)) else hashlib.sha1(
             (str(name) + json.dumps(settings, sort_keys=True) + str(np.random.random())).encode()).hexdigest()[:12]
         name = (str(name).strip() or "My look")[:80]
@@ -252,10 +274,15 @@ class Store:
         doc = {"name": name, "settings": clean_settings(settings)}
         if ctx:
             doc["sky_context"] = ctx
+        scene = clean_scene(scene)
+        if scene:
+            doc["scene"] = scene
         (self.dir / ("%s.json" % lid)).write_text(json.dumps(doc))
         res = {"id": lid, "name": name, "settings": clean_settings(settings), "source": "yours"}
         if ctx:
             res["sky_context"] = ctx
+        if scene:
+            res["scene"] = scene
         return res
 
     def delete_look(self, lid):
@@ -281,5 +308,5 @@ class Store:
                 settings["lut"] = lut["id"]
             else:
                 settings["lut"] = None
-            return {"look": self.save_look(lk.get("name") or Path(name).stem, settings), "lut": lut}
+            return {"look": self.save_look(lk.get("name") or Path(name).stem, settings, scene=lk.get("scene")), "lut": lut}
         return {"lut": self.add_lut(name, raw)}
