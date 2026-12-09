@@ -137,6 +137,13 @@
     const text = labelOf(el) || el.id || el.tagName.toLowerCase();
     const pane = el.closest('.tabpane[id^="pane-"]')?.id || '';
     const top = el.closest('.tabs[role="tablist"] .tab[data-tab]');
+    // right-click menu items only exist while the menu is open: keep the item, not the button
+    if (el.closest('.rta-ctx-menu, .rta-ctx-sub')) {
+      const lbl = b => b?.querySelector('.rta-ctx-lbl > span:last-child')?.textContent.trim() || '';
+      const parent = el.closest('.rta-ctx-sub') ? lbl(doc.querySelector('.rta-ctx-menu .rta-ctx-item.open')) : '';
+      const ctx = parent ? [parent, lbl(el)] : [lbl(el)];
+      return { ctx, text: `${ctx.join(' › ')} (right-click menu)`, pane: 'pane-view3d' };
+    }
     if (top) return { sel: `.tabs[role="tablist"] .tab[data-tab="${top.dataset.tab}"]`, text: `${text} tab`, pane: '' };
     if (el.id) return { sel: '#' + CSS.escape(el.id), text, pane };
     const anchor = el.parentElement?.closest('[id]')?.id || '';
@@ -153,9 +160,15 @@
       const pane = doc.getElementById(d.pane);
       if (pane && pane.hidden) showTab(d.pane.slice(5));
     }
-    const el = findButton(d);
-    if (!el) { flash(`“${d.text}” is not on screen right now.`); return; }
-    el.click();
+    const el = d.ctx ? null : findButton(d);
+    if (el) { el.click(); return; }
+    // right-click menu items (also ones picked before they were kept by name)
+    const res = window.rtaRunViewportMenuItem?.(d.ctx || [d.text]);
+    if (res === 'ok') return;
+    const name = d.ctx ? d.ctx[d.ctx.length - 1] : d.text;
+    if (res === 'needs-selection') flash(`“${name}”: select an object first.`);
+    else if (res === 'disabled') flash(`“${name}” can't be used for this selection.`);
+    else flash(`“${name}” is not on screen right now.`);
   }
   const customActions = () => (state.customActions || []).map(d => ({ id: d.id, cat: 'My button shortcuts', label: d.text, custom: true, run: () => runCustom(d) }));
   const allActions = () => [...ACTIONS, ...customActions()];
