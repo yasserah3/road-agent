@@ -206,14 +206,18 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
       if (!grp?.visible) continue;
       grp.updateWorldMatrix(true, true);
       // Raycast actual 3D InstancedMesh geometry (skip flat billboard impostor planes)
-      const targets = [];
+      // (the field's meshes turn their own raycast off so a scene-wide ray skips them: the instanced
+      // test is called here, on a click, against the copies drawn now)
+      const targets = [];let farCopies = false;
       grp.traverse(o => {
         if (!o.isMesh || !o.visible || o.count === 0) return;
-        if (o.geometry?.type === 'PlaneGeometry') return;
+        if (o.geometry?.type === 'PlaneGeometry') { farCopies = true; return; }
         targets.push(o);
       });
       if (targets.length) {
-        const hits = rc.intersectObjects(targets, false);
+        const hits = [];
+        for (const o of targets) (o.isInstancedMesh ? THREE.InstancedMesh : THREE.Mesh).prototype.raycast.call(o, rc, hits);
+        hits.sort((a, b) => a.distance - b.distance);
         if (hits.length) {
           const h0 = hits[0];
           if (!best || h0.distance < best.distance) {
@@ -228,8 +232,10 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
               height: Math.max(0.5, Number(meta.height) || 1),
             };
           }
+          continue;
         }
-        continue;
+        // nothing near was hit: between the copies, nothing; far copies (billboards) by the sphere below
+        if (!farCopies) continue;
       }
       // Fallback for far billboard-only fields: tight trunk/canopy sphere
       if (!f._decoded) f._decoded = decodeInstances(meta.instances);

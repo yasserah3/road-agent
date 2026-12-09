@@ -645,7 +645,7 @@ function prewarmPhysicalSkies(){
   const order = ['day', 'golden', 'dawn'];
   let idx = 0;
   const next = () => {
-    if(idx >= order.length) return;
+    if(idx >= order.length){ try{ ensureNightEnv(); prewarmLampShaders(); }catch(_){} return; }
     const t = TIMES[order[idx++]];
     if(t?.sky) skyFor(t).then(() => setTimeout(next, 120)).catch(() => setTimeout(next, 120));
     else setTimeout(next, 120);
@@ -653,6 +653,26 @@ function prewarmPhysicalSkies(){
   setTimeout(next, 500);
 }
 let nightEnvCache = null;
+// the night sky's light from all round (PMREM): made once, ahead of time by the warm-up below
+function ensureNightEnv(){
+  if(!nightEnvCache && pmrem){ envScene.background = nightSky(); nightEnvCache = pmrem.fromScene(envScene, 0, 1, 10000); }
+  return nightEnvCache;
+}
+// The street lamps' spotlights are hidden by day; showing them changes the scene's number of lights,
+// and three.js then builds every material's shader again at the first night frame (the freeze when
+// switching to night or dawn). Built here ahead, in the background, for the picture the view draws
+// into (the composer's), with the lamps shown for that moment only; the shaders are kept per material.
+let lampShadersWarm = null;
+function prewarmLampShaders(){
+  if(!lamps || !renderer?.compileAsync || lampShadersWarm === lamps) return;
+  if(lamps.pool.some(s => s.visible)) { lampShadersWarm = lamps; return; }   // lit now: already built
+  lampShadersWarm = lamps;
+  const keep = renderer.getRenderTarget();
+  lamps.pool.forEach(s => s.visible = true);
+  try{ if(composer?.readBuffer) renderer.setRenderTarget(composer.readBuffer); renderer.compileAsync(scene, camera).catch(() => {}); }
+  catch(_){}
+  finally{ lamps.pool.forEach(s => s.visible = false); renderer.setRenderTarget(keep); }
+}
 
 function horizon(){
   // Fast night horizon color without 8x synchronous readRenderTargetPixels GPU stalls
@@ -701,10 +721,7 @@ function setTime(name, render = true){
   if(!t.sky){
     // night: the moon, and the night sky's light from all round (cached PMREM)
     skyNow = null;
-    if(!nightEnvCache){
-      envScene.background = nightSky();
-      nightEnvCache = pmrem.fromScene(envScene, 0, 1, 10000);
-    }
+    ensureNightEnv();
     scene.environment = nightEnvCache.texture;
     scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
     scene.background = nightSky();
@@ -1133,6 +1150,7 @@ function buildLamps(list){
   scene.add(group);
   lamps = { group, poles, heads, glows, pool, items, level: 0, metalMat, headMat };
   lampLevel(TIMES[time].lamps);
+  setTimeout(prewarmLampShaders, 1500);                                // night's shaders, ahead
   poolAt = null;
 }
 
@@ -6130,7 +6148,9 @@ window.addEventListener('pointerup',e=>{
  }
 });
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
- if(regionDrag){return;}
+ // a Box/Circle/Lasso drag selects on its own (window pointerup, which runs after this); a plain click
+ // in those modes (no drag, not Circle) picks the object under the pointer, as in Tweak
+ if(regionDrag&&(regionDrag.moved||regionDrag.tool==='circle')){return;}
  const sceneDoc=activeSceneDoc();
  if(!sceneDoc||!world||!importedPickStart||e.target.tagName!=='CANVAS'||sceneTransformControls?.dragging)return;
  const start=importedPickStart;importedPickStart=null;
@@ -6140,7 +6160,12 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
  // Skip invisible meshes (hidden layers or inactive project levels) so they never block visible objects behind them
  const allHits=ray.intersectObject(world,true);
  const isRuntime=o=>{for(let c=o;c;c=c.parent)if(c.userData?.rta_runtime)return true;return false;};
- const meshHit=allHits.find(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!isRuntime(h.object))||null;
+ const ownerOf=o=>{while(o&&!o.userData?.road_object)o=o.parent;return o;};
+ const layerIds=new Set((sceneDoc.layers||[]).map(l=>l.id));
+ const shown=allHits.filter(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!isRuntime(h.object));
+ // the nearest object of the scene's layers under the pointer: a surface in front of it that is not a
+ // layer (a Layout surface, the generated road, an overlay) does not stop the click
+ const meshHit=shown.find(h=>layerIds.has(ownerOf(h.object)?.userData.road_object.copy_id))||shown[0]||null;
  const folHit=plants?.pick?.(ray.ray)||null;
  if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){
   const grp=(sceneDoc.foliage||[]).find(g=>g.object_id===folHit.object_id);
