@@ -5619,7 +5619,44 @@ function ensureBlenderOutlinePipeline(){
  outlineQuadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),outlineQuadMat));
 }
 
+// selected decals get the same silhouette as selected objects (Ctrl+A, box select, clicks):
+// the mask meshes follow the decal meshes and cut out by the decal picture's alpha
+const decalOutlineMats=new Map();
+function decalOutlineMat(src,active){
+ const map=src?.map||null,key=(map?map.uuid:'none')+(active?'a':'p');
+ let mm=decalOutlineMats.get(key);
+ if(!mm){
+  mm=new THREE.MeshBasicMaterial({color:active?0xff0000:0x00ff00,map,alphaTest:map?Math.max(0.04,src.alphaTest||0):0,side:THREE.DoubleSide,depthTest:false,depthWrite:false,toneMapped:false});
+  if(map){mm.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>','#ifdef USE_MAP\n diffuseColor.a *= texture2D( map, vMapUv ).a;\n#endif');};mm.customProgramCacheKey=()=>'rta-outline-mask-alpha';}
+  decalOutlineMats.set(key,mm);
+ }
+ return mm;
+}
+function syncDecalOutline(){
+ const ids=decals3D?.getSelectedIds?.()||[];
+ const cur=outlineMaskScene?outlineMaskScene.children.filter(c=>c.userData?._decalOutline):[];
+ if(!ids.length&&!cur.length)return;
+ const want=[];
+ if(ids.length&&decals3D?.group){
+  const sel=new Set(ids);
+  decals3D.group.traverse(m=>{if(m.isMesh&&m.geometry&&sel.has(m.userData?.decalEntryId))want.push(m);});
+ }
+ const active=ids[ids.length-1];
+ if(want.length===cur.length&&want.every((m,i)=>cur[i].userData._outlineSrc===m&&cur[i].userData._decalActive===(m.userData.decalEntryId===active)))return;
+ for(const c of cur)outlineMaskScene.remove(c);
+ if(!want.length){for(const m of decalOutlineMats.values())m.dispose();decalOutlineMats.clear();return;}
+ ensureBlenderOutlinePipeline();
+ for(const m of want){
+  const isAct=m.userData.decalEntryId===active;
+  const om=new THREE.Mesh(m.geometry,decalOutlineMat(Array.isArray(m.material)?m.material[0]:m.material,isAct));
+  om.matrixAutoUpdate=false;m.updateWorldMatrix(true,false);om.matrix.copy(m.matrixWorld);
+  om.renderOrder=2;om.frustumCulled=false;
+  om.userData._outlineSrc=m;om.userData._decalOutline=true;om.userData._decalActive=isAct;
+  outlineMaskScene.add(om);
+ }
+}
 function renderBlenderSelectionOutline(){
+ try{syncDecalOutline();}catch(e){console.warn('[decal outline]',e);}
  if(!renderer||!camera||!outlineMaskScene||!outlineMaskScene.children.length)return;
  for(const child of outlineMaskScene.children){
   const src=child.userData?._outlineSrc;
@@ -5632,6 +5669,10 @@ function renderBlenderSelectionOutline(){
    let v=src.visible&&src.count>0;
    for(let p=src.parent;v&&p;p=p.parent)v=p.visible&&(p.parent||p===scene);
    child.count=src.count;child.visible=!!v;
+  }else if(child.userData._decalOutline){
+   let v=src.visible;
+   for(let p=src.parent;v&&p;p=p.parent)v=p.visible;
+   child.visible=!!v;
   }
  }
  for(const dot of outlineDotsScene.children){
