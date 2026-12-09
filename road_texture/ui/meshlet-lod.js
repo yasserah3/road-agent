@@ -16,6 +16,7 @@ export const DEFAULT_MESHLET_SETTINGS = {
   updateMoveM: 0.5,
   updateTurnDeg: 1.0,
   maxLevels: 4,
+  debugView: 'off', // 'off' | 'clusters' | 'triangles'
 };
 
 export const MESHLET_PRESETS = {
@@ -86,6 +87,7 @@ function loadSettings() {
 }
 
 function sanitizeSettings(s) {
+  const dv = String(s.debugView || 'off').toLowerCase();
   return {
     enabled: s.enabled !== false,
     minTriangles: Math.round(clampNum(s.minTriangles, 0, 5000000, DEFAULT_MESHLET_SETTINGS.minTriangles)),
@@ -97,6 +99,7 @@ function sanitizeSettings(s) {
     updateMoveM: clampNum(s.updateMoveM, 0, 100, DEFAULT_MESHLET_SETTINGS.updateMoveM),
     updateTurnDeg: clampNum(s.updateTurnDeg, 0, 90, DEFAULT_MESHLET_SETTINGS.updateTurnDeg),
     maxLevels: Math.round(clampNum(s.maxLevels, 1, 6, DEFAULT_MESHLET_SETTINGS.maxLevels)),
+    debugView: ['clusters', 'triangles'].includes(dv) ? dv : 'off',
   };
 }
 
@@ -423,8 +426,33 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     return true;
   }
 
+  const DEBUG_COLORS = [
+    0xf43f5e, 0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0x06b6d4,
+    0xec4899, 0x84cc16, 0xeab308, 0x6366f1, 0x14b8a6, 0xf97316,
+    0xef4444, 0x0ea5e9, 0x22c55e, 0xd946ef, 0xa855f7, 0x38bdf8,
+    0xfb7185, 0x4ade80, 0xfbbf24, 0x818cf8, 0x2dd4bf, 0xfb923c,
+  ];
+  let debugClusterMats = null;
+  let debugTriMats = null;
+  function getDebugMaterials(mode) {
+    if (mode === 'triangles') {
+      if (!debugTriMats) {
+        debugTriMats = DEBUG_COLORS.map(c => new THREE.MeshBasicMaterial({ color: c, wireframe: true }));
+      }
+      return debugTriMats;
+    }
+    if (!debugClusterMats) {
+      debugClusterMats = DEBUG_COLORS.map(c => new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+    }
+    return debugClusterMats;
+  }
+
   function restoreEntry(ent) {
     if (!ent?.geo) return;
+    if (ent.origMaterial && ent.mesh) {
+      ent.mesh.material = ent.origMaterial;
+      ent.origMaterial = null;
+    }
     ent.geo.setIndex(ent.origIndex);
     if (ent.origGroups?.length) {
       ent.geo.groups = ent.origGroups.map(g => ({ ...g }));
@@ -625,66 +653,124 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         localFrustum.setFromProjectionMatrix(localProj);
       }
 
+      const debugMode = settings.debugView !== 'off' ? settings.debugView : null;
       let writeOff = 0;
       const newGroups = [];
 
-      for (const part of parts) {
-        const grpStart = writeOff;
-        for (const c of part.clusters) {
-          // Calculate screen-space error of this cluster and its parent
-          let cErrPx, pErrPx;
-          if (isOrtho) {
-            cErrPx = c.error * meshScale * orthoFactor;
-            pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
-          } else {
-            const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
-            const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
-            cErrPx = (c.error * meshScale * projScale) / dist;
-            pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
+      if (debugMode) {
+        if (!ent.origMaterial) ent.origMaterial = mesh.material;
+        mesh.material = getDebugMaterials(debugMode);
+        const buckets = Array.from({ length: DEBUG_COLORS.length }, () => []);
+        for (const part of parts) {
+          for (const c of part.clusters) {
+            let cErrPx, pErrPx;
+            if (isOrtho) {
+              cErrPx = c.error * meshScale * orthoFactor;
+              pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
+            } else {
+              const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
+              const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
+              cErrPx = (c.error * meshScale * projScale) / dist;
+              pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
+            }
+            if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
+            if (settings.frustumCull) {
+              tmpSphere.center.set(c.cx, c.cy, c.cz);
+              tmpSphere.radius = c.r;
+              if (!localFrustum.intersectsSphere(tmpSphere)) { culledClusters++; continue; }
+            }
+            if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
+              const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
+              const vLen = Math.hypot(vx, vy, vz);
+              if (vLen > c.r * 1.1) {
+                const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
+                if (dot > c.coneCutoff + c.r / vLen) { culledClusters++; continue; }
+              }
+            }
+            buckets[c.id % DEBUG_COLORS.length].push(c);
           }
-
-          if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
-
-          // Frustum cull
-          if (settings.frustumCull) {
-            tmpSphere.center.set(c.cx, c.cy, c.cz);
-            tmpSphere.radius = c.r;
-            if (!localFrustum.intersectsSphere(tmpSphere)) {
-              culledClusters++;
-              continue;
+        }
+        for (let b = 0; b < buckets.length; b++) {
+          const list = buckets[b];
+          if (!list.length) continue;
+          const grpStart = writeOff;
+          for (const c of list) {
+            const idx = c.indices;
+            if (writeOff + idx.length <= activeArr.length) {
+              activeArr.set(idx, writeOff);
+              writeOff += idx.length;
+              activeClusters++;
             }
           }
+          if (writeOff > grpStart) {
+            newGroups.push({ start: grpStart, count: writeOff - grpStart, materialIndex: b });
+          }
+        }
+      } else {
+        if (ent.origMaterial) {
+          mesh.material = ent.origMaterial;
+          ent.origMaterial = null;
+        }
+        for (const part of parts) {
+          const grpStart = writeOff;
+          for (const c of part.clusters) {
+            // Calculate screen-space error of this cluster and its parent
+            let cErrPx, pErrPx;
+            if (isOrtho) {
+              cErrPx = c.error * meshScale * orthoFactor;
+              pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
+            } else {
+              const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
+              const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
+              cErrPx = (c.error * meshScale * projScale) / dist;
+              pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
+            }
 
-          // Normal-cone backface cluster cull
-          if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
-            const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
-            const vLen = Math.hypot(vx, vy, vz);
-            if (vLen > c.r * 1.1) {
-              const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
-              if (dot > c.coneCutoff + c.r / vLen) {
+            if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
+
+            // Frustum cull
+            if (settings.frustumCull) {
+              tmpSphere.center.set(c.cx, c.cy, c.cz);
+              tmpSphere.radius = c.r;
+              if (!localFrustum.intersectsSphere(tmpSphere)) {
                 culledClusters++;
                 continue;
               }
             }
-          }
 
-          const idx = c.indices;
-          if (writeOff + idx.length <= activeArr.length) {
-            activeArr.set(idx, writeOff);
-            writeOff += idx.length;
-            activeClusters++;
+            // Normal-cone backface cluster cull
+            if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
+              const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
+              const vLen = Math.hypot(vx, vy, vz);
+              if (vLen > c.r * 1.1) {
+                const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
+                if (dot > c.coneCutoff + c.r / vLen) {
+                  culledClusters++;
+                  continue;
+                }
+              }
+            }
+
+            const idx = c.indices;
+            if (writeOff + idx.length <= activeArr.length) {
+              activeArr.set(idx, writeOff);
+              writeOff += idx.length;
+              activeClusters++;
+            }
           }
+          newGroups.push({
+            start: grpStart,
+            count: writeOff - grpStart,
+            materialIndex: part.materialIndex,
+          });
         }
-        newGroups.push({
-          start: grpStart,
-          count: writeOff - grpStart,
-          materialIndex: part.materialIndex,
-        });
       }
 
       if (geo.index !== activeAttr) geo.setIndex(activeAttr);
+      activeAttr.clearUpdateRanges?.();
+      if (writeOff > 0) activeAttr.addUpdateRange?.(0, writeOff);
       activeAttr.needsUpdate = true;
-      if (ent.origGroups.length) {
+      if (debugMode || ent.origGroups.length) {
         geo.groups = newGroups;
       } else {
         geo.clearGroups();

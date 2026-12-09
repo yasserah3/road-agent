@@ -80,6 +80,7 @@
     { cmd: 'meshlet update', syntax: 'meshlet update <moveM> [turnDeg]', argType: 'meshlet_update', category: 'Meshlet LOD', desc: 'Set camera move (m) and rotation (°) thresholds before re-evaluating cuts' },
     { cmd: 'meshlet levels', syntax: 'meshlet levels <1..6>', argType: 'meshlet_levels', category: 'Meshlet LOD', desc: 'Set max DAG hierarchy levels (1–6) and rebuild' },
     { cmd: 'meshlet preset', syntax: 'meshlet preset <rtx2070|performance|quality|ultra>', argType: 'meshlet_preset', category: 'Meshlet LOD', desc: 'Apply a tuned Meshlet preset (rtx2070, performance, quality, ultra)' },
+    { cmd: 'meshlet view', aliases: ['meshlet debug'], syntax: 'meshlet view <off|clusters|triangles>', argType: 'meshlet_view', category: 'Meshlet LOD', desc: 'Visualize Nanite-style meshlet clusters or wireframe triangles in 3D' },
     { cmd: 'meshlet rebuild', syntax: 'meshlet rebuild', argType: null, category: 'Meshlet LOD', desc: 'Force rebuild meshlet cluster DAGs on the current 3D scene' },
     { cmd: 'meshlet reset', syntax: 'meshlet reset', argType: null, category: 'Meshlet LOD', desc: 'Reset all meshlet options to defaults (rtx2070 sweet spot)' },
 
@@ -557,6 +558,12 @@
               { value: '3', desc: '3 DAG levels', category: 'DAG Depth' },
               { value: '4', desc: '4 DAG levels (default)', category: 'DAG Depth' },
               { value: '5', desc: '5 DAG levels (deepest LOD)', category: 'DAG Depth' },
+            ];
+          } else if (c.argType === 'meshlet_view') {
+            pool = [
+              { value: 'clusters', desc: 'Nanite cluster view — distinct color per active meshlet', category: 'Debug View' },
+              { value: 'triangles', desc: 'Nanite triangle wireframe — color-coded meshlet triangles', category: 'Debug View' },
+              { value: 'off', desc: 'Normal PBR scene rendering', category: 'Debug View' },
             ];
           }
           const filtered = pool.filter(p => {
@@ -1164,6 +1171,16 @@
             const s = mc.applyPreset(pName);
             if (!s) throw new Error(`Unknown preset "${args[0] || ''}". Use: ${mc.presets.join(', ')}.`);
             printCmd(`Applied meshlet preset "${pName}" (threshold ${s.minTriangles.toLocaleString()} tris, cluster ${s.clusterTriangles}, error ${s.errorMovingPx}/${s.errorStillPx} px).`, 'ok');
+            return;
+          }
+          if (sub === 'view' || sub === 'debug' || sub === 'clusters' || sub === 'triangles' || sub === 'tris' || sub === 'wireframe') {
+            const rawMode = (sub === 'view' || sub === 'debug') ? (args[0] || '').toLowerCase() : sub;
+            const mode = ['clusters', 'cluster'].includes(rawMode) ? 'clusters'
+              : ['triangles', 'triangle', 'tris', 'tri', 'wireframe', 'wire'].includes(rawMode) ? 'triangles'
+              : ['off', 'none', 'normal', 'pbr'].includes(rawMode) ? 'off' : null;
+            if (!mode) throw new Error('Use: meshlet view <off|clusters|triangles>.');
+            const s = mc.setSettings({ debugView: mode });
+            printCmd(`Meshlet visualization set to ${s.debugView.toUpperCase()}.`, 'ok');
             return;
           }
           if (sub === 'rebuild') {
