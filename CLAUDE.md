@@ -51,5 +51,5 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
 ### 4. Physical Sky & Time-of-Day (`view3d.js`)
 - `skyFor()` builds `1024×512` maps in `sky_worker.js`; `prewarmPhysicalSkies()` pre-warms `day`, `golden`, and `dawn` in the background after 3D init.
 - `nightEnvCache` caches Night PMREM and `horizon()` avoids synchronous `readRenderTargetPixels` stalls.
-- Street-lamp `SpotLight`s stay visible at intensity 0 by day (`lampLevel`): hiding them changes the light count and rebuilds every shader on a time switch.
+- Street-lamp `SpotLight`s are hidden by day (keeping them costs ~25% frame time); `prewarmLampShaders()` compiles the night (lamps-on) shaders by day in the background, again whenever `renderer.info.programs` changes, only after 1.5 s without input (`lastInput`) so orbiting never compiles.
 - Shadows: three r186 removed `PCFSoftShadowMap` — use `PCFShadowMap` (softness = `shadow.radius`). With `sunCascades` the sun must not cast its own shadow. Light panel `#shadowQuality` (`LIGHT.shadowQ`: low/medium/high/ultra) calls `sunCascades.setQuality(sizes, radius)`.

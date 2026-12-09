@@ -674,20 +674,24 @@ function ensureNightEnv(){
   if(!nightEnvCache && pmrem){ envScene.background = nightSky(); nightEnvCache = pmrem.fromScene(envScene, 0, 1, 10000); }
   return nightEnvCache;
 }
-// The street lamps' spotlights are hidden by day; showing them changes the scene's number of lights,
-// and three.js then builds every material's shader again at the first night frame (the freeze when
-// switching to night or dawn). Built here ahead, in the background, for the picture the view draws
-// into (the composer's), with the lamps shown for that moment only; the shaders are kept per material.
-let lampShadersWarm = null;
+// The street lamps' spotlights are hidden by day (no cost in the day's shading); showing them
+// changes the scene's number of lights, and three.js then builds every material's shader again (the
+// freeze when switching to night or dawn). Built ahead, by day, in the background, for the picture
+// the view draws into (the composer's), with the lamps shown for that moment only; the shaders are
+// kept per material. Done again whenever new shaders appear by day (objects, plants or a scene
+// loaded after the lamps), so a switch to night or dawn does not have to build them.
+let lampShadersWarm = null, lampWarmPrograms = -1;
 function prewarmLampShaders(){
-  if(!lamps || !renderer?.compileAsync || lampShadersWarm === lamps) return;
-  if(lamps.pool.some(s => s.visible)) { lampShadersWarm = lamps; return; }   // lit now: already built
+  if(!lamps || !renderer?.compileAsync) return;
+  const programs = () => renderer.info?.programs?.length ?? 0;
+  if(lampShadersWarm === lamps && lampWarmPrograms === programs()) return;
+  if(lamps.pool.some(s => s.visible)) return;                         // lit now: built as drawn
   lampShadersWarm = lamps;
   const keep = renderer.getRenderTarget();
   lamps.pool.forEach(s => s.visible = true);
   try{ if(composer?.readBuffer) renderer.setRenderTarget(composer.readBuffer); renderer.compileAsync(scene, camera).catch(() => {}); }
   catch(_){}
-  finally{ lamps.pool.forEach(s => s.visible = false); renderer.setRenderTarget(keep); }
+  finally{ lamps.pool.forEach(s => s.visible = false); renderer.setRenderTarget(keep); lampWarmPrograms = programs(); }
 }
 
 function horizon(){
@@ -807,7 +811,7 @@ function fitShadow(){
   const bias = shadowBias(texel, sc.far - sc.near); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
   if(sunCascades){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
-    if(++cascadeFrame % 30 === 0) sunCascades.patchScene();
+    if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
     sunCascades.update();
     // Moving cars and people: their shadows move every frame.
     if(trafficPanel?.traffic?.settings?.enabled) sunCascades.redrawAll();
@@ -1180,9 +1184,7 @@ function lampLevel(level){
   lamps.glows.material.color.copy(c);
   lamps.glows.material.opacity = Math.min(0.3 * level, 0.9);
   lamps.glows.visible = level > 0;
-  // the lights stay in the scene at 0 by day: hiding them changes the number of lights, and three.js
-  // then builds every shader again (main, reflection and shadow passes): the freeze on a time switch
-  for(const s of lamps.pool){ s.visible = true; s.color.copy(c); s.intensity = LAMP.candela * level; }
+  for(const s of lamps.pool){ s.visible = level > 0; s.color.copy(c); s.intensity = LAMP.candela * level; }
 }
 
 function assignPool(){
@@ -2423,7 +2425,8 @@ const ACC = createAccumulator(THREE, { frames: 16 });
 let accDirty = true;
 const trafficOn = () => !!trafficPanel?.traffic?.settings?.enabled;
 // anything done in the page starts the averaging again (sliders, the time of day, a click…)
-for(const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown', 'keyup', 'input', 'change']) addEventListener(type, () => { accDirty = true; }, true);
+let lastInput = 0;
+for(const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown', 'keyup', 'input', 'change']) addEventListener(type, () => { accDirty = true; lastInput = performance.now(); }, true);
 
 // ----------------------------------------------------------------- photo health
 // Is there any light in the photo? On some graphics cards the path tracer can come out
