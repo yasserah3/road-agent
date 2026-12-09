@@ -467,6 +467,14 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
       ent.mesh.material = ent.origMaterial;
       ent.origMaterial = null;
     }
+    if (ent.sharedMeshes?.length) {
+      for (const sm of ent.sharedMeshes) {
+        if (sm.origMaterial && sm.mesh) {
+          sm.mesh.material = sm.origMaterial;
+          sm.origMaterial = null;
+        }
+      }
+    }
     ent.geo.setIndex(ent.origIndex);
     if (ent.origGroups?.length) {
       ent.geo.groups = ent.origGroups.map(g => ({ ...g }));
@@ -544,8 +552,12 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     let sliceStart = performance.now();
     for (const { mesh, geo } of candidates) {
       if (isCancelled()) return getStats();
-      if (seenGeos.has(geo)) continue;
-      seenGeos.set(geo, mesh);
+      const existing = seenGeos.get(geo);
+      if (existing) {
+        if (existing !== true) existing.sharedMeshes.push({ mesh, origMaterial: null });
+        continue;
+      }
+      seenGeos.set(geo, true);
 
       if (performance.now() - sliceStart > 8) {
         await yieldFrame();
@@ -553,69 +565,85 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         sliceStart = performance.now();
       }
 
-      const posAttr = geo.attributes.position;
-      const posArr = posAttr.array instanceof Float32Array
-        ? posAttr.array
-        : Float32Array.from(posAttr.array);
+      try {
+        const posAttr = geo.attributes.position;
+        if (!posAttr || posAttr.count < 3) continue;
+        let posArr;
+        if (!posAttr.isInterleavedBufferAttribute && posAttr.array instanceof Float32Array && posAttr.array.length === posAttr.count * 3) {
+          posArr = posAttr.array;
+        } else {
+          posArr = new Float32Array(posAttr.count * 3);
+          for (let i = 0; i < posAttr.count; i++) {
+            posArr[i * 3] = posAttr.getX(i);
+            posArr[i * 3 + 1] = posAttr.getY(i);
+            posArr[i * 3 + 2] = posAttr.getZ(i);
+          }
+        }
 
-      let origIndex = geo.index;
-      let fullIndices;
-      if (origIndex) {
-        fullIndices = origIndex.array instanceof Uint32Array
-          ? origIndex.array
-          : Uint32Array.from(origIndex.array);
-      } else {
-        fullIndices = new Uint32Array(posAttr.count);
-        for (let i = 0; i < posAttr.count; i++) fullIndices[i] = i;
-        origIndex = new THREE.BufferAttribute(fullIndices, 1);
-        geo.setIndex(origIndex);
+        let origIndex = geo.index;
+        let fullIndices;
+        if (origIndex) {
+          fullIndices = origIndex.array instanceof Uint32Array
+            ? origIndex.array
+            : Uint32Array.from(origIndex.array);
+        } else {
+          fullIndices = new Uint32Array(posAttr.count);
+          for (let i = 0; i < posAttr.count; i++) fullIndices[i] = i;
+          origIndex = new THREE.BufferAttribute(fullIndices, 1);
+          geo.setIndex(origIndex);
+        }
+
+        const origGroups = geo.groups?.length ? geo.groups.map(g => ({ ...g })) : [];
+        const groupsToBuild = origGroups.length
+          ? origGroups
+          : [{ start: 0, count: fullIndices.length, materialIndex: 0 }];
+
+        const parts = [];
+        let maxActiveIndices = 0;
+        for (const grp of groupsToBuild) {
+          const end = Math.min(fullIndices.length, grp.start + grp.count);
+          if (end - grp.start < 3) continue;
+          const slice = fullIndices.subarray(grp.start, end);
+          const clusters = await buildGroupDAG(posArr, slice, settings.clusterTriangles, settings.maxLevels, isCancelled);
+          if (!clusters || isCancelled()) return getStats();
+          totalClusters += clusters.length;
+          let leafSum = 0;
+          for (const c of clusters) if (c.level === 0) leafSum += c.indices.length;
+          maxActiveIndices += Math.max(leafSum, slice.length);
+          parts.push({ materialIndex: grp.materialIndex ?? 0, clusters });
+        }
+
+        if (!parts.length) continue;
+
+        const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
+        const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
+        const activeAttr = new THREE.BufferAttribute(activeArr, 1);
+        activeAttr.setUsage(THREE.DynamicDrawUsage);
+
+        const mats = [].concat(mesh.material || []);
+        const isDoubleSide = mats.some(m => m?.side === THREE.DoubleSide);
+
+        const ent = {
+          mesh,
+          sharedMeshes: [],
+          geo,
+          origIndex,
+          origGroups,
+          activeAttr,
+          activeArr,
+          isDoubleSide,
+          parts,
+          fullTris: (fullIndices.length / 3) | 0,
+        };
+        entries.push(ent);
+        seenGeos.set(geo, ent);
+
+        stats.meshletizedMeshes = entries.length;
+        stats.totalClusters = totalClusters;
+        forceCut = true;
+      } catch (err) {
+        console.warn('[meshlet] skipped mesh:', mesh?.name || '', err);
       }
-
-      const origGroups = geo.groups?.length ? geo.groups.map(g => ({ ...g })) : [];
-      const groupsToBuild = origGroups.length
-        ? origGroups
-        : [{ start: 0, count: fullIndices.length, materialIndex: 0 }];
-
-      const parts = [];
-      let maxActiveIndices = 0;
-      for (const grp of groupsToBuild) {
-        const end = Math.min(fullIndices.length, grp.start + grp.count);
-        if (end - grp.start < 3) continue;
-        const slice = fullIndices.subarray(grp.start, end);
-        const clusters = await buildGroupDAG(posArr, slice, settings.clusterTriangles, settings.maxLevels, isCancelled);
-        if (!clusters || isCancelled()) return getStats();
-        totalClusters += clusters.length;
-        let leafSum = 0;
-        for (const c of clusters) if (c.level === 0) leafSum += c.indices.length;
-        maxActiveIndices += Math.max(leafSum, slice.length);
-        parts.push({ materialIndex: grp.materialIndex ?? 0, clusters });
-      }
-
-      if (!parts.length) continue;
-
-      const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
-      const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
-      const activeAttr = new THREE.BufferAttribute(activeArr, 1);
-      activeAttr.setUsage(THREE.DynamicDrawUsage);
-
-      const mats = [].concat(mesh.material || []);
-      const isDoubleSide = mats.some(m => m?.side === THREE.DoubleSide);
-
-      entries.push({
-        mesh,
-        geo,
-        origIndex,
-        origGroups,
-        activeAttr,
-        activeArr,
-        isDoubleSide,
-        parts,
-        fullTris: (fullIndices.length / 3) | 0,
-      });
-
-      stats.meshletizedMeshes = entries.length;
-      stats.totalClusters = totalClusters;
-      forceCut = true;
     }
 
     if (isCancelled()) return getStats();
@@ -685,8 +713,15 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
       const newGroups = [];
 
       if (debugMode) {
+        const debugMats = getDebugMaterials(debugMode);
         if (!ent.origMaterial) ent.origMaterial = mesh.material;
-        mesh.material = getDebugMaterials(debugMode);
+        mesh.material = debugMats;
+        if (ent.sharedMeshes?.length) {
+          for (const sm of ent.sharedMeshes) {
+            if (!sm.origMaterial) sm.origMaterial = sm.mesh.material;
+            sm.mesh.material = debugMats;
+          }
+        }
         const buckets = Array.from({ length: DEBUG_COLORS.length }, () => []);
         const isTriMode = debugMode === 'triangles';
         let triCounter = 0;
@@ -755,6 +790,14 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         if (ent.origMaterial) {
           mesh.material = ent.origMaterial;
           ent.origMaterial = null;
+        }
+        if (ent.sharedMeshes?.length) {
+          for (const sm of ent.sharedMeshes) {
+            if (sm.origMaterial) {
+              sm.mesh.material = sm.origMaterial;
+              sm.origMaterial = null;
+            }
+          }
         }
         for (const part of parts) {
           const grpStart = writeOff;
