@@ -6,6 +6,8 @@
   const doc = document;
   const STORAGE_KEY = 'rta.shortcuts.v1';
 
+  // Selected decals take the scene's editing shortcuts, as any other object (decals-3d.js)
+  const decals = () => (window.rtaDecalsAPI?.hasSelection?.() ? window.rtaDecalsAPI : null);
   const ACTIONS = [
     // Selection & Transform Tools
     { id: 'tool.select', cat: 'Selection & Transform', label: 'Select tool', run: () => window.setSceneTransformMode?.('select') },
@@ -48,13 +50,13 @@
     },
 
     // Scene & Editing
-    { id: 'scene.duplicate', cat: 'Scene & Editing', label: 'Duplicate selected', run: () => window.rtaSceneAPI?.duplicateSelected?.() },
-    { id: 'scene.duplicate_instance', cat: 'Scene & Editing', label: 'Duplicate selected (Instance)', run: () => window.rtaSceneAPI?.duplicateSelected?.([3, 0, 3], { instance: true }) },
-    { id: 'scene.delete', cat: 'Scene & Editing', label: 'Delete selected', run: () => window.rtaSceneAPI?.removeSelected?.() },
-    { id: 'scene.select_all', cat: 'Scene & Editing', label: 'Select all (visible in viewport)', run: () => { const ids = window.rtaSceneAPI?.selectAll?.() || []; window.highlightSceneLayers?.(ids); } },
-    { id: 'scene.invert_sel', cat: 'Scene & Editing', label: 'Invert selection', run: () => { const ids = window.rtaSceneAPI?.invertSelection?.() || []; window.highlightSceneLayers?.(ids); } },
-    { id: 'scene.hide_sel', cat: 'Scene & Editing', label: 'Hide selected', run: () => window.rtaSceneAPI?.hideSelected?.() },
-    { id: 'scene.unhide_all', cat: 'Scene & Editing', label: 'Unhide all', run: () => window.rtaSceneAPI?.unhideAll?.() },
+    { id: 'scene.duplicate', cat: 'Scene & Editing', label: 'Duplicate selected', run: () => { if (decals()) return decals().duplicateSelected(); window.rtaSceneAPI?.duplicateSelected?.(); } },
+    { id: 'scene.duplicate_instance', cat: 'Scene & Editing', label: 'Duplicate selected (Instance)', run: () => { if (decals()) return decals().duplicateSelected(); window.rtaSceneAPI?.duplicateSelected?.([3, 0, 3], { instance: true }); } },
+    { id: 'scene.delete', cat: 'Scene & Editing', label: 'Delete selected', run: () => { if (decals()) return decals().deleteSelected(); window.rtaSceneAPI?.removeSelected?.(); } },
+    { id: 'scene.select_all', cat: 'Scene & Editing', label: 'Select all (visible in viewport)', run: () => { if (decals()) return decals().selectAll(); const ids = window.rtaSceneAPI?.selectAll?.() || []; window.highlightSceneLayers?.(ids); } },
+    { id: 'scene.invert_sel', cat: 'Scene & Editing', label: 'Invert selection', run: () => { if (decals()) return decals().invertSelection(); const ids = window.rtaSceneAPI?.invertSelection?.() || []; window.highlightSceneLayers?.(ids); } },
+    { id: 'scene.hide_sel', cat: 'Scene & Editing', label: 'Hide selected', run: () => { if (decals()) return decals().hideSelected(); window.rtaSceneAPI?.hideSelected?.(); } },
+    { id: 'scene.unhide_all', cat: 'Scene & Editing', label: 'Unhide all', run: () => { window.rtaDecalsAPI?.unhideAll?.(); window.rtaSceneAPI?.unhideAll?.(); } },
     {
       id: 'scene.isolate_toggle',
       cat: 'Scene & Editing',
@@ -70,13 +72,13 @@
       label: 'Exit isolate mode / Clear selection',
       run: () => {
         if (window.rtaIsIsolated?.()) window.rtaExitIsolateMode?.();
-        else window.rtaSceneAPI?.clearSelection?.();
+        else { decals()?.clearSelection(); window.rtaSceneAPI?.clearSelection?.(); }
       },
     },
     { id: 'scene.undo', cat: 'Scene & Editing', label: 'Undo last action', run: () => window.__rtaUndo?.undo?.() },
 
     // Viewport & Camera
-    { id: 'view.frame', cat: 'Viewport & Camera', label: 'Frame selected / scene', run: () => window.rtaRunConsoleCommand?.('frame') },
+    { id: 'view.frame', cat: 'Viewport & Camera', label: 'Frame selected / scene', run: () => { if (decals()?.frameSelected()) return; window.rtaRunConsoleCommand?.('frame'); } },
     { id: 'view.top', cat: 'Viewport & Camera', label: 'Top view (Orthographic)', run: () => window.focus3DCameraView?.('top') },
     { id: 'view.front', cat: 'Viewport & Camera', label: 'Front view (Orthographic)', run: () => window.focus3DCameraView?.('front') },
     { id: 'view.right', cat: 'Viewport & Camera', label: 'Right view (Orthographic)', run: () => window.focus3DCameraView?.('right') },
