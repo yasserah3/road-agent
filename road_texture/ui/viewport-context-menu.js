@@ -215,6 +215,17 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
         disabled: !layerSelIds.length,
         action: () => api.duplicateSelected(),
       });
+      // objects that share their object with others (linked instances, copies): give them their own
+      const sharedIds = layerSelIds.filter(id => {
+        const l = layers.find(x => x.id === id);
+        return l && layers.filter(x => x.object_id === l.object_id).length > 1;
+      });
+      items.push({
+        icon: '◇',
+        label: 'Make unique',
+        disabled: !sharedIds.length || typeof api.makeSelectedUnique !== 'function',
+        action: () => api.makeSelectedUnique(),
+      });
       items.push({
         icon: '⇄',
         label: 'Mirror',

@@ -5164,6 +5164,27 @@ window.viewBuildingFloor=async(layerId,number)=>{
 window.sceneObjectRoot=oid=>{let root=null;world?.traverse(n=>{if(!root&&n.userData?.road_object?.object_id===oid)root=n;});return root;};
 window.applySceneMaterialValues=change=>{if(!world)return false;const changed=applyOriginalMaterialValues(THREE,world,change);if(changed){reflectionProbeEditor?.refresh();dropBakes();}return changed>0;};
 const loadingSceneLayers=new Set();
+// Make unique (imported-scene-editor.js): the layer's live meshes stop sharing geometry and materials
+// with the layers they were copied from, and point at the layer's own object
+window.makeSceneLayerUnique=(lid,objectId,object)=>{
+ for(const doc of [importedScene,roadObjects?.doc]){
+  for(const arr of [doc?.items,doc?.layers]){const l=(arr||[]).find(x=>x.id===lid);if(l){l.object_id=objectId;if(object&&arr===doc.layers)l.object=object;delete l.instance_of;delete l.is_instance;}}
+ }
+ let n=0;
+ for(const r of [world,roadObjects?.root].filter(Boolean))r.traverse(node=>{
+  const ro=node.userData?.road_object;
+  if(ro?.copy_id!==lid)return;
+  ro.object_id=objectId;
+  node.traverse(m=>{
+   if(!m.isMesh)return;
+   if(m.geometry)m.geometry=m.geometry.clone();
+   if(m.material)m.material=Array.isArray(m.material)?m.material.map(x=>x.clone()):m.material.clone();
+  });
+  n++;
+ });
+ if(n){accDirty=true;window.highlightSceneLayers?.(importedSceneUI?.selectedIds||[]);}
+ return n;
+};
 window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  if(!world||!layer)return false;
  let targetRoot=roadShown()?roadObjects.root:world;
