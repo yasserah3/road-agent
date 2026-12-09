@@ -5606,6 +5606,12 @@ function renderBlenderSelectionOutline(){
   src.updateWorldMatrix(true,false);
   child.matrix.copy(src.matrixWorld);
   child.matrixWorldNeedsUpdate=true;
+  if(child.userData._syncCount){
+   // array copies: the levels of detail change their counts as the camera moves
+   let v=src.visible&&src.count>0;
+   for(let p=src.parent;v&&p;p=p.parent)v=p.visible&&(p.parent||p===scene);
+   child.count=src.count;child.visible=!!v;
+  }
  }
  for(const dot of outlineDotsScene.children){
   const src=dot.userData?._outlineSrc;
@@ -5670,6 +5676,7 @@ window.highlightSceneLayers=(ids=[])=>{
   selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;
  }
  ensureBlenderOutlinePipeline();
+ clearFoliageOutline();
  while(outlineMaskScene.children.length)outlineMaskScene.remove(outlineMaskScene.children[0]);
  while(outlineDotsScene.children.length){
   const d=outlineDotsScene.children[0];
@@ -5724,12 +5731,44 @@ function showFoliageSelectionBox(entry){
   selectionHighlightGroup.traverse(c=>{c.geometry?.dispose();c.material?.dispose();});
   selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;
  }
- if(!entry||!scene)return;
- const b=plants?.fieldWorldBounds?.(entry);
- if(!b||b.isEmpty())return;
- const g=new THREE.Group();g.name='_selectionHelpers';
- const h=new THREE.Box3Helper(b,0x4ade80);h.renderOrder=20;g.add(h);
- scene.add(g);selectionHighlightGroup=g;
+ clearFoliageOutline();
+ if(!entry||!scene||!entry.field?.group)return;
+ // every copy of the array gets the same blue silhouette as a selected layer: the mask meshes share
+ // the field's instance matrices (counts are synced each frame in renderBlenderSelectionOutline)
+ ensureBlenderOutlinePipeline();
+ const mats=new Map();
+ const maskFor=src=>{
+  if(mats.has(src))return mats.get(src);
+  let mm=maskMatActive;
+  if(src?.userData?.impostor&&src.onBeforeCompile){
+   // far copies are camera-facing cards: the mask turns and cuts out like them
+   mm=new THREE.MeshLambertMaterial({map:src.map||null,color:0x000000,emissive:0xff0000,alphaTest:src.alphaTest||0.4,side:THREE.DoubleSide,depthTest:false,depthWrite:false,toneMapped:false});
+   mm.onBeforeCompile=src.onBeforeCompile;
+   const key=src.customProgramCacheKey?.()||'imp';mm.customProgramCacheKey=()=>key+'-outline-mask';
+   foliageOutlineMats.push(mm);
+  }else if(src?.map&&src.alphaTest>0){
+   // leaf cards: cut out by the texture's alpha, kept pure red for the mask
+   mm=new THREE.MeshBasicMaterial({color:0xff0000,map:src.map,alphaTest:src.alphaTest,side:THREE.DoubleSide,depthTest:false,depthWrite:false,toneMapped:false});
+   mm.onBeforeCompile=sh=>{sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>','#ifdef USE_MAP\n diffuseColor.a *= texture2D( map, vMapUv ).a;\n#endif');};
+   mm.customProgramCacheKey=()=>'rta-outline-mask-alpha';
+   foliageOutlineMats.push(mm);
+  }
+  mats.set(src,mm);return mm;
+ };
+ entry.field.group.traverse(m=>{
+  if(!m.isInstancedMesh||!m.geometry)return;
+  const om=new THREE.InstancedMesh(m.geometry,maskFor(Array.isArray(m.material)?m.material[0]:m.material),1);
+  om.instanceMatrix=m.instanceMatrix;om.count=m.count;
+  om.matrixAutoUpdate=false;m.updateWorldMatrix(true,false);om.matrix.copy(m.matrixWorld);
+  om.renderOrder=2;om.frustumCulled=false;
+  om.userData._outlineSrc=m;om.userData._syncCount=true;om.userData._foliageOutline=true;
+  outlineMaskScene.add(om);
+ });
+}
+const foliageOutlineMats=[];
+function clearFoliageOutline(){
+ if(outlineMaskScene)for(const c of [...outlineMaskScene.children])if(c.userData?._foliageOutline)outlineMaskScene.remove(c);
+ for(const m of foliageOutlineMats.splice(0))m.dispose();
 }
 function syncSceneGizmoAxes(tc){
  if(!tc)return;
