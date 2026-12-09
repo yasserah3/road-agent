@@ -4380,7 +4380,34 @@ $('#gndColour').addEventListener('input', () => { GROUND.colour = $('#gndColour'
 $('#btnGndReset').addEventListener('click', () => { Object.assign(GROUND, GROUND_DEFAULT); showGround(); groundChanged(); });
 // the Look panel: a change shows at once, in the live view and the photo alike (no new render)
 const currentSkyContext = () => SKY.id === 'physical' ? ('physical:' + (time === 'hdri' ? 'day' : (time || 'day'))) : ('hdri:' + SKY.id);
-const lookApi = lookPanel(look, () => { if(bloomFrom) setBloom(...bloomFrom); }, currentSkyContext);
+// the sky, time of day, sky rotation and strength and the clouds: kept with a saved look, put back with it
+const lookScene = {
+  get: () => ({ sky: SKY.id, time: SKY.id === 'physical' ? (time === 'hdri' ? 'day' : time) : 'hdri',
+    skyRotation: SKY.rotation, skyStrength: SKY.strength,
+    cloudsOn: !!CLOUDS.enabled, cloudsHeight: CLOUDS.height, cloudsDensity: CLOUDS.density, cloudsSpeed: CLOUDS.speed }),
+  set: async (s, { keepSky = false } = {}) => {
+    if(!s || typeof s !== 'object') return;
+    if(Number.isFinite(s.skyRotation)) SKY.rotation = THREE.MathUtils.clamp(s.skyRotation, 0, 359);
+    if(Number.isFinite(s.skyStrength)) SKY.strength = THREE.MathUtils.clamp(s.skyStrength, -3, 3);
+    saveSky();
+    if(typeof s.cloudsOn === 'boolean') CLOUDS.enabled = s.cloudsOn;
+    for(const [k, f] of [['cloudsHeight', 'height'], ['cloudsDensity', 'density'], ['cloudsSpeed', 'speed']]) if(Number.isFinite(s[k])) CLOUDS[f] = s[k];
+    saveClouds(); showClouds();
+    if(!keepSky){
+      await skiesReady;
+      if(s.sky === 'physical' && document.querySelector(`[data-time3d="${s.time}"]`)){
+        if(SKY.id !== 'physical'){ SKY.id = 'physical'; saveSky(); hdriLoading = null; }
+        if(renderer) setTime(s.time); else time = s.time;
+      }else if(typeof s.sky === 'string' && s.sky !== 'physical' && skyList.some(e => e.id === s.sky) && (s.sky !== SKY.id || time !== 'hdri')){
+        await useSky(s.sky);
+      }
+    }
+    showSky();
+    if(photo && photo.on) stopPhoto();
+    if(renderer) hdriChanged();
+  },
+};
+const lookApi = lookPanel(look, () => { if(bloomFrom) setBloom(...bloomFrom); }, currentSkyContext, lookScene);
 // its depth of field: kept in this browser; the photo is traced again with a new setting
 // the slider: f/0.005 to f/22 evenly in stops (below f/1, more than a real lens: a whole street
 // looks like a model, the miniature look)
