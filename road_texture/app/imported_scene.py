@@ -617,6 +617,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 doc=load(sid)
                 ids=list(payload.get('ids') or [])
                 off=payload.get('offset') or [3.0,0.0,3.0]
+                is_instance=bool(payload.get('instance'))
                 if not isinstance(off,list) or len(off)!=3:off=[3.0,0.0,3.0]
                 dx,dy,dz=float(off[0]),float(off[1]),float(off[2])
                 active_lv=get_level(doc)
@@ -627,7 +628,14 @@ def register(app,work,objects,lock,meta_for,mem=None):
                         if src is None:continue
                         dup=json.loads(json.dumps(src))
                         dup['id']=uid()
-                        dup['name']=(str(src.get('name') or 'Object')+' (Copy)')[:160]
+                        suffix=' (Instance)' if is_instance else ' (Copy)'
+                        dup['name']=(str(src.get('name') or 'Object')+suffix)[:160]
+                        if is_instance:
+                            dup['instance_of']=src.get('instance_of') or src['id']
+                            dup['is_instance']=True
+                        else:
+                            dup.pop('instance_of',None)
+                            dup.pop('is_instance',None)
                         p=list(src.get('position') or [0,0,0])
                         dup['position']=[float(p[0])+dx,float(p[1])+dy,float(p[2])+dz]
                         doc['items'].append(dup)
@@ -640,10 +648,15 @@ def register(app,work,objects,lock,meta_for,mem=None):
                         ov=json.loads(json.dumps(inst.get('overrides') or {}))
                         p=list(ov.get('position',src.get('position') or [0,0,0]))
                         ov['position']=[float(p[0])+dx,float(p[1])+dy,float(p[2])+dz]
-                        ov['name']=(str(ov.get('name',src.get('name') or 'Object'))+' (Copy)')[:160]
+                        suffix=' (Instance)' if is_instance else ' (Copy)'
+                        ov['name']=(str(ov.get('name',src.get('name') or 'Object'))+suffix)[:160]
                         new_inst={'id':uid(),'source_id':src['id'],'object_id':src['object_id'],'overrides':ov}
+                        if is_instance:new_inst['is_instance']=True
                         active_lv.setdefault('instances',[]).append(new_inst)
                         merged={**src,**ov,'id':new_inst['id'],'source_id':src['id'],'object_id':src['object_id']}
+                        if is_instance:
+                            merged['instance_of']=src['id']
+                            merged['is_instance']=True
                         created.append({**merged,'object':{'id':src['object_id'],**(meta_for(src['object_id']) or {})}})
                 if not created:raise ValueError('No matching objects found to duplicate.')
                 doc['revision']+=1

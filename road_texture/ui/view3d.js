@@ -5165,15 +5165,31 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  if(layer.visible&&layer.object_id&&!loadingSceneLayers.has(layer.id)){
   loadingSceneLayers.add(layer.id);
   try{
-   const gltf=await new GLTFLoader().loadAsync('/api/objects/'+layer.object_id+'/materials/model?revision='+Date.now());
-   await loadRelief(gltf);
-   const wrapper=new THREE.Group();wrapper.name=layer.name||'Scene object';
+   let wrapper=null;
+   if(opts?.sourceLayerId){
+    let srcWrap=null;
+    targetRoot.traverse(o=>{if(!srcWrap&&o.userData?.road_object?.copy_id===opts.sourceLayerId)srcWrap=o;});
+    if(srcWrap){
+     wrapper=srcWrap.clone(true);
+     if(!opts.instance){
+      wrapper.traverse(m=>{if(m.isMesh&&m.material){m.material=Array.isArray(m.material)?m.material.map(x=>x.clone()):m.material.clone();}});
+     }
+    }
+   }
+   if(!wrapper){
+    const gltf=await new GLTFLoader().loadAsync('/api/objects/'+layer.object_id+'/materials/model?revision='+Date.now());
+    await loadRelief(gltf);
+    wrapper=new THREE.Group();
+    const q0=sceneLayerQuat(layer),k0=Number(layer.scale)||1;
+    const sx0=layer.mirror_x?-k0:k0,sz0=layer.mirror_z?-k0:k0;
+    gltf.scene.position.fromArray(layer.position||[0,0,0]);
+    gltf.scene.quaternion.copy(q0);
+    gltf.scene.scale.set(sx0,k0,sz0);
+    wrapper.add(gltf.scene);
+   }
+   wrapper.name=layer.name||'Scene object';
    const q=sceneLayerQuat(layer),k=Number(layer.scale)||1;
    const sx=layer.mirror_x?-k:k,sz=layer.mirror_z?-k:k;
-   gltf.scene.position.fromArray(layer.position||[0,0,0]);
-   gltf.scene.quaternion.copy(q);
-   gltf.scene.scale.set(sx,k,sz);
-   wrapper.add(gltf.scene);
    wrapper.userData.road_object={
     id:layer.object_id+':'+layer.id,object_id:layer.object_id,copy_id:layer.id,name:layer.name,
     kind:layer.role==='building'?'building':'object',scene_role:layer.role,object_group:layer.object_group||'',
@@ -5557,8 +5573,10 @@ function ensureSceneTransformControls(){
  sceneTransformControls=new TransformControls(camera,renderer.domElement);
  sceneTransformControls.setSpace(transformSettings.space);
  const helper=sceneTransformControls.getHelper();helper.name='_sceneTransformGizmo';helper.userData.rta_runtime=true;scene.add(helper);
+ let lastGizmoMods={shift:false,alt:false};
+ renderer.domElement.addEventListener('pointerdown',ev=>{lastGizmoMods={shift:!!ev.shiftKey,alt:!!ev.altKey};},true);
  transformSettings.subscribe(()=>{if(!sceneTransformControls?.dragging)window.syncSceneTransformGizmo?.();});
- sceneTransformControls.addEventListener('dragging-changed',e=>{
+ sceneTransformControls.addEventListener('dragging-changed',async e=>{
   if(controls)controls.enabled=!e.value;
   const sceneDoc=activeSceneDoc();
   if(e.value){
@@ -5581,23 +5599,91 @@ function ensureSceneTransformControls(){
    }else{
     const ids=selIds.length?selIds:(selOne?[selOne]:[]);
     const snaps=[];
-    for(const id of ids){
-     const lyr=sceneDoc?.layers?.find(l=>l.id===id);
-     if(lyr){
-      const pos=[...(lyr.position||[0,0,0])];
-      const ownCenter=window.getSceneLayerVisualCenter(id)||pos;
-      const rotDeg=Number(lyr.rotation_deg)||0;
-      const rotXDeg=Number(lyr.rotation_x_deg)||0;
-      const rotZDeg=Number(lyr.rotation_z_deg)||0;
-      const origQuat=sceneLayerQuat(lyr);
-      snaps.push({id,position:pos,ownCenter,rotation_deg:rotDeg,rotation_x_deg:rotXDeg,rotation_z_deg:rotZDeg,origQuat,origQuatInv:origQuat.clone().invert(),scale:Number(lyr.scale)||1});
+    let dupJob=null;
+    const wantsDup=lastGizmoMods.shift&&!roadShown()&&ids.length>0&&typeof importedSceneUI.duplicateSelectedItems==='function';
+    if(wantsDup&&sceneDoc?.layers){
+     const targetRoot=world;
+     const isInst=!!lastGizmoMods.alt;
+     const tmpLayers=[];
+     const wrappers=[];
+     const promise=importedSceneUI.duplicateSelectedItems([0,0,0],{instance:isInst,select:false,skipSpawn:true});
+     for(let i=0;i<ids.length;i++){
+      const srcId=ids[i],srcLyr=sceneDoc.layers.find(l=>l.id===srcId);
+      if(!srcLyr)continue;
+      let srcWrap=null;
+      targetRoot?.traverse?.(o=>{if(!srcWrap&&o.userData?.road_object?.copy_id===srcId)srcWrap=o;});
+      const tmpId='__dup_tmp_'+Date.now()+'_'+i;
+      const tmpLyr=JSON.parse(JSON.stringify(srcLyr));
+      tmpLyr.id=tmpId;tmpLyr._isDupTmp=true;
+      sceneDoc.layers.push(tmpLyr);
+      tmpLayers.push(tmpLyr);
+      if(srcWrap&&targetRoot){
+       const cloneWrap=srcWrap.clone(true);
+       if(!isInst){
+        cloneWrap.traverse(m=>{if(m.isMesh&&m.material){m.material=Array.isArray(m.material)?m.material.map(x=>x.clone()):m.material.clone();}});
+       }
+       cloneWrap.userData.road_object={...(srcWrap.userData.road_object||{}),copy_id:tmpId};
+       if(srcWrap.userData._baseLocalMatrix)cloneWrap.userData._baseLocalMatrix=srcWrap.userData._baseLocalMatrix.clone();
+       if(srcWrap.userData._basePose)cloneWrap.userData._basePose={...srcWrap.userData._basePose,position:[...(srcWrap.userData._basePose.position||[0,0,0])]};
+       targetRoot.add(cloneWrap);
+       wrappers.push(cloneWrap);
+      }else{
+       wrappers.push(null);
+      }
+      const pos=[...(tmpLyr.position||[0,0,0])];
+      const ownCenter=window.getSceneLayerVisualCenter(srcId)||pos;
+      const rotDeg=Number(tmpLyr.rotation_deg)||0,rotXDeg=Number(tmpLyr.rotation_x_deg)||0,rotZDeg=Number(tmpLyr.rotation_z_deg)||0;
+      const origQuat=sceneLayerQuat(tmpLyr);
+      snaps.push({id:tmpId,position:pos,ownCenter,rotation_deg:rotDeg,rotation_x_deg:rotXDeg,rotation_z_deg:rotZDeg,origQuat,origQuatInv:origQuat.clone().invert(),scale:Number(tmpLyr.scale)||1});
+     }
+     if(snaps.length)dupJob={promise,tmpLayers,wrappers,isInstance:isInst,targetRoot};
+    }else{
+     for(const id of ids){
+      const lyr=sceneDoc?.layers?.find(l=>l.id===id);
+      if(lyr){
+       const pos=[...(lyr.position||[0,0,0])];
+       const ownCenter=window.getSceneLayerVisualCenter(id)||pos;
+       const rotDeg=Number(lyr.rotation_deg)||0;
+       const rotXDeg=Number(lyr.rotation_x_deg)||0;
+       const rotZDeg=Number(lyr.rotation_z_deg)||0;
+       const origQuat=sceneLayerQuat(lyr);
+       snaps.push({id,position:pos,ownCenter,rotation_deg:rotDeg,rotation_x_deg:rotXDeg,rotation_z_deg:rotZDeg,origQuat,origQuatInv:origQuat.clone().invert(),scale:Number(lyr.scale)||1});
+      }
      }
     }
-    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,proxyPos:sceneGizmoProxy.position.clone(),proxyQuat:startQuat,proxyQuatInv:startQuatInv,proxyScale:sceneGizmoProxy.scale.clone(),dragSpace,dragPivot};
+    if(snaps.length)sceneGizmoDrag={kind:'layers',snaps,dupJob,proxyPos:sceneGizmoProxy.position.clone(),proxyQuat:startQuat,proxyQuatInv:startQuatInv,proxyScale:sceneGizmoProxy.scale.clone(),dragSpace,dragPivot};
    }
   }else if(sceneGizmoDrag){
    const d=sceneGizmoDrag;sceneGizmoDrag=null;
-   if(d.kind==='layers'){
+   if(d.kind==='layers'&&d.dupJob){
+    const {promise,tmpLayers,wrappers,isInstance,targetRoot}=d.dupJob;
+    const created=(await promise.catch(()=>[]))||[];
+    const createdIds=[];
+    for(let i=0;i<tmpLayers.length;i++){
+     const tmp=tmpLayers[i],wrap=wrappers[i],real=created[i];
+     if(sceneDoc?.layers){
+      const idx=sceneDoc.layers.indexOf(tmp);
+      if(idx!==-1)sceneDoc.layers.splice(idx,1);
+     }
+     if(real){
+      createdIds.push(real.id);
+      if(wrap){
+       wrap.name=real.name||'Scene object';
+       wrap.userData.road_object={...(wrap.userData.road_object||{}),id:real.object_id+':'+real.id,object_id:real.object_id,copy_id:real.id,name:real.name};
+      }
+      importedSceneUI.applyLayerEdit?.(real.id,{position:[...tmp.position],rotation_deg:tmp.rotation_deg,rotation_x_deg:Number(tmp.rotation_x_deg)||0,rotation_z_deg:Number(tmp.rotation_z_deg)||0,scale:tmp.scale},{immediate:true});
+     }else if(wrap&&targetRoot){
+      targetRoot.remove(wrap);
+     }
+    }
+    if(createdIds.length){
+     importedSceneUI.selectIds?.(createdIds);
+     window.highlightSceneLayers?.(createdIds);
+     note(`${isInstance?'Instanced':'Duplicated'} ${createdIds.length} object(s).`);
+     const undoIds=[...createdIds];
+     window.__rtaUndo?.push?.(()=>{importedSceneUI.batchDelete?.(undoIds,[],'duplicate');});
+    }
+   }else if(d.kind==='layers'){
     for(const s of d.snaps){
      const cur=sceneDoc?.layers?.find(l=>l.id===s.id);
      if(cur)importedSceneUI.applyLayerEdit?.(s.id,{position:[...cur.position],rotation_deg:cur.rotation_deg,rotation_x_deg:Number(cur.rotation_x_deg)||0,rotation_z_deg:Number(cur.rotation_z_deg)||0,scale:cur.scale},{immediate:true});
@@ -5722,14 +5808,173 @@ window.syncSceneTransformGizmo=()=>{
  tc.setSpace(space);
  tc.setMode(sceneTransformMode);tc.attach(sceneGizmoProxy);
 };
+let sceneSelectTool='tweak';
+window.setSceneSelectTool=tool=>{
+ sceneSelectTool=['tweak','box','circle','lasso'].includes(tool)?tool:'tweak';
+ window.syncSceneSelectToolBtn?.(sceneSelectTool);
+};
+window.getSceneSelectTool=()=>sceneSelectTool;
 window.setSceneTransformMode=mode=>{
  sceneTransformMode=['select','translate','rotate','scale'].includes(mode)?mode:'select';
+ window.syncSceneTransformBtn?.(sceneTransformMode);
  window.syncSceneTransformGizmo();
 };
 
-let importedPickStart=null;
-document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{if(e.target.tagName==='CANVAS'&&e.button===0&&!sceneTransformControls?.dragging)importedPickStart=[e.clientX,e.clientY];});
+const ensureSelectOverlay=()=>{
+ let svg=document.getElementById('rtaSelectOverlay');
+ if(!svg){
+  svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.id='rtaSelectOverlay';
+  svg.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:9500;display:none';
+  document.body.appendChild(svg);
+ }
+ return svg;
+};
+const pointInPoly=(px,py,pts)=>{
+ let inside=false;
+ for(let i=0,j=pts.length-1;i<pts.length;j=i++){
+  const xi=pts[i][0],yi=pts[i][1],xj=pts[j][0],yj=pts[j][1];
+  if(((yi>py)!==(yj>py))&&(px<(xj-xi)*(py-yi)/((yj-yi)||1e-9)+xi))inside=!inside;
+ }
+ return inside;
+};
+const collectVisibleLayerScreenBounds=(sceneDoc,rect)=>{
+ const out=[];
+ if(!sceneDoc?.layers?.length||!world||!camera)return out;
+ const visIds=new Set(sceneDoc.layers.filter(l=>l.visible!==false).map(l=>l.id));
+ const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ const byId=new Map();
+ targetRoot.traverse(n=>{
+  const cid=n.userData?.road_object?.copy_id;
+  if(!cid||!visIds.has(cid)||!isNodeVisibleInScene(n))return;
+  let b=byId.get(cid);
+  if(!b){b=new THREE.Box3();byId.set(cid,b);}
+  b.expandByObject(n);
+ });
+ const v=new THREE.Vector3();
+ for(const [cid,b] of byId){
+  if(b.isEmpty())continue;
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,anyInFront=false;
+  const pts=[
+   [b.min.x,b.min.y,b.min.z],[b.max.x,b.min.y,b.min.z],[b.min.x,b.max.y,b.min.z],[b.max.x,b.max.y,b.min.z],
+   [b.min.x,b.min.y,b.max.z],[b.max.x,b.min.y,b.max.z],[b.min.x,b.max.y,b.max.z],[b.max.x,b.max.y,b.max.z],
+   [(b.min.x+b.max.x)*0.5,(b.min.y+b.max.y)*0.5,(b.min.z+b.max.z)*0.5]
+  ];
+  const screenPts=[];
+  for(const p of pts){
+   v.set(p[0],p[1],p[2]).project(camera);
+   if(v.z>=-1&&v.z<=1)anyInFront=true;
+   const sx=rect.left+(v.x*0.5+0.5)*rect.width;
+   const sy=rect.top+(-v.y*0.5+0.5)*rect.height;
+   screenPts.push([sx,sy]);
+   if(sx<minX)minX=sx;if(sx>maxX)maxX=sx;
+   if(sy<minY)minY=sy;if(sy>maxY)maxY=sy;
+  }
+  if(!anyInFront)continue;
+  out.push({id:cid,minX,minY,maxX,maxY,cx:screenPts[8][0],cy:screenPts[8][1],screenPts});
+ }
+ return out;
+};
+const applyRegionSelection=(matchedIds,{shift,alt})=>{
+ const cur=new Set(importedSceneUI.selectedIds||[]);
+ let next;
+ if(alt){
+  for(const id of matchedIds)cur.delete(id);
+  next=[...cur];
+ }else if(shift){
+  for(const id of matchedIds)cur.add(id);
+  next=[...cur];
+ }else{
+  next=[...new Set(matchedIds)];
+ }
+ importedSceneUI.selectIds?.(next);
+ window.highlightSceneLayers?.(next);
+ window.syncSceneTransformGizmo?.();
+ hideInfoCard();
+};
+
+let importedPickStart=null,regionDrag=null;
+const CIRCLE_RADIUS=44;
+document.querySelector('#pane-view3d').addEventListener('pointerdown',e=>{
+ if(e.target.tagName!=='CANVAS'||e.button!==0||sceneTransformControls?.dragging)return;
+ importedPickStart=[e.clientX,e.clientY];
+ const sceneDoc=activeSceneDoc();
+ if(sceneTransformMode==='select'&&sceneSelectTool!=='tweak'&&sceneDoc&&world&&renderer?.domElement){
+  if(controls)controls.enabled=false;
+  const rect=renderer.domElement.getBoundingClientRect();
+  const svg=ensureSelectOverlay();
+  svg.style.display='block';
+  svg.innerHTML='';
+  const items=collectVisibleLayerScreenBounds(sceneDoc,rect);
+  regionDrag={tool:sceneSelectTool,startX:e.clientX,startY:e.clientY,pts:[[e.clientX,e.clientY]],shift:!!e.shiftKey,alt:!!e.altKey,items,svg,moved:false,circleHits:new Set()};
+  if(sceneSelectTool==='circle'){
+   const cEl=document.createElementNS('http://www.w3.org/2000/svg','circle');
+   cEl.setAttribute('cx',e.clientX);cEl.setAttribute('cy',e.clientY);cEl.setAttribute('r',CIRCLE_RADIUS);
+   cEl.setAttribute('fill','rgba(96,165,250,0.12)');cEl.setAttribute('stroke','#facc15');cEl.setAttribute('stroke-width','1.5');cEl.setAttribute('stroke-dasharray','5 3');
+   svg.appendChild(cEl);
+   regionDrag.el=cEl;
+   for(const it of items){
+    if(Math.hypot(it.cx-e.clientX,it.cy-e.clientY)<=CIRCLE_RADIUS)regionDrag.circleHits.add(it.id);
+   }
+   applyRegionSelection([...regionDrag.circleHits],{shift:regionDrag.shift,alt:regionDrag.alt});
+  }else if(sceneSelectTool==='box'){
+   const rEl=document.createElementNS('http://www.w3.org/2000/svg','rect');
+   rEl.setAttribute('fill','rgba(96,165,250,0.14)');rEl.setAttribute('stroke','#facc15');rEl.setAttribute('stroke-width','1.5');rEl.setAttribute('stroke-dasharray','5 3');
+   svg.appendChild(rEl);
+   regionDrag.el=rEl;
+  }else if(sceneSelectTool==='lasso'){
+   const pEl=document.createElementNS('http://www.w3.org/2000/svg','polygon');
+   pEl.setAttribute('fill','rgba(96,165,250,0.14)');pEl.setAttribute('stroke','#facc15');pEl.setAttribute('stroke-width','1.5');pEl.setAttribute('stroke-dasharray','5 3');
+   svg.appendChild(pEl);
+   regionDrag.el=pEl;
+  }
+ }
+});
+window.addEventListener('pointermove',e=>{
+ if(!regionDrag)return;
+ const dx=e.clientX-regionDrag.startX,dy=e.clientY-regionDrag.startY;
+ if(Math.hypot(dx,dy)>4)regionDrag.moved=true;
+ if(regionDrag.tool==='box'&&regionDrag.el){
+  const x=Math.min(regionDrag.startX,e.clientX),y=Math.min(regionDrag.startY,e.clientY);
+  const w=Math.abs(dx),h=Math.abs(dy);
+  regionDrag.el.setAttribute('x',x);regionDrag.el.setAttribute('y',y);
+  regionDrag.el.setAttribute('width',w);regionDrag.el.setAttribute('height',h);
+ }else if(regionDrag.tool==='circle'&&regionDrag.el){
+  regionDrag.el.setAttribute('cx',e.clientX);regionDrag.el.setAttribute('cy',e.clientY);
+  let added=false;
+  for(const it of regionDrag.items){
+   if(!regionDrag.circleHits.has(it.id)&&Math.hypot(it.cx-e.clientX,it.cy-e.clientY)<=CIRCLE_RADIUS){
+    regionDrag.circleHits.add(it.id);added=true;
+   }
+  }
+  if(added)applyRegionSelection([...regionDrag.circleHits],{shift:regionDrag.shift,alt:regionDrag.alt});
+ }else if(regionDrag.tool==='lasso'&&regionDrag.el){
+  const last=regionDrag.pts[regionDrag.pts.length-1];
+  if(!last||Math.hypot(e.clientX-last[0],e.clientY-last[1])>=4){
+   regionDrag.pts.push([e.clientX,e.clientY]);
+   regionDrag.el.setAttribute('points',regionDrag.pts.map(p=>p[0]+','+p[1]).join(' '));
+  }
+ }
+});
+window.addEventListener('pointerup',e=>{
+ if(!regionDrag)return;
+ const rd=regionDrag;regionDrag=null;
+ rd.svg.style.display='none';rd.svg.innerHTML='';
+ if(controls)controls.enabled=true;
+ if(!rd.moved&&rd.tool!=='circle')return; // fall through to single-click pick
+ importedPickStart=null;
+ if(rd.tool==='box'){
+  const bx1=Math.min(rd.startX,e.clientX),by1=Math.min(rd.startY,e.clientY);
+  const bx2=Math.max(rd.startX,e.clientX),by2=Math.max(rd.startY,e.clientY);
+  const hits=rd.items.filter(it=>it.maxX>=bx1&&it.minX<=bx2&&it.maxY>=by1&&it.minY<=by2).map(it=>it.id);
+  applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt});
+ }else if(rd.tool==='lasso'&&rd.pts.length>=3){
+  const hits=rd.items.filter(it=>it.screenPts.some(pt=>pointInPoly(pt[0],pt[1],rd.pts))).map(it=>it.id);
+  applyRegionSelection(hits,{shift:rd.shift,alt:rd.alt});
+ }
+});
 document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
+ if(regionDrag){return;}
  const sceneDoc=activeSceneDoc();
  if(!sceneDoc||!world||!importedPickStart||e.target.tagName!=='CANVAS'||sceneTransformControls?.dragging)return;
  const start=importedPickStart;importedPickStart=null;

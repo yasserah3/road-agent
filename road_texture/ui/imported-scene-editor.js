@@ -71,10 +71,17 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
 #importedScenePanel .scene-field,#sceneImportType input,#sceneImportType select{width:100%;box-sizing:border-box;background:var(--field,#1a1e22);color:var(--ink,#e4e7ea);border:1px solid var(--line,#383f46);border-radius:5px;padding:8px;margin:5px 0;color-scheme:dark}
 #sceneImportType .rta-import-warn{color:#fcd34d}
 #importedScenePanel option,#sceneImportType option{background:var(--field,#1a1e22);color:var(--ink,#e4e7ea)}
-#sceneTransformBar{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:8px 0}
-#sceneTransformBar .st-btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0;border-radius:6px;border:1px solid var(--line,#384654);background:var(--field,#141e28);color:var(--ink,#dce7f2);cursor:pointer;transition:background .12s,border-color .12s}
+#sceneTransformBar{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:8px 0;position:relative}
+#sceneTransformBar .st-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0;border-radius:6px;border:1px solid var(--line,#384654);background:var(--field,#141e28);color:var(--ink,#dce7f2);cursor:pointer;transition:background .12s,border-color .12s}
 #sceneTransformBar .st-btn:hover{border-color:#6ca7d4;background:#1b2c3b}
 #sceneTransformBar .st-btn[aria-pressed=true]{background:#2563eb;border-color:#60a5fa;color:#fff}
+#sceneTransformBar .st-btn[data-st-mode="select"]::after{content:"";position:absolute;right:3px;bottom:3px;width:0;height:0;border-style:solid;border-width:0 0 6px 6px;border-color:transparent transparent rgba(255,255,255,.7) transparent;pointer-events:none}
+.st-select-menu{position:fixed;z-index:9999;min-width:170px;padding:4px;border-radius:6px;background:#23272c;border:1px solid #3c434d;box-shadow:0 10px 28px rgba(0,0,0,.55);color:#e4e7ea;font-size:12.5px}
+.st-select-menu[hidden]{display:none}
+.st-select-opt{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;cursor:pointer;font-size:12.5px;line-height:1.2}
+.st-select-opt:hover{background:#323842}
+.st-select-opt[aria-checked=true]{background:#4772b3;color:#fff}
+.st-select-opt u{text-decoration:underline;text-underline-offset:2px}
 #importedScenePlants .fol-card{display:flex;align-items:center;gap:5px;padding:5px 7px;margin:4px 0;border:1px solid var(--line,#334252);border-radius:6px;background:var(--field,#141e28);font-size:11.5px}
 #importedScenePlants .fol-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #importedScenePlants .fol-title small{display:block;font-size:10px;color:var(--faint,#93a8bc)}
@@ -795,7 +802,66 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const selectIds=ids=>{layerWindow.setSelection(ids||[]);selectedLayer=layerWindow.selectedId();window.syncSceneTransformGizmo?.();};
  const clearSelection=()=>{layerWindow.clearSelection();selectedLayer=null;window.syncSceneTransformGizmo?.();};
  const setTransformBtn=mode=>panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.stMode===mode)));
- panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>{b.onclick=()=>{const m=b.dataset.stMode;setTransformBtn(m);window.setSceneTransformMode?.(m);};});
+ window.syncSceneTransformBtn=setTransformBtn;
+ const SELECT_TOOLS=[
+  {id:'tweak',html:'<u>T</u>weak',title:'Tweak (Click to select)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 3l6 13 2.3-4.7L17 9z" fill="#e4e7ea"/><path d="M16 13v8M12 17h8M16 13l-1.5 1.5M16 13l1.5 1.5M16 21l-1.5-1.5M16 21l1.5-1.5M12 17l1.5-1.5M12 17l1.5 1.5M20 17l-1.5-1.5M20 17l-1.5 1.5" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round"/></svg>'},
+  {id:'box',html:'<u>S</u>elect Box',title:'Select Box (Drag rectangle)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="3" width="18" height="18" rx="1.5" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="3.2 2.2"/><path d="M9 8l5.5 9.5-2.8-.6-1.7 2.4z" fill="#e4e7ea"/></svg>'},
+  {id:'circle',html:'Select <u>C</u>ircle',title:'Select Circle (Brush select)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="9" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="3.2 2.2"/><path d="M9.5 8l5.5 9.5-2.8-.6-1.7 2.4z" fill="#e4e7ea"/></svg>'},
+  {id:'lasso',html:'Select <u>L</u>asso',title:'Select Lasso (Freehand draw)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 7c2-4 11-4 14 0 2.5 3.5-1 8-4.5 9.5S8 21 5.5 18.5C3.5 16.5 3 11 5 7z" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="3.2 2.2"/><path d="M9.5 8l5.5 9.5-2.8-.6-1.7 2.4z" fill="#e4e7ea"/></svg>'}
+ ];
+ let activeSelectTool='tweak';
+ const selectBtn=panel.querySelector('#sceneTransformBar [data-st-mode="select"]');
+ const selectMenu=document.createElement('div');selectMenu.className='st-select-menu';selectMenu.hidden=true;
+ selectMenu.innerHTML=SELECT_TOOLS.map(t=>`<button type="button" class="st-select-opt" data-sel-tool="${t.id}" aria-checked="${t.id==='tweak'}">${t.svg}<span>${t.html}</span></button>`).join('');
+ document.body.appendChild(selectMenu);
+ const updateSelectToolUI=tool=>{
+  const item=SELECT_TOOLS.find(t=>t.id===tool)||SELECT_TOOLS[0];
+  activeSelectTool=item.id;
+  if(selectBtn){selectBtn.innerHTML=item.svg;selectBtn.title=item.title+' (Hold or right-click for Box / Circle / Lasso)';}
+  selectMenu.querySelectorAll('.st-select-opt').forEach(o=>o.setAttribute('aria-checked',String(o.dataset.selTool===item.id)));
+ };
+ window.syncSceneSelectToolBtn=updateSelectToolUI;
+ updateSelectToolUI('tweak');
+ const closeSelectMenu=()=>{selectMenu.hidden=true;};
+ const openSelectMenu=()=>{
+  if(!selectBtn)return;
+  const r=selectBtn.getBoundingClientRect();
+  selectMenu.style.left=Math.min(window.innerWidth-185,Math.max(6,r.right+4))+'px';
+  selectMenu.style.top=Math.min(window.innerHeight-160,Math.max(6,r.top))+'px';
+  selectMenu.hidden=false;
+ };
+ selectMenu.querySelectorAll('.st-select-opt').forEach(o=>{
+  o.addEventListener('click',ev=>{
+   ev.stopPropagation();
+   const tool=o.dataset.selTool;
+   updateSelectToolUI(tool);
+   setTransformBtn('select');
+   window.setSceneTransformMode?.('select');
+   window.setSceneSelectTool?.(tool);
+   closeSelectMenu();
+  });
+ });
+ document.addEventListener('pointerdown',ev=>{if(!selectMenu.hidden&&!selectMenu.contains(ev.target)&&ev.target!==selectBtn&&!selectBtn?.contains(ev.target))closeSelectMenu();},true);
+ if(selectBtn){
+  let holdTimer=0,heldOpen=false;
+  selectBtn.addEventListener('pointerdown',ev=>{
+   if(ev.button!==0)return;
+   heldOpen=false;
+   const r=selectBtn.getBoundingClientRect();
+   const inCorner=(r.right-ev.clientX)<=11&&(r.bottom-ev.clientY)<=11;
+   if(inCorner){heldOpen=true;openSelectMenu();return;}
+   holdTimer=setTimeout(()=>{heldOpen=true;openSelectMenu();},220);
+  });
+  const clearHold=()=>{if(holdTimer){clearTimeout(holdTimer);holdTimer=0;}};
+  selectBtn.addEventListener('pointerup',clearHold);
+  selectBtn.addEventListener('pointerleave',clearHold);
+  selectBtn.addEventListener('contextmenu',ev=>{ev.preventDefault();openSelectMenu();});
+  selectBtn.addEventListener('click',()=>{if(heldOpen){heldOpen=false;return;}closeSelectMenu();setTransformBtn('select');window.setSceneTransformMode?.('select');});
+ }
+ panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>{
+  if(b.dataset.stMode==='select')return;
+  b.onclick=()=>{closeSelectMenu();const m=b.dataset.stMode;setTransformBtn(m);window.setSceneTransformMode?.(m);};
+ });
  const applyLayerEdit=(lid,patch,opts)=>{const lyr=current?.layers?.find(l=>l.id===lid);if(lyr)applySingleLayerEdit(lyr,patch,opts);};
 
  // Ultra-fast visibility toggle: flips Three.js node.visible in <1ms + 1 lightweight batch persist (zero GLB reload!)
@@ -1076,23 +1142,30 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   status(`Renamed ${total} object(s).`);
   return total;
  }
- async function duplicateSelected(offset=[3,0,3]){
-  if(!current?.id)return 0;
+ async function duplicateSelectedItems(offset=[3,0,3],opts={}){
+  if(!current?.id)return [];
   const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
   if(!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
-  if(!ids.length)return 0;
-  const res=await post('/api/imported-scenes/'+current.id+'/layers/duplicate',{ids,offset});
+  if(!ids.length)return [];
+  const res=await post('/api/imported-scenes/'+current.id+'/layers/duplicate',{ids,offset,instance:!!opts.instance});
   if(res?.revision)current.revision=res.revision;
   const created=res?.created||[];
-  if(!created.length)return 0;
-  for(const lyr of created){
+  if(!created.length)return [];
+  for(let idx=0;idx<created.length;idx++){
+   const lyr=created[idx];
    current.items.push(lyr);
    current.layers.push(lyr);
-   await window.applySceneLayerPatch?.(lyr,null);
+   if(!opts.skipSpawn){
+    await window.applySceneLayerPatch?.(lyr,null,{instance:!!opts.instance,sourceLayerId:lyr.instance_of||ids[idx]});
+   }
   }
   renderLayers();
-  selectIds(created.map(c=>c.id));
-  status(`Duplicated ${created.length} object(s).`);
+  if(opts.select!==false)selectIds(created.map(c=>c.id));
+  status(`${opts.instance?'Instanced':'Duplicated'} ${created.length} object(s).`);
+  return created;
+ }
+ async function duplicateSelected(offset=[3,0,3],opts={}){
+  const created=await duplicateSelectedItems(offset,opts);
   return created.length;
  }
  async function mirrorSelected(axis='x'){
@@ -1164,7 +1237,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
   matchLayersByType,matchLayersByGroup,refreshLayerWindow:()=>layerWindow.refresh?.(),
   selectAll,invertSelection,selectByType,selectByGroup,
-  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
+  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,batchDelete,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
   get selected(){return selectedLayer;},
   get selectedIds(){return layerWindow.getSelectedIds();},
