@@ -333,23 +333,24 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(clip)cutPlane.constant=world(0,item.elevation_m+item.height_m-FLOOR_CUT,0).y;
     for(const v of items)v.root.traverse(n=>{for(const m of [].concat(n.material||[])){const own=clip&&v===item?cutPlanes:null;if((m.clippingPlanes?.length||0)!==(own?1:0)){m.clippingPlanes=own;m.needsUpdate=true;}else if(own)m.clippingPlanes=own;}});
   };
+  // a floor read in place of its stand-in: same place in the list and the group, same visibility
+  const placeFloor=(slot,real)=>{
+    real.root.position.sub(new THREE.Vector3(...origin));real.root.visible=slot.root.visible;
+    const idx=items.indexOf(slot);if(idx>=0)items[idx]=real;
+    const at=group.children.indexOf(slot.root);group.remove(slot.root);group.add(real.root);
+    if(at>=0){group.children.splice(group.children.indexOf(real.root),1);group.children.splice(at,0,real.root);}
+    group.updateMatrixWorld(true);slot._pending=false;
+  };
+  // a floor not read yet (the floors are read one by one after the first): read now, in its place
+  const loadPending=async slot=>{
+    const entry=catalog[info?.object_id]?.floors?.find(f=>f.id===slot.id);if(!entry)return slot;
+    const real=await readOneFloor(entry);
+    if(!slot._pending){dispose(real.root,true);return items.find(i=>i.id===slot.id)||slot;}
+    placeFloor(slot,real);return real;
+  };
   const choose=async id=>{
     let item=items.find(i=>i.id===id);if(!item||moving)return;
-    if(item._pending){
-      const entry=catalog[info?.object_id]?.floors?.find(f=>f.id===id);
-      if(entry){
-        $('floorExplorerStatus').textContent='Loading floor…';
-        const real=await readOneFloor(entry);
-        if(item._pending){
-          real.root.position.sub(new THREE.Vector3(...origin));
-          const idx=items.indexOf(item);
-          if(idx>=0)items[idx]=real;
-          group.remove(item.root);group.add(real.root);
-          item._pending=false;
-          item=real;
-        }else{dispose(real.root,true);item=items.find(i=>i.id===id)||item;}
-      }
-    }
+    if(item._pending){$('floorExplorerStatus').textContent='Loading floor…';item=await loadPending(item);}
     flight?.abort();walking=false;clearKeys();removeOverlay();clearGhost();unit=null;chosen=item;panel.scrollTop=0;onOpen();
     saved||={position:city.camera.position.clone(),target:city.controls.target.clone(),maxDistance:city.controls.maxDistance,near:city.camera.near,speed:{value:$('speed').value,min:$('speed').min,max:$('speed').max,step:$('speed').step}};
     // The floors above disappear; this floor and those under it stay, and this floor is cut
@@ -415,14 +416,8 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
             if(!slot._pending)continue;
             const real=await readOneFloor(entry.floors.find(f=>f.id===slot.id));
             if(token!==serial){dispose(real.root,true);return;}
-            if(slot._pending){
-              real.root.position.sub(new THREE.Vector3(...origin));
-              real.root.visible=chosen?.id===slot.id;
-              const idx=items.indexOf(slot);
-              if(idx>=0)items[idx]=real;
-              group.remove(slot.root);group.add(real.root);
-              slot._pending=false;
-            }else{dispose(real.root,true);}
+            if(slot._pending)placeFloor(slot,real);
+            else dispose(real.root,true);
             await new Promise(r=>setTimeout(r,16));
           }
         };
@@ -477,6 +472,9 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
   };
   const enterUnit=async(pin=null)=>{
     if(!unit||moving||walking)return;
+    // the floor is looked for in this floor and those under it: the ones not read yet are read first
+    for(const v of items.filter(v=>v._pending&&v.elevation_m<chosen.elevation_m))await loadPending(v);
+    if(!unit||moving||walking||!chosen)return;
     const start=walkStart(unit,pin);let point=null,look=[0,-1];
     if(start&&standable(start.point)&&hasImportedGround(start.point)){point=start.point;look=start.look;}
     else{const candidates=unit.rooms.flatMap(r=>[r.label,...r.points.map(p=>[(p[0]+r.label[0])/2,(p[1]+r.label[1])/2])]).filter(p=>p&&standable(p)&&hasImportedGround(p));point=candidates[0];}

@@ -40,8 +40,9 @@ test('physical bearing rotates cached sky and preset changes reuse textures whil
   buttons.find(b=>b.dataset.lightTime==='night').onclick();const night=scene.environment;assert.notEqual(night,day);assert.equal(node('sunPowerLabel').textContent,'Moon strength');
   deferred.shift()(maps());await Promise.resolve();await Promise.resolve();assert.equal(scene.environment,night);
   buttons.find(b=>b.dataset.lightTime==='day').onclick();assert.equal(scene.environment,day);assert.equal(calls.length,2);
-  buttons.find(b=>b.dataset.lightTime==='dawn').onclick();assert.equal(calls.length,3);deferred.shift()(maps());await Promise.resolve();await Promise.resolve();const dawn=scene.environment;
-  buttons.find(b=>b.dataset.lightTime==='night').onclick();buttons.find(b=>b.dataset.lightTime==='dawn').onclick();assert.equal(scene.environment,dawn);assert.equal(calls.length,3);
+  // the dawn sky made while night was chosen is kept (stale for that click, not thrown away): used again, no new request
+  buttons.find(b=>b.dataset.lightTime==='dawn').onclick();assert.equal(calls.length,2);const dawn=scene.environment;assert.notEqual(dawn,day);
+  buttons.find(b=>b.dataset.lightTime==='night').onclick();buttons.find(b=>b.dataset.lightTime==='dawn').onclick();assert.equal(scene.environment,dawn);assert.equal(calls.length,2);
   lighting.dispose();
  }finally{globalThis.document=before;}
 });

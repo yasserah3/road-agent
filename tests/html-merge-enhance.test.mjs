@@ -31,7 +31,7 @@ test('runtime upgrade preserves large scene bytes and page UI without DOM parsin
 
 test('runtime upgrade prepares libraries once using a lightweight placeholder scene',async()=>{
  const previous=globalThis.fetch;let calls=0;globalThis.fetch=async()=>{calls++;return new Response('// test library');};
- try{const parts=await upgradeParts();assert.match(parts.runtime,/viewerRuntime/);assert.match(parts.libraries,/road-libraries/);assert.equal(calls,20);assert.equal(await upgradeParts(),parts);assert.equal(calls,20);}finally{globalThis.fetch=previous;}
+ try{const parts=await upgradeParts();assert.match(parts.runtime,/viewerRuntime/);assert.match(parts.libraries,/road-libraries/);assert.equal(calls,21);assert.equal(await upgradeParts(),parts);assert.equal(calls,21);}finally{globalThis.fetch=previous;}
 });
 
 test('multiple mesh pieces belonging to one building produce one combined map footprint',()=>{
