@@ -602,7 +602,7 @@ function skyFor(t){
   const key = t.elev + '/' + t.azim;
   if(skyCache.has(key)) return skyCache.get(key);
   const args = { elevation: THREE.MathUtils.degToRad(t.elev), azimuth: THREE.MathUtils.degToRad(t.azim),
-                 width: 2048, height: 1024, discScale: 1e-3 };
+                 width: 1024, height: 512, discScale: 1e-3 };
   const job = new Promise(resolve => {
     try{
       if(skyWorker === undefined){
@@ -638,35 +638,25 @@ function skyFor(t){
   skyCache.set(key, job);
   return job;
 }
+let skiesPrewarmed = false;
+function prewarmPhysicalSkies(){
+  if(skiesPrewarmed || !pmrem) return;
+  skiesPrewarmed = true;
+  const order = ['day', 'golden', 'dawn'];
+  let idx = 0;
+  const next = () => {
+    if(idx >= order.length) return;
+    const t = TIMES[order[idx++]];
+    if(t?.sky) skyFor(t).then(() => setTimeout(next, 120)).catch(() => setTimeout(next, 120));
+    else setTimeout(next, 120);
+  };
+  setTimeout(next, 500);
+}
+let nightEnvCache = null;
 
 function horizon(){
-  // the colour of the night sky just above the horizon, all round. The middle of
-  // eight directions, so a bright patch does not tint the whole haze
-  try{
-    const rt = new THREE.WebGLRenderTarget(32, 4, { type: THREE.FloatType });
-    const cam = new THREE.PerspectiveCamera(4, 8, 1, 20000), px = new Float32Array(32 * 4 * 4), all = [];
-    const keep = renderer.getRenderTarget(), tm = renderer.toneMapping;
-    renderer.toneMapping = THREE.NoToneMapping;
-    try{
-      for(let k = 0; k < 8; k++){
-        const a = k * Math.PI / 4;
-        cam.position.set(0, 0, 0);
-        cam.lookAt(Math.sin(a), Math.tan(THREE.MathUtils.degToRad(1.5)), -Math.cos(a));
-        renderer.setRenderTarget(rt);
-        renderer.render(envScene, cam);
-        renderer.readRenderTargetPixels(rt, 0, 0, 32, 4, px);
-        const c = [0, 0, 0];
-        for(let i = 0; i < px.length; i += 4){ c[0] += px[i]; c[1] += px[i + 1]; c[2] += px[i + 2]; }
-        all.push(c.map(v => v / 128));
-      }
-    }finally{
-      renderer.setRenderTarget(keep); renderer.toneMapping = tm;
-      rt.dispose();
-    }
-    const mid = ch => { const v = all.map(c => c[ch]).sort((a, b) => a - b); return (v[3] + v[4]) / 2; };
-    const col = new THREE.Color().setRGB(mid(0), mid(1), mid(2), THREE.LinearSRGBColorSpace);
-    return Number.isFinite(col.r) ? col : null;
-  }catch(e){ return null; }
+  // Fast night horizon color without 8x synchronous readRenderTargetPixels GPU stalls
+  return new THREE.Color(TIMES.night.fog[0]);
 }
 
 // the windows' warm light: on at night, softer at dawn, off by day, with the Light panel's lamps
@@ -686,6 +676,7 @@ function setTime(name, render = true){
   if(lamps) lampLevel(t.lamps);
   applyBake();                                                        // this time's bake, if there is one
   if(render){ poolAt = null; assignPool(); }
+  prewarmPhysicalSkies();
   if(t.hdri && hdri){
     // an HDRI sky: its picture, its light from all round, its sun, turned and as strong as set
     const h = hdri, s = h.scale * Math.pow(2, SKY.strength), r = THREE.MathUtils.degToRad(SKY.rotation);
@@ -708,17 +699,18 @@ function setTime(name, render = true){
   }
   scene.backgroundRotation.set(0, 0, 0); scene.environmentRotation.set(0, 0, 0);
   if(!t.sky){
-    // night: the moon, and the night sky's light from all round
+    // night: the moon, and the night sky's light from all round (cached PMREM)
     skyNow = null;
-    envScene.background = nightSky();
-    if(envRT) envRT.dispose();
-    envRT = pmrem.fromScene(envScene, 0, 1, 10000);
-    scene.environment = envRT.texture;
+    if(!nightEnvCache){
+      envScene.background = nightSky();
+      nightEnvCache = pmrem.fromScene(envScene, 0, 1, 10000);
+    }
+    scene.environment = nightEnvCache.texture;
     scene.environmentIntensity = t.env * physicalSkyPose(t,SKY).gain;
     scene.background = nightSky();
     scene.backgroundIntensity=physicalSkyPose(t,SKY).gain;
     scene.backgroundRotation.y=scene.environmentRotation.y=physicalSkyPose(t,SKY).rotation;
-    setWeatherBaseFog(new THREE.FogExp2(horizon() || new THREE.Color(t.fog[0]), t.fog[1]));
+    setWeatherBaseFog(new THREE.FogExp2(horizon(), t.fog[1]));
     sun.color.set(t.color);
     sunBase = t.sun * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
@@ -2361,7 +2353,6 @@ function draw(){
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   sceneDepth.update();clipReadout();
   if(meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty}))accDirty=true;
-  syncSelectionOutlineTransforms();
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
@@ -2376,12 +2367,17 @@ function draw(){
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
       ACC.rolling = waterTextures.size > 0;                             // water keeps moving: keep blending
       ACC.check(camera, size, accDirty); accDirty = false;
-      if(ACC.done){ ACC.present(renderer); return; }
+      if(ACC.done){ ACC.present(renderer); renderBlenderSelectionOutline(); return; }
       ACC.jitter(camera, size);
       composer.renderToScreen = false; look.uniforms.seed.value = 1;
       try{ composer.render(); } finally { composer.renderToScreen = true; ACC.unjitter(camera); }
       ACC.add(renderer, composer.readBuffer.texture, size); ACC.present(renderer);
-    } else { accDirty = true; composer.render(); }
+      renderBlenderSelectionOutline();
+    } else {
+      accDirty = true;
+      composer.render();
+      if(!CAPTURE.busy && !webExporting) renderBlenderSelectionOutline();
+    }
   } finally { back?.(); }
 }
 const ACC = createAccumulator(THREE, { frames: 16 });
@@ -5519,38 +5515,96 @@ addEventListener('keydown',e=>{if(!is3DTabActive())return;if(e.key==='Delete'&&l
 const activeSceneDoc=()=>importedScene||(roadShown()?roadObjects.doc:null);
 const isNodeVisibleInScene=o=>{for(let cur=o;cur;cur=cur.parent)if(cur.visible===false)return false;return true;};
 
-let selectionHighlightGroup=null,outlineMatActive=null,outlineMatPrev=null,originMatActive=null,originMatPrev=null;
-function makeBlenderOutlineMaterial(hexColor){
- const mat=new THREE.MeshBasicMaterial({color:hexColor,side:THREE.BackSide,depthTest:true,depthWrite:false,toneMapped:false});
- mat.onBeforeCompile=shader=>{
-  shader.vertexShader=shader.vertexShader
-   .replace('#include <project_vertex>',`
-    #include <project_vertex>
-    #ifdef USE_NORMAL
-     vec3 nView = normalize(normalMatrix * objectNormal);
-     vec4 clipN = projectionMatrix * vec4(nView, 0.0);
-     gl_Position.xy += normalize(clipN.xy + vec2(1e-6)) * 0.0045 * gl_Position.w;
-    #endif
-   `);
- };
- mat.customProgramCacheKey=()=>'rta_blender_outline_'+hexColor.toString(16);
- return mat;
+let selectionHighlightGroup=null;
+let outlineMaskScene=null,outlineDotsScene=null,outlineMaskRT=null,outlineQuadScene=null,outlineQuadCam=null,outlineQuadMat=null;
+let maskMatActive=null,maskMatPrev=null,originMatActive=null,originMatPrev=null;
+const _outlineSize=new THREE.Vector2(),_outlineClearCol=new THREE.Color();
+
+function ensureBlenderOutlinePipeline(){
+ if(outlineQuadScene)return;
+ outlineMaskScene=new THREE.Scene();
+ outlineDotsScene=new THREE.Scene();
+ maskMatActive=new THREE.MeshBasicMaterial({color:0xff0000,side:THREE.DoubleSide,depthTest:false,depthWrite:false,toneMapped:false});
+ maskMatPrev=new THREE.MeshBasicMaterial({color:0x00ff00,side:THREE.DoubleSide,depthTest:false,depthWrite:false,toneMapped:false});
+ originMatActive=new THREE.PointsMaterial({color:0x60a5fa,size:6,sizeAttenuation:false,depthTest:false,depthWrite:false,toneMapped:false});
+ originMatPrev=new THREE.PointsMaterial({color:0x1d4ed8,size:5,sizeAttenuation:false,depthTest:false,depthWrite:false,toneMapped:false});
+ outlineQuadCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+ outlineQuadScene=new THREE.Scene();
+ outlineQuadMat=new THREE.ShaderMaterial({
+  transparent:true,depthTest:false,depthWrite:false,toneMapped:false,
+  uniforms:{tMask:{value:null},uTexel:{value:new THREE.Vector2(1/1024,1/1024)}},
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}`,
+  fragmentShader:`
+   uniform sampler2D tMask;
+   uniform vec2 uTexel;
+   varying vec2 vUv;
+   void main(){
+    vec4 c=texture2D(tMask,vUv);
+    float aSelf=step(0.5,c.r);
+    float pSelf=step(0.5,c.g);
+    float aNb=0.0;
+    float pNb=0.0;
+    for(int dy=-2;dy<=2;dy++){
+     for(int dx=-2;dx<=2;dx++){
+      if(dx==0&&dy==0)continue;
+      if(dx*dx+dy*dy>5)continue;
+      vec4 s=texture2D(tMask,vUv+vec2(float(dx),float(dy))*uTexel);
+      aNb=max(aNb,step(0.5,s.r));
+      pNb=max(pNb,step(0.5,s.g));
+     }
+    }
+    if(aSelf<0.5&&aNb>0.5){gl_FragColor=vec4(0.231,0.510,0.965,1.0);return;}
+    if(pSelf<0.5&&aSelf<0.5&&pNb>0.5){gl_FragColor=vec4(0.118,0.227,0.541,0.95);return;}
+    discard;
+   }`
+ });
+ outlineQuadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),outlineQuadMat));
 }
-function syncSelectionOutlineTransforms(){
- if(!selectionHighlightGroup)return;
- for(const child of selectionHighlightGroup.children){
+
+function renderBlenderSelectionOutline(){
+ if(!renderer||!camera||!outlineMaskScene||!outlineMaskScene.children.length)return;
+ for(const child of outlineMaskScene.children){
   const src=child.userData?._outlineSrc;
   if(!src)continue;
   src.updateWorldMatrix(true,false);
-  if(child.isPoints){
-   const b=new THREE.Box3().setFromObject(src);
-   if(!b.isEmpty())b.getCenter(child.position);
-  }else{
-   child.matrix.copy(src.matrixWorld);
-   child.matrixWorldNeedsUpdate=true;
-  }
+  child.matrix.copy(src.matrixWorld);
+  child.matrixWorldNeedsUpdate=true;
+ }
+ for(const dot of outlineDotsScene.children){
+  const src=dot.userData?._outlineSrc;
+  if(!src)continue;
+  const b=new THREE.Box3().setFromObject(src);
+  if(!b.isEmpty())b.getCenter(dot.position);
+ }
+ renderer.getDrawingBufferSize(_outlineSize);
+ const w=Math.max(2,Math.round(_outlineSize.x)),h=Math.max(2,Math.round(_outlineSize.y));
+ if(!outlineMaskRT||outlineMaskRT.width!==w||outlineMaskRT.height!==h){
+  outlineMaskRT?.dispose();
+  outlineMaskRT=new THREE.WebGLRenderTarget(w,h,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,depthBuffer:false,stencilBuffer:false});
+ }
+ const prevRT=renderer.getRenderTarget();
+ const prevAutoClear=renderer.autoClear;
+ const prevClearAlpha=renderer.getClearAlpha();
+ renderer.getClearColor(_outlineClearCol);
+ try{
+  renderer.setRenderTarget(outlineMaskRT);
+  renderer.autoClear=true;
+  renderer.setClearColor(0x000000,0);
+  renderer.clear(true,false,false);
+  renderer.render(outlineMaskScene,camera);
+  renderer.setRenderTarget(prevRT);
+  renderer.autoClear=false;
+  outlineQuadMat.uniforms.tMask.value=outlineMaskRT.texture;
+  outlineQuadMat.uniforms.uTexel.value.set(1/w,1/h);
+  renderer.render(outlineQuadScene,outlineQuadCam);
+  if(outlineDotsScene.children.length)renderer.render(outlineDotsScene,camera);
+ }finally{
+  renderer.setRenderTarget(prevRT);
+  renderer.setClearColor(_outlineClearCol,prevClearAlpha);
+  renderer.autoClear=prevAutoClear;
  }
 }
+
 window.removeSceneLayersLive=(ids=[])=>{
  if(!world||!Array.isArray(ids)||!ids.length)return 0;
  const idSet=new Set(ids);
@@ -5578,24 +5632,24 @@ window.highlightSceneLayers=(ids=[])=>{
   selectionHighlightGroup.traverse(c=>{if(c.userData?._disposeGeo)c.geometry?.dispose();});
   selectionHighlightGroup.removeFromParent();selectionHighlightGroup=null;
  }
+ ensureBlenderOutlinePipeline();
+ while(outlineMaskScene.children.length)outlineMaskScene.remove(outlineMaskScene.children[0]);
+ while(outlineDotsScene.children.length){
+  const d=outlineDotsScene.children[0];
+  if(d.userData?._disposeGeo)d.geometry?.dispose();
+  outlineDotsScene.remove(d);
+ }
  if(!scene||!world||!Array.isArray(ids)||!ids.length)return;
  const activeId=ids[ids.length-1];
  const idSet=new Set(ids);
- if(!outlineMatActive)outlineMatActive=makeBlenderOutlineMaterial(0x3b82f6);
- if(!outlineMatPrev)outlineMatPrev=makeBlenderOutlineMaterial(0x1e3a8a);
- if(!originMatActive)originMatActive=new THREE.PointsMaterial({color:0x60a5fa,size:6,sizeAttenuation:false,depthTest:false,depthWrite:false,toneMapped:false});
- if(!originMatPrev)originMatPrev=new THREE.PointsMaterial({color:0x1d4ed8,size:5,sizeAttenuation:false,depthTest:false,depthWrite:false,toneMapped:false});
-
- const group=new THREE.Group();group.name='_selectionHelpers';group.userData.rta_runtime=true;
  const targetRoot=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
  targetRoot.traverse(n=>{
   const cid=n.userData?.road_object?.copy_id;
   if(!cid||!idSet.has(cid)||!isNodeVisibleInScene(n))return;
   const isActive=cid===activeId;
-  const mat=isActive?outlineMatActive:outlineMatPrev;
+  const mat=isActive?maskMatActive:maskMatPrev;
   n.traverse(m=>{
    if(!m.isMesh||!m.geometry||m.userData?.rta_runtime||!m.visible)return;
-   if(!m.geometry.attributes?.normal)m.geometry.computeVertexNormals?.();
    let om;
    if(m.isInstancedMesh){
     om=new THREE.InstancedMesh(m.geometry,mat,m.count);
@@ -5607,11 +5661,10 @@ window.highlightSceneLayers=(ids=[])=>{
    om.matrixAutoUpdate=false;
    m.updateWorldMatrix(true,false);
    om.matrix.copy(m.matrixWorld);
-   om.renderOrder=20;
+   om.renderOrder=isActive?2:1;
    om.frustumCulled=false;
-   om.userData.rta_runtime=true;
    om.userData._outlineSrc=m;
-   group.add(om);
+   outlineMaskScene.add(om);
   });
   const b=new THREE.Box3().setFromObject(n);
   if(!b.isEmpty()){
@@ -5619,15 +5672,13 @@ window.highlightSceneLayers=(ids=[])=>{
    pg.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0],3));
    const dot=new THREE.Points(pg,isActive?originMatActive:originMatPrev);
    b.getCenter(dot.position);
-   dot.renderOrder=21;
+   dot.renderOrder=isActive?4:3;
    dot.frustumCulled=false;
-   dot.userData.rta_runtime=true;
    dot.userData._outlineSrc=n;
    dot.userData._disposeGeo=true;
-   group.add(dot);
+   outlineDotsScene.add(dot);
   }
  });
- if(group.children.length){scene.add(group);selectionHighlightGroup=group;}
 };
 
 let sceneTransformMode='select',sceneTransformControls=null,sceneGizmoProxy=null,sceneGizmoDrag=null,selectedFoliageEntry=null;
@@ -6088,7 +6139,8 @@ document.querySelector('#pane-view3d').addEventListener('pointerup',e=>{
  ray.setFromCamera({x:(e.clientX-r.left)/r.width*2-1,y:-(e.clientY-r.top)/r.height*2+1},camera);
  // Skip invisible meshes (hidden layers or inactive project levels) so they never block visible objects behind them
  const allHits=ray.intersectObject(world,true);
- const meshHit=allHits.find(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!h.object.userData?.rta_runtime)||null;
+ const isRuntime=o=>{for(let c=o;c;c=c.parent)if(c.userData?.rta_runtime)return true;return false;};
+ const meshHit=allHits.find(h=>h.object?.isMesh&&isNodeVisibleInScene(h.object)&&!isRuntime(h.object))||null;
  const folHit=plants?.pick?.(ray.ray)||null;
  if(folHit&&(!meshHit||folHit.distance<meshHit.distance)){
   const grp=(sceneDoc.foliage||[]).find(g=>g.object_id===folHit.object_id);

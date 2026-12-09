@@ -194,21 +194,53 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
 
   function pick(ray) {
     if (!ray || !fields.length) return null;
-    const sphere = new THREE.Sphere(), hit = new THREE.Vector3(), mat = new THREE.Matrix4();
+    const rc = new THREE.Raycaster();
+    rc.ray.copy(ray);
     let best = null;
     for (const f of fields) {
       const tpl = f.template;
       if (!tpl?.visible) continue;
       const meta = tpl.userData?.rta_foliage;
       if (!meta?.object_id || !meta.instances) continue;
+      const grp = f.field?.group;
+      if (!grp?.visible) continue;
+      grp.updateWorldMatrix(true, true);
+      // Raycast actual 3D InstancedMesh geometry (skip flat billboard impostor planes)
+      const targets = [];
+      grp.traverse(o => {
+        if (!o.isMesh || !o.visible || o.count === 0) return;
+        if (o.geometry?.type === 'PlaneGeometry') return;
+        targets.push(o);
+      });
+      if (targets.length) {
+        const hits = rc.intersectObjects(targets, false);
+        if (hits.length) {
+          const h0 = hits[0];
+          if (!best || h0.distance < best.distance) {
+            best = {
+              entry: f,
+              object_id: meta.object_id,
+              name: meta.name || 'Foliage',
+              count: f.field.count || 1,
+              distance: h0.distance,
+              center: h0.point.clone(),
+              radius: Math.max(0.4, Number(meta.radius) || 1),
+              height: Math.max(0.5, Number(meta.height) || 1),
+            };
+          }
+        }
+        continue;
+      }
+      // Fallback for far billboard-only fields: tight trunk/canopy sphere
       if (!f._decoded) f._decoded = decodeInstances(meta.instances);
-      const arr = f._decoded, h = Math.max(0.5, Number(meta.height) || 1), r0 = Math.max(0.4, Number(meta.radius) || h * 0.5);
+      const arr = f._decoded, h = Math.max(0.5, Number(meta.height) || 1), r0 = Math.max(0.25, Math.min(Number(meta.radius) || h * 0.25, h * 0.25));
+      const sphere = new THREE.Sphere(), hit = new THREE.Vector3(), mat = new THREE.Matrix4();
       tpl.updateWorldMatrix(true, false);
       mat.copy(tpl.matrixWorld);
       for (let i = 0; i < arr.length; i += STRIDE) {
         const sc = Math.max(0.05, arr[i + 4] || 1);
         sphere.center.set(arr[i], arr[i + 1] + h * 0.5 * sc, arr[i + 2]).applyMatrix4(mat);
-        sphere.radius = Math.max(0.25, Math.min(r0, h * 0.55)) * sc;
+        sphere.radius = r0 * sc;
         if (ray.intersectSphere(sphere, hit)) {
           const dist = ray.origin.distanceTo(hit);
           if (!best || dist < best.distance) {
