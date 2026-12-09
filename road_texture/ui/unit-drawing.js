@@ -111,7 +111,7 @@ export function openUnitDrawing({root, floors, units = [], title = 'Units setup'
   // ---------------------------------------------------------------- the floor from above
   const view = $('view'), renderer = new THREE.WebGLRenderer({antialias: true, alpha: true, stencil: true}); renderer.setClearColor(0, 0); renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.localClippingEnabled = true;
   view.prepend(renderer.domElement); renderer.domElement.setAttribute('aria-label', 'Floor seen from above');
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xf1f5ff, 0x4b5563, 1.25));
   // the floor in soft colours: floors and slabs (flat, wide) in one, every other object in one of a
   // few shades, so walls, furniture and fittings tell apart. Only faces turned up are drawn: the

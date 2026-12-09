@@ -389,7 +389,7 @@ async function viewerRuntime() {
     addEventListener('pointermove', () => grade?.markDirty?.(), true);   // hover highlights change the picture too
     let levelCamera = null;   // straight verticals (web-navigation.js), when the 3D tab exported them
     const present = () => { const back = data.camera?.vertical && levelCamera && !floors?.isWalking ? levelCamera(THREE, camera) : null; try { grade ? grade.render(scene, camera) : renderer.render(scene, camera); } finally { back?.(); } };
-    renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = mobileQ ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = data.phoneBake ? !data.phoneBake.withSun : (!mobileQ || mobileQ.shadows > 0); renderer.shadowMap.type = THREE.PCFShadowMap;
     document.getElementById('viewport').appendChild(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);

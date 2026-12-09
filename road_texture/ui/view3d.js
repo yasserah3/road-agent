@@ -109,6 +109,20 @@ const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emis
 const LIGHT = { sun: 1, lamps: 1, colour: '#ffcf96', wet: 0, puddles: 0.4, mirror: true, relief: 1 };
 try{ Object.assign(LIGHT, JSON.parse(localStorage.getItem('rta.view3d.light') || '{}')); }catch(e){}
 const saveLight = () => { try{ localStorage.setItem('rta.view3d.light', JSON.stringify(LIGHT)); }catch(e){} };
+// Live view shadow quality: the sun's shadow maps (nearest slice first) and their edge softness
+// in shadow texels. Medium is the view's original setting.
+const SHADOW_QUALITY = {
+  low:    big => ({ sizes: [1024, 1024, 1024], radius: 1 }),
+  medium: big => ({ sizes: [2048, 2048, big ? 4096 : 2048], radius: 1 }),
+  high:   big => ({ sizes: [4096, 4096, 4096], radius: 1.5 }),
+  ultra:  big => ({ sizes: [big ? 8192 : 4096, 4096, 4096], radius: 2 }),
+};
+function applyShadowQuality(){
+  if(!sunCascades?.setQuality || !renderer) return;
+  const q = (SHADOW_QUALITY[LIGHT.shadowQ] || SHADOW_QUALITY.medium)((renderer.capabilities.maxTextureSize || 0) >= 16384);
+  sunCascades.setQuality(q.sizes, q.radius);
+  accDirty = true;
+}
 // the Ground plane panel: the land round the place, moved, turned and sized (metres);
 // colour '' follows the time of day
 const GROUND_DEFAULT = { show: true, x: 0, y: -0.3, z: 0, turn: 0, width: 12000, length: 12000, colour: '' };
@@ -183,7 +197,7 @@ function init(){
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.AgXToneMapping; setInteriorRenderer(renderer);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;   // three.js r180+ removed PCFSoftShadowMap (a pass that skips the shadow update then built shaders without shadows); softness comes from shadow.radius
   renderer.domElement.style.display = 'block';
   host.appendChild(renderer.domElement);
 
@@ -288,6 +302,7 @@ function init(){
   // Cascaded shadows, as in the exported viewer: sharp near the camera, out to the farthest
   // shadow caster; the sun keeps lighting the scene.
   sunCascades = createSunCascades(THREE, {scene, camera, sun, renderer});
+  if(LIGHT.shadowQ && LIGHT.shadowQ !== 'medium') applyShadowQuality();
   hemi = new THREE.HemisphereLight(0xbcd2ff, 0x40382c, 0.0);           // a touch of fill at night only
   scene.add(hemi);
   // the land round the place, fading into the haze at the horizon
@@ -1165,7 +1180,9 @@ function lampLevel(level){
   lamps.glows.material.color.copy(c);
   lamps.glows.material.opacity = Math.min(0.3 * level, 0.9);
   lamps.glows.visible = level > 0;
-  for(const s of lamps.pool){ s.visible = level > 0; s.color.copy(c); s.intensity = LAMP.candela * level; }
+  // the lights stay in the scene at 0 by day: hiding them changes the number of lights, and three.js
+  // then builds every shader again (main, reflection and shadow passes): the freeze on a time switch
+  for(const s of lamps.pool){ s.visible = true; s.color.copy(c); s.intensity = LAMP.candela * level; }
 }
 
 function assignPool(){
@@ -4189,6 +4206,7 @@ const showLight = () => {
   $('#wetRoads').value = Math.round(LIGHT.wet * 100); $('#wetRoadsVal').textContent = Math.round(LIGHT.wet * 100) + '%';
   $('#puddles').value = Math.round(LIGHT.puddles * 100); $('#puddlesVal').textContent = Math.round(LIGHT.puddles * 100) + '%';
   $('#liveMirror').checked = !!LIGHT.mirror;
+  if($('#shadowQuality')) $('#shadowQuality').value = SHADOW_QUALITY[LIGHT.shadowQ] ? LIGHT.shadowQ : 'medium';
   $('#puddles').disabled = !(LIGHT.wet > 0); $('#liveMirror').disabled = !(LIGHT.wet > 0);
   $('#reliefAmt').value = Math.round(LIGHT.relief * 100); $('#reliefAmtVal').textContent = Math.round(LIGHT.relief * 100) + '%';
 };
@@ -4217,6 +4235,7 @@ $('#puddles').addEventListener('input', () => {
   if(photo && photo.on) stopPhoto();
 });
 $('#liveMirror').addEventListener('change', () => { LIGHT.mirror = $('#liveMirror').checked; saveLight(); });
+$('#shadowQuality')?.addEventListener('change', () => { LIGHT.shadowQ = $('#shadowQuality').value; saveLight(); applyShadowQuality(); if(photo && photo.on) stopPhoto(); });
 $('#reliefAmt').addEventListener('input', () => {
   LIGHT.relief = +$('#reliefAmt').value / 100; showLight(); saveLight();
   RELIEF_U.reliefScale.value = LIGHT.relief;
@@ -5452,7 +5471,7 @@ window.set3DViewportQuality=(level='medium')=>{
   VIEW.sharp=true;
   LIGHT.mirror=true;
   LIGHT.relief=0.6;
-  if(sun)sun.castShadow=true;
+  if(sun&&!sun.userData.sunCascades)sun.castShadow=true;   // with cascades the sun casts none of its own (its slot would shift theirs)
   if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.needsUpdate=true;}
   if(dof)dof.enabled=!!DOF.on;
   if(gtao)gtao.enabled=!!DOF.on;
@@ -5460,8 +5479,8 @@ window.set3DViewportQuality=(level='medium')=>{
   VIEW.sharp=true;
   LIGHT.mirror=true;
   LIGHT.relief=1.0;
-  if(sun)sun.castShadow=true;
-  if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.needsUpdate=true;}
+  if(sun&&!sun.userData.sunCascades)sun.castShadow=true;   // with cascades the sun casts none of its own (its slot would shift theirs)
+  if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.needsUpdate=true;}
   if(dof)dof.enabled=!!DOF.on;
   if(gtao)gtao.enabled=!!DOF.on;
  }
