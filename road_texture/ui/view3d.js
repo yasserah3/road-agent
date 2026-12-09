@@ -51,6 +51,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { applySceneEdits, applyEdits, fetchEdits } from './geometry-edits.js';
 import { buildSkyMaps } from './sky_blender.js';
 import { Denoiser } from './denoise.js';
 import {createTrafficPanel} from './traffic-panel.js';
@@ -1231,7 +1232,7 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     if(!renderer&&!init())throw new Error('The 3D renderer is unavailable.');
     const gltf=result.objects?await new GLTFLoader().loadAsync(result.url):{scene:new THREE.Group()};
     endLargeRoadScene();if(PATCHES)endPatches();stopPhoto();endDots();dropBakes();
-    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);if(result.active_level&&result.active_level!=='main')window.applyActiveProjectLevel?.(result);restoreHTMLImports();buildLamps([]);
+    detachHTMLImports();if(world){scene.remove(world);disposeAreaModel(world);}world=gltf.scene;importedScene=result;roadPreview=null;worldBase=worldParts=null;await loadRelief(gltf);markImportedSceneRoot(world);await applySceneEdits(world,result.layers);prepare(world);rememberSceneLayerPoses(world,result.layers);applySceneLayerMaterialOverrides(world,result.layers);scene.add(world);if(result.active_level&&result.active_level!=='main')window.applyActiveProjectLevel?.(result);restoreHTMLImports();buildLamps([]);
     plants?.clear();if(result.id)plants?.importedScene(world,result.id).then(n=>{for(const g of result.foliage||[])if(g.material_override?.enabled)plants?.applyMaterialOverride?.(g.object_id,g.material_override);if(n)note($('#scene3dNote').textContent+' '+n.toLocaleString()+' plants and objects placed on its plan (Generate tab).');}).catch(e=>note('Plants not added: '+e.message,true));
     window.applyFoliageMaterialOverride=(oid,ov)=>{plants?.applyMaterialOverride?.(oid,ov);dropBakes();};
     const grid=scene.getObjectByName('grid');if(grid)scene.remove(grid);
@@ -5191,6 +5192,7 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
      }
     }
    }
+   const fresh=!wrapper;
    if(!wrapper){
     const gltf=await new GLTFLoader().loadAsync('/api/objects/'+layer.object_id+'/materials/model?revision='+Date.now());
     await loadRelief(gltf);
@@ -5219,6 +5221,8 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
    wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,rotation_x_deg:Number(layer.rotation_x_deg)||0,rotation_z_deg:Number(layer.rotation_z_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
    targetRoot.add(wrapper);
    const latest=(importedScene?.layers||roadObjects.doc?.layers||[]).find(l=>l.id===layer.id)||layer;
+   const editRev=(latest.object||layer.object)?.geometry_edits;
+   if(fresh&&editRev)applyEdits(wrapper,await fetchEdits(layer.object_id,editRev));   // mesh edits saved from the Object editor
    applySceneLayerLivePatch(targetRoot,latest);
    accDirty=true;
    if(!opts?.visibilityOnly){reflectionProbeEditor?.refresh?.();dropBakes();}
@@ -5503,7 +5507,17 @@ window.reloadSceneObject=async oid=>{
   const lyr=importedScene?.layers?.find(l=>l.id===info.copy_id);
   if(lyr)applySceneLayerMaterialOverrides(w,[lyr]);
  });
+ await applySceneEdits(world,(importedScene?.layers||[]).filter(l=>l.object_id===oid));   // mesh edits saved from the Object editor
  disposeAreaModel(old);dropBakes();applyBake();return true;
+};
+// after the Object editor saved mesh edits of an object: every copy of it in the scene shows them
+window.applySceneGeometryEdits=async(oid,revision)=>{
+ const layers=(importedScene?.layers||[]).filter(l=>l.object_id===oid&&l.object);
+ for(const l of layers)l.object.geometry_edits=revision;
+ if(!world||!layers.length)return 0;
+ const changed=await applySceneEdits(world,layers);
+ if(changed){accDirty=true;dropBakes();applyBake();}
+ return changed;
 };
 window.openImportedSceneById=async(id,layer)=>{document.querySelector('[data-tab="view3d"]').click();await importedSceneUI.open(id,layer);};
 window.layoutSurfacesInView=()=>[...layoutSurfaceImports].map(([id,root])=>({id,name:root.name}));
