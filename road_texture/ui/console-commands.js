@@ -69,6 +69,20 @@
     { cmd: 'quality max', syntax: 'quality max', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Maximum quality (HiDPI up to 2×, soft shadows, full relief)' },
     { cmd: 'update view', syntax: 'update view', argType: null, category: '3D View', desc: 'Update / rebuild the 3D tab scene view' },
 
+    // Meshlet LOD (Nanite-style cluster rendering)
+    { cmd: 'meshlet status', aliases: ['meshlet stats'], syntax: 'meshlet status', argType: null, category: 'Meshlet LOD', desc: 'Show current meshlet settings, cluster counts, triangle savings & cut timing' },
+    { cmd: 'meshlet on', syntax: 'meshlet on', argType: null, category: 'Meshlet LOD', desc: 'Enable Meshlet Cluster DAG LOD & culling' },
+    { cmd: 'meshlet off', syntax: 'meshlet off', argType: null, category: 'Meshlet LOD', desc: 'Disable Meshlet Cluster LOD and restore full original meshes' },
+    { cmd: 'meshlet threshold', syntax: 'meshlet threshold <tris>', argType: 'meshlet_threshold', category: 'Meshlet LOD', desc: 'Set min triangle threshold per mesh (e.g. meshlet threshold 15000)' },
+    { cmd: 'meshlet size', syntax: 'meshlet size <tris>', argType: 'meshlet_size', category: 'Meshlet LOD', desc: 'Set target triangles per meshlet cluster (16–1024, e.g. 64 or 96)' },
+    { cmd: 'meshlet error', syntax: 'meshlet error <movingPx> [stillPx]', argType: 'meshlet_error', category: 'Meshlet LOD', desc: 'Set screen-space pixel error threshold (e.g. meshlet error 1.5 1.0)' },
+    { cmd: 'meshlet cull', syntax: 'meshlet cull <frustum|cone|both|none> [on|off]', argType: 'meshlet_cull', category: 'Meshlet LOD', desc: 'Toggle frustum culling and/or normal-cone backface cluster culling' },
+    { cmd: 'meshlet update', syntax: 'meshlet update <moveM> [turnDeg]', argType: 'meshlet_update', category: 'Meshlet LOD', desc: 'Set camera move (m) and rotation (°) thresholds before re-evaluating cuts' },
+    { cmd: 'meshlet levels', syntax: 'meshlet levels <1..6>', argType: 'meshlet_levels', category: 'Meshlet LOD', desc: 'Set max DAG hierarchy levels (1–6) and rebuild' },
+    { cmd: 'meshlet preset', syntax: 'meshlet preset <rtx2070|performance|quality|ultra>', argType: 'meshlet_preset', category: 'Meshlet LOD', desc: 'Apply a tuned Meshlet preset (rtx2070, performance, quality, ultra)' },
+    { cmd: 'meshlet rebuild', syntax: 'meshlet rebuild', argType: null, category: 'Meshlet LOD', desc: 'Force rebuild meshlet cluster DAGs on the current 3D scene' },
+    { cmd: 'meshlet reset', syntax: 'meshlet reset', argType: null, category: 'Meshlet LOD', desc: 'Reset all meshlet options to defaults (rtx2070 sweet spot)' },
+
     // Selection
     { cmd: 'select all', syntax: 'select all', argType: null, category: 'Selection', desc: 'Select all objects in the 3D scene' },
     { cmd: 'select none', syntax: 'select none', argType: null, category: 'Selection', desc: 'Clear the current 3D selection' },
@@ -495,6 +509,54 @@
               { value: 'x', desc: 'Mirror horizontally along X axis', category: 'Axis' },
               { value: 'z', desc: 'Mirror depth-wise along Z axis', category: 'Axis' },
               { value: '180', desc: 'Flip 180 degrees around Y axis', category: 'Axis' },
+            ];
+          } else if (c.argType === 'meshlet_preset') {
+            pool = [
+              { value: 'rtx2070', desc: 'Balanced 60+ fps for RTX 2070 Super (15k tris, 96/cluster, 1.5/1.0 px)', category: 'Preset' },
+              { value: 'performance', desc: 'Max FPS (6k tris, 128/cluster, 3.0/1.8 px)', category: 'Preset' },
+              { value: 'quality', desc: 'High detail (20k tris, 64/cluster, 1.0/0.6 px)', category: 'Preset' },
+              { value: 'ultra', desc: 'Near-LOD0 fidelity (35k tris, 64/cluster, 0.6/0.35 px)', category: 'Preset' },
+            ];
+          } else if (c.argType === 'meshlet_cull') {
+            pool = [
+              { value: 'both on', desc: 'Enable both frustum and normal-cone backface culling', category: 'Culling' },
+              { value: 'frustum on', desc: 'Enable frustum cluster culling', category: 'Culling' },
+              { value: 'frustum off', desc: 'Disable frustum cluster culling', category: 'Culling' },
+              { value: 'cone on', desc: 'Enable normal-cone backface cluster culling', category: 'Culling' },
+              { value: 'cone off', desc: 'Disable normal-cone backface cluster culling', category: 'Culling' },
+              { value: 'none', desc: 'Disable all cluster culling', category: 'Culling' },
+            ];
+          } else if (c.argType === 'meshlet_threshold') {
+            pool = [
+              { value: '0', desc: 'Meshletize every mesh in the scene', category: 'Threshold' },
+              { value: '5000', desc: 'Aggressive — meshes >= 5,000 tris', category: 'Threshold' },
+              { value: '15000', desc: 'RTX 2070 Super default — meshes >= 15,000 tris', category: 'Threshold' },
+              { value: '30000', desc: 'Heavy buildings/terrain only (>= 30,000 tris)', category: 'Threshold' },
+            ];
+          } else if (c.argType === 'meshlet_size') {
+            pool = [
+              { value: '64', desc: '64 triangles per meshlet (finest culling)', category: 'Cluster Size' },
+              { value: '96', desc: '96 triangles per meshlet (RTX 2070 Super default)', category: 'Cluster Size' },
+              { value: '128', desc: '128 triangles per meshlet (fewer clusters)', category: 'Cluster Size' },
+              { value: '256', desc: '256 triangles per meshlet (coarse)', category: 'Cluster Size' },
+            ];
+          } else if (c.argType === 'meshlet_error') {
+            pool = [
+              { value: '1.5 1.0', desc: 'RTX 2070 Super default (1.5 px moving, 1.0 px still)', category: 'Pixel Error' },
+              { value: '1.0 0.6', desc: 'High detail (1.0 px moving, 0.6 px still)', category: 'Pixel Error' },
+              { value: '2.5 1.5', desc: 'Fast orbit (2.5 px moving, 1.5 px still)', category: 'Pixel Error' },
+            ];
+          } else if (c.argType === 'meshlet_update') {
+            pool = [
+              { value: '0.5 1.0', desc: 'Default: update after 0.5 m move or 1.0° turn', category: 'Update Step' },
+              { value: '0.25 0.5', desc: 'Smooth: update after 0.25 m move or 0.5° turn', category: 'Update Step' },
+              { value: '1.0 2.0', desc: 'Fast: update after 1.0 m move or 2.0° turn', category: 'Update Step' },
+            ];
+          } else if (c.argType === 'meshlet_levels') {
+            pool = [
+              { value: '3', desc: '3 DAG levels', category: 'DAG Depth' },
+              { value: '4', desc: '4 DAG levels (default)', category: 'DAG Depth' },
+              { value: '5', desc: '5 DAG levels (deepest LOD)', category: 'DAG Depth' },
             ];
           }
           const filtered = pool.filter(p => {
@@ -1006,6 +1068,115 @@
           if (!res) throw new Error('3D viewport is not initialized yet.');
           printCmd(`3D viewport quality set to ${res.level.toUpperCase()} (pixelRatio ${res.pixelRatio.toFixed(2)}×, shadows ${res.shadows ? 'ON' : 'OFF'}, relief ${Math.round(res.relief * 100)}%).`, 'ok');
           return;
+        }
+
+        // --- Meshlet LOD ---
+        if (verb === 'meshlet' || verb === 'meshlets') {
+          const mc = window.rtaMeshletController;
+          if (!mc) throw new Error('Meshlet controller is not initialized yet (open the 3D tab first).');
+          const args = parts.slice(2);
+          const fmtStatus = () => {
+            const st = mc.getStats();
+            const s = st.settings;
+            const savedPct = st.fullTris > 0 ? Math.max(0, Math.round((1 - st.drawnTris / st.fullTris) * 100)) : 0;
+            return [
+              `Meshlets: ${s.enabled ? 'ON' : 'OFF'} | threshold >= ${s.minTriangles.toLocaleString()} tris | cluster ${s.clusterTriangles} tris | levels ${s.maxLevels}`,
+              `Error: ${s.errorMovingPx} px moving / ${s.errorStillPx} px still | cull: frustum=${s.frustumCull ? 'ON' : 'OFF'}, cone=${s.coneCull ? 'ON' : 'OFF'} | step: ${s.updateMoveM} m / ${s.updateTurnDeg}°`,
+              `Scene: ${st.meshletizedMeshes}/${st.meshesTotal} meshes meshletized | ${st.activeClusters}/${st.totalClusters} active clusters (${st.culledClusters} culled) | ${st.drawnTris.toLocaleString()}/${st.fullTris.toLocaleString()} tris (-${savedPct}%) | cut ${st.lastCutMs} ms`,
+            ];
+          };
+
+          if (!sub || sub === 'status' || sub === 'stats') {
+            for (const line of fmtStatus()) printCmd(line, 'ok');
+            return;
+          }
+          if (sub === 'on' || sub === 'enable') {
+            mc.setSettings({ enabled: true });
+            const st = mc.getStats();
+            printCmd(`Meshlet LOD enabled (threshold >= ${st.settings.minTriangles.toLocaleString()} tris).`, 'ok');
+            return;
+          }
+          if (sub === 'off' || sub === 'disable') {
+            mc.setSettings({ enabled: false });
+            printCmd('Meshlet LOD disabled — original full-resolution geometry restored.', 'warn');
+            return;
+          }
+          if (sub === 'threshold') {
+            const val = Number(args[0]);
+            if (!Number.isFinite(val) || val < 0) throw new Error('Use: meshlet threshold <tris> (e.g. meshlet threshold 15000).');
+            const s = mc.setSettings({ minTriangles: val });
+            printCmd(`Meshlet triangle threshold set to ${s.minTriangles.toLocaleString()} tris; rebuilding eligible meshes.`, 'ok');
+            return;
+          }
+          if (sub === 'size') {
+            const val = Number(args[0]);
+            if (!Number.isFinite(val) || val < 16 || val > 1024) throw new Error('Use: meshlet size <16..1024> (e.g. meshlet size 96).');
+            const s = mc.setSettings({ clusterTriangles: val });
+            printCmd(`Meshlet cluster size set to ${s.clusterTriangles} triangles; rebuilding DAGs.`, 'ok');
+            return;
+          }
+          if (sub === 'error') {
+            const mov = Number(args[0]);
+            if (!Number.isFinite(mov) || mov <= 0) throw new Error('Use: meshlet error <movingPx> [stillPx] (e.g. meshlet error 1.5 1.0).');
+            const stl = args[1] != null ? Number(args[1]) : Math.max(0.1, mov * 0.67);
+            if (!Number.isFinite(stl) || stl <= 0) throw new Error('Invalid stillPx value.');
+            const s = mc.setSettings({ errorMovingPx: mov, errorStillPx: stl });
+            printCmd(`Meshlet screen error set to ${s.errorMovingPx} px (moving) / ${s.errorStillPx} px (still).`, 'ok');
+            return;
+          }
+          if (sub === 'cull') {
+            const target = (args[0] || '').toLowerCase();
+            const flag = (args[1] || '').toLowerCase();
+            const onOff = flag === 'off' || flag === 'false' || flag === '0' ? false : true;
+            if (target === 'both' || target === 'all') {
+              mc.setSettings({ frustumCull: onOff, coneCull: onOff });
+            } else if (target === 'none' || target === 'off') {
+              mc.setSettings({ frustumCull: false, coneCull: false });
+            } else if (target === 'frustum') {
+              mc.setSettings({ frustumCull: onOff });
+            } else if (target === 'cone' || target === 'backface') {
+              mc.setSettings({ coneCull: onOff });
+            } else {
+              throw new Error('Use: meshlet cull <frustum|cone|both|none> [on|off].');
+            }
+            const s = mc.getSettings();
+            printCmd(`Meshlet culling: frustum=${s.frustumCull ? 'ON' : 'OFF'}, cone=${s.coneCull ? 'ON' : 'OFF'}.`, 'ok');
+            return;
+          }
+          if (sub === 'update') {
+            const mv = Number(args[0]);
+            if (!Number.isFinite(mv) || mv < 0) throw new Error('Use: meshlet update <moveM> [turnDeg] (e.g. meshlet update 0.5 1.0).');
+            const tr = args[1] != null ? Number(args[1]) : mc.getSettings().updateTurnDeg;
+            if (!Number.isFinite(tr) || tr < 0) throw new Error('Invalid turnDeg value.');
+            const s = mc.setSettings({ updateMoveM: mv, updateTurnDeg: tr });
+            printCmd(`Meshlet camera update thresholds: ${s.updateMoveM} m move / ${s.updateTurnDeg}° turn.`, 'ok');
+            return;
+          }
+          if (sub === 'levels') {
+            const lvl = Number(args[0]);
+            if (!Number.isFinite(lvl) || lvl < 1 || lvl > 6) throw new Error('Use: meshlet levels <1..6>.');
+            const s = mc.setSettings({ maxLevels: lvl });
+            printCmd(`Meshlet DAG max levels set to ${s.maxLevels}; rebuilding DAGs.`, 'ok');
+            return;
+          }
+          if (sub === 'preset') {
+            const pName = (args[0] || '').toLowerCase();
+            const s = mc.applyPreset(pName);
+            if (!s) throw new Error(`Unknown preset "${args[0] || ''}". Use: ${mc.presets.join(', ')}.`);
+            printCmd(`Applied meshlet preset "${pName}" (threshold ${s.minTriangles.toLocaleString()} tris, cluster ${s.clusterTriangles}, error ${s.errorMovingPx}/${s.errorStillPx} px).`, 'ok');
+            return;
+          }
+          if (sub === 'rebuild') {
+            const st = await mc.build(undefined, { force: true });
+            printCmd(`Rebuilt meshlets: ${st.meshletizedMeshes} meshes, ${st.totalClusters} clusters.`, 'ok');
+            return;
+          }
+          if (sub === 'reset') {
+            const s = mc.reset();
+            printCmd(`Meshlet settings reset to RTX 2070 Super defaults (threshold ${s.minTriangles.toLocaleString()} tris, cluster ${s.clusterTriangles}, error ${s.errorMovingPx}/${s.errorStillPx} px).`, 'ok');
+            return;
+          }
+          throw new Error('Unknown meshlet subcommand. Try: meshlet status, meshlet on|off, meshlet threshold <tris>, meshlet size <tris>, meshlet error <mov> [still], meshlet cull <frustum|cone|both|none> [on|off], meshlet update <m> [deg], meshlet levels <1..6>, meshlet preset <name>, meshlet rebuild, meshlet reset.');
         }
 
         // --- Update view ---

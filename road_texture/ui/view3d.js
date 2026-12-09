@@ -21,6 +21,7 @@ import {createSceneDecals3D} from './decals-3d.js';
 import {createCloudLayer} from './clouds-3d.js';
 import {installPanelSearch} from './panel-search.js';
 import {surfaceSlots,slotIslands} from './scene-islands.js';
+import { createMeshletController } from './meshlet-lod.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -122,7 +123,7 @@ let NO_TREE = false;
 try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
 let reflectionProbeEditor=null,parallaxMaps=null,parallaxSection=null,renderStudio=null;
-let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0,plants=null;
+let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0,plants=null,meshletCtrl=null;
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
 // adjustments), for the live view and the photo alike
@@ -256,6 +257,7 @@ function init(){
   // Camera clip (3D tab > Camera clip): Auto fits the scene; Manual uses the typed near/far.
   let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
   sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
+  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;}});
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
@@ -2331,6 +2333,7 @@ async function saveImage(){
 // ----------------------------------------------------------------- drawing
 function draw(){
   if(photo && photo.on){
+    meshletCtrl?.setPaused(true);
     const pt = photo.pt;
     // nothing to show until the first sample: the live view stays (not a black picture) while
     // the tracer's shader compiles, which on Windows (DirectX) can take a minute or more
@@ -2353,9 +2356,11 @@ function draw(){
     if(k && k % 4 === 0 && !photo.denoising) photoNote(k);
     return;
   }
+  meshletCtrl?.setPaused(false);
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
-  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();}
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   sceneDepth.update();clipReadout();
+  meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty});
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
