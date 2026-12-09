@@ -53,8 +53,8 @@
     { id: 'scene.duplicate', cat: 'Scene & Editing', label: 'Duplicate selected', run: () => { if (decals()) return decals().duplicateSelected(); window.rtaSceneAPI?.duplicateSelected?.(); } },
     { id: 'scene.duplicate_instance', cat: 'Scene & Editing', label: 'Duplicate selected (Instance)', run: () => { if (decals()) return decals().duplicateSelected({ linked: true }); window.rtaSceneAPI?.duplicateSelected?.([3, 0, 3], { instance: true }); } },
     { id: 'scene.delete', cat: 'Scene & Editing', label: 'Delete selected', run: () => { if (decals()) return decals().deleteSelected(); window.rtaSceneAPI?.removeSelected?.(); } },
-    { id: 'scene.select_all', cat: 'Scene & Editing', label: 'Select all (visible in viewport)', run: () => { if (decals()) return decals().selectAll(); const ids = window.rtaSceneAPI?.selectAll?.() || []; window.highlightSceneLayers?.(ids); } },
-    { id: 'scene.invert_sel', cat: 'Scene & Editing', label: 'Invert selection', run: () => { if (decals()) return decals().invertSelection(); const ids = window.rtaSceneAPI?.invertSelection?.() || []; window.highlightSceneLayers?.(ids); } },
+    { id: 'scene.select_all', cat: 'Scene & Editing', label: 'Select all (visible in viewport)', run: () => { if (decals()) return decals().selectAll(); window.rtaSceneAPI?.selectAll?.(); window.highlightSceneLayers?.(window.rtaSceneAPI?.selectedIds || []); } },
+    { id: 'scene.invert_sel', cat: 'Scene & Editing', label: 'Invert selection', run: () => { if (decals()) return decals().invertSelection(); window.rtaSceneAPI?.invertSelection?.(); window.highlightSceneLayers?.(window.rtaSceneAPI?.selectedIds || []); } },
     { id: 'scene.hide_sel', cat: 'Scene & Editing', label: 'Hide selected', run: () => { if (decals()) return decals().hideSelected(); window.rtaSceneAPI?.hideSelected?.(); } },
     { id: 'scene.unhide_all', cat: 'Scene & Editing', label: 'Unhide all', run: () => { window.rtaDecalsAPI?.unhideAll?.(); window.rtaSceneAPI?.unhideAll?.(); } },
     {
@@ -105,7 +105,113 @@
       },
     },
     { id: 'sys.shortcuts', cat: 'Meshlet & System', label: 'Open Keyboard Shortcuts', run: () => openModal() },
+
+    // Tabs & Windows (unbound by default: give them any key, as in 3ds Max)
+    ...[['train', 'Train'], ['generate', 'Generate'], ['view3d', '3D'], ['create', 'Dynamic creation'], ['layout', 'Layout'],
+      ['memory', 'Memory'], ['videoedit', 'Video Edit'], ['imageedit', 'Image Edit']]
+      .map(([tab, name]) => ({ id: 'tab.' + tab, cat: 'Tabs & Windows', label: `Open ${name} tab`, run: () => showTab(tab) })),
+    { id: 'win.parallax', cat: 'Tabs & Windows', label: 'Open Parallax maps window', run: () => clickIn('view3d', '#openParallaxMaps') },
+    { id: 'win.decal_editor', cat: 'Tabs & Windows', label: 'Open Decal Editor', run: () => { showTab('view3d'); window.rtaDecalsAPI?.openEditor?.(); } },
+    { id: 'win.ui_toolkit', cat: 'Tabs & Windows', label: 'Open UI Toolkit', run: () => clickIn('view3d', '#btnUIToolkit') },
+    { id: 'win.editor_toolkit', cat: 'Tabs & Windows', label: 'Open Editor Toolkit', run: () => clickIn('view3d', '#btnEditorToolkit') },
+    { id: 'win.cleanup', cat: 'Tabs & Windows', label: 'Open Clean up', run: () => doc.getElementById('cleanupBtn')?.click() },
   ];
+
+  // --- tabs, and buttons the user picked for their own shortcuts ---
+  function topTab(tab) { return doc.querySelector(`.tabs[role="tablist"] .tab[data-tab="${tab}"]`); }
+  function showTab(tab) {
+    const btn = topTab(tab);
+    if (btn && btn.getAttribute('aria-selected') !== 'true') btn.click();
+    return !!btn;
+  }
+  function clickIn(tab, sel) {
+    const el = doc.querySelector(sel);
+    if (!el) return false;
+    if (tab) showTab(tab);
+    el.click();
+    return true;
+  }
+  const PICKABLE = 'button,[role="tab"],[role="button"],[role="menuitem"],a[href],summary';
+  const labelOf = el => (el.getAttribute('aria-label') || el.textContent || el.title || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  function describeButton(el) {
+    const text = labelOf(el) || el.id || el.tagName.toLowerCase();
+    const pane = el.closest('.tabpane[id^="pane-"]')?.id || '';
+    const top = el.closest('.tabs[role="tablist"] .tab[data-tab]');
+    if (top) return { sel: `.tabs[role="tablist"] .tab[data-tab="${top.dataset.tab}"]`, text: `${text} tab`, pane: '' };
+    if (el.id) return { sel: '#' + CSS.escape(el.id), text, pane };
+    const anchor = el.parentElement?.closest('[id]')?.id || '';
+    return { anchor, tag: el.tagName.toLowerCase(), text, pane };
+  }
+  function findButton(d) {
+    if (d.sel) return doc.querySelector(d.sel);
+    const root = (d.anchor && doc.getElementById(d.anchor)) || doc;
+    for (const el of root.querySelectorAll(d.tag || 'button')) if (labelOf(el) === d.text) return el;
+    return null;
+  }
+  function runCustom(d) {
+    if (d.pane) {
+      const pane = doc.getElementById(d.pane);
+      if (pane && pane.hidden) showTab(d.pane.slice(5));
+    }
+    const el = findButton(d);
+    if (!el) { flash(`“${d.text}” is not on screen right now.`); return; }
+    el.click();
+  }
+  const customActions = () => (state.customActions || []).map(d => ({ id: d.id, cat: 'My button shortcuts', label: d.text, custom: true, run: () => runCustom(d) }));
+  const allActions = () => [...ACTIONS, ...customActions()];
+
+  let flashEl = null, flashTimer = 0;
+  function flash(msg, keep = false) {
+    if (!flashEl) {
+      flashEl = doc.createElement('div');
+      flashEl.className = 'rta-sc-flash';
+      flashEl.setAttribute('role', 'status');
+      doc.body.appendChild(flashEl);
+    }
+    flashEl.textContent = msg;
+    flashEl.hidden = !msg;
+    clearTimeout(flashTimer);
+    if (msg && !keep) flashTimer = setTimeout(() => { flashEl.hidden = true; }, 2600);
+  }
+
+  // "Add button shortcut": the next click on any button, tab or menu item is taken (not run) and gets a key
+  let picking = false;
+  function pickButton() {
+    closeModal();
+    picking = true;
+    ensureStyles();
+    flash('Click any button, tab or menu item to give it a shortcut · Esc cancels', true);
+    const stop = e => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+    const target = e => {
+      const el = e.target?.closest?.(PICKABLE);
+      return el && !el.closest('.rta-sc-flash') ? el : null;
+    };
+    const onDown = e => { if (target(e)) stop(e); };
+    const finish = () => {
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) window.removeEventListener(t, onDown, true);
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('keydown', onEsc, true);
+      picking = false;
+      flash('');
+    };
+    const onClick = e => {
+      const el = target(e);
+      if (!el) return;
+      stop(e);
+      finish();
+      const d = describeButton(el);
+      d.id = 'custom.' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      state.customActions = [...(state.customActions || []), d];
+      saveState();
+      openModal();
+      startCapture(d.id);
+      modal.querySelector(`[data-sc-id="${d.id}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    const onEsc = e => { if (e.key === 'Escape') { stop(e); finish(); openModal(); } };
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) window.addEventListener(t, onDown, true);
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('keydown', onEsc, true);
+  }
 
   const BUILTIN_PRESETS = {
     Default: {
@@ -216,11 +322,12 @@
             activePreset: String(p.activePreset || 'Default'),
             customPresets: (p.customPresets && typeof p.customPresets === 'object') ? p.customPresets : {},
             bindings: { ...BUILTIN_PRESETS.Default, ...(p.bindings || {}) },
+            customActions: Array.isArray(p.customActions) ? p.customActions.filter(d => d && d.id && d.text) : [],
           };
         }
       }
     } catch {}
-    return { activePreset: 'Default', customPresets: {}, bindings: { ...BUILTIN_PRESETS.Default } };
+    return { activePreset: 'Default', customPresets: {}, bindings: { ...BUILTIN_PRESETS.Default }, customActions: [] };
   }
 
   let state = loadState();
@@ -265,14 +372,15 @@
   }
 
   let capturingId = null;
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   window.addEventListener('keydown', e => {
-    if (capturingId) return;
+    if (capturingId || picking) return;
     if (isEditableTarget(e.target)) return;
     if (e.repeat) return;
     const combo = normalizeEvent(e);
     if (!combo) return;
-    for (const act of ACTIONS) {
+    for (const act of allActions()) {
       if (state.bindings[act.id] === combo) {
         e.preventDefault();
         e.stopPropagation();
@@ -313,6 +421,11 @@
       .rta-sc-mini{padding:5px 9px;border-radius:5px;border:1px solid var(--line,#384654);background:var(--field,#141e28);color:var(--ink,#e4e7ea);font-size:12px;cursor:pointer}
       .rta-sc-mini:hover{border-color:#6ca7d4;background:#1b2c3b}
       .rta-sc-mini.primary{background:#2563eb;border-color:#60a5fa;color:#fff}
+      .rta-sc-keys{display:inline-flex;align-items:center;gap:4px}
+      .rta-sc-x{width:24px;height:24px;border-radius:5px;border:1px solid transparent;background:none;color:#93a8bc;font-size:15px;line-height:1;cursor:pointer}
+      .rta-sc-x:hover{border-color:#7f1d1d;background:#3a1418;color:#fecaca}
+      .rta-sc-flash{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:10030;padding:8px 14px;border-radius:7px;background:#1d4ed8;color:#fff;font-size:12.5px;box-shadow:0 8px 24px rgba(0,0,0,.45);pointer-events:none}
+      .rta-sc-flash[hidden]{display:none}
     `;
     doc.head.appendChild(st);
   }
@@ -328,7 +441,7 @@
     const body = modal.querySelector('#scList');
     const q = searchTerm.trim().toLowerCase();
     const groups = new Map();
-    for (const act of ACTIONS) {
+    for (const act of allActions()) {
       const key = state.bindings[act.id] || '';
       if (q && !act.label.toLowerCase().includes(q) && !act.cat.toLowerCase().includes(q) && !key.toLowerCase().includes(q)) continue;
       if (!groups.has(act.cat)) groups.set(act.cat, []);
@@ -339,44 +452,58 @@
       html += `<div class="rta-sc-cat">${cat}</div>`;
       for (const it of items) {
         const isCap = capturingId === it.id;
-        html += `<div class="rta-sc-row"><span>${it.label}</span><button type="button" class="rta-sc-key${isCap ? ' capturing' : ''}" data-sc-id="${it.id}">${isCap ? 'Press key…' : (it.key || 'Unbound')}</button></div>`;
+        const name = it.custom ? esc(it.label) : it.label;
+        const del = it.custom ? `<button type="button" class="rta-sc-x" data-sc-del="${it.id}" title="Remove this shortcut" aria-label="Remove ${esc(it.label)}">×</button>` : '';
+        html += `<div class="rta-sc-row"><span>${name}</span><span class="rta-sc-keys"><button type="button" class="rta-sc-key${isCap ? ' capturing' : ''}" data-sc-id="${it.id}">${isCap ? 'Press key…' : (it.key || 'Unbound')}</button>${del}</span></div>`;
       }
     }
     if (!html) html = '<p style="color:#93a8bc;text-align:center;padding:24px 0">No matching shortcuts.</p>';
     body.innerHTML = html;
 
-    body.querySelectorAll('[data-sc-id]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        capturingId = btn.dataset.scId;
-        renderModal();
-        const onKey = ev => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          if (ev.key === 'Escape') {
-            capturingId = null;
-            window.removeEventListener('keydown', onKey, true);
-            renderModal();
-            return;
-          }
-          if (ev.key === 'Backspace' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
-            state.bindings[capturingId] = '';
-            capturingId = null;
-            saveState();
-            window.removeEventListener('keydown', onKey, true);
-            renderModal();
-            return;
-          }
-          const combo = normalizeEvent(ev);
-          if (!combo) return;
-          state.bindings[capturingId] = combo;
-          capturingId = null;
-          saveState();
-          window.removeEventListener('keydown', onKey, true);
-          renderModal();
-        };
-        window.addEventListener('keydown', onKey, true);
-      });
-    });
+    body.querySelectorAll('[data-sc-id]').forEach(btn => btn.addEventListener('click', () => startCapture(btn.dataset.scId)));
+    body.querySelectorAll('[data-sc-del]').forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.dataset.scDel;
+      state.customActions = (state.customActions || []).filter(d => d.id !== id);
+      delete state.bindings[id];
+      saveState();
+      renderModal();
+    }));
+  }
+
+  let captureKeyHandler = null;
+  function startCapture(id) {
+    if (captureKeyHandler) window.removeEventListener('keydown', captureKeyHandler, true);
+    capturingId = id;
+    renderModal();
+    const done = () => {
+      capturingId = null;
+      window.removeEventListener('keydown', onKey, true);
+      captureKeyHandler = null;
+      saveState();
+      renderModal();
+    };
+    const onKey = ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.key === 'Escape') { done(); return; }
+      if (ev.key === 'Backspace' && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
+        state.bindings[capturingId] = '';
+        done();
+        return;
+      }
+      const combo = normalizeEvent(ev);
+      if (!combo) return;
+      // one key runs one action: the key leaves any other action that had it
+      let taken = '';
+      for (const act of allActions()) {
+        if (act.id !== capturingId && state.bindings[act.id] === combo) { state.bindings[act.id] = ''; taken = act.label; }
+      }
+      state.bindings[capturingId] = combo;
+      done();
+      if (taken) flash(`${combo} moved here from “${taken}”.`);
+    };
+    captureKeyHandler = onKey;
+    window.addEventListener('keydown', onKey, true);
   }
 
   function ensureModal() {
@@ -398,6 +525,7 @@
           <button type="button" class="rta-sc-mini primary" id="scSavePreset">Save Preset…</button>
           <button type="button" class="rta-sc-mini" id="scDeletePreset" disabled>Delete</button>
           <button type="button" class="rta-sc-mini" id="scResetPreset">Reset</button>
+          <button type="button" class="rta-sc-mini" id="scAddButton" title="Pick any button, tab or menu item, then press its key">+ Add button shortcut</button>
         </div>
         <div class="rta-sc-body" id="scList"></div>
         <div class="rta-sc-foot">
@@ -418,17 +546,20 @@
       if (state.customPresets[state.activePreset]) { deletePreset(state.activePreset); renderModal(); }
     };
     modal.querySelector('#scResetPreset').onclick = () => { resetDefaults(); renderModal(); };
+    modal.querySelector('#scAddButton').onclick = pickButton;
     return modal;
   }
 
   function openModal() {
     ensureModal();
+    if (captureKeyHandler) { window.removeEventListener('keydown', captureKeyHandler, true); captureKeyHandler = null; }
     capturingId = null;
     modal.hidden = false;
     renderModal();
   }
   function closeModal() {
     if (!modal) return;
+    if (captureKeyHandler) { window.removeEventListener('keydown', captureKeyHandler, true); captureKeyHandler = null; }
     capturingId = null;
     modal.hidden = true;
   }
@@ -437,7 +568,9 @@
     const map = BUILTIN_PRESETS[name] || state.customPresets[name];
     if (!map) return false;
     state.activePreset = name;
-    state.bindings = { ...BUILTIN_PRESETS.Default, ...map };
+    const keep = {};
+    for (const d of state.customActions || []) if (!(d.id in map) && state.bindings[d.id]) keep[d.id] = state.bindings[d.id];
+    state.bindings = { ...BUILTIN_PRESETS.Default, ...map, ...keep };
     saveState();
     return true;
   }
