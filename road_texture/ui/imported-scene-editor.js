@@ -76,12 +76,28 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
 #sceneTransformBar .st-btn:hover{border-color:#6ca7d4;background:#1b2c3b}
 #sceneTransformBar .st-btn[aria-pressed=true]{background:#2563eb;border-color:#60a5fa;color:#fff}
 #sceneTransformBar .st-btn[data-st-mode="select"]::after{content:"";position:absolute;right:3px;bottom:3px;width:0;height:0;border-style:solid;border-width:0 0 6px 6px;border-color:transparent transparent rgba(255,255,255,.7) transparent;pointer-events:none}
-.st-select-menu{position:fixed;z-index:9999;min-width:170px;padding:4px;border-radius:6px;background:#23272c;border:1px solid #3c434d;box-shadow:0 10px 28px rgba(0,0,0,.55);color:#e4e7ea;font-size:12.5px}
+.st-select-menu{position:fixed;z-index:9999;width:236px;padding:6px;border-radius:var(--r-md,12px);background:var(--panel,#111a2e);border:1px solid var(--line,#243049);box-shadow:var(--shadow,0 10px 30px -14px rgba(2,6,23,.9)),0 18px 40px -18px rgba(2,6,23,.95);color:var(--ink,#e2e8f0);font-size:12.5px;transform-origin:top left;animation:stSelIn var(--t-fast,150ms) var(--ease,ease-out)}
+@keyframes stSelIn{from{opacity:0;transform:translateY(-3px) scale(.98)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.st-select-menu{animation:none}}
 .st-select-menu[hidden]{display:none}
-.st-select-opt{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;cursor:pointer;font-size:12.5px;line-height:1.2}
-.st-select-opt:hover{background:#323842}
-.st-select-opt[aria-checked=true]{background:#4772b3;color:#fff}
-.st-select-opt u{text-decoration:underline;text-underline-offset:2px}
+.st-select-head{padding:4px 8px 6px;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint,#8a96b2)}
+.st-select-opt{display:grid;grid-template-columns:30px 1fr 14px;align-items:center;gap:10px;width:100%;padding:6px 8px;border:1px solid transparent;border-radius:var(--r-sm,8px);background:transparent;color:inherit;text-align:left;cursor:pointer;font:inherit;line-height:1.25;transition:background var(--t-fast,150ms),border-color var(--t-fast,150ms)}
+.st-select-opt+.st-select-opt{margin-top:2px}
+.st-select-opt:hover{background:var(--panel-2,#18223a)}
+.st-select-opt:focus-visible{outline:2px solid var(--sel-line,#a5b4fc);outline-offset:1px}
+.st-select-ico{display:grid;place-items:center;width:30px;height:30px;border-radius:7px;background:var(--field,#0c1427);border:1px solid var(--line,#243049);color:var(--ink,#e2e8f0)}
+.st-select-ico svg{width:18px;height:18px}
+.st-select-ico .sel-shape{stroke:var(--accent,#22d3ee)}
+.st-select-txt b{display:block;font-weight:600;font-size:12.5px}
+.st-select-txt small{display:block;margin-top:1px;font-size:11px;color:var(--muted,#94a3b8)}
+.st-select-chk{width:14px;height:14px;color:var(--blue-ink,#a5b4fc);opacity:0}
+.st-select-opt[aria-checked=true]{background:var(--sel-bg,rgba(129,140,248,.2));border-color:rgba(165,180,252,.35)}
+.st-select-opt[aria-checked=true] .st-select-ico{background:var(--grad-btn,#2563eb);border-color:transparent;color:#fff}
+.st-select-opt[aria-checked=true] .st-select-ico .sel-shape{stroke:#fff}
+.st-select-opt[aria-checked=true] .st-select-chk{opacity:1}
+.st-select-foot[hidden]{display:none}
+.st-select-foot{display:flex;align-items:center;gap:6px;margin:6px 2px 0;padding:7px 6px 2px;border-top:1px solid var(--line,#243049);font-size:11px;color:var(--faint,#8a96b2)}
+.st-select-foot kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:5px;border:1px solid var(--line,#243049);background:var(--field,#0c1427);color:var(--ink,#e2e8f0);font:600 10.5px/1 inherit}
 #importedScenePlants .fol-card{display:flex;align-items:center;gap:5px;padding:5px 7px;margin:4px 0;border:1px solid var(--line,#334252);border-radius:6px;background:var(--field,#141e28);font-size:11.5px}
 #importedScenePlants .fol-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #importedScenePlants .fol-title small{display:block;font-size:10px;color:var(--faint,#93a8bc)}
@@ -801,15 +817,23 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const setTransformBtn=mode=>panel.querySelectorAll('#sceneTransformBar [data-st-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.stMode===mode)));
  window.syncSceneTransformBtn=setTransformBtn;
  const SELECT_TOOLS=[
-  {id:'tweak',html:'<u>T</u>weak',title:'Tweak (Click to select)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 3l6 13 2.3-4.7L17 9z" fill="#e4e7ea"/><path d="M16 13v8M12 17h8M16 13l-1.5 1.5M16 13l1.5 1.5M16 21l-1.5-1.5M16 21l1.5-1.5M12 17l1.5-1.5M12 17l1.5 1.5M20 17l-1.5-1.5M20 17l-1.5 1.5" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round"/></svg>'},
-  {id:'box',html:'<u>S</u>elect Box',title:'Select Box (Drag rectangle)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><rect x="3" y="3" width="18" height="18" rx="1.5" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="3.2 2.2"/><path d="M9 8l5.5 9.5-2.8-.6-1.7 2.4z" fill="#e4e7ea"/></svg>'},
-  {id:'circle',html:'Select <u>C</u>ircle',title:'Select Circle (Brush select)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><circle cx="12" cy="12" r="9" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="3.2 2.2"/><path d="M9.5 8l5.5 9.5-2.8-.6-1.7 2.4z" fill="#e4e7ea"/></svg>'},
-  {id:'lasso',html:'Select <u>L</u>asso',title:'Select Lasso (Freehand draw)',svg:'<svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 7c2-4 11-4 14 0 2.5 3.5-1 8-4.5 9.5S8 21 5.5 18.5C3.5 16.5 3 11 5 7z" fill="none" stroke="#eab308" stroke-width="1.6" stroke-dasharray="3.2 2.2"/><path d="M9.5 8l5.5 9.5-2.8-.6-1.7 2.4z" fill="#e4e7ea"/></svg>'}
+  {id:'tweak',name:'Tweak',hint:'Click an object',title:'Tweak (Click to select)',svg:'<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6l5.5 13.5 1.9-5.6 5.6-1.9z"/><path class="sel-shape" d="M4.2 3.2l1.4 1.4M7.5 1.8v2M2 7.2h2"/></svg>'},
+  {id:'box',name:'Select Box',hint:'Drag a rectangle',title:'Select Box (Drag rectangle)',svg:'<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="sel-shape" x="3" y="3" width="13.5" height="13.5" rx="2" stroke-dasharray="2.6 2.5"/><path d="M13 13l3.5 8 1.2-3.3 3.3-1.2z"/></svg>'},
+  {id:'circle',name:'Select Circle',hint:'Paint with a brush',title:'Select Circle (Brush select)',svg:'<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="sel-shape" cx="10" cy="10" r="7.2" stroke-dasharray="2.6 2.5"/><path d="M13 13l3.5 8 1.2-3.3 3.3-1.2z"/></svg>'},
+  {id:'lasso',name:'Select Lasso',hint:'Draw a freehand shape',title:'Select Lasso (Freehand draw)',svg:'<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="sel-shape" d="M7.5 15.8C4 15 2.4 11.6 3.6 8.4 5.2 4 12.4 2.6 16.3 5.4c2.4 1.7 2.3 4.8.4 6.6" stroke-dasharray="2.6 2.5"/><path class="sel-shape" d="M7.5 15.8c1.3.6 1.6 2.2.6 3.4"/><path d="M13 13l3.5 8 1.2-3.3 3.3-1.2z"/></svg>'}
  ];
  let activeSelectTool='tweak';
  const selectBtn=panel.querySelector('#sceneTransformBar [data-st-mode="select"]');
  const selectMenu=document.createElement('div');selectMenu.className='st-select-menu';selectMenu.hidden=true;
- selectMenu.innerHTML=SELECT_TOOLS.map(t=>`<button type="button" class="st-select-opt" data-sel-tool="${t.id}" aria-checked="${t.id==='tweak'}">${t.svg}<span>${t.html}</span></button>`).join('');
+ selectMenu.setAttribute('role','menu');selectMenu.setAttribute('aria-label','Selection tool');
+ selectMenu.innerHTML='<div class="st-select-head">Selection tool</div>'+SELECT_TOOLS.map(t=>`<button type="button" class="st-select-opt" role="menuitemradio" data-sel-tool="${t.id}" aria-checked="${t.id==='tweak'}" title="${t.title}"><span class="st-select-ico">${t.svg}</span><span class="st-select-txt"><b>${t.name}</b><small>${t.hint}</small></span><svg class="st-select-chk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>`).join('')+'<div class="st-select-foot"></div>';
+ // the key that cycles the tools in the active shortcut preset (none bound: no hint)
+ const syncSelectFoot=()=>{
+  const foot=selectMenu.querySelector('.st-select-foot');if(!foot)return;
+  const combo=String(window.rtaShortcuts?.getBindings?.()['tool.select_cycle']||'').trim();
+  foot.hidden=!combo;foot.replaceChildren();
+  if(combo){const k=document.createElement('kbd');k.textContent=combo;foot.append(k,' cycles the selection tools');}
+ };
  document.body.appendChild(selectMenu);
  const updateSelectToolUI=tool=>{
   const item=SELECT_TOOLS.find(t=>t.id===tool)||SELECT_TOOLS[0];
@@ -823,8 +847,9 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const openSelectMenu=()=>{
   if(!selectBtn)return;
   const r=selectBtn.getBoundingClientRect();
-  selectMenu.style.left=Math.min(window.innerWidth-185,Math.max(6,r.right+4))+'px';
-  selectMenu.style.top=Math.min(window.innerHeight-160,Math.max(6,r.top))+'px';
+  selectMenu.style.left=Math.min(window.innerWidth-244,Math.max(6,r.right+4))+'px';
+  selectMenu.style.top=Math.min(window.innerHeight-262,Math.max(6,r.top))+'px';
+  syncSelectFoot();
   selectMenu.hidden=false;
  };
  selectMenu.querySelectorAll('.st-select-opt').forEach(o=>{
