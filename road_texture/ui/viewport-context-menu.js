@@ -163,7 +163,21 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
     subEl = sub;
   }
 
-  function openMenu(clientX, clientY) {
+  // a keyboard shortcut runs a menu item without opening the menu: path is [label] or [parent, label]
+  // (labels compared without counts, icons or plurals, as the menu words them for the current selection)
+  const normLabel = t => String(t || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\bobjects\b/g, 'object').replace(/\s+/g, ' ').trim();
+  const sameItem = (it, want) => it && it !== '---' && (normLabel(it.label) === want || normLabel(it.label + (it.meta || '')) === want);
+  function runItem(items, path, hasSelection) {
+    const [first, second] = path.map(normLabel);
+    let it = items.find(i => sameItem(i, first));
+    if (it && second) it = (it.submenu || []).find(i => sameItem(i, second));
+    if (!it) return hasSelection ? 'missing' : 'needs-selection';
+    if (it.disabled || !it.action) return 'disabled';
+    it.action();
+    return 'ok';
+  }
+
+  function openMenu(clientX, clientY, runPath = null) {
     closeMenu();
     const api = getSceneAPI?.();
     const hasSceneDoc = !!api?.current;
@@ -319,6 +333,8 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
       items.push({ icon: '➡', label: 'Right view', meta: 'Main Bldg', action: () => focusView('right', null) });
     }
 
+    if (runPath) return runItem(items, runPath, hasSceneDoc && hasSelection);
+
     const menu = document.createElement('div');
     menu.className = 'rta-ctx-menu';
     menu.setAttribute('role', 'menu');
@@ -404,5 +420,6 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && menuEl) closeMenu(); });
   window.addEventListener('view3d', e => { if (!e.detail) closeMenu(); });
 
+  window.rtaRunViewportMenuItem = path => openMenu(0, 0, Array.isArray(path) ? path : [path]);
   return { close: closeMenu, openAt: openMenu };
 }
