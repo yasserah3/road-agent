@@ -499,8 +499,9 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     stats.ready = false;
   }
 
-  function isEligibleMesh(o) {
-    if (!o?.isMesh || o.isInstancedMesh || o.isSkinnedMesh) return false;
+  function isEligibleMesh(o, includeInstanced = false) {
+    if (!o?.isMesh || o.isSkinnedMesh) return false;
+    if (o.isInstancedMesh && !includeInstanced) return false;
     if (o.userData?.rta_runtime || o.userData?.rta_foliage || o.userData?.webSelectionOverlay) return false;
     for (let p = o.parent; p; p = p.parent) {
       if (p.userData?.rta_runtime || p.userData?.rta_foliage || p.userData?.webSelectionOverlay) return false;
@@ -517,7 +518,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     }
     const debugActive = settings.debugView !== 'off';
     const effectiveMinTris = debugActive ? 1 : settings.minTriangles;
-    const buildKey = `${effectiveMinTris}|${settings.clusterTriangles}|${settings.maxLevels}`;
+    const buildKey = `${effectiveMinTris}|${settings.clusterTriangles}|${settings.maxLevels}|${debugActive ? 1 : 0}`;
     if (!force && buildKey === lastBuildKey && entries.length > 0) return getStats();
 
     clearAll();
@@ -535,7 +536,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
 
     const candidates = [];
     rootObj.traverse(o => {
-      if (!isEligibleMesh(o)) return;
+      if (!isEligibleMesh(o, debugActive)) return;
       meshesTotal++;
       const geo = o.geometry;
       const idxCount = geo.index ? geo.index.count : geo.attributes.position.count;
@@ -554,7 +555,10 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
       if (isCancelled()) return getStats();
       const existing = seenGeos.get(geo);
       if (existing) {
-        if (existing !== true) existing.sharedMeshes.push({ mesh, origMaterial: null });
+        if (existing !== true) {
+          existing.sharedMeshes.push({ mesh, origMaterial: null });
+          if (mesh.isInstancedMesh) existing.isInstanced = true;
+        }
         continue;
       }
       seenGeos.set(geo, true);
@@ -632,6 +636,7 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
           activeAttr,
           activeArr,
           isDoubleSide,
+          isInstanced: !!mesh.isInstancedMesh,
           parts,
           fullTris: (fullIndices.length / 3) | 0,
         };
@@ -727,28 +732,32 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
         let triCounter = 0;
         for (const part of parts) {
           for (const c of part.clusters) {
-            let cErrPx, pErrPx;
-            if (isOrtho) {
-              cErrPx = c.error * meshScale * orthoFactor;
-              pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
+            if (ent.isInstanced) {
+              if (c.level !== 0) continue;
             } else {
-              const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
-              const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
-              cErrPx = (c.error * meshScale * projScale) / dist;
-              pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
-            }
-            if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
-            if (settings.frustumCull) {
-              tmpSphere.center.set(c.cx, c.cy, c.cz);
-              tmpSphere.radius = c.r;
-              if (!localFrustum.intersectsSphere(tmpSphere)) { culledClusters++; continue; }
-            }
-            if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
-              const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
-              const vLen = Math.hypot(vx, vy, vz);
-              if (vLen > c.r * 1.1) {
-                const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
-                if (dot > c.coneCutoff + c.r / vLen) { culledClusters++; continue; }
+              let cErrPx, pErrPx;
+              if (isOrtho) {
+                cErrPx = c.error * meshScale * orthoFactor;
+                pErrPx = Number.isFinite(c.parentError) ? c.parentError * meshScale * orthoFactor : Infinity;
+              } else {
+                const dx = localCamPos.x - c.cx, dy = localCamPos.y - c.cy, dz = localCamPos.z - c.cz;
+                const dist = Math.max(0.1, (Math.hypot(dx, dy, dz) - c.r) * meshScale);
+                cErrPx = (c.error * meshScale * projScale) / dist;
+                pErrPx = Number.isFinite(c.parentError) ? (c.parentError * meshScale * projScale) / dist : Infinity;
+              }
+              if (!(cErrPx <= errPx && pErrPx > errPx)) continue;
+              if (settings.frustumCull) {
+                tmpSphere.center.set(c.cx, c.cy, c.cz);
+                tmpSphere.radius = c.r;
+                if (!localFrustum.intersectsSphere(tmpSphere)) { culledClusters++; continue; }
+              }
+              if (settings.coneCull && !isDoubleSide && !isOrtho && c.coneValid) {
+                const vx = c.cx - localCamPos.x, vy = c.cy - localCamPos.y, vz = c.cz - localCamPos.z;
+                const vLen = Math.hypot(vx, vy, vz);
+                if (vLen > c.r * 1.1) {
+                  const dot = (vx * c.cnx + vy * c.cny + vz * c.cnz) / vLen;
+                  if (dot > c.coneCutoff + c.r / vLen) { culledClusters++; continue; }
+                }
               }
             }
             if (isTriMode) {
@@ -787,6 +796,10 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
           }
         }
       } else {
+        if (ent.isInstanced) {
+          restoreEntry(ent);
+          continue;
+        }
         if (ent.origMaterial) {
           mesh.material = ent.origMaterial;
           ent.origMaterial = null;

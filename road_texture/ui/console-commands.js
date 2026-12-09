@@ -1180,6 +1180,12 @@
               : ['off', 'none', 'normal', 'pbr'].includes(rawMode) ? 'off' : null;
             if (!mode) throw new Error('Use: meshlet view <off|clusters|triangles>.');
             const patch = mode === 'off' ? { debugView: 'off' } : { enabled: true, debugView: mode };
+            if (mode !== 'off') {
+              window.addEventListener('rta-meshlet-built', e => {
+                const st = e?.detail || mc.getStats();
+                printCmd(`Meshlet build ready: ${st.meshletizedMeshes}/${st.meshesTotal} meshes, ${st.totalClusters} clusters.`, 'ok');
+              }, { once: true });
+            }
             const s = mc.setSettings(patch);
             printCmd(`Meshlet visualization set to ${s.debugView.toUpperCase()}${mode !== 'off' ? ' (all scene meshes)' : ''}.`, 'ok');
             return;
