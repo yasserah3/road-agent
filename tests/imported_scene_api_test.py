@@ -72,7 +72,7 @@ class ImportedSceneAPI(RestoredBaseline):
   outline=[[-4,-3.5],[4,-3.5],[4,0],[0,0],[0,3.5],[-4,3.5]]
   floors=[{'number':1,'name':'Ground floor','kind':'floor','elevation_m':0,'height_m':3,'outline':outline},{'number':2,'name':'First floor','kind':'floor','elevation_m':3,'height_m':3,'outline':outline},{'number':3,'name':'Roof','kind':'roof','elevation_m':6,'height_m':.2,'outline':outline}]
   saved=self.client.post('/api/objects/'+oid,json={'properties':{'name':'Villa','floors':floors,'units':[]}});self.assertEqual(saved.status_code,200,saved.text);self.assertEqual(saved.json()['properties']['floors'][2]['kind'],'roof')
-  catalog=self.client.get('/api/objects/'+oid+'/floors');self.assertEqual(catalog.status_code,200,catalog.text);self.assertEqual(len(catalog.json()['floors']),2)
+  catalog=self.client.get('/api/objects/'+oid+'/floors');self.assertEqual(catalog.status_code,200,catalog.text);self.assertEqual(len(catalog.json()['floors']),3);self.assertEqual(catalog.json()['floors'][-1]['kind'],'roof')  # the roof is a floor of its own
   floor=catalog.json()['floors'][0];self.assertEqual(floor['plan']['outlines'][0]['points'],outline);self.assertEqual(floor['name'],'Ground floor')
   data=self.client.get(floor['url']).content
   import trimesh,io

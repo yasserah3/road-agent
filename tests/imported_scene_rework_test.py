@@ -25,7 +25,7 @@ class ReworkedImports(RestoredBaseline):
  def test_outline_height_roof_and_editable_wall_thickness_export(self):
   d,s=self.staged();done=self.apply(d,s);oid=done['layers'][0]['object_id'];outline=[[-4,-4],[4,-4],[4,4],[-4,4]];floors=[{'number':1,'name':'Ground floor','elevation_m':0,'height_m':3,'kind':'floor','outline':outline,'wall_thickness_m':.2},{'number':2,'elevation_m':3,'height_m':2.8,'kind':'floor','outline':outline,'wall_thickness_m':.3},{'number':3,'elevation_m':5.8,'height_m':.2,'kind':'roof','outline':outline}]
   response=self.client.post('/api/objects/'+oid,json={'properties':{'floors':floors}});self.assertEqual(response.status_code,200,response.text);self.assertEqual(response.json()['properties']['floors'][1]['wall_thickness_m'],.3)
-  catalog=self.client.get('/api/objects/'+oid+'/floors');self.assertEqual(catalog.status_code,200,catalog.text);self.assertEqual(len(catalog.json()['floors']),2)
+  catalog=self.client.get('/api/objects/'+oid+'/floors');self.assertEqual(catalog.status_code,200,catalog.text);self.assertEqual(len(catalog.json()['floors']),3)
   mesh=self.unpack(self.client.get(catalog.json()['floors'][0]['url']).content);self.assertTrue(any(m.get('name')=='Solid floor shell' for m in mesh['meshes']));self.assertTrue(any(m.get('normalTexture') for m in mesh['materials']))
  def test_horizontal_cut_is_closed_and_inward_shell_is_present(self):
   import trimesh

@@ -562,15 +562,20 @@ export function applyRooms(root) {
   }
   return uses.size;
 }
-const roomsAppliedRoots = new WeakSet();
+// what the rooms were last applied to, per scene: the glass, its materials (and whether they are still
+// wrapped) and its assigned rooms. Unchanged, a time switch does not apply them again (no freeze);
+// rooms assigned, glass added or a material replaced since, they are applied again.
+const roomsAppliedRoots = new WeakMap();
+const roomsSignature = root => glassSurfaces(root).map(o => o.uuid + ':' + [].concat(o.material).map(m => m ? m.uuid + (hasInterior(m) ? '+' : '-') : '').join(',') + ':' + (Array.isArray(o.userData.rta_rooms) ? o.userData.rta_rooms.join('|') : '')).join(';');
 // The glass of a scene: its rooms drawn behind it, lit for the time of day (level 0 day, 1 night;
 // with the lamps). The glass's own colour and emissive stay as they are. Returns the glass materials.
 export function setWindowGlow(THREE, root, level = 0, { rescan = false } = {}) {
   INTERIOR.light.value = Math.max(0, Math.min(1.5, level)); pickInteriorTextures();
   if (!root?.traverse) return 0;
-  if (!rescan && roomsAppliedRoots.has(root)) return interiorMaterials.size;
-  roomsAppliedRoots.add(root);
-  return applyRooms(root);
+  if (!rescan && roomsAppliedRoots.get(root) === roomsSignature(root)) return interiorMaterials.size;
+  const count = applyRooms(root);
+  roomsAppliedRoots.set(root, roomsSignature(root));
+  return count;
 }
 
 export function kelvinToRGB(kelvin = 3200) {
@@ -854,17 +859,22 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     // cube size and another scene-wide material shader variant on first use.
     const t = new THREE.CanvasTexture(blueHourCanvas(256, 128)); t.colorSpace = THREE.SRGBColorSpace; t.mapping = THREE.EquirectangularReflectionMapping; return t;
   };
-  const preparePhysicalSky = async (mode, rawEl) => {
-    const elevation = Math.round(rawEl * 10) / 10;
-    const key = mode === 'night' ? 'night' : 'physical:' + elevation;
-    let cached = physicalCache.get(key);
-    if (!cached && mode === 'night') {
+  // the night sky (made here, no worker): ready at once, kept
+  const nightSky = () => {
+    let cached = physicalCache.get('night');
+    if (!cached) {
       const bg = makeNight();
       const { env, envRT } = prefilterEnv(bg, true);
       cached = { bg, env, envRT, color: new THREE.Color(0xa8c0ff), base: { sun: NIGHT.moon, env: NIGHT.env, bg: 1, physical: true }, fog: new THREE.Color(NIGHT.fog), irradiance: 1 };
-      physicalCache.set(key, cached);
+      physicalCache.set('night', cached);
     }
-    if (!cached && libs.sky) {
+    return cached;
+  };
+  const preparePhysicalSky = async (mode, rawEl) => {
+    const elevation = Math.round(rawEl * 10) / 10;
+    const key = mode === 'night' ? 'night' : 'physical:' + elevation;
+    let cached = physicalCache.get(key) || (mode === 'night' ? nightSky() : null);
+    if (!cached && (scheduler || libs.sky)) {
       scheduler ||= createSkyScheduler({ source: libs.sky, moduleURL });
       const sky = await scheduler.request({ elevation: THREE.MathUtils.degToRad(elevation), azimuth: 0, width: 256, height: 128, discScale: 1e-3 });
       if (!sky || disposed) return null;
@@ -886,7 +896,8 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       const mode = settings.mode,elevation=Math.round(settings.elevation*10)/10;
       const key=mode==='night'?'night':'physical:'+elevation;
       if(!physicalCache.has(key))$('lightingStatus').textContent='Updating sky… You can keep moving around the scene.';
-      const cached=await preparePhysicalSky(mode,elevation);
+      // a sky made before (or the night) is used at once; only a new one waits for the worker
+      const cached=physicalCache.get(key)||(mode==='night'?nightSky():await preparePhysicalSky(mode,elevation));
       if(token!==revision||!cached)return;
       const {bg,env,color,base,fog}=cached;
       const exposure=mode==='night'?NIGHT.exposure:(mode==='dawn'?.7:mode==='golden'?.85:1)*Math.PI/Math.max(base.sun*Math.sin(THREE.MathUtils.degToRad(elevation))+cached.irradiance,1e-6);
@@ -1010,7 +1021,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     let dAz = ((toAz - fromAz + 540) % 360) - 180;
     clearTimeout(timer);
     const token = ++revision;
-    const target = await preparePhysicalSky(mode, toEl);
+    const target = physicalCache.get(mode === 'night' ? 'night' : 'physical:' + toEl) || (mode === 'night' ? nightSky() : await preparePhysicalSky(mode, toEl));
     if (token !== revision) return;
     settings.mode = mode; settings.rotation = 0; settings.sun = settings.lamps = 100; settings.sky = 0;
     pickBake({sky: 'physical', time: mode});

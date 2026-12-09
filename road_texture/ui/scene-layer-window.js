@@ -22,7 +22,10 @@ export function filterSceneLayers(layers, query = '', role = '') {
   if (!roleOk) return false;
   const hay = (layer.name + ' ' + (roleNames[layer.role] || layer.role) + ' ' + (layer.role || '') + ' ' + groupLabel(layer.role, layer.object_group) + ' ' + (layer.object_group || '')).toLocaleLowerCase();
   return terms.every(term => hay.includes(term));
- });
+ })
+ // by type, in the list's order (buildings, layout, foliage, assets), each type in its own order, so a
+ // page is never only assets while the buildings and streets wait on a later page
+ .map((layer, i) => [layer, i]).sort((a, b) => (TYPE_ORDER.indexOf(normRole(a[0].role)) - TYPE_ORDER.indexOf(normRole(b[0].role))) || a[1] - b[1]).map(([layer]) => layer);
 }
 
 export function createSceneLayerWindow({onSelect, onDeselect, onFrame, onVisibility, onFoliageVisibility, onFoliageOptimize, renderInspector, renderFoliageInspector, renderMultiInspector, onSelectionChange}) {
