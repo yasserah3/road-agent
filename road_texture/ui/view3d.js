@@ -1960,6 +1960,9 @@ function prepare(root){
       if(!importedObject && /RoadMarkings/.test(m.name)){
         m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2;
       }
+      // shadows from the faces turned to the sun, as the exported viewer casts them: a one-sided
+      // roof plane over an open shell then shades the ground under it too
+      m.shadowSide = THREE.FrontSide;
       bakePatch(m);                                                     // can take Bake light's light
       stochasticPatch(m);                                                 // break up repeated object-material maps together
       m.needsUpdate = true;
@@ -2369,7 +2372,7 @@ function draw(){
   }
   meshletCtrl?.setPaused(false);
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
-  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   sceneDepth.update();clipReadout();
   if(meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty}))accDirty=true;
   fitShadow();
@@ -4770,7 +4773,9 @@ function refreshPlants(){clearTimeout(plantsRefresh);plantsRefresh=setTimeout(()
 },400);}
 addEventListener('plants-changed',refreshPlants);
 addEventListener('scene-plan-changed',e=>{if(importedScene?.id&&e.detail?.scene===importedScene.id)refreshPlants();});
-function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world)flatGroundCastsNoShadow(THREE,world);sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+// every material of the scene casts from its sun-facing faces, as in the exported viewer (see prepare)
+function frontFaceShadows(root){root.traverse(n=>{if(n.isMesh)for(const m of [].concat(n.material||[]))if(m&&m.shadowSide!==THREE.FrontSide)m.shadowSide=THREE.FrontSide;});}
+function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');
