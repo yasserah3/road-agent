@@ -1850,6 +1850,8 @@ export function createSceneDecals3D(THREE, {
       .filter(Boolean);
     if (!selEntries.includes(entry)) selEntries.unshift(entry);
     const multiCount = selEntries.length;
+    // the selected decals that are linked instances (Make unique below)
+    const linkedSel = selEntries.filter(x => linkedCount(x) > 1);
     const isLocal = transformSettings.space === 'local';
     const isInd = transformSettings.pivot === 'individual';
 
@@ -1895,9 +1897,11 @@ export function createSceneDecals3D(THREE, {
           <span>Adaptive</span>
         </label>
       </div>` : ''}
-      ${linkedCount(entry) > 1 ? `<div class="d3d-insp-field" style="display:flex;align-items:center;justify-content:space-between;gap:6px" data-l-linked>
-        <span class="note" style="margin:0">Linked instance · shares picture and width with ${linkedCount(entry) - 1} other${linkedCount(entry) === 2 ? '' : 's'}</span>
-        <button type="button" class="d3d-tool-btn" data-l-unlink title="Stop sharing: this decal keeps its own picture and width">Make unique</button>
+      ${linkedSel.length ? `<div class="d3d-insp-field" style="display:flex;align-items:center;justify-content:space-between;gap:6px" data-l-linked>
+        <span class="note" style="margin:0">${multiCount > 1
+          ? `${linkedSel.length} of the selected decals are linked instances`
+          : `Linked instance · shares picture and width with ${linkedCount(entry) - 1} other${linkedCount(entry) === 2 ? '' : 's'}`}</span>
+        <button type="button" class="d3d-tool-btn" data-l-unlink title="Stop sharing: ${multiCount > 1 ? 'these decals keep their' : 'this decal keeps its'} own picture and width">${multiCount > 1 ? `Make unique (${linkedSel.length})` : 'Make unique'}</button>
       </div>` : ''}
       <label class="d3d-insp-field">Group<select data-l-group class="select-full"></select></label>
     `;
@@ -1918,9 +1922,9 @@ export function createSceneDecals3D(THREE, {
     const unlinkBtn = insp.querySelector('[data-l-unlink]');
     if (unlinkBtn) unlinkBtn.onclick = () => {
       pushDecalUndo('make decal unique');
-      for (const ent of selEntries) delete ent.linkId;
+      for (const ent of linkedSel) delete ent.linkId;
       saveState(); renderList(); renderInspector();
-      status(`“${entry.name || 'Decal'}” is unique now.`);
+      status(linkedSel.length > 1 ? `Made ${linkedSel.length} decals unique.` : `“${linkedSel[0].name || 'Decal'}” is unique now.`);
     };
 
     nameIn.value = entry.name || '';
