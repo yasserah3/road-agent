@@ -1102,7 +1102,7 @@
           tips.forEach(t => printCmd(t, 'ok'));
           const sc = out.scene, M = v => (v / 1e6).toFixed(2) + ' M';
           if (sc) {
-            printCmd(`Scene: ${sc.meshes} visible meshes · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
+            printCmd(`Scene: ${sc.meshes} visible meshes · ${sc.materials} materials (about ${sc.kinds} kinds) · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
             if (sc.heavy) {
               const why = Object.entries(sc.heavy.why || {}).map(([k, n]) => `${n} ${k === 'thin parts' ? 'kept whole (thin parts)' : k === 'no simpler' ? 'cannot get simpler' : k}`).join(' · ');
               printCmd(`Simplified far detail: ${sc.heavy.ready}/${sc.heavy.heavy} heavy meshes ready${sc.heavy.queued ? ` · ${sc.heavy.queued} still being prepared` : ''}${why ? ' · ' + why : ''}${sc.heavy.failed ? ' · ' + sc.heavy.failed : ''}`, '');
