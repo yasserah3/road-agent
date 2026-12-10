@@ -817,7 +817,10 @@ function fitShadow(){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
     if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
     // While the view moves, one cascade a frame takes its new fit (with room to spare); at rest all of them.
-    if(!PROBE.skip.shadow) sunCascades.update(viewMoving && VIEW.dynRes !== false && !CAPTURE.busy && !webExporting && !(photo && photo.on) ? { budget: 1, margin: 1.15 } : undefined);
+    // While the view moves, a cascade whose last fit still covers its slice keeps its picture (redrawn only when the view leaves it);
+    // with Faster while moving also at most one new fit a frame. At rest all of them take a fresh, tight fit.
+    const moveFit = viewMoving && !CAPTURE.busy && !webExporting && !(photo && photo.on);
+    if(!PROBE.skip.shadow) sunCascades.update(moveFit ? (VIEW.dynRes !== false ? { budget: 1, margin: 1.15, reuse: true } : { margin: 1.1, reuse: true }) : undefined);
     // Moving cars and people: their shadows move every frame.
     if(trafficPanel?.traffic?.settings?.enabled && !PROBE.skip.shadow) sunCascades.redrawAll();
   }
