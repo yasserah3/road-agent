@@ -1103,6 +1103,7 @@
           const sc = out.scene, M = v => (v / 1e6).toFixed(2) + ' M';
           if (sc) {
             printCmd(`Scene: ${sc.meshes} visible meshes · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
+            if (sc.heavy) printCmd(`Simplified far detail: ${sc.heavy.ready}/${sc.heavy.heavy} heavy meshes ready${sc.heavy.queued ? ` (${sc.heavy.queued} still being prepared)` : ''}`, '');
             sc.top.forEach(h => printCmd(`  ${M(h.tris).padStart(9)} tris  ${h.name}  (${h.meshes} mesh${h.meshes === 1 ? '' : 'es'}${h.copies > h.meshes ? `, ${h.copies} copies` : ''})`, ''));
           }
           return;
