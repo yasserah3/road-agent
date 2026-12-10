@@ -1100,6 +1100,11 @@
           else if (half && half.ms < full.ms * 0.7) tips.push('The number of pixels is the limit (the graphics card fills them slowly).');
           else if (half) tips.push(`Resolution is not the limit: the time goes to the objects drawn (${full.calls} draw calls, ${(full.tris / 1e6).toFixed(2)} M triangles a frame).`);
           tips.forEach(t => printCmd(t, 'ok'));
+          const sc = out.scene, M = v => (v / 1e6).toFixed(2) + ' M';
+          if (sc) {
+            printCmd(`Scene: ${sc.meshes} visible meshes · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
+            sc.top.forEach(h => printCmd(`  ${M(h.tris).padStart(9)} tris  ${h.name}  (${h.meshes} mesh${h.meshes === 1 ? '' : 'es'}${h.copies > h.meshes ? `, ${h.copies} copies` : ''})`, ''));
+          }
           return;
         }
         if (verb === 'fps') {
