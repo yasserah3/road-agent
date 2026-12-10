@@ -3114,7 +3114,7 @@ function reliefPatch(sh, rel, wet){
   if(rel.layout) defs += '#define POM_LAYOUT\n#define POM_MAX_STEPS 64.0\n';   // baked layout: deeper relief needs more steps
   if(rel.pattern) sh.uniforms.groundPattern = { value: rel.pattern };
   sh.vertexShader = 'varying vec2 vPomUv;\nvarying vec2 vGroundW;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvPomUv = uv;')
-    .replace('#include <project_vertex>', '#include <project_vertex>\nvGroundW = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
+    .replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 rtaG = vec4( transformed, 1.0 );\n#ifdef USE_BATCHING\n rtaG = batchingMatrix * rtaG;\n#endif\nvGroundW = ( modelMatrix * rtaG ).xz; }');
   let f = sh.fragmentShader.replace('void main() {', defs + POM_PARS + '\nvoid main() {')
     .replace('#include <map_fragment>', (wet ? 'pomFill = rPud;' : '') + POM_CALL + pomChunk('map_fragment', mix) + DRIFT_COLOUR);
   for(const c of ['normal_fragment_maps', 'roughnessmap_fragment', 'metalnessmap_fragment', 'aomap_fragment'])
@@ -3146,6 +3146,8 @@ function bakePatch(m){
     sh.fragmentShader = f;
     if(rel) reliefPatch(sh, rel, wet);
   };
+  // world positions take the batch's matrix too (BAKE_WORLD_VERT, reliefPatch): shared-material drawing may use it
+  m.onBeforeCompile.rtaBatchSafe = true;
   m.customProgramCacheKey = () => (wet ? 'bakeable-wet' : 'bakeable') + (rel ? '-relief' + (rel.mix ? '-mix' : '') + (rel.drift ? '-drift' : '') + (rel.layout ? '-layout' : '') : '');
 }
 
@@ -3203,6 +3205,8 @@ function stochasticPatch(m){
     }
   };
   const priorKey = m.customProgramCacheKey?.bind(m);
+  // only the maps' sampling changes (by UV): as safe for shared-material drawing as the hook before it
+  m.onBeforeCompile.rtaBatchSafe = !previous || previous === THREE.Material.prototype.onBeforeCompile || previous.rtaBatchSafe === true;
   m.customProgramCacheKey = () => (priorKey ? priorKey() : '') + '-stochastic-tiling-v2';
   m.needsUpdate = true;
 }
