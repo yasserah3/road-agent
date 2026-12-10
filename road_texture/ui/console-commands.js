@@ -1104,6 +1104,13 @@
           if (sc) {
             printCmd(`Scene: ${sc.meshes} visible meshes · ${sc.materials} materials (about ${sc.kinds} kinds) · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
             if (sc.batch?.built) printCmd(`Drawn together while moving: ${sc.batch.members} objects in ${sc.batch.built} batches (one call each)${sc.batch.queued ? ` · ${sc.batch.queued} still being prepared` : ''}`, '');
+            else printCmd('Drawn together while moving: nothing yet (needs View → "Faster while moving" on, and the view left still for a few seconds).', 'warn');
+            const ml = window.rtaMeshletController;
+            if (ml?.getSettings?.().enabled) {
+              const m = ml.getStats();
+              const building = m.buildTotal && m.buildDone < m.buildTotal ? ` · still building ${m.buildDone}/${m.buildTotal}` : '';
+              printCmd(`Meshlets: ${m.meshletizedMeshes || 0} meshes · drawing ${M(m.drawnTris || 0)} of ${M(m.fullTris || 0)} tris · last cut ${(m.lastCutMs || 0).toFixed(1)} ms${building}`, building || !(m.drawnTris < m.fullTris * 0.9) ? 'warn' : '');
+            }
             if (sc.heavy) {
               const why = Object.entries(sc.heavy.why || {}).map(([k, n]) => `${n} ${k === 'thin parts' ? 'kept whole (thin parts)' : k === 'no simpler' ? 'cannot get simpler' : k}`).join(' · ');
               printCmd(`Simplified far detail: ${sc.heavy.ready}/${sc.heavy.heavy} heavy meshes ready${sc.heavy.queued ? ` · ${sc.heavy.queued} still being prepared` : ''}${why ? ' · ' + why : ''}${sc.heavy.failed ? ' · ' + sc.heavy.failed : ''}`, '');
