@@ -15,10 +15,12 @@ export function createReflectionProbeEditor({THREE,scene,camera,renderer,control
  const toolbar=document.createElement('div');toolbar.className='reflection-probe-toolbar';toolbar.setAttribute('role','toolbar');toolbar.setAttribute('aria-label','Selected reflection probe');toolbar.hidden=true;
  toolbar.innerHTML='<span data-probe-title></span><button data-mode="move" aria-pressed="true">Move</button><button data-mode="scale" aria-pressed="false">Scale</button><button data-mode="rotate" aria-pressed="false">Rotate HDRI</button><button data-settings title="Open probe layers">Layers</button>';
  document.body.append(toolbar);
- function toolbarPosition(){const p=current(),rect=renderer.domElement.getBoundingClientRect();toolbar.hidden=!p||!show||p.helper===false||!rect.width||!rect.height;if(toolbar.hidden)return;
-  const point=new THREE.Vector3().fromArray(p.position).project(camera);if(point.z< -1||point.z>1){toolbar.hidden=true;return;}
-  toolbar.querySelector('[data-probe-title]').textContent=p.name;toolbar.title=toolMode==='scale'?'Drag an axis to change the spherical radius.':toolMode==='rotate'?'Drag the gold ring left or right to rotate the HDRI.':'Drag an axis to move. Drag the background to orbit.';
-  const box=toolbar.getBoundingClientRect();toolbar.style.left=Math.max(rect.left+8,Math.min(rect.left+(point.x+1)*rect.width/2+18,rect.right-box.width-8))+'px';toolbar.style.top=Math.max(rect.top+8,Math.min(rect.top+(1-point.y)*rect.height/2-60,rect.bottom-box.height-8))+'px';
+ // Runs every frame: only what changed is written (each write would make the page lay itself out again).
+ const setIf=(o,k,v)=>{if(o[k]!==v)o[k]=v;};
+ function toolbarPosition(){const p=current(),rect=renderer.domElement.getBoundingClientRect();setIf(toolbar,'hidden',!p||!show||p.helper===false||!rect.width||!rect.height);if(toolbar.hidden)return;
+  const point=new THREE.Vector3().fromArray(p.position).project(camera);if(point.z< -1||point.z>1){setIf(toolbar,'hidden',true);return;}
+  setIf(toolbar.querySelector('[data-probe-title]'),'textContent',p.name);setIf(toolbar,'title',toolMode==='scale'?'Drag an axis to change the spherical radius.':toolMode==='rotate'?'Drag the gold ring left or right to rotate the HDRI.':'Drag an axis to move. Drag the background to orbit.');
+  const box=toolbar.getBoundingClientRect();setIf(toolbar.style,'left',Math.max(rect.left+8,Math.min(rect.left+(point.x+1)*rect.width/2+18,rect.right-box.width-8))+'px');setIf(toolbar.style,'top',Math.max(rect.top+8,Math.min(rect.top+(1-point.y)*rect.height/2-60,rect.bottom-box.height-8))+'px');
  }
  function chooseMode(mode){toolMode=mode;mover.setMode(mode);toolbar.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));toolbarPosition();}
  toolbar.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>chooseMode(b.dataset.mode));toolbar.querySelector('[data-settings]').onclick=()=>{render();floating.open();};

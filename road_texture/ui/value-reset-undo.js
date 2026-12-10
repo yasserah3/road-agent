@@ -133,10 +133,9 @@
     const def = el.dataset.rtaDefault ?? '';
     const dirty = !numEq(el.value, def);
     btn.classList.toggle('is-dirty', dirty);
-    btn.disabled = !!el.disabled;
-    btn.title = dirty
-      ? `Reset to default (${def})`
-      : `Default value (${def})`;
+    if (btn.disabled !== !!el.disabled) btn.disabled = !!el.disabled;   // only changes are written
+    const title = dirty ? `Reset to default (${def})` : `Default value (${def})`;
+    if (btn.title !== title) btn.title = title;
   }
 
   function commitUndo(el) {

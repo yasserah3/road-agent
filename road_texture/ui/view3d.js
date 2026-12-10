@@ -6704,8 +6704,8 @@ function clipReadout(force=false){
   const now=performance.now();if(!force&&now-clipShownAt<400)return;clipShownAt=now;
   const mode=$('#clipMode');if(!mode||!camera)return;const clip=sceneDepth.clip;
   if(document.activeElement!==mode)mode.value=clip.mode;
-  for(const [id,value] of [['#clipNear',clip.mode==='manual'?clip.near:camera.near],['#clipFar',clip.mode==='manual'?clip.far:camera.far]]){const el=$(id);if(document.activeElement!==el)el.value=fmtClip(value);el.disabled=clip.mode!=='manual';}
-  $('#clipNow').textContent=`Now: near ${fmtClip(camera.near)} m · far ${fmtClip(camera.far)} m`+(clip.mode==='auto'?' (auto)':'');
+  for(const [id,value] of [['#clipNear',clip.mode==='manual'?clip.near:camera.near],['#clipFar',clip.mode==='manual'?clip.far:camera.far]]){const el=$(id);if(document.activeElement!==el&&el.value!==fmtClip(value))el.value=fmtClip(value);if(el.disabled!==(clip.mode!=='manual'))el.disabled=clip.mode!=='manual';}
+  const now2=`Now: near ${fmtClip(camera.near)} m · far ${fmtClip(camera.far)} m`+(clip.mode==='auto'?' (auto)':''),shown=$('#clipNow');if(shown.textContent!==now2)shown.textContent=now2;   // only changes are written
 }
 function setClip(change){
   const clip=sceneDepth.setClip(change);try{localStorage.setItem('rta-camera-clip',JSON.stringify(clip));}catch{}
