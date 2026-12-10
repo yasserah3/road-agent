@@ -22,6 +22,7 @@ import {createCloudLayer} from './clouds-3d.js';
 import {installPanelSearch} from './panel-search.js';
 import {surfaceSlots,slotIslands} from './scene-islands.js';
 import { createMeshletController } from './meshlet-lod.js';
+import { createHeavyLod } from './heavy-lod.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -2407,7 +2408,10 @@ function draw(){
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
   if(dof.enabled){ dof.fStop = DOF.fstop; dof.focus = focusDistance(); }
-  mirrorPass();
+  // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
+  heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
+  const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
+  try{ mirrorPass(); }catch(e){ lodBack?.(); throw e; }
   look.setSun(sun, camera);
   // straight verticals (View): drawn with the camera held level and the view shifted
   const back = VIEW.vertical && !floorView?.walk ? levelCamera(THREE, camera) : null;
@@ -2428,8 +2432,9 @@ function draw(){
       composer.render();
       if(!CAPTURE.busy && !webExporting) renderBlenderSelectionOutline();
     }
-  } finally { back?.(); }
+  } finally { back?.(); lodBack?.(); }
 }
+let heavyLod = null;
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;
@@ -3795,6 +3800,7 @@ async function fpsProbe(onRow){
     world && LIGHT.wet > 0 && LIGHT.mirror ? ['  without reflections', { skip: { refl: 1 } }] : null,
     post ? ['  without AO / depth of field / bloom', { post: 1 }] : null,
     plants ? ['  without foliage update', { skip: { plants: 1 } }] : null,
+    heavyLod?.stats().ready ? ['  without simplified far detail', { skip: { heavy: 1 } }] : null,
     ['  at half resolution', { res: .5 }],
     ['  all of these off, half resolution', { all: 1 }],
   ].filter(Boolean);
@@ -3854,7 +3860,7 @@ async function fpsProbe(onRow){
   });
   const top = [...heavy.values()].sort((a, b) => b.tris - a.tris).slice(0, 8);
   return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows,
-           scene: { meshes, instTris, plainTris, meshletTris, top } };
+           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats() } };
 }
 window.rta3DProbe = onRow => fpsProbe(onRow);
 
@@ -4692,6 +4698,7 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
+{const v=$('#viewHeavyLod');if(v){v.checked=VIEW.heavyLod!==false;v.addEventListener('change',()=>{VIEW.heavyLod=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 window.view3dState = () => renderer ? { children: scene.children.length, width: host.clientWidth, height: host.clientHeight,
   camera: camera.position.toArray().map(v => Math.round(v)), time, lamps: lamps ? lamps.items.length : 0,
