@@ -275,7 +275,7 @@ function init(){
   let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
   sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
   // meshlets on: the simpler far copies and the shared-material batches are not used, so their memory is freed
-  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;const ms=meshletCtrl?.getSettings?.();if(ms?.enabled){heavyLod?.release();if(ms.debugView!=='off')batchDraw?.dispose();}}});
+  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;const ms=meshletCtrl?.getSettings?.();if(ms?.enabled){heavyLod?.release();if(ms.debugView!=='off')batchDraw?.dispose();}heavyLodPausedUI();}});
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
@@ -2447,6 +2447,18 @@ function draw(){
 let heavyLod = null, viewMoving = false, batchDraw = null;
 // Meshlets only take meshes of minTriangles and more (all meshes in a debug view): the batches keep the small ones; a mesh whose index meshlets swap is drawn on its own (batch-draw sees the buffer change).
 let plantTick = 0;
+// "Simplify far detail" does nothing while meshlets are on (they simplify instead): the box is greyed
+// out with a note then; the user's choice (ticked or not) is kept and works again once meshlets are off.
+function heavyLodPausedUI(){
+  const v = $('#viewHeavyLod'); if(!v) return;
+  const paused = !!meshletCtrl?.getSettings?.()?.enabled;
+  v.disabled = paused;
+  const field = v.closest('.field'), label = field?.querySelector('label[for="viewHeavyLod"]');
+  if(field) field.style.opacity = paused ? '0.55' : '';
+  let note = field?.querySelector('.rta-paused-note');
+  if(paused && label && !note){ note = document.createElement('small'); note.className = 'rta-paused-note'; note.textContent = ' (paused while meshlets are on)'; note.style.cssText = 'font-weight:normal;color:var(--muted,#9fb3c3)'; label.appendChild(note); }
+  if(!paused) note?.remove();
+}
 // Draw look-alike materials together (View panel, console "materials merge on|off"): regroup at once.
 function setMergeLooks(on){
   VIEW.mergeLooks = !!on; accDirty = true;
@@ -4780,6 +4792,7 @@ $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
 {const v=$('#viewHeavyLod');if(v){v.checked=VIEW.heavyLod!==false;v.addEventListener('change',()=>{VIEW.heavyLod=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
+heavyLodPausedUI();
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 window.view3dState = () => renderer ? { children: scene.children.length, width: host.clientWidth, height: host.clientHeight,
   camera: camera.position.toArray().map(v => Math.round(v)), time, lamps: lamps ? lamps.items.length : 0,
