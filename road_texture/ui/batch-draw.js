@@ -1,0 +1,170 @@
+// Draw together, while the view moves, the many small objects that share a material: one three.js
+// BatchedMesh per material holds copies of their shapes and draws them all in one call (a few
+// hundred calls instead of thousands, which is what costs the CPU each frame). The originals stay
+// where they are; they are hidden only for the frame and shown again right after it, so picking,
+// editing, outlines, exports and the resting (finished) picture always use them.
+// Only plain, opaque, single-material meshes with ordinary materials (or shader hooks marked
+// `rtaBatchSafe`) join; a member that changes (material, shape, flags, mirrored) is drawn on its
+// own at once and its group is rebuilt later, while the view rests.
+// maxTriangles: per object; maxVertices: per batch; maxTotal: vertices copied in all (memory), the
+// groups that save the most draw calls first.
+export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 << 22, maxTotal = 4e6, isOff = () => false } = {}) {
+  const baseHook = THREE.Material.prototype.onBeforeCompile;
+  const baseMatRender = THREE.Material.prototype.onBeforeRender;
+  const baseRender = THREE.Object3D.prototype.onBeforeRender, baseAfter = THREE.Object3D.prototype.onAfterRender;
+  const KINDS = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial',
+    'MeshBasicMaterial', 'MeshToonMaterial', 'MeshMatcapMaterial', 'MeshNormalMaterial', 'MeshDepthMaterial', 'MeshDistanceMaterial']);
+  const plain = m => !!m && !Array.isArray(m) && KINDS.has(m.type) && !m.isShaderMaterial
+    && (m.onBeforeCompile === baseHook || m.onBeforeCompile?.rtaBatchSafe === true)
+    && (m.onBeforeRender === baseMatRender);
+  const drawable = m => plain(m) && m.visible !== false && !m.transparent && !(m.transmission > 0);
+  let root = null, groups = new Map(), todo = [], scans = 0;
+
+  function signature(g) {
+    if (!g?.isBufferGeometry || !g.attributes.position || Object.keys(g.morphAttributes || {}).length) return null;
+    const total = g.index ? g.index.count : g.attributes.position.count;
+    if (!total || total / 3 > maxTriangles || g.drawRange.start !== 0 || g.drawRange.count < total) return null;
+    if (g.index && (g.index.isInterleavedBufferAttribute || !g.index.array)) return null;
+    const parts = [];
+    for (const name in g.attributes) {
+      const a = g.attributes[name];
+      if (!a?.array || a.isInterleavedBufferAttribute || a.isInstancedBufferAttribute) return null;
+      parts.push(name + ':' + a.itemSize + ':' + (a.normalized ? 1 : 0) + ':' + a.array.constructor.name);
+    }
+    return parts.sort().join(',') + (g.index ? '|i' : '|n');
+  }
+  // The buffers (and their versions) a member was copied from: any change and it is drawn on its own.
+  const buffersOf = g => { const b = [g.index]; for (const name in g.attributes) b.push(g.attributes[name]); return b; };
+  const versionsOf = b => b.map(a => a ? a.version : -1);
+  const same = (mem, g) => {
+    if (g !== mem.geo) return false;
+    let k = 1;
+    if (g.index !== mem.bufs[0] || (g.index && g.index.version !== mem.vers[0])) return false;
+    for (const name in g.attributes) { const a = g.attributes[name]; if (a !== mem.bufs[k] || a.version !== mem.vers[k]) return false; k++; }
+    return k === mem.bufs.length && g.drawRange.start === 0 && g.drawRange.count >= mem.total;
+  };
+  function keyOf(m) {
+    if (!m.isMesh || m.isInstancedMesh || m.isBatchedMesh || m.isSkinnedMesh || m.morphTargetInfluences?.length) return null;
+    if (m.onBeforeRender !== baseRender || m.onAfterRender !== baseAfter || m.userData?.webSelectionOverlay || m.userData?.reflectionProbeHelper) return null;
+    if (!drawable(m.material) || (m.customDepthMaterial && !plain(m.customDepthMaterial)) || (m.customDistanceMaterial && !plain(m.customDistanceMaterial))) return null;
+    if (m.matrixWorld.determinant() <= 0) return null;   // mirrored: three turns its faces round per object
+    const sig = signature(m.geometry);
+    if (!sig) return null;
+    return [m.material.id, m.customDepthMaterial?.id || 0, m.customDistanceMaterial?.id || 0, m.castShadow ? 1 : 0, m.receiveShadow ? 1 : 0,
+      m.frustumCulled ? 1 : 0, m.renderOrder, m.layers.mask, sig].join('|');
+  }
+  function free(group) { group.batch?.dispose(); group.batch = null; group.members = []; }
+  function clear() { for (const g of groups.values()) free(g); groups.clear(); todo = []; }
+
+  // Which meshes share what: groups whose members changed are queued for (re)building.
+  function scan(target) {
+    if (target !== root) { clear(); root = target; }
+    if (!root) return;
+    const found = new Map();
+    root.traverse(m => { const k = keyOf(m); if (k) { let list = found.get(k); if (!list) found.set(k, list = []); list.push(m); } });
+    const next = new Map();
+    for (const [key, list] of found) {
+      if (list.length < 2) continue;
+      let chunk = [], verts = 0, n = 0;
+      const flush = () => { if (chunk.length > 1) next.set(key + '#' + n++, chunk); chunk = []; verts = 0; };
+      const seen = new Set();
+      for (const m of list) {
+        const v = seen.has(m.geometry) ? 0 : m.geometry.attributes.position.count;
+        if (verts + v > maxVertices) { flush(); seen.clear(); }
+        if (!seen.has(m.geometry)) { seen.add(m.geometry); verts += m.geometry.attributes.position.count; }
+        chunk.push(m);
+      }
+      flush();
+    }
+    let room = maxTotal;
+    for (const [key, list] of [...next].sort((a, b) => b[1].length - a[1].length)) {
+      const verts = [...new Set(list.map(m => m.geometry))].reduce((n, g) => n + g.attributes.position.count, 0);
+      if (verts > room) next.delete(key); else room -= verts;
+    }
+    for (const [key, g] of groups) if (!next.has(key)) { free(g); groups.delete(key); }
+    todo = [];
+    for (const [key, list] of next) {
+      const id = list.map(m => m.id + ':' + m.geometry.id).join(',');
+      let g = groups.get(key);
+      if (!g) groups.set(key, g = { key, id: '', members: [], batch: null, dirty: true, list });
+      if (g.id !== id || g.dirty || !g.batch) { g.list = list; g.id = id; g.dirty = true; todo.push(g); }
+    }
+  }
+  function build(g) {
+    free(g);
+    const list = g.list.filter(m => keyOf(m) && g.key.startsWith(keyOf(m) + '#'));
+    g.dirty = false;
+    if (list.length < 2) return;
+    const geos = new Map();
+    let verts = 0, index = 0;
+    for (const m of list) if (!geos.has(m.geometry)) { geos.set(m.geometry, -1); verts += m.geometry.attributes.position.count; index += m.geometry.index ? m.geometry.index.count : 0; }
+    const first = list[0], batch = new THREE.BatchedMesh(list.length, verts, index, first.material);
+    batch.name = 'rta-batch'; batch.userData.rtaBatch = true;
+    batch.castShadow = first.castShadow; batch.receiveShadow = first.receiveShadow;
+    batch.customDepthMaterial = first.customDepthMaterial; batch.customDistanceMaterial = first.customDistanceMaterial;
+    batch.renderOrder = first.renderOrder; batch.layers.mask = first.layers.mask;
+    batch.frustumCulled = false; batch.perObjectFrustumCulled = first.frustumCulled;
+    batch.matrixAutoUpdate = false; batch.matrixWorldAutoUpdate = false;
+    for (const geo of geos.keys()) geos.set(geo, batch.addGeometry(geo));
+    for (const m of list) {
+      const inst = batch.addInstance(geos.get(m.geometry));
+      batch.setMatrixAt(inst, m.matrixWorld);
+      const bufs = buffersOf(m.geometry);
+      g.members.push({ mesh: m, geo: m.geometry, bufs, vers: versionsOf(bufs), inst, e: m.matrixWorld.elements.slice(),
+        total: m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count, shown: true });
+    }
+    g.batch = batch; g.material = first.material; g.depth = first.customDepthMaterial; g.distance = first.customDistanceMaterial;
+    g.flags = [first.castShadow, first.receiveShadow, first.frustumCulled, first.renderOrder, first.layers.mask];
+  }
+
+  return {
+    // While the view rests: look for changes now and then, and build a few groups (about 6 ms).
+    idle(target) {
+      if (isOff()) { if (groups.size) clear(); return; }
+      if (target !== root || ++scans % 60 === 1) scan(target);
+      const t0 = performance.now();
+      while (todo.length && performance.now() - t0 < 6) build(todo.shift());
+    },
+    // Hides the members drawn by a batch for this frame; returns the function that shows them again.
+    apply(target, scene) {
+      if (isOff() || target !== root || !root || !scene || !groups.size) return null;
+      let live = !!root.parent;
+      for (let p = root; live && p; p = p.parent) live = p.visible && (p.parent || p === scene);
+      if (!live) return null;
+      root.updateMatrixWorld();
+      const hidden = [], added = [];
+      for (const g of groups.values()) {
+        const b = g.batch;
+        if (!b || g.dirty) continue;
+        const mat = g.material;
+        if (!drawable(mat) || (g.depth && !plain(g.depth)) || (g.distance && !plain(g.distance))) { g.dirty = true; todo.push(g); continue; }
+        let shown = 0;
+        for (const mem of g.members) {
+          const m = mem.mesh;
+          let visible = m.visible, p = m.parent;
+          while (p && p !== root) { visible = visible && p.visible; p = p.parent; }
+          const ok = p === root && m.material === mat && m.customDepthMaterial === g.depth && m.customDistanceMaterial === g.distance
+            && m.castShadow === g.flags[0] && m.receiveShadow === g.flags[1] && m.frustumCulled === g.flags[2] && m.renderOrder === g.flags[3]
+            && m.layers.mask === g.flags[4] && m.onBeforeRender === baseRender && m.onAfterRender === baseAfter
+            && same(mem, m.geometry) && m.matrixWorld.determinant() > 0;
+          if (!ok && !g.dirty) { g.dirty = true; todo.push(g); }
+          const draw = ok && visible;
+          if (draw !== mem.shown) { b.setVisibleAt(mem.inst, draw); mem.shown = draw; }
+          if (!draw) continue;
+          const e = m.matrixWorld.elements, s = mem.e;
+          for (let i = 0; i < 16; i++) if (e[i] !== s[i]) { b.setMatrixAt(mem.inst, m.matrixWorld); for (let j = 0; j < 16; j++) s[j] = e[j]; break; }
+          m.visible = false; hidden.push(m); shown++;
+        }
+        if (shown) { scene.add(b); added.push(b); }
+      }
+      if (!hidden.length && !added.length) return null;
+      return () => { for (const m of hidden) m.visible = true; for (const b of added) b.removeFromParent(); };
+    },
+    stats() {
+      let built = 0, members = 0;
+      for (const g of groups.values()) if (g.batch) { built++; members += g.members.length; }
+      return { groups: groups.size, built, members, queued: todo.length };
+    },
+    dispose() { clear(); root = null; }
+  };
+}

@@ -23,6 +23,7 @@ import {installPanelSearch} from './panel-search.js';
 import {surfaceSlots,slotIslands} from './scene-islands.js';
 import { createMeshletController } from './meshlet-lod.js';
 import { createHeavyLod } from './heavy-lod.js';
+import { createBatchDraw } from './batch-draw.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -813,7 +814,8 @@ function fitShadow(){
   if(sunCascades){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
     if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
-    if(!PROBE.skip.shadow) sunCascades.update();
+    // While the view moves, one cascade a frame takes its new fit (with room to spare); at rest all of them.
+    if(!PROBE.skip.shadow) sunCascades.update(viewMoving && VIEW.dynRes !== false && !CAPTURE.busy && !webExporting && !(photo && photo.on) ? { budget: 1, margin: 1.15 } : undefined);
     // Moving cars and people: their shadows move every frame.
     if(trafficPanel?.traffic?.settings?.enabled && !PROBE.skip.shadow) sunCascades.redrawAll();
   }
@@ -2395,10 +2397,11 @@ function draw(){
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   // A resting view whose picture is finished is shown again as it is: nothing is drawn (no
   // reflection, shadow or level-of-detail work), so a still view costs next to nothing.
-  const moved = cameraMoved(), resized = bufferResized();
+  const moved = cameraMoved(), resized = bufferResized(); viewMoving = moved;
   ACC.rolling = waterTextures.size > 0;
   if(!moved && !resized && !accDirty && ACC.done && VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
     if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
+    if(performance.now() - lastInput > 500) batching().idle(world);   // builds the shared-material batches at rest
     ACC.present(renderer); renderBlenderSelectionOutline(); return;
   }
   dynResolution(moved);
@@ -2411,7 +2414,10 @@ function draw(){
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
   heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
   const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
-  try{ mirrorPass(); }catch(e){ lodBack?.(); throw e; }
+  // Faster while moving (View): objects sharing a material drawn together, the originals shown again before the outline (batch-draw.js)
+  let batchBack = moved ? batching().apply(world, scene) : null;
+  const unbatch = () => { const f = batchBack; batchBack = null; f?.(); };
+  try{ mirrorPass(); }catch(e){ lodBack?.(); unbatch(); throw e; }
   look.setSun(sun, camera);
   // straight verticals (View): drawn with the camera held level and the view shifted
   const back = VIEW.vertical && !floorView?.walk ? levelCamera(THREE, camera) : null;
@@ -2421,20 +2427,21 @@ function draw(){
       const size = renderer.getDrawingBufferSize(new THREE.Vector2());
       ACC.rolling = waterTextures.size > 0;                             // water keeps moving: keep blending
       ACC.check(camera, size, accDirty); accDirty = false;
-      if(ACC.done){ ACC.present(renderer); renderBlenderSelectionOutline(); return; }
+      if(ACC.done){ unbatch(); ACC.present(renderer); renderBlenderSelectionOutline(); return; }
       ACC.jitter(camera, size);
       composer.renderToScreen = false; look.uniforms.seed.value = 1;
       try{ composer.render(); } finally { composer.renderToScreen = true; ACC.unjitter(camera); }
-      ACC.add(renderer, composer.readBuffer.texture, size); ACC.present(renderer);
+      unbatch(); ACC.add(renderer, composer.readBuffer.texture, size); ACC.present(renderer);
       renderBlenderSelectionOutline();
     } else {
       accDirty = true;
-      composer.render();
+      composer.render(); unbatch();
       if(!CAPTURE.busy && !webExporting) renderBlenderSelectionOutline();
     }
-  } finally { back?.(); lodBack?.(); }
+  } finally { back?.(); lodBack?.(); unbatch(); }
 }
-let heavyLod = null;
+let heavyLod = null, viewMoving = false, batchDraw = null;
+const batching = () => batchDraw ||= createBatchDraw(THREE, { isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;
@@ -3805,6 +3812,7 @@ async function fpsProbe(onRow){
     post ? ['  without AO / depth of field / bloom', { post: 1 }] : null,
     plants ? ['  without foliage update', { skip: { plants: 1 } }] : null,
     heavyLod?.stats().ready ? ['  without simplified far detail', { skip: { heavy: 1 } }] : null,
+    batchDraw?.stats().built ? ['  without shared materials drawn together', { skip: { batch: 1 } }] : null,
     ['  sorted by material (fewer state changes)', { matSort: 1 }],
     ['  at half resolution', { res: .5 }],
     ['  all of these off, half resolution', { all: 1 }],
@@ -3867,7 +3875,7 @@ async function fpsProbe(onRow){
   });
   const top = [...heavy.values()].sort((a, b) => b.tris - a.tris).slice(0, 8);
   return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows,
-           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), materials: mats.size, kinds: progs.size } };
+           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), batch: batchDraw?.stats(), materials: mats.size, kinds: progs.size } };
 }
 window.rta3DProbe = onRow => fpsProbe(onRow);
 
