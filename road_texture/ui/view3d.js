@@ -813,7 +813,8 @@ function fitShadow(){
   if(sunCascades){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
     if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
-    if(!PROBE.skip.shadow) sunCascades.update();
+    // While the view moves, one cascade a frame takes its new fit (with room to spare); at rest all of them.
+    if(!PROBE.skip.shadow) sunCascades.update(viewMoving && VIEW.dynRes !== false && !CAPTURE.busy && !webExporting && !(photo && photo.on) ? { budget: 1, margin: 1.15 } : undefined);
     // Moving cars and people: their shadows move every frame.
     if(trafficPanel?.traffic?.settings?.enabled && !PROBE.skip.shadow) sunCascades.redrawAll();
   }
@@ -2395,7 +2396,7 @@ function draw(){
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   // A resting view whose picture is finished is shown again as it is: nothing is drawn (no
   // reflection, shadow or level-of-detail work), so a still view costs next to nothing.
-  const moved = cameraMoved(), resized = bufferResized();
+  const moved = cameraMoved(), resized = bufferResized(); viewMoving = moved;
   ACC.rolling = waterTextures.size > 0;
   if(!moved && !resized && !accDirty && ACC.done && VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
     if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
@@ -2434,7 +2435,7 @@ function draw(){
     }
   } finally { back?.(); lodBack?.(); }
 }
-let heavyLod = null;
+let heavyLod = null, viewMoving = false;
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;

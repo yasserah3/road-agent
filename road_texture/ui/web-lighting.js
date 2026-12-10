@@ -166,7 +166,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.radius=Math.max(0,Number(shadowRadius)||0);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
  const far=new Float32Array(count),uniform={value:far},patched=new WeakSet();
  const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
- const last=lights.map(()=>'');let lastSun='';
+ const last=lights.map(()=>''),wait=lights.map(()=>0);let lastSun='';
  function patch(material){
   if(!material||!(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return;
   // Already patched, unless the app replaced the material's shader hook since.
@@ -204,7 +204,11 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  return {lights,group,patchScene,
   refresh(){patchScene();setBounds();last.fill('');},
   // Fit each cascade to its slice of the view; returns whether a shadow map must be redrawn.
-  update(){
+  // budget: while the view moves, how many cascades may take a new fit (and be redrawn) this frame,
+  // the one waiting longest first (the nearest a little sooner); a waiting cascade keeps its previous
+  // fit and picture together, so its shadows stay right. margin: extra room round each fit, so a
+  // waiting cascade still covers the view's edges. 0 / default: every cascade, the usual margin.
+  update({budget=0,margin=1.02}={}){
    if(bounds.isEmpty())return false;
    f.copy(sun.target.position).sub(sun.position).normalize();
    // Where shadows can fall: the casters, plus their shadows' length on the ground (height over
@@ -234,9 +238,9 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    const splits=cascadeSplits(near,shadowFar,count),tan=Math.tan(THREE.MathUtils.degToRad(camera.fov||45)/2);
    const orthoHW=isOrtho?(camera.right-camera.left)/(2*(camera.zoom||1)):0;
    const orthoHH=isOrtho?(camera.top-camera.bottom)/(2*(camera.zoom||1)):0;
-   let redraw=false,from=near;
+   let redraw=false,from=near;const pend=[];
    lights.forEach((light,i)=>{
-    const to=splits[i];far[i]=to;
+    const to=splits[i];
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,sz0=Infinity,sz1=-Infinity;
     for(const d of [from,to])for(const sx of [-1,1])for(const sy of [-1,1]){
      if(isOrtho)corner.set(sx*orthoHW,sy*orthoHH,-d).applyMatrix4(camera.matrixWorld);
@@ -249,19 +253,24 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
     // Only where there is something: the slice clipped to the scene.
     x0=Math.max(x0,bx0);x1=Math.min(x1,bx1);y0=Math.max(y0,by0);y1=Math.min(y1,by1);
     if(x1<=x0||y1<=y0){x0=bx0;x1=bx0+1;y0=by0;y1=by0+1;}
-    const size=light.shadow.mapSize.x,half=Math.max(x1-x0,y1-y0)/2*1.02+1,step=Math.max(half/32,.01),h=Math.ceil(half/step)*step,texel=2*h/size;
+    const size=light.shadow.mapSize.x,half=Math.max(x1-x0,y1-y0)/2*margin+1,step=Math.max(half/32,.01),h=Math.ceil(half/step)*step,texel=2*h/size;
     const cx=Math.round((x0+x1)/2/texel)*texel,cy=Math.round((y0+y1)/2/texel)*texel;
     const key=[cx,cy,h,zmin.toFixed(1),zmax.toFixed(1),sunKey].join();
-    if(key!==last[i]){
-     last[i]=key;redraw=true;
+    if(key===last[i]){wait[i]=0;far[i]=to;from=to;return;}
+    pend.push({i,wait:++wait[i]+(i===0?1:0),fit:()=>{
+     last[i]=key;redraw=true;wait[i]=0;far[i]=to;
      light.position.copy(r).multiplyScalar(cx).addScaledVector(u,cy).addScaledVector(f,zmin-2);
      light.target.position.copy(light.position).add(f);light.target.updateMatrixWorld();light.updateMatrixWorld();
      const c=light.shadow.camera;c.left=-h;c.right=h;c.top=h;c.bottom=-h;c.near=0;c.far=zmax-zmin+4;c.updateProjectionMatrix();
      const bias=shadowBias(texel,c.far-c.near);light.shadow.normalBias=bias.normalBias;light.shadow.bias=bias.bias;
      light.shadow.needsUpdate=true;
-    }
+    }});
     from=to;
    });
+   // A new sun direction, or a cascade without a fit yet (start, scene change), takes every fit at once.
+   if(sunKey!==lastSun||last.includes(''))budget=0;
+   if(budget>0)pend.sort((a,b)=>b.wait-a.wait);
+   pend.slice(0,budget>0?budget:pend.length).forEach(p=>p.fit());
    if(sunKey!==lastSun){lastSun=sunKey;redraw=true;}
    return redraw;
   },
