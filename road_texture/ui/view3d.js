@@ -2461,6 +2461,10 @@ function bufferResized(){
 // (and Sharp when still supersamples it). Canvas, outlines and captures keep their full size.
 const DYN = { low: false, scale: 0.75, last: 0, n: 0, sum: 0 };
 // fps probe (console): which parts of the picture a test leaves out (see fpsProbe).
+// Opaque objects in material order (then nearest first), so objects sharing a material are drawn one
+// after another and its settings are sent once: three's default order is nearest first only.
+const opaqueByMaterial = (a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder
+  || (a.material.type < b.material.type ? -1 : a.material.type > b.material.type ? 1 : 0) || a.material.id - b.material.id || a.z - b.z || a.id - b.id;
 const PROBE = { on: false, skip: {}, res: 0, dyn: false, cpu: 0, draws: 0 };
 function dynResolution(moved){
   const now = performance.now(), on = (PROBE.on ? PROBE.dyn : VIEW.dynRes !== false) && !CAPTURE.busy && !webExporting;
@@ -3801,12 +3805,14 @@ async function fpsProbe(onRow){
     post ? ['  without AO / depth of field / bloom', { post: 1 }] : null,
     plants ? ['  without foliage update', { skip: { plants: 1 } }] : null,
     heavyLod?.stats().ready ? ['  without simplified far detail', { skip: { heavy: 1 } }] : null,
+    ['  sorted by material (fewer state changes)', { matSort: 1 }],
     ['  at half resolution', { res: .5 }],
     ['  all of these off, half resolution', { all: 1 }],
   ].filter(Boolean);
   const apply = c => {
     PROBE.skip = c.all ? { shadow: 1, refl: 1, plants: 1, clouds: 1, meshlet: 1 } : (c.skip || {});
     PROBE.res = c.all ? .5 : (c.res || 0); PROBE.dyn = !!c.dyn;
+    renderer.setOpaqueSort(c.matSort ? opaqueByMaterial : null);
     const off = !!(c.all || c.post);
     if(gtao) gtao.enabled = off ? false : keep.gtao; if(bloom) bloom.enabled = off ? false : keep.bloom; dof.enabled = off ? false : keep.dof;
     if(sun && !sunCascades) sun.shadow.autoUpdate = PROBE.skip.shadow ? false : keep.sunAuto;
@@ -3837,7 +3843,7 @@ async function fpsProbe(onRow){
   try{
     for(const [name, c] of tests){ const r = { name, ...(await run(c)) }; rows.push(r); onRow?.(r, rows); }
   } finally {
-    PROBE.on = false; PROBE.skip = {}; PROBE.res = 0;
+    PROBE.on = false; PROBE.skip = {}; PROBE.res = 0; renderer.setOpaqueSort(null);
     DYN.low = false; composer?.setPixelRatio(renderer.getPixelRatio());
     if(gtao) gtao.enabled = keep.gtao; if(bloom) bloom.enabled = keep.bloom; dof.enabled = keep.dof;
     if(sun && !sunCascades) sun.shadow.autoUpdate = keep.sunAuto;
@@ -3846,12 +3852,13 @@ async function fpsProbe(onRow){
     sunCascades?.redrawAll(); accDirty = true;
   }
   // What holds the triangles: the visible meshes (copies of an instanced mesh counted), heaviest first.
-  const heavy = new Map(); let meshes = 0, instTris = 0, plainTris = 0, meshletTris = 0;
+  const heavy = new Map(), mats = new Set(), progs = new Set(); let meshes = 0, instTris = 0, plainTris = 0, meshletTris = 0;
   scene.traverseVisible(o => {
     if(!o.isMesh || !o.geometry) return;
     const g = o.geometry, n = g.index ? g.index.count : g.attributes.position?.count || 0;
     const per = Math.min(n, g.drawRange?.count ?? Infinity) / 3, copies = o.isInstancedMesh ? o.count : 1, tris = per * copies;
     meshes++; if(o.isInstancedMesh) instTris += tris; else plainTris += tris;
+    for(const m of [].concat(o.material || [])){ mats.add(m); progs.add(m.type + '|' + (m.customProgramCacheKey?.() || '') + '|' + Object.keys(m).filter(k => m[k]?.isTexture).sort().join()); }
     if(!o.isInstancedMesh && per >= (meshletCtrl?.getSettings?.()?.minTriangles ?? 15000)) meshletTris += tris;
     let named = o; while(named && !named.name && named.parent && named.parent !== scene) named = named.parent;
     const key = (named?.name || o.type) + (o.isInstancedMesh ? ' (instanced)' : '');
@@ -3860,7 +3867,7 @@ async function fpsProbe(onRow){
   });
   const top = [...heavy.values()].sort((a, b) => b.tris - a.tris).slice(0, 8);
   return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows,
-           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats() } };
+           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), materials: mats.size, kinds: progs.size } };
 }
 window.rta3DProbe = onRow => fpsProbe(onRow);
 
