@@ -11,7 +11,7 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
   const data = new WeakMap();        // original geometry -> { key, state: 'queued'|'building'|'ready', levels }
   const built = new Set();           // entries with levels, to free them when the scene changes
   const queue = [];
-  let meshes = [], root = null, frame = 0, worker = null, failed = false, busy = null, nextId = 1;
+  let meshes = [], root = null, frame = 0, pool = null, failed = '', nextId = 1;
   const sph = new THREE.Sphere(), camPos = new THREE.Vector3();
 
   const triCount = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
@@ -32,17 +32,27 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
     for(const l of entry.levels || []){ l.geometry.attributes = {}; l.geometry.dispose(); }   // frees only the added index
     entry.levels = []; built.delete(entry);
   }
-  function getWorker(){
-    if(worker || failed || typeof Worker === 'undefined') return worker;
+  // Up to 3 workers, each simplifying one mesh at a time.
+  function getPool(){
+    if(pool || failed || typeof Worker === 'undefined') return pool;
     try{
-      worker = new Worker(new URL('./heavy-lod-worker.js', import.meta.url), { type: 'module' });
-      worker.onmessage = e => done(e.data);
-      worker.onerror = () => { failed = true; worker = null; busy = null; queue.length = 0; };
-    }catch(e){ failed = true; worker = null; }
-    return worker;
+      const n = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 4) - 2));
+      pool = Array.from({ length: n }, () => {
+        const slot = { w: new Worker(new URL('./heavy-lod-worker.js', import.meta.url), { type: 'module' }), job: null };
+        slot.w.onmessage = e => done(slot, e.data);
+        slot.w.onerror = e => {                                          // the worker could not start or crashed
+          failed = 'worker: ' + (e?.message || 'could not start'); e?.preventDefault?.();
+          for(const s of pool || []){ if(s.job) s.job.entry.state = 'ready', s.job.entry.why = failed; try{ s.w.terminate(); }catch(_){} }
+          pool = null; queue.length = 0;
+        };
+        return slot;
+      });
+    }catch(e){ failed = 'worker: ' + (e?.message || e); pool = null; }
+    return pool;
   }
   function pump(){
-    if(busy || !queue.length || !getWorker()) return;
+    if(!queue.length || !getPool()) return;
+    const slot = pool.find(s => !s.job); if(!slot) return;
     const g = queue.shift(), entry = data.get(g);
     if(!entry || entry.state !== 'queued') return pump();
     const copy = a => { const n = a.count, size = Math.min(4, a.itemSize), out = new Float32Array(n * size), get = ['getX', 'getY', 'getZ', 'getW'];
@@ -52,12 +62,13 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
     // without an index, vertices equal in every attribute are joined in the worker
     const attrs = index ? null : Object.values(g.attributes).map(copy);
     entry.state = 'building';
-    busy = { id: nextId++, g, entry };
+    slot.job = { id: nextId++, g, entry };
     const transfer = [positions.buffer]; if(index) transfer.push(index.buffer); if(attrs) for(const a of attrs) transfer.push(a.array.buffer);
-    worker.postMessage({ id: busy.id, positions, index, attrs }, transfer);
+    slot.w.postMessage({ id: slot.job.id, positions, index, attrs }, transfer);
+    pump();                                                              // the next free worker
   }
-  function done(msg){
-    const job = busy; busy = null;
+  function done(slot, msg){
+    const job = slot.job; slot.job = null;
     if(!job || msg.id !== job.id){ pump(); return; }
     const g = job.g, entry = data.get(g);
     if(entry === job.entry && same(entry, g) && !msg.error){
@@ -71,9 +82,9 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
         lg.name = g.name; lg.userData.heavyLodOf = g;
         return { geometry: lg, error: l.error };
       });
-      entry.state = 'ready';
+      entry.state = 'ready'; entry.why = msg.why || '';
       if(entry.levels.length) built.add(entry);
-    }else if(entry === job.entry) entry.state = 'ready';               // could not simplify (or changed meanwhile): drawn as it is
+    }else if(entry === job.entry){ entry.state = 'ready'; entry.why = msg.error ? 'failed: ' + msg.error : 'changed'; }   // drawn as it is
     pump();
   }
   // Which meshes are heavy, and which need (new) copies: on a new scene, then every 30 frames.
@@ -118,8 +129,14 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
       return () => { for(let i = 0; i < swapped.length; i += 2) swapped[i].geometry = swapped[i + 1]; };
     },
     stats(){
-      let ready = 0, tris = 0; for(const m of meshes){ const e = data.get(m.geometry); if(e?.levels.length) ready++; tris += triCount(m.geometry); }
-      return { heavy: meshes.length, ready, queued: queue.length + (busy ? 1 : 0), tris };
+      let ready = 0, tris = 0, waiting = 0; const why = {};
+      for(const m of meshes){
+        const e = data.get(m.geometry); tris += triCount(m.geometry);
+        if(e?.levels.length) ready++;
+        else if(!e || e.state !== 'ready') waiting++;
+        else { const k = e.why || 'no simpler'; why[k] = (why[k] || 0) + 1; }
+      }
+      return { heavy: meshes.length, ready, queued: waiting, tris, why, failed };
     },
   };
 }
