@@ -677,24 +677,25 @@ function ensureNightEnv(){
   if(!nightEnvCache && pmrem){ envScene.background = nightSky(); nightEnvCache = pmrem.fromScene(envScene, 0, 1, 10000); }
   return nightEnvCache;
 }
-// The street lamps' spotlights are hidden by day (no cost in the day's shading); showing them
-// changes the scene's number of lights, and three.js then builds every material's shader again (the
-// freeze when switching to night or dawn). Built ahead, by day, in the background, for the picture
-// the view draws into (the composer's), with the lamps shown for that moment only; the shaders are
-// kept per material. Done again whenever new shaders appear by day (objects, plants or a scene
-// loaded after the lamps), so a switch to night or dawn does not have to build them.
-let lampShadersWarm = null, lampWarmPrograms = -1;
+// The street lamps' spotlights are hidden by day (no cost in the day's shading); showing or hiding
+// them changes the scene's number of lights, and three.js then builds every material's shader again
+// (the freeze when switching between day and night or dawn). The other state's shaders are built
+// ahead in the background, for the picture the view draws into (the composer's): by day with the
+// lamps shown for that moment only, at night or dawn with them hidden for that moment only (else the
+// first click on Day after starting at night froze). The shaders are kept per material. Done again
+// whenever new shaders appear (objects, plants or a scene loaded after the lamps).
+let lampShadersWarm = null, lampWarmPrograms = { on: -1, off: -1 };
 function prewarmLampShaders(){
   if(!lamps || !renderer?.compileAsync) return;
   const programs = () => renderer.info?.programs?.length ?? 0;
-  if(lampShadersWarm === lamps && lampWarmPrograms === programs()) return;
-  if(lamps.pool.some(s => s.visible)) return;                         // lit now: built as drawn
-  lampShadersWarm = lamps;
-  const keep = renderer.getRenderTarget();
-  lamps.pool.forEach(s => s.visible = true);
+  const lit = lamps.pool.some(s => s.visible), other = lit ? 'off' : 'on';   // build the state not shown now
+  if(lampShadersWarm !== lamps){ lampShadersWarm = lamps; lampWarmPrograms = { on: -1, off: -1 }; }
+  if(lampWarmPrograms[other] === programs()) return;
+  const keep = renderer.getRenderTarget(), was = lamps.pool.map(s => s.visible);
+  lamps.pool.forEach(s => s.visible = !lit);
   try{ if(composer?.readBuffer) renderer.setRenderTarget(composer.readBuffer); renderer.compileAsync(scene, camera).catch(() => {}); }
   catch(_){}
-  finally{ lamps.pool.forEach(s => s.visible = false); renderer.setRenderTarget(keep); lampWarmPrograms = programs(); }
+  finally{ lamps.pool.forEach((s, i) => s.visible = was[i]); renderer.setRenderTarget(keep); lampWarmPrograms[other] = programs(); }
 }
 
 function horizon(){
