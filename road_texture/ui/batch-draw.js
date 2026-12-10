@@ -8,7 +8,10 @@
 // own at once and its group is rebuilt later, while the view rests.
 // maxTriangles: per object; maxVertices: per batch; maxTotal: vertices copied in all (memory), the
 // groups that save the most draw calls first.
-export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 << 22, maxTotal = 4e6, isOff = () => false } = {}) {
+// mergeLooks(): materials that look the same (same type, settings and texture images, same compiled
+// shader) are drawn together even when they are separate copies (imports make one per object);
+// extraKey(material): per-material shader state the app keeps elsewhere (a string, '' if none).
+export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 << 22, maxTotal = 4e6, isOff = () => false, mergeLooks = () => false, extraKey = () => '' } = {}) {
   const baseHook = THREE.Material.prototype.onBeforeCompile;
   const baseMatRender = THREE.Material.prototype.onBeforeRender;
   const baseRender = THREE.Object3D.prototype.onBeforeRender, baseAfter = THREE.Object3D.prototype.onAfterRender;
@@ -18,7 +21,37 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     && (m.onBeforeCompile === baseHook || m.onBeforeCompile?.rtaBatchSafe === true)
     && (m.onBeforeRender === baseMatRender);
   const drawable = m => plain(m) && m.visible !== false && !m.transparent && !(m.transmission > 0);
-  let root = null, groups = new Map(), todo = [], scans = 0;
+  let root = null, groups = new Map(), todo = [], scans = 0, lastApply = 0, applies = 0;
+
+  // What a material looks like, as a string: equal strings draw the same. null: not comparable.
+  const SKIP = new Set(['uuid', 'id', 'name', 'userData', 'version', '_listeners', 'onBeforeCompile', 'onBeforeRender', 'customProgramCacheKey', 'rtaProbeHooks', 'needsUpdate']);
+  const TEX = ['wrapS', 'wrapT', 'magFilter', 'minFilter', 'anisotropy', 'format', 'internalFormat', 'type', 'colorSpace', 'channel', 'flipY', 'generateMipmaps', 'premultiplyAlpha', 'unpackAlignment', 'matrixAutoUpdate'];
+  function valueKey(v) {
+    if (v === null || v === undefined || typeof v !== 'object') return typeof v === 'function' ? null : String(v);
+    if (v.isTexture) {
+      if (v.isVideoTexture || v.isCanvasTexture || v.isRenderTargetTexture || v.isFramebufferTexture) return 't' + v.id;   // live pictures: only the same one
+      return 's' + (v.source?.uuid || v.uuid) + ':' + TEX.map(k => v[k]).join(',') + ':' + v.offset.toArray() + ':' + v.repeat.toArray() + ':' + v.center.toArray()
+        + ':' + v.rotation + (v.matrixAutoUpdate ? '' : ':' + v.matrix.toArray());
+    }
+    if (v.isColor) return v.r + ',' + v.g + ',' + v.b;
+    if (v.isVector2 || v.isVector3 || v.isVector4 || v.isEuler || v.isQuaternion || v.isMatrix3 || v.isMatrix4) return v.toArray().join(',');
+    if (Array.isArray(v)) return v.length ? null : '[]';   // clipping planes and such: only when there are none
+    try { const j = JSON.stringify(v); return j && j.length < 2000 ? j : null; } catch { return null; }
+  }
+  function lookOf(mat) {
+    let extra;
+    try { extra = extraKey(mat); } catch { extra = null; }
+    if (extra === null) return null;
+    const parts = [mat.type, String(mat.customProgramCacheKey()), extra];
+    for (const k of Object.keys(mat).sort()) {
+      if (SKIP.has(k)) continue;
+      const v = valueKey(mat[k]);
+      if (v === null) return null;
+      parts.push(k + '=' + v);
+    }
+    return parts.join('|');
+  }
+  const matKey = mat => (mergeLooks() && lookOf(mat)) || 'm' + mat.id;
 
   function signature(g) {
     if (!g?.isBufferGeometry || !g.attributes.position || Object.keys(g.morphAttributes || {}).length) return null;
@@ -67,7 +100,7 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     if (m.matrixWorld.determinant() <= 0) return null;   // mirrored: three turns its faces round per object
     const sig = signature(m.geometry);
     if (!sig) return null;
-    return [m.material.id, m.customDepthMaterial?.id || 0, m.customDistanceMaterial?.id || 0, m.castShadow ? 1 : 0, m.receiveShadow ? 1 : 0,
+    return [matKey(m.material), m.customDepthMaterial?.id || 0, m.customDistanceMaterial?.id || 0, m.castShadow ? 1 : 0, m.receiveShadow ? 1 : 0,
       m.frustumCulled ? 1 : 0, m.renderOrder, m.layers.mask, sig].join('|');
   }
   function free(group) { group.batch?.dispose(); group.batch = null; group.members = []; }
@@ -123,11 +156,14 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     batch.frustumCulled = false; batch.perObjectFrustumCulled = first.frustumCulled;
     batch.matrixAutoUpdate = false; batch.matrixWorldAutoUpdate = false;
     for (const geo of geos.keys()) geos.set(geo, batch.addGeometry(geo));
+    g.stale = null;
+    g.looks = new Map();   // each member's material and what it looked like (copies that look the same share a batch)
+    for (const m of list) if (!g.looks.has(m.material)) g.looks.set(m.material, matKey(m.material));
     for (const m of list) {
       const inst = batch.addInstance(geos.get(m.geometry));
       batch.setMatrixAt(inst, m.matrixWorld);
       const bufs = buffersOf(m.geometry);
-      g.members.push({ mesh: m, geo: m.geometry, bufs, vers: versionsOf(bufs), inst, e: m.matrixWorld.elements.slice(),
+      g.members.push({ mesh: m, mat: m.material, geo: m.geometry, bufs, vers: versionsOf(bufs), inst, e: m.matrixWorld.elements.slice(),
         total: m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count, shown: true });
     }
     g.batch = batch; g.material = first.material; g.depth = first.customDepthMaterial; g.distance = first.customDistanceMaterial;
@@ -149,18 +185,28 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
       for (let p = root; live && p; p = p.parent) live = p.visible && (p.parent || p === scene);
       if (!live) return null;
       root.updateMatrixWorld();
+      // A material copy edited since its group was built no longer looks like the others: checked when
+      // the view starts moving (and now and then while it moves), not every frame (it costs).
+      const now = performance.now(), check = now - lastApply > 150 || ++applies % 30 === 0;
+      lastApply = now;
       const hidden = [], added = [];
       for (const g of groups.values()) {
         const b = g.batch;
         if (!b || g.dirty) continue;
         const mat = g.material;
         if (!drawable(mat) || (g.depth && !plain(g.depth)) || (g.distance && !plain(g.distance))) { g.dirty = true; todo.push(g); continue; }
+        if (check && g.looks.size > 1) {
+          g.stale = null;
+          for (const [m2, key] of g.looks) if (matKey(m2) !== key || !drawable(m2)) (g.stale ||= new Set()).add(m2);
+          if (g.stale && !g.dirty) { g.dirty = true; todo.push(g); }
+          if (g.stale?.has(mat)) { for (const mem of g.members) if (mem.shown) { b.setVisibleAt(mem.inst, false); mem.shown = false; } continue; }   // the batch's own material changed: all drawn on their own
+        }
         let shown = 0;
         for (const mem of g.members) {
           const m = mem.mesh;
           let visible = m.visible, p = m.parent;
           while (p && p !== root) { visible = visible && p.visible; p = p.parent; }
-          const ok = p === root && m.material === mat && m.customDepthMaterial === g.depth && m.customDistanceMaterial === g.distance
+          const ok = p === root && m.material === mem.mat && !g.stale?.has(mem.mat) && m.customDepthMaterial === g.depth && m.customDistanceMaterial === g.distance
             && m.castShadow === g.flags[0] && m.receiveShadow === g.flags[1] && m.frustumCulled === g.flags[2] && m.renderOrder === g.flags[3]
             && m.layers.mask === g.flags[4] && m.onBeforeRender === baseRender && m.onAfterRender === baseAfter
             && same(mem, m.geometry) && m.matrixWorld.determinant() > 0;
@@ -180,7 +226,14 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     stats() {
       let built = 0, members = 0;
       for (const g of groups.values()) if (g.batch) { built++; members += g.members.length; }
-      return { groups: groups.size, built, members, queued: todo.length };
+      return { groups: groups.size, built, members, queued: todo.length, mergeLooks: !!mergeLooks() };
+    },
+    // How many materials the visible meshes under target use, and how many different looks they are.
+    looks(target) {
+      const mats = new Set(), looks = new Set();
+      target?.traverseVisible(m => { if (m.isMesh && !m.isBatchedMesh) for (const x of [].concat(m.material || [])) mats.add(x); });
+      for (const x of mats) looks.add((plain(x) && lookOf(x)) || 'm' + x.id);
+      return { materials: mats.size, looks: looks.size };
     },
     // Counts of the visible meshes under target by why they are not drawn together.
     why(target) {

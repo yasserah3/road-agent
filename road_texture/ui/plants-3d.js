@@ -332,7 +332,7 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
   return {
     optimiseWorld, importedScene, clear, pick, fieldByObjectId, fieldWorldBounds, applyMaterialOverride,
     setObjectVisibility, setAllVisibility,
-    update(camera) {
+    update(camera, moving = false) {
       // a field whose world was replaced (another scene opened) goes with it
       for (let i = fields.length - 1; i >= 0; i--) {
         let p = fields[i].template; while (p && p !== scene) p = p.parent;
@@ -340,7 +340,7 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
       }
       for (const f of fields) {
         if (f.template && !f.template.visible) continue;
-        f.field.update(camera);
+        f.field.update(camera, moving);
       }
       stats();
     },

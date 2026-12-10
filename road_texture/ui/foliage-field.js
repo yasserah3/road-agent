@@ -215,7 +215,8 @@ export function createFoliageField(THREE, {template, instances, name = 'Plants',
     }
     return changed;
   }
-  function update(camera) {
+  // moving: the view moves and this runs every other frame, so the view test keeps a wider margin
+  function update(camera, moving = false) {
     if (!camera || frozen) return false;
     camera.updateMatrixWorld(); group.updateWorldMatrix(true, false);
     if (!moved(camera)) return false;
@@ -234,7 +235,7 @@ export function createFoliageField(THREE, {template, instances, name = 'Plants',
         const d = c.center.distanceTo(eye), lo = Math.max(0, d - c.radius), hi = d + c.radius;
         if (lo >= scaled.at(-1)) continue;
         // near cells stay in, seen or not: their shadows fall into the view
-        if (lo > near && !frustum.intersectsSphere({center: c.center, radius: c.radius})) continue;
+        if (lo > near && !frustum.intersectsSphere({center: c.center, radius: c.radius + (moving ? d * 0.15 : 0)})) continue;
         const a = levelOf(lo), b = levelOf(hi);
         if (a === b && a >= 0) { for (const i of c.ids) write(buckets[a], i); continue; }
         for (const i of c.ids) {

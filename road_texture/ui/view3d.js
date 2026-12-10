@@ -2446,7 +2446,21 @@ function draw(){
 }
 let heavyLod = null, viewMoving = false, batchDraw = null;
 // Meshlets only take meshes of minTriangles and more (all meshes in a debug view): the batches keep the small ones; a mesh whose index meshlets swap is drawn on its own (batch-draw sees the buffer change).
-const batching = () => batchDraw ||= createBatchDraw(THREE, { isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
+let plantTick = 0;
+// Draw look-alike materials together (View panel, console "materials merge on|off"): regroup at once.
+function setMergeLooks(on){
+  VIEW.mergeLooks = !!on; accDirty = true;
+  batchDraw?.dispose();
+  const v = $('#viewMergeLooks'); if(v) v.checked = VIEW.mergeLooks;
+  try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
+  return VIEW.mergeLooks;
+}
+window.rta3DMaterials = {
+  get merge(){ return VIEW.mergeLooks !== false; },
+  setMerge: setMergeLooks,
+  report(){ return world ? { ...batching().looks(world), ...batching().stats() } : null; },
+};
+const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => VIEW.mergeLooks !== false, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;
@@ -2909,7 +2923,9 @@ if( bakeOn > 0.001 ){
 // ones behind them and move as the camera does, with no extra faces. From that point
 // a second, short walk towards the sun (and the moon) finds whether a stone stands in
 // the way: the stones' own shadows. Fades out with distance (Surface relief: 0 is off).
-const RELIEF = new WeakMap();                              // material -> { map, depth (m) }
+const RELIEF = new WeakMap();
+const reliefIds = new WeakMap(); let reliefNext = 0;
+const reliefId = m => { const r = RELIEF.get(m); if(!reliefIds.has(r)) reliefIds.set(r, ++reliefNext); return reliefIds.get(r); };   // materials share a relief only if it is the same one                              // material -> { map, depth (m) }
 // A layout surface's one texture (colour in RGB, height in alpha): the relief shader and the
 // photo tracer get a derived height map, lighting a derived normal map (packed-relief.js).
 function useSingleTextureRelief(m, settings){
@@ -3760,7 +3776,8 @@ function loop(){
   if(!(photo && photo.on) && !floorView?.walk) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
   reflectionProbeEditor?.tick();
   dotsTick();
-  if(!PROBE.skip.plants) plants?.update(camera);
+  // foliage LOD and culling: every other frame while the view moves (a wider view margin then)
+  if(!PROBE.skip.plants && (!viewMoving || (plantTick ^= 1))) plants?.update(camera, viewMoving);
   if(PROBE.on){ const t = performance.now(); draw(); PROBE.cpu += performance.now() - t; PROBE.draws++; } else draw();
   requestAnimationFrame(loop);
 }
@@ -3923,7 +3940,7 @@ async function fpsProbe(onRow){
   });
   const top = [...heavy.values()].sort((a, b) => b.tris - a.tris).slice(0, 8);
   return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows,
-           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), batch: batchDraw?.stats(), batchWhy: world ? batching().why(world) : null, materials: mats.size, kinds: progs.size } };
+           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), batch: batchDraw?.stats(), batchWhy: world ? batching().why(world) : null, looks: world ? batching().looks(world) : null, materials: mats.size, kinds: progs.size } };
 }
 window.rta3DProbe = onRow => fpsProbe(onRow);
 
@@ -4761,6 +4778,7 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
+{const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
 {const v=$('#viewHeavyLod');if(v){v.checked=VIEW.heavyLod!==false;v.addEventListener('change',()=>{VIEW.heavyLod=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 window.view3dState = () => renderer ? { children: scene.children.length, width: host.clientWidth, height: host.clientHeight,
