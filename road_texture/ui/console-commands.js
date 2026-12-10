@@ -1171,7 +1171,7 @@
           const r = M.report();
           printCmd(`Look-alike materials drawn together: ${M.merge ? 'on' : 'off'}${sub2 ? ' (objects regroup while the camera is still)' : ''}.`, 'ok');
           if (r) {
-            printCmd(`${r.materials} materials in view, ${r.looks} different looks.`, 'info');
+            printCmd(`${r.materials} materials in view, ${r.looks} different looks${r.comparingPictures ? ` (still comparing ${r.comparingPictures} pictures; run it again in a moment)` : ''}.`, 'info');
             printCmd(`${r.members} objects drawn together in ${r.built} batches${r.queued ? `, ${r.queued} groups still to build` : ''}.`, 'info');
             const list = o => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(' · ');
             if (r.comparable < r.materials) printCmd(`  ${r.materials - r.comparable} materials cannot be compared: ${[list(r.notPlain), list(r.blockers) && 'setting ' + list(r.blockers)].filter(Boolean).join(' · ')}`, '');
