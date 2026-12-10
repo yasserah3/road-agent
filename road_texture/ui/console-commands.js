@@ -68,6 +68,9 @@
     { cmd: 'quality medium', syntax: 'quality medium', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Medium quality (1.0× scale, PCF shadows, balanced relief)' },
     { cmd: 'quality max', syntax: 'quality max', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Maximum quality (HiDPI up to 2×, soft shadows, full relief)' },
     { cmd: 'update view', syntax: 'update view', argType: null, category: '3D View', desc: 'Update / rebuild the 3D tab scene view' },
+    { cmd: 'fps', syntax: 'fps', argType: null, category: '3D View', desc: 'Show or hide the FPS counter in the 3D viewport (frames a second, frame time, slowest frame)' },
+    { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
+    { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
 
     // Meshlet LOD (Nanite-style cluster rendering)
     { cmd: 'meshlet status', aliases: ['meshlet stats'], syntax: 'meshlet status', argType: null, category: 'Meshlet LOD', desc: 'Show current meshlet settings, cluster counts, triangle savings & cut timing' },
@@ -1074,6 +1077,15 @@
             return;
           }
           throw new Error('Use: delete type <type>, delete group <group>, or delete decals.');
+        }
+
+        // --- FPS counter ---
+        if (verb === 'fps') {
+          if (sub && !['on', 'off', 'show', 'hide', 'toggle'].includes(sub)) throw new Error('Use: fps, fps on, or fps off.');
+          if (typeof window.rta3DFps !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          const on = window.rta3DFps(sub === 'on' || sub === 'show' ? true : sub === 'off' || sub === 'hide' ? false : undefined);
+          printCmd(on ? 'FPS counter shown in the 3D viewport (top right).' : 'FPS counter hidden.', 'ok');
+          return;
         }
 
         // --- Quality ---

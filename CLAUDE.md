@@ -15,7 +15,7 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
   - `smart-search.js` — Smart search bar (`Ctrl+K`, action `sys.search`, `#smartSearchBtn`): indexes tabs, panels, buttons, controls, shortcut actions & console commands; live control proxies in results; opens the result's tab and unfolds its section.
   - `shortcuts.js` — Global keyboard shortcut manager, `Shortcuts` modal beside `Clean up`, `Default` / `Blender` / `3ds Max` / custom presets (`localStorage` key `rta.shortcuts.v1`).
   - `plants-3d.js` — Instanced foliage/array fields and exact `InstancedMesh` raycast picking.
-  - `console-commands.js` — Command console (`meshlet ...`, `isolate`, `frame`, `view ortho`, etc.).
+  - `console-commands.js` — Command console (`meshlet ...`, `isolate`, `frame`, `view ortho`, `fps` / `fps on|off` → `window.rta3DFps` overlay `.rta-fps` in `#view3d`, `localStorage` `rta.view3d.fps`, etc.).
   - `decals-3d.js`, `parallax-editor.js`, `smart-cleanup.js`.
 
 ## Git & Verification Workflow
