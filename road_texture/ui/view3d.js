@@ -2402,9 +2402,12 @@ function draw(){
   ACC.rolling = waterTextures.size > 0;
   if(!moved && !resized && !accDirty && ACC.done && VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
     if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
-    if(performance.now() - lastInput > 500) batching().idle(world);   // builds the shared-material batches at rest
+    if(performance.now() - lastInput > 200) batching().idle(world, 10);   // builds the shared-material batches at rest
     ACC.present(renderer); renderBlenderSelectionOutline(); return;
   }
+  // the camera is still but the picture is still being refined: the batches are built meanwhile too
+  // (a smaller slice), so they are ready as soon as the view moves again
+  if(!moved && performance.now() - lastInput > 200) batching().idle(world, 4);
   dynResolution(moved);
   sceneDepth.update();clipReadout();
   if(!PROBE.skip.meshlet && meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty,shadows:!!(renderer.shadowMap.enabled&&sun?.castShadow)}))accDirty=true;

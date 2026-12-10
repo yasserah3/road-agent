@@ -135,12 +135,12 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
   }
 
   return {
-    // While the view rests: look for changes now and then, and build a few groups (about 6 ms).
-    idle(target) {
+    // While the camera is still: look for changes now and then, and build a few groups (ms per call).
+    idle(target, ms = 6) {
       if (isOff()) { if (groups.size) clear(); return; }
       if (target !== root || ++scans % 60 === 1) scan(target);
       const t0 = performance.now();
-      while (todo.length && performance.now() - t0 < 6) build(todo.shift());
+      while (todo.length && performance.now() - t0 < ms) build(todo.shift());
     },
     // Hides the members drawn by a batch for this frame; returns the function that shows them again.
     apply(target, scene) {
