@@ -3673,6 +3673,7 @@ async function bakeOne(label = ''){
 
 function loop(){
   if(!visible||document.hidden){ running = false;trafficAt=0; return; }
+  if(FPS.on) fpsTick();
   if(document.querySelector('dialog[open] .studio-canvas')){trafficAt=0;requestAnimationFrame(loop);return;}
   // Keep the captured view still and let packaging use the CPU/GPU budget. UI
   // progress continues to paint without redrawing millions of triangles per yield.
@@ -3687,6 +3688,41 @@ function loop(){
   draw();
   requestAnimationFrame(loop);
 }
+
+// FPS counter in the viewport's top right corner (console: fps, fps on, fps off): frames a second,
+// the average frame time and the slowest frame over the last half second. Kept in this browser.
+const FPS = { on: false, el: null, n: 0, t0: 0, last: 0, worst: 0 };
+try{ FPS.on = localStorage.getItem('rta.view3d.fps') === '1'; }catch(e){}
+function fpsShow(on){
+  FPS.on = on === undefined ? !FPS.on : !!on;
+  if(FPS.on && !FPS.el){
+    FPS.el = document.createElement('div');
+    FPS.el.className = 'rta-fps';
+    FPS.el.setAttribute('aria-live', 'off');
+    FPS.el.style.cssText = 'position:absolute;top:10px;right:10px;z-index:5;pointer-events:none;padding:3px 8px;border-radius:6px;'
+      + 'background:rgba(15,23,42,.78);color:#e2e8f0;font:600 11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
+      + 'letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap';
+    FPS.el.textContent = '… fps';
+    host.appendChild(FPS.el);
+  }
+  if(FPS.el) FPS.el.hidden = !FPS.on;
+  FPS.n = 0; FPS.t0 = performance.now(); FPS.last = 0; FPS.worst = 0;
+  try{ localStorage.setItem('rta.view3d.fps', FPS.on ? '1' : '0'); }catch(e){}
+  return FPS.on;
+}
+function fpsTick(){
+  if(!FPS.el) fpsShow(true);
+  const now = performance.now();
+  if(FPS.last) FPS.worst = Math.max(FPS.worst, now - FPS.last);
+  FPS.last = now; FPS.n++;
+  const span = now - FPS.t0;
+  if(span < 500) return;
+  const fps = FPS.n * 1000 / span;
+  FPS.el.textContent = `${Math.round(fps)} fps · ${(span / FPS.n).toFixed(1)} ms · worst ${Math.round(FPS.worst)} ms`;
+  FPS.el.style.color = fps >= 50 ? '#86efac' : fps >= 30 ? '#fde68a' : '#fca5a5';
+  FPS.n = 0; FPS.t0 = now; FPS.worst = 0;
+}
+window.rta3DFps = on => fpsShow(on);
 
 function note(text, bad){
   msg.textContent = '';
