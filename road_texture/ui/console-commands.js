@@ -71,6 +71,9 @@
     { cmd: 'fps', syntax: 'fps', argType: null, category: '3D View', desc: 'Show or hide the FPS counter in the 3D viewport (frames a second, frame time, slowest frame)' },
     { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
     { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
+    { cmd: 'materials merge', syntax: 'materials merge', argType: null, category: '3D View', desc: 'Show how many materials the 3D scene has, how many different looks they are, and whether look-alike materials are drawn together' },
+    { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects whose materials look the same together while the view moves (faster; the scene is not changed)' },
+    { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw together only objects that share the very same material' },
     { cmd: 'fps probe', syntax: 'fps probe', argType: null, category: '3D View', desc: 'Measure what slows the 3D view: orbits about 20 s, leaving out shadows, reflections, effects or resolution one at a time, and lists what each costs' },
 
     // Meshlet LOD (Nanite-style cluster rendering)
@@ -1128,6 +1131,7 @@
           const sc = out.scene, M = v => (v / 1e6).toFixed(2) + ' M';
           if (sc) {
             printCmd(`Scene: ${sc.meshes} visible meshes · ${sc.materials} materials (about ${sc.kinds} kinds) · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
+            if (sc.looks) printCmd(`  ${sc.looks.materials} materials are ${sc.looks.looks} different looks · look-alike materials drawn together: ${window.rta3DMaterials?.merge === false ? 'off' : 'on'} (console: materials merge on / off)`, '');
             if (sc.batch?.built) printCmd(`Drawn together while moving: ${sc.batch.members} objects in ${sc.batch.built} batches (one call each)${sc.batch.queued ? ` · ${sc.batch.queued} still being prepared` : ''}`, '');
             else {
               const w = sc.batchWhy || {};
@@ -1155,6 +1159,21 @@
           if (typeof window.rta3DFps !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
           const on = window.rta3DFps(sub === 'on' || sub === 'show' ? true : sub === 'off' || sub === 'hide' ? false : undefined);
           printCmd(on ? 'FPS counter shown in the 3D viewport (top right).' : 'FPS counter hidden.', 'ok');
+          return;
+        }
+
+        if (verb === 'materials' || verb === 'material') {
+          const sub2 = (parts[2] || '').toLowerCase();
+          if (sub !== 'merge' || (sub2 && !['on', 'off'].includes(sub2))) throw new Error('Use: materials merge, materials merge on, or materials merge off.');
+          const M = window.rta3DMaterials;
+          if (!M) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          if (sub2) M.setMerge(sub2 === 'on');
+          const r = M.report();
+          printCmd(`Look-alike materials drawn together: ${M.merge ? 'on' : 'off'}${sub2 ? ' (objects regroup while the camera is still)' : ''}.`, 'ok');
+          if (r) {
+            printCmd(`${r.materials} materials in view, ${r.looks} different looks.`, 'info');
+            printCmd(`${r.members} objects drawn together in ${r.built} batches${r.queued ? `, ${r.queued} groups still to build` : ''}.`, 'info');
+          }
           return;
         }
 
