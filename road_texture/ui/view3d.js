@@ -3909,6 +3909,7 @@ async function fpsProbe(onRow){
   const off = controls.target.clone(), d = camera.position.clone().sub(off), rad = Math.hypot(d.x, d.z), y = d.y, a0 = Math.atan2(d.z, d.x);
   let angle = a0;
   const run = c => new Promise(res => {
+    angle = a0;                                                         // every test orbits the same arc, so the rows compare the same views
     apply(c);
     let t0 = 0, last = 0, n = 0, k = 0, sum = 0, worst = 0, calls = 0, tris = 0, start = 0;
     const step = now => {
