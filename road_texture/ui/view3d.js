@@ -3916,7 +3916,7 @@ async function fpsProbe(onRow){
   });
   const top = [...heavy.values()].sort((a, b) => b.tris - a.tris).slice(0, 8);
   return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows,
-           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), batch: batchDraw?.stats(), materials: mats.size, kinds: progs.size } };
+           scene: { meshes, instTris, plainTris, meshletTris, top, heavy: heavyLod?.stats(), batch: batchDraw?.stats(), batchWhy: world ? batching().why(world) : null, materials: mats.size, kinds: progs.size } };
 }
 window.rta3DProbe = onRow => fpsProbe(onRow);
 

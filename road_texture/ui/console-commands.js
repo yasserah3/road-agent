@@ -1129,7 +1129,13 @@
           if (sc) {
             printCmd(`Scene: ${sc.meshes} visible meshes · ${sc.materials} materials (about ${sc.kinds} kinds) · ${M(sc.plainTris)} tris in plain meshes (${M(sc.meshletTris)} big enough for meshlets) · ${M(sc.instTris)} tris in instanced copies`, '');
             if (sc.batch?.built) printCmd(`Drawn together while moving: ${sc.batch.members} objects in ${sc.batch.built} batches (one call each)${sc.batch.queued ? ` · ${sc.batch.queued} still being prepared` : ''}`, '');
-            else printCmd('Drawn together while moving: nothing yet (needs View → "Faster while moving" on, and the view left still for a few seconds).', 'warn');
+            else {
+              const w = sc.batchWhy || {};
+              const parts = Object.entries(w).filter(([k, n]) => k !== 'off' && n).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(' · ');
+              printCmd(w.off ? 'Drawn together while moving: off (turn on View → "Faster while moving"; also off in a meshlet debug view).'
+                : `Drawn together while moving: nothing yet${w.joinable ? ' (leave the view still for a few seconds so the groups can be built)' : ''}.`, 'warn');
+              if (parts) printCmd(`  Meshes by whether they can be drawn together: ${parts}`, '');
+            }
             const ml = window.rtaMeshletController;
             if (ml?.getSettings?.().enabled) {
               const m = ml.getStats();
