@@ -2418,7 +2418,7 @@ function draw(){
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
   heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
   const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
-  // Faster while moving (View): objects sharing a material drawn together, the originals shown again before the outline (batch-draw.js)
+  // Draw objects together while moving (View, VIEW.batch): objects sharing a material drawn together, the originals shown again before the outline (batch-draw.js)
   let batchBack = moved ? batching().apply(world, scene) : null;
   const unbatch = () => { const f = batchBack; batchBack = null; f?.(); };
   try{ mirrorPass(); }catch(e){ lodBack?.(); unbatch(); throw e; }
@@ -2467,12 +2467,30 @@ function setMergeLooks(on){
   try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
   return VIEW.mergeLooks;
 }
+// Draw objects together while moving (View, console "materials batch on|off"); its own switch, apart from "Faster while moving".
+function setBatch(on){
+  VIEW.batch = !!on; accDirty = true;
+  if(!VIEW.batch) batchDraw?.dispose();
+  const v = $('#viewBatch'); if(v) v.checked = VIEW.batch;
+  batchUI();
+  try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
+  return VIEW.batch;
+}
+// "Draw look-alike materials together" only matters while objects are drawn together: greyed out otherwise.
+function batchUI(){
+  const v = $('#viewMergeLooks'); if(!v) return;
+  const off = VIEW.batch === false;
+  v.disabled = off;
+  const field = v.closest('.field'); if(field) field.style.opacity = off ? '0.55' : '';
+}
 window.rta3DMaterials = {
+  get batch(){ return VIEW.batch !== false; },
+  setBatch,
   get merge(){ return VIEW.mergeLooks !== false; },
   setMerge: setMergeLooks,
   report(){ return world ? { ...batching().looks(world), ...batching().stats(), why: batching().why(world) } : null; },
 };
-const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => VIEW.mergeLooks !== false, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
+const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => VIEW.mergeLooks !== false, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.batch === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;
@@ -4790,7 +4808,9 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
+{const v=$('#viewBatch');if(v){v.checked=VIEW.batch!==false;v.addEventListener('change',()=>setBatch(v.checked));}}
 {const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
+batchUI();
 {const v=$('#viewHeavyLod');if(v){v.checked=VIEW.heavyLod!==false;v.addEventListener('change',()=>{VIEW.heavyLod=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 heavyLodPausedUI();
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}

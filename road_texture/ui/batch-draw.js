@@ -35,7 +35,7 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     }
     if (v.isColor) return v.r + ',' + v.g + ',' + v.b;
     if (v.isVector2 || v.isVector3 || v.isVector4 || v.isEuler || v.isQuaternion || v.isMatrix3 || v.isMatrix4) return v.toArray().join(',');
-    if (Array.isArray(v)) return v.length ? null : '[]';   // clipping planes and such: only when there are none
+    if (Array.isArray(v)) return v.every(x => x === null || typeof x !== 'object') ? '[' + v.join(',') + ']' : v.length ? null : '[]';   // numbers (iridescenceThicknessRange) compare; clipping planes only when there are none
     try { const j = JSON.stringify(v); return j && j.length < 2000 ? j : null; } catch { return null; }
   }
   // The look as a list of 'name=value' parts; null with the name of what cannot be compared.
