@@ -65,6 +65,12 @@ function ensureStyles() {
     .oe-btn:hover:not(:disabled){background:#2e4456}
     .oe-btn.primary{background:#127ba5;border-color:#2898c7;color:#fff}
     .oe-btn:disabled{opacity:.42;cursor:not-allowed}
+    .oe-btn.primary.is-dirty{background:#b42318;border-color:#e5484d}
+    .oe-btn.primary.is-dirty:hover:not(:disabled){background:#c9302c}
+    .oe-ask{border:1px solid var(--oe-line);border-radius:10px;background:#14202b;color:#e6f0f7;padding:18px 20px;max-width:380px}
+    .oe-ask::backdrop{background:rgba(0,0,0,.45)}
+    .oe-ask h3{margin:0 0 6px;font-size:15px}.oe-ask p{margin:0 0 16px;font-size:13px;color:#9eb3c4;line-height:1.45}
+    .oe-ask .oe-ask-row{display:flex;gap:8px;justify-content:flex-end}
     .oe-split{flex:1;min-height:0;display:grid;grid-template-columns:230px 1fr;gap:0}
     .oe-tools{padding:10px;background:var(--oe-card);border-right:1px solid var(--oe-line);overflow-y:auto;display:flex;flex-direction:column}
     .oe-tool-group-label{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#7e96aa;margin:4px 2px 8px}
@@ -166,7 +172,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <button type="button" class="oe-btn" data-edit-hide title="Hide (H): a face hides itself; an edge hides the faces on it; a vertex hides every face around it. Hidden faces stay in the object (only out of view here)">Hide</button>
             <button type="button" class="oe-btn" data-edit-unhide disabled title="Show every hidden face again (Alt+H)">Unhide all</button>
             <button type="button" class="oe-btn" data-edit-undo disabled>${ICONS.undo}<span>Undo</span></button>
-            <button type="button" class="oe-btn primary" data-edit-apply>${ICONS.save}<span>Apply to scene</span></button>
+            <button type="button" class="oe-btn primary" data-edit-apply>${ICONS.save}<span>Save to scene</span></button>
           </div>
         </div>
         <div class="oe-split">
@@ -1100,10 +1106,28 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   const UNDO_TAG = 'object-editor';
   const globalUndo = fn => { window.__rtaUndo?.push?.(fn, { tag: UNDO_TAG }); return fn; };
   const syncUndoButton = () => { $('[data-edit-undo]').disabled = !undoStack.length; };
+  // Unapplied changes: the Apply buttons turn red with a *, and closing asks to save or discard.
+  // Each undo step knows whether there were unapplied changes before it, so undoing back to
+  // the applied state is clean again.
+  let dirty = false;
+  const applyLabels = [['[data-edit-apply]', 'Save to scene'], ['[data-uv-apply]', 'Apply UV']];
+  function setDirty(v) {
+    dirty = !!v;
+    for (const [sel, label] of applyLabels) {
+      const b = $(sel);
+      if (!b) continue;
+      b.classList.toggle('is-dirty', dirty);
+      b.querySelector('span').textContent = label + (dirty ? ' *' : '');
+      b.title = dirty ? 'Unsaved changes: save them to the scene, or they are lost when the editor closes' : '';
+    }
+  }
+  const onLeavePage = e => { if (dirty && !closed) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onLeavePage);
   const pushUndo = () => {
     const m = activeMesh();
     if (!m) return;
-    const entry = { idx: activeMeshIdx, geo: m.geometry.clone() };
+    const entry = { idx: activeMeshIdx, geo: m.geometry.clone(), wasDirty: dirty };
+    setDirty(true);
     entry.global = globalUndo(() => undoEntry(entry));
     undoStack.push(entry);
     if (undoStack.length > 20) { const old = undoStack.shift(); old.geo.dispose(); window.__rtaUndo?.remove?.(old.global); }
@@ -1114,6 +1138,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     if (!entry) return;
     entry.geo.dispose();
     window.__rtaUndo?.remove?.(entry.global);
+    setDirty(entry.wasDirty);
     syncUndoButton();
   }
   function undoEntry(entry) {
@@ -1128,6 +1153,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     m.geometry.dispose();
     m.geometry = prev;
     activeMeshIdx = entry.idx;   // the part this step belongs to
+    setDirty(entry.wasDirty);
     selectedIds.clear();
     rebuildTopo();
     syncMeshClones();
@@ -1357,7 +1383,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     if (!updated) {
       status('Updated local preview mesh.');
       await onChange();
-      return;
+      markApplied();
+      return true;
     }
     // Keep the edit: saved with the object, so reloading the object or the scene shows it too
     // (a plain reload from the object's model here would put the old mesh back)
@@ -1370,10 +1397,17 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       rememberEdits(object.id, revision, await blob.arrayBuffer());
       window.applySceneGeometryEdits?.(object.id, revision);
       status('Applied geometry & UV changes to “' + (object.name || object.id) + '” in scene.');
+      markApplied();
+      return true;
     } catch (err) {
       status('Shown in the scene but not saved: ' + err.message);
+      return false;
     }
   };
+  function markApplied() {
+    setDirty(false);
+    for (const e of undoStack) e.wasDirty = true;   // undoing past the applied state is a change again
+  }
   $('[data-edit-apply]').onclick = applyToLiveScene;
   $('[data-uv-apply]').onclick = applyToLiveScene;
 
@@ -1395,6 +1429,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
 
   const close = () => {
     closed = true;
+    window.removeEventListener('beforeunload', onLeavePage);
     window.__rtaUndo?.clearTag?.(UNDO_TAG);
     window.removeEventListener('keydown', onHideKey);
     gizmo?.dispose();
@@ -1406,8 +1441,43 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     dialog.close();
     dialog.remove();
   };
-  $('[data-close]').onclick = close;
-  dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
+  // Closing with unapplied changes asks: Save (apply, then close), Discard (close), or Cancel.
+  let asking = null;
+  function requestClose() {
+    if (closed || asking) return;
+    if (!dirty) { close(); return; }
+    const ask = document.createElement('dialog');
+    ask.className = 'oe-ask';
+    ask.setAttribute('aria-label', 'Unapplied changes');
+    ask.innerHTML = `<h3>Save your changes?</h3>
+      <p>The edits to “<span data-ask-name></span>” are not in the scene yet. Closing without saving them loses them.</p>
+      <div class="oe-ask-row">
+        <button type="button" class="oe-btn" data-ask="cancel">Cancel</button>
+        <button type="button" class="oe-btn" data-ask="discard">Discard</button>
+        <button type="button" class="oe-btn primary" data-ask="save">${ICONS.save}<span>Save to scene</span></button>
+      </div>`;
+    ask.querySelector('[data-ask-name]').textContent = object.name || object.id;
+    dialog.append(ask);
+    asking = ask;
+    const done = () => { asking = null; ask.close(); ask.remove(); };
+    ask.addEventListener('cancel', e => { e.preventDefault(); e.stopPropagation(); done(); });
+    ask.addEventListener('close', () => { if (asking === ask) { asking = null; ask.remove(); } });   // however it closes
+    ask.querySelector('[data-ask="cancel"]').onclick = done;
+    ask.querySelector('[data-ask="discard"]').onclick = () => { done(); close(); };
+    ask.querySelector('[data-ask="save"]').onclick = async e => {
+      const b = e.currentTarget;
+      ask.querySelectorAll('button').forEach(x => { x.disabled = true; });
+      b.querySelector('span').textContent = 'Saving…';
+      const ok = await applyToLiveScene();
+      if (closed) return;
+      done();
+      if (ok) close();   // not saved: stay open, the status line says why
+    };
+    ask.showModal();
+    ask.querySelector('[data-ask="save"]').focus();
+  }
+  $('[data-close]').onclick = requestClose;
+  dialog.addEventListener('cancel', e => { e.preventDefault(); if (e.target === dialog) requestClose(); });
 
   (async () => {
     try {
