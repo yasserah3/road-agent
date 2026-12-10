@@ -118,7 +118,8 @@
       const col = hd.parentElement; if (!col) return;
       const mine = [...col.querySelectorAll(':scope > .panel')].filter(p => p.dataset.rtaGroup === hd.dataset.name && !p.hidden);
       const folded = mine.filter(isFolded).length;
-      hd.querySelector('.rta-group-count').textContent = folded ? `${mine.length - folded}/${mine.length} open` : '';
+      const count = hd.querySelector('.rta-group-count'), text = folded ? `${mine.length - folded}/${mine.length} open` : '';
+      if (count.textContent !== text) count.textContent = text;          // unchanged text is not rewritten (it would re-lay out the page)
       hd.classList.toggle('all-folded', mine.length > 0 && folded === mine.length);
     });
   }

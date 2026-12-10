@@ -51,7 +51,11 @@ function ensureFixedObservers() {
   FIXED_OBSERVERS_READY = true;
   window.addEventListener('resize', scheduleSyncAllFixed);
   window.addEventListener('scroll', scheduleSyncAllFixed, true);
-  const mo = new MutationObserver(scheduleSyncAllFixed);
+  // Changes that cannot move a panel are left out: text replaced inside an element (readouts,
+  // counters) and the handles' own positions. Panel size changes come through the ResizeObserver.
+  const moves = r => !r.target.classList?.contains('rta-rsz')
+    && (r.type !== 'childList' || [...r.addedNodes, ...r.removedNodes].some(n => n.nodeType === 1));
+  const mo = new MutationObserver(records => { if (records.some(moves)) scheduleSyncAllFixed(); });
   mo.observe(document.body, {
     attributes: true,
     attributeFilter: ['hidden', 'style', 'class'],
