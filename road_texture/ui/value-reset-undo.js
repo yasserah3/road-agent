@@ -19,6 +19,10 @@
       pop() {
         return stack.pop();
       },
+      remove(fn) {
+        const i = stack.lastIndexOf(fn);
+        if (i >= 0) stack.splice(i, 1);
+      },
       clearTag(tag) {
         if (!tag) return;
         for (let i = stack.length - 1; i >= 0; i--) {
@@ -251,6 +255,48 @@
     }
   }
 
+  // --- Ctrl+Z for checkboxes, radio buttons, drop-downs and colour pickers ---
+  // The value before a change is taken when the control is pressed or focused; a change by the
+  // user (not by code) adds a step that puts it back and tells the page, as the user would have.
+  const isToggleInput = el => !!el && ((el.tagName === 'INPUT' && /^(checkbox|radio|color)$/.test(el.type)) || el.tagName === 'SELECT');
+  const radioGroup = el => !el.name ? [el] : [...document.querySelectorAll('input[type="radio"]')].filter(r => r.name === el.name && r.form === el.form);
+  const stateOf = el => el.type === 'checkbox' ? el.checked : el.type === 'radio' ? (radioGroup(el).find(r => r.checked) || null) : el.value;
+  const controlOf = t => (t?.tagName === 'LABEL' ? t.control : t?.closest?.('label')?.control) || t;
+  const remember = e => {
+    const el = controlOf(e.target);
+    if (isToggleInput(el) && el.type !== 'checkbox' && !isUndoing) el._rtaBefore = stateOf(el);
+  };
+  document.addEventListener('pointerdown', remember, true);
+  document.addEventListener('focusin', remember, true);
+  document.addEventListener('keydown', remember, true);
+  function restoreToggle(el, before) {
+    if (!el.isConnected) return;
+    const target = el.type === 'radio' ? (before && before.isConnected ? before : el) : el;
+    isUndoing = true;
+    try {
+      if (el.type === 'checkbox') el.checked = before;
+      else if (el.type === 'radio') { if (before && before.isConnected) before.checked = true; else el.checked = false; }
+      else el.value = before;
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    } finally {
+      isUndoing = false;
+    }
+    if (target.type !== 'checkbox') target._rtaBefore = stateOf(target);
+  }
+  document.addEventListener('change', e => {
+    const el = e.target;
+    if (!e.isTrusted || isUndoing || !isToggleInput(el) || el.disabled || el.closest('[data-no-undo]')) return;
+    let before;
+    if (el.type === 'checkbox') before = !el.checked;
+    else {
+      before = el._rtaBefore;
+      el._rtaBefore = stateOf(el);
+      if (before === undefined || before === el._rtaBefore) return;
+    }
+    window.__rtaUndo.push(() => restoreToggle(el, before));
+  }, true);
+
   // Capture-phase Ctrl+Z listener:
   // 1. If focused on a range/number input with an uncommitted edit, undo back to its pre-edit value immediately.
   // 2. Otherwise (not in a text/textarea/contenteditable box), pop from unified window.__rtaUndo stack.
@@ -268,7 +314,7 @@
       if (fn) fn();
       return;
     }
-    if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && !isValueInput(t)) || t.tagName === 'SELECT')) {
+    if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && !isValueInput(t) && !isToggleInput(t)))) {
       return;
     }
     const isPaneOpen = id => {
