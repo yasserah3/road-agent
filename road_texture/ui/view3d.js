@@ -2418,7 +2418,7 @@ function draw(){
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
   heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
   const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
-  // Objects sharing a material drawn together while moving (always on; console materials batch off for tests), the originals shown again before the outline (batch-draw.js)
+  // Objects with the same or look-alike materials drawn together while moving (View "Draw look-alike materials together"), the originals shown again before the outline (batch-draw.js)
   let batchBack = moved ? batching().apply(world, scene) : null;
   const unbatch = () => { const f = batchBack; batchBack = null; f?.(); };
   try{ mirrorPass(); }catch(e){ lodBack?.(); unbatch(); throw e; }
@@ -2467,17 +2467,12 @@ function setMergeLooks(on){
   try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
   return VIEW.mergeLooks;
 }
-// Drawing objects together is always on; console "materials batch off" stops it for this session only (to compare).
-let batchOff = false;
-function setBatch(on){ batchOff = !on; accDirty = true; if(batchOff) batchDraw?.dispose(); return !batchOff; }
 window.rta3DMaterials = {
-  get batch(){ return !batchOff; },
-  setBatch,
   get merge(){ return VIEW.mergeLooks !== false; },
   setMerge: setMergeLooks,
   report(){ return world ? { ...batching().looks(world), ...batching().stats(), why: batching().why(world) } : null; },
 };
-const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => VIEW.mergeLooks !== false, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => batchOff || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
+const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => true, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.mergeLooks === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;

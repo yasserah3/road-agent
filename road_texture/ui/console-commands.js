@@ -72,10 +72,8 @@
     { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
     { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
     { cmd: 'materials merge', syntax: 'materials merge', argType: null, category: '3D View', desc: 'Show how many materials the 3D scene has, how many different looks they are, and whether look-alike materials are drawn together' },
-    { cmd: 'materials batch on', syntax: 'materials batch on', argType: null, category: '3D View', desc: 'Draw small objects that share a material together while the view moves (fewer draw calls; same picture)' },
-    { cmd: 'materials batch off', syntax: 'materials batch off', argType: null, category: '3D View', desc: 'Draw every object on its own while the view moves (this session only, to compare)' },
-    { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects whose materials look the same together while the view moves (faster; the scene is not changed)' },
-    { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw together only objects that share the very same material' },
+    { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects with the same or look-alike materials together while the view moves (faster; same picture; the scene is not changed)' },
+    { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw every object on its own while the view moves' },
     { cmd: 'fps probe', syntax: 'fps probe', argType: null, category: '3D View', desc: 'Measure what slows the 3D view: orbits about 20 s, leaving out shadows, reflections, effects or resolution one at a time, and lists what each costs' },
 
     // Meshlet LOD (Nanite-style cluster rendering)
@@ -1138,7 +1136,7 @@
             else {
               const w = sc.batchWhy || {};
               const parts = Object.entries(w).filter(([k, n]) => k !== 'off' && n).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(' · ');
-              printCmd(w.off ? 'Drawn together while moving: off (type materials batch on; also off in a meshlet debug view).'
+              printCmd(w.off ? 'Drawn together while moving: off (tick View → "Draw look-alike materials together" or type materials merge on; also off in a meshlet debug view).'
                 : `Drawn together while moving: nothing yet${w.joinable ? ' (hold the camera still for a moment so the groups can be built)' : ''}.`, 'warn');
               if (parts) printCmd(`  Meshes by whether they can be drawn together: ${parts}`, '');
             }
@@ -1166,14 +1164,9 @@
 
         if (verb === 'materials' || verb === 'material') {
           const sub2 = (parts[2] || '').toLowerCase();
-          if (!['merge', 'batch'].includes(sub) || (sub2 && !['on', 'off'].includes(sub2))) throw new Error('Use: materials merge, materials merge on|off, or materials batch on|off.');
+          if (sub !== 'merge' || (sub2 && !['on', 'off'].includes(sub2))) throw new Error('Use: materials merge, materials merge on, or materials merge off.');
           const M = window.rta3DMaterials;
           if (!M) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
-          if (sub === 'batch') {
-            if (sub2) M.setBatch(sub2 === 'on');
-            printCmd(`Objects drawn together while moving: ${M.batch ? 'on' : 'off'}.`, 'ok');
-            return;
-          }
           if (sub2) M.setMerge(sub2 === 'on');
           const r = M.report();
           printCmd(`Look-alike materials drawn together: ${M.merge ? 'on' : 'off'}${sub2 ? ' (objects regroup while the camera is still)' : ''}.`, 'ok');
@@ -1185,7 +1178,7 @@
             if (r.looks > 1 && r.apart?.length) printCmd(`  What keeps materials apart (looks left if it were the same): ${r.apart.map(a => `${a.name} → ${a.looks}`).join(' · ')}`, '');
             if (!r.built && r.why) {
               const w = list(Object.fromEntries(Object.entries(r.why).filter(([k]) => k !== 'off')));
-              printCmd(r.why.off ? '  Drawing together is off right now (materials batch off was typed, or a meshlet debug view, a capture or export is on).' : `  Meshes by whether they can be drawn together: ${w || 'none visible'}`, 'warn');
+              printCmd(r.why.off ? '  Drawing together is off right now ("Draw look-alike materials together" is unticked, or a meshlet debug view, a capture or export is on).' : `  Meshes by whether they can be drawn together: ${w || 'none visible'}`, 'warn');
             }
           }
           return;
