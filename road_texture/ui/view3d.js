@@ -3839,7 +3839,22 @@ async function fpsProbe(onRow){
     camera.position.copy(keep.pos); controls.target.copy(keep.target); controls.update();
     sunCascades?.redrawAll(); accDirty = true;
   }
-  return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows };
+  // What holds the triangles: the visible meshes (copies of an instanced mesh counted), heaviest first.
+  const heavy = new Map(); let meshes = 0, instTris = 0, plainTris = 0, meshletTris = 0;
+  scene.traverseVisible(o => {
+    if(!o.isMesh || !o.geometry) return;
+    const g = o.geometry, n = g.index ? g.index.count : g.attributes.position?.count || 0;
+    const per = Math.min(n, g.drawRange?.count ?? Infinity) / 3, copies = o.isInstancedMesh ? o.count : 1, tris = per * copies;
+    meshes++; if(o.isInstancedMesh) instTris += tris; else plainTris += tris;
+    if(!o.isInstancedMesh && per >= (meshletCtrl?.getSettings?.()?.minTriangles ?? 15000)) meshletTris += tris;
+    let named = o; while(named && !named.name && named.parent && named.parent !== scene) named = named.parent;
+    const key = (named?.name || o.type) + (o.isInstancedMesh ? ' (instanced)' : '');
+    const h = heavy.get(key) || { name: key, tris: 0, meshes: 0, copies: 0 };
+    h.tris += tris; h.meshes++; h.copies += copies; heavy.set(key, h);
+  });
+  const top = [...heavy.values()].sort((a, b) => b.tris - a.tris).slice(0, 8);
+  return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows,
+           scene: { meshes, instTris, plainTris, meshletTris, top } };
 }
 window.rta3DProbe = onRow => fpsProbe(onRow);
 
