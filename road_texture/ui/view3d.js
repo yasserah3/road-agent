@@ -812,9 +812,9 @@ function fitShadow(){
   if(sunCascades){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
     if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
-    sunCascades.update();
+    if(!PROBE.skip.shadow) sunCascades.update();
     // Moving cars and people: their shadows move every frame.
-    if(trafficPanel?.traffic?.settings?.enabled) sunCascades.redrawAll();
+    if(trafficPanel?.traffic?.settings?.enabled && !PROBE.skip.shadow) sunCascades.redrawAll();
   }
 }
 
@@ -2402,7 +2402,7 @@ function draw(){
   }
   dynResolution(moved);
   sceneDepth.update();clipReadout();
-  if(meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty,shadows:!!(renderer.shadowMap.enabled&&sun?.castShadow)}))accDirty=true;
+  if(!PROBE.skip.meshlet && meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty,shadows:!!(renderer.shadowMap.enabled&&sun?.castShadow)}))accDirty=true;
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
@@ -2455,8 +2455,10 @@ function bufferResized(){
 // chosen to keep about 30 frames a second or more (50% to 100%); at rest it is full again at once
 // (and Sharp when still supersamples it). Canvas, outlines and captures keep their full size.
 const DYN = { low: false, scale: 0.75, last: 0, n: 0, sum: 0 };
+// fps probe (console): which parts of the picture a test leaves out (see fpsProbe).
+const PROBE = { on: false, skip: {}, res: 0, dyn: false, cpu: 0, draws: 0 };
 function dynResolution(moved){
-  const now = performance.now(), on = VIEW.dynRes !== false && !CAPTURE.busy && !webExporting;
+  const now = performance.now(), on = (PROBE.on ? PROBE.dyn : VIEW.dynRes !== false) && !CAPTURE.busy && !webExporting;
   if(moved && on){
     if(DYN.low && DYN.last){ DYN.sum += now - DYN.last; DYN.n++; }
     DYN.low = true;
@@ -2468,7 +2470,7 @@ function dynResolution(moved){
   }else if(DYN.low){ DYN.low = false; accDirty = true; }                 // at rest: full resolution, the averaging starts again
   DYN.last = moved && on ? now : 0;
   if(CAPTURE.busy || !composer) return;                                 // a capture sets its own size
-  const base = renderer.getPixelRatio(), want = base * (DYN.low ? DYN.scale : 1);
+  const base = renderer.getPixelRatio(), want = base * (PROBE.on && PROBE.res ? PROBE.res : DYN.low ? DYN.scale : 1);
   if(Math.abs((composer._pixelRatio ?? base) - want) > 1e-3) composer.setPixelRatio(want);
 }
 let accDirty = true;
@@ -3241,7 +3243,7 @@ const reflCam = new THREE.PerspectiveCamera(), reflV = {
 
 // the mirror picture for this frame (or none: dry, or reflections off)
 function mirrorPass(){
-  const wanted = world && LIGHT.wet > 0 && LIGHT.mirror && !(photo && photo.on);
+  const wanted = world && LIGHT.wet > 0 && LIGHT.mirror && !(photo && photo.on) && !PROBE.skip.refl;
   REFL_U.puddles.value = world && LIGHT.wet > 0 ? LIGHT.puddles * Math.min(1, LIGHT.wet * 1.5) : 0;
   if(!wanted){ REFL_U.reflOn.value = 0; REFL_U.reflMap.value = null; return; }
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -3729,12 +3731,12 @@ function loop(){
   if(webExporting||CAPTURE.busy){requestAnimationFrame(loop);return;}
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
-  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
+  { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
   if(!(photo && photo.on) && !floorView?.walk) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
   reflectionProbeEditor?.tick();
   dotsTick();
-  plants?.update(camera);
-  draw();
+  if(!PROBE.skip.plants) plants?.update(camera);
+  if(PROBE.on){ const t = performance.now(); draw(); PROBE.cpu += performance.now() - t; PROBE.draws++; } else draw();
   requestAnimationFrame(loop);
 }
 
@@ -3772,6 +3774,74 @@ function fpsTick(){
   FPS.n = 0; FPS.t0 = now; FPS.worst = 0;
 }
 window.rta3DFps = on => fpsShow(on);
+
+// FPS probe (console: fps probe): the view orbits about 2.5 s per test (at least 15 frames), each test leaving one part of
+// the picture out, and the frame times show what each part costs on this computer. Everything is put
+// back afterwards (camera, effects, resolution).
+async function fpsProbe(onRow){
+  if(!renderer || !visible) throw new Error('Open the 3D tab first.');
+  if(PROBE.on) throw new Error('A probe is already running.');
+  if(photo && photo.on) throw new Error('Leave Render when still first.');
+  const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  const keep = { pos: camera.position.clone(), target: controls.target.clone(), gtao: gtao?.enabled, bloom: bloom?.enabled, dof: dof.enabled,
+                 sunAuto: sun?.shadow?.autoUpdate, autoReset: renderer.info.autoReset };
+  const post = !!(keep.gtao || keep.bloom || keep.dof);
+  const tests = [
+    ['As you see it now', { dyn: VIEW.dynRes !== false }],
+    ['Full resolution', {}],
+    ['  without shadow redraw', { skip: { shadow: 1 } }],
+    world && LIGHT.wet > 0 && LIGHT.mirror ? ['  without reflections', { skip: { refl: 1 } }] : null,
+    post ? ['  without AO / depth of field / bloom', { post: 1 }] : null,
+    plants ? ['  without foliage update', { skip: { plants: 1 } }] : null,
+    ['  at half resolution', { res: .5 }],
+    ['  all of these off, half resolution', { all: 1 }],
+  ].filter(Boolean);
+  const apply = c => {
+    PROBE.skip = c.all ? { shadow: 1, refl: 1, plants: 1, clouds: 1, meshlet: 1 } : (c.skip || {});
+    PROBE.res = c.all ? .5 : (c.res || 0); PROBE.dyn = !!c.dyn;
+    const off = !!(c.all || c.post);
+    if(gtao) gtao.enabled = off ? false : keep.gtao; if(bloom) bloom.enabled = off ? false : keep.bloom; dof.enabled = off ? false : keep.dof;
+    if(sun && !sunCascades) sun.shadow.autoUpdate = PROBE.skip.shadow ? false : keep.sunAuto;
+  };
+  const off = controls.target.clone(), d = camera.position.clone().sub(off), rad = Math.hypot(d.x, d.z), y = d.y, a0 = Math.atan2(d.z, d.x);
+  let angle = a0;
+  const run = c => new Promise(res => {
+    apply(c);
+    let t0 = 0, last = 0, n = 0, k = 0, sum = 0, worst = 0, calls = 0, tris = 0, start = 0;
+    const step = now => {
+      if(!start) start = now;
+      if(last) angle += Math.min(.05, (now - last) / 1000) * .5;              // half a radian a second
+      camera.position.set(off.x + Math.cos(angle) * rad, off.y + y, off.z + Math.sin(angle) * rad);
+      camera.lookAt(off); lastInput = performance.now(); accDirty = true;
+      if(++k > 3 && now - start > 600){                                    // the first 0.6 s (and 3 frames) settle the test
+        if(!t0){ t0 = now; PROBE.cpu = 0; PROBE.draws = 0; }
+        else { const ft = now - last; sum += ft; n++; worst = Math.max(worst, ft); calls += renderer.info.render.calls; tris += renderer.info.render.triangles; }
+      }
+      renderer.info.reset();
+      last = now;
+      if(!t0 || (now - t0 < 2000 || n < 15) && now - t0 < 8000) requestAnimationFrame(step);   // 2 s and 15 frames (8 s at most)
+      else res({ ms: sum / Math.max(1, n), worst, cpu: PROBE.cpu / Math.max(1, PROBE.draws), calls: Math.round(calls / Math.max(1, n)), tris: Math.round(tris / Math.max(1, n)) });
+    };
+    requestAnimationFrame(step);
+  });
+  const rows = [];
+  PROBE.on = true; renderer.info.autoReset = false;
+  try{
+    for(const [name, c] of tests){ const r = { name, ...(await run(c)) }; rows.push(r); onRow?.(r, rows); }
+  } finally {
+    PROBE.on = false; PROBE.skip = {}; PROBE.res = 0;
+    DYN.low = false; composer?.setPixelRatio(renderer.getPixelRatio());
+    if(gtao) gtao.enabled = keep.gtao; if(bloom) bloom.enabled = keep.bloom; dof.enabled = keep.dof;
+    if(sun && !sunCascades) sun.shadow.autoUpdate = keep.sunAuto;
+    renderer.info.autoReset = keep.autoReset; renderer.info.reset();
+    camera.position.copy(keep.pos); controls.target.copy(keep.target); controls.update();
+    sunCascades?.redrawAll(); accDirty = true;
+  }
+  return { gpu, width: size.x, height: size.y, pixelRatio: renderer.getPixelRatio(), programs: renderer.info.programs?.length || 0, rows };
+}
+window.rta3DProbe = onRow => fpsProbe(onRow);
 
 function note(text, bad){
   msg.textContent = '';

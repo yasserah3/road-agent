@@ -71,6 +71,7 @@
     { cmd: 'fps', syntax: 'fps', argType: null, category: '3D View', desc: 'Show or hide the FPS counter in the 3D viewport (frames a second, frame time, slowest frame)' },
     { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
     { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
+    { cmd: 'fps probe', syntax: 'fps probe', argType: null, category: '3D View', desc: 'Measure what slows the 3D view: orbits about 20 s, leaving out shadows, reflections, effects or resolution one at a time, and lists what each costs' },
 
     // Meshlet LOD (Nanite-style cluster rendering)
     { cmd: 'meshlet status', aliases: ['meshlet stats'], syntax: 'meshlet status', argType: null, category: 'Meshlet LOD', desc: 'Show current meshlet settings, cluster counts, triangle savings & cut timing' },
@@ -1080,8 +1081,29 @@
         }
 
         // --- FPS counter ---
+        if (verb === 'fps' && sub === 'probe') {
+          if (typeof window.rta3DProbe !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          printCmd('Probing: the view orbits for about 20 s, do not touch it…', 'warn');
+          let base = 0;
+          const out = await window.rta3DProbe((r, rows) => {
+            if (rows.length === 2) base = r.ms;
+            const diff = rows.length > 2 && base ? `  (${r.ms <= base ? '−' : '+'}${Math.abs(base - r.ms).toFixed(1)} ms)` : '';
+            printCmd(`${r.name.padEnd(38)} ${String(Math.round(1000 / r.ms)).padStart(3)} fps  ${r.ms.toFixed(1).padStart(5)} ms  JS ${r.cpu.toFixed(1)} ms  ${r.calls} draws  ${(r.tris / 1e6).toFixed(2)} M tris${diff}`, '');
+          });
+          const rows = out.rows, full = rows[1], half = rows.find(r => r.name.includes('at half'));
+          printCmd(`Graphics: ${out.gpu} · ${out.width}×${out.height} px (pixel ratio ${out.pixelRatio}) · ${out.programs} shaders`, '');
+          const tips = [];
+          if (/swiftshader|llvmpipe|software|basic render/i.test(out.gpu)) tips.push('The browser draws without the graphics card: turn on "Use graphics acceleration" in the browser settings and restart it.');
+          const savers = rows.slice(2).filter(r => !r.name.includes('all of')).map(r => ({ name: r.name.trim(), save: full.ms - r.ms })).sort((a, b) => b.save - a.save);
+          if (savers[0] && savers[0].save > full.ms * 0.1) tips.push(`Biggest cost: ${savers[0].name.replace(/^without |^at /, '')} (${savers[0].save.toFixed(1)} ms of ${full.ms.toFixed(1)} ms a frame).`);
+          if (full.cpu > full.ms * 0.6) tips.push(`The processor is the limit: ${full.cpu.toFixed(1)} ms of JavaScript and ${full.calls} draw calls a frame.`);
+          else if (half && half.ms < full.ms * 0.7) tips.push('The number of pixels is the limit (the graphics card fills them slowly).');
+          else if (half) tips.push(`Resolution is not the limit: the time goes to the objects drawn (${full.calls} draw calls, ${(full.tris / 1e6).toFixed(2)} M triangles a frame).`);
+          tips.forEach(t => printCmd(t, 'ok'));
+          return;
+        }
         if (verb === 'fps') {
-          if (sub && !['on', 'off', 'show', 'hide', 'toggle'].includes(sub)) throw new Error('Use: fps, fps on, or fps off.');
+          if (sub && !['on', 'off', 'show', 'hide', 'toggle'].includes(sub)) throw new Error('Use: fps, fps on, fps off, or fps probe.');
           if (typeof window.rta3DFps !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
           const on = window.rta3DFps(sub === 'on' || sub === 'show' ? true : sub === 'off' || sub === 'hide' ? false : undefined);
           printCmd(on ? 'FPS counter shown in the 3D viewport (top right).' : 'FPS counter hidden.', 'ok');
