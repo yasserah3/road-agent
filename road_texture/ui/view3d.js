@@ -3779,6 +3779,45 @@ function fpsShow(on){
   try{ localStorage.setItem('rta.view3d.fps', FPS.on ? '1' : '0'); }catch(e){}
   return FPS.on;
 }
+// Meshlet build badge under the fps counter: progress while the cluster DAG builds, then a short
+// "ready" note that fades; the console prints the same steps (console-commands.js).
+const MLB = { el: null, token: null, timer: 0 };
+function meshletBadge(text, kind){
+  clearTimeout(MLB.timer);
+  if(!text){ if(MLB.el) MLB.el.hidden = true; return; }
+  if(!MLB.el){
+    MLB.el = document.createElement('div');
+    MLB.el.className = 'rta-meshlet-badge';
+    MLB.el.setAttribute('role', 'status');
+    MLB.el.style.cssText = 'position:absolute;right:10px;z-index:5;pointer-events:none;padding:3px 8px;border-radius:6px;'
+      + 'background:rgba(15,23,42,.78);font:600 11px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;'
+      + 'letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap;transition:opacity .4s ease';
+    host.appendChild(MLB.el);
+  }
+  const fps = FPS.on && FPS.el && !FPS.el.hidden ? FPS.el : null;
+  MLB.el.style.top = (fps ? fps.offsetTop + fps.offsetHeight + 6 : 10) + 'px';
+  MLB.el.style.color = kind === 'ok' ? '#86efac' : '#fcd34d';
+  MLB.el.style.opacity = '1';
+  MLB.el.textContent = text;
+  MLB.el.hidden = false;
+  if(kind === 'ok') MLB.timer = setTimeout(() => { MLB.el.style.opacity = '0'; MLB.timer = setTimeout(() => meshletBadge(''), 450); }, 4000);
+}
+addEventListener('rta-meshlet-build-start', e => {
+  const d = e.detail || {};
+  MLB.token = d.token;
+  if(d.total) meshletBadge(`Building meshlets · 0/${d.total} meshes · 0%`);
+});
+addEventListener('rta-meshlet-progress', e => {
+  const d = e.detail || {};
+  if(d.token !== MLB.token || !d.total || d.done >= d.total) return;
+  meshletBadge(`Building meshlets · ${d.done}/${d.total} meshes · ${Math.round(d.done * 100 / d.total)}%`);
+});
+addEventListener('rta-meshlet-build-stopped', e => { if(e.detail?.token === MLB.token) meshletBadge(''); });
+addEventListener('rta-meshlet-built', e => {
+  const d = e.detail || {};
+  if(d.token !== undefined && d.token !== MLB.token) return;
+  meshletBadge(d.meshletizedMeshes ? `Meshlets ready · ${d.meshletizedMeshes} meshes · ${(d.totalClusters || 0).toLocaleString()} clusters` : 'Meshlets on · no mesh is big enough', 'ok');
+});
 function fpsTick(){
   if(!FPS.el) fpsShow(true);
   const now = performance.now();
