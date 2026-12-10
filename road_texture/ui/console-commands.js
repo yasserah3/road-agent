@@ -1173,6 +1173,13 @@
           if (r) {
             printCmd(`${r.materials} materials in view, ${r.looks} different looks.`, 'info');
             printCmd(`${r.members} objects drawn together in ${r.built} batches${r.queued ? `, ${r.queued} groups still to build` : ''}.`, 'info');
+            const list = o => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(' · ');
+            if (r.comparable < r.materials) printCmd(`  ${r.materials - r.comparable} materials cannot be compared: ${[list(r.notPlain), list(r.blockers) && 'setting ' + list(r.blockers)].filter(Boolean).join(' · ')}`, '');
+            if (r.looks > 1 && r.apart?.length) printCmd(`  What keeps materials apart (looks left if it were the same): ${r.apart.map(a => `${a.name} → ${a.looks}`).join(' · ')}`, '');
+            if (!r.built && r.why) {
+              const w = list(Object.fromEntries(Object.entries(r.why).filter(([k]) => k !== 'off')));
+              printCmd(r.why.off ? '  Drawing together is off right now (View → "Faster while moving", a meshlet debug view, a capture or export).' : `  Meshes by whether they can be drawn together: ${w || 'none visible'}`, 'warn');
+            }
           }
           return;
         }

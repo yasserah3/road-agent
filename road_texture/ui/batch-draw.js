@@ -38,18 +38,23 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     if (Array.isArray(v)) return v.length ? null : '[]';   // clipping planes and such: only when there are none
     try { const j = JSON.stringify(v); return j && j.length < 2000 ? j : null; } catch { return null; }
   }
-  function lookOf(mat) {
+  // The look as a list of 'name=value' parts; null with the name of what cannot be compared.
+  function partsOf(mat) {
     let extra;
     try { extra = extraKey(mat); } catch { extra = null; }
-    if (extra === null) return null;
-    const parts = [mat.type, String(mat.customProgramCacheKey()), extra];
+    if (extra === null) return { parts: null, blocker: 'shader state' };
+    const parts = ['type=' + mat.type, 'shader=' + String(mat.customProgramCacheKey()), 'extra=' + extra];
     for (const k of Object.keys(mat).sort()) {
       if (SKIP.has(k)) continue;
       const v = valueKey(mat[k]);
-      if (v === null) return null;
+      if (v === null) return { parts: null, blocker: k };
       parts.push(k + '=' + v);
     }
-    return parts.join('|');
+    return { parts };
+  }
+  function lookOf(mat) {
+    const { parts } = partsOf(mat);
+    return parts ? parts.join('|') : null;
   }
   const matKey = mat => (mergeLooks() && lookOf(mat)) || 'm' + mat.id;
 
@@ -232,8 +237,23 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     looks(target) {
       const mats = new Set(), looks = new Set();
       target?.traverseVisible(m => { if (m.isMesh && !m.isBatchedMesh) for (const x of [].concat(m.material || [])) mats.add(x); });
-      for (const x of mats) looks.add((plain(x) && lookOf(x)) || 'm' + x.id);
-      return { materials: mats.size, looks: looks.size };
+      // Also: which setting keeps the most materials apart (looks left if it were ignored), and why
+      // some cannot be compared at all.
+      const lists = [], notPlain = {}, blockers = {};
+      for (const x of mats) {
+        if (!plain(x)) { const r = Array.isArray(x) ? 'several materials' : !KINDS.has(x.type) || x.isShaderMaterial ? 'custom shader ' + x.type : x.onBeforeRender !== baseMatRender ? 'material draw hook' : 'material shader hook'; notPlain[r] = (notPlain[r] || 0) + 1; looks.add('m' + x.id); continue; }
+        const { parts, blocker } = partsOf(x);
+        if (!parts) { blockers[blocker] = (blockers[blocker] || 0) + 1; looks.add('m' + x.id); continue; }
+        looks.add(parts.join('|')); lists.push(parts);
+      }
+      const names = new Set(); for (const l of lists) for (const q of l) names.add(q.slice(0, q.indexOf('=')));
+      const apart = [];
+      for (const n of names) {
+        const set = new Set(); for (const l of lists) set.add(l.filter(q => !q.startsWith(n + '=')).join('|'));
+        if (set.size < lists.length) apart.push({ name: n, looks: set.size });
+      }
+      apart.sort((a, b) => a.looks - b.looks);
+      return { materials: mats.size, looks: looks.size, comparable: lists.length, notPlain, blockers, apart: apart.slice(0, 6) };
     },
     // Counts of the visible meshes under target by why they are not drawn together.
     why(target) {

@@ -2470,7 +2470,7 @@ function setMergeLooks(on){
 window.rta3DMaterials = {
   get merge(){ return VIEW.mergeLooks !== false; },
   setMerge: setMergeLooks,
-  report(){ return world ? { ...batching().looks(world), ...batching().stats() } : null; },
+  report(){ return world ? { ...batching().looks(world), ...batching().stats(), why: batching().why(world) } : null; },
 };
 const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => VIEW.mergeLooks !== false, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
 const ACC = createAccumulator(THREE, { frames: 16 });
