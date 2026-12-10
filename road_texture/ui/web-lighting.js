@@ -266,6 +266,12 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    return redraw;
   },
   redrawAll(){for(const l of lights)l.shadow.needsUpdate=true;},
+  // Shadow quality: each slice's map size (the nearest first) and its edge softness in texels.
+  setQuality(mapSizes,radius){const max=renderer.capabilities?.maxTextureSize||4096;
+   lights.forEach((l,i)=>{const size=Math.min(max,mapSizes[i]||mapSizes[mapSizes.length-1]||2048);
+    if(l.shadow.mapSize.x!==size){l.shadow.mapSize.set(size,size);if(l.shadow.map){l.shadow.map.depthTexture?.dispose();l.shadow.map.dispose();l.shadow.map=null;}}
+    l.shadow.radius=Math.max(0,Number(radius)||0);l.shadow.needsUpdate=true;});
+   last.fill('');},
   dispose(){for(const l of lights){l.shadow.map?.dispose();}scene.traverse(n=>{if(n.userData.slopeShadow){delete n.customDepthMaterial;delete n.userData.slopeShadow;}});slope.dispose();scene.remove(group);sun.castShadow=true;delete sun.userData.sunCascades;}};
 }
 

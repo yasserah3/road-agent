@@ -109,6 +109,20 @@ const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emis
 const LIGHT = { sun: 1, lamps: 1, colour: '#ffcf96', wet: 0, puddles: 0.4, mirror: true, relief: 1 };
 try{ Object.assign(LIGHT, JSON.parse(localStorage.getItem('rta.view3d.light') || '{}')); }catch(e){}
 const saveLight = () => { try{ localStorage.setItem('rta.view3d.light', JSON.stringify(LIGHT)); }catch(e){} };
+// Live view shadow quality: the sun's shadow maps (nearest slice first) and their edge softness
+// in shadow texels. Medium is the view's original setting.
+const SHADOW_QUALITY = {
+  low:    big => ({ sizes: [1024, 1024, 1024], radius: 1 }),
+  medium: big => ({ sizes: [2048, 2048, big ? 4096 : 2048], radius: 1 }),
+  high:   big => ({ sizes: [4096, 4096, 4096], radius: 1.5 }),
+  ultra:  big => ({ sizes: [big ? 8192 : 4096, 4096, 4096], radius: 2 }),
+};
+function applyShadowQuality(){
+  if(!sunCascades?.setQuality || !renderer) return;
+  const q = (SHADOW_QUALITY[LIGHT.shadowQ] || SHADOW_QUALITY.medium)((renderer.capabilities.maxTextureSize || 0) >= 16384);
+  sunCascades.setQuality(q.sizes, q.radius);
+  accDirty = true;
+}
 // the Ground plane panel: the land round the place, moved, turned and sized (metres);
 // colour '' follows the time of day
 const GROUND_DEFAULT = { show: true, x: 0, y: -0.3, z: 0, turn: 0, width: 12000, length: 12000, colour: '' };
@@ -183,7 +197,7 @@ function init(){
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.AgXToneMapping; setInteriorRenderer(renderer);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;   // three.js r180+ removed PCFSoftShadowMap (a pass that skips the shadow update then built shaders without shadows); softness comes from shadow.radius
   renderer.domElement.style.display = 'block';
   host.appendChild(renderer.domElement);
 
@@ -288,6 +302,7 @@ function init(){
   // Cascaded shadows, as in the exported viewer: sharp near the camera, out to the farthest
   // shadow caster; the sun keeps lighting the scene.
   sunCascades = createSunCascades(THREE, {scene, camera, sun, renderer});
+  if(LIGHT.shadowQ && LIGHT.shadowQ !== 'medium') applyShadowQuality();
   hemi = new THREE.HemisphereLight(0xbcd2ff, 0x40382c, 0.0);           // a touch of fill at night only
   scene.add(hemi);
   // the land round the place, fading into the haze at the horizon
@@ -659,20 +674,24 @@ function ensureNightEnv(){
   if(!nightEnvCache && pmrem){ envScene.background = nightSky(); nightEnvCache = pmrem.fromScene(envScene, 0, 1, 10000); }
   return nightEnvCache;
 }
-// The street lamps' spotlights are hidden by day; showing them changes the scene's number of lights,
-// and three.js then builds every material's shader again at the first night frame (the freeze when
-// switching to night or dawn). Built here ahead, in the background, for the picture the view draws
-// into (the composer's), with the lamps shown for that moment only; the shaders are kept per material.
-let lampShadersWarm = null;
+// The street lamps' spotlights are hidden by day (no cost in the day's shading); showing them
+// changes the scene's number of lights, and three.js then builds every material's shader again (the
+// freeze when switching to night or dawn). Built ahead, by day, in the background, for the picture
+// the view draws into (the composer's), with the lamps shown for that moment only; the shaders are
+// kept per material. Done again whenever new shaders appear by day (objects, plants or a scene
+// loaded after the lamps), so a switch to night or dawn does not have to build them.
+let lampShadersWarm = null, lampWarmPrograms = -1;
 function prewarmLampShaders(){
-  if(!lamps || !renderer?.compileAsync || lampShadersWarm === lamps) return;
-  if(lamps.pool.some(s => s.visible)) { lampShadersWarm = lamps; return; }   // lit now: already built
+  if(!lamps || !renderer?.compileAsync) return;
+  const programs = () => renderer.info?.programs?.length ?? 0;
+  if(lampShadersWarm === lamps && lampWarmPrograms === programs()) return;
+  if(lamps.pool.some(s => s.visible)) return;                         // lit now: built as drawn
   lampShadersWarm = lamps;
   const keep = renderer.getRenderTarget();
   lamps.pool.forEach(s => s.visible = true);
   try{ if(composer?.readBuffer) renderer.setRenderTarget(composer.readBuffer); renderer.compileAsync(scene, camera).catch(() => {}); }
   catch(_){}
-  finally{ lamps.pool.forEach(s => s.visible = false); renderer.setRenderTarget(keep); }
+  finally{ lamps.pool.forEach(s => s.visible = false); renderer.setRenderTarget(keep); lampWarmPrograms = programs(); }
 }
 
 function horizon(){
@@ -792,7 +811,7 @@ function fitShadow(){
   const bias = shadowBias(texel, sc.far - sc.near); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
   if(sunCascades){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
-    if(++cascadeFrame % 30 === 0) sunCascades.patchScene();
+    if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
     sunCascades.update();
     // Moving cars and people: their shadows move every frame.
     if(trafficPanel?.traffic?.settings?.enabled) sunCascades.redrawAll();
@@ -2406,7 +2425,8 @@ const ACC = createAccumulator(THREE, { frames: 16 });
 let accDirty = true;
 const trafficOn = () => !!trafficPanel?.traffic?.settings?.enabled;
 // anything done in the page starts the averaging again (sliders, the time of day, a click…)
-for(const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown', 'keyup', 'input', 'change']) addEventListener(type, () => { accDirty = true; }, true);
+let lastInput = 0;
+for(const type of ['pointerdown', 'pointerup', 'pointermove', 'wheel', 'keydown', 'keyup', 'input', 'change']) addEventListener(type, () => { accDirty = true; lastInput = performance.now(); }, true);
 
 // ----------------------------------------------------------------- photo health
 // Is there any light in the photo? On some graphics cards the path tracer can come out
@@ -4189,6 +4209,7 @@ const showLight = () => {
   $('#wetRoads').value = Math.round(LIGHT.wet * 100); $('#wetRoadsVal').textContent = Math.round(LIGHT.wet * 100) + '%';
   $('#puddles').value = Math.round(LIGHT.puddles * 100); $('#puddlesVal').textContent = Math.round(LIGHT.puddles * 100) + '%';
   $('#liveMirror').checked = !!LIGHT.mirror;
+  if($('#shadowQuality')) $('#shadowQuality').value = SHADOW_QUALITY[LIGHT.shadowQ] ? LIGHT.shadowQ : 'medium';
   $('#puddles').disabled = !(LIGHT.wet > 0); $('#liveMirror').disabled = !(LIGHT.wet > 0);
   $('#reliefAmt').value = Math.round(LIGHT.relief * 100); $('#reliefAmtVal').textContent = Math.round(LIGHT.relief * 100) + '%';
 };
@@ -4217,6 +4238,7 @@ $('#puddles').addEventListener('input', () => {
   if(photo && photo.on) stopPhoto();
 });
 $('#liveMirror').addEventListener('change', () => { LIGHT.mirror = $('#liveMirror').checked; saveLight(); });
+$('#shadowQuality')?.addEventListener('change', () => { LIGHT.shadowQ = $('#shadowQuality').value; saveLight(); applyShadowQuality(); if(photo && photo.on) stopPhoto(); });
 $('#reliefAmt').addEventListener('input', () => {
   LIGHT.relief = +$('#reliefAmt').value / 100; showLight(); saveLight();
   RELIEF_U.reliefScale.value = LIGHT.relief;
@@ -5452,7 +5474,7 @@ window.set3DViewportQuality=(level='medium')=>{
   VIEW.sharp=true;
   LIGHT.mirror=true;
   LIGHT.relief=0.6;
-  if(sun)sun.castShadow=true;
+  if(sun&&!sun.userData.sunCascades)sun.castShadow=true;   // with cascades the sun casts none of its own (its slot would shift theirs)
   if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.needsUpdate=true;}
   if(dof)dof.enabled=!!DOF.on;
   if(gtao)gtao.enabled=!!DOF.on;
@@ -5460,8 +5482,8 @@ window.set3DViewportQuality=(level='medium')=>{
   VIEW.sharp=true;
   LIGHT.mirror=true;
   LIGHT.relief=1.0;
-  if(sun)sun.castShadow=true;
-  if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.needsUpdate=true;}
+  if(sun&&!sun.userData.sunCascades)sun.castShadow=true;   // with cascades the sun casts none of its own (its slot would shift theirs)
+  if(renderer){renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.shadowMap.needsUpdate=true;}
   if(dof)dof.enabled=!!DOF.on;
   if(gtao)gtao.enabled=!!DOF.on;
  }
