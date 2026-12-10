@@ -26,11 +26,42 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
   // What a material looks like, as a string: equal strings draw the same. null: not comparable.
   const SKIP = new Set(['uuid', 'id', 'name', 'userData', 'version', '_listeners', 'onBeforeCompile', 'onBeforeRender', 'customProgramCacheKey', 'rtaProbeHooks', 'needsUpdate']);
   const TEX = ['wrapS', 'wrapT', 'magFilter', 'minFilter', 'anisotropy', 'format', 'internalFormat', 'type', 'colorSpace', 'channel', 'flipY', 'generateMipmaps', 'premultiplyAlpha', 'unpackAlignment', 'matrixAutoUpdate'];
+  // Duplicate pictures: each texture image is fingerprinted once by its pixels (texture-hash-worker.js),
+  // so the same picture loaded twice counts as one. Until a fingerprint is ready, or when there can be
+  // none, the image counts as its own (as before). A changed image (source.version) is fingerprinted again.
+  const prints = new WeakMap();   // source -> {version, hash: string | null | undefined while waiting}
+  let hasher = null, hashId = 0, hashWait = new Map(), hashing = 0;
+  const fnv = (bytes) => { let a = 0x811c9dc5, b = 0x9747b28c; for (let i = 0; i < bytes.length; i++) { const v = bytes[i]; a = Math.imul(a ^ v, 16777619); b = Math.imul(b ^ v, 0x5bd1e995); b ^= b >>> 13; } return (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36); };
+  function printOf(source) {
+    if (!source) return null;
+    const p = prints.get(source);
+    if (p && p.version === source.version) return p.hash || null;
+    const rec = { version: source.version, hash: undefined };
+    prints.set(source, rec);
+    const img = source.data;
+    const done = h => { rec.hash = h || null; if (h) scans = 0; };   // scans = 0: regroup on the next idle call
+    try {
+      if (img && ArrayBuffer.isView(img.data) && img.width > 0) {   // DataTexture: hash its numbers here (small ones only)
+        done(img.data.byteLength <= (8 << 20) ? 'd' + img.width + 'x' + img.height + 'x' + (img.depth || 1) + ':' + img.data.constructor.name + ':' + fnv(new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength)) : null);
+      } else if (typeof createImageBitmap === 'function' && typeof Worker === 'function' && img && img.width > 0 && img.height > 0
+        && ((typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) || (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement && img.complete))) {
+        hashing++;
+        createImageBitmap(img, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).then(bmp => {
+          hasher ||= new Worker(new URL('./texture-hash-worker.js', import.meta.url));
+          hasher.onmessage ||= e => { const f = hashWait.get(e.data.id); hashWait.delete(e.data.id); f?.(e.data.hash); };
+          const id = ++hashId;
+          hashWait.set(id, h => { hashing--; done(h ? 'i' + h : null); });
+          hasher.postMessage({ id, bmp }, [bmp]);
+        }).catch(() => { hashing--; done(null); });
+      } else done(null);   // canvases, videos, cube maps: only the same image
+    } catch { done(null); }
+    return null;
+  }
   function valueKey(v) {
     if (v === null || v === undefined || typeof v !== 'object') return typeof v === 'function' ? null : String(v);
     if (v.isTexture) {
       if (v.isVideoTexture || v.isCanvasTexture || v.isRenderTargetTexture || v.isFramebufferTexture) return 't' + v.id;   // live pictures: only the same one
-      return 's' + (v.source?.uuid || v.uuid) + ':' + TEX.map(k => v[k]).join(',') + ':' + v.offset.toArray() + ':' + v.repeat.toArray() + ':' + v.center.toArray()
+      return 's' + (printOf(v.source) || v.source?.uuid || v.uuid) + ':' + TEX.map(k => v[k]).join(',') + ':' + v.offset.toArray() + ':' + v.repeat.toArray() + ':' + v.center.toArray()
         + ':' + v.rotation + (v.matrixAutoUpdate ? '' : ':' + v.matrix.toArray());
     }
     if (v.isColor) return v.r + ',' + v.g + ',' + v.b;
@@ -253,7 +284,7 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
         if (set.size < lists.length) apart.push({ name: n, looks: set.size });
       }
       apart.sort((a, b) => a.looks - b.looks);
-      return { materials: mats.size, looks: looks.size, comparable: lists.length, notPlain, blockers, apart: apart.slice(0, 6) };
+      return { materials: mats.size, looks: looks.size, comparable: lists.length, notPlain, blockers, apart: apart.slice(0, 6), comparingPictures: hashing };
     },
     // Counts of the visible meshes under target by why they are not drawn together.
     why(target) {
@@ -269,6 +300,6 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
       for (const n of shared.values()) if (n < 2) out['alone with its material'] = (out['alone with its material'] || 0) + 1; else out.joinable = (out.joinable || 0) + n;
       return out;
     },
-    dispose() { clear(); root = null; }
+    dispose() { clear(); root = null; }   // fingerprints (and the hashing worker) are kept: pictures are not compared twice
   };
 }
