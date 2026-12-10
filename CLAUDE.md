@@ -37,7 +37,7 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
 - `buildGroupDAG` compacts vertices per cluster merge ($O(\text{cluster})$) and runs in parallel across up to 6 Web Workers (`meshlet-worker.js`).
 - `update()` uses pre-allocated scratch buffers, $O(1)$ per-cluster triangle bucket counts, and 32-bit FNV-1a `cutHash` caching to skip unchanged GPU index uploads.
 - `view3d.js` sets `accDirty = true` whenever `meshletCtrl.update(...)` returns `true`.
-- The active index buffer is cached per geometry (`activeCache`) and reused across off/on and rebuilds: three never frees the GPU buffer of an index that is swapped out, so a new one per build piled up in graphics memory. Turning meshlets on calls `heavyLod.release()` and `batchDraw.dispose()` (their copies are unused then); `heavyLod.apply()` neither scans nor builds while off.
+- The active index buffer is cached per geometry (`activeCache`) and reused across off/on and rebuilds: three never frees the GPU buffer of an index that is swapped out, so a new one per build piled up in graphics memory. Turning meshlets on calls `heavyLod.release()` (its levels are unused then); `heavyLod.apply()` neither scans nor builds while off. Shared-material drawing stays on with meshlets (they take only meshes ≥ `minTriangles`; a mesh whose index meshlets swap is drawn on its own), except in a meshlet debug view, which turns it off and disposes the batches.
 
 ### 2. Selection, Outlines & Duplication (`view3d.js`, `imported-scene-editor.js`, `plants-3d.js`)
 - **Selection Modes**: `Tweak` (click), `Select Box` (marquee), `Select Circle` (brush), `Select Lasso` (freehand) via the Blender-style popover on `[data-st-mode="select"]`. Supports `Shift` (add) and `Alt` (subtract).

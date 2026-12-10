@@ -275,7 +275,7 @@ function init(){
   let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
   sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
   // meshlets on: the simpler far copies and the shared-material batches are not used, so their memory is freed
-  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;if(meshletCtrl?.getSettings?.()?.enabled){heavyLod?.release();batchDraw?.dispose();}}});
+  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;const ms=meshletCtrl?.getSettings?.();if(ms?.enabled){heavyLod?.release();if(ms.debugView!=='off')batchDraw?.dispose();}}});
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
@@ -2442,7 +2442,8 @@ function draw(){
   } finally { back?.(); lodBack?.(); unbatch(); }
 }
 let heavyLod = null, viewMoving = false, batchDraw = null;
-const batching = () => batchDraw ||= createBatchDraw(THREE, { isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
+// Meshlets only take meshes of minTriangles and more (all meshes in a debug view): the batches keep the small ones; a mesh whose index meshlets swap is drawn on its own (batch-draw sees the buffer change).
+const batching = () => batchDraw ||= createBatchDraw(THREE, { isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;
