@@ -1,11 +1,12 @@
 // Simplified levels of one heavy mesh (heavy-lod.js), off the main thread: meshoptimizer's
-// simplifier, each level from the one before. Errors are in the mesh's own units, summed
-// over the levels (an upper bound of how far a level's surface strays from the original).
+// simplifier, each level from the one before, each allowed to stray a little further (a share of
+// the mesh's size). Errors are in the mesh's own units, summed over the levels (an upper bound of
+// how far a level's surface strays from the original).
 // A level is kept only while its surface area stays within 3% of the original: thin parts
 // (wool strands, grass, wires, railings) are not thinned out, so the look stays the same.
 import { MeshoptSimplifier } from './vendor/meshoptimizer/meshopt_simplifier.js';
 
-const RATIOS = [0.25, 0.06, 0.015, 0.004];
+const ERRORS = [0.001, 0.004, 0.016, 0.06];   // how far each level may stray, as a share of the mesh's size
 const AREA_TOLERANCE = 0.03;
 
 function area(index, p){
@@ -53,19 +54,17 @@ self.onmessage = async (e) => {
     const scale = MeshoptSimplifier.getScale(pts, 3);
     const full = area(index, pts);
     const levels = [];
-    let src = index, error = 0;
-    for (const ratio of RATIOS) {
-      const target = Math.max(3 * 128, Math.floor(index.length * ratio / 3) * 3);
-      if (target >= src.length) continue;
-      const [out, err] = MeshoptSimplifier.simplify(src, pts, 3, target, 1, []);
-      if (out.length > src.length * 0.7 || out.length < 3) break;   // it no longer gets much simpler
-      if (full > 0 && Math.abs(area(out, pts) - full) > full * AREA_TOLERANCE) break;   // thin parts would go
+    let src = index, error = 0, why = '';
+    for (const limit of ERRORS) {
+      const [out, err] = MeshoptSimplifier.simplify(src, pts, 3, 0, limit, []);
+      if (out.length > src.length * 0.7 || out.length < 3) { if (!levels.length) why = 'no simpler'; continue; }   // not much simpler yet: allow more
+      if (full > 0 && Math.abs(area(out, pts) - full) > full * AREA_TOLERANCE) { if (!levels.length) why = 'thin parts'; break; }   // thin parts would go
       error += err * scale;
       levels.push({ out, error });
       src = out;
     }
     for (const l of levels) { const o = new Uint32Array(l.out.length); for (let i = 0; i < o.length; i++) o[i] = c.rep[l.out[i]]; l.index = o; delete l.out; }
-    self.postMessage({ id, levels }, levels.map(l => l.index.buffer));
+    self.postMessage({ id, levels, why: levels.length ? '' : why || 'no simpler' }, levels.map(l => l.index.buffer));
   } catch (err) {
     self.postMessage({ id, error: String(err && err.message || err) });
   }
