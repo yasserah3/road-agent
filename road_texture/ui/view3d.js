@@ -2418,7 +2418,7 @@ function draw(){
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
   heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
   const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
-  // Faster while moving (View): objects sharing a material drawn together, the originals shown again before the outline (batch-draw.js)
+  // Objects with the same or look-alike materials drawn together while moving (View "Draw look-alike materials together"), the originals shown again before the outline (batch-draw.js)
   let batchBack = moved ? batching().apply(world, scene) : null;
   const unbatch = () => { const f = batchBack; batchBack = null; f?.(); };
   try{ mirrorPass(); }catch(e){ lodBack?.(); unbatch(); throw e; }
@@ -2472,7 +2472,7 @@ window.rta3DMaterials = {
   setMerge: setMergeLooks,
   report(){ return world ? { ...batching().looks(world), ...batching().stats(), why: batching().why(world) } : null; },
 };
-const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => VIEW.mergeLooks !== false, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.dynRes === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
+const batching = () => batchDraw ||= createBatchDraw(THREE, { mergeLooks: () => true, extraKey: m => RELIEF.has(m) ? 'relief:' + reliefId(m) : '', isOff: () => VIEW.mergeLooks === false || PROBE.skip.batch || CAPTURE.busy || webExporting || !!(photo && photo.on) || (!!meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off') });
 const ACC = createAccumulator(THREE, { frames: 16 });
 // Whether the camera moved since the last frame (its place, turn or lens).
 const camPrev = new Float64Array(32); let camKnown = false;
