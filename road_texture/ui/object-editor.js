@@ -1,6 +1,7 @@
 // Unified 4-tab hovering Object Editor window: Edit mode, UV, Materials, Material package.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from './gltf-loader.js';
 import { mountObjectMaterials, mountObjectMaterialPackage, materialRequest } from './object-materials.js';
 import { packEdits, rememberEdits } from './geometry-edits.js';
@@ -134,6 +135,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   const dialog = document.createElement('dialog');
   dialog.className = 'studio-dialog oe-dialog';
   dialog.setAttribute('aria-label', 'Object editor');
+  dialog.dataset.rtaKeys = 'H Alt+H';   // hide / unhide faces here, not the scene's objects (shortcuts.js)
   dialog.innerHTML = `
     <div class="oe-header">
       <div class="oe-title">${ICONS.box}<span data-obj-name></span></div>
@@ -156,6 +158,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
           <div class="oe-actions">
             <button type="button" class="oe-btn" data-edit-all>Select all</button>
             <button type="button" class="oe-btn" data-edit-clear>Clear</button>
+            <button type="button" class="oe-btn" data-edit-hide title="Hide (H): a face hides itself; an edge hides the faces on it; a vertex hides every face around it. Hidden faces stay in the object (only out of view here)">Hide</button>
+            <button type="button" class="oe-btn" data-edit-unhide disabled title="Show every hidden face again (Alt+H)">Unhide all</button>
             <button type="button" class="oe-btn" data-edit-undo disabled>${ICONS.undo}<span>Undo</span></button>
             <button type="button" class="oe-btn primary" data-edit-apply>${ICONS.save}<span>Apply to scene</span></button>
           </div>
@@ -192,7 +196,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <button type="button" class="oe-tool" data-for="face" data-op="f-del">${ICONS.trash}<span>Delete faces</span></button>
           </aside>
           <div class="oe-viewport" data-edit-viewport>
-            <div class="oe-hint-pill" data-edit-hint>Click to select · Shift+click to multi-select · Drag to orbit</div>
+            <div class="oe-hint-pill" data-edit-hint>Click to select · Shift+click to multi-select · Drag the arrows to move · H hide · Alt+H unhide · Drag to orbit</div>
           </div>
         </div>
       </section>
@@ -282,6 +286,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   let editMode = 'face'; // 'vertex' | 'edge' | 'face'
   let uvMode = 'face';   // 'vertex' | 'edge' | 'face'
   let selectedIds = new Set();
+  // Edit mode only: faces (triangle ids) hidden from view per part; they stay in the object
+  const hiddenFaces = [];
   let allTopos = [];
   let topo = null;
   const undoStack = [];
@@ -356,6 +362,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       if (e.button === 0) down = { x: e.clientX, y: e.clientY };
     });
     renderer.domElement.addEventListener('pointerup', e => {
+      if (api.claimed?.()) { down = null; return; }   // a click on the move arrows is not a pick
       if (!down || e.button !== 0) return;
       const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
@@ -382,7 +389,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       renderer.render(scene, camera);
     });
 
-    return {
+    const api = {
       renderer, scene, camera, controls, overlayGroup,
       frame(root) {
         const b = new THREE.Box3().setFromObject(root);
@@ -409,6 +416,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
         renderer.forceContextLoss();
       },
     };
+    return api;
   }
 
   let editVP = null, uvVP = null;
@@ -445,6 +453,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       const t = allTopos[idx];
       if (!mesh || !t) continue;
       const { mw, localCam, facing } = computeCameraFacingFaces(mesh, t, vp.camera);
+      if (rootClone === editRoot) for (const f of hiddenFaces[idx] || []) facing[f] = 0;   // hidden: nothing drawn on it
       const pos = mesh.geometry.attributes.position;
       const isActive = idx === activeMeshIdx;
       const pushPulled = (arr, x, y, z) => {
@@ -541,7 +550,13 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
 
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, cam);
-    const hits = ray.intersectObjects(meshes, false);
+    const isHidden = h => rootClone === editRoot && !!hiddenFaces[meshes.indexOf(h.object)]?.has(h.faceIndex);
+    const facingOf = (mesh, t, mIdx) => {
+      const r = computeCameraFacingFaces(mesh, t, cam);
+      if (rootClone === editRoot) for (const f of hiddenFaces[mIdx] || []) r.facing[f] = 0;
+      return r;
+    };
+    const hits = ray.intersectObjects(meshes, false).filter(h => !isHidden(h));   // clicks go through hidden faces
     let hit = null;
     if (hits.length) {
       const first = hits[0];
@@ -561,7 +576,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       for (const mIdx of candidateIndices) {
         const mesh = meshes[mIdx], t = allTopos[mIdx];
         if (!mesh || !t) continue;
-        const { mw, facing } = computeCameraFacingFaces(mesh, t, cam);
+        const { mw, facing } = facingOf(mesh, t, mIdx);
         const vertsToCheck = hit
           ? (t.polys[t.faces[hit.faceIndex].polyId]?.verts || t.faces[hit.faceIndex].verts).map(id => t.vertices[id])
           : t.vertices;
@@ -577,7 +592,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
           const distToCam = wp.distanceTo(cam.position);
           dir.copy(wp).sub(cam.position).normalize();
           ray.set(cam.position, dir);
-          const occl = ray.intersectObjects(meshes, false)[0];
+          const occl = ray.intersectObjects(meshes, false).find(h => !isHidden(h));
           if (occl && occl.distance < distToCam * 0.992) continue;
           bestPx = d;
           bestVid = v.id;
@@ -609,7 +624,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     }
     if (!topo) return;
 
-    const { mw, facing } = computeCameraFacingFaces(hit.object, topo, cam);
+    const { mw, facing } = facingOf(hit.object, topo, activeMeshIdx);
     const fid = hit.faceIndex;
     const face = topo.faces[fid];
     if (!face) return;
@@ -900,6 +915,83 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     uvCanvas.addEventListener('pointercancel', () => { uvDrag = null; });
   }
 
+  // Edit view materials leave out the faces marked hidden (attribute rtaHide, set by applyHidden).
+  function hideableMaterial(c) {
+    const before = c.onBeforeCompile, key = c.customProgramCacheKey;
+    c.onBeforeCompile = function (sh, r) {
+      before?.call(this, sh, r);
+      sh.vertexShader = 'attribute float rtaHide;\nvarying float vRtaHide;\n'
+        + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRtaHide = rtaHide;');
+      sh.fragmentShader = 'varying float vRtaHide;\n'
+        + sh.fragmentShader.replace('#include <clipping_planes_fragment>', 'if ( vRtaHide > 0.5 ) discard;\n#include <clipping_planes_fragment>');
+    };
+    c.customProgramCacheKey = function () { return (key ? key.call(this) : '') + '|oe-hide'; };
+    c.needsUpdate = true;
+  }
+
+  // Move arrows on the selection (vertices, edges or faces): the vertices follow while dragging.
+  function setupMoveGizmo() {
+    gizmo = new TransformControls(editVP.camera, editVP.renderer.domElement);
+    gizmo.setMode('translate');
+    gizmo.setSize(0.8);
+    gizmoPivot = new THREE.Object3D();
+    editVP.scene.add(gizmoPivot, gizmo.getHelper());
+    let claimed = false;
+    editVP.claimed = () => { const c = claimed; claimed = false; return c; };
+    gizmo.addEventListener('mouseDown', () => { claimed = true; });
+    gizmo.addEventListener('dragging-changed', e => {
+      editVP.controls.enabled = !e.value;
+      if (e.value) startMove(); else endMove();
+    });
+    gizmo.addEventListener('objectChange', dragMove);
+  }
+  const localOf = (p, mesh) => p.clone().applyMatrix4(mesh.matrixWorld.clone().invert());
+  function startMove() {
+    const mesh = editRoot && collectEditableMeshes(editRoot)[activeMeshIdx], ids = selectedVertexIds();
+    if (!mesh || !ids.length || !activeMesh()) { gizmoDrag = null; return; }
+    pushUndo();
+    mesh.updateWorldMatrix(true, false);
+    gizmoDrag = { mesh, ids, start: localOf(gizmoPivot.position, mesh), done: new THREE.Vector3() };
+  }
+  function dragMove() {
+    const d = gizmoDrag;
+    if (!d) return;
+    const step = localOf(gizmoPivot.position, d.mesh).sub(d.start).sub(d.done);
+    if (!step.lengthSq()) return;
+    d.done.add(step);
+    const src = activeMesh().geometry.attributes.position, view = d.mesh.geometry.attributes.position;
+    for (const id of d.ids) {
+      const v = topo.vertices[id];
+      v.x += step.x; v.y += step.y; v.z += step.z;
+      for (const c of v.indices) {
+        src.setXYZ(c, src.getX(c) + step.x, src.getY(c) + step.y, src.getZ(c) + step.z);
+        if (view !== src && c < view.count) view.setXYZ(c, view.getX(c) + step.x, view.getY(c) + step.y, view.getZ(c) + step.z);
+      }
+    }
+    src.needsUpdate = true; view.needsUpdate = true;
+    renderHighlight3D(editVP, editRoot, editMode);
+  }
+  function endMove() {
+    const d = gizmoDrag;
+    gizmoDrag = null;
+    if (!d) return;
+    if (!d.done.lengthSq()) {   // a click without a move: nothing to undo
+      undoStack.pop()?.dispose();
+      $('[data-edit-undo]').disabled = !undoStack.length;
+      placeGizmo();
+      return;
+    }
+    const g = activeMesh().geometry;
+    g.computeVertexNormals(); g.computeBoundingBox(); g.computeBoundingSphere();
+    const kept = [...selectedIds];
+    rebuildTopo();
+    selectedIds = new Set(kept.filter(id => (editMode === 'vertex' ? topo.vertices : editMode === 'edge' ? topo.edges : topo.faces)[id]));
+    syncMeshClones();
+    syncAllViews();
+    const n = d.done;
+    status(`Moved the selection by ${n.x.toFixed(3)}, ${n.y.toFixed(3)}, ${n.z.toFixed(3)} m.`);
+  }
+
   function syncMeshClones() {
     const src = activeMesh();
     if (!src) return;
@@ -913,7 +1005,48 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     }
   }
 
+  // The edit view's copy draws hidden faces as nothing (its materials discard them, see preparePreviewRoot).
+  function applyHidden() {
+    if (!editRoot) return;
+    collectEditableMeshes(editRoot).forEach((mesh, idx) => {
+      const g = mesh.geometry, n = g.attributes.position.count, h = hiddenFaces[idx];
+      let a = g.attributes.rtaHide;
+      if (!a || a.count !== n) { a = new THREE.BufferAttribute(new Float32Array(n), 1); g.setAttribute('rtaHide', a); }
+      else a.array.fill(0);
+      if (h) for (const f of h) for (let k = 0; k < 3; k++) { const c = g.index ? g.index.getX(f * 3 + k) : f * 3 + k; if (c < n) a.array[c] = 1; }
+      a.needsUpdate = true;
+    });
+    const unhide = $('[data-edit-unhide]');
+    if (unhide) unhide.disabled = !hiddenFaces.some(h => h?.size);
+  }
+
+  // The vertices the selection moves: the selected vertices, the ends of the selected edges, the corners of the selected faces.
+  function selectedVertexIds() {
+    if (!topo) return [];
+    const ids = new Set();
+    for (const id of selectedIds) {
+      if (editMode === 'vertex') { if (topo.vertices[id]) ids.add(id); }
+      else if (editMode === 'edge') { const e = topo.edges[id]; if (e) { ids.add(e.v0); ids.add(e.v1); } }
+      else { const f = topo.faces[id]; if (f) for (const v of f.verts) ids.add(v); }
+    }
+    return [...ids];
+  }
+  let gizmo = null, gizmoPivot = null, gizmoDrag = null;
+  function placeGizmo() {
+    if (!gizmo || gizmoDrag) return;
+    const ids = selectedVertexIds(), mesh = editRoot && collectEditableMeshes(editRoot)[activeMeshIdx];
+    if (!ids.length || !mesh) { gizmo.detach(); return; }
+    const c = new THREE.Vector3();
+    for (const id of ids) { const v = topo.vertices[id]; c.x += v.x; c.y += v.y; c.z += v.z; }
+    mesh.updateWorldMatrix(true, false);
+    gizmoPivot.position.copy(c.divideScalar(ids.length).applyMatrix4(mesh.matrixWorld));
+    gizmoPivot.updateMatrixWorld();
+    if (gizmo.object !== gizmoPivot) gizmo.attach(gizmoPivot);
+  }
+
   function syncAllViews() {
+    applyHidden();
+    placeGizmo();
     if (editRoot && editVP) renderHighlight3D(editVP, editRoot, editMode);
     if (uvRoot && uvVP) renderHighlight3D(uvVP, uvRoot, uvMode);
     drawUVCanvas();
@@ -951,6 +1084,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   $('[data-edit-undo]').onclick = () => {
     const m = activeMesh(), prev = undoStack.pop();
     if (!m || !prev) return;
+    // hiding is a view setting, not an edit: what is hidden now stays hidden (where those faces still exist)
+    const h = hiddenFaces[activeMeshIdx];
+    if (h?.size) hiddenFaces[activeMeshIdx] = carryHidden(m.geometry, prev, h, new Set([...h].map(f => triangleKey(m.geometry, f))));
     m.geometry.dispose();
     m.geometry = prev;
     selectedIds.clear();
@@ -964,11 +1100,12 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   $('[data-edit-all]').onclick = () => {
     if (!topo) return;
     selectedIds.clear();
+    const h = hiddenFaces[activeMeshIdx] || new Set(), shown = f => !h.has(f);
     const list = editMode === 'vertex'
-      ? topo.vertices
+      ? topo.vertices.filter(v => v.faces.some(shown))
       : editMode === 'edge'
-        ? topo.edges.filter(e => !e.isInternal)
-        : topo.faces;
+        ? topo.edges.filter(e => !e.isInternal && e.faces.some(shown))
+        : topo.faces.filter(f => shown(f.id));
     for (const item of list) selectedIds.add(item.id);
     syncAllViews();
   };
@@ -986,6 +1123,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       return;
     }
     pushUndo();
+    const hiddenBefore = hiddenFaces[activeMeshIdx]?.size ? hiddenFaces[activeMeshIdx] : null;
+    const hiddenKeys = hiddenBefore ? new Set([...hiddenBefore].map(f => triangleKey(m.geometry, f))) : null;
     let nextGeo = m.geometry;
     if (op === 'v-up') nextGeo = moveVertices(m.geometry, ids, [0, 0.25, 0]);
     else if (op === 'v-down') nextGeo = moveVertices(m.geometry, ids, [0, -0.25, 0]);
@@ -1022,6 +1161,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     else if (op === 'f-del') nextGeo = deleteFaces(THREE, m.geometry, ids);
 
     if (nextGeo !== m.geometry) {
+      if (hiddenBefore) hiddenFaces[activeMeshIdx] = carryHidden(m.geometry, nextGeo, hiddenBefore, hiddenKeys);
       m.geometry.dispose();
       m.geometry = nextGeo;
       selectedIds.clear();
@@ -1032,6 +1172,55 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     }
   }
   $$('.oe-tool[data-op]').forEach(b => { b.onclick = () => applyMeshOp(b.dataset.op); });
+
+  // Hidden faces through an edit: the same triangles when their number is unchanged (moves, flips),
+  // otherwise the triangles with the same corners as before (untouched faces keep their place).
+  function triangleKey(g, f) {
+    const p = g.attributes.position, k = [];
+    for (let i = 0; i < 3; i++) {
+      const c = g.index ? g.index.getX(f * 3 + i) : f * 3 + i;
+      k.push([p.getX(c), p.getY(c), p.getZ(c)].map(v => Math.round(v * 1e5)).join(','));
+    }
+    return k.sort().join('|');
+  }
+  const triCount = g => (g.index ? g.index.count : g.attributes.position.count) / 3 | 0;
+  function carryHidden(before, after, hidden, keys) {
+    if (triCount(before) === triCount(after)) return new Set(hidden);
+    const out = new Set(), n = triCount(after);
+    for (let f = 0; f < n; f++) if (keys.has(triangleKey(after, f))) out.add(f);
+    return out;
+  }
+
+  // Hide: a face hides itself, an edge the faces on it, a vertex every face around it (whole polygons).
+  function hideSelection() {
+    if (!topo) return;
+    if (!selectedIds.size) { status('Select at least one ' + editMode + ' to hide.'); return; }
+    let tris = [];
+    if (editMode === 'face') tris = [...selectedIds];
+    else if (editMode === 'edge') tris = [...selectedIds].flatMap(id => topo.edges[id]?.faces || []);
+    else tris = [...selectedIds].flatMap(id => topo.vertices[id]?.faces || []);
+    const polys = new Set(tris.map(f => topo.faces[f]?.polyId).filter(p => p !== undefined));
+    const h = hiddenFaces[activeMeshIdx] || (hiddenFaces[activeMeshIdx] = new Set());
+    for (const f of topo.faces) if (polys.has(f.polyId)) h.add(f.id);
+    selectedIds.clear();
+    syncAllViews();
+    status(`Hid ${polys.size} face(s). Unhide all (Alt+H) shows them again.`);
+  }
+  function unhideAll() {
+    const n = hiddenFaces.reduce((s, h) => s + (h?.size ? new Set([...h].map(f => allTopos[hiddenFaces.indexOf(h)]?.faces[f]?.polyId)).size : 0), 0);
+    hiddenFaces.forEach(h => h?.clear());
+    syncAllViews();
+    status(n ? `Showing ${n} hidden face(s) again.` : 'Nothing is hidden.');
+  }
+  $('[data-edit-hide]').onclick = hideSelection;
+  $('[data-edit-unhide]').onclick = unhideAll;
+  const onHideKey = e => {
+    if (!dialog.open || activeTab !== 'edit' || e.code !== 'KeyH' || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    e.preventDefault();
+    if (e.altKey) unhideAll(); else hideSelection();
+  };
+  window.addEventListener('keydown', onHideKey);   // also when the click on the view left the focus outside the window
 
   // UV Grid / UDIM mode selector
   const gridSelect = $('[data-uv-grid]');
@@ -1147,6 +1336,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
 
   const close = () => {
     closed = true;
+    window.removeEventListener('keydown', onHideKey);
+    gizmo?.dispose();
     editVP?.dispose();
     uvVP?.dispose();
     for (const mat of Object.values(overlayMats)) mat.dispose();
@@ -1170,6 +1361,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       topo = allTopos[activeMeshIdx] || null;
 
       editRoot = preparePreviewRoot(objectRoot);
+      editRoot.traverse(n => { if (n.isMesh && n.material) [].concat(n.material).forEach(hideableMaterial); });
       editVP = makeViewport(
         $('[data-edit-viewport]'),
         (ndc, shift, cam, dom) => pickOn3D(editRoot, editMode, ndc, shift, cam, dom),
@@ -1177,6 +1369,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       );
       editVP.scene.add(editRoot);
       editVP.frame(editRoot);
+      setupMoveGizmo();
 
       uvRoot = preparePreviewRoot(objectRoot);
       uvVP = makeViewport(

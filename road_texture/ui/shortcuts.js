@@ -408,6 +408,9 @@
     if (isEditableTarget(e.target)) return;
     const combo = normalizeEvent(e);
     if (!combo) return;
+    // A window that handles some keys itself lists them (e.g. the object editor's H / Alt+H hide faces)
+    const own = e.target?.closest?.('[data-rta-keys]') || document.querySelector('dialog[open][data-rta-keys]');
+    if (own && own.dataset.rtaKeys.split(' ').includes(combo)) return;
     for (const act of allActions()) {
       if (state.bindings[act.id] === combo) {
         e.preventDefault();

@@ -16,6 +16,7 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
   - `shortcuts.js` — Global keyboard shortcut manager, `Shortcuts` modal beside `Clean up`, `Default` / `Blender` / `3ds Max` / custom presets (`localStorage` key `rta.shortcuts.v1`).
   - `plants-3d.js` — Instanced foliage/array fields and exact `InstancedMesh` raycast picking.
   - `console-commands.js` — Command console (`meshlet ...`, `isolate`, `frame`, `view ortho`, `fps` / `fps on|off` → `window.rta3DFps` overlay `.rta-fps` in `#view3d`, `localStorage` `rta.view3d.fps`, etc.).
+  - `object-editor.js` + `mesh-edit-ops.js` — Object editor window (Edit mode / UV / Materials / Material package). Edit mode: Vertex/Edge/Face selection; a `TransformControls` move gizmo on the selection's vertices (`startMove`/`dragMove`/`endMove`, one undo step per drag, a click on the arrows is not a pick via `editVP.claimed()`); Hide (`H`) / Unhide all (`Alt+H`) — face hides itself, edge the polygons on it, vertex every polygon around it; `hiddenFaces[partIdx]` (triangle ids) is view-only: the edit view's materials discard faces with attribute `rtaHide`, picks/overlays/Select all skip them, edits and undo carry them (same ids when the triangle count is unchanged, else matched by corner positions), never saved. The dialog sets `data-rta-keys="H Alt+H"`, which `shortcuts.js` leaves to it.
   - `decals-3d.js`, `parallax-editor.js`, `smart-cleanup.js`.
 
 ## Git & Verification Workflow
