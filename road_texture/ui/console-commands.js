@@ -273,6 +273,31 @@
     const helpBtn = $('#btnConsoleCmdHelp');
     if (!tabLog || !tabCmd || !cmdPane || !cmdInput || !cmdLog) return;
 
+    // Meshlet build steps (also shown under the fps counter in the viewport)
+    if (!window.__rtaMeshletConsoleHooked) {
+      window.__rtaMeshletConsoleHooked = true;
+      let mlToken = null, mlStep = -1;
+      window.addEventListener('rta-meshlet-build-start', e => {
+        const d = e.detail || {};
+        mlToken = d.token; mlStep = 0;
+        if (d.total) printCmd(`Building meshlets for ${d.total} mesh${d.total === 1 ? '' : 'es'} (${((d.tris || 0) / 1e6).toFixed(2)} M tris)…`, 'warn');
+      });
+      window.addEventListener('rta-meshlet-progress', e => {
+        const d = e.detail || {};
+        if (d.token !== mlToken || !d.total || d.done >= d.total) return;
+        const step = Math.floor(d.done * 4 / d.total);   // a line at 25 %, 50 %, 75 %
+        if (step > mlStep) { mlStep = step; printCmd(`Building meshlets… ${d.done}/${d.total} meshes (${Math.round(d.done * 100 / d.total)}%)`, ''); }
+      });
+      window.addEventListener('rta-meshlet-build-stopped', e => { if (e.detail?.token === mlToken) printCmd('Meshlet build stopped (meshlets were turned off or the scene changed).', 'warn'); });
+      window.addEventListener('rta-meshlet-built', e => {
+        const d = e.detail || {};
+        if (d.token !== undefined && d.token !== mlToken) return;
+        printCmd(d.meshletizedMeshes
+          ? `Meshlets ready: ${d.meshletizedMeshes}/${d.meshesTotal} meshes, ${(d.totalClusters || 0).toLocaleString()} clusters${d.ms ? ` (${(d.ms / 1000).toFixed(1)} s)` : ''}.`
+          : `Meshlets on, but no mesh has ${(d.settings?.minTriangles || 0).toLocaleString()} triangles or more.`, 'ok');
+      });
+    }
+
     const history = [];
     let historyIdx = -1;
     let suggestions = [];
@@ -1243,12 +1268,6 @@
               : ['off', 'none', 'normal', 'pbr'].includes(rawMode) ? 'off' : null;
             if (!mode) throw new Error('Use: meshlet view <off|clusters|triangles>.');
             const patch = mode === 'off' ? { debugView: 'off' } : { enabled: true, debugView: mode };
-            if (mode !== 'off') {
-              window.addEventListener('rta-meshlet-built', e => {
-                const st = e?.detail || mc.getStats();
-                printCmd(`Meshlet build ready: ${st.meshletizedMeshes}/${st.meshesTotal} meshes, ${st.totalClusters} clusters.`, 'ok');
-              }, { once: true });
-            }
             const s = mc.setSettings(patch);
             printCmd(`Meshlet visualization set to ${s.debugView.toUpperCase()}${mode !== 'off' ? ' (all scene meshes)' : ''}.`, 'ok');
             return;

@@ -695,12 +695,16 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     stats.buildTotal = jobs.length;
     stats.buildDone = 0;
     let lastProgress = 0;
+    // build progress for the viewport badge and the console (view3d.js, console-commands.js)
+    const buildT0 = performance.now();
+    const say = (type, detail = {}) => window.dispatchEvent(new CustomEvent(type, { detail: { token: myToken, ...detail } }));
+    say('rta-meshlet-build-start', { total: jobs.length, tris: jobs.reduce((s, j) => s + ((((j.geo.index ? j.geo.index.count : j.geo.attributes.position.count) / 3) | 0)), 0) });
     const progress = (changed = false) => {
       stats.buildDone++;
       const now = performance.now();
       if (now - lastProgress > 250 || stats.buildDone === jobs.length) {
         lastProgress = now;
-        window.dispatchEvent(new CustomEvent('rta-meshlet-progress', { detail: { done: stats.buildDone, total: jobs.length, meshes: entries.length } }));
+        say('rta-meshlet-progress', { done: stats.buildDone, total: jobs.length, meshes: entries.length });
         if (changed && onChange) { try { onChange(getSettings(), getStats()); } catch {} }
       }
     };
@@ -809,12 +813,12 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
     };
     await Promise.all(Array.from({ length: Math.max(1, workerSlots()) }, runner));
 
-    if (isCancelled()) return getStats();
+    if (isCancelled()) { say('rta-meshlet-build-stopped'); return getStats(); }
     stats.meshletizedMeshes = entries.length;
     stats.totalClusters = totalClusters;
     stats.ready = true;
     forceCut = true;
-    window.dispatchEvent(new CustomEvent('rta-meshlet-built', { detail: getStats() }));
+    window.dispatchEvent(new CustomEvent('rta-meshlet-built', { detail: { ...getStats(), token: myToken, ms: performance.now() - buildT0 } }));
     emitChange();
     return getStats();
   }
