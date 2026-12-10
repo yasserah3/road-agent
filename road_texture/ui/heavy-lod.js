@@ -107,8 +107,9 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
   return {
     // Swap in the copies for this frame; returns the function that puts the originals back.
     apply(target, camera, heightPx){
+      if(isOff()) return null;                                           // nothing scanned or built while off
       if(target !== root || ++frame % 30 === 0) scan(target);
-      if(isOff() || !meshes.length || !camera) return null;
+      if(!meshes.length || !camera) return null;
       const persp = !!camera.isPerspectiveCamera;
       const k = persp ? heightPx / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2))
                       : heightPx * (camera.zoom || 1) / Math.max(1e-6, camera.top - camera.bottom);
@@ -128,6 +129,8 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
       if(!swapped.length) return null;
       return () => { for(let i = 0; i < swapped.length; i += 2) swapped[i].geometry = swapped[i + 1]; };
     },
+    // Frees every simpler copy (graphics memory too), e.g. while meshlets draw the heavy meshes instead.
+    release(){ for(const e of [...built]){ freeLevels(e); data.delete(e.g); } queue.length = 0; meshes = []; },
     stats(){
       let ready = 0, tris = 0, waiting = 0; const why = {};
       for(const m of meshes){
