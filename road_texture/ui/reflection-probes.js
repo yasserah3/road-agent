@@ -24,7 +24,7 @@ export function createReflectionProbes(THREE,{scene,renderer}){
    s.vertexShader=s.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>\nvec4 rpPosition=vec4(transformed,1.0);\n#ifdef USE_BATCHING\nrpPosition=batchingMatrix*rpPosition;\n#endif\n#ifdef USE_INSTANCING\nrpPosition=instanceMatrix*rpPosition;\n#endif\nrpWorld=(modelMatrix*rpPosition).xyz;`);
    const physical=THREE.ShaderChunk.envmap_physical_pars_fragment.replace(/return envMapColor.rgb \* envMapIntensity;/g,(match,offset,text)=>text.slice(0,offset).lastIndexOf('vec3 retroVec')>text.slice(0,offset).lastIndexOf('vec3 reflectVec')?match:'return rpRadiance(reflectVec,roughness,envMapColor.rgb*envMapIntensity);');
    s.fragmentShader=s.fragmentShader.replace('#include <envmap_physical_pars_fragment>',fragment+'\n'+physical);
-  };material.customProgramCacheKey=()=>key()+'|reflection-probes-v2-'+count;material.needsUpdate=true;
+  };material.onBeforeCompile.rtaBatchSafe=previous===THREE.Material.prototype.onBeforeCompile||previous?.rtaBatchSafe===true;material.customProgramCacheKey=()=>key()+'|reflection-probes-v2-'+count;material.needsUpdate=true;
  }
  function refresh(){const live=new Set();if(records.some(p=>p.enabled!==false&&p.radius>0))scene.traverse(o=>{if(o.isMesh&&!o.userData.reflectionProbeHelper)for(const m of [].concat(o.material||[])){live.add(m);shader(m);}});for(const [m,old] of materials)if(!live.has(m)){m.onBeforeCompile=old.previous;m.customProgramCacheKey=old.key;m.needsUpdate=true;delete m.rtaProbeHooks;materials.delete(m);}}
  function set(probes,textures){

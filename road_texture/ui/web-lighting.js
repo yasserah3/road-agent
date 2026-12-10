@@ -182,6 +182,8 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    shader.uniforms.sunCascadeFar=uniform;shader.defines=shader.defines||{};shader.defines.SUN_CASCADES=count;
    shader.fragmentShader=f.replace('#include <common>','#include <common>\nuniform float sunCascadeFar[ '+count+' ];');
   };
+  // Only the fragment shader changes: safe for objects drawn together (batch-draw.js), if what it wraps is.
+  hook.rtaBatchSafe=!before||before===THREE.Material.prototype.onBeforeCompile||before.rtaBatchSafe===true;
   material.onBeforeCompile=hook;material.userData.sunCascadeHook=hook;
   if(!String(key?.call?.(material)||'').includes('|sun-cascades-'))material.customProgramCacheKey=function(){return (key?key.call(this):'')+'|sun-cascades-'+count;};
   material.needsUpdate=true;
