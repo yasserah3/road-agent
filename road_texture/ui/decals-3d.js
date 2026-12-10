@@ -288,6 +288,10 @@ function ensureGlobalUndo() {
       stack.push(fn);
       if (stack.length > 80) stack.shift();
     },
+    remove(fn) {
+      const i = stack.lastIndexOf(fn);
+      if (i >= 0) stack.splice(i, 1);
+    },
   };
   window.addEventListener('keydown', e => {
     if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;

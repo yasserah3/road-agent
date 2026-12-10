@@ -155,6 +155,11 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <button type="button" data-edit-mode="edge" aria-pressed="false">${ICONS.edge}<span>Edge</span></button>
             <button type="button" data-edit-mode="face" aria-pressed="true">${ICONS.face}<span>Face</span></button>
           </div>
+          <div class="oe-seg" role="group" aria-label="Transform the selection">
+            <button type="button" data-gizmo-mode="translate" aria-pressed="true" title="Move the selection with arrows">${ICONS.move}<span>Move</span></button>
+            <button type="button" data-gizmo-mode="rotate" aria-pressed="false" title="Rotate the selection round its centre">${ICONS.rotate}<span>Rotate</span></button>
+            <button type="button" data-gizmo-mode="scale" aria-pressed="false" title="Scale the selection from its centre">${ICONS.scale}<span>Scale</span></button>
+          </div>
           <div class="oe-actions">
             <button type="button" class="oe-btn" data-edit-all>Select all</button>
             <button type="button" class="oe-btn" data-edit-clear>Clear</button>
@@ -196,7 +201,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
             <button type="button" class="oe-tool" data-for="face" data-op="f-del">${ICONS.trash}<span>Delete faces</span></button>
           </aside>
           <div class="oe-viewport" data-edit-viewport>
-            <div class="oe-hint-pill" data-edit-hint>Click to select · Shift+click to multi-select · Drag the arrows to move · H hide · Alt+H unhide · Drag to orbit</div>
+            <div class="oe-hint-pill" data-edit-hint>Click to select · Shift+click to multi-select · Move / Rotate / Scale with the gizmo · Ctrl+Z undo · H hide · Alt+H unhide · Drag to orbit</div>
           </div>
         </div>
       </section>
@@ -929,10 +934,10 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     c.needsUpdate = true;
   }
 
-  // Move arrows on the selection (vertices, edges or faces): the vertices follow while dragging.
+  // Move / rotate / scale gizmo on the selection (vertices, edges or faces): the vertices follow while dragging.
   function setupMoveGizmo() {
     gizmo = new TransformControls(editVP.camera, editVP.renderer.domElement);
-    gizmo.setMode('translate');
+    gizmo.setMode(gizmoMode);
     gizmo.setSize(0.8);
     gizmoPivot = new THREE.Object3D();
     editVP.scene.add(gizmoPivot, gizmo.getHelper());
@@ -945,29 +950,44 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     });
     gizmo.addEventListener('objectChange', dragMove);
   }
-  const localOf = (p, mesh) => p.clone().applyMatrix4(mesh.matrixWorld.clone().invert());
+  function setGizmoMode(mode) {
+    gizmoMode = mode;
+    gizmo?.setMode(mode);
+    $$('[data-gizmo-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.gizmoMode === mode)));
+  }
+  $$('[data-gizmo-mode]').forEach(b => { b.onclick = () => setGizmoMode(b.dataset.gizmoMode); });
   function startMove() {
     const mesh = editRoot && collectEditableMeshes(editRoot)[activeMeshIdx], ids = selectedVertexIds();
     if (!mesh || !ids.length || !activeMesh()) { gizmoDrag = null; return; }
     pushUndo();
     mesh.updateWorldMatrix(true, false);
-    gizmoDrag = { mesh, ids, start: localOf(gizmoPivot.position, mesh), done: new THREE.Vector3() };
+    gizmoPivot.updateMatrixWorld();
+    const m = mesh.matrixWorld.clone();
+    gizmoDrag = {
+      mesh, ids, m, inv: m.clone().invert(), startInv: gizmoPivot.matrixWorld.clone().invert(),
+      orig: ids.map(id => { const v = topo.vertices[id]; return new THREE.Vector3(v.x, v.y, v.z); }),
+      startPos: gizmoPivot.position.clone(), changed: false,
+    };
   }
+  const _drag = new THREE.Matrix4(), _p = new THREE.Vector3();
   function dragMove() {
     const d = gizmoDrag;
     if (!d) return;
-    const step = localOf(gizmoPivot.position, d.mesh).sub(d.start).sub(d.done);
-    if (!step.lengthSq()) return;
-    d.done.add(step);
+    gizmoPivot.updateMatrixWorld();
+    // the gizmo's change since the drag began, applied in world space to where each vertex was then
+    _drag.multiplyMatrices(gizmoPivot.matrixWorld, d.startInv);
     const src = activeMesh().geometry.attributes.position, view = d.mesh.geometry.attributes.position;
-    for (const id of d.ids) {
+    d.ids.forEach((id, i) => {
       const v = topo.vertices[id];
-      v.x += step.x; v.y += step.y; v.z += step.z;
+      _p.copy(d.orig[i]).applyMatrix4(d.m).applyMatrix4(_drag).applyMatrix4(d.inv);
+      if (Math.abs(_p.x - v.x) + Math.abs(_p.y - v.y) + Math.abs(_p.z - v.z) < 1e-9) return;
+      d.changed = true;
+      v.x = _p.x; v.y = _p.y; v.z = _p.z;
       for (const c of v.indices) {
-        src.setXYZ(c, src.getX(c) + step.x, src.getY(c) + step.y, src.getZ(c) + step.z);
-        if (view !== src && c < view.count) view.setXYZ(c, view.getX(c) + step.x, view.getY(c) + step.y, view.getZ(c) + step.z);
+        src.setXYZ(c, _p.x, _p.y, _p.z);
+        if (view !== src && c < view.count) view.setXYZ(c, _p.x, _p.y, _p.z);
       }
-    }
+    });
     src.needsUpdate = true; view.needsUpdate = true;
     renderHighlight3D(editVP, editRoot, editMode);
   }
@@ -975,9 +995,9 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     const d = gizmoDrag;
     gizmoDrag = null;
     if (!d) return;
-    if (!d.done.lengthSq()) {   // a click without a move: nothing to undo
-      undoStack.pop()?.dispose();
-      $('[data-edit-undo]').disabled = !undoStack.length;
+    const mode = gizmoMode, moved = gizmoPivot.position.clone().sub(d.startPos);
+    if (!d.changed) {   // a click without a change: nothing to undo
+      dropLastUndo();
       placeGizmo();
       return;
     }
@@ -988,8 +1008,8 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     selectedIds = new Set(kept.filter(id => (editMode === 'vertex' ? topo.vertices : editMode === 'edge' ? topo.edges : topo.faces)[id]));
     syncMeshClones();
     syncAllViews();
-    const n = d.done;
-    status(`Moved the selection by ${n.x.toFixed(3)}, ${n.y.toFixed(3)}, ${n.z.toFixed(3)} m.`);
+    if (mode === 'translate') status(`Moved the selection by ${moved.x.toFixed(3)}, ${moved.y.toFixed(3)}, ${moved.z.toFixed(3)} m. Ctrl+Z undoes it.`);
+    else status(`${mode === 'rotate' ? 'Rotated' : 'Scaled'} the selection. Ctrl+Z undoes it.`);
   }
 
   function syncMeshClones() {
@@ -1031,7 +1051,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     }
     return [...ids];
   }
-  let gizmo = null, gizmoPivot = null, gizmoDrag = null;
+  let gizmo = null, gizmoPivot = null, gizmoDrag = null, gizmoMode = 'translate';
   function placeGizmo() {
     if (!gizmo || gizmoDrag) return;
     const ids = selectedVertexIds(), mesh = editRoot && collectEditableMeshes(editRoot)[activeMeshIdx];
@@ -1040,6 +1060,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     for (const id of ids) { const v = topo.vertices[id]; c.x += v.x; c.y += v.y; c.z += v.z; }
     mesh.updateWorldMatrix(true, false);
     gizmoPivot.position.copy(c.divideScalar(ids.length).applyMatrix4(mesh.matrixWorld));
+    gizmoPivot.quaternion.identity(); gizmoPivot.scale.set(1, 1, 1);   // each drag starts from a plain gizmo
     gizmoPivot.updateMatrixWorld();
     if (gizmo.object !== gizmoPivot) gizmo.attach(gizmoPivot);
   }
@@ -1073,28 +1094,52 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
   $$('[data-edit-mode]').forEach(b => { b.onclick = () => setEditMode(b.dataset.editMode); });
   $$('[data-uv-mode]').forEach(b => { b.onclick = () => setUVMode(b.dataset.uvMode); });
 
+  // Each edit keeps the part's shape before it. The step also goes on the app's shared undo list
+  // (window.__rtaUndo), so Ctrl+Z undoes editor changes like any other change; the Undo button
+  // takes the same step off both.
+  const UNDO_TAG = 'object-editor';
+  const globalUndo = fn => { window.__rtaUndo?.push?.(fn, { tag: UNDO_TAG }); return fn; };
+  const syncUndoButton = () => { $('[data-edit-undo]').disabled = !undoStack.length; };
   const pushUndo = () => {
     const m = activeMesh();
     if (!m) return;
-    undoStack.push(m.geometry.clone());
-    if (undoStack.length > 20) undoStack.shift().dispose();
-    $('[data-edit-undo]').disabled = false;
+    const entry = { idx: activeMeshIdx, geo: m.geometry.clone() };
+    entry.global = globalUndo(() => undoEntry(entry));
+    undoStack.push(entry);
+    if (undoStack.length > 20) { const old = undoStack.shift(); old.geo.dispose(); window.__rtaUndo?.remove?.(old.global); }
+    syncUndoButton();
   };
-
-  $('[data-edit-undo]').onclick = () => {
-    const m = activeMesh(), prev = undoStack.pop();
-    if (!m || !prev) return;
+  function dropLastUndo() {
+    const entry = undoStack.pop();
+    if (!entry) return;
+    entry.geo.dispose();
+    window.__rtaUndo?.remove?.(entry.global);
+    syncUndoButton();
+  }
+  function undoEntry(entry) {
+    const at = undoStack.lastIndexOf(entry);
+    if (closed || at < 0) return;
+    undoStack.splice(at, 1);
+    const m = editableMeshes[entry.idx], prev = entry.geo;
+    if (!m) { prev.dispose(); syncUndoButton(); return; }
     // hiding is a view setting, not an edit: what is hidden now stays hidden (where those faces still exist)
-    const h = hiddenFaces[activeMeshIdx];
-    if (h?.size) hiddenFaces[activeMeshIdx] = carryHidden(m.geometry, prev, h, new Set([...h].map(f => triangleKey(m.geometry, f))));
+    const h = hiddenFaces[entry.idx];
+    if (h?.size) hiddenFaces[entry.idx] = carryHidden(m.geometry, prev, h, new Set([...h].map(f => triangleKey(m.geometry, f))));
     m.geometry.dispose();
     m.geometry = prev;
+    activeMeshIdx = entry.idx;   // the part this step belongs to
     selectedIds.clear();
     rebuildTopo();
     syncMeshClones();
     syncAllViews();
-    $('[data-edit-undo]').disabled = !undoStack.length;
+    syncUndoButton();
     status('Undid last mesh edit.');
+  }
+  $('[data-edit-undo]').onclick = () => {
+    const entry = undoStack[undoStack.length - 1];
+    if (!entry) return;
+    window.__rtaUndo?.remove?.(entry.global);
+    undoEntry(entry);
   };
 
   $('[data-edit-all]').onclick = () => {
@@ -1200,14 +1245,28 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     else if (editMode === 'edge') tris = [...selectedIds].flatMap(id => topo.edges[id]?.faces || []);
     else tris = [...selectedIds].flatMap(id => topo.vertices[id]?.faces || []);
     const polys = new Set(tris.map(f => topo.faces[f]?.polyId).filter(p => p !== undefined));
+    rememberHidden();
     const h = hiddenFaces[activeMeshIdx] || (hiddenFaces[activeMeshIdx] = new Set());
     for (const f of topo.faces) if (polys.has(f.polyId)) h.add(f.id);
     selectedIds.clear();
     syncAllViews();
     status(`Hid ${polys.size} face(s). Unhide all (Alt+H) shows them again.`);
   }
+  // Ctrl+Z also brings back what was hidden before a Hide / Unhide all
+  function rememberHidden() {
+    const before = hiddenFaces.map(h => new Set(h || []));
+    globalUndo(() => {
+      if (closed) return;
+      hiddenFaces.length = 0;
+      before.forEach((h, i) => { hiddenFaces[i] = h; });
+      selectedIds.clear();
+      syncAllViews();
+      status('Hidden faces are back as they were.');
+    });
+  }
   function unhideAll() {
     const n = hiddenFaces.reduce((s, h) => s + (h?.size ? new Set([...h].map(f => allTopos[hiddenFaces.indexOf(h)]?.faces[f]?.polyId)).size : 0), 0);
+    if (n) rememberHidden();
     hiddenFaces.forEach(h => h?.clear());
     syncAllViews();
     status(n ? `Showing ${n} hidden face(s) again.` : 'Nothing is hidden.');
@@ -1336,6 +1395,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
 
   const close = () => {
     closed = true;
+    window.__rtaUndo?.clearTag?.(UNDO_TAG);
     window.removeEventListener('keydown', onHideKey);
     gizmo?.dispose();
     editVP?.dispose();
