@@ -43,6 +43,23 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     for (const name in g.attributes) { const a = g.attributes[name]; if (a !== mem.bufs[k] || a.version !== mem.vers[k]) return false; k++; }
     return k === mem.bufs.length && g.drawRange.start === 0 && g.drawRange.count >= mem.total;
   };
+  // Why a mesh cannot join (for the fps probe); the order follows keyOf.
+  function reason(m) {
+    if (m.isInstancedMesh) return 'instanced';
+    if (m.isSkinnedMesh || m.morphTargetInfluences?.length) return 'animated';
+    if (m.onBeforeRender !== baseRender || m.onAfterRender !== baseAfter) return 'own draw hook';
+    const mat = m.material;
+    if (Array.isArray(mat)) return 'several materials';
+    if (!mat || !KINDS.has(mat.type) || mat.isShaderMaterial) return 'custom shader';
+    if (mat.onBeforeCompile !== baseHook && mat.onBeforeCompile?.rtaBatchSafe !== true) return 'material shader hook';
+    if (mat.onBeforeRender !== baseMatRender) return 'material draw hook';
+    if (mat.transparent || mat.transmission > 0) return 'transparent';
+    if (m.matrixWorld.determinant() <= 0) return 'mirrored';
+    const g = m.geometry, total = g?.index ? g.index.count : g?.attributes?.position?.count || 0;
+    if (total / 3 > maxTriangles) return 'over ' + (maxTriangles / 1000) + 'k tris';
+    if (!signature(g)) return 'geometry layout';
+    return 'other';
+  }
   function keyOf(m) {
     if (!m.isMesh || m.isInstancedMesh || m.isBatchedMesh || m.isSkinnedMesh || m.morphTargetInfluences?.length) return null;
     if (m.onBeforeRender !== baseRender || m.onAfterRender !== baseAfter || m.userData?.webSelectionOverlay || m.userData?.reflectionProbeHelper) return null;
@@ -164,6 +181,20 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
       let built = 0, members = 0;
       for (const g of groups.values()) if (g.batch) { built++; members += g.members.length; }
       return { groups: groups.size, built, members, queued: todo.length };
+    },
+    // Counts of the visible meshes under target by why they are not drawn together.
+    why(target) {
+      const out = { off: !!isOff() };
+      const shared = new Map();
+      target?.traverseVisible(m => {
+        if (!m.isMesh || m.isBatchedMesh) return;
+        const k = keyOf(m);
+        if (k) { shared.set(k, (shared.get(k) || 0) + 1); return; }
+        const r = reason(m);
+        out[r] = (out[r] || 0) + 1;
+      });
+      for (const n of shared.values()) if (n < 2) out['alone with its material'] = (out['alone with its material'] || 0) + 1; else out.joinable = (out.joinable || 0) + n;
+      return out;
     },
     dispose() { clear(); root = null; }
   };
