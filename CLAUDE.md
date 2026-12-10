@@ -16,6 +16,7 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
   - `shortcuts.js` — Global keyboard shortcut manager, `Shortcuts` modal beside `Clean up`, `Default` / `Blender` / `3ds Max` / custom presets (`localStorage` key `rta.shortcuts.v1`).
   - `plants-3d.js` — Instanced foliage/array fields and exact `InstancedMesh` raycast picking.
   - `console-commands.js` — Command console (`meshlet ...`, `isolate`, `frame`, `view ortho`, `fps` / `fps on|off` → `window.rta3DFps` overlay `.rta-fps` in `#view3d`, `localStorage` `rta.view3d.fps`, etc.).
+  - `object-editor.js` + `mesh-edit-ops.js` — Object editor window (Edit mode / UV / Materials / Material package). Edit mode: Vertex/Edge/Face selection; a `TransformControls` move gizmo on the selection's vertices (`startMove`/`dragMove`/`endMove`, one undo step per drag, a click on the arrows is not a pick via `editVP.claimed()`); Hide (`H`) / Unhide all (`Alt+H`) — face hides itself, edge the polygons on it, vertex every polygon around it; `hiddenFaces[partIdx]` (triangle ids) is view-only: the edit view's materials discard faces with attribute `rtaHide`, picks/overlays/Select all skip them, edits and undo carry them (same ids when the triangle count is unchanged, else matched by corner positions), never saved. The dialog sets `data-rta-keys="H Alt+H"`, which `shortcuts.js` leaves to it.
   - `decals-3d.js`, `parallax-editor.js`, `smart-cleanup.js`.
 
 ## Git & Verification Workflow
@@ -35,6 +36,7 @@ Guide for continuing development on **Road Texture Agent**, a FastAPI + Three.js
 - `buildGroupDAG` compacts vertices per cluster merge ($O(\text{cluster})$) and runs in parallel across up to 6 Web Workers (`meshlet-worker.js`).
 - `update()` uses pre-allocated scratch buffers, $O(1)$ per-cluster triangle bucket counts, and 32-bit FNV-1a `cutHash` caching to skip unchanged GPU index uploads.
 - `view3d.js` sets `accDirty = true` whenever `meshletCtrl.update(...)` returns `true`.
+- The active index buffer is cached per geometry (`activeCache`) and reused across off/on and rebuilds: three never frees the GPU buffer of an index that is swapped out, so a new one per build piled up in graphics memory. Turning meshlets on calls `heavyLod.release()` and `batchDraw.dispose()` (their copies are unused then); `heavyLod.apply()` neither scans nor builds while off.
 
 ### 2. Selection, Outlines & Duplication (`view3d.js`, `imported-scene-editor.js`, `plants-3d.js`)
 - **Selection Modes**: `Tweak` (click), `Select Box` (marquee), `Select Circle` (brush), `Select Lasso` (freehand) via the Blender-style popover on `[data-st-mode="select"]`. Supports `Shift` (add) and `Alt` (subtract).

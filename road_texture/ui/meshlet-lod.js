@@ -446,6 +446,9 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
   let buildToken = 0;
   let lastBuildKey = '';
 
+  // One index buffer per geometry, kept across off/on and rebuilds: three never frees the GPU
+  // buffer of an index that is swapped out, so a new one each time would pile up in graphics memory.
+  const activeCache = new WeakMap();
   const entries = []; // { mesh, geo, origIndex, origGroups, activeAttr, activeArr, isDoubleSide, parts: [{ materialIndex, clusters }] }
   const stats = {
     enabled: settings.enabled,
@@ -760,9 +763,13 @@ export function createMeshletController(THREE, { onChange = null } = {}) {
 
         if (geo.index !== origIndex) geo.setIndex(origIndex);
         const useU32 = posAttr.count > 65535 || origIndex.array instanceof Uint32Array;
-        const activeArr = useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices);
-        const activeAttr = new THREE.BufferAttribute(activeArr, 1);
-        activeAttr.setUsage(THREE.DynamicDrawUsage);
+        let activeAttr = activeCache.get(geo);
+        if (!activeAttr || activeAttr.array.length < maxActiveIndices || (activeAttr.array instanceof Uint32Array) !== useU32) {
+          activeAttr = new THREE.BufferAttribute(useU32 ? new Uint32Array(maxActiveIndices) : new Uint16Array(maxActiveIndices), 1);
+          activeAttr.setUsage(THREE.DynamicDrawUsage);
+          activeCache.set(geo, activeAttr);
+        }
+        const activeArr = activeAttr.array;
 
         const mats = [].concat(mesh.material || []);
         const isDoubleSide = mats.some(m => m?.side === THREE.DoubleSide);

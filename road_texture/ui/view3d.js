@@ -274,7 +274,8 @@ function init(){
   // Camera clip (3D tab > Camera clip): Auto fits the scene; Manual uses the typed near/far.
   let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
   sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
-  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;}});
+  // meshlets on: the simpler far copies and the shared-material batches are not used, so their memory is freed
+  meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;if(meshletCtrl?.getSettings?.()?.enabled){heavyLod?.release();batchDraw?.dispose();}}});
   applyLens();
   // left drag: orbit, right drag (or Shift + drag): pan, wheel: zoom
   controls = new OrbitControls(camera, renderer.domElement);
