@@ -166,7 +166,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.radius=Math.max(0,Number(shadowRadius)||0);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
  const far=new Float32Array(count),uniform={value:far},patched=new WeakSet();
  const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
- const last=lights.map(()=>''),wait=lights.map(()=>0);let lastSun='';
+ const last=lights.map(()=>''),wait=lights.map(()=>0),fits=lights.map(()=>null);let lastSun='';
  function patch(material){
   if(!material||!(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return;
   // Already patched, unless the app replaced the material's shader hook since.
@@ -210,7 +210,10 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
   // the one waiting longest first (the nearest a little sooner); a waiting cascade keeps its previous
   // fit and picture together, so its shadows stay right. margin: extra room round each fit, so a
   // waiting cascade still covers the view's edges. 0 / default: every cascade, the usual margin.
-  update({budget=0,margin=1.02}={}){
+  // reuse (while the view moves): a cascade whose last fit still covers its slice (and is not more
+  // than 25% coarser than the slice needs) keeps that fit and picture: the picture is still right (same
+  // scene, same sun); it is redrawn only when the view leaves it. At rest (no reuse) every fit is fresh.
+  update({budget=0,margin=1.02,reuse=false}={}){
    if(bounds.isEmpty())return false;
    f.copy(sun.target.position).sub(sun.position).normalize();
    // Where shadows can fall: the casters, plus their shadows' length on the ground (height over
@@ -240,7 +243,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    const splits=cascadeSplits(near,shadowFar,count),tan=Math.tan(THREE.MathUtils.degToRad(camera.fov||45)/2);
    const orthoHW=isOrtho?(camera.right-camera.left)/(2*(camera.zoom||1)):0;
    const orthoHH=isOrtho?(camera.top-camera.bottom)/(2*(camera.zoom||1)):0;
-   let redraw=false,from=near;const pend=[];
+   let redraw=false,from=near;const pend=[];const keep=reuse&&sunKey===lastSun&&!last.includes('');
    lights.forEach((light,i)=>{
     const to=splits[i];
     let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,sz0=Infinity,sz1=-Infinity;
@@ -259,8 +262,10 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
     const cx=Math.round((x0+x1)/2/texel)*texel,cy=Math.round((y0+y1)/2/texel)*texel;
     const key=[cx,cy,h,zmin.toFixed(1),zmax.toFixed(1),sunKey].join();
     if(key===last[i]){wait[i]=0;far[i]=to;from=to;return;}
+    const s=fits[i];
+    if(keep&&s&&x0>=s.x0&&x1<=s.x1&&y0>=s.y0&&y1<=s.y1&&zmin>=s.z0-1&&zmax<=s.z1+1&&s.h<=(Math.max(x1-x0,y1-y0)/2+1)*1.25){wait[i]=0;far[i]=to;from=to;return;}
     pend.push({i,wait:++wait[i]+(i===0?1:0),fit:()=>{
-     last[i]=key;redraw=true;wait[i]=0;far[i]=to;
+     last[i]=key;redraw=true;wait[i]=0;far[i]=to;fits[i]={x0:cx-h,x1:cx+h,y0:cy-h,y1:cy+h,z0:zmin,z1:zmax,h};
      light.position.copy(r).multiplyScalar(cx).addScaledVector(u,cy).addScaledVector(f,zmin-2);
      light.target.position.copy(light.position).add(f);light.target.updateMatrixWorld();light.updateMatrixWorld();
      const c=light.shadow.camera;c.left=-h;c.right=h;c.top=h;c.bottom=-h;c.near=0;c.far=zmax-zmin+4;c.updateProjectionMatrix();
