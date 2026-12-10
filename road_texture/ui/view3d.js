@@ -2392,6 +2392,15 @@ function draw(){
   meshletCtrl?.setPaused(false);
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
   if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
+  // A resting view whose picture is finished is shown again as it is: nothing is drawn (no
+  // reflection, shadow or level-of-detail work), so a still view costs next to nothing.
+  const moved = cameraMoved(), resized = bufferResized();
+  ACC.rolling = waterTextures.size > 0;
+  if(!moved && !resized && !accDirty && ACC.done && VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
+    if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
+    ACC.present(renderer); renderBlenderSelectionOutline(); return;
+  }
+  dynResolution(moved);
   sceneDepth.update();clipReadout();
   if(meshletCtrl?.update(camera,host?.clientHeight||900,{isMoving:accDirty,shadows:!!(renderer.shadowMap.enabled&&sun?.castShadow)}))accDirty=true;
   fitShadow();
@@ -2422,6 +2431,46 @@ function draw(){
   } finally { back?.(); }
 }
 const ACC = createAccumulator(THREE, { frames: 16 });
+// Whether the camera moved since the last frame (its place, turn or lens).
+const camPrev = new Float64Array(32); let camKnown = false;
+function cameraMoved(){
+  camera.updateMatrixWorld();
+  const m = camera.matrixWorld.elements, q = camera.projectionMatrix.elements;
+  let moved = !camKnown;
+  for(let i = 0; i < 16; i++){
+    if(Math.abs(m[i] - camPrev[i]) > 1e-6 || Math.abs(q[i] - camPrev[16 + i]) > 1e-7) moved = true;
+    camPrev[i] = m[i]; camPrev[16 + i] = q[i];
+  }
+  camKnown = true;
+  return moved;
+}
+// Whether the drawing size changed since the last frame (a resize or a quality change).
+const bufSize = new THREE.Vector2(); let bufKey = '';
+function bufferResized(){
+  renderer.getDrawingBufferSize(bufSize);
+  const k = bufSize.x + 'x' + bufSize.y, changed = k !== bufKey;
+  bufKey = k; return changed;
+}
+// Faster while moving (View): while the camera moves the picture is drawn at a lower resolution,
+// chosen to keep about 30 frames a second or more (50% to 100%); at rest it is full again at once
+// (and Sharp when still supersamples it). Canvas, outlines and captures keep their full size.
+const DYN = { low: false, scale: 0.75, last: 0, n: 0, sum: 0 };
+function dynResolution(moved){
+  const now = performance.now(), on = VIEW.dynRes !== false && !CAPTURE.busy && !webExporting;
+  if(moved && on){
+    if(DYN.low && DYN.last){ DYN.sum += now - DYN.last; DYN.n++; }
+    DYN.low = true;
+    if(DYN.n >= 8){
+      const ms = DYN.sum / DYN.n;
+      if(ms > 31) DYN.scale = Math.max(0.5, DYN.scale * 0.85); else if(ms < 20) DYN.scale = Math.min(1, DYN.scale * 1.1);
+      DYN.n = 0; DYN.sum = 0;
+    }
+  }else if(DYN.low){ DYN.low = false; accDirty = true; }                 // at rest: full resolution, the averaging starts again
+  DYN.last = moved && on ? now : 0;
+  if(CAPTURE.busy || !composer) return;                                 // a capture sets its own size
+  const base = renderer.getPixelRatio(), want = base * (DYN.low ? DYN.scale : 1);
+  if(Math.abs((composer._pixelRatio ?? base) - want) > 1e-3) composer.setPixelRatio(want);
+}
 let accDirty = true;
 const trafficOn = () => !!trafficPanel?.traffic?.settings?.enabled;
 // anything done in the page starts the averaging again (sliders, the time of day, a click…)
@@ -3718,7 +3767,7 @@ function fpsTick(){
   const span = now - FPS.t0;
   if(span < 500) return;
   const fps = FPS.n * 1000 / span;
-  FPS.el.textContent = `${Math.round(fps)} fps · ${(span / FPS.n).toFixed(1)} ms · worst ${Math.round(FPS.worst)} ms`;
+  FPS.el.textContent = `${Math.round(fps)} fps · ${(span / FPS.n).toFixed(1)} ms · worst ${Math.round(FPS.worst)} ms` + (DYN.low ? ` · res ${Math.round(DYN.scale * 100)}%` : '');
   FPS.el.style.color = fps >= 50 ? '#86efac' : fps >= 30 ? '#fde68a' : '#fca5a5';
   FPS.n = 0; FPS.t0 = now; FPS.worst = 0;
 }
@@ -4557,6 +4606,7 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
 }));
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
+{const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 window.view3dState = () => renderer ? { children: scene.children.length, width: host.clientWidth, height: host.clientHeight,
   camera: camera.position.toArray().map(v => Math.round(v)), time, lamps: lamps ? lamps.items.length : 0,
