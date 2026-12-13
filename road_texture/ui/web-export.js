@@ -541,6 +541,49 @@ async function viewerRuntime() {
       try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
       catch (_) { status.textContent = 'Fullscreen is unavailable in this browser.'; }
     };
+    // Desktop: every scene control sits in the menu (three lines that turn into a cross); the panels it
+    // opens float over the scene and move by their title bar. The phone keeps its bottom toolbar.
+    if (!MOBILE) {
+      const menuButton = document.getElementById('menuToggle'), menu = document.getElementById('sceneMenu');
+      if (menuButton && menu) {
+        const speeds = document.querySelector('header .hdr-speeds'); if (speeds) menu.append(speeds);
+        [...menu.children].forEach((b, i) => b.style.setProperty('--i', i));
+        const openMenu = open => { menu.classList.toggle('open', open); menuButton.setAttribute('aria-expanded', String(open)); menuButton.setAttribute('aria-label', open ? 'Close menu' : 'Open menu'); };
+        menuButton.onclick = () => { openMenu(!menu.classList.contains('open')); menuButton.blur(); };
+        // a control that opens a panel closes the menu, so the panel is not covered; on/off switches keep it open
+        menu.addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.parentElement === menu && !b.hasAttribute('aria-pressed')) openMenu(false); });
+        window.addEventListener('keydown', e => { if (e.key === 'Escape' && menu.classList.contains('open')) openMenu(false); });
+      }
+      const moved = new Set();
+      const keepInside = panel => {
+        if (!panel.style.left) return;
+        panel.style.left = Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, parseFloat(panel.style.left))) + 'px';
+        panel.style.top = Math.max(8, Math.min(innerHeight - 48, parseFloat(panel.style.top))) + 'px';
+      };
+      const draggable = (panel, handle) => {
+        if (!panel || !handle) return;
+        handle.classList.add('rta-drag-handle');
+        let drag = null;
+        const move = e => { if (!drag) return; e.preventDefault(); panel.style.left = (e.clientX - drag.dx) + 'px'; panel.style.top = (e.clientY - drag.dy) + 'px'; keepInside(panel); };
+        const end = () => { if (!drag) return; drag = null; document.body.classList.remove('rta-dragging'); removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('pointercancel', end); };
+        handle.addEventListener('pointerdown', e => {
+          if (e.button !== 0 || e.target.closest('button,input,select,textarea,a,summary,label')) return;
+          e.preventDefault();
+          const x = panel.offsetLeft, y = panel.offsetTop;
+          panel.style.inset = 'auto'; panel.style.left = x + 'px'; panel.style.top = y + 'px';
+          drag = { dx: e.clientX - x, dy: e.clientY - y }; moved.add(panel);
+          document.body.classList.add('rta-dragging');
+          addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('pointercancel', end);
+        });
+      };
+      const byId = id => document.getElementById(id);
+      draggable(byId('buildingSearchPanel'), byId('buildingSearchPanel')?.querySelector('h2'));
+      draggable(byId('buildingInfoPanel'), byId('buildingInfoPanel')?.querySelector('.bi-hero'));
+      draggable(byId('viewsPanel'), byId('viewsPanel')?.querySelector('h2'));
+      draggable(byId('clipPanel'), byId('clipPanel')?.querySelector('h2'));
+      draggable(byId('floorExplorer'), byId('floorExplorerHeader'));
+      addEventListener('resize', () => moved.forEach(keepInside));
+    }
     const movementKeys = new Set(['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright','shift']);
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape') { setFree(false); return; }
@@ -803,11 +846,43 @@ label{display:flex;align-items:center;gap:8px;white-space:nowrap}
 #loading{position:fixed;top:45%;left:50%;transform:translateX(-50%);padding:20px 26px;max-width:90%;text-align:center}[hidden]{display:none!important}
 @media(max-width:900px){.hdr-speeds{display:none}}
 @media(max-width:650px){header{top:8px;left:8px;right:8px;gap:6px}.brand{display:none}header nav{margin-left:0;width:100%;justify-content:center}button{padding:8px 9px;font-size:12px}}
+/* The menu: one button (three lines that turn into a cross) opens every scene control as a vertical list */
+#menuToggle{width:46px;height:46px;padding:0;border-radius:14px;display:grid;place-content:center;gap:5px;flex:none}
+#menuToggle span{display:block;width:20px;height:2px;border-radius:2px;background:currentColor;transition:transform .38s cubic-bezier(.22,1,.36,1),opacity .2s}
+#menuToggle[aria-expanded=true] span:nth-child(1){transform:translateY(7px) rotate(45deg)}
+#menuToggle[aria-expanded=true] span:nth-child(2){opacity:0;transform:scaleX(.2)}
+#menuToggle[aria-expanded=true] span:nth-child(3){transform:translateY(-7px) rotate(-45deg)}
+.rta-mobile #menuToggle{display:none!important}
+body:not(.rta-mobile) header{right:auto}
+body:not(.rta-mobile) #sceneMenu{position:fixed;top:72px;left:18px;width:236px;max-height:calc(100vh - 92px);overflow:auto;margin:0;padding:8px;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:2px;scrollbar-width:thin;transform-origin:22px 0;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-10px) scale(.96);transition:opacity .26s ease,transform .38s cubic-bezier(.22,1,.36,1),visibility 0s linear .38s}
+body:not(.rta-mobile) #sceneMenu.open{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity .26s ease,transform .38s cubic-bezier(.22,1,.36,1),visibility 0s}
+body:not(.rta-mobile) #sceneMenu>button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:10px 12px;opacity:0;transform:translateX(-8px);transition:background .18s,border-color .18s,color .18s,opacity .28s ease,transform .34s cubic-bezier(.22,1,.36,1)}
+body:not(.rta-mobile) #sceneMenu.open>button{opacity:1;transform:none;transition-delay:0s,0s,0s,calc(var(--i,0)*28ms),calc(var(--i,0)*28ms)}
+body:not(.rta-mobile) #sceneMenu>button::before{content:'';width:17px;height:17px;flex:none;background:currentColor;opacity:.85;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+body:not(.rta-mobile) #sceneMenu>button[aria-controls]::after{content:'';margin-left:auto;width:6px;height:6px;border-right:1.6px solid currentColor;border-top:1.6px solid currentColor;transform:rotate(45deg);opacity:.45}
+body:not(.rta-mobile) #sceneMenu .hdr-speeds{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin:6px 0 0;padding:10px 12px 4px;border:0;border-top:1px solid rgba(255,255,255,.1);border-radius:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+body:not(.rta-mobile) #sceneMenu .hdr-speeds label{justify-content:space-between}
+body:not(.rta-mobile) #sceneMenu .hdr-speeds input[type=range]{flex:1;width:auto}
+#mode{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3'/%3E%3C/svg%3E")}#home{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z'/%3E%3C/svg%3E")}#viewsToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 3h10v18l-5-4-5 4z'/%3E%3C/svg%3E")}#buildingSearchToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='M20 20l-4.2-4.2'/%3E%3C/svg%3E")}#buildingInfoToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 11v5.5M12 7.6v.2'/%3E%3C/svg%3E")}#clientEditorToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1'/%3E%3Ccircle cx='15' cy='7' r='2'/%3E%3Ccircle cx='9' cy='12' r='2'/%3E%3Ccircle cx='17' cy='17' r='2'/%3E%3C/svg%3E")}#trafficToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 16v-4.5L7 6h10l2 5.5V16M4 16h16M7.5 19v-3M16.5 19v-3M7 12.5h.5M16.5 12.5h.5'/%3E%3C/svg%3E")}#trafficLanesToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4'/%3E%3C/svg%3E")}#clipToggle{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6.5' cy='6.5' r='2.5'/%3E%3Ccircle cx='6.5' cy='17.5' r='2.5'/%3E%3Cpath d='M8.6 8.4L20 19M8.6 15.6L20 5'/%3E%3C/svg%3E")}#fullscreen{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'/%3E%3C/svg%3E")}
+/* Floating panels move by their title bar */
+.rta-drag-handle{cursor:grab;touch-action:none;user-select:none}
+.rta-dragging,.rta-dragging *{cursor:grabbing!important}
+/* Client Editor: the sections on the left, the chosen section's settings on the right */
+@media(min-width:651px){
+body:not(.rta-mobile) #clientEditorPanel{width:min(660px,calc(100vw - 32px));height:min(600px,calc(100vh - 96px));display:grid;grid-template-columns:168px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:18px;overflow:hidden}
+body:not(.rta-mobile) #clientEditorPanel>h2{grid-column:1/-1}
+body:not(.rta-mobile) #clientEditorPanel>.ce-tabs{grid-column:1;grid-row:2;align-self:start;display:flex;flex-direction:column;gap:2px;margin:0;padding:4px;max-height:100%;overflow:auto}
+body:not(.rta-mobile) #clientEditorPanel>.ce-tabs button{text-align:left;padding:9px 12px;font-size:12.5px;position:relative}
+body:not(.rta-mobile) #clientEditorPanel>.ce-tabs button[aria-pressed=true]::before{content:'';position:absolute;left:3px;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--hud-accent)}
+body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2;min-height:0;overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:#34f5c555 #0b141d;animation:rtaPaneIn .26s cubic-bezier(.22,1,.36,1)}
+}
+@keyframes rtaPaneIn{from{opacity:0;transform:translateX(6px)}to{opacity:1;transform:none}}
 </style></head><body>
 <main id="viewport" aria-label="Interactive 3D scene"></main>
 <header>
+  <button id="menuToggle" class="glass" aria-expanded="false" aria-controls="sceneMenu" aria-label="Open menu" title="Menu"><span></span><span></span><span></span></button>
   <div class="brand glass"><span class="brand-title"><span class="brand-dot"></span>Road Agent</span><span id="status" role="status">Loading…</span></div>
-  <nav class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="viewsToggle" aria-expanded="false" aria-controls="viewsPanel" hidden title="The views saved for this scene">Views</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="clientEditorToggle" aria-expanded="false" aria-controls="clientEditorPanel" title="Sky, weather, lamps, look/LUT, materials and camera">Client Editor</button><button id="trafficToggle" aria-pressed="false" hidden title="Cars, people and traffic lights">Traffic</button><button id="trafficLanesToggle" aria-pressed="false" hidden title="Show how and which way the cars drive">Lanes</button><button id="clipToggle" aria-expanded="false" aria-controls="clipPanel" title="Camera clip: how close and how far the camera draws">Clip</button><button id="fullscreen">Fullscreen</button></nav>
+  <nav id="sceneMenu" class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="viewsToggle" aria-expanded="false" aria-controls="viewsPanel" hidden title="The views saved for this scene">Views</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="clientEditorToggle" aria-expanded="false" aria-controls="clientEditorPanel" title="Sky, weather, lamps, look/LUT, materials and camera">Client Editor</button><button id="trafficToggle" aria-pressed="false" hidden title="Cars, people and traffic lights">Traffic</button><button id="trafficLanesToggle" aria-pressed="false" hidden title="Show how and which way the cars drive">Lanes</button><button id="clipToggle" aria-expanded="false" aria-controls="clipPanel" title="Camera clip: how close and how far the camera draws">Clip</button><button id="fullscreen">Fullscreen</button></nav>
   <div class="hdr-speeds glass" aria-label="Navigation speed"><label title="Mouse-wheel zoom sensitivity in both camera modes.">Scroll <input id="scrollSpeed" type="range" min="0.25" max="4" step="0.25" value="1" aria-label="Scroll speed multiplier"><output id="scrollSpeedValue" for="scrollSpeed">1×</output></label><label title="WASD and Q/E movement in Free camera. Mouse-wheel zoom is independent.">Walk <input id="speed" type="range" min="1" max="100" value="12" aria-label="Walk speed in metres per second" disabled><output id="speedValue" for="speed">12 m/s</output></label></div>
 </header>
 <style>#buildingSearchPanel{position:fixed;left:18px;top:82px;width:308px;max-width:calc(100% - 36px);max-height:calc(100vh - 104px);overflow:auto;padding:18px;scrollbar-width:thin;scrollbar-color:#34f5c555 #0b141d;transform:perspective(1100px) rotateY(11deg) rotateX(1.5deg);transform-origin:left center;transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s}#buildingSearchPanel:hover,#buildingSearchPanel:focus-within{transform:perspective(1100px) rotateY(4deg) rotateX(0.5deg)}#buildingSearchPanel h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--hud-accent);margin:0 30px 14px 0}#buildingSearchClose{position:absolute;right:10px;top:10px;padding:4px 9px}#buildingSearchPanel label{display:block;font-size:11.5px;color:var(--hud-muted);margin-top:12px}#buildingSearchPanel input,#buildingSearchPanel select{box-sizing:border-box;display:block;width:100%;margin-top:6px;padding:9px 10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);border-radius:10px;color:#fff;font:inherit}#buildingSearchPanel p{font-size:12px;line-height:1.5;color:var(--hud-muted)}#buildingSearchResults{list-style:none;padding:0;margin:12px 0}#buildingSearchResults button{display:block;width:100%;text-align:left;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1);margin:6px 0;padding:11px 12px;overflow-wrap:anywhere}#buildingSearchResults button:hover{border-color:rgba(52,245,197,.45);background:rgba(52,245,197,.08)}#buildingSearchResults strong,#buildingSearchResults span{display:block}#buildingSearchResults span{margin-top:4px;color:var(--hud-muted);font-size:11px}#buildingSearchPagination{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px}#buildingSearchPagination button{padding:7px 10px}button:disabled{opacity:.4;cursor:default}@media(max-width:900px){#buildingSearchPanel{left:10px;top:82px}}@media(max-width:650px){body #buildingSearchPanel,body #buildingInfoPanel,body #clientEditorPanel{top:116px;max-height:calc(100vh - 130px);transform:none!important}}</style>
