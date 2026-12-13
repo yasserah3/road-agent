@@ -3,6 +3,9 @@
 // object of the file is found by its name in the building; its bake UVs are carried over onto the
 // object's own triangles (by where they are, so a re-triangulated or simplified copy still takes
 // them), and while the bake is on the object shows the baked light alone: no sun, no sky.
+// A layered bake (version 2): the base light (HDR) plus one light layer per lamp, added while the
+// lamp is on (lamp(names, on), with a short fade), and a movable object's soft shadow on a card under
+// it that moves with it. colour = diffuse x (base + sum of the lit lamps' layers) x ambient occlusion.
 // Self-contained: embedded verbatim in the HTML viewer (no imports; THREE is passed in).
 
 const MAGIC=[0x89,0x45,0x52,0x54,0x0d,0x0a,0x1a,0x0a],HEADER=64,ROW=48;
@@ -18,7 +21,7 @@ export async function parseERT(buffer){
   const bytes=buffer instanceof Uint8Array?buffer:new Uint8Array(buffer),view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   if(bytes.length<HEADER||MAGIC.some((b,i)=>bytes[i]!==b))throw new Error('This is not an .ert file.');
   const version=view.getUint32(8,true),length=view.getUint32(16,true),count=view.getUint32(20,true),total=Number(view.getBigUint64(24,true));
-  if(version!==1)throw new Error('This .ert file is version '+version+'; this viewer reads version 1.');
+  if(version!==1&&version!==2)throw new Error('This .ert file is version '+version+'; this viewer reads versions 1 and 2.');
   if(total!==bytes.length)throw new Error('The .ert file is incomplete.');
   const pad=n=>(8-n%8)%8,tableAt=HEADER+length+pad(length);
   if(length<2||tableAt+ROW*count>bytes.length)throw new Error('The .ert file header is damaged.');
@@ -36,6 +39,42 @@ export async function parseERT(buffer){
     return data;
   };
   return {manifest,chunk,bytes:bytes.length};
+}
+
+// Radiance HDR (RGBE, flat or run-length scanlines) -> {width, height, data: Float32Array RGB},
+// rows from the bottom (as a texture with UV v up reads them)
+export function decodeRGBE(bytes){
+  bytes=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);
+  let at=0;const line=()=>{let s='';while(at<bytes.length&&bytes[at]!==10)s+=String.fromCharCode(bytes[at++]);at++;return s;};
+  if(!line().startsWith('#?'))throw new Error('An HDR map is not a Radiance image.');
+  let format='';for(let l=line();l!=='';l=line()){if(at>=bytes.length)throw new Error('An HDR map is incomplete.');if(l.startsWith('FORMAT='))format=l.slice(7);}
+  if(format&&format!=='32-bit_rle_rgbe')throw new Error('An HDR map is not RGBE.');
+  const m=/^-Y (\d+) \+X (\d+)$/.exec(line().trim());if(!m)throw new Error('An HDR map is not stored top to bottom.');
+  const height=+m[1],width=+m[2],data=new Float32Array(width*height*3),row=new Uint8Array(width*4);
+  for(let y=0;y<height;y++){
+    if(width>=8&&width<32768&&bytes[at]===2&&bytes[at+1]===2&&((bytes[at+2]<<8)|bytes[at+3])===width){
+      at+=4;for(let c=0;c<4;c++)for(let x=0;x<width;){let n=bytes[at++];if(n>128){n-=128;const v=bytes[at++];while(n--)row[(x++)*4+c]=v;}else while(n--)row[(x++)*4+c]=bytes[at++];}
+    }else{row.set(bytes.subarray(at,at+width*4));at+=width*4;}
+    if(at>bytes.length)throw new Error('An HDR map is incomplete.');
+    const out=(height-1-y)*width*3;
+    for(let x=0;x<width;x++){const e=row[x*4+3],f=e?Math.pow(2,e-136):0;data[out+x*3]=row[x*4]*f;data[out+x*3+1]=row[x*4+1]*f;data[out+x*3+2]=row[x*4+2]*f;}
+  }
+  return {width,height,data};
+}
+
+// base + sum of factor x layer (a layer may be smaller: read with bilinear filtering) -> half floats RGBA
+export function combineLight(THREE,base,layers,out=null){
+  const w=base?.width||layers[0]?.[0].width||1,h=base?.height||layers[0]?.[0].height||1,sum=new Float32Array(w*h*3);
+  if(base)sum.set(base.data.subarray(0,w*h*3));
+  for(const [layer,k] of layers){
+    if(!k)continue;const lw=layer.width,lh=layer.height,d=layer.data;
+    for(let y=0;y<h;y++){const fy=Math.min(lh-1,Math.max(0,(y+.5)*lh/h-.5)),y0=Math.floor(fy),y1=Math.min(lh-1,y0+1),ty=fy-y0;
+      for(let x=0;x<w;x++){const fx=Math.min(lw-1,Math.max(0,(x+.5)*lw/w-.5)),x0=Math.floor(fx),x1=Math.min(lw-1,x0+1),tx=fx-x0,o=(y*w+x)*3;
+        for(let c=0;c<3;c++){const a=d[(y0*lw+x0)*3+c],b=d[(y0*lw+x1)*3+c],e=d[(y1*lw+x0)*3+c],f=d[(y1*lw+x1)*3+c];sum[o+c]+=k*((a*(1-tx)+b*tx)*(1-ty)+(e*(1-tx)+f*tx)*ty);}}}
+  }
+  const half=out||new Uint16Array(w*h*4),toHalf=THREE.DataUtils.toHalfFloat,one=toHalf(1);
+  for(let i=0,j=0;i<w*h;i++,j+=3){half[i*4]=toHalf(Math.min(65000,sum[j]));half[i*4+1]=toHalf(Math.min(65000,sum[j+1]));half[i*4+2]=toHalf(Math.min(65000,sum[j+2]));half[i*4+3]=one;}
+  return {width:w,height:h,data:half};
 }
 
 async function inflate(data){
@@ -131,20 +170,47 @@ float rtaAgxCurve(float x){float x2=x*x,x4=x2*x2;return 15.5*x4*x2-40.14*x4*x+31
 float rtaAgxInverse(float y){float p=pow(clamp(y,0.,.999),1./2.2),lo=0.,hi=1.;for(int i=0;i<16;i++){float m=.5*(lo+hi);if(rtaAgxCurve(m)<p)lo=m;else hi=m;}return exp2(.5*(lo+hi)*16.499999-12.47393);}
 vec3 rtaDisplay(vec3 c){c*=rtaGain;if(rtaToneMode==0)return c;if(rtaToneMode==2)return c/max(rtaExposure,1e-6);return vec3(rtaAgxInverse(c.r),rtaAgxInverse(c.g),rtaAgxInverse(c.b))/max(rtaExposure,1e-6);}
 `;
+// A layered bake also has maps.light (the combined light) and maps.from ({value}: the light it fades
+// from, while display.fade goes 0 -> 1). Material maps (glossiness, roughness, metalness, normal) make a
+// standard material that adds reflections of the environment; it takes no live light either.
+const LIGHT_FETCH='vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );';
 export function bakedMaterial(THREE,original,maps,display=null){
-  const m=original||{},complete=maps.complete,light=maps.lighting||maps.shadows;
-  const out=new THREE.MeshBasicMaterial({name:(m.name||'')+' (baked)',color:complete?0xffffff:(m.color?.clone?.()||0xffffff),map:complete||maps.diffuse||m.map||null,
-    transparent:!!m.transparent,opacity:m.opacity??1,alphaMap:m.alphaMap||null,alphaTest:m.alphaTest||0,side:m.side??THREE.FrontSide,depthWrite:m.depthWrite??true,vertexColors:!complete&&!!m.vertexColors});
+  const m=original||{},complete=maps.complete,light=maps.light||maps.lighting||maps.shadows,layered=!!(maps.light&&maps.from);
+  const shiny=!complete&&!!(maps.glossiness||maps.roughness||maps.metalness||maps.normal);
+  const Kind=shiny?THREE.MeshStandardMaterial:THREE.MeshBasicMaterial;
+  const out=new Kind({name:(m.name||'')+' (baked)',color:complete?0xffffff:(m.color?.clone?.()||0xffffff),map:complete||maps.diffuse||m.map||null,
+    transparent:!!m.transparent||!!maps.opacity,opacity:m.opacity??1,alphaMap:maps.opacity||m.alphaMap||null,alphaTest:m.alphaTest||0,side:m.side??THREE.FrontSide,depthWrite:m.depthWrite??true,vertexColors:!complete&&!!m.vertexColors});
   if(complete||maps.diffuse){out.color.set(0xffffff);}
   if(!complete&&light){out.lightMap=light;out.lightMapIntensity=Math.PI;}
   if(!complete&&maps.ambient_occlusion){out.aoMap=maps.ambient_occlusion;out.aoMapIntensity=1;}
+  if(shiny){out.roughness=1;out.metalness=maps.metalness?1:0;out.roughnessMap=maps.roughness||maps.glossiness||null;out.metalnessMap=maps.metalness||null;out.normalMap=maps.normal||null;out.envMapIntensity=1;}
   out.userData={rtaBaked:true};
   if(display){
     out.onBeforeCompile=shader=>{shader.uniforms.rtaExposure=display.exposure;shader.uniforms.rtaToneMode=display.mode;shader.uniforms.rtaGain=display.gain||{value:1};
-      shader.fragmentShader=DISPLAY_GLSL+shader.fragmentShader.replace('#include <opaque_fragment>','outgoingLight=rtaDisplay(outgoingLight);\n#include <opaque_fragment>');};
-    out.customProgramCacheKey=()=>'rta-baked-display';
+      let f=DISPLAY_GLSL+shader.fragmentShader.replace('#include <opaque_fragment>','outgoingLight=rtaDisplay(outgoingLight);\n#include <opaque_fragment>');
+      if(layered){shader.uniforms.rtaLightFrom=maps.from;shader.uniforms.rtaFade=display.fade;f='uniform sampler2D rtaLightFrom;uniform float rtaFade;\n'+f.replace(LIGHT_FETCH,'vec4 lightMapTexel = mix( texture2D( rtaLightFrom, vLightMapUv ), texture2D( lightMap, vLightMapUv ), rtaFade );');}
+      if(shiny){
+        // no live light: only the baked light (diffuse) and the environment's reflections
+        f=f.replace('#include <lights_fragment_begin>','#undef RE_Direct\n#include <lights_fragment_begin>\nirradiance = vec3( 0.0 );').replace('#include <lights_fragment_maps>','#include <lights_fragment_maps>\niblIrradiance = vec3( 0.0 );');
+        if(maps.glossiness&&!maps.roughness)f=f.replace('roughnessFactor *= texelRoughness.g;','roughnessFactor *= 1.0 - texelRoughness.g;');
+      }
+      shader.fragmentShader=f;};
+    out.customProgramCacheKey=()=>'rta-baked-display'+(layered?'-layers':'')+(shiny?(maps.glossiness&&!maps.roughness?'-gloss':'-rough'):'');
   }
   return out;
+}
+
+// a movable object's shadow: a card under it (corners in the mesh's own coordinates), multiplied
+// onto what is drawn under it; a child of the mesh, so it moves with the object
+export function shadowCard(THREE,corners,texture){
+  const g=new THREE.BufferGeometry(),p=corners.flatMap(c=>[c.x,c.y,c.z]);
+  const n=new THREE.Vector3().subVectors(corners[1],corners[0]).cross(new THREE.Vector3().subVectors(corners[2],corners[0]));
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,1,1,0,1],2));
+  g.setIndex(n.y>=0?[0,1,2,0,2,3]:[0,2,1,0,3,2]);g.computeBoundingSphere();
+  const card=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map:texture,transparent:true,premultipliedAlpha:true,blending:THREE.MultiplyBlending,depthWrite:false,toneMapped:false,
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,side:THREE.DoubleSide}));
+  card.name='Baked shadow';card.renderOrder=2;card.userData={rtaOverlay:true,rtaBakedShadow:true};card.raycast=()=>{};card.castShadow=card.receiveShadow=false;
+  return card;
 }
 
 async function decodeImage(bytes,mime){
@@ -165,18 +231,48 @@ function keysOf(mesh,stop){
 // load(objectId, floorNumber) -> {buffer|bytes, placement (16 numbers: the file's coordinates to
 // the building's), hash} or null. apply() lays a floor's bake on the meshes under root; restore()
 // takes it off (the meshes get their own geometry and materials back).
-export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}={}){
-  const swapped=new Map();   // mesh -> {geometry, material, onBeforeRender}
-  const display={exposure:{value:1},mode:{value:0},gain:{value:1}};   // gain: the floor's brightness (2^stops)
+export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{},onChange=()=>{}}={}){
+  const swapped=new Map();   // mesh -> {geometry, material, onBeforeRender, card}
+  const display={exposure:{value:1},mode:{value:0},gain:{value:1},fade:{value:1}};   // gain: the floor's brightness (2^stops); fade: a lamp switched
+  const wanted=new Map();    // lamp object name key -> on (asked before or after its floor was opened)
   // each baked mesh, just before it is drawn, reads the viewer's exposure and tone curve
   const follow=renderer=>{display.exposure.value=renderer.toneMappingExposure??1;display.mode.value=renderer.toneMapping===THREE.NoToneMapping?0:renderer.toneMapping===THREE.AgXToneMapping?1:2;};
   let current=null,serial=0;  // the floor whose data is kept: {id, ert, placement, objects, textures, geometries}
+  const DATA=new Set(['ambient_occlusion','shadows','glossiness','roughness','metalness','normal','opacity']);
+  const picture=(image,kind)=>{const t=new THREE.Texture(image);t.flipY=false;t.channel=1;t.colorSpace=DATA.has(kind)?THREE.NoColorSpace:THREE.SRGBColorSpace;t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.anisotropy=4;t.needsUpdate=true;return t;};
+  const hdr=async(entry,ref)=>decodeRGBE(await entry.ert.chunk(ref.chunk));
+  const lightTexture=size=>{const t=new THREE.DataTexture(size.data,size.width,size.height,THREE.RGBAFormat,THREE.HalfFloatType);t.flipY=false;t.channel=1;t.colorSpace=THREE.LinearSRGBColorSpace;t.generateMipmaps=false;t.minFilter=THREE.LinearFilter;t.magFilter=THREE.LinearFilter;t.needsUpdate=true;return t;};
+  const factors=(entry,set)=>Object.entries(set.layers).map(([id,layer])=>[layer,entry.lamps.get(id)?1:0]);
   const textures=async(entry,index)=>{
     const object=entry.ert.manifest.objects[index],key=index;if(entry.textures.has(key))return entry.textures.get(key);
-    const job=(async()=>{const out={};for(const [kind,ref] of Object.entries(object.maps||{})){const image=await decode(await entry.ert.chunk(ref.chunk),ref.mime);const t=new THREE.Texture(image);t.flipY=false;t.channel=1;t.colorSpace=['ambient_occlusion','shadows'].includes(kind)?THREE.NoColorSpace:THREE.SRGBColorSpace;t.generateMipmaps=true;t.minFilter=THREE.LinearMipmapLinearFilter;t.magFilter=THREE.LinearFilter;t.anisotropy=4;t.needsUpdate=true;out[kind]=t;}return out;})();
+    const job=(async()=>{
+      const out={},layers={};let base=null;
+      for(const [kind,ref] of Object.entries(object.maps||{})){if(ref.mime==='image/vnd.radiance'){if(kind==='light')base=await hdr(entry,ref);continue;}out[kind]=picture(await decode(await entry.ert.chunk(ref.chunk),ref.mime),kind);}
+      for(const [id,ref] of Object.entries(object.layers||{}))layers[id]=await hdr(entry,ref);
+      if(object.shadow&&object.movable)out.shadow=picture(await decode(await entry.ert.chunk(object.shadow.chunk),object.shadow.mime),'diffuse');
+      if(base||Object.keys(layers).length){
+        // the light: base + the lit lamps' layers, in one of two textures (the other is what a switch fades from)
+        const set={base,layers,materials:[],at:0};set.state=Object.entries(layers).map(([id])=>entry.lamps.get(id)?1:0).join('');
+        const first=combineLight(THREE,base,factors(entry,set));set.tex=[lightTexture(first),lightTexture({...first,data:first.data.slice()})];
+        set.from={value:set.tex[0]};out.light=set.tex[0];out.from=set.from;out.lit=set;entry.lit.set(index,set);
+      }
+      return out;})();
     entry.textures.set(key,job);return job;
   };
-  const drop=entry=>{if(!entry)return;for(const job of entry.textures.values())job.then(set=>Object.values(set).forEach(t=>{t.image?.close?.();t.dispose();})).catch(()=>{});for(const g of entry.geometries.values())g?.geometry?.dispose();for(const m of entry.materials.values())m.dispose();};
+  // a lamp switched: each object it lights takes its new light in the other texture and fades to it
+  let fading=0;
+  const relight=entry=>{
+    let changed=false;
+    for(const set of entry.lit.values()){
+      const state=Object.keys(set.layers).map(id=>entry.lamps.get(id)?1:0).join('');if(state===set.state)continue;set.state=state;
+      const next=set.tex[1-set.at];combineLight(THREE,set.base,factors(entry,set),next.image.data);next.needsUpdate=true;
+      set.from.value=set.tex[set.at];set.at=1-set.at;for(const m of set.materials)m.lightMap=next;changed=true;
+    }
+    if(!changed)return;display.fade.value=0;const start=performance.now(),id=++fading;
+    const step=now=>{if(id!==fading)return;display.fade.value=Math.min(1,(now-start)/300);onChange();if(display.fade.value<1)requestAnimationFrame(step);};requestAnimationFrame(step);
+  };
+  const lampKeys=names=>{const out=new Set();for(const n of names||[])if(n){const k=nameKey(n);out.add(k);out.add(k.replace(/_\d+$/,''));}return out;};
+  const drop=entry=>{if(!entry)return;for(const job of entry.textures.values())job.then(set=>{for(const [k,t] of Object.entries(set)){if(k==='from'||k==='lit')continue;t.image?.close?.();t.dispose();}set.lit?.tex.forEach(t=>t.dispose());}).catch(()=>{});for(const g of entry.geometries.values())g?.geometry?.dispose();for(const m of entry.materials.values())m.dispose();};
   const open=async(objectId,floor)=>{
     const id=objectId+':'+floor;if(current?.id===id){display.gain.value=Math.pow(2,current.exposure);return current;}
     const got=await load(objectId,floor);if(!got)return null;
@@ -186,7 +282,9 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
     const objects=ert.manifest.objects.map((o,i)=>{const box=new THREE.Box3(new THREE.Vector3(...o.bounds[0]),new THREE.Vector3(...o.bounds[1])).applyMatrix4(placement);return {index:i,object:o,key:nameKey(o.name),box,centre:box.getCenter(new THREE.Vector3()),size:box.getSize(new THREE.Vector3())};});
     const byKey=new Map();for(const o of objects){if(!byKey.has(o.key))byKey.set(o.key,[]);byKey.get(o.key).push(o);}
     display.gain.value=Math.pow(2,Math.min(3,Math.max(-3,+got.exposure||0)));
-    const entry={id,ert,placement,objects,byKey,hash:got.hash||'',exposure:+got.exposure||0,textures:new Map(),geometries:new Map(),materials:new Map(),file:new Map()};
+    const entry={id,ert,placement,objects,byKey,hash:got.hash||'',exposure:+got.exposure||0,textures:new Map(),geometries:new Map(),materials:new Map(),file:new Map(),lit:new Map(),lamps:new Map(),lampKeys:new Map()};
+    // the lamps: on as baked, unless the walk already switched one
+    for(const l of ert.manifest.lamps||[]){const keys=lampKeys(l.objects);entry.lampKeys.set(l.id,keys);let on=!!l.on;for(const k of keys)if(wanted.has(k))on=wanted.get(k);entry.lamps.set(l.id,on);}
     if(current?.id!==id){restore();drop(current);}current=entry;return entry;
   };
   // the file's object for a mesh: by name (the nearest when a name repeats), or for a mesh renamed by
@@ -225,9 +323,12 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
         if(!done||token!==serial||swapped.has(mesh))return;
         const maps=await textures(entry,match.index);if(token!==serial||swapped.has(mesh))return;
         // the floor's cut (its clipping plane) stays on the baked look
-        const materials=[].concat(mesh.material).map(m=>{const k=match.index+':'+(m?.uuid||'');let b=entry.materials.get(k);if(!b){b=bakedMaterial(THREE,m,maps,display);entry.materials.set(k,b);}if(b.clippingPlanes!==(m?.clippingPlanes||null)){b.clippingPlanes=m?.clippingPlanes||null;b.needsUpdate=true;}return b;});
-        const own=mesh.onBeforeRender;swapped.set(mesh,{geometry:mesh.geometry,material:mesh.material,onBeforeRender:own});
-        mesh.geometry=done.geometry;mesh.material=Array.isArray(mesh.material)?materials:materials[0];
+        const materials=[].concat(mesh.material).map(m=>{const k=match.index+':'+(m?.uuid||'');let b=entry.materials.get(k);if(!b){b=bakedMaterial(THREE,m,maps,display);entry.materials.set(k,b);maps.lit?.materials.push(b);}if(maps.lit)b.lightMap=maps.lit.tex[maps.lit.at];if(b.clippingPlanes!==(m?.clippingPlanes||null)){b.clippingPlanes=m?.clippingPlanes||null;b.needsUpdate=true;}return b;});
+        // a movable object's own shadow, on a card under it that moves with it
+        let card=null;
+        if(maps.shadow&&match.object.shadow?.corners){const toMesh=new THREE.Matrix4().copy(mesh.matrixWorld).invert().multiply(frame).multiply(entry.placement);card=shadowCard(THREE,match.object.shadow.corners.map(c=>new THREE.Vector3(...c).applyMatrix4(toMesh)),maps.shadow);mesh.add(card);}
+        const own=mesh.onBeforeRender;swapped.set(mesh,{geometry:mesh.geometry,material:mesh.material,onBeforeRender:own,card});
+        mesh.geometry=done.geometry;mesh.material=Array.isArray(mesh.material)?materials:materials[0];swapped.get(mesh).mine=mesh.material;
         mesh.onBeforeRender=function(renderer,...rest){follow(renderer);return own.call(this,renderer,...rest);};
         applied++;triangles+=done.total;covered+=done.matched;
       })().catch(error=>console.warn('Baked light:',match.object.name,error)));
@@ -240,12 +341,22 @@ export function createBakedLight(THREE,{load,decode=decodeImage,onStatus=()=>{}}
   function restore(root=null){
     for(const [mesh,was] of [...swapped]){
       if(root){let inside=false;for(let n=mesh;n;n=n.parent)if(n===root){inside=true;break;}if(!inside)continue;}
-      mesh.geometry=was.geometry;mesh.material=was.material;mesh.onBeforeRender=was.onBeforeRender;swapped.delete(mesh);
+      // a material changed by someone else meanwhile (the walk's lamp glow put back) stays
+      mesh.geometry=was.geometry;if(mesh.material===was.mine)mesh.material=was.material;mesh.onBeforeRender=was.onBeforeRender;if(was.card){was.card.removeFromParent();was.card.geometry.dispose();was.card.material.dispose();}swapped.delete(mesh);
     }
   }
   const cancel=()=>{serial++;};
   const dispose=()=>{cancel();restore();drop(current);current=null;};
   // the shown floor's brightness changed (stops): at once, without reading the file again
   const setExposure=(objectId,floor,stops)=>{if(current?.id===objectId+':'+floor){current.exposure=Math.min(3,Math.max(-3,+stops||0));display.gain.value=Math.pow(2,current.exposure);}};
-  return {apply,restore,cancel,dispose,setExposure,get active(){return swapped.size;},get floor(){return current?.id||null;}};
+  // a lamp of the walk (its objects' names) switched: true when the shown bake has a light layer for it
+  // (then that layer is its light, not a real light); the wish is kept for a floor opened later
+  const lamp=(names,on)=>{
+    const keys=lampKeys(names);for(const k of keys)wanted.set(k,!!on);
+    if(!current)return false;let found=false;
+    for(const [id,lampKeysOf] of current.lampKeys){if([...keys].some(k=>lampKeysOf.has(k))){found=true;current.lamps.set(id,!!on);}}
+    if(found)relight(current);return found;
+  };
+  const lamps=()=>current?(current.ert.manifest.lamps||[]).map(l=>({id:l.id,name:l.name,on:!!current.lamps.get(l.id)})):[];
+  return {apply,restore,cancel,dispose,setExposure,lamp,lamps,get active(){return swapped.size;},get floor(){return current?.id||null;}};
 }

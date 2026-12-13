@@ -2,11 +2,12 @@
 
 The floors stack as they stand in the building: the top floor first, the ground floor last, just
 above the footer. Each floor opens to its three groups (Objects, Walls, Interiors), each filled
-from the viewport selection. Bake floor / Bake all ask which maps to bake, then bake; Download
+from the viewport selection (and Movable: objects that can be picked up in Road Agent). Bake floor / Bake all ask which maps to bake, then bake; Download
 saves the floor's .ert file for Road Agent's Baked ERT section.
 
 host: an object with the methods of max_host.MaxHost (a stand-in is used for previews and tests).
 """
+import inspect
 import os
 import shutil
 import time
@@ -16,8 +17,11 @@ try:
 except ImportError:  # 3ds Max 2022-2024
     from PySide2 import QtCore, QtGui, QtWidgets
 
-from .model import DETAIL, GROUP_LABELS, GROUPS, MAX_FLOORS, Project, duplicate_names, map_size
-from .renderers import MAP_HINTS, MAP_LABELS, MAPS, needs
+from .model import DETAIL, GROUP_LABELS, GROUPS, MAX_FLOORS, QUALITY, Project, duplicate_names, map_size
+from .renderers import LEGACY, MAP_HINTS, MAP_LABELS, MAPS, needs
+
+MAIN_MAPS = ('light', 'ambient_occlusion')
+MATERIAL_MAPS = tuple(m for m in MAPS if m not in MAIN_MAPS and m not in LEGACY)
 
 Qt = QtCore.Qt
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -148,6 +152,8 @@ QToolTip { background: %(field)s; color: %(ink)s; border: 1px solid %(line)s; bo
 #mapRow { border-bottom: 1px solid %(line_soft)s; }
 #mapHint { color: %(muted)s; font-size: 11px; }
 #mapHint[blocked="true"] { color: %(amber)s; }
+#scanWarn { color: %(amber)s; font-size: 11px; }
+#scanText { color: %(muted)s; font-size: 11px; }
 #footer { border-top: 1px solid %(line_soft)s; }
 #progressText { color: %(indigo_ink)s; font-size: 11px; }
 #statusText { color: %(muted)s; font-size: 11px; }
@@ -422,7 +428,8 @@ class GroupRow(QtWidgets.QWidget):
         self.toggle.setFixedSize(20, 20)
         self.name = label(GROUP_LABELS[group], 'groupName')
         self.count = label('', 'muted')
-        self.add = button('Add selected', 'small', 'Add the objects selected in the viewport to %s of this floor. An object is in one place only: added here, it leaves any other group or floor.' % GROUP_LABELS[group])
+        self.add = button('Add selected', 'small', 'Add the objects selected in the viewport to %s of this floor. An object is in one place only: added here, it leaves any other group or floor.' % GROUP_LABELS[group]
+                          + (' Movable objects are baked apart: the room without their shadow, and each one with a soft shadow of its own that moves with it in Road Agent.' if group == 'movables' else ''))
         self.add.setAccessibleName('Add selected to ' + GROUP_LABELS[group])
         row.addWidget(self.toggle)
         row.addWidget(self.name)
@@ -601,13 +608,15 @@ class FloorCard(QtWidgets.QFrame):
 
 # ------------------------------------------------------------ the bake options
 class BakeDialog(QtWidgets.QDialog):
-    def __init__(self, parent, host, floors, maps, detail):
+    WIDTH = 440
+
+    def __init__(self, parent, host, floors, maps, detail, quality='good', background=True):
         super().__init__(parent)
         self.setObjectName('ertDialog')
         self.setWindowTitle('Bake maps')
         self.setAttribute(Qt.WA_StyledBackground, True)
         theme(self)
-        self.setFixedWidth(420)
+        self.setFixedWidth(self.WIDTH)
         fam, renderer = host.renderer()
         allowed = host.available_maps()
         lay = QtWidgets.QVBoxLayout(self)
@@ -619,61 +628,70 @@ class BakeDialog(QtWidgets.QDialog):
         sub = label('%s · %s · %d object%s' % (renderer or 'Renderer', what, objects, '' if objects == 1 else 's'), 'muted')
         lay.addWidget(title)
         lay.addWidget(sub)
+        self.checks = {}
         box = QtWidgets.QWidget()
         rows = QtWidgets.QVBoxLayout(box)
         rows.setContentsMargins(0, 4, 0, 0)
         rows.setSpacing(0)
-        self.checks = {}
-        for kind in MAPS:
+        for kind in MAIN_MAPS:
             row = QtWidgets.QWidget()
             row.setObjectName('mapRow')
             row.setAttribute(Qt.WA_StyledBackground, True)
             r = QtWidgets.QVBoxLayout(row)
             r.setContentsMargins(0, 7, 0, 7)
             r.setSpacing(2)
-            check = QtWidgets.QCheckBox(MAP_LABELS[kind])
+            check = self._check(kind, allowed, fam, maps)
             reason = allowed.get(kind)
-            check.setEnabled(reason is None)
-            check.setChecked(reason is None and kind in maps)
             hint = QtWidgets.QLabel(reason or MAP_HINTS[kind])
             hint.setObjectName('mapHint')
             hint.setProperty('blocked', 'true' if reason else 'false')
-            if reason:
-                hint.setToolTip(needs(fam, kind))
-                check.setToolTip(needs(fam, kind))
             hint.setWordWrap(True)
             hint.setContentsMargins(22, 0, 0, 0)
-            hint.setFixedWidth(420 - 32)
-            hint.setMinimumHeight(hint.heightForWidth(420 - 32))
+            hint.setFixedWidth(self.WIDTH - 32)
+            hint.setMinimumHeight(hint.heightForWidth(self.WIDTH - 32) + 4)
             r.addWidget(check)
             r.addWidget(hint)
             rows.addWidget(row)
-            self.checks[kind] = check
-            check.toggled.connect(self.sync)
+        for title_text, kinds in (('Material maps', MATERIAL_MAPS), ('Older maps (8 bit, lamps not switchable)', LEGACY)):
+            rows.addSpacing(8)
+            rows.addWidget(label(title_text, role='label'))
+            grid = QtWidgets.QGridLayout()
+            grid.setContentsMargins(0, 4, 0, 4)
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(4)
+            for i, kind in enumerate(kinds):
+                grid.addWidget(self._check(kind, allowed, fam, maps), i // 3, i % 3)
+            rows.addLayout(grid)
         lay.addWidget(box)
         detail_row = QtWidgets.QHBoxLayout()
         detail_row.setSpacing(0)
-        detail_row.addWidget(label('Detail', role='label'))
-        detail_row.addSpacing(12)
-        self.detail_buttons = {}
-        group = QtWidgets.QButtonGroup(self)
-        for i, (key, d) in enumerate(DETAIL.items()):
-            b = QtWidgets.QPushButton(d['label'])
-            b.setCheckable(True)
-            b.setProperty('seg', 'true')
-            b.setCursor(Qt.PointingHandCursor)
-            b.setChecked(key == detail)
-            radius = 'border-top-left-radius:6px;border-bottom-left-radius:6px;' if i == 0 else 'border-top-right-radius:6px;border-bottom-right-radius:6px;' if i == len(DETAIL) - 1 else ''
-            if radius:
-                b.setStyleSheet('QPushButton{%s}' % radius)
-            group.addButton(b)
-            detail_row.addWidget(b)
-            self.detail_buttons[key] = b
-            b.toggled.connect(self.sync)
-        detail_row.addStretch(1)
+        self.detail_buttons = self._segments(detail_row, 'Detail', DETAIL, detail)
         lay.addLayout(detail_row)
+        quality_row = QtWidgets.QHBoxLayout()
+        quality_row.setSpacing(0)
+        self.quality_buttons = self._segments(quality_row, 'Quality', QUALITY, quality)
+        lay.addLayout(quality_row)
         self.note = label('', 'muted')
+        self.note.setWordWrap(True)
         lay.addWidget(self.note)
+        program = getattr(host, 'batch_program', lambda: '')()
+        self.background = QtWidgets.QCheckBox('Bake in the background')
+        self.background.setChecked(bool(program) and background)
+        self.background.setEnabled(bool(program))
+        self.background.setToolTip('Saves a copy of the scene and bakes it in 3ds Max\'s batch program, without a window: you keep working here, and a crash there can\'t lose this scene. A stopped bake goes on from the last finished render.'
+                                   if program else 'This 3ds Max has no batch program (3dsmaxbatch.exe): the bake runs here.')
+        lay.addWidget(self.background)
+        # what the scene holds: units, lamps and the lights that belong to none (to confirm)
+        scan = getattr(host, 'scan_floor', None)
+        self.scans = []
+        if scan:
+            for f in floors:
+                try:
+                    self.scans.append((f, scan(f)))
+                except Exception as error:
+                    self.scans.append((f, {'error': str(error)}))
+        if self.scans:
+            lay.addWidget(self._summary())
         lay.addSpacing(4)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
@@ -688,15 +706,80 @@ class BakeDialog(QtWidgets.QDialog):
         self.floors = floors
         self.sync()
 
+    def _check(self, kind, allowed, fam, maps):
+        check = QtWidgets.QCheckBox(MAP_LABELS[kind])
+        reason = allowed.get(kind)
+        check.setEnabled(reason is None)
+        check.setChecked(reason is None and kind in maps)
+        check.setToolTip(reason + ' ' + needs(fam, kind) if reason else MAP_HINTS.get(kind, ''))
+        self.checks[kind] = check
+        check.toggled.connect(self.sync)
+        return check
+
+    def _segments(self, row, title, table, chosen):
+        name = label(title, role='label')
+        name.setFixedWidth(54)
+        row.addWidget(name)
+        row.addSpacing(12)
+        out = {}
+        group = QtWidgets.QButtonGroup(self)
+        for i, (key, d) in enumerate(table.items()):
+            b = QtWidgets.QPushButton(d['label'])
+            b.setCheckable(True)
+            b.setProperty('seg', 'true')
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(key == chosen)
+            radius = 'border-top-left-radius:6px;border-bottom-left-radius:6px;' if i == 0 else 'border-top-right-radius:6px;border-bottom-right-radius:6px;' if i == len(table) - 1 else ''
+            if radius:
+                b.setStyleSheet('QPushButton{%s}' % radius)
+            group.addButton(b)
+            row.addWidget(b)
+            out[key] = b
+            b.toggled.connect(self.sync)
+        row.addStretch(1)
+        return out
+
+    def _summary(self):
+        box = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(box)
+        lay.setContentsMargins(0, 4, 0, 0)
+        lay.setSpacing(3)
+        lay.addWidget(label('In the scene', role='label'))
+        lines, warns = [], []
+        for f, s in self.scans:
+            if s.get('error'):
+                warns.append('%s: %s' % (f.name, s['error']))
+                continue
+            movable = sum(1 for i in s['items'] if i.get('movable'))
+            lines.append('%s: %d unit%s · %d lamp%s · %d movable' % (f.name, len(s['units']), '' if len(s['units']) == 1 else 's', len(s['lamps']), '' if len(s['lamps']) == 1 else 's', movable))
+            how = {'child': 'child of it', 'group': 'grouped with it', 'name': 'named after it'}
+            for lamp in s['lamps'][:12]:
+                lines.append('    %s ← %s (%s)' % (lamp['name'], ', '.join(lamp.get('light_names', [])[:3]), how.get(lamp['how'], lamp['how'])))
+            if len(s['lamps']) > 12:
+                lines.append('    and %d more lamps' % (len(s['lamps']) - 12))
+            warns.extend('%s: %s' % (f.name, w) for w in s['warnings'][:8])
+        text = label('\n'.join(lines), 'scanText')
+        text.setWordWrap(True)
+        text.setToolTip('Each lamp gets a light layer of its own, switched in Road Agent. A light belongs to a lamp when it is a child of one of the floor\'s objects, in a group with it, or named after it.')
+        lay.addWidget(text)
+        if warns:
+            w = label('\n'.join(warns[:10]) + ('\n…' if len(warns) > 10 else ''), 'scanWarn')
+            w.setWordWrap(True)
+            w.setToolTip('\n'.join(warns))
+            lay.addWidget(w)
+        self.warnings = warns
+        return box
+
     def chosen(self):
         maps = [k for k, c in self.checks.items() if c.isChecked() and c.isEnabled()]
         detail = next(k for k, b in self.detail_buttons.items() if b.isChecked())
-        return maps, detail
+        quality = next(k for k, b in self.quality_buttons.items() if b.isChecked())
+        return maps, detail, quality, self.background.isChecked()
 
     def sync(self):
-        maps, detail = self.chosen()
-        d = DETAIL[detail]
-        self.note.setText('%d px per metre of surface, each object\'s maps up to %d px' % (d['per_metre'], d['largest']) if maps else 'Choose at least one map to bake.')
+        maps, detail, quality, _ = self.chosen()
+        d, q = DETAIL[detail], QUALITY[quality]
+        self.note.setText(('%d px per metre of surface, maps up to %d px (lamp layers half that). Each render: up to %d passes or %g minutes.' % (d['per_metre'], d['largest'], q['passes'], q['minutes'])) if maps else 'Choose at least one map to bake.')
         self.ok.setEnabled(bool(maps))
         self.ok.setText('Bake %d map%s' % (len(maps), '' if len(maps) == 1 else 's') if maps else 'Bake')
 
@@ -904,7 +987,76 @@ class ERTWindow(QtWidgets.QWidget):
     def ask_stop(self):
         self.stopping = True
         self.stop.setEnabled(False)
-        self.progress_text.setText('Stopping after this object…')
+        self.progress_text.setText('Stopping after this render…')
+        if getattr(self, 'job', None):
+            self.host.stop_background(self.job)
+
+    def bake_background(self, floors, maps, detail, quality):
+        """Starts the bake in 3ds Max's batch program and follows it (progress.json, every second)."""
+        try:
+            self.job = self.host.start_background(floors, maps, detail, quality)
+        except Exception as error:
+            self.say('The background bake could not start: %s' % error, bad=True)
+            return
+        self.job_floors = floors
+        self.busy, self.stopping = True, False
+        for f in floors:
+            f.busy, f.failed, f.progress, f.message = True, False, 0.0, 'Waiting for the background bake…'
+        self.say('Baking in the background on a copy of the scene: you can keep working.')
+        self.progress_row.setVisible(True)
+        self.stop.setEnabled(True)
+        self.progress_text.setText('Starting 3ds Max in the background…')
+        self.bar.setMaximum(1000)
+        self.bar.setValue(0)
+        self.refresh()
+        self.started = time.time()
+        self.timer = QtCore.QTimer(self)
+        self.timer.timeout.connect(self.follow)
+        self.timer.start(1000)
+
+    def follow(self):
+        state = self.host.job_state(self.job)
+        floors = self.job_floors
+        by_number = {f.number: f for f in floors}
+        for number, result in (state.get('floors') or {}).items():
+            f = by_number.get(int(number))
+            if f is None or not f.busy:
+                continue
+            f.busy = False
+            if result.get('path'):
+                f.ert_path, f.baked_at, f.message, f.failed = result['path'], time.time(), '', False
+            else:
+                f.failed, f.message = True, result.get('error') or 'Bake failed'
+        current = by_number.get(state.get('floor'))
+        if current is not None and current.busy:
+            done, total = state.get('done', 0), max(1, state.get('total', 1))
+            current.progress = done / float(total)
+            current.message = 'Baking %d of %d · %s' % (min(done + 1, total), total, state.get('text') or '') if state.get('text') else 'Baking…'
+            k = floors.index(current)
+            self.progress_text.setText('%d of %d floors · %s · %s' % (k + 1, len(floors), current.name, state.get('text') or ''))
+            self.bar.setValue(int(1000 * (k + done / float(total)) / len(floors)))
+        finished = state.get('state') in ('done', 'stopped')
+        dead = not state.get('alive') and time.time() - self.started > 20
+        if finished or dead:
+            self.timer.stop()
+            self.job = None
+            lost = [f for f in floors if f.busy]
+            for f in lost:
+                f.busy = False
+                f.failed = True
+                f.message = 'stopped' if state.get('state') == 'stopped' or self.stopping else 'The background bake ended without finishing this floor (3ds Max\'s batch program closed). Bake again: it goes on from the last finished render.'
+            self.busy = False
+            self.progress_row.setVisible(False)
+            self.save()
+            baked = [f for f in floors if f.state == 'baked']
+            failed = [f for f in floors if f.failed and f.message != 'stopped']
+            if self.stopping or state.get('state') == 'stopped':
+                self.say('Stopped. Bake again to go on from the last finished render.')
+            elif failed:
+                self.say('%d floor%s could not be baked; point at its line for why.' % (len(failed), '' if len(failed) == 1 else 's'), bad=True)
+            elif baked:
+                self.say('%d floor%s baked. Download, then upload each file in Road Agent: 3D tab, Baked ERT.' % (len(baked), '' if len(baked) == 1 else 's'))
+        self.refresh()
 
     def bake(self, floors):
         floors = [f for f in floors if f.count]
@@ -918,12 +1070,14 @@ class ERTWindow(QtWidgets.QWidget):
             if not floors:
                 self.say('Those objects are no longer in the scene.', bad=True)
                 return
-        dialog = BakeDialog(self, self.host, floors, self.project.maps, self.project.detail)
+        dialog = BakeDialog(self, self.host, floors, self.project.maps, self.project.detail, self.project.quality, self.project.background)
         if dialog.exec() != QtWidgets.QDialog.Accepted:
             return
-        maps, detail = dialog.chosen()
-        self.project.maps, self.project.detail = maps, detail
+        maps, detail, quality, background = dialog.chosen()
+        self.project.maps, self.project.detail, self.project.quality, self.project.background = maps, detail, quality, background
         self.save()
+        if background:
+            return self.bake_background(floors, maps, detail, quality)
         self.busy, self.stopping = True, False
         self.say('')
         self.progress_row.setVisible(True)
@@ -947,7 +1101,8 @@ class ERTWindow(QtWidgets.QWidget):
                     QtWidgets.QApplication.processEvents()
 
                 try:
-                    path, skipped = self.host.bake_floor(floor, maps, detail, report, lambda: self.stopping)
+                    extra = {'quality': quality} if 'quality' in inspect.signature(self.host.bake_floor).parameters else {}
+                    path, skipped = self.host.bake_floor(floor, maps, detail, report, lambda: self.stopping, **extra)
                     floor.busy = False
                     floor.ert_path, floor.baked_at, floor.message = path, time.time(), ''
                     finished += 1

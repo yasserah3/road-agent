@@ -5204,14 +5204,17 @@ const bakedLight=createBakedLight(THREE,{load:async(oid,number)=>{
   const record=await bakedRecord(oid,number);if(!record)return null;
   const r=await fetch('/api/objects/'+oid+'/baked-ert/'+number+'/file?hash='+record.hash);if(!r.ok)throw new Error('the file could not be loaded');
   return {bytes:new Uint8Array(await r.arrayBuffer()),placement:record.report?.placement,hash:record.hash,exposure:record.exposure||0};
-},onStatus:text=>note(text,true)});
+},onStatus:text=>note(text,true),onChange:()=>{accDirty=true;}});
 async function bakeFloorView(v){
   if(!v||floorView!==v)return;const info=v.node.userData.road_object,item=v.floor;bakedLight.restore();
   if(v.walk){
     // the unit's objects only: what stands on its outline, on this floor
     const pts=v.walk.room.points,xs=pts.map(p=>p[0]),zs=pts.map(p=>p[1]),lo=[Math.min(...xs),Math.min(...zs)],hi=[Math.max(...xs),Math.max(...zs)];
     const within=b=>b.max.x>lo[0]+.05&&b.min.x<hi[0]-.05&&b.max.z>lo[1]+.05&&b.min.z<hi[1]-.05&&b.max.y>item.elevation_m+.05&&b.min.y<item.elevation_m+item.height_m-.05;
-    return bakedLight.apply({objectId:info.object_id,floor:item.number,root:v.node,frame:v.group.matrixWorld,within});
+    // and the unit's imported interior (lamps, movable objects) when it was baked with the building
+    const interiors=[];scene?.traverse(n=>{if(n.userData?.road_object?.scene_role==='interior'&&n.userData.road_object.copy_id&&n.visible!==false)interiors.push(n);});
+    const done=await bakedLight.apply({objectId:info.object_id,floor:item.number,root:[v.node,...interiors],frame:v.group.matrixWorld,within});
+    interiorRT?.relight?.();return done;
   }
   return bakedLight.apply({objectId:info.object_id,floor:item.number,root:item.root,frame:v.group.matrixWorld});
 }
@@ -5424,7 +5427,7 @@ function leaveUnit(fly=true){
 let interiorRT=null;
 function startInterior(v,u,room,item,eye,eyeW){
   const cfg=window.rtaSceneAPI?.current?.interior;if(!cfg||!scene)return;
-  interiorRT||=createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;},surfaces:()=>[floorView?.walk?.item?.root]});
+  interiorRT||=createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;},surfaces:()=>[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});
   interiorRT.setConfig(cfg);
   const toLocal=v.group.matrixWorld.clone().invert(),rooms=u?.rooms?.length?u.rooms:[room];
   interiorRT.begin({camera,metre:eyeW/eye,contains:p=>{const l=p.clone().applyMatrix4(toLocal);return l.y>item.elevation_m-.3&&l.y<item.elevation_m+item.height_m+.3&&rooms.some(r=>insidePolygon([l.x,l.z],r.points)&&!(r.holes||[]).some(h=>insidePolygon([l.x,l.z],h)));}});

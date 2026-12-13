@@ -5,11 +5,24 @@ Pure Python (no 3ds Max): the window and the 3ds Max side both use it, and it is
 """
 import json
 import math
+import re
 import time
 
-GROUPS = ('objects', 'walls', 'interiors')
-GROUP_LABELS = {'objects': 'Objects', 'walls': 'Walls', 'interiors': 'Interiors'}
+GROUPS = ('objects', 'walls', 'interiors', 'movables')
+GROUP_LABELS = {'objects': 'Objects', 'walls': 'Walls', 'interiors': 'Interiors', 'movables': 'Movable'}
+# the group an object has in the .ert file (movables are interiors that can be picked up)
+FILE_GROUP = {'objects': 'objects', 'walls': 'walls', 'interiors': 'interiors', 'movables': 'interiors'}
 MAX_FLOORS = 200
+
+# How long the renderer may work on one bake (one render of a chunk of objects): the passes and
+# the minutes per render. Without a limit Corona keeps refining a bake for ever.
+QUALITY = {
+    'draft': {'label': 'Draft', 'passes': 4, 'minutes': 1.0, 'noise': 0.08},
+    'good': {'label': 'Good', 'passes': 12, 'minutes': 3.0, 'noise': 0.04},
+    'best': {'label': 'Best', 'passes': 40, 'minutes': 8.0, 'noise': 0.02},
+}
+CHUNK = 12                  # objects baked by one render (the renderer reads the scene once for them)
+LAYER_SCALE = 0.5           # a lamp's light layer: half the side of the object's other maps
 
 # Detail: texels per metre of surface, and the largest map side. Each object gets the power of two
 # nearest its size at that density (an armchair a small map, a long wall a large one).
@@ -135,10 +148,12 @@ class Floor(object):
 class Project(object):
     """The floors of the open .max file, the ground floor first (the window shows them top first)."""
 
-    def __init__(self, floors=None, maps=None, detail='medium'):
+    def __init__(self, floors=None, maps=None, detail='medium', quality='good', background=True):
         self.floors = floors or [Floor(1)]
-        self.maps = list(maps or ['lighting'])
+        self.maps = list(maps or ['light', 'ambient_occlusion'])   # a new project: the light in layers
         self.detail = detail if detail in DETAIL else 'medium'
+        self.quality = quality if quality in QUALITY else 'good'
+        self.background = bool(background)
 
     def floor(self, number):
         return next((f for f in self.floors if f.number == number), None)
@@ -189,7 +204,8 @@ class Project(object):
         return gone
 
     def to_json(self):
-        return json.dumps({'version': 1, 'floors': [f.to_json() for f in self.floors], 'maps': self.maps, 'detail': self.detail, 'saved': time.time()})
+        return json.dumps({'version': 1, 'floors': [f.to_json() for f in self.floors], 'maps': self.maps, 'detail': self.detail,
+                           'quality': self.quality, 'background': self.background, 'saved': time.time()})
 
     @classmethod
     def from_json(cls, text):
@@ -201,7 +217,7 @@ class Project(object):
         floors.sort(key=lambda f: f.number)
         for i, f in enumerate(floors):
             f.number = i + 1
-        return cls(floors or None, data.get('maps'), data.get('detail', 'medium'))
+        return cls(floors or None, data.get('maps'), data.get('detail', 'medium'), data.get('quality', 'good'), data.get('background', True))
 
 
 def duplicate_names(project):
@@ -215,3 +231,152 @@ def duplicate_names(project):
         if dups:
             out[f.number] = dups
     return out
+
+
+# ------------------------------------------------------------ units, lamps and the bake plan
+# Pure Python: max_host.py reads the scene into these plain records, so the rules are tested
+# outside 3ds Max.
+
+def find_units(objects):
+    """objects: [{'handle', 'name', 'groups': [(group handle, group name), ...] outer to inner}].
+    The floor group is the deepest group that holds (nearly) all the floor's objects (in a building
+    group holding every floor, the floor's own group); each group right inside it is a unit. -> (floor group (handle, name) or None, [{'id', 'name', 'handle'}],
+    {object handle: unit id or None (the floor's own, shared by its units)})."""
+    count, named = {}, {}
+    for o in objects:
+        for depth, g in enumerate(o.get('groups') or []):
+            count[(depth, g[0])] = count.get((depth, g[0]), 0) + 1
+            named[g[0]] = g
+    need = max(1, int(math.ceil(0.9 * len(objects))))
+    floor = None
+    for (depth, handle), n in sorted(count.items(), key=lambda kv: (-kv[0][0], -kv[1])):
+        if n >= need:
+            floor = (depth, named[handle])
+            break
+    units, unit_of, by_handle = [], {}, {}
+    for o in objects:
+        chain = o.get('groups') or []
+        unit = None
+        if floor is not None:
+            depth, g = floor
+            if len(chain) > depth + 1 and chain[depth][0] == g[0]:
+                head = chain[depth + 1]
+                if head[0] not in by_handle:
+                    by_handle[head[0]] = {'id': 'u%d' % (len(units) + 1), 'name': str(head[1]), 'handle': head[0]}
+                    units.append(by_handle[head[0]])
+                unit = by_handle[head[0]]['id']
+        unit_of[o['handle']] = unit
+    return (floor[1] if floor else None), units, unit_of
+
+
+_LIGHT_WORDS = {'light', 'lights', 'vraylight', 'coronalight', 'omni', 'spot', 'photometric', 'target', 'free', 'lt', 'ies', 'fill'}
+
+
+def name_key(name, light=False):
+    """A name for comparing a light's name with an object's: its words in lower case without their
+    numbers, joined; a light's name also without the words lights are named with (VRayLight, Omni...)."""
+    words = [re.sub(r'\d+$', '', w) for w in re.split(r'[^a-z0-9]+', str(name).lower())]
+    return ''.join(w for w in words if w and not (light and w in _LIGHT_WORDS))
+
+
+def link_lights(lights, objects, unit_of, floor_group=None, unit_heads=(), group_members=None):
+    """Which lamp each light belongs to.
+    lights: [{'handle', 'name', 'on', 'parents': [handles, nearest first], 'groups': [(handle, name), outer to inner]}]
+    objects: {handle: name} of the floor's objects; unit_of: {object handle: unit id};
+    group_members: {group handle: [handles of the objects in it, at any depth]}.
+    A light belongs to a lamp when it is a child of one of the floor's objects, in a small group
+    (not the floor or a unit) with some of them, or named after one of them.
+    -> (lamps [{'id', 'name', 'unit', 'objects': [handles], 'lights': [handles], 'on', 'how'}], unlinked lights)."""
+    lamps, by_key, loose = [], {}, []
+    skip = set(unit_heads) | ({floor_group[0]} if floor_group else set())
+    group_members = group_members or {}
+    keys = sorted(((name_key(n), h) for h, n in objects.items()), key=lambda kv: -len(kv[0]))
+    for light in lights:
+        found, how = None, ''
+        for p in light.get('parents') or []:
+            if p in objects:
+                found, how = ('object', p), 'child'
+                break
+        if found is None:
+            for g in reversed(light.get('groups') or []):
+                if g[0] in skip:
+                    break
+                inside = [h for h in group_members.get(g[0], []) if h in objects]
+                if inside:
+                    found, how = ('group', g[0], g[1], inside), 'group'
+                    break
+        if found is None:
+            k = name_key(light['name'], True)
+            if len(k) >= 3:
+                for ok, h in keys:
+                    if len(ok) >= 3 and (k.startswith(ok) or ok.startswith(k)):
+                        found, how = ('object', h), 'name'
+                        break
+        if found is None:
+            loose.append(light)
+            continue
+        key = found[1]
+        lamp = by_key.get(key)
+        if lamp is None:
+            handles = [found[1]] if found[0] == 'object' else list(found[3])
+            name = objects[found[1]] if found[0] == 'object' else found[2]
+            units = [unit_of.get(h) for h in handles]
+            lamp = {'id': 'L%d' % (len(lamps) + 1), 'name': str(name), 'unit': max(set(units), key=units.count) if units else None,
+                    'objects': handles, 'lights': [], 'on': False, 'how': how}
+            by_key[key] = lamp
+            lamps.append(lamp)
+        lamp['lights'].append(light['handle'])
+        lamp['on'] = lamp['on'] or bool(light.get('on'))
+    return lamps, loose
+
+
+def overlaps(a, b, margin=0.1):
+    """Two boxes [[x, y, z], [x, y, z]] touch (with a margin)."""
+    return all(a[0][k] - margin <= b[1][k] and b[0][k] - margin <= a[1][k] for k in range(3))
+
+
+def lamp_reach(lamp, items, unit_boxes):
+    """The objects a lamp's light is baked on: its unit's objects and the floor's own objects that
+    stand in that unit (a wall shared by two flats); a lamp of the floor itself lights the floor's
+    own objects. items: [{'handle', 'unit', 'bounds'}]."""
+    unit = lamp.get('unit')
+    if unit is None:
+        return [i['handle'] for i in items if i.get('unit') is None]
+    box = unit_boxes.get(unit)
+    return [i['handle'] for i in items if i.get('unit') == unit or (i.get('unit') is None and box and i.get('bounds') and overlaps(i['bounds'], box))]
+
+
+def plan(items, lamps, unit_boxes, chunk=CHUNK):
+    """The renders of a floor, in order. Each step bakes a chunk of objects with one light setup:
+      ('base', unit, movables shown, [handles])   every chosen map; the lamps' lights off;
+      ('lamp', lamp id, movables shown, [handles]) the light of that lamp alone;
+      ('card', None, True, [handle])               a movable's contact shadow.
+    The room is baked with the movable objects hidden (no shadow of them stays behind when they
+    are moved); the movables are baked with everything shown. Each step has a key: a finished step
+    is not baked again when a stopped or crashed bake goes on."""
+    steps = []
+
+    def add(kind, ident, shown, handles):
+        for i in range(0, len(handles), chunk):
+            part = handles[i:i + chunk]
+            steps.append({'key': '%s-%s-%s-%d' % (kind, ident, 'm' if shown else 'r', i // chunk), 'kind': kind, 'id': ident, 'movables': shown, 'objects': part})
+    units = []
+    for i in items:
+        if i.get('unit') not in units:
+            units.append(i.get('unit'))
+    for u in units:
+        here = [i for i in items if i.get('unit') == u]
+        add('base', u or 'floor', False, [i['handle'] for i in here if not i.get('movable')])
+        add('base', u or 'floor', True, [i['handle'] for i in here if i.get('movable')])
+    movable = {i['handle'] for i in items if i.get('movable')}
+    for lamp in lamps:
+        reach = lamp_reach(lamp, items, unit_boxes)
+        add('lamp', lamp['id'], False, [h for h in reach if h not in movable])
+        add('lamp', lamp['id'], True, [h for h in reach if h in movable])
+    for h in sorted(movable):
+        steps.append({'key': 'card-%d' % h, 'kind': 'card', 'id': None, 'movables': True, 'objects': [h]})
+    return steps
+
+
+def layer_size(size):
+    return max(SMALLEST, int(size * LAYER_SCALE))
