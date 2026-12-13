@@ -1,10 +1,11 @@
-const TYPE_ORDER = ['building', 'layout', 'foliage', 'asset'];
-const roleNames = {building: 'Building', layout: 'Layout', foliage: 'Foliage', asset: 'Assets', street: 'Layout'};
+const TYPE_ORDER = ['building', 'layout', 'foliage', 'asset', 'interior'];
+const roleNames = {building: 'Building', layout: 'Layout', foliage: 'Foliage', asset: 'Assets', interior: 'Interior', street: 'Layout'};
 const OBJECT_GROUPS = {
  building: [['main_building', 'Main Building'], ['surrounding', 'Surrounding']],
  layout: [['street', 'Street'], ['paving', 'Paving']],
  foliage: [['palm', 'Palm'], ['trees', 'Trees'], ['bushes', 'Bushes']],
  asset: [['street_lamps', 'Street Lamps'], ['streets_assets', 'Streets Assets'], ['traffic_signs', 'Traffic Signs'], ['environment', 'Environment'], ['cars', 'Cars']],
+ interior: [['interior', 'Interior']],
 };
 
 const normRole = role => role === 'street' ? 'layout' : (OBJECT_GROUPS[role] ? role : 'asset');

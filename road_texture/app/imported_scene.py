@@ -7,7 +7,7 @@ from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
 from app import objects as OB,model3d as M3,imported_building as IB,native_glb as NG
 
-ROLES={'building','street','layout','asset','foliage'}
+ROLES={'building','street','layout','asset','foliage','interior'}
 def uid():return uuid.uuid4().hex[:12]
 def safe(value):
     if not re.fullmatch('[0-9a-f]{12}',str(value)):raise ValueError('Invalid scene identity.')
@@ -122,6 +122,7 @@ OBJECT_GROUPS = {
     'asset': ('street_lamps', 'streets_assets', 'traffic_signs', 'environment', 'cars'),
     'layout': ('street', 'paving'),
     'street': ('street', 'paving'),
+    'interior': ('interior',),
 }
 
 def clean_object_group(role, value):
@@ -136,7 +137,7 @@ def validate_groups(groups,count):
     if not isinstance(groups,list) or not 1<=len(groups)<=1000:raise ValueError('Use 1 to 1000 reviewed groups.')
     seen=set();ids=set();out=[]
     for g in groups:
-        if not isinstance(g,dict) or g.get('role') not in ROLES:raise ValueError('Choose Buildings, Streets, Layout or Assets for every group.')
+        if not isinstance(g,dict) or g.get('role') not in ROLES:raise ValueError('Choose Buildings, Streets, Layout, Assets or Interior for every group.')
         identity=str(g.get('id',''));parts=g.get('part_ids')
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',identity) or identity in ids:raise ValueError('Group IDs must be unique.')
         if not isinstance(parts,list) or not parts:raise ValueError('Every group needs at least one mesh piece.')
@@ -943,6 +944,18 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
                 return response(doc)
         except ValueError as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/interior')
+    def update_interior(sid:str,payload:dict):
+        """Saves the interior setup: lights, doors, movable objects and seats with their keys."""
+        from app.interior import clean_interior
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                doc['interior']=clean_interior(payload.get('interior'))
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'interior':doc['interior']}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}')
     def update(sid:str,payload:dict):

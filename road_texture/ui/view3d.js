@@ -75,6 +75,7 @@ import { setupShotsPanel } from './shots-panel.js';
 import { openHtmlExportModal, applyHtmlExportCustomizations } from './html-export-modal.js';
 import { cameraPath, recordVideo } from './web-video.js';
 import { upscaleCanvas } from './ai-upscale.js';
+import { createInterior, cutInterior } from './interior-runtime.js';
 import { tracerUvSets } from './web-still-render.js';
 import { ASSET_KINDS, scatterArray, scatterAlongSpline, sampleSpline2D, createAssetLayer, recomputeLayerItems, flattenAssetLayers, lampDefinitionsForAssets } from './asset-scatter.js';
 
@@ -556,6 +557,8 @@ function walk(){
   const now = performance.now(), dt = Math.min(0.1, (now - (walkedAt || now)) / 1000);
   walkedAt = now;
   floorGlow(now, dt);
+  // floor view: interior objects above the cut floor are hidden
+  if(world)cutInterior(THREE,world,floorView&&!floorView.walk&&floorView.floor?new THREE.Vector3(0,floorView.floor.elevation_m+floorView.floor.height_m,0).applyMatrix4(floorView.group.matrixWorld).y:null);
   if(floorView?.walk){ walkUnit(dt); return; }
   if(![...keys].some(k => k !== 'shift')) return;
   if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
@@ -4292,6 +4295,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     if(expectedCopies.some(id=>!exportedCopies.has(id)))throw new Error('Some visible building layers have no exported identity. Reopen the saved scene or Update view before exporting.');
     state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages},bakedErt:{...htmlAssets.bakedErt}});
+    state.interiorSetup = window.rtaSceneAPI?.current?.interior || importedScene?.interior || null;   // lights, doors, movable objects and seats in the unit walk
     state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
     state.activeLevel = importedScene?.active_level || 'main';
     state.levels = Array.isArray(importedScene?.levels) && importedScene.levels.length ? importedScene.levels.map(lv => ({
@@ -5150,6 +5154,7 @@ const linkedStudio=setupHTMLStudio({
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
+    state.interiorSetup=window.rtaSceneAPI?.current?.interior||importedScene?.interior||null;
     Object.assign(state,{floorCatalog:structuredClone({...htmlAssets.floorCatalog,...base.floorCatalog}),floorImages:{...htmlAssets.floorImages,...base.floorImages},propertyImages:{...htmlAssets.propertyImages,...base.propertyImages},floorsIncluded:base.floorsIncluded,editorLight:{...LIGHT},editorSky:{...SKY},lighting:{time,lampLevel:lamps?.level||0,lamps:lamps?.items.map(it=>({head:it.head.toArray(),foot:it.foot.toArray(),dir:it.dir.toArray()}))||base.lighting?.lamps||[]},skies:(base.skies||[]).filter(s=>keep.has(s.id)&&webSkySelection.has(s.id)),skyCurrent:SKY.id,bake:captureBakedLight(THREE,renderer,BAKE.shown,BAKE_WORLD_VERT,BAKE_FRAG)});
     const updatePose=node=>{const info=node.userData?.road_object,source=info&&world.getObjectByProperty('uuid',node.uuid);if(source&&info.floor_pose){source.updateWorldMatrix(true,false);const p=info.floor_pose,m=new THREE.Matrix4().compose(new THREE.Vector3(...p.position),new THREE.Quaternion(...p.quaternion),new THREE.Vector3(...info.floor_scale||[1,1,1]));const baseline=htmlPoseBase.get(source),delta=baseline?source.matrixWorld.clone().multiply(baseline.clone().invert()):source.matrixWorld;m.premultiply(delta);const position=new THREE.Vector3(),quaternion=new THREE.Quaternion(),scale=new THREE.Vector3();m.decompose(position,quaternion,scale);info.floor_pose={position:position.toArray(),quaternion:quaternion.toArray()};info.floor_scale=scale.toArray();}for(const child of node.children||[])updatePose(child);};updatePose(state.scene.object);
     const known=new Set(state.skies.map(s=>s.id)),removed=new Set((base.skies||[]).filter(s=>!keep.has(s.id)).map(s=>s.id));for(const e of selectedExportSkies(skyList,webSkySelection)){if(known.has(e.id)||removed.has(e.id))continue;let h;try{h=await buildHdri(e,1024,false);state.skies.push(captureWebSky(THREE,renderer,h,e));}finally{dropHdri(h);}}
@@ -5406,14 +5411,27 @@ async function walkInUnit({room,u,pin}){
   v.flying=true;controls.enabled=false;await flyCamera(position,target,1100);v.flying=false;if(floorView!==v)return;
   v.walk={room,unit:u,item,eye,saved,eyeW,groundAt:ground!==null?groundAt:null};camera.near=Math.min(camera.near,.035);camera.updateProjectionMatrix();camera.position.copy(position);camera.lookAt(target);
   v.node.visible=true;v.group.visible=false;pauseRooms(true);keys.clear();bakeFloorView(v);
+  startInterior(v,u,room,item,eye,eyeW);
   walkButton(true,unitLabel(u));note('Inside '+unitLabel(u)+'. W A S D to walk, drag to look, Esc to leave.');
 }
 function leaveUnit(fly=true){
-  const v=floorView,w=v?.walk;if(!w)return;v.walk=null;pauseRooms(false);v.node.visible=false;v.group.visible=true;bakeFloorView(v);
+  const v=floorView,w=v?.walk;if(!w)return;interiorRT?.end();v.walk=null;pauseRooms(false);v.node.visible=false;v.group.visible=true;bakeFloorView(v);
   camera.near=w.saved.near;camera.updateProjectionMatrix();controls.target.copy(camera.position).add(camera.getWorldDirection(new THREE.Vector3()));controls.enabled=w.saved.enabled;walkButton(false);keys.clear();
   if(fly)flyCamera(w.saved.position,w.saved.target);
 }
+// The unit's interior (ui/interior-runtime.js, the same as in the HTML walk): lights, doors, objects to
+// pick up and place, seats. Its objects stop the walk; while sitting the walk keys do nothing.
+let interiorRT=null;
+function startInterior(v,u,room,item,eye,eyeW){
+  const cfg=window.rtaSceneAPI?.current?.interior;if(!cfg||!scene)return;
+  interiorRT||=createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;},surfaces:()=>[floorView?.walk?.item?.root]});
+  interiorRT.setConfig(cfg);
+  const toLocal=v.group.matrixWorld.clone().invert(),rooms=u?.rooms?.length?u.rooms:[room];
+  interiorRT.begin({camera,metre:eyeW/eye,contains:p=>{const l=p.clone().applyMatrix4(toLocal);return l.y>item.elevation_m-.3&&l.y<item.elevation_m+item.height_m+.3&&rooms.some(r=>insidePolygon([l.x,l.z],r.points)&&!(r.holes||[]).some(h=>insidePolygon([l.x,l.z],h)));}});
+}
+addEventListener('keydown',e=>{if(floorView?.walk&&interiorRT?.walking&&e.key!=='Escape'&&!e.ctrlKey&&!e.metaKey&&interiorRT.key(e)){e.stopImmediatePropagation();}},true);
 function walkUnit(dt){
+  if(interiorRT?.walking){interiorRT.update(dt);if(interiorRT.holdsCamera)return;}
   const v=floorView,w=v.walk,fwd=camera.getWorldDirection(new THREE.Vector3()).setY(0);if(fwd.lengthSq()<1e-6)return;fwd.normalize();
   const right=new THREE.Vector3().crossVectors(fwd,camera.up).normalize(),m=new THREE.Vector3();
   if(keys.has('w')||keys.has('arrowup'))m.add(fwd);if(keys.has('s')||keys.has('arrowdown'))m.sub(fwd);if(keys.has('d')||keys.has('arrowright'))m.add(right);if(keys.has('a')||keys.has('arrowleft'))m.sub(right);
@@ -5426,7 +5444,7 @@ function walkUnit(dt){
     if(!inUnit([p.x,p.z]))continue;
     // the floor under the next step: none, or more than half a metre up or down, stops it
     let ground=null;if(w.groundAt){ground=w.groundAt(p.x,p.z);if(ground===null||Math.abs(ground+w.eyeW-camera.position.y)>.5*(w.eyeW/1.65)+Math.abs(rise))continue;}
-    const dir=step.clone().normalize(),blocked=[camera.position.clone(),camera.position.clone().sub(knee)].some(from=>new THREE.Raycaster(from,dir,0,step.length()+.15).intersectObject(w.item.root,true).some(h=>Math.abs(h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).y:0)<.7));
+    const dir=step.clone().normalize(),blocked=[camera.position.clone(),camera.position.clone().sub(knee)].some(from=>new THREE.Raycaster(from,dir,0,step.length()+.15).intersectObject(w.item.root,true).some(h=>Math.abs(h.face?h.face.normal.clone().transformDirection(h.object.matrixWorld).y:0)<.7)||interiorRT?.blocks(from,dir,step.length()+.15));
     if(blocked)continue;camera.position.copy(next);if(ground!==null)rise=ground+w.eyeW-camera.position.y;
   }
   // the eyes ease to their height over the floor
@@ -6068,6 +6086,8 @@ function releaseObjectsForDecals(){
  hideInfoCard();
  window.syncSceneTransformGizmo?.();
 }
+// for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
+window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;},setInterior(cfg){interiorRT?.setConfig(cfg);}};
 window.highlightSceneLayers=(ids=[])=>{
  if(Array.isArray(ids)&&ids.length&&decals3D?.hasSelection?.())decals3D.clearSelection();
  if(selectionHighlightGroup){

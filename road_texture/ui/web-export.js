@@ -224,13 +224,13 @@ export async function stillRenderLibraries() {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17],culling:texts[18],baked:texts[19],clientEditor:texts[20]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17],culling:texts[18],baked:texts[19],clientEditor:texts[20],interior:texts[21]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -745,7 +745,15 @@ async function viewerRuntime() {
       }});
     };
     const baked=await setupBakedLight().catch(error=>{console.warn('Baked light unavailable:',error);return null;});
-    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    // the unit walk's interior (ui/interior-runtime.js): lights, doors, objects to pick up and place, seats
+    let interior=null;
+    const setupInterior=async()=>{
+      interior?.dispose?.();interior=null;if(!libs.interior)return;
+      try{const {createInterior}=await import(moduleURL(libs.interior));interior=createInterior(THREE,{root:scene,config:data.interiorSetup||{},overlay:document.getElementById('viewport'),invalidate:()=>{shadows?.invalidate?.();grade?.markDirty?.();},surfaces:()=>floors?.walkSurfaces?.()||[]});}
+      catch(error){console.warn('Interior unavailable:',error);}
+    };
+    await setupInterior();
+    floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,interior,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
@@ -761,7 +769,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      await setupInterior();floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,interior,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       reflectionProbes.refresh();Object.assign(window.roadViewer,{lighting,selection,search,floors});setFree(false);
       clientEditor?.refreshMaterials?.();
       window.dispatchEvent(new CustomEvent('road-viewer-updated',{detail:window.roadViewer}));
@@ -773,7 +781,7 @@ async function viewerRuntime() {
       selection=setupWebSelection({THREE,scene,camera,renderer,propertyImages:data.propertyImages||{},onVisibilityChange:()=>{shadows.invalidate();depth.setScene(scene);},onSelect:focusBuilding});
       await setupMobileCulling();
       search=setupBuildingSearch({selection,onFocus:()=>{}});
-      floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+      await setupInterior();floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,interior,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
       depth.setScene(scene);navigation.setPickScene(scene);shadows.invalidate();
       clientEditor?.refreshMaterials?.();
       Object.assign(window.roadViewer,{selection,search,floors});
