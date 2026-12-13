@@ -763,12 +763,13 @@
 
     function resolveTypeArg(raw, { allowDecal = true } = {}) {
       const t = String(raw || '').trim().toLowerCase();
-      const listStr = allowDecal ? 'building, layout, asset, foliage, or decal' : 'building, layout, asset, or foliage';
+      const listStr = allowDecal ? 'building, layout, asset, foliage, interior, or decal' : 'building, layout, asset, foliage, or interior';
       if (!t) throw new Error(`Specify a type: ${listStr}.`);
       if (['building', 'buildings', 'bldg'].includes(t)) return 'building';
       if (['layout', 'layouts', 'road', 'roads'].includes(t)) return 'layout';
       if (['asset', 'assets', 'object', 'objects'].includes(t)) return 'asset';
       if (['foliage', 'plant', 'plants', 'vegetation'].includes(t)) return 'foliage';
+      if (['interior', 'interiors', 'furniture'].includes(t)) return 'interior';
       if (allowDecal && ['decal', 'decals'].includes(t)) return 'decal';
       throw new Error(`Unknown type "${raw}". Use: ${listStr}.`);
     }

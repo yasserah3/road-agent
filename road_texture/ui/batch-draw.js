@@ -57,11 +57,13 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     } catch { done(null); }
     return null;
   }
-  function valueKey(v) {
+  // raw: textures by their own image (source.uuid), not the pixel fingerprint: what the material itself
+  // holds, used to notice a material that really changed (a fingerprint arriving is not a change).
+  function valueKey(v, raw = false) {
     if (v === null || v === undefined || typeof v !== 'object') return typeof v === 'function' ? null : String(v);
     if (v.isTexture) {
       if (v.isVideoTexture || v.isCanvasTexture || v.isRenderTargetTexture || v.isFramebufferTexture) return 't' + v.id;   // live pictures: only the same one
-      return 's' + (printOf(v.source) || v.source?.uuid || v.uuid) + ':' + TEX.map(k => v[k]).join(',') + ':' + v.offset.toArray() + ':' + v.repeat.toArray() + ':' + v.center.toArray()
+      return 's' + ((raw ? null : printOf(v.source)) || v.source?.uuid || v.uuid) + ':' + TEX.map(k => v[k]).join(',') + ':' + v.offset.toArray() + ':' + v.repeat.toArray() + ':' + v.center.toArray()
         + ':' + v.rotation + (v.matrixAutoUpdate ? '' : ':' + v.matrix.toArray());
     }
     if (v.isColor) return v.r + ',' + v.g + ',' + v.b;
@@ -70,24 +72,24 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     try { const j = JSON.stringify(v); return j && j.length < 2000 ? j : null; } catch { return null; }
   }
   // The look as a list of 'name=value' parts; null with the name of what cannot be compared.
-  function partsOf(mat) {
+  function partsOf(mat, raw = false) {
     let extra;
     try { extra = extraKey(mat); } catch { extra = null; }
     if (extra === null) return { parts: null, blocker: 'shader state' };
     const parts = ['type=' + mat.type, 'shader=' + String(mat.customProgramCacheKey()), 'extra=' + extra];
     for (const k of Object.keys(mat).sort()) {
       if (SKIP.has(k)) continue;
-      const v = valueKey(mat[k]);
+      const v = valueKey(mat[k], raw);
       if (v === null) return { parts: null, blocker: k };
       parts.push(k + '=' + v);
     }
     return { parts };
   }
-  function lookOf(mat) {
-    const { parts } = partsOf(mat);
+  function lookOf(mat, raw = false) {
+    const { parts } = partsOf(mat, raw);
     return parts ? parts.join('|') : null;
   }
-  const matKey = mat => (mergeLooks() && lookOf(mat)) || 'm' + mat.id;
+  const matKey = (mat, raw = false) => (mergeLooks() && lookOf(mat, raw)) || 'm' + mat.id;
 
   function signature(g) {
     if (!g?.isBufferGeometry || !g.attributes.position || Object.keys(g.morphAttributes || {}).length) return null;
@@ -194,7 +196,7 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
     for (const geo of geos.keys()) geos.set(geo, batch.addGeometry(geo));
     g.stale = null;
     g.looks = new Map();   // each member's material and what it looked like (copies that look the same share a batch)
-    for (const m of list) if (!g.looks.has(m.material)) g.looks.set(m.material, matKey(m.material));
+    for (const m of list) if (!g.looks.has(m.material)) g.looks.set(m.material, matKey(m.material, true));   // checked while moving: a real change only
     for (const m of list) {
       const inst = batch.addInstance(geos.get(m.geometry));
       batch.setMatrixAt(inst, m.matrixWorld);
@@ -232,10 +234,19 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
         const mat = g.material;
         if (!drawable(mat) || (g.depth && !plain(g.depth)) || (g.distance && !plain(g.distance))) { g.dirty = true; todo.push(g); continue; }
         if (check && g.looks.size > 1) {
-          g.stale = null;
-          for (const [m2, key] of g.looks) if (matKey(m2) !== key || !drawable(m2)) (g.stale ||= new Set()).add(m2);
-          if (g.stale && !g.dirty) { g.dirty = true; todo.push(g); }
-          if (g.stale?.has(mat)) { for (const mem of g.members) if (mem.shown) { b.setVisibleAt(mem.inst, false); mem.shown = false; } continue; }   // the batch's own material changed: all drawn on their own
+          // A copy is drawn on its own (until the group is rebuilt at rest) once it no longer looks like the
+          // batch's material. Only when something changed (the copy or the batch's material): a change made to
+          // every copy alike (a shader hook added to all, a picture fingerprint arriving) keeps the batch.
+          const matNow = matKey(mat, true), matChanged = matNow !== g.looks.get(mat);
+          let matLook = null, newStale = false;
+          for (const [m2, key] of g.looks) {
+            if (m2 === mat || g.stale?.has(m2)) continue;
+            const now = matKey(m2, true);
+            if (!drawable(m2) || ((matChanged || now !== key) && matKey(m2) !== (matLook ??= matKey(mat)))) { (g.stale ||= new Set()).add(m2); newStale = true; }
+            else if (now !== key) g.looks.set(m2, now);
+          }
+          if (matChanged) g.looks.set(mat, matNow);
+          if (newStale && !g.dirty) { g.dirty = true; todo.push(g); }
         }
         let shown = 0;
         for (const mem of g.members) {
