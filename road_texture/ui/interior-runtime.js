@@ -35,6 +35,20 @@ export function nodesById(root) {
   return out;
 }
 
+// An interior object: a layer by its copy id, or an object inside a layer by the layer id and the
+// names of the nodes down to it ("<copy id>/<name>/<name>"; nodes without a name are passed through).
+export function nodeOf(map, ref) {
+  const s = String(ref ?? ''), at = s.indexOf('/');
+  if (at < 0) return map.get(s) || null;
+  let node = map.get(s.slice(0, at));
+  for (const name of s.slice(at + 1).split('/')) {
+    if (!node) return null;
+    let hit = null; node.traverse(c => { if (!hit && c !== node && c.name === name) hit = c; });
+    node = hit;
+  }
+  return node;
+}
+
 const meshesOf = nodes => { const out = []; for (const n of nodes) n.traverse(m => { if (m.isMesh && m.visible !== false) out.push(m); }); return out; };
 function boxOf(THREE, nodes) {
   const box = new THREE.Box3();
@@ -229,7 +243,7 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
     root.traverse(n => { const info = n.userData?.road_object; if (info?.copy_id && info.scene_role === 'interior' && n.visible !== false) { const c = boxOf(THREE, [n]).getCenter(new THREE.Vector3()); if (contains(c)) state.unitObjects.push(n); } });
     for (const kind of KINDS) for (const entry of setup[kind] || []) {
       if (entry.enabled === false) continue;
-      const own = (entry.objects || []).map(id => nodes.get(id)).filter(Boolean);
+      const own = (entry.objects || []).map(id => nodeOf(nodes, id)).filter(Boolean);
       const wall = kind === 'lights' && entry.control === 'switch' ? switchWorld(THREE, root, entry.switch) : null;
       if (!own.length && !wall) continue;
       const box = own.length ? boxOf(THREE, own) : null, where = box ? box.getCenter(new THREE.Vector3()) : wall.position;

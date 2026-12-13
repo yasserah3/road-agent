@@ -252,6 +252,20 @@ dialog[open]{ animation:rta-pop var(--t-slow) var(--ease) both; }
 .rta-group.all-folded{ color:#5b6787; }
 .left > .rta-group:first-child,.right > .rta-group:first-child{ margin-top:0; }
 
+/* ---------- section filter (3D tab), as in Unreal's Details panel: one group at a time */
+.rta-filter-bar{ display:flex; flex-wrap:wrap; gap:4px; margin-top:8px; }
+.rta-filter-bar .rta-filter-chip{
+  margin:0; padding:3px 10px; border:1px solid rgba(129,140,248,.22); border-radius:999px; background:transparent; cursor:pointer;
+  color:#8b98bd; font:600 11px/1.45 'IBM Plex Sans',system-ui,sans-serif; letter-spacing:.02em;
+  transition:color var(--t) var(--ease),background var(--t) var(--ease),border-color var(--t) var(--ease);
+}
+.rta-filter-bar .rta-filter-chip:hover{ color:#c7d2fe; border-color:rgba(129,140,248,.55); }
+.rta-filter-bar .rta-filter-chip[aria-pressed="true"]{ color:#eef2ff; background:rgba(99,102,241,.28); border-color:#818cf8; }
+.rta-filter-bar .rta-filter-chip:focus-visible{ outline:2px solid #818cf8; outline-offset:1px; }
+/* while the search box has text it looks through every group */
+.rta-filtering:not(:has(.rta-panel-search input:not(:placeholder-shown))) > .rta-filter-off{ display:none !important; }
+:has(> .rta-panel-search input:not(:placeholder-shown)) > .rta-panel-search .rta-filter-bar{ opacity:.45; }
+
 /* ---------- jobs in the console: an animated bar under the line */
 #log li.rta-job{ position:relative; padding-bottom:7px; }
 #log li.rta-job::after{
