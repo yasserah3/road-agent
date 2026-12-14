@@ -277,7 +277,7 @@ function init(){
   };
   // Camera clip (3D tab > Camera clip): Auto fits the scene; Manual uses the typed near/far.
   let savedClip=null;try{savedClip=JSON.parse(localStorage.getItem('rta-camera-clip')||'null');}catch{}
-  sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip});
+  sceneDepth=createSceneDepthController(THREE,camera,{target:()=>controls?.target,clip:savedClip,closest:()=>selClose?camera.position.distanceTo(selClose):null});
   // meshlets on: the simpler far copies and the shared-material batches are not used, so their memory is freed
   meshletCtrl=createMeshletController(THREE,{onChange:()=>{accDirty=true;const ms=meshletCtrl?.getSettings?.();if(ms?.enabled){heavyLod?.release();if(ms.debugView!=='off')batchDraw?.dispose();}heavyLodPausedUI();}});
   applyLens();
@@ -465,6 +465,8 @@ function centrePivot(){
   if(camera.isOrthographicCamera) return;
   camera.updateMatrixWorld();
   const dir = camera.getWorldDirection(new THREE.Vector3());
+  const sel = selectionPivot(dir);                                    // looking at the selected object: round it
+  if(sel){ controls.target.copy(sel); return; }
   const p = onGround(new THREE.Ray(camera.position.clone(), dir));
   const far = Math.max(60, Math.min(radius * 1.5, 3 * Math.max(camera.position.y - STREET_Y, 20)));
   const d = THREE.MathUtils.clamp(p ? camera.position.distanceTo(p) : far, 1, far);
@@ -506,6 +508,8 @@ function onWheel(e){
     return;
   }
   const r = rayAt(e.clientX, e.clientY);
+  const sel = selectionZoomAim(e, r);                                 // something selected and in view: to it
+  if(sel){ zoomAtSelection(sel, k); return; }
   // towards the ground under the mouse, or a point straight ahead of it (over the sky)
   const p = onGround(r) || r.origin.clone().addScaledVector(r.direction, camera.position.distanceTo(controls.target));
   const h = camera.position.y - STREET_Y;
@@ -6140,10 +6144,10 @@ window.rta3DView={get scene(){return scene;},get world(){return world;},get came
 let focusKey='',focusTimer=0,focusFlight=0;
 function focusBox(box,ms=600){
  if(!box||box.isEmpty()||!camera||!controls)return;
- const sphere=box.getBoundingSphere(new THREE.Sphere()),c=sphere.center.clone(),r=Math.max(.3,sphere.radius);
+ const sphere=box.getBoundingSphere(new THREE.Sphere()),c=sphere.center.clone(),r=Math.max(.05,sphere.radius);
  if(camera.isOrthographicCamera){frame(c,r);accDirty=true;return;}
  const half=THREE.MathUtils.degToRad(camera.fov)/2,fit=Math.min(half,Math.atan(Math.tan(half)*camera.aspect));
- const dist=Math.max(r/Math.sin(fit)*1.1,.8);   // (not from camera.near: far outside the scene the depth range makes it large)
+ const dist=Math.max(r/Math.sin(fit)*1.1,.15);   // (not from camera.near: far outside the scene the depth range makes it large)
  const dir=camera.position.clone().sub(controls.target);if(dir.lengthSq()<1e-8)dir.set(.55,.45,.85);dir.normalize();
  if(dir.y<.15){const flat=Math.hypot(dir.x,dir.z)||1;dir.set(dir.x/flat*.989,.15,dir.z/flat*.989);}   // from a little above, never from under it
  const pos=c.clone().addScaledVector(dir,dist);
@@ -6153,7 +6157,7 @@ function focusBox(box,ms=600){
  requestAnimationFrame(tick);
 }
 // a press in the view (orbit, a gizmo, a new pick) or the wheel stops a focus flight on its way
-addEventListener('pointerdown',e=>{if(e.target===renderer?.domElement)focusFlight++;},true);
+addEventListener('pointerdown',e=>{if(e.target===renderer?.domElement){focusFlight++;selAimTurn++;}},true);
 addEventListener('wheel',e=>{if(e.target===renderer?.domElement)focusFlight++;},{capture:true,passive:true});
 function selectionNow(){
  const ids=(importedSceneUI?.selectedIds?.length?importedSceneUI.selectedIds:(importedSceneUI?.selected?[importedSceneUI.selected]:[])).map(String);
@@ -6165,21 +6169,99 @@ function selectionNow(){
 // a new selection of something else drops the walk start's (walk-sim.js)
 function scheduleFocus(){clearTimeout(focusTimer);focusTimer=setTimeout(selectionChanged,0);}
 function selectionChanged(){
- const s=selectionNow();if(s.key===focusKey)return;focusKey=s.key;
+ const s=selectionNow();if(s.key===focusKey)return;focusKey=s.key;selClose=null;selGesture=null;
  if(s.key)walkSim?.deselect();
 }
 // returns 'selection', 'scene', or false when the view cannot move now
 function frameSelection(){
  if(!renderer||!world||!camera||!is3DTabActive())return false;
  if(walkSim?.on||floorView?.walk||(photo&&photo.on)||CAPTURE.busy||webExporting||window.isAnyTransformGizmoDragging?.())return false;
- const s=selectionNow(),box=new THREE.Box3(),set=new Set(s.ids.filter(x=>!x.startsWith('foliage:'))),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
- if(set.size)root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});
+ const s=selectionNow(),box=selectionBox(s);
+ if(box.isEmpty()){focusFlight++;frame(centre,radius);accDirty=true;return 'scene';}
+ focusBox(box);selAimTurn++;selAim={key:s.key,point:box.getBoundingSphere(new THREE.Sphere()).center};return 'selection';
+}
+// the box of what is selected (layer objects, plants, decals, the walk start); `meshes` (a Set) gets the
+// selected objects' meshes
+function selectionBox(s,meshes){
+ const box=new THREE.Box3(),set=new Set(s.ids.filter(x=>!x.startsWith('foliage:'))),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ if(set.size)root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n)){box.expandByObject(n);if(meshes)n.traverse(m=>{if(m.isMesh)meshes.add(m);});}});
  for(const e of s.entries){const b=plants?.fieldWorldBounds?.(e);if(b&&!b.isEmpty())box.union(b);}
  const d=decals3D?.selectionBounds?.();if(d&&!d.isEmpty())box.union(d);
  const w=walkSim?.selected&&walkSim.start_point?.position;
  if(w)box.union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(w[0],w[1]+.85,w[2]),new THREE.Vector3(.8,1.75,.8)));
- if(box.isEmpty()){focusFlight++;frame(centre,radius);accDirty=true;return 'scene';}
- focusBox(box);return 'selection';
+ return box;
+}
+// ----------------------------------------------------------------- the wheel and the orbit with a selection
+// With something selected and in view the wheel goes to it, not to the ground: over the selected object to
+// the spot under the mouse (it stays under the mouse); elsewhere to the side of it that faces the camera,
+// and the view turns to point at it (after F, to what F framed). It goes down to 2 cm from the surface,
+// with no eye-height floor (the near clip follows: sceneDepth's `closest`). Turning the view (orbit) while
+// looking at the selected object turns round it. Nothing selected, not in view, or a floor view: as before.
+const ZOOM_CLOSEST=.02,selRay=new THREE.Raycaster();
+let selAim=null,selAimTurn=0,selAimTo=null,selGesture=null,selClose=null;
+function selectionHit(ray,meshes){
+ if(!meshes.size)return null;
+ selRay.ray.copy(ray);selRay.near=0;selRay.far=Infinity;selRay.camera=camera;
+ for(const h of selRay.intersectObjects([...meshes],false))if(isNodeVisibleInScene(h.object))return h.point;
+ return null;
+}
+// the point F or the wheel turned the view to is still its middle (or the view is turning there)
+function aimHeld(key){
+ if(!selAim||selAim.key!==key)return false;
+ return (selAimTo&&selAimTo.id===selAimTurn&&selAimTo.point.equals(selAim.point))||controls.target.distanceTo(selAim.point)<=1e-4*Math.max(1,camera.position.distanceTo(selAim.point));
+}
+function selectionZoomAim(e,r){
+ if(walkSim?.on||floorView||!world)return null;
+ const s=selectionNow();if(!s.key)return null;
+ const now=performance.now(),g=selGesture;
+ if(g&&g.key===s.key&&now-g.at<350&&Math.abs(e.clientX-g.x)<4&&Math.abs(e.clientY-g.y)<4){g.at=now;return g;}   // one wheel turn: the same point
+ const meshes=new Set(),box=selectionBox(s,meshes);if(box.isEmpty())return null;
+ let point=selectionHit(r,meshes),turn=false;
+ if(!point){
+  turn=true;
+  if(aimHeld(s.key))point=selAim.point.clone();
+  else{
+   camera.updateMatrixWorld();
+   const fr=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+   if(!fr.intersectsBox(box))return null;
+   const c=box.getCenter(new THREE.Vector3()),to=new THREE.Ray(camera.position.clone(),c.clone().sub(camera.position).normalize());
+   point=selectionHit(to,meshes)||(!box.containsPoint(camera.position)&&to.intersectBox(box,new THREE.Vector3()))||c;
+  }
+ }
+ selGesture={key:s.key,point,turn,x:e.clientX,y:e.clientY,at:now};
+ return selGesture;
+}
+function zoomAtSelection(a,k){
+ const p=a.point,d=camera.position.distanceTo(p);
+ if(k<1)k=d<=ZOOM_CLOSEST*1.001?1:Math.max(k,ZOOM_CLOSEST/d);
+ else k=Math.min(k,controls.maxDistance/Math.max(d,camera.position.distanceTo(controls.target),1e-6));
+ selClose=p;
+ if(a.turn)turnToward(p,a.key);
+ if(Math.abs(k-1)<1e-9){controls.update();return;}
+ const y0=camera.position.y;
+ camera.position.sub(p).multiplyScalar(k).add(p);
+ if(!a.turn)controls.target.sub(p).multiplyScalar(k).add(p);
+ if(camera.position.y<y0&&camera.position.y<STREET_Y+.05)camera.position.y=Math.min(y0,STREET_Y+.05);   // not under the ground
+ controls.update();
+}
+// the view turns to point at p in 0.28 s (the camera stays where the wheel puts it)
+function turnToward(p,key){
+ selAim={key,point:p.clone()};
+ if(selAimTo&&selAimTo.id===selAimTurn&&selAimTo.point.equals(p))return;
+ if(controls.target.distanceTo(p)<1e-9)return;
+ const t0=controls.target.clone(),start=performance.now(),id=++selAimTurn,still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ selAimTo={id,point:p.clone()};
+ const tick=now=>{if(id!==selAimTurn||walkSim?.on)return;const k=still?1:Math.min(1,(now-start)/280),e=1-Math.pow(1-k,3);controls.target.lerpVectors(t0,p,e);controls.update();accDirty=true;if(k<1)requestAnimationFrame(tick);else selAimTo=null;};
+ requestAnimationFrame(tick);
+}
+// orbit with the selected object in the middle of the view: round the point F or the wheel aimed at, else
+// round the spot of the object in the middle of the view (null: the ground point, as before)
+function selectionPivot(dir){
+ if(walkSim?.on||floorView||!world)return null;
+ const s=selectionNow();if(!s.key)return null;
+ if(aimHeld(s.key)&&!(selAimTo&&selAimTo.id===selAimTurn))return controls.target.clone();
+ const meshes=new Set();if(selectionBox(s,meshes).isEmpty())return null;
+ return selectionHit(new THREE.Ray(camera.position.clone(),dir),meshes);
 }
 window.highlightSceneLayers=(ids=[])=>{
  scheduleFocus();
