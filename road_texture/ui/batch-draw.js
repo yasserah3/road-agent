@@ -216,6 +216,8 @@ export function createBatchDraw(THREE, { maxTriangles = 10000, maxVertices = 1 <
       const t0 = performance.now();
       while (todo.length && performance.now() - t0 < ms) build(todo.shift());
     },
+    // The meshes a built batch draws and how many share its draw call (the frame cost view divides it among them).
+    shared() { const m = new Map(); for (const g of groups.values()) if (g.batch && !g.dirty) for (const mem of g.members) m.set(mem.mesh, g.members.length); return m; },
     // Hides the members drawn by a batch for this frame; returns the function that shows them again.
     apply(target, scene) {
       if (isOff() || target !== root || !root || !scene || !groups.size) return null;

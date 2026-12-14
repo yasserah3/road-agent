@@ -76,6 +76,7 @@
     { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects with the same or look-alike materials together while the view moves (faster; same picture; the scene is not changed)' },
     { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw every object on its own while the view moves' },
     { cmd: 'fps probe', syntax: 'fps probe', argType: null, category: '3D View', desc: 'Measure what slows the 3D view: orbits about 20 s, leaving out shadows, reflections, effects or resolution one at a time, and lists what each costs' },
+    { cmd: 'fps heat', syntax: 'fps heat [on|off|parts|measure]', argType: null, category: '3D View', desc: 'Frame cost view: every object drawn from green (cheap) to red (heavy) by what it costs a frame, with a legend; stays on in Play. "parts" colours each part of an object, "measure" times this computer again' },
 
     // Meshlet LOD (Nanite-style cluster rendering)
     { cmd: 'meshlet status', aliases: ['meshlet stats'], syntax: 'meshlet status', argType: null, category: 'Meshlet LOD', desc: 'Show current meshlet settings, cluster counts, triangle savings & cut timing' },
@@ -1110,6 +1111,21 @@
           throw new Error('Use: delete type <type>, delete group <group>, or delete decals.');
         }
 
+        // --- frame cost view ---
+        if (verb === 'fps' && sub === 'heat') {
+          const H = window.rta3DHeat, arg = (parts[2] || '').toLowerCase();
+          if (!H) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          if (arg && !['on', 'off', 'parts', 'objects', 'measure'].includes(arg)) throw new Error('Use: fps heat, fps heat on, fps heat off, fps heat parts, or fps heat measure.');
+          const on = H.set(arg === 'off' ? false : arg ? true : undefined, { parts: arg === 'parts' ? true : arg === 'objects' || arg === 'on' ? false : undefined, measure: arg === 'measure' });
+          if (!on) { printCmd('Frame cost view off.', 'ok'); return; }
+          printCmd(`Frame cost view on${H.parts ? ' (each part)' : ''}: green is cheap, red is heavy. Point at an object (or aim at it in Play) to see its cost. "fps heat off" turns it off.`, 'ok');
+          const r = await Promise.race([H.measured(), new Promise(res => setTimeout(() => res(null), 8000))]);
+          if (!r) return;
+          printCmd(`Scene ≈ ${r.frameMs.toFixed(1)} ms a frame (≈ ${Math.round(r.fps)} fps while moving, estimated). Heaviest:`, 'info');
+          for (const o of r.objects.slice(0, 5)) printCmd(`  ${o.name.padEnd(32).slice(0, 32)} ${o.ms.toFixed(2).padStart(6)} ms  −${o.fps.toFixed(1)} fps  ${Math.round(o.share * 100)}%  ${(o.tris / 1e3).toFixed(0)}k tris  ${o.draws} draws`, '');
+          return;
+        }
+
         // --- FPS counter ---
         if (verb === 'fps' && sub === 'probe') {
           if (typeof window.rta3DProbe !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
@@ -1166,7 +1182,7 @@
         }
 
         if (verb === 'fps') {
-          if (sub && !['on', 'off', 'show', 'hide', 'toggle'].includes(sub)) throw new Error('Use: fps, fps on, fps off, or fps probe.');
+          if (sub && !['on', 'off', 'show', 'hide', 'toggle'].includes(sub)) throw new Error('Use: fps, fps on, fps off, fps probe, or fps heat.');
           if (typeof window.rta3DFps !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
           const on = window.rta3DFps(sub === 'on' || sub === 'show' ? true : sub === 'off' || sub === 'hide' ? false : undefined);
           printCmd(on ? 'FPS counter shown in the 3D viewport (top right).' : 'FPS counter hidden.', 'ok');
