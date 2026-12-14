@@ -72,6 +72,7 @@
     { cmd: 'fps', syntax: 'fps', argType: null, category: '3D View', desc: 'Show or hide the FPS counter in the 3D viewport (frames a second, frame time, slowest frame)' },
     { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
     { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
+    { cmd: 'occlusion', syntax: 'occlusion [on|off]', argType: null, category: '3D View', desc: 'Skip objects hidden behind walls while the view moves (their shadows stay; at rest everything is drawn): on, off, or how many heavy objects it watches and skips now' },
     { cmd: 'materials merge', syntax: 'materials merge', argType: null, category: '3D View', desc: 'Show how many materials the 3D scene has, how many different looks they are, and whether look-alike materials are drawn together' },
     { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects with the same or look-alike materials together while the view moves (faster; same picture; the scene is not changed)' },
     { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw every object on its own while the view moves' },
@@ -1194,6 +1195,16 @@
           return;
         }
 
+        if (verb === 'occlusion') {
+          if (sub && !['on', 'off'].includes(sub)) throw new Error('Use: occlusion, occlusion on, or occlusion off.');
+          const O = window.rta3DOcclusion;
+          if (!O) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          if (sub) O.set(sub === 'on');
+          const s = O.stats();
+          printCmd(`Skip objects hidden behind walls: ${O.on ? 'on' : 'off'}${s.supported === false ? ' (this graphics card cannot: WebGL 2 is needed)' : ''}.`, 'ok');
+          if (O.on) printCmd(`  Watching ${s.candidates} heavy objects; in the last moving frame ${s.tested} could be tested and ${s.hidden} were skipped (move the view to see it work).`, 'info');
+          return;
+        }
         if (verb === 'materials' || verb === 'material') {
           const sub2 = (parts[2] || '').toLowerCase();
           if (sub !== 'merge' || (sub2 && !['on', 'off'].includes(sub2))) throw new Error('Use: materials merge, materials merge on, or materials merge off.');

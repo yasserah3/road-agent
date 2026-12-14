@@ -26,6 +26,7 @@ import { createMeshletController } from './meshlet-lod.js';
 import { createHeavyLod } from './heavy-lod.js';
 import { createBatchDraw } from './batch-draw.js';
 import { createPerfHeat } from './perf-heat.js';
+import { createOcclusionCull } from './occlusion-cull.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -145,6 +146,7 @@ try{ NO_TREE = localStorage.getItem('rta.view3d.notree') === '1'; }catch(e){}
 
 let reflectionProbeEditor=null,parallaxMaps=null,parallaxSection=null,renderStudio=null;
 let sceneDepth=null,depthRoot=null,sunCascades=null,cascadeFrame=0,plants=null,meshletCtrl=null;
+const noCastWas=new WeakMap();let noCastCount=0;   // Cast shadow switch (applyLayerShadows)
 let renderer = null, scene, camera, controls, composer, renderPass, gtao, bloom, bloomFrom = null, photoHDR = null;
 // the Look panel's pass: from the scene's light to the finished picture (film response, then the
 // adjustments), for the live view and the photo alike
@@ -2435,7 +2437,7 @@ function draw(){
   }
   meshletCtrl?.setPaused(false);
   // Match the exported viewer: preserve precision over a city and close-up access inside it.
-  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
+  if(depthRoot!==world){depthRoot=world;sceneDepth.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);applyLayerShadows();}sunCascades?.refresh();meshletCtrl?.build(world,{force:true});}
   // A resting view whose picture is finished is shown again as it is: nothing is drawn (no
   // reflection, shadow or level-of-detail work), so a still view costs next to nothing.
   const moved = cameraMoved(), resized = bufferResized(); viewMoving = moved;
@@ -2443,7 +2445,7 @@ function draw(){
   if(perfHeat?.on && !CAPTURE.busy && !webExporting){ drawHeat(moved || resized || accDirty); return; }
   ACC.rolling = waterTextures.size > 0;
   if(!moved && !resized && !accDirty && ACC.done && VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
-    if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
+    if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); applyLayerShadows(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
     if(performance.now() - lastInput > 200) batching().idle(world, 10);   // builds the shared-material batches at rest
     ACC.present(renderer); renderBlenderSelectionOutline(); return;
   }
@@ -2458,6 +2460,10 @@ function draw(){
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
   if(dof.enabled){ dof.fStop = DOF.fstop; dof.focus = focusDistance(); }
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
+  // Skip objects hidden behind walls (View): heavy meshes the last frames found wholly hidden are left out of this
+  // moving frame's view, their shadows kept (occlusion-cull.js); at rest, in captures, exports and photos all is drawn
+  const occOn = moved && occlusionWanted();
+  if(occOn) occl().begin(world, camera, { skipGroup: occSelected() }); else occlusion?.idle();
   heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
   const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
   // Objects with the same or look-alike materials drawn together while moving (View "Draw look-alike materials together"), the originals shown again before the outline (batch-draw.js)
@@ -2476,17 +2482,37 @@ function draw(){
       if(ACC.done){ unbatch(); ACC.present(renderer); renderBlenderSelectionOutline(); return; }
       ACC.jitter(camera, size);
       composer.renderToScreen = false; look.uniforms.seed.value = 1;
-      try{ composer.render(); } finally { composer.renderToScreen = true; ACC.unjitter(camera); }
+      try{ if(occOn) occlusion.arm(scene, camera); composer.render(); } finally { occlusion?.disarm(); composer.renderToScreen = true; ACC.unjitter(camera); }
       unbatch(); ACC.add(renderer, composer.readBuffer.texture, size); ACC.present(renderer);
       renderBlenderSelectionOutline();
     } else {
       accDirty = true;
-      composer.render(); unbatch();
+      try{ if(occOn) occlusion.arm(scene, camera); composer.render(); } finally { occlusion?.disarm(); }
+      unbatch();
       if(!CAPTURE.busy && !webExporting) renderBlenderSelectionOutline();
     }
   } finally { back?.(); lodBack?.(); unbatch(); }
 }
-let heavyLod = null, viewMoving = false, batchDraw = null;
+let heavyLod = null, viewMoving = false, batchDraw = null, occlusion = null;
+// Skip objects hidden behind walls (View #viewSkipHidden, VIEW.skipHidden, console "occlusion on|off")
+const occl = () => occlusion ||= createOcclusionCull(THREE, { renderer, groupOf: m => { for(let n = m; n; n = n.parent){ const id = n.userData?.road_object?.copy_id; if(id != null) return id; } return null; } });
+function occlusionWanted(){
+  return VIEW.skipHidden !== false && !PROBE.skip.occl && !!world && !CAPTURE.busy && !webExporting && !(photo && photo.on)
+    && !(meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off');
+}
+// selected objects are always drawn (a gizmo may be moving them)
+function occSelected(){ const ids = importedSceneUI?.selectedIds || []; if(!ids.length) return null; const s = new Set(ids); return id => s.has(id); }
+function setSkipHidden(on){
+  VIEW.skipHidden = !!on; accDirty = true; occlusion?.idle(); occlusion?.reset();
+  const v = $('#viewSkipHidden'); if(v) v.checked = VIEW.skipHidden;
+  try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
+  return VIEW.skipHidden;
+}
+window.rta3DOcclusion = {
+  get on(){ return VIEW.skipHidden !== false; },
+  set: setSkipHidden,
+  stats: () => occlusion ? { ...occlusion.stats(), supported: occlusion.supported } : { candidates: 0, hidden: 0, skippedLastPass: 0, tested: 0, supported: true },
+};
 // Meshlets only take meshes of minTriangles and more (all meshes in a debug view): the batches keep the small ones; a mesh whose index meshlets swap is drawn on its own (batch-draw sees the buffer change).
 let plantTick = 0;
 // "Simplify far detail" does nothing while meshlets are on (they simplify instead): the box is greyed
@@ -2535,7 +2561,9 @@ function heatObjectOf(o){
 const heat = () => perfHeat ||= createPerfHeat(THREE, { renderer, host, objectOf: heatObjectOf,
  weightOf: m => RELIEF.has(m) ? 2.5 : 1,
  shared: () => VIEW.mergeLooks === false ? null : batchDraw?.shared?.() || null,
- sunPasses: () => sunCascades && sun && sun.visible !== false && (sun.intensity || 0) > 0 ? 1 : 0,
+ // the sun's shadow pictures (the report counts how often each one is really redrawn while moving)
+ sunShadow: () => !(sun && sun.visible !== false && (sun.intensity || 0) > 0) ? null : sunCascades ? sunCascades.lights() : sun.castShadow ? [sun] : null,
+ occluded: m => !!occlusion?.skipped(m),
  onChange: () => { accDirty = true; camKnown = false; },
  // for the report made when the view is turned off
  context: () => { const ml = !!meshletCtrl?.getSettings?.()?.enabled, bs = batchDraw?.stats?.(); return { scene: activeSceneDoc()?.name || '', settings: [
@@ -2552,11 +2580,18 @@ function drawHeat(changed){
  accDirty = false;
  sceneDepth.update(); clipReadout();
  if(!PROBE.skip.meshlet && meshletCtrl?.update(camera, host?.clientHeight || 900, { isMoving: changed, shadows: false })) changed = true;
+ // the sun's shadow pictures refit as in the view, so the report counts their real redraws; nothing is drawn into
+ // them here (the colours take no shadows): a picture that refit is drawn by the next normal frame
+ if(changed && !PROBE.skip.shadow) fitShadow();
+ const occOn = changed && occlusionWanted();
+ if(occOn) occl().begin(world, camera, { skipGroup: occSelected() }); else occlusion?.idle();
  const lodBack = heavyLod?.apply(world, camera, host?.clientHeight || 900);
  try{
   if(!perfHeat.frame(scene, camera, changed)) return;                  // nothing new: the last picture stays
   const back = perfHeat.paint();
-  try{ renderer.setRenderTarget(null); renderer.render(scene, camera); } finally { back(); }
+  const au = renderer.shadowMap.autoUpdate;
+  try{ renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(null); if(occOn) occlusion.arm(scene, camera); renderer.render(scene, camera); }
+  finally { occlusion?.disarm(); renderer.shadowMap.autoUpdate = au; back(); }
   renderBlenderSelectionOutline();
  } finally { lodBack?.(); }
 }
@@ -4895,6 +4930,7 @@ $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
+{const v=$('#viewSkipHidden');if(v){v.checked=VIEW.skipHidden!==false;v.addEventListener('change',()=>setSkipHidden(v.checked));}}
 {const v=$('#viewHeavyLod');if(v){v.checked=VIEW.heavyLod!==false;v.addEventListener('change',()=>{VIEW.heavyLod=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 heavyLodPausedUI();
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
@@ -5053,7 +5089,7 @@ async function showRoadObjects(doc){
   let root=null;
   if(doc&&doc.objects){root=(await new GLTFLoader().loadAsync(doc.url)).scene;root.name='Road objects · '+doc.name;root.userData.roadObjects=doc.id;prepare(root);rememberSceneLayerPoses(root,doc.layers);applySceneLayerMaterialOverrides(root,doc.layers);}
   if(old){old.removeFromParent();disposeAreaModel(old);}
-  roadObjects.root=root;attachRoadObjects();
+  roadObjects.root=root;attachRoadObjects();applyLayerShadows();
   if(doc&&sceneKind()==='road')importedSceneUI?.syncRoadDoc?.(doc);
   if(sceneKind()==='road'&&doc)note(`${doc.objects||0} object${doc.objects===1?'':'s'} on the road scene (${doc.name}).`);
   return doc;
@@ -5200,7 +5236,7 @@ addEventListener('plants-changed',refreshPlants);
 addEventListener('scene-plan-changed',e=>{if(importedScene?.id&&e.detail?.scene===importedScene.id)refreshPlants();});
 // every material of the scene casts as in the exported viewer: one-sided from its sun-facing faces, two-sided from both (see prepare)
 function frontFaceShadows(root){setSunShadowSides(THREE,root);}
-function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
+function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);applyLayerShadows();}sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
     if(busy)throw new Error('Finish the current scene operation first.');
@@ -5633,6 +5669,26 @@ window.makeSceneLayerUnique=(lid,objectId,object)=>{
  if(n){accDirty=true;window.highlightSceneLayers?.(importedSceneUI?.selectedIds||[]);}
  return n;
 };
+// Cast shadow (right-click on selected objects, layer cast_shadow false): the layer's meshes are left out of the
+// shadow pictures (they still receive shadows); turned back on, each mesh gets back what it had. Checked again
+// at rest every 30 frames, so meshes made anew (a reload, an edit) follow. The HTML export copies the flags.
+function applyLayerShadows(doc=activeSceneDoc()){
+ const off=new Set((doc?.layers||[]).filter(l=>l.cast_shadow===false).map(l=>l.id));
+ if(!off.size&&!noCastCount)return 0;
+ let changed=0,restored=0;
+ for(const root of new Set([world,roadObjects?.root].filter(Boolean)))root.traverse(o=>{
+  const id=o.userData?.road_object?.copy_id;if(id==null)return;
+  const no=off.has(id);
+  o.traverse(m=>{
+   if(!m.isMesh)return;
+   if(no&&!noCastWas.has(m)){noCastWas.set(m,m.castShadow);m.castShadow=false;noCastCount++;changed++;}
+   else if(!no&&noCastWas.has(m)){m.castShadow=noCastWas.get(m);noCastWas.delete(m);noCastCount--;changed++;restored++;}
+  });
+ });
+ if(changed){if(restored&&world)flatGroundCastsNoShadow(THREE,world);sunCascades?.redrawAll();accDirty=true;}
+ return changed;
+}
+window.applySceneLayerShadows=doc=>applyLayerShadows(doc||activeSceneDoc());
 window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  if(!world||!layer)return false;
  let targetRoot=roadShown()?roadObjects.root:world;
@@ -5694,7 +5750,7 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
    wrapper.updateMatrix();
    wrapper.userData._baseLocalMatrix=wrapper.matrix.clone();
    wrapper.userData._basePose={position:[...(layer.position||[0,0,0])],rotation_deg:Number(layer.rotation_deg)||0,rotation_x_deg:Number(layer.rotation_x_deg)||0,rotation_z_deg:Number(layer.rotation_z_deg)||0,scale:k,mirror_x:!!layer.mirror_x,mirror_z:!!layer.mirror_z};
-   targetRoot.add(wrapper);
+   targetRoot.add(wrapper);applyLayerShadows();
    const latest=(importedScene?.layers||roadObjects.doc?.layers||[]).find(l=>l.id===layer.id)||layer;
    const editRev=(latest.object||layer.object)?.geometry_edits;
    if(fresh&&editRev)applyEdits(wrapper,await fetchEdits(layer.object_id,editRev));   // mesh edits saved from the Object editor

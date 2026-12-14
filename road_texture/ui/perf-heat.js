@@ -13,7 +13,7 @@
 const CPU_DRAW = .012, TRI = 4e-7, PX = 2.5e-7, LOW = .05, HIGH = 2, BUCKETS = 16, ID_W = 240;
 const MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'displacementMap', 'lightMap', 'clearcoatNormalMap'];
 
-export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () => 1, shared = () => null, sunPasses = () => 0, onChange = () => {}, context = () => ({}) }) {
+export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () => 1, shared = () => null, sunShadow = () => null, occluded = () => false, onChange = () => {}, context = () => ({}) }) {
   const gl = renderer.getContext();
   const frustum = new THREE.Frustum(), mat4 = new THREE.Matrix4(), sphere = new THREE.Sphere(), size = new THREE.Vector2(), lp = new THREE.Vector3();
   let on = false, parts = false, k = 1, base = 0, calibrated = false, measuring = false;
@@ -51,10 +51,10 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
     camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(mat4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     renderer.getDrawingBufferSize(size);
-    const { list, lights } = collect(scene, camera), sh = shared(), shadows = renderer.shadowMap.enabled, sun = shadows ? sunPasses() : 0, px = size.x * size.y;
+    const { list, lights } = collect(scene, camera), sh = shared(), shadows = renderer.shadowMap.enabled, sunL = shadows ? sunFrusta() : [], px = size.x * size.y;
     for (const r of list) {
       const m = r.mesh, mats = [].concat(m.material || []), tris = trisOf(m), draws = drawsOf(m), cpu = CPU_DRAW * draws / (sh?.get(m) || 1);
-      const inView = !m.frustumCulled || frustum.intersectsObject(m);
+      const inView = !occluded(m) && (!m.frustumCulled || frustum.intersectsObject(m));    // skipped behind walls: not drawn in the view
       let lamp = 0;
       if (shadows && m.castShadow && lights.length) {
         if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
@@ -66,10 +66,37 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
       r.main = inView ? cpu + TRI * tris : 0;
       r.frag = r.px * PX * w * (m.receiveShadow && shadows ? 1.25 : 1);
       r.lamp = lamp * (cpu + TRI * tris);
-      r.sun = (m.castShadow ? sun : 0) * (cpu + TRI * tris);
-      r.c = cpu; r.v = TRI * tris; r.inView = inView; r.lampN = lamp; r.passes = lamp + (m.castShadow ? sun : 0);
+      // the sun: each of its shadow pictures that holds the part, as often as that picture is really redrawn while moving
+      let sunN = 0;
+      if (m.castShadow) for (const s of sunL) if (s.rate > 0 && (!m.frustumCulled || s.f.intersectsObject(m))) sunN += s.rate;
+      r.sun = sunN * (cpu + TRI * tris);
+      r.c = cpu; r.v = TRI * tris; r.inView = inView; r.lampN = lamp; r.passes = lamp + sunN;
     }
     return list;
+  }
+  // ---- the sun's shadow pictures: how often each one is really redrawn in the moving frames (its fit changed: the
+  // view left it, or the sun turned; a light without its own redraw rule every frame) and which parts it holds
+  let sunSnap = [], sunFrames = 0, sunHits = [], sunRate = [];
+  const sunFr = [], sunCam = new THREE.OrthographicCamera(), sunTgt = new THREE.Vector3(), sunMat = new THREE.Matrix4();
+  const snapOf = l => { const c = l.shadow.camera, p = l.position; return [p.x, p.y, p.z, c.left, c.right, c.top, c.bottom, c.far, l.shadow.mapSize.x].join(); };
+  function watchSun(count) {
+    const L = sunShadow() || [];
+    if (count) { sunFrames++; if (rec) rec.sunFrames++; }
+    L.forEach((l, i) => {
+      const s = snapOf(l), redrawn = l.shadow.autoUpdate !== false || sunSnap[i] !== s; sunSnap[i] = s;
+      if (count && redrawn) { sunHits[i] = (sunHits[i] || 0) + 1; if (rec) rec.sunHits[i] = (rec.sunHits[i] || 0) + 1; }
+    });
+  }
+  function sunFrusta() {
+    const L = sunShadow() || [];
+    if (sunFrames) { sunRate = L.map((l, i) => (sunHits[i] || 0) / sunFrames); sunFrames = 0; sunHits = []; }
+    return L.map((l, i) => {                                         // as three places the shadow camera (nothing of the light is changed)
+      sunCam.copy(l.shadow.camera, false); sunCam.position.setFromMatrixPosition(l.matrixWorld);
+      sunCam.lookAt(sunTgt.setFromMatrixPosition(l.target.matrixWorld)); sunCam.updateMatrixWorld();
+      const f = sunFr[i] ||= new THREE.Frustum();
+      f.setFromProjectionMatrix(sunMat.multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse));
+      return { f, rate: sunRate[i] || 0 };
+    });
   }
   // the scene drawn (off screen, as the view draws it) with and without its objects, timed to the end
   function timeIt(scene, camera, n) {
@@ -242,7 +269,7 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
 
   // ---- the recording (every measured moving frame while the view is on) and the report made from it
   const CATS = ['draw calls (CPU)', 'triangles in view', 'shadow pictures', 'pixels on screen'];
-  function newRecording() { return { at: new Date(), onMs: 0, playMs: 0, samples: 0, frame: { sum: 0, min: Infinity, max: 0 }, cat: [0, 0, 0, 0], objs: new Map(), meshes: new Map(), lamps: 0 }; }
+  function newRecording() { return { at: new Date(), onMs: 0, playMs: 0, samples: 0, frame: { sum: 0, min: Infinity, max: 0 }, cat: [0, 0, 0, 0], objs: new Map(), meshes: new Map(), lamps: 0, sunFrames: 0, sunHits: [] }; }
   function record() {
     const R = rec, seen = new Map();
     R.samples++; R.frame.sum += frameMs; R.frame.min = Math.min(R.frame.min, frameMs); R.frame.max = Math.max(R.frame.max, frameMs);
@@ -316,7 +343,13 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
     L.push(`  Materials: ${mats.size} · textures: ${texs.size} (≈ ${texMB.toFixed(0)} MB of graphics memory)${R.lamps ? ` · up to ${R.lamps} lamp shadow pictures per part` : ''}`, '');
     L.push('FRAME (estimated, while moving)');
     L.push(`  Average ${avg.toFixed(1)} ms (${fpsOf(avg)} fps) · best ${R.frame.min.toFixed(1)} ms (${fpsOf(R.frame.min)} fps) · worst ${R.frame.max.toFixed(1)} ms (${fpsOf(R.frame.max)} fps)`);
-    L.push(`  Of which sky, effects and the rest of the frame: ≈ ${base.toFixed(1)} ms`, '');
+    L.push(`  Of which sky, effects and the rest of the frame: ≈ ${base.toFixed(1)} ms`);
+    if (R.sunFrames) {
+      const h = R.sunHits, pct = i => Math.round((h[i] || 0) / R.sunFrames * 100), names = h.length === 3 ? ['nearest', 'middle', 'farthest'] : null;
+      const each = Array.from({ length: Math.max(h.length, (sunShadow() || []).length) }, (_, i) => `${names ? names[i] : '#' + (i + 1)} ${pct(i)}%`).join(', ');
+      L.push(`  Sun shadow pictures redrawn while moving: ${each} of the moving frames (the rest of the time they are reused)`);
+    }
+    L.push('');
     const catTot = R.cat.reduce((a, b) => a + b, 0) || 1;
     L.push('WHERE THE OBJECTS\' TIME GOES (average a frame)');
     CATS.forEach((c, i) => L.push(`  ${c.padEnd(20)} ${num(R.cat[i] / n, 7)} ms  ${num(R.cat[i] / catTot * 100, 4, 0)}%`));
@@ -347,7 +380,7 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
       if (m < .25 && a.max < .5) continue;
       if (s[0] >= .4 && big(0) && a.draws >= 30) tips.push(`${a.name}: ${a.draws} draw calls from ${a.parts} parts take most of its ${m.toFixed(2)} ms — join the parts that share a material (fewer, bigger meshes), or keep "Draw look-alike materials together" on.`);
       if (s[1] >= .4 && big(1) && a.tris >= 3e5) tips.push(`${a.name}: ${fmtN(a.tris)} triangles — a lighter model, or "Simplify far detail" / meshlets so far views draw fewer.`);
-      if (s[2] >= .35 && big(2)) tips.push(`${a.name}: ${Math.round(s[2] * 100)}% of its cost is drawing it into shadow pictures — turn its shadow off if it is small or far${R.lamps ? ', or let fewer lamps cast shadows' : ''}.`);
+      if (s[2] >= .35 && big(2)) tips.push(`${a.name}: ${Math.round(s[2] * 100)}% of its cost is drawing it into shadow pictures — if it lies flat (a rug, a mat) or is small or far, right-click it → No shadow${R.lamps ? ', or let fewer lamps cast shadows' : ''}.`);
       if (s[3] >= .4 && big(3) && a.cov >= .05) tips.push(`${a.name}: covers up to ${Math.round(a.cov * 100)}% of the view and its material is costly per pixel — a lighter material (no glass/transmission, fewer maps) helps most when close.`);
     }
     const huge = [...texs.values()].filter(t => Math.max(...t.size) >= 4096);
@@ -359,9 +392,9 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
     L.push('');
     L.push('HOW IT IS WORKED OUT');
     L.push(`  Per part and moving frame (reference mid-range card): ${CPU_DRAW} ms per draw call (shared within a batch of look-alike objects),`);
-    L.push(`  ${+(TRI * 1e3).toFixed(6)} ms per 1000 triangles in view; draws and triangles again per shadow picture it is drawn into (sun: 1, lamps: point 6, spot 1),`);
+    L.push(`  ${+(TRI * 1e3).toFixed(6)} ms per 1000 triangles in view; draws and triangles again per shadow picture it is drawn into (sun: each of its pictures that holds the part, as often as that picture is really redrawn while moving; lamps: point 6, spot 1, every frame),`);
     L.push(`  ${+(PX * 1e3).toFixed(6)} ms per 1000 pixels it really covers (measured from an ID picture of the view) × its material's weight;`);
-    L.push(`  all × ${k.toFixed(2)} for this computer (from the timing above). An object out of view costs only its shadow pictures.`);
+    L.push(`  all × ${k.toFixed(2)} for this computer (from the timing above). An object out of view, or skipped behind walls, costs only its shadow pictures.`);
     L.push(`  The frame cost view draws plain colours, so the fps counter while it is on is not the scene's.`);
     return L.join('\n') + '\n';
   }
@@ -396,6 +429,7 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
     on = next;
     if (on) {
       calibrated = false; calWait = 2; statsDirty = true; idStale = true; legend().hidden = false; addEventListener('pointermove', onMove, { passive: true });
+      sunSnap = []; sunFrames = 0; sunHits = []; sunRate = []; watchSun(false);   // where the sun's pictures are now
       rec = newRecording(); lastFrameT = 0; lastRep = null; if (card) card.hidden = true;   // a new recording, a new report
     } else {
       if (ui) ui.hidden = true; removeEventListener('pointermove', onMove);
@@ -413,6 +447,7 @@ export function createPerfHeat(THREE, { renderer, host, objectOf, weightOf = () 
     // one frame of the view (in place of the usual drawing): true when it has to be drawn again
     frame(scene, camera, changed) {
       if (!on) return false;
+      if (changed) watchSun(true);                                     // the sun's pictures this moving frame
       const t = performance.now();
       if (rec && lastFrameT) { const dt = Math.min(250, t - lastFrameT); rec.onMs += dt; if (document.body.hasAttribute('data-rta-play')) rec.playMs += dt; }
       lastFrameT = t;

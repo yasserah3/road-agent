@@ -238,6 +238,15 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
         disabled: !sharedIds.length || typeof api.makeSelectedUnique !== 'function',
         action: () => api.makeSelectedUnique(),
       });
+      // Cast shadow: off for things lying flat (rugs, mats) or small and far; they still receive shadows
+      const casting = selLayers.some(l => l.cast_shadow !== false), many = selLayers.length > 1;
+      items.push({
+        icon: '◐',
+        label: casting ? (many ? `No shadow for ${selLayers.length} objects` : 'No shadow') : (many ? `Shadow back on for ${selLayers.length} objects` : 'Shadow back on'),
+        meta: 'Cast shadow',
+        disabled: !selLayers.length || typeof api.setSelectedCastShadow !== 'function',
+        action: () => api.setSelectedCastShadow(!casting),
+      });
       items.push({
         icon: '⇄',
         label: 'Mirror',

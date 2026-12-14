@@ -474,7 +474,11 @@ def register(app,work,objects,lock,meta_for,mem=None):
             if not math.isfinite(value) or not 0<=value<=1:raise ValueError('Specular, roughness and metalness values must be between 0 and 1.')
             clean_override[prop]={'enabled':prop_enabled,'value':value}
         object_group=clean_object_group(role,it.get('object_group',original.get('object_group')))
-        return {**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'rotation_x_deg':rot_x,'rotation_z_deg':rot_z,'scale':scale,'mirror_x':bool(it.get('mirror_x',original.get('mirror_x',False))),'mirror_z':bool(it.get('mirror_z',original.get('mirror_z',False))),'material_override':clean_override}
+        out={**original,'name':str(it.get('name') or original['name'])[:160],'role':role,'object_group':object_group,'visible':bool(it.get('visible',original.get('visible',True))),'position':[float(n) for n in position],'rotation_deg':rotation,'rotation_x_deg':rot_x,'rotation_z_deg':rot_z,'scale':scale,'mirror_x':bool(it.get('mirror_x',original.get('mirror_x',False))),'mirror_z':bool(it.get('mirror_z',original.get('mirror_z',False))),'material_override':clean_override}
+        # Cast shadow (right-click on selected objects): saved only when off, so other items stay as they were
+        if it.get('cast_shadow',original.get('cast_shadow',True)) is False:out['cast_shadow']=False
+        else:out.pop('cast_shadow',None)
+        return out
 
     def sync_item_name_meta(item,original):
         if item['name']==original.get('name'):return
@@ -524,6 +528,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                                 merged['name']=str(patch['name']).strip()[:160]
                             if 'mirror_x' in patch:merged['mirror_x']=bool(patch['mirror_x'])
                             if 'mirror_z' in patch:merged['mirror_z']=bool(patch['mirror_z'])
+                            if 'cast_shadow' in patch:merged['cast_shadow']=bool(patch['cast_shadow'])
                             if 'rotation_deg' in patch:merged['rotation_deg']=float(patch['rotation_deg'])
                             if 'rotation_delta' in patch:merged['rotation_deg']=float(item.get('rotation_deg',0))+float(patch['rotation_delta'])
                             cleaned=clean_layer_item(merged,item)
@@ -551,12 +556,17 @@ def register(app,work,objects,lock,meta_for,mem=None):
                                 merged['name']=str(patch['name']).strip()[:160]
                             if 'mirror_x' in patch:merged['mirror_x']=bool(patch['mirror_x'])
                             if 'mirror_z' in patch:merged['mirror_z']=bool(patch['mirror_z'])
+                            if 'cast_shadow' in patch:merged['cast_shadow']=bool(patch['cast_shadow'])
                             if 'rotation_deg' in patch:merged['rotation_deg']=float(patch['rotation_deg'])
                             if 'rotation_delta' in patch:merged['rotation_deg']=float(cur.get('rotation_deg',0))+float(patch['rotation_delta'])
                             cleaned=clean_layer_item(merged,cur)
                             for key in ('visible','role','object_group','name','mirror_x','mirror_z','rotation_deg'):
                                 if cleaned.get(key)==src.get(key):ov.pop(key,None)
                                 else:ov[key]=cleaned[key]
+                            if 'cast_shadow' in patch:
+                                casts=cleaned.get('cast_shadow',True) is not False
+                                if casts==(src.get('cast_shadow',True) is not False):ov.pop('cast_shadow',None)
+                                else:ov['cast_shadow']=casts
                             inst['overrides']=ov
                             updated_count+=1
                 fol_updated=0
@@ -900,6 +910,7 @@ def register(app,work,objects,lock,meta_for,mem=None):
                     ov={}
                     for key in ('name','role','object_group','visible','position','rotation_deg','rotation_x_deg','rotation_z_deg','scale','material_override'):
                         if it.get(key)!=src.get(key):ov[key]=it[key]
+                    if (it.get('cast_shadow',True) is not False)!=(src.get('cast_shadow',True) is not False):ov['cast_shadow']=it.get('cast_shadow',True) is not False
                     instances.append({'id':uid(),'source_id':main_id,'object_id':src['object_id'],'overrides':ov})
                 if src_foliage_ids is None:
                     fmap={}

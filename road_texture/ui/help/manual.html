@@ -107,7 +107,9 @@
   <ul>
     <li>Physical sky or a photographed HDRI (<b>Import HDRI…</b>); time of day (Dawn, Golden hour, Day, Night),
       weather, shadows and their quality. Shadows follow an object while it is moved; a two-sided
-      surface (a jar or cup without wall thickness) casts from both sides, so no light passes through it.</li>
+      surface (a jar or cup without wall thickness) casts from both sides, so no light passes through it. Right-click on selected objects → <b>No shadow</b>
+      stops them casting shadows (a rug, a mat lying flat); <b>Shadow back on</b> undoes it. It is saved with the
+      scene and kept in the HTML export; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes it.</li>
     <li><b>Bake light</b> bakes the light into the scene; look presets and the after-render look.</li>
     <li><b>Render Photo</b>, <b>Render 4K</b>, saved camera views and fly-through videos.</li>
   </ul>
@@ -125,8 +127,13 @@
   <h4>Speed</h4>
   <ul>
     <li>View panel: <b>Faster while moving</b>, <b>Simplify far detail</b>, <b>Draw look-alike materials
-      together</b>; the console's <code>fps</code> shows the frame rate and <code>fps probe</code> measures
-      what costs the most.</li>
+      together</b>, <b>Skip objects hidden behind walls</b>; the console's <code>fps</code> shows the frame rate and
+      <code>fps probe</code> measures what costs the most.</li>
+    <li><b>Skip objects hidden behind walls</b> (on by default; console <code>occlusion on</code> /
+      <code>occlusion off</code>): while the view moves, heavy objects completely hidden behind walls (the rugs in
+      the other apartments) are not drawn. Their shadows stay, selected objects are always drawn, and at rest
+      everything is drawn, so a still picture is the same. Something coming out from behind a wall may appear
+      one frame late.</li>
     <li><code>fps heat</code> colours every object from green (cheap) to red (heavy) by what it costs a frame,
       with a bar and the heaviest objects at the bottom left; point at an object (or aim at it in Play) to see
       its milliseconds, the fps it takes, its triangles and draw calls. It stays on while you play the walk
@@ -134,7 +141,8 @@
       computer again, <code>fps heat off</code> (or ×) turns it off. The numbers are estimates.</li>
     <li>When you turn it off, a <b>Frame cost report</b> appears in the view with its file name
       (<code>frame-cost-report-….txt</code>) and <b>Download</b> beside it: your computer and settings, the
-      scene's totals, where the frame time goes, the heaviest objects, parts and textures, and suggestions.
+      scene's totals, where the frame time goes (with how often each sun shadow picture was really redrawn
+      while moving), the heaviest objects, parts and textures, and suggestions.
       <code>fps heat report</code> downloads it again.</li>
   </ul>
 </section>
