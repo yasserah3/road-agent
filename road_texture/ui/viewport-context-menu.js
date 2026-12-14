@@ -112,7 +112,7 @@ const TYPE_ITEMS = [
   ['interior', 'Interior'],
 ];
 
-export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DActive, walkSim = null }) {
+export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DActive, walkSim = null, exportItems = null }) {
   ensureMenuStyles();
   let menuEl = null;
   let subEl = null;
@@ -334,6 +334,10 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
       items.push({ icon: '➡', label: 'Right view', meta: 'Main Bldg', action: () => focusView('right', null) });
     }
 
+    // the model export (model-export.js): the whole scene, or the selected objects, as a file
+    const exportList = exportItems?.({ hasSelection: hasSceneDoc && hasSelection, count: selIds.length }) || [];
+    if (exportList.length) items.push('---', ...exportList);
+
     // the walk simulation (walk-sim.js): its start point where the menu opened, or play from it
     const walkItems = walkSim?.(clientX, clientY) || [];
     if (walkItems.length) items.push('---', ...walkItems);
@@ -404,6 +408,12 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
     if (e.target?.closest?.('.rta-ctx-menu, .rta-ctx-sub, input, textarea, select')) return;
     e.preventDefault();
     e.stopPropagation();
+  }, true);
+
+  // The menu opens on the button's release; on Windows the browser's own menu comes after that
+  // release, over the element now under the pointer: this menu (outside the view). Not there either.
+  window.addEventListener('contextmenu', e => {
+    if (e.target?.closest?.('.rta-ctx-menu, .rta-ctx-sub')) e.preventDefault();
   }, true);
 
   // Open on right-button pointerup when cursor moved <= 6px (works consistently on Windows,

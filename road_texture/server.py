@@ -5179,6 +5179,8 @@ from app import exported_materials as EM
 EM.register(app, ROOT / "exported_materials")
 from app import about as ABOUT
 ABOUT.register(app, ROOT, WORK, VERSION)
+from app import model_export as MEX
+MEX.register(app, WORK)
 
 app.mount("/", StaticFiles(directory=ROOT / "ui", html=True), name="ui")
 

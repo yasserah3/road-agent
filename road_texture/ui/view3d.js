@@ -4,6 +4,7 @@ import {installTextureCodec} from './texture-codec.js';
 import {applyOriginalMaterialValues} from './original-material-values.js';
 import {applySceneLayerMaterialOverrides,applySceneLayerLivePatch,rememberSceneLayerPoses,setSceneLayersVisibleFast,sceneLayerQuat} from './scene-layer-material-overrides.js';
 import {setupViewportContextMenu} from './viewport-context-menu.js';
+import {createModelExport} from './model-export.js';
 import {createReflectionProbeEditor} from './reflection-probe-editor.js';
 import { createParallaxMaps } from './parallax-maps.js';
 import { createParallaxSection } from './parallax-editor.js';
@@ -187,7 +188,7 @@ const CLOUDS = (() => {
 const saveClouds = () => { try{ localStorage.setItem('rta.view3d.clouds', JSON.stringify(CLOUDS)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, clouds3D = null, trafficAt = 0, webExporting = false;
+let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, clouds3D = null, trafficAt = 0, webExporting = false, modelExporting = false;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -3814,7 +3815,7 @@ function loop(){
   if(document.querySelector('dialog[open] .studio-canvas')){trafficAt=0;requestAnimationFrame(loop);return;}
   // Keep the captured view still and let packaging use the CPU/GPU budget. UI
   // progress continues to paint without redrawing millions of triangles per yield.
-  if(webExporting||CAPTURE.busy){requestAnimationFrame(loop);return;}
+  if(webExporting||CAPTURE.busy||modelExporting){requestAnimationFrame(loop);return;}
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
   { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
@@ -6911,12 +6912,25 @@ walkSim=createWalkSim(THREE,{
  index:()=>indexScene()
 });
 window.rta3DWalkSim=walkSim;
+// Export scene / Export selected (right-click): the view rests while its window is open, meshlets give back the whole meshes
+const modelExport=createModelExport(THREE,{
+ roots:()=>[...new Set([world,roadShown()?roadObjects?.root:null].filter(Boolean))],
+ api:()=>importedSceneUI,
+ plants:()=>plants,
+ selectedPlant:()=>selectedFoliageEntry,
+ sceneName:()=>importedSceneUI?.current?.name||'',
+ refuse:()=>!world?'Open a scene first.':floorView?'Close the floor view first: the export takes whole buildings.':walkSim?.on?'Stop the walk simulation first.':(photo&&photo.on)?'Close the photo first.':(CAPTURE.busy||webExporting)?'Wait for the current export to finish.':null,
+ busy:on=>{modelExporting=!!on;if(on)meshletCtrl?.setPaused(true);else accDirty=true;},
+ note:(text,warn)=>note(text,warn)
+});
+window.rta3DModelExport=modelExport;
 window.rtaViewportContextMenu=setupViewportContextMenu({
  host:document.querySelector('#view3d')||document.querySelector('#pane-view3d'),
  getSceneAPI:()=>importedSceneUI,
  focusView:(view,ids)=>window.focus3DCameraView?.(view,ids),
  is3DActive:is3DTabActive,
- walkSim:(x,y)=>walkSim.menuItems(x,y)
+ walkSim:(x,y)=>walkSim.menuItems(x,y),
+ exportItems:ctx=>modelExport.menuItems(ctx)
 });
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
