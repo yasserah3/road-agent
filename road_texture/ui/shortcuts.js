@@ -84,6 +84,7 @@
     { id: 'view.right', cat: 'Viewport & Camera', label: 'Right view (Orthographic)', run: () => window.focus3DCameraView?.('right') },
     { id: 'view.ortho', cat: 'Viewport & Camera', label: 'Toggle Perspective / Orthographic', run: () => window.rtaRunConsoleCommand?.('view ortho') },
     { id: 'view.layers', cat: 'Viewport & Camera', label: 'Open Scene Layers window', run: () => doc.getElementById('openSceneLayers')?.click() },
+    { id: 'view.walk_sim', cat: 'Viewport & Camera', label: 'Play walk simulation', run: () => window.rta3DWalkSim?.toggle?.() },
 
     // Meshlet & System
     {
@@ -260,6 +261,7 @@
       'meshlet.triangles': 'Shift+M',
       'sys.shortcuts': 'F1',
       'sys.search': 'Ctrl+K',
+      'view.walk_sim': 'Alt+P',
     },
     Blender: {
       'tool.select': '0',
@@ -394,6 +396,8 @@
   window.addEventListener('keydown', e => {
     if (capturingId || picking) return;
     if (e.repeat) return;
+    // the walk simulation (walk-sim.js) owns the keyboard while it plays: W A S D, the interior's keys, Esc
+    if (doc.body?.hasAttribute('data-rta-play')) return;
     // Smart search opens from anywhere, also from inside a field, when its key has Ctrl or Alt
     // (or the field is a slider, check box or list, where keys type nothing)
     if (state.bindings['sys.search'] && isEditableTarget(e.target)) {

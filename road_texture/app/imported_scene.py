@@ -125,6 +125,18 @@ OBJECT_GROUPS = {
     'interior': ('interior',),
 }
 
+def clean_walk_start(value):
+    """Where the walk simulation starts: a point in metres (its height never under 0) and the way it faces."""
+    if value is None:return None
+    if not isinstance(value,dict):raise ValueError('The walk start must be an object.')
+    pos=value.get('position')
+    if not isinstance(pos,(list,tuple)) or len(pos)!=3:raise ValueError('The walk start needs a position [x, y, z].')
+    p=[float(v) for v in pos]
+    if not all(math.isfinite(v) and abs(v)<=1e6 for v in p):raise ValueError('The walk start position is out of range.')
+    yaw=float(value.get('yaw_deg') or 0)
+    if not math.isfinite(yaw):raise ValueError('The walk start direction must be a number.')
+    return {'position':[round(p[0],4),round(max(0.0,p[1]),4),round(p[2],4)],'yaw_deg':round(yaw%360,3)}
+
 def clean_object_group(role, value):
     allowed = OBJECT_GROUPS.get(role) or ()
     v = str(value or '').strip().lower()
@@ -955,6 +967,17 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 doc['interior']=clean_interior(payload.get('interior'))
                 doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
                 return {'id':doc['id'],'revision':doc['revision'],'interior':doc['interior']}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/walk-start')
+    def update_walk_start(sid:str,payload:dict):
+        """Saves the walk simulation's start point (3D tab): position (height at least 0) and facing."""
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                doc['walk_start']=clean_walk_start(payload.get('walk_start'))
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'walk_start':doc['walk_start']}
         except (ValueError,TypeError,KeyError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}')

@@ -2704,6 +2704,9 @@ export function createSceneDecals3D(THREE, {
     selectAll: selectAllDecals,
     clearSelection: clearDecalSelection,
     hasSelection: () => selectedList().length > 0,
+    // the camera's focus on a new selection (view3d.js focusSelectionNow): which decals, and where
+    selectionKey: () => selectedList().join(','),
+    selectionBounds: () => { const box = new THREE.Box3(); for (const id of selectedList()) { const r = entryRoots.get(id); if (r) box.expandByObject(r); } return box; },
     // isolate selected (console-commands.js): only these decals shown, kept selected
     isolate: ids => {
       const keep = new Set((ids || []).filter(id => entries.some(x => x.id === id)));
