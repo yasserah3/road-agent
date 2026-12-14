@@ -27,7 +27,7 @@ test('cascaded shadows cover the whole view: sharp near the camera, out to the f
  const shadows=createWebShadowController(THREE,scene,{capabilities:{maxTextureSize:8192}},camera,{target:new THREE.Vector3(-815,3,-780)});
  shadows.tick();const lights=shadows.cascades.lights;
  assert.equal(lights.length,3);assert.equal(sun.castShadow,false,'the sun lights; the cascades cast');assert(lights.every(l=>l.intensity===0&&l.castShadow));
- assert.equal(material.shadowSide,THREE.FrontSide);
+ assert.equal(material.shadowSide,THREE.DoubleSide);
  const sizes=lights.map(l=>l.shadow.camera.right-l.shadow.camera.left);
  assert(sizes[0]<sizes[1]&&sizes[1]<sizes[2],'each cascade covers more ground: '+sizes.map(v=>v.toFixed(0)));
  assert(sizes[0]/lights[0].shadow.mapSize.x<.1,'the near cascade is sharp (under 10 cm per texel)');

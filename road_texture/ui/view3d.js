@@ -11,7 +11,7 @@ import { createParallaxSection } from './parallax-editor.js';
 import { createRenderStudio } from './render-studio.js';
 import { transformSettings, getQuatYawRad, unwrapAngleStep, rotateXZ, localToWorldXZ, worldToLocalXZ } from './transform-settings.js';
 import {createSceneDepthController, levelCamera} from './web-navigation.js';
-import {shadowBias,flatGroundCastsNoShadow,createSunCascades,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT,pauseRooms} from './web-lighting.js';
+import {shadowBias,flatGroundCastsNoShadow,createSunCascades,setSunShadowSides,sunShadowSide,blueHourCanvas,setWindowGlow,setInteriorRenderer,NIGHT,pauseRooms} from './web-lighting.js';
 import {mergeHTMLScene,mergeHTMLAssets,sceneMapObjects,mapHTMLPoint} from './html-scene-merge.js';
 import {setupImportedScenes} from './imported-scene-editor.js';
 // Scene-layer material overrides are persisted by the layer inspector and applied after each imported GLB loads.
@@ -2016,9 +2016,10 @@ function prepare(root){
       if(!importedObject && /RoadMarkings/.test(m.name)){
         m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -2;
       }
-      // shadows from the faces turned to the sun, as the exported viewer casts them: a one-sided
-      // roof plane over an open shell then shades the ground under it too
-      m.shadowSide = THREE.FrontSide;
+      // shadows as the exported viewer casts them: a one-sided material from its sun-facing faces (a
+      // one-sided roof plane over an open shell shades the ground under it), a two-sided one from
+      // both sides (a jar without wall thickness lets no light through; web-lighting.js)
+      m.shadowSide = sunShadowSide(THREE, m);
       bakePatch(m);                                                     // can take Bake light's light
       stochasticPatch(m);                                                 // break up repeated object-material maps together
       m.needsUpdate = true;
@@ -5130,8 +5131,8 @@ function refreshPlants(){clearTimeout(plantsRefresh);plantsRefresh=setTimeout(()
 },400);}
 addEventListener('plants-changed',refreshPlants);
 addEventListener('scene-plan-changed',e=>{if(importedScene?.id&&e.detail?.scene===importedScene.id)refreshPlants();});
-// every material of the scene casts from its sun-facing faces, as in the exported viewer (see prepare)
-function frontFaceShadows(root){root.traverse(n=>{if(n.isMesh)for(const m of [].concat(n.material||[]))if(m&&m.shadowSide!==THREE.FrontSide)m.shadowSide=THREE.FrontSide;});}
+// every material of the scene casts as in the exported viewer: one-sided from its sun-facing faces, two-sided from both (see prepare)
+function frontFaceShadows(root){setSunShadowSides(THREE,root);}
 function linkedChanged(){queueTextureWarmup(world);reflectionProbeEditor?.refresh();sceneDepth?.setScene(world);if(world){frontFaceShadows(world);flatGroundCastsNoShadow(THREE,world);}sunCascades?.refresh();publishHTMLMap();dropBakes();if(world){const box=new THREE.Box3().setFromObject(world);if(!box.isEmpty()){centre.copy(box.getCenter(new THREE.Vector3()));radius=Math.max(5,box.getSize(new THREE.Vector3()).length()/2);fitShadow();}}}
 const linkedStudio=setupHTMLStudio({
   load:async (state,project)=>{
@@ -5459,7 +5460,7 @@ function startInterior(v,u,room,item,eye,eyeW){
   const toLocal=v.group.matrixWorld.clone().invert(),rooms=u?.rooms?.length?u.rooms:[room];
   interiorRT.begin({camera,metre:eyeW/eye,contains:p=>{const l=p.clone().applyMatrix4(toLocal);return l.y>item.elevation_m-.3&&l.y<item.elevation_m+item.height_m+.3&&rooms.some(r=>insidePolygon([l.x,l.z],r.points)&&!(r.holes||[]).some(h=>insidePolygon([l.x,l.z],h)));}});
 }
-function newInteriorRT(cfg){return createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;},surfaces:()=>walkSim?.on?[world]:[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});}
+function newInteriorRT(cfg){return createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;sunCascades?.redrawAll();},surfaces:()=>walkSim?.on?[world]:[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});}
 // the walk simulation (walk-sim.js): the interior of the whole scene takes part, as in the HTML
 function playInterior(cam){
   const cfg=window.rtaSceneAPI?.current?.interior;if(!cfg||!scene)return null;
@@ -5580,7 +5581,8 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  syncCachedDoc(importedScene);syncCachedDoc(roadObjects.doc);
  const res=applySceneLayerLivePatch(targetRoot,layer,basePose);
  if(res.found>0){
-  accDirty=true;
+  // the shadows follow at once (while a gizmo drags it too), not only after the move is saved
+  accDirty=true;sunCascades?.redrawAll();
   if(!opts?.visibilityOnly){reflectionProbeEditor?.refresh?.();dropBakes();}
   return true;
  }
@@ -6125,7 +6127,7 @@ function releaseObjectsForDecals(){
  window.syncSceneTransformGizmo?.();
 }
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
-window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;},setInterior(cfg){interiorRT?.setConfig(cfg);},
+window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
  // after an import (imported-scene-editor.js): the camera goes to the new objects, not a view of the whole scene
  frameSelection,
  focusLayers(ids){const set=new Set((ids||[]).map(String)),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world,box=new THREE.Box3();root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});if(!box.isEmpty())focusBox(box,900);return !box.isEmpty();},
@@ -6421,6 +6423,7 @@ function ensureSceneTransformControls(){
     const prevSnaps=d.snaps.map(s=>({...s,position:[...s.position]}));
     window.__rtaUndo?.push(()=>{for(const s of prevSnaps)importedSceneUI.applyLayerEdit?.(s.id,{position:[...s.position],rotation_deg:s.rotation_deg,rotation_x_deg:s.rotation_x_deg,rotation_z_deg:s.rotation_z_deg,scale:s.scale},{immediate:true});window.highlightSceneLayers?.(prevSnaps.map(s=>s.id));window.syncSceneTransformGizmo?.();});
     window.highlightSceneLayers?.(d.snaps.map(s=>s.id));
+    sunCascades?.refresh?.();   // the shadows' reach measured again round where the objects now are
    }else if(d.kind==='foliage'&&d.template){
     const t=d.template,ent=d.entry,op=d.origPos.clone(),oq=d.origQuat.clone(),os=d.origScale.clone();
     window.__rtaUndo?.push(()=>{t.position.copy(op);t.quaternion.copy(oq);t.scale.copy(os);t.updateMatrixWorld(true);sunCascades?.refresh?.();if(ent)showFoliageSelectionBox(ent);window.syncSceneTransformGizmo?.();});
@@ -6490,7 +6493,7 @@ function ensureSceneTransformControls(){
     const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
     t.scale.set(Math.max(0.05,d.origScale.x*sx),Math.max(0.05,d.origScale.y*sy),Math.max(0.05,d.origScale.z*sz));
    }
-   t.updateMatrixWorld(true);
+   t.updateMatrixWorld(true);sunCascades?.redrawAll();accDirty=true;
    if(d.entry)showFoliageSelectionBox(d.entry);
   }
  });

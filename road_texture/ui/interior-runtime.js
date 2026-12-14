@@ -387,6 +387,26 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
     if (cam.t >= 1) { const done = cam.done; cam = null; done?.(); }
     invalidate();
   };
+  // Seated, the head turns as far as a seated person's would: about 75° to each side of the seat's
+  // front, down to the lap and up a little (lying on a bed: further up), never round. The mouse
+  // look of each walker turns the camera; here that turn is added to where the head wants to be,
+  // kept within reach, and the head eases there.
+  const HEAD = { seat: { yaw: 1.31, down: -0.96, up: 0.61 }, bed: { yaw: 1.31, down: -0.79, up: 1.05 } };
+  const head = { on: false, wy: 0, wp: 0, sy: 0, sp: 0 }, headAngles = new THREE.Euler(0, 0, 0, 'YXZ');
+  const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const headLook = dt => {
+    const s = active.seated, c = active.camera;
+    if (!s || cam) { head.on = false; return; }
+    const e = headAngles.setFromQuaternion(c.quaternion, 'YXZ');
+    if (!head.on) { head.on = true; head.wy = head.sy = e.y; head.wp = head.sp = e.x; }
+    else { head.wy += wrapAngle(e.y - head.sy); head.wp += e.x - head.sp; }
+    const lim = s.layout.bed ? HEAD.bed : HEAD.seat, front = Math.atan2(-s.layout.facing.x, -s.layout.facing.z);
+    head.wy = front + Math.max(-lim.yaw, Math.min(lim.yaw, wrapAngle(head.wy - front)));
+    head.wp = Math.max(lim.down, Math.min(lim.up, head.wp));
+    const k = 1 - Math.exp(-Math.max(0, dt) * 14);
+    head.sy = wrapAngle(head.sy + wrapAngle(head.wy - head.sy) * k); head.sp += (head.wp - head.sp) * k;
+    c.quaternion.setFromEuler(headAngles.set(head.sp, head.sy, 0, 'YXZ')); c.updateMatrixWorld();
+  };
 
   const sit = item => {
     const s = active, c = s.camera, layout = seatLayout(THREE, item.nodes, item.entry, s.metre, c.position);
@@ -491,7 +511,7 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
   // ---- each frame while walking
   const update = (dt = 0.016, time = performance.now()) => {
     const s = active; if (!s) return false;
-    now = time; stepCamera(dt);
+    now = time; stepCamera(dt); headLook(dt);
     for (const d of s.doors) if (d.open !== d.goal) { d.open = d.goal > d.open ? Math.min(d.goal, d.open + dt / (Number(d.entry.seconds) || 0.8)) : Math.max(d.goal, d.open - dt / (Number(d.entry.seconds) || 0.8)); poseDoor(d); invalidate(); }
     for (const a of s.anims) { a.t = Math.min(1, a.t + dt / a.seconds); a.step(ease(a.t)); invalidate(); }
     s.anims = s.anims.filter(a => a.t < 1);
@@ -527,7 +547,7 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
 
   const end = () => {
     const s = active; if (!s) return;
-    cam = null;
+    cam = null; head.on = false;
     for (const [n, v] of s.saved) { n.position.copy(v.position); n.quaternion.copy(v.quaternion); n.scale.copy(v.scale); n.matrix.copy(v.matrix); for (const [c, a, w] of v.flags) { c.matrixAutoUpdate = a; c.matrixWorldAutoUpdate = w; } n.matrixWorldNeedsUpdate = true; n.updateMatrixWorld(true); }
     for (const [m, mat] of s.materials) { for (const x of [].concat(m.material)) if (x !== mat && !(Array.isArray(mat) && mat.includes(x))) x.dispose?.(); m.material = mat; }
     for (const item of s.lights) { for (const l of item.sources || []) { l.removeFromParent(); l.dispose?.(); } if (item.switchModel) { item.switchModel.removeFromParent(); item.switchModel.traverse(m => { if (m.isMesh) { m.geometry.dispose(); m.material.dispose(); } }); } }

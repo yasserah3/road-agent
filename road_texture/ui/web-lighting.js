@@ -119,6 +119,26 @@ export function cascadeSplits(near,far,count=CASCADES,lambda=.95){
  out[count-1]=far;return out;
 }
 export function cascadeChunk(THREE,count=CASCADES){return cascadeTransform(THREE.ShaderChunk.lights_fragment_begin,count);}
+// Which faces cast the sun's shadow (setSunShadowSides): a one-sided material its sun-facing faces (a
+// one-sided roof plane over an open shell shades the ground), a two-sided material both sides, so a
+// shell without wall thickness (a jar or cup drawn from both sides) lets no light through its far
+// wall. A two-sided surface lit from behind would then shadow itself, as its offset along the normal
+// points away from the sun: in the vertex step its offset is turned toward the sun (sunCascadeToward).
+const SHADOW_OFFSET_LINE='shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0 );';
+export function towardSunOffset(vertexShader,chunk,count=CASCADES){
+ if(!chunk.includes(SHADOW_OFFSET_LINE))return null;
+ const both=`#ifdef DOUBLE_SIDED
+			shadowWorldPosition = worldPosition + vec4( shadowWorldNormal * ( directionalLightShadows[ i ].shadowNormalBias * ( ( UNROLLED_LOOP_INDEX < ${count} && dot( shadowWorldNormal, sunCascadeToward ) < 0.0 ) ? - 1.0 : 1.0 ) ), 0 );
+			#else
+			${SHADOW_OFFSET_LINE}
+			#endif`;
+ const v=vertexShader.includes('#include <shadowmap_vertex>')?vertexShader.replace('#include <shadowmap_vertex>',chunk.replace(SHADOW_OFFSET_LINE,both))
+  :vertexShader.includes(SHADOW_OFFSET_LINE)?vertexShader.replace(SHADOW_OFFSET_LINE,both):null;
+ if(!v||!v.includes('#include <common>'))return null;
+ return v.replace('#include <common>','#include <common>\nuniform vec3 sunCascadeToward;');
+}
+export function sunShadowSide(THREE,material){return material.side===THREE.DoubleSide?THREE.DoubleSide:THREE.FrontSide;}
+export function setSunShadowSides(THREE,root){root.traverse(n=>{if(n.isMesh)for(const m of [].concat(n.material||[])){if(!m)continue;const s=sunShadowSide(THREE,m);if(m.shadowSide!==s)m.shadowSide=s;}});}
 // The cascade selection added to the lighting step: to three's chunk, or to a shader where another
 // hook (the 3D tab's road relief) has already expanded that chunk. Null when the markers are missing.
 export function cascadeTransform(chunk,count=CASCADES){
@@ -164,7 +184,8 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  const sizes=Array.from({length:count},(_,i)=>Math.min(maxSize,mapSize||(i===count-1&&big?4096:2048)));
  const group=new THREE.Group();group.name='Sun shadow cascades';scene.add(group);
  const lights=sizes.map(size=>{const l=new THREE.DirectionalLight(0xffffff,0);l.castShadow=true;l.shadow.mapSize.set(size,size);l.shadow.radius=Math.max(0,Number(shadowRadius)||0);l.shadow.autoUpdate=false;group.add(l,l.target);return l;});
- const far=new Float32Array(count),uniform={value:far},patched=new WeakSet();
+ const far=new Float32Array(count),uniform={value:far},toward={value:new THREE.Vector3(0,1,0)},patched=new WeakSet();
+ const offsetChunk=THREE.ShaderChunk.shadowmap_vertex;
  const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
  const last=lights.map(()=>''),wait=lights.map(()=>0),fits=lights.map(()=>null);let lastSun='';
  function patch(material){
@@ -181,6 +202,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    if(!f)return;   // unknown lighting code: the sun lights it without a shadow
    shader.uniforms.sunCascadeFar=uniform;shader.defines=shader.defines||{};shader.defines.SUN_CASCADES=count;
    shader.fragmentShader=f.replace('#include <common>','#include <common>\nuniform float sunCascadeFar[ '+count+' ];');
+   const v=towardSunOffset(shader.vertexShader,offsetChunk,count);if(v){shader.vertexShader=v;shader.uniforms.sunCascadeToward=toward;}
   };
   // Only the fragment shader changes: safe for objects drawn together (batch-draw.js), if what it wraps is.
   hook.rtaBatchSafe=!before||before===THREE.Material.prototype.onBeforeCompile||before.rtaBatchSafe===true;
@@ -226,6 +248,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
     // mesh of the scene (the 3D tab's ground disc is left out of the bounds).
    }
    if(Math.abs(f.y)>.9999)f.x+=1e-4;
+   toward.value.copy(f).negate();
    r.crossVectors(up,f.clone().negate()).normalize();u.crossVectors(f.clone().negate(),r);
    const sunKey=f.toArray().map(v=>v.toFixed(5)).join();
    // The scene's extent across the light, and the casters' nearest depth (towards the sun): a
@@ -342,7 +365,7 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  const sun=scene.children.find(o=>o.isDirectionalLight&&(o.castShadow||o.userData.sunCascades));
  if(!sun||options.off)return {tick(){return false;},invalidate(){}};
  if(options.static){scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});flatGroundCastsNoShadow(THREE,scene);return createStaticSunShadow(THREE,scene,renderer,camera,sun,options.static);}
- scene.traverse(n=>{for(const m of [].concat(n.material||[]))m.shadowSide=THREE.FrontSide;});
+ setSunShadowSides(THREE,scene);
  flatGroundCastsNoShadow(THREE,scene);
  if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null;}
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
