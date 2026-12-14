@@ -112,7 +112,7 @@ const TYPE_ITEMS = [
   ['interior', 'Interior'],
 ];
 
-export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DActive }) {
+export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DActive, walkSim = null }) {
   ensureMenuStyles();
   let menuEl = null;
   let subEl = null;
@@ -333,6 +333,10 @@ export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DAct
       items.push({ icon: '⬅', label: 'Left view', meta: 'Main Bldg', action: () => focusView('left', null) });
       items.push({ icon: '➡', label: 'Right view', meta: 'Main Bldg', action: () => focusView('right', null) });
     }
+
+    // the walk simulation (walk-sim.js): its start point where the menu opened, or play from it
+    const walkItems = walkSim?.(clientX, clientY) || [];
+    if (walkItems.length) items.push('---', ...walkItems);
 
     if (runPath) return runItem(items, runPath, hasSceneDoc && hasSelection);
 

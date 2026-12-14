@@ -76,6 +76,7 @@ import { openHtmlExportModal, applyHtmlExportCustomizations } from './html-expor
 import { cameraPath, recordVideo } from './web-video.js';
 import { upscaleCanvas } from './ai-upscale.js';
 import { createInterior, cutInterior } from './interior-runtime.js';
+import { createWalkSim } from './walk-sim.js';
 import { tracerUvSets } from './web-still-render.js';
 import { ASSET_KINDS, scatterArray, scatterAlongSpline, sampleSpline2D, createAssetLayer, recomputeLayerItems, flattenAssetLayers, lampDefinitionsForAssets } from './asset-scatter.js';
 
@@ -151,6 +152,7 @@ const dof = new DofPass();
 const DOF = { on: false, fstop: 2.8, focus: 'auto', distance: 25, lens: 0 };
 // View: straight verticals (kept in this browser, and exported with the scene)
 const VIEW = { vertical: false, sharp: true };
+let walkSim = null;   // the walk simulation from the scene's start point (walk-sim.js), made with the right-click menu below
 // a 4K still or a fly-through video being made (the live loop waits, the size is held)
 const CAPTURE = { busy: false, stop: false };
 try{ Object.assign(VIEW, JSON.parse(localStorage.getItem('rta.view3d.view') || '{}')); }catch(e){}
@@ -559,6 +561,7 @@ function walk(){
   floorGlow(now, dt);
   // floor view: interior objects above the cut floor are hidden
   if(world)cutInterior(THREE,world,floorView&&!floorView.walk&&floorView.floor?new THREE.Vector3(0,floorView.floor.elevation_m+floorView.floor.height_m,0).applyMatrix4(floorView.group.matrixWorld).y:null);
+  if(walkSim?.on){ walkSim.step(dt); return; }
   if(floorView?.walk){ walkUnit(dt); return; }
   if(![...keys].some(k => k !== 'shift')) return;
   if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
@@ -2357,7 +2360,8 @@ async function saveImage(){
     }
   }
   window.rtaLog?.('Rendering 3D frame…', 'proc', 'Capture');
-  draw();
+  walkSim?.quiet(true);
+  try{ draw(); } finally { walkSim?.quiet(false); }
   const w = renderer.domElement.width, h = renderer.domElement.height;
   window.rtaLog?.(`Encoding PNG (${w}×${h})…`, 'proc', 'Capture');
   renderer.domElement.toBlob(b => {
@@ -2431,7 +2435,7 @@ function draw(){
   try{ mirrorPass(); }catch(e){ lodBack?.(); unbatch(); throw e; }
   look.setSun(sun, camera);
   // straight verticals (View): drawn with the camera held level and the view shifted
-  const back = VIEW.vertical && !floorView?.walk ? levelCamera(THREE, camera) : null;
+  const back = VIEW.vertical && !floorView?.walk && !walkSim?.on ? levelCamera(THREE, camera) : null;
   try {
     // sharp when still (View): the resting view averaged over sub-pixel shifts (web-look.js)
     if(VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
@@ -3792,7 +3796,7 @@ function loop(){
   for(const t of waterTextures)t.offset.set(performance.now()*.000014,performance.now()*.000009);
   walk();
   { const now = performance.now(), dt = trafficAt ? Math.min(.1, (now - trafficAt) / 1000) : 0; trafficAt = now; if(!(photo && photo.on)) trafficPanel?.tick(dt); if(!PROBE.skip.clouds) clouds3D?.update(dt, camera, time === 'night' ? new THREE.Color(0x3a4a66) : time === 'golden' || time === 'dawn' ? new THREE.Color(0xffdfc4) : new THREE.Color(0xf6f9ff)); }
-  if(!(photo && photo.on) && !floorView?.walk) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
+  if(!(photo && photo.on) && !floorView?.walk && !walkSim?.on) controls.update();     // the photo's camera stays exactly put; a walk turns the camera itself
   reflectionProbeEditor?.tick();
   dotsTick();
   // foliage LOD and culling: every other frame while the view moves (a wider view margin then)
@@ -4797,6 +4801,7 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
   lookApi?.syncForContext?.(currentSkyContext());
 }));
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
+{const v=$('#viewFocusSel');if(v){v.checked=VIEW.focusSel!==false;v.addEventListener('change',()=>{VIEW.focusSel=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
@@ -4825,7 +4830,7 @@ window.view3dControl = { world: () => world, camera: () => camera, setTime: n =>
   wet: (wet, puddles, mirror = true) => { LIGHT.wet = wet; if(puddles != null) LIGHT.puddles = puddles; LIGHT.mirror = mirror; showLight(); applyWet(); }, draw: () => draw(), denoise: () => photo && photo.on ? denoisePhoto(Math.floor(photo.pt.samples)) : null,
   // for comparisons: the path tracer's light tree on or off (off: each light as likely)
   lightTree: on => { if(photo && photo.on){ photo.pt._pathTracer.material.lightTree.enabled = on ? 1 : 0; photo.pt.reset(); dropClean(); } },
-  capture: () => { draw(); return renderer.domElement.toDataURL('image/png'); }, look: lookApi,
+  capture: () => { walkSim?.quiet(true); try{ draw(); return renderer.domElement.toDataURL('image/png'); } finally { walkSim?.quiet(false); } }, look: lookApi,
   // what the view holds and how long a frame takes (ms, the median of n)
   stats: () => { let tris = 0, meshes = 0; if(world) world.traverse(o => { if(o.isMesh && o.visible){ meshes++;
     tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1); } });
@@ -5427,10 +5432,16 @@ function leaveUnit(fly=true){
 let interiorRT=null;
 function startInterior(v,u,room,item,eye,eyeW){
   const cfg=window.rtaSceneAPI?.current?.interior;if(!cfg||!scene)return;
-  interiorRT||=createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;},surfaces:()=>[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});
+  interiorRT||=newInteriorRT(cfg);
   interiorRT.setConfig(cfg);
   const toLocal=v.group.matrixWorld.clone().invert(),rooms=u?.rooms?.length?u.rooms:[room];
   interiorRT.begin({camera,metre:eyeW/eye,contains:p=>{const l=p.clone().applyMatrix4(toLocal);return l.y>item.elevation_m-.3&&l.y<item.elevation_m+item.height_m+.3&&rooms.some(r=>insidePolygon([l.x,l.z],r.points)&&!(r.holes||[]).some(h=>insidePolygon([l.x,l.z],h)));}});
+}
+function newInteriorRT(cfg){return createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;},surfaces:()=>walkSim?.on?[world]:[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});}
+// the walk simulation (walk-sim.js): the interior of the whole scene takes part, as in the HTML
+function playInterior(cam){
+  const cfg=window.rtaSceneAPI?.current?.interior;if(!cfg||!scene)return null;
+  interiorRT||=newInteriorRT(cfg);interiorRT.setConfig(cfg);interiorRT.begin({camera:cam,metre:1,contains:()=>true});return interiorRT;
 }
 addEventListener('keydown',e=>{if(floorView?.walk&&interiorRT?.walking&&e.key!=='Escape'&&!e.ctrlKey&&!e.metaKey&&interiorRT.key(e)){e.stopImmediatePropagation();}},true);
 function walkUnit(dt){
@@ -6004,6 +6015,7 @@ function syncDecalOutline(){
 }
 function renderBlenderSelectionOutline(){
  try{syncDecalOutline();}catch(e){console.warn('[decal outline]',e);}
+ try{walkSim?.draw();}catch(e){console.warn('[walk start]',e);}
  if(!renderer||!camera||!outlineMaskScene||!outlineMaskScene.children.length)return;
  for(const child of outlineMaskScene.children){
   const src=child.userData?._outlineSrc;
@@ -6086,12 +6098,60 @@ function releaseObjectsForDecals(){
  selectedFoliageEntry=null;
  if(had)importedSceneUI?.clearSelection?.();
  window.highlightSceneLayers?.([]);
+ scheduleFocus();
  hideInfoCard();
  window.syncSceneTransformGizmo?.();
 }
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
-window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;},setInterior(cfg){interiorRT?.setConfig(cfg);}};
+window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;},setInterior(cfg){interiorRT?.setConfig(cfg);},
+ // after an import (imported-scene-editor.js): the camera goes to the new objects, not a view of the whole scene
+ focusLayers(ids){const set=new Set((ids||[]).map(String)),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world,box=new THREE.Box3();root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});if(!box.isEmpty())focusBox(box,900);return !box.isEmpty();},
+ get walkSim(){return walkSim;}};
+// ----------------------------------------------------------------- focus on what is selected
+// Each new selection (objects or plants, picked in the view or in Scene layers, decals, the walk start)
+// brings the camera to it, as Unreal's F does: the same direction of view, near enough that it fills
+// most of the view, in 0.6 s. View "Focus on selection" (VIEW.focusSel) turns it off. Not while a gizmo
+// drags, just after a Shift+drag copy, in a floor view, the walk simulation, a photo or a capture.
+let focusKey='',focusQuiet=0,focusTimer=0,focusFlight=0;
+function focusBox(box,ms=600){
+ if(!box||box.isEmpty()||!camera||!controls)return;
+ const sphere=box.getBoundingSphere(new THREE.Sphere()),c=sphere.center.clone(),r=Math.max(.3,sphere.radius);
+ if(camera.isOrthographicCamera){frame(c,r);accDirty=true;return;}
+ const half=THREE.MathUtils.degToRad(camera.fov)/2,fit=Math.min(half,Math.atan(Math.tan(half)*camera.aspect));
+ const dist=Math.max(r/Math.sin(fit)*1.1,.8);   // (not from camera.near: far outside the scene the depth range makes it large)
+ const dir=camera.position.clone().sub(controls.target);if(dir.lengthSq()<1e-8)dir.set(.55,.45,.85);dir.normalize();
+ if(dir.y<.15){const flat=Math.hypot(dir.x,dir.z)||1;dir.set(dir.x/flat*.989,.15,dir.z/flat*.989);}   // from a little above, never from under it
+ const pos=c.clone().addScaledVector(dir,dist);
+ controls.maxDistance=Math.max(controls.maxDistance,dist*1.5);
+ const p0=camera.position.clone(),t0=controls.target.clone(),start=performance.now(),id=++focusFlight,still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const tick=now=>{if(id!==focusFlight||walkSim?.on)return;const k=still?1:Math.min(1,(now-start)/ms),e=k*k*k*(k*(k*6-15)+10);camera.position.lerpVectors(p0,pos,e);controls.target.lerpVectors(t0,c,e);controls.update();accDirty=true;if(k<1)requestAnimationFrame(tick);};
+ requestAnimationFrame(tick);
+}
+// a press in the view (orbit, a gizmo, a new pick) or the wheel stops a focus flight on its way
+addEventListener('pointerdown',e=>{if(e.target===renderer?.domElement)focusFlight++;},true);
+addEventListener('wheel',e=>{if(e.target===renderer?.domElement)focusFlight++;},{capture:true,passive:true});
+function selectionNow(){
+ const ids=(importedSceneUI?.selectedIds?.length?importedSceneUI.selectedIds:(importedSceneUI?.selected?[importedSceneUI.selected]:[])).map(String);
+ const entries=new Set(selectedFoliageEntry?[selectedFoliageEntry]:[]),sceneDoc=activeSceneDoc();
+ for(const f of ids)if(f.startsWith('foliage:')){const grp=(sceneDoc?.foliage||[]).find(g=>'foliage:'+g.id===f),e=grp&&plants?.fieldByObjectId?.(grp.object_id);if(e)entries.add(e);}
+ const decals=decals3D?.selectionKey?.()||'';
+ return {ids,entries,key:[...ids].sort().join('|')+(selectedFoliageEntry?'|plant:'+(selectedFoliageEntry.object_id??selectedFoliageEntry.template?.uuid??'1'):'')+(decals?'|decals:'+decals:'')};
+}
+function scheduleFocus(){clearTimeout(focusTimer);focusTimer=setTimeout(focusSelectionNow,0);}
+function focusSelectionNow(){
+ const s=selectionNow();if(s.key===focusKey)return;focusKey=s.key;
+ if(!s.key)return;
+ walkSim?.deselect();                                              // something else is selected now
+ if(VIEW.focusSel===false||!renderer||!world||!is3DTabActive())return;
+ if(performance.now()<focusQuiet||window.isAnyTransformGizmoDragging?.()||walkSim?.on||walkSim?.dragging||floorView||(photo&&photo.on)||CAPTURE.busy||webExporting)return;
+ const box=new THREE.Box3(),set=new Set(s.ids.filter(x=>!x.startsWith('foliage:'))),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ if(set.size)root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});
+ for(const e of s.entries){const b=plants?.fieldWorldBounds?.(e);if(b&&!b.isEmpty())box.union(b);}
+ const d=decals3D?.selectionBounds?.();if(d&&!d.isEmpty())box.union(d);
+ focusBox(box);
+}
 window.highlightSceneLayers=(ids=[])=>{
+ scheduleFocus();
  if(Array.isArray(ids)&&ids.length&&decals3D?.hasSelection?.())decals3D.clearSelection();
  if(selectionHighlightGroup){
   selectionHighlightGroup.traverse(c=>{if(c.userData?._disposeGeo)c.geometry?.dispose();});
@@ -6318,6 +6378,7 @@ function ensureSceneTransformControls(){
      }
     }
     if(createdIds.length){
+     focusQuiet=performance.now()+400;   // the copies are selected where the drag left them: the camera stays
      importedSceneUI.selectIds?.(createdIds);
      window.highlightSceneLayers?.(createdIds);
      note(`${isInstance?'Instanced':'Duplicated'} ${createdIds.length} object(s).`);
@@ -6460,6 +6521,7 @@ window.setSceneTransformMode=mode=>{
  window.syncSceneTransformBtn?.(sceneTransformMode);
  decals3D?.setGizmoMode?.(sceneTransformMode);
  window.syncSceneTransformGizmo();
+ if(walkSim?.selected)walkSim.syncGizmo();
 };
 
 const ensureSelectOverlay=()=>{
@@ -6805,11 +6867,29 @@ addEventListener('keydown',e=>{
   importedSceneUI.restoreLastDeleted();
  }
 });
+walkSim=createWalkSim(THREE,{
+ TransformControls,host,
+ renderer:()=>renderer,camera:()=>camera,controls:()=>controls,world:()=>world,
+ colliders:()=>[...new Set([world,roadShown()?roadObjects?.root:null].filter(Boolean))],
+ doc:()=>importedSceneUI?.current||null,
+ note:(text,warn)=>note(text,warn),invalidate:()=>{accDirty=true;},
+ hidden:()=>!!((photo&&photo.on)||CAPTURE.busy||webExporting||!is3DTabActive()),
+ floorView:()=>floorView,
+ transformMode:()=>sceneTransformMode,
+ otherGizmo:()=>!!(sceneTransformControls&&(sceneTransformControls.dragging||sceneTransformControls.axis!==null)),
+ clearSelection:()=>{selectedFoliageEntry=null;importedSceneUI?.clearSelection?.();if(decals3D?.hasSelection?.())decals3D.clearSelection();window.highlightSceneLayers?.([]);hideInfoCard();window.syncSceneTransformGizmo?.();},
+ onSelect:m=>{if(VIEW.focusSel!==false)focusBox(new THREE.Box3().setFromCenterAndSize(m.position.clone().add(new THREE.Vector3(0,.85,0)),new THREE.Vector3(.8,1.75,.8)));},
+ beforePlay:()=>{focusFlight++;keys.clear();hideInfoCard();selectedFoliageEntry=null;importedSceneUI?.clearSelection?.();if(decals3D?.hasSelection?.())decals3D.clearSelection();window.highlightSceneLayers?.([]);window.syncSceneTransformGizmo?.();},
+ interior:{start:cam=>playInterior(cam),stop:()=>interiorRT?.end()},
+ index:()=>indexScene()
+});
+window.rta3DWalkSim=walkSim;
 window.rtaViewportContextMenu=setupViewportContextMenu({
  host:document.querySelector('#view3d')||document.querySelector('#pane-view3d'),
  getSceneAPI:()=>importedSceneUI,
  focusView:(view,ids)=>window.focus3DCameraView?.(view,ids),
- is3DActive:is3DTabActive
+ is3DActive:is3DTabActive,
+ walkSim:(x,y)=>walkSim.menuItems(x,y)
 });
 
 // Camera clip controls. In Auto the fields show the values in use, so they can be copied into Manual.
