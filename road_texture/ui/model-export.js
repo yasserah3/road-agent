@@ -441,13 +441,13 @@ export function createModelExport(THREE, opt) {
           </dl>
           <p class="rta-mex-sub" data-sub></p>
         </div>
-        <div class="rta-mex-foot"><p class="rta-mex-status" data-status role="status" aria-live="polite"></p><button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-go disabled>Export</button></div>
+        <div class="rta-mex-foot"><p class="rta-mex-status" data-status role="status" aria-live="polite"></p><button type="button" data-cancel>Cancel</button><button type="button" data-reveal hidden>Show in folder</button><button type="button" class="primary" data-go disabled>Export</button></div>
       </div>`;
     document.body.append(sheet);
     const q = s => sheet.querySelector(s);
     els = {title: q('#rtaMexTitle'), fnote: q('[data-fnote]'), name: q('[data-name]'), ext: q('[data-ext]'), folder: q('[data-folder]'),
            browse: q('[data-browse]'), path: q('[data-path]'), objects: q('[data-objects]'), polys: q('[data-polys]'), tris: q('[data-tris]'),
-           sub: q('[data-sub]'), status: q('[data-status]'), cancel: q('[data-cancel]'), go: q('[data-go]'), fmts: [...sheet.querySelectorAll('[data-fmt]')]};
+           sub: q('[data-sub]'), status: q('[data-status]'), cancel: q('[data-cancel]'), reveal: q('[data-reveal]'), go: q('[data-go]'), fmts: [...sheet.querySelectorAll('[data-fmt]')]};
     els.fmts.forEach((b, i) => {
       b.onclick = () => setFormat(b.dataset.fmt);
       b.onkeydown = e => {
@@ -461,6 +461,7 @@ export function createModelExport(THREE, opt) {
     els.name.oninput = els.folder.oninput = () => { state.done = null; recheck(); };
     els.name.onkeydown = els.folder.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
     els.browse.onclick = browse;
+    els.reveal.onclick = reveal;
     els.cancel.onclick = () => close();
     q('[data-x]').onclick = () => close();
     els.go.onclick = () => (state?.done ? close() : go());
@@ -560,6 +561,7 @@ export function createModelExport(THREE, opt) {
     els.go.disabled = busy || (!state.done && (!state.ok || !state.ctx.uses.size));
     els.go.textContent = state.done ? 'Close' : 'Export';
     els.cancel.hidden = !!state.done;
+    els.reveal.hidden = !(state.done && settings?.browse);
     els.cancel.disabled = busy;
     els.browse.disabled = busy;
     els.name.disabled = els.folder.disabled = busy;
@@ -579,6 +581,15 @@ export function createModelExport(THREE, opt) {
       status('');
     } catch (e) { status(e.message, 'bad'); }
     if (state) { state.busy = null; syncButtons(); recheck(); els.name.focus(); }
+  }
+
+  async function reveal() {
+    if (!state?.done) return;
+    try {
+      const r = await fetch('/api/model-export/reveal', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: state.done.path})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.detail || 'The folder could not be opened.');
+    } catch (e) { status(e.message, 'bad'); }
   }
 
   async function go() {
@@ -608,7 +619,7 @@ export function createModelExport(THREE, opt) {
       if (!state) return;
       state.done = d;
       const pics = d.pictures ? ` and ${d.pictures} ${d.pictures === 1 ? 'picture' : 'pictures'}` : '';
-      status(`Saved ${d.name} (${mb(d.bytes)})${pics} in ${d.folder}.`, 'ok');
+      status(`Saved ${d.name} (${mb(d.bytes)})${pics} in ${d.folder}`, 'ok');
       opt.note?.(`Exported ${d.path}`);
     } catch (e) {
       console.error('Model export:', e);
