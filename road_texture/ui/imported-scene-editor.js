@@ -1233,6 +1233,29 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const created=await duplicateSelectedItems(offset,opts);
   return created.length;
  }
+ // Cast shadow (right-click on selected objects): they throw a shadow or not, and still receive shadows. Saved
+ // with the scene (cast_shadow false), kept in the HTML export, one Ctrl+Z step.
+ async function setSelectedCastShadow(on,only=null){
+  if(!current?.id)return 0;
+  const ids=only||layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
+  if(!only&&!ids.length&&selectedLayer&&!String(selectedLayer).startsWith('foliage:'))ids.push(selectedLayer);
+  const sid=current.id,changed=[];
+  for(const lid of ids){
+   const lyr=(current.layers||[]).find(l=>l.id===lid);
+   if(!lyr||(lyr.cast_shadow!==false)===!!on)continue;
+   lyr.cast_shadow=!!on;
+   const it=(current.items||[]).find(i=>i.id===lid);if(it)it.cast_shadow=!!on;
+   changed.push(lid);
+  }
+  if(!changed.length)return 0;
+  window.applySceneLayerShadows?.(current);
+  if(!only)window.__rtaUndo?.push?.(()=>{if(current?.id===sid)setSelectedCastShadow(!on,changed);},{tag:'cast-shadow',sceneId:sid});
+  const n=changed.length,what=n===1?'1 object':n+' objects';
+  status(on?`Shadow back on for ${what}.`:`${what} no longer cast${n===1?'s':''} a shadow (Ctrl+Z to undo).`);
+  try{const res=await post('/api/imported-scenes/'+sid+'/layers/batch',{ids:changed,patch:{cast_shadow:!!on}});if(res?.revision&&current?.id===sid)current.revision=res.revision;}
+  catch(e){status('Shadow setting not saved: '+e.message);onError(e.message);}
+  return n;
+ }
  async function mirrorSelected(axis='x'){
   if(!current?.id)return 0;
   const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));
@@ -1310,7 +1333,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
   matchLayersByType,matchLayersByGroup,refreshLayerWindow:()=>layerWindow.refresh?.(),
   selectAll,invertSelection,selectByType,selectByGroup,
-  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,makeSelectedUnique,uniqueCandidates,batchDelete,mirrorSelected,deleteByType,deleteByGroup,openEditorForSelected,
+  moveSelectedToGroup,changeSelectedType,batchRename,duplicateSelected,duplicateSelectedItems,makeSelectedUnique,uniqueCandidates,batchDelete,mirrorSelected,setSelectedCastShadow,deleteByType,deleteByGroup,openEditorForSelected,
   OBJECT_GROUPS,roleNames,normType,defaultGroup,groupLabel,
   get selected(){return selectedLayer;},
   get selectedIds(){return layerWindow.getSelectedIds();},
