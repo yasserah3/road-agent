@@ -593,10 +593,23 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
   const kindOf = ref => { for (const k of KINDS) { const e = entries(k).find(x => (x.objects || []).includes(ref)); if (e) return { kind: k, entry: e }; } return null; };
   // the rows: each interior layer, and the named objects inside it (a node without a name passes its
   // children up; a layer that holds one object only shows no children)
+  // a mesh with several materials comes from the file as a group of meshes, one per material, named
+  // Name, Name_1, Name_2… with no place of their own (three's glTF loader): one object, so its parts get
+  // no rows, unless a part was given a kind before
+  const isPart = c => c.isMesh && !c.children.length && c.position.lengthSq() < 1e-12 && Math.abs(c.quaternion.w) > 1 - 1e-9 && Math.abs(c.scale.x - 1) + Math.abs(c.scale.y - 1) + Math.abs(c.scale.z - 1) < 1e-9;
+  const materialParts = (node, base) => {
+    const ch = node.children.filter(c => !c.userData?.interiorMark && !c.userData?.rtaOverlay && !c.userData?.road_object);
+    if (ch.length < 2 || !ch.every(isPart)) return false;
+    const stem = String(ch[0].name || '').replace(/_\d+$/, '');
+    if (!stem || ch.some(c => String(c.name || '').replace(/_\d+$/, '') !== stem)) return false;
+    if (new Set(ch.map(c => c.material)).size !== ch.length) return false;
+    return !ch.some(c => kindOf(base + '/' + c.name));
+  };
   const treeRows = () => {
     const map = nodes(), rows = [];
     const kidsOf = (node, base, depth) => {
       const out = [];
+      if (materialParts(node, base)) return out;
       for (const c of node.children) {
         if (c.userData?.interiorMark || c.userData?.rtaOverlay || c.userData?.road_object) continue;
         if (!c.name) { out.push(...kidsOf(c, base, depth)); continue; }
@@ -677,13 +690,13 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
     } catch (err) { status('Could not add the objects: ' + (err?.message || err), true); }
     finally { if (b) { b.disabled = false; delete b.dataset.busy; } syncAdd($('[data-props]')); }
   };
-  const selectRows = (ref, add, range) => {
+  const selectRows = (ref, add, range, toggle) => {
     const order = [...host.querySelectorAll('.ie-tr')].map(r => r.dataset.ref);
     if (range && treeSel.size) {
       const last = [...treeSel].pop(), a = order.indexOf(last), b = order.indexOf(ref);
       if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) treeSel.add(order[i]);
     } else if (add) { if (treeSel.has(ref)) treeSel.delete(ref); else treeSel.add(ref); }
-    else treeSel = new Set([ref]);
+    else treeSel = ref == null || (toggle && treeSel.size === 1 && treeSel.has(ref)) ? new Set() : new Set([ref]);
     for (const r of host.querySelectorAll('.ie-tr')) r.setAttribute('aria-selected', String(treeSel.has(r.dataset.ref)));
     vp?.paint();
   };
@@ -716,9 +729,12 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
   const wireTree = box => {
     const tree = box.querySelector('[data-tree]');
     tree.addEventListener('click', ev => {
-      const row = ev.target.closest('.ie-tr'); if (!row || ev.target.closest('select')) return;
+      const row = ev.target.closest('.ie-tr');
+      if (!row) { if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey && treeSel.size) selectRows(null, false, false, true); return; }   // an empty place: nothing chosen
+      if (ev.target.closest('select')) return;
       if (ev.target.closest('[data-twist]')) { treeOpen.set(row.dataset.ref, row.getAttribute('aria-expanded') !== 'true'); objectsPage(box); return; }
-      selectRows(row.dataset.ref, ev.ctrlKey || ev.metaKey, ev.shiftKey);
+      if (ev.detail > 1) return;                                     // the second click of a double click (it frames the row)
+      selectRows(row.dataset.ref, ev.ctrlKey || ev.metaKey, ev.shiftKey, true);   // a click on the only chosen row unchooses it
     });
     tree.addEventListener('dblclick', ev => { const row = ev.target.closest('.ie-tr'); if (row && !ev.target.closest('select,[data-twist]')) vp?.frame([row.dataset.ref]); });
     tree.addEventListener('keydown', ev => {
@@ -765,7 +781,14 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
     const root = new THREE.Group(); scene.add(root);
     const controls = new OrbitControls(camera, canvas); controls.enableDamping = false; controls.screenSpacePanning = true;
     let copies = [], byRef = new Map(), grid = null, frame = 0;
-    const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, camera); }); };
+    const all = new THREE.Sphere(new THREE.Vector3(), 1);
+    // near and far from where the camera is now: everything (objects and grid) fits at any zoom
+    const planes = () => {
+      const d = camera.position.distanceTo(all.center), t = camera.position.distanceTo(controls.target);
+      const far = Math.max(d + all.radius * 1.2, t * 2, 1), near = THREE.MathUtils.clamp(t / 200, 0.001, far / 1000);
+      if (camera.near !== near || camera.far !== far) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
+    };
+    const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; planes(); renderer.render(scene, camera); }); };
     controls.addEventListener('change', draw);
     const look = src => {
       const one = s => {
@@ -796,7 +819,8 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
       }
       const box = new THREE.Box3(); for (const c of copies) box.expandByObject(c);
       if (grid) { grid.removeFromParent(); grid.geometry.dispose(); grid.material.dispose(); grid = null; }
-      if (!box.isEmpty()) { const s = box.getSize(new THREE.Vector3()), size = Math.max(1, Math.ceil(Math.max(s.x, s.z) * 1.4)); grid = new THREE.GridHelper(size, Math.min(60, size * 2), '#3a4048', '#2a2f35'); grid.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2); scene.add(grid); }
+      if (!box.isEmpty()) { const s = box.getSize(new THREE.Vector3()), size = Math.max(1, Math.ceil(Math.max(s.x, s.z) * 1.4)); grid = new THREE.GridHelper(size, Math.min(60, size * 2), '#3a4048', '#2a2f35'); grid.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2); scene.add(grid); box.expandByObject(grid); }
+      if (box.isEmpty()) all.set(new THREE.Vector3(), 1); else box.getBoundingSphere(all);
       api.paint();
     };
     const fitTo = list => {
@@ -806,7 +830,7 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
       const dir = camera.position.clone().sub(controls.target); if (dir.lengthSq() < 1e-6 || !list.length) dir.set(1, 0.8, 1.2);
       dir.normalize(); if (dir.y < 0.25) { dir.y = 0.25; dir.normalize(); }
       controls.target.copy(centre); camera.position.copy(centre).addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05);
-      camera.near = Math.max(0.005, r / 200); camera.far = r * 60; camera.updateProjectionMatrix(); controls.update(); draw();
+      controls.update(); draw();
     };
     const api = {
       canvas,
@@ -840,7 +864,7 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
       down = null; const r = canvas.getBoundingClientRect();
       ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
       const hit = ray.intersectObjects(copies, false)[0], ref = hit?.object.userData.refs[0];
-      if (!ref) { if (!ev.ctrlKey && !ev.metaKey) { treeSel = new Set(); for (const row of host.querySelectorAll('.ie-tr')) row.setAttribute('aria-selected', 'false'); api.paint(); } return; }
+      if (!ref) { if (!ev.ctrlKey && !ev.metaKey && !ev.shiftKey && treeSel.size) selectRows(null, false, false, true); return; }   // empty place: nothing chosen
       // show the row: open the groups above it
       const parts = ref.split('/'); let opened = false;
       for (let i = 1; i < parts.length; i++) { const up = parts.slice(0, i).join('/'); if (treeOpen.get(up) === false) { treeOpen.set(up, true); opened = true; } }
