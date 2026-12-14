@@ -65,6 +65,30 @@ covering a point just inside that corner (same plane, facing the same way), so a
 cut or simplified copy still takes the bake; vertices where two charts meet are split. An object
 renamed by the floor view (an Auto unit) is found by its box.
 
+## Version 2: units, lamp layers and shadow cards
+
+The plugin's **Light in layers (HDR)** map (see the plugin's README) writes a version 2 file. Road
+Agent reads versions 1 and 2.
+
+- **The light adds up.** What the screen shows is
+  `colour × (base light + the light of each lamp that is on) × ambient occlusion`. Light is
+  stored in HDR (Radiance RGBE, decoded in the browser to half floats), so the sum is exact, and a
+  lamp's layer is never clipped.
+- **Units.** The file's units are matched to the building's units by where each unit's centre
+  stands, else by name. The check's report lists them.
+- **Lamps.** Each lamp has a layer on its objects. In a walk, the Interior setup's lights switch
+  the baked layer: a light group that holds one of a baked lamp's objects (found by name) shows
+  or hides that lamp's layer, and its live light stays off. Lights that are not baked still switch a live light, as
+  before. A switch fades over 0.3 s.
+- **Material maps.** With glossiness, roughness, metalness or normal maps, the baked material
+  also reflects the surroundings. It still takes no live light. Opacity becomes cut-outs.
+  Specular maps are stored but not shown yet.
+- **Movable objects.** They were baked apart: the room has no shadow of them. Each one's shadow
+  card is laid under it (multiplied onto what is below) and moves with it when it is picked up in
+  the walk.
+- **Report.** The upload's report also lists units, lamps (and those whose objects are not in the
+  building), movable objects with cards, and the plugin's first warnings.
+
 ## Files and cache
 
 - **Workspace:** each building's files are kept in `<workspace>/baked-ert/<object id>/`: one
@@ -100,8 +124,16 @@ renamed by the floor view (an Auto unit) is found by its box.
   - carrying bake UVs onto a differently triangulated mesh (every corner checked);
   - baked materials;
   - the controller: by names, by box, a unit's objects only, restore.
+- `tests/baked_ert_test.py` (version 2): version 1 files still read; units, lamps, layers and
+  shadow cards round-trip; broken links refused (`tests/fixtures/layered-floor.ert`).
+- `tests/baked-ert.test.mjs` (version 2): Radiance HDR decoding (flat and run-length) and the sum
+  of layers; switching a lamp with the fade; the shadow card under a movable object; a material
+  that is not ours is left alone on restore.
 - `tests/ert_plugin_test.py`:
   - the plugin's floors model and renderer table;
+  - units, lamp links (child, group, name), the plan of renders, a bake that crashed going on
+    from its last render, the background bake's progress file, and the bake window's scene
+    summary;
   - a whole floor bake against a stand-in for 3ds Max's Python, whose file the server's check
     accepts;
   - the window's flow with a stand-in host (when PySide6 is installed).
@@ -112,5 +144,8 @@ renamed by the floor view (an Auto unit) is found by its box.
   - closing the floor view turns it all off.
 
   This held in the 3D tab and in the exported HTML.
-- **Not checked here:** the plugin inside 3ds Max itself (no 3ds Max in this environment), and the
+- **In the browser, version 2:** a lamp's layer switched on brightens the wall by exactly its
+  baked light (WebGL, half-float maps), and the shiny variant draws.
+- **Not checked here:** the plugin inside 3ds Max itself, including the V-Ray and Corona names
+  used for the new maps and limits (each is tried and skipped when missing) (no 3ds Max in this environment), and the
   HTML cache folder, which needs a person to choose the folder in Chrome or Edge.

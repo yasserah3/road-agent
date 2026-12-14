@@ -35,6 +35,20 @@ export function nodesById(root) {
   return out;
 }
 
+// An interior object: a layer by its copy id, or an object inside a layer by the layer id and the
+// names of the nodes down to it ("<copy id>/<name>/<name>"; nodes without a name are passed through).
+export function nodeOf(map, ref) {
+  const s = String(ref ?? ''), at = s.indexOf('/');
+  if (at < 0) return map.get(s) || null;
+  let node = map.get(s.slice(0, at));
+  for (const name of s.slice(at + 1).split('/')) {
+    if (!node) return null;
+    let hit = null; node.traverse(c => { if (!hit && c !== node && c.name === name) hit = c; });
+    node = hit;
+  }
+  return node;
+}
+
 const meshesOf = nodes => { const out = []; for (const n of nodes) n.traverse(m => { if (m.isMesh && m.visible !== false) out.push(m); }); return out; };
 function boxOf(THREE, nodes) {
   const box = new THREE.Box3();
@@ -190,7 +204,9 @@ const STYLE = `.rta-int-hud{position:absolute;inset:0;pointer-events:none;z-inde
 .rta-int-prompt button.bad{color:#fca5a5;border-color:rgba(248,113,113,.45);cursor:default}
 .rta-int-prompt kbd{min-width:26px;height:26px;padding:0 7px;display:inline-grid;place-items:center;border-radius:7px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-bottom-width:2px;font:600 12px/1 Inter,system-ui,sans-serif;color:var(--rta-int-accent,#34f5c5)}`;
 
-export function createInterior(THREE, { root, config, overlay = null, invalidate = () => {}, surfaces = () => [], accent = '#34f5c5' }) {
+// bakedLamp(names, on) -> true when light baked in 3ds Max (ui/web-baked.js) has a layer for that lamp:
+// then switching it shows or hides that layer, and its real light stays dark.
+export function createInterior(THREE, { root, config, overlay = null, invalidate = () => {}, surfaces = () => [], accent = '#34f5c5', bakedLamp = null }) {
   let setup = config || {}, nodes = nodesById(root), active = null, hud = null, now = 0, lastLook = -1;
   const ray = new THREE.Raycaster(), tmp = new THREE.Vector3(), centre = new THREE.Vector2(0, 0);
 
@@ -227,7 +243,7 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
     root.traverse(n => { const info = n.userData?.road_object; if (info?.copy_id && info.scene_role === 'interior' && n.visible !== false) { const c = boxOf(THREE, [n]).getCenter(new THREE.Vector3()); if (contains(c)) state.unitObjects.push(n); } });
     for (const kind of KINDS) for (const entry of setup[kind] || []) {
       if (entry.enabled === false) continue;
-      const own = (entry.objects || []).map(id => nodes.get(id)).filter(Boolean);
+      const own = (entry.objects || []).map(id => nodeOf(nodes, id)).filter(Boolean);
       const wall = kind === 'lights' && entry.control === 'switch' ? switchWorld(THREE, root, entry.switch) : null;
       if (!own.length && !wall) continue;
       const box = own.length ? boxOf(THREE, own) : null, where = box ? box.getCenter(new THREE.Vector3()) : wall.position;
@@ -279,7 +295,8 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
     // the lamp's glowing parts: the materials named like a bulb or shade, else all of them (copies,
     // so other objects sharing a material do not glow)
     const glowing = item.meshes.filter(m => [].concat(m.material || []).some(x => /bulb|light|lamp|shade|glow|emiss|neon|led/i.test(x?.name || '')));
-    item.glowMeshes = glowing.length ? glowing : item.meshes;
+    // (not those showing light baked in 3ds Max: their lamp's layer is their light)
+    item.glowMeshes = (glowing.length ? glowing : item.meshes).filter(m => ![].concat(m.material || []).some(x => x?.userData?.rtaBaked));
     for (const m of item.glowMeshes) {
       if (!active.materials.has(m)) active.materials.set(m, m.material);
       m.material = Array.isArray(m.material) ? m.material.map(x => x.clone()) : m.material.clone();
@@ -291,9 +308,11 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
     }
     applyLight(item);
   };
+  const namesOf = nodes => { const out = []; for (const n of nodes) n.traverse(c => { for (const v of [c.name, c.userData?.name]) if (v) out.push(v); }); return out; };
   const applyLight = item => {
     const e = item.entry, colour = new THREE.Color(e.colour || '#ffd9a8');
-    for (const l of item.sources) { l.intensity = item.on ? (Number(e.intensity) || 0) * active.metre * active.metre : 0; l.color.copy(colour); }
+    const baked = !!(bakedLamp && item.nodes.length && bakedLamp(namesOf(item.nodes), item.on) === true);
+    for (const l of item.sources) { l.intensity = item.on && !baked ? (Number(e.intensity) || 0) * active.metre * active.metre : 0; l.color.copy(colour); }
     for (const m of item.glowMeshes) for (const x of [].concat(m.material)) {
       if (!x || !('emissive' in x)) continue;
       x.emissive.copy(item.on ? colour : new THREE.Color(0)); x.emissiveIntensity = item.on ? Number(e.glow) || 0 : 1;
@@ -519,6 +538,8 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
 
   return {
     begin, end, update, key, blocks,
+    // the baked light arrived after the walk began: the lamps take their baked layers
+    relight() { if (active) for (const item of active.lights) applyLight(item); },
     // floor view: hides the interior objects above the cut (null shows them again)
     cut: y => cutInterior(THREE, root, y),
     // the walk does not move the camera while it sits, stands up or sits down

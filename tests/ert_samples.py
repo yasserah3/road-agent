@@ -122,3 +122,33 @@ def glb_meshes(path, names=None):
         positions = (np.column_stack([mesh.vertices, np.ones(len(mesh.vertices))]) @ np.asarray(transform).T)[:, :3]
         out.append((node, positions, np.asarray(mesh.faces)))
     return out
+
+
+def rgbe(width, height, value):
+    """A flat Radiance HDR image of one grey value (linear)."""
+    m, e = math.frexp(value)
+    return b'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %d +X %d\n' % (height, width) + bytes([int(m * 256)] * 3 + [e + 128]) * (width * height)
+
+
+def layered_sample():
+    """A version 2 file: a wall and a chair in flat "u1", lit by a base light (0.5) and the lamp
+    "L1" (its layer: 1.0, half the size), off as baked; the chair is movable, with a shadow card."""
+    import trimesh
+    from PIL import Image
+    w = ERT.Writer({'number': 1, 'name': 'Ground floor'})
+    w.add_unit('u1', 'Flat A', [[-2, 0, -1], [2, 3, 1]])
+    w.add_lamp('L1', 'Lamp', 'u1', ['Lamp'], ['VRayLight001'], False, 'child')
+    card = io.BytesIO()
+    Image.new('L', (8, 8), 128).save(card, 'PNG')
+    for name, size, at, extra in (('Wall 01', [4, 3, .2], [0, 1.5, 0], {}),
+                                  ('Chair', [.5, .9, .5], [1, .45, .5], {'movable': True, 'shadow': (card.getvalue(), [[.5, 0, 0], [1.5, 0, 0], [1.5, 0, 1], [.5, 0, 1]])})):
+        b = trimesh.creation.box(size)
+        b.apply_translation(at)
+        v, f = np.asarray(b.vertices), np.asarray(b.faces)
+        uv, _ = charts(v, f)
+        w.add_object(name, 'interiors', v[f].reshape(-1).tolist(), uv.reshape(-1).tolist(), {'light': rgbe(8, 8, .5)}, unit='u1', layers={'L1': rgbe(4, 4, 1.0)}, **extra)
+    return w.to_bytes()
+
+
+if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'layered':
+    Path(sys.argv[2]).write_bytes(layered_sample())

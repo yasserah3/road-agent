@@ -468,7 +468,7 @@ export function setupWebFloors({unpackScene=async json=>json,THREE,OrbitControls
     if(!walk){baked.apply({objectId:info.object_id,floor:chosen.number,root:chosen.root,frame});return;}
     const pts=(unit?.rooms||[]).flatMap(r=>r.points||[]);if(!pts.length)return;
     const lo=[Math.min(...pts.map(p=>p[0])),Math.min(...pts.map(p=>p[1]))],hi=[Math.max(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[1]))],y0=chosen.elevation_m,y1=chosen.elevation_m+chosen.height_m;
-    baked.apply({objectId:info.object_id,floor:chosen.number,root:roots.map(([r])=>r),frame,within:b=>b.max.x>lo[0]+.05&&b.min.x<hi[0]-.05&&b.max.z>lo[1]+.05&&b.min.z<hi[1]-.05&&b.max.y>y0+.05&&b.min.y<y1-.05});
+    baked.apply({objectId:info.object_id,floor:chosen.number,root:roots.map(([r])=>r),frame,within:b=>b.max.x>lo[0]+.05&&b.min.x<hi[0]-.05&&b.max.z>lo[1]+.05&&b.min.z<hi[1]-.05&&b.max.y>y0+.05&&b.min.y<y1-.05}).then(()=>interior?.relight?.()).catch(()=>{});
   };
   const enterUnit=async(pin=null)=>{
     if(!unit||moving||walking)return;

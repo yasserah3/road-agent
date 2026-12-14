@@ -20,9 +20,9 @@
       ['Review', [/^Review/]]],
       right: [['Result', [/^Mask/, /^Layers/, /^Inspector/]]]},
     'pane-view3d': {left: [
-      ['Scene', [/^Independent imported scene/, /^3D scene/, /^Assets/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Traffic/]],
-      ['Light & sky', [/^Sky/, /^Time of day/, /^Weather/, /^Light/, /^Baked light/, /^Reflection/, /^Look/]],
-      ['View & render', [/^View/, /^Ground plane/, /^Photo render/]],
+      ['Scene', [/^Independent imported scene/, /^3D scene/, /^Assets/, /^Scene assets/, /^Linked HTML/, /^Layout surfaces/, /^Plants/, /^Parallax/, /^Decals/, /^Traffic/, /^Project levels/]],
+      ['Light & sky', [/^Sky/, /^Time of day/, /^Weather/, /^Light/, /^Baked light/, /^Baked ERT/, /^Reflection/, /^Look/]],
+      ['View & render', [/^View/, /^Ground plane/, /^Render/, /^Photo render/]],
       ['Export', [/^Export$/]]]},
     'pane-memory': {left: [['Memory', [/^Libraries/, /^Memory/]]]},
   };
@@ -113,6 +113,58 @@
     }
     groupCounts();
   }
+  // ---- filter, as in Unreal's Details panel: small buttons over the column (All and one per group);
+  // a group's button shows only that group's panels. Remembered per column. The column's search
+  // box still looks through every group, and smart search switches to the group of what it opens.
+  const FILTERS = {'pane-view3d': ['left']};
+  const SHORT = {'Light & sky': 'Light', 'View & render': 'View'};
+  const FILTER_KEY = 'rta.sections.filter.v1';
+  let filterSaved = {};
+  try { filterSaved = JSON.parse(localStorage.getItem(FILTER_KEY) || '{}') || {}; } catch (_) { filterSaved = {}; }
+  const filterKey = col => (col.closest('.tabpane')?.id || '') + '|' + (col.classList.contains('left') ? 'left' : 'right');
+  function setFilter(col, name, remember) {
+    col.dataset.rtaFilter = name;
+    col.classList.toggle('rta-filtering', name !== 'All');
+    for (const n of col.querySelectorAll(':scope > .panel, :scope > .rta-group')) {
+      const group = n.classList.contains('rta-group') ? n.dataset.name : n.dataset.rtaGroup;
+      const off = name !== 'All' && group !== name;
+      if (n.classList.contains('rta-filter-off') !== off) n.classList.toggle('rta-filter-off', off);
+    }
+    col.querySelectorAll('.rta-filter-chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.name === name)));
+    if (remember) { filterSaved[filterKey(col)] = name; try { localStorage.setItem(FILTER_KEY, JSON.stringify(filterSaved)); } catch (_) {} }
+  }
+  function filterBar(col, groups) {
+    const used = new Set([...col.querySelectorAll(':scope > .panel')].map(p => p.dataset.rtaGroup));
+    const names = ['All', ...[...groups.map(g => g[0]), 'More'].filter(n => used.has(n))];
+    let bar = col.querySelector('.rta-filter-bar');
+    if (!bar) {
+      bar = doc.createElement('div'); bar.className = 'rta-filter-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Show one group of sections');
+      bar.addEventListener('click', e => {
+        const b = e.target.closest('.rta-filter-chip'); if (!b) return;
+        setFilter(col, b.dataset.name, true);
+        col.scrollTop = 0;
+      });
+    }
+    // inside the column's search box (it stays at the top while the column scrolls), else first
+    const home = col.querySelector(':scope > .rta-panel-search');
+    if (home && bar.parentElement !== home) home.append(bar);
+    else if (!home && bar.parentElement !== col) col.prepend(bar);
+    if ([...bar.children].map(b => b.dataset.name).join('|') !== names.join('|')) {
+      bar.replaceChildren(...names.map(name => {
+        const b = doc.createElement('button'); b.type = 'button'; b.className = 'rta-filter-chip'; b.dataset.name = name;
+        b.textContent = SHORT[name] || name; b.title = name === 'All' ? 'Show every section' : 'Show only ' + name;
+        return b;
+      }));
+    }
+    const want = col.dataset.rtaFilter || filterSaved[filterKey(col)] || 'All';
+    setFilter(col, names.includes(want) ? want : 'All', false);
+  }
+  // a panel hidden by the filter: show its group (smart search going to something inside it)
+  function showPanel(panel) {
+    const col = panel?.parentElement;
+    if (col && panel.classList.contains('rta-filter-off')) setFilter(col, panel.dataset.rtaGroup || 'All', true);
+  }
+
   function groupCounts() {
     doc.querySelectorAll('.rta-group').forEach(hd => {
       const col = hd.parentElement; if (!col) return;
@@ -244,7 +296,7 @@
     for (const [pane, cols] of Object.entries(GROUPS)) {
       const root = doc.getElementById(pane); if (!root) continue;
       for (const [cls, groups] of Object.entries(cols)) {
-        const col = root.querySelector(':scope > .' + cls); if (col && getComputedStyle(col).display === 'flex') arrange(col, groups);
+        const col = root.querySelector(':scope > .' + cls); if (col && getComputedStyle(col).display === 'flex') { arrange(col, groups); if (FILTERS[pane]?.includes(cls)) filterBar(col, groups); }
       }
     }
   }
@@ -258,5 +310,5 @@
     new MutationObserver(() => groupCounts()).observe(doc.body, {attributes: true, attributeFilter: ['hidden'], subtree: true});
   };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else start();
-  window.roadSections = {fold: setFolded, refresh: run};
+  window.roadSections = {fold: setFolded, refresh: run, showPanel};
 })();

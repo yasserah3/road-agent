@@ -1,6 +1,7 @@
 """Interior setup of an imported scene: which objects can be switched on and off (lights), opened
 (doors, cupboards), picked up and placed (movable) or sat and lain on (seats), with their keys and
-settings. Objects are named by their scene layer ids (copy ids); entries whose objects are gone are
+settings. Objects are named by their scene layer ids (copy ids), or an object inside a layer by
+the layer id and the names down to it (`<copy id>/<name>/<name>`); entries whose objects are gone are
 kept (the runtime skips what it cannot find) so an undone delete brings them back."""
 import math
 import re
@@ -10,6 +11,7 @@ KEY = re.compile(r'(Key[A-Z]|Digit[0-9]|Numpad[0-9]|F[1-9]|F1[0-2]|Space|Enter|T
 DEFAULT_KEYS = {'lights': 'KeyF', 'doors': 'KeyE', 'movables': 'KeyG', 'seats': 'KeyE', 'seat_left': 'KeyA', 'seat_right': 'KeyD', 'stand': 'Space'}
 HEX = re.compile(r'#[0-9a-fA-F]{6}')
 ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
+REF = re.compile(r'[A-Za-z0-9_-]{1,80}(/[^/\x00-\x1f]{1,120}){0,8}')   # a layer, or an object inside it by name
 
 
 def _num(value, low, high, default):
@@ -47,7 +49,7 @@ def _objects(value):
     seen, out = set(), []
     for v in value[:500]:
         s = str(v)
-        if ID.fullmatch(s) and s not in seen:
+        if len(s) <= 600 and REF.fullmatch(s) and s not in seen:
             seen.add(s)
             out.append(s)
     return out

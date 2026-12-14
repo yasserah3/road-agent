@@ -418,7 +418,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  });
  $('openSceneLayers').onclick=()=>layerWindow.open();
  // the Interior window (ui/interior-editor.js): what the interior objects do in the unit walk
- const openInterior=()=>{if(!current){status('Open a scene first.');return;}import('./interior-editor.js').then(m=>m.openInteriorEditor()).catch(e=>status('The Interior window could not open: '+e.message));};
+ const openInterior=(options)=>{if(!current){status('Open a scene first.');return;}import('./interior-editor.js').then(m=>m.openInteriorEditor(options)).catch(e=>status('The Interior window could not open: '+e.message));};
  $('openSceneInterior').onclick=()=>openInterior();
  transformSettings.subscribe(()=>{layerWindow.refresh?.();});
  const layerCenter=l=>window.getSceneLayerVisualCenter?.(l.id)||[...(l.position||[0,0,0])];
@@ -732,7 +732,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  // be chosen in a folder window that opens where the .udatasmith file is
  const MODEL_TYPES='.glb,.obj,.fbx,.udatasmith,.zip';
  $('importSceneObjects').onclick=async()=>{if(busy)return;
-  if(window.showOpenFilePicker){try{const [handle]=await window.showOpenFilePicker({id:'rta-import-model',types:[{description:'3D models and Datasmith scenes',accept:{'application/octet-stream':MODEL_TYPES.split(',')}}]});chooseType(await handle.getFile(),handle);}catch(e){if(e.name!=='AbortError')status(e.message);}return;}
+  // the browser's own file input: the system dialog opens at once (the File System Access picker
+  // was slow to appear on Windows)
   const input=document.createElement('input');input.type='file';input.accept=MODEL_TYPES;input.hidden=true;document.body.append(input);input.onchange=()=>{const file=input.files[0];input.remove();if(file)chooseType(file);};input.addEventListener('cancel',()=>input.remove());input.click();};
  // the import window: what the file is, where it goes (a new scene of its own, the open imported
  // scene, or on top of the generated road scene) and how it is read
@@ -814,7 +815,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    const staged=await importSceneFile(current.id,file,{role,scale,object_group:objectGroup},status);
     // Main Building: the structure and floors windows (files read with their object tree); Surrounding skips floors/info
     if(role==='building'&&objectGroup!=='surrounding'&&staged.native&&staged.tree?.length){status('Set the buildings and their floors.');const chosen=await reviewBuildingImport(staged);if(!chosen){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+chosen.buildings.length+' building'+(chosen.buildings.length===1?'':'s')+'…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply-buildings',{revision:current.revision,buildings:chosen.buildings,object_group:objectGroup}),false);layerWindow.open();return;}
-    status('Review the import groups.');const groups=await reviewSceneImport(staged,role,objectGroup);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);if(role==='interior'){status('Interior added. Choose what each object does.');openInterior(groups.length);}else layerWindow.open();});};
+    status('Review the import groups.');const groups=await reviewSceneImport(staged,role,objectGroup);if(!groups){status('Import cancelled. Current scene is unchanged.');return;}status('Adding '+groups.length+' reviewed objects…');await show(await post('/api/imported-scenes/'+current.id+'/imports/'+staged.id+'/apply',{revision:current.revision,groups}),false);if(role==='interior'){status('Interior added. Choose what each object does.');openInterior({tab:'objects'});}else layerWindow.open();});};
  }
  const normType=r=>{const s=String(r||'').toLowerCase().trim();if(s==='street'||s==='streets'||s==='layout'||s==='layouts')return 'layout';if(s==='building'||s==='buildings')return 'building';if(s==='asset'||s==='assets')return 'asset';if(s==='foliage'||s==='plant'||s==='plants')return 'foliage';if(s==='interior'||s==='interiors'||s==='furniture')return 'interior';return s;};
  const normGroupKey=g=>String(g||'').toLowerCase().trim().replace(/[\s-]+/g,'_');

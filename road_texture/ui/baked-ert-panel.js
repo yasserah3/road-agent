@@ -2,7 +2,7 @@
 // import window), and for each floor its .ert file (light baked in 3ds Max) to upload, replace or
 // remove. The server checks each file against the building and keeps it (app/baked_ert.py).
 
-const MAP_NAMES={complete:'Complete',lighting:'Lighting',shadows:'Shadows',ambient_occlusion:'Ambient occlusion',diffuse:'Diffuse'};
+const MAP_NAMES={complete:'Complete',lighting:'Lighting',shadows:'Shadows',ambient_occlusion:'Ambient occlusion',diffuse:'Diffuse',light:'Light in layers',glossiness:'Glossiness',roughness:'Roughness',metalness:'Metalness',specular:'Specular',normal:'Normal',opacity:'Opacity'};
 const size=b=>b>=1048576?(b/1048576).toFixed(b>=10485760?0:1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
 const plural=(n,one,many=one+'s')=>n+' '+(n===1?one:many);
 
@@ -20,6 +20,12 @@ export function bakedProblems(baked){
   if(r.other_floor_count)out.push({kind:'warn',text:`On another floor (${r.other_floor_count}): ${list(r.other_floor||[],r.other_floor_count)}.`});
   if(r.duplicates?.length)out.push({kind:'warn',text:`Names used twice: ${list(r.duplicates,r.duplicates.length)}. Each takes the nearest object of its name.`});
   const inFile=baked?.floor_in_file;if(inFile?.name&&inFile.name!==baked.name)out.push({kind:'info',text:`Baked in 3ds Max as "${inFile.name}".`});
+  // a layered bake (version 2): its units, lamps and movable objects, and what the plugin warned about
+  if(r.units?.length){const lost=r.units.filter(u=>!u.unit);out.push({kind:lost.length?'warn':'info',text:`${plural(r.units.length,'unit')}: `+r.units.slice(0,4).map(u=>u.unit?`${u.name} → ${u.unit}`:`${u.name} (no unit here)`).join(', ')+(r.units.length>4?' and '+(r.units.length-4)+' more':'')+(lost.length?'. Units not found keep their bake; only the walk start needs a unit.':'.')});}
+  if(r.lamps?.length){const lost=r.lamps.filter(l=>!l.found);out.push({kind:lost.length?'warn':'info',text:`${plural(r.lamps.length,'lamp')} switch their own light: ${list(r.lamps.map(l=>l.name),r.lamps.length)}.`+(lost.length?` Not in this building: ${list(lost.map(l=>l.name),lost.length)} (their light stays as baked).`:'')});}
+  if(r.movables)out.push({kind:'info',text:`${plural(r.movables,'movable object')}, ${r.cards||0} with a shadow of ${r.cards===1?'its':'their'} own.`});
+  for(const w of (r.warnings||[]).slice(0,3))out.push({kind:'warn',text:'3ds Max: '+w});
+  if((r.warnings||[]).length>3)out.push({kind:'warn',text:`and ${r.warnings.length-3} more warnings from 3ds Max.`});
   return out;
 }
 

@@ -145,7 +145,39 @@ def matrix(rotation, scale, offset):
     return m
 
 
-def check(manifest, reader, meshes, floor, floors, node_of=None):
+def inside(point, polygon):
+    """A point (x, z) inside a polygon [[x, z], ...]."""
+    x, z, hit = point[0], point[1], False
+    for i in range(len(polygon)):
+        (x1, z1), (x2, z2) = polygon[i][:2], polygon[i - 1][:2]
+        if (z1 > z) != (z2 > z) and x < (x2 - x1) * (z - z1) / ((z2 - z1) or 1e-12) + x1:
+            hit = not hit
+    return hit
+
+
+def match_units(manifest, rotation, scale, offset, units, number):
+    """The file's units (3ds Max's groups inside the floor group) and Road Agent's units of the floor:
+    by where they stand (the centre of the file's unit inside the unit's outline), else by name."""
+    mine = [u for u in units or [] if u.get('floor') == number and isinstance(u.get('polygon'), list)]
+    out = []
+    for u in manifest.get('units') or []:
+        found, how = None, None
+        if u.get('bounds'):
+            lo, hi = box_of(np.asarray(u['bounds'][0], float), np.asarray(u['bounds'][1], float), rotation)
+            centre = (lo + hi) / 2 * scale + offset
+            found = next((m for m in mine if inside((centre[0], centre[2]), m['polygon'])), None)
+            how = 'place' if found else None
+        if found is None:
+            key = re.sub(r'\W+', '', str(u.get('name', '')).lower())
+            found = next((m for m in mine if key and re.sub(r'\W+', '', str(m.get('name', '')).lower()) == key), None)
+            how = 'name' if found else None
+        count = sum(1 for o in manifest['objects'] if o.get('unit') == u['id'])
+        out.append({'id': u['id'], 'name': u.get('name'), 'objects': count, 'unit': found.get('name') if found else None,
+                    'unit_id': found.get('id') if found else None, 'how': how})
+    return out
+
+
+def check(manifest, reader, meshes, floor, floors, node_of=None, units=None):
     """Compares the file's objects with the building.
     meshes: the building's meshes in its own coordinates [{'name', 'index', 'primitives':[{positions, indices}]}]
     floor: the floor definition the file is for; floors: all of them; node_of: mesh index -> source node.
@@ -198,23 +230,32 @@ def check(manifest, reader, meshes, floor, floors, node_of=None):
             changed.append(o['name'])
     names = [o['name'] for o in objects]
     duplicates = sorted({n for n in names if names.count(n) > 1})
-    return {'objects': len(objects), 'matched': len(matched), 'changed': changed[:KEEP_NAMES], 'changed_count': len(changed),
+    layered = {}
+    if manifest.get('units') or manifest.get('lamps') or manifest.get('warnings'):
+        layered = {'units': match_units(manifest, rotation, scale, offset, units, floor.get('number')),
+                   'lamps': [{'id': l['id'], 'name': l.get('name'), 'unit': l.get('unit'), 'objects': l.get('objects', [])[:KEEP_NAMES],
+                              'layers': sum(1 for o in objects if l['id'] in (o.get('layers') or {})),
+                              'found': any(by_key.get(ERT.name_key(n)) for n in l.get('objects', []))} for l in manifest.get('lamps') or []],
+                   'movables': sum(1 for o in objects if o.get('movable')),
+                   'cards': sum(1 for o in objects if o.get('shadow')),
+                   'warnings': [str(w)[:400] for w in (manifest.get('warnings') or [])[:KEEP_NAMES]]}
+    return {**layered, 'objects': len(objects), 'matched': len(matched), 'changed': changed[:KEEP_NAMES], 'changed_count': len(changed),
             'missing': missing[:KEEP_NAMES], 'missing_count': len(missing), 'other_floor': elsewhere[:KEEP_NAMES], 'other_floor_count': len(elsewhere),
             'duplicates': duplicates[:KEEP_NAMES], 'placement': matrix(rotation, scale, offset).T.reshape(-1).round(6).tolist(),
             'scale': round(scale, 6)}
 
 
 def summary(record):
-    keep = ('number', 'name', 'file', 'hash', 'bytes', 'uploaded_at', 'source_name', 'floor_in_file', 'maps', 'report', 'generator', 'triangles', 'exposure')
+    keep = ('number', 'name', 'file', 'hash', 'bytes', 'uploaded_at', 'source_name', 'floor_in_file', 'maps', 'report', 'generator', 'triangles', 'exposure', 'version')
     return {k: record[k] for k in keep if k in record}
 
 
-def store(work, oid, number, data, source_name, building_meshes, floor, floors, node_of=None):
+def store(work, oid, number, data, source_name, building_meshes, floor, floors, node_of=None, units=None):
     """Checks an uploaded .ert file against the building and keeps it for this floor."""
     reader = ERT.Reader(data)
     reader.verify()
     manifest = reader.manifest
-    report = check(manifest, reader, building_meshes, floor, floors, node_of)
+    report = check(manifest, reader, building_meshes, floor, floors, node_of, units)
     digest = hashlib.sha256(data).hexdigest()
     folder = folder_for(work, oid)
     folder.mkdir(parents=True, exist_ok=True)
@@ -227,7 +268,7 @@ def store(work, oid, number, data, source_name, building_meshes, floor, floors, 
     record = {'number': number, 'name': str(floor.get('name') or 'Floor %d' % number), 'file': name, 'hash': digest, 'bytes': len(data),
               'uploaded_at': time.time(), 'source_name': str(source_name or '')[:200], 'floor_in_file': manifest.get('floor'),
               'maps': list(manifest.get('maps') or []), 'generator': manifest.get('generator') if isinstance(manifest.get('generator'), dict) else {},
-              'triangles': sum(o['triangles'] for o in manifest['objects']), 'report': report}
+              'triangles': sum(o['triangles'] for o in manifest['objects']), 'report': report, 'version': int(manifest.get('version') or 1)}
     if old and isinstance(old.get('exposure'), (int, float)):
         record['exposure'] = old['exposure']          # a new bake of the floor keeps the brightness set
     doc['floors'][str(number)] = record
@@ -328,7 +369,7 @@ def register(app, work, objects, lock, meta_for):
         def work_on():
             with lock:
                 meshes, node_of = geometry(oid)
-                return store(work, oid, number, bytes(data), source_name, meshes, floor, floors_of(meta), node_of)
+                return store(work, oid, number, bytes(data), source_name, meshes, floor, floors_of(meta), node_of, (meta.get('properties') or {}).get('units'))
         try:
             return await run_in_threadpool(work_on)
         except ERT.ERTError as error:

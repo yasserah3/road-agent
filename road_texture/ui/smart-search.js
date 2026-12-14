@@ -90,6 +90,7 @@
       if (n.matches(SKIP)) r = false;
       else if (n.classList.contains('tabpane')) r = true;
       else if (n.classList.contains('rta-sub-off')) r = walk(n.parentElement);
+      else if (n.classList.contains('rta-filter-off') && !n.hidden) r = walk(n.parentElement);   // a section the filter hides
       else if (n.hidden || getComputedStyle(n).display === 'none') r = false;
       else r = walk(n.parentElement);
       memo.set(n, r);
@@ -208,6 +209,7 @@
         let h = n.previousElementSibling; while (h && !h.classList.contains('rta-sub-h')) h = h.previousElementSibling;
         if (h?.classList.contains('rta-sub-folded')) h.click();
       }
+      if (n.classList.contains('rta-filter-off')) window.roadSections?.showPanel?.(n);
       if (n.classList.contains('panel') && n.classList.contains('rta-folded-panel')) n.querySelector(':scope > .panel-h')?.click();
       if (n.tagName === 'DETAILS' && !n.open && n !== el) n.open = true;
     }

@@ -4,26 +4,48 @@ Pure Python: the 3ds Max side asks 3ds Max whether each element class exists bef
 map, so a renderer version without one of these simply leaves that map unticked and greyed.
 """
 
-MAPS = ('complete', 'lighting', 'shadows', 'ambient_occlusion', 'diffuse')
+MAPS = ('light', 'ambient_occlusion', 'diffuse', 'glossiness', 'roughness', 'metalness', 'specular', 'normal', 'opacity',
+        'complete', 'lighting', 'shadows')
+LEGACY = ('complete', 'lighting', 'shadows')        # the first plugin's maps (8 bit, no lamp layers)
+HDR = ('light',)                                     # baked as Radiance HDR (linear light, no clipping)
 MAP_LABELS = {
+    'light': 'Light in layers (HDR)',
     'complete': 'Complete',
-    'lighting': 'Lighting',
+    'lighting': 'Lighting (8 bit)',
     'shadows': 'Shadows',
     'ambient_occlusion': 'Ambient occlusion',
-    'diffuse': 'Diffuse',
+    'diffuse': 'Base colour',
+    'glossiness': 'Glossiness',
+    'roughness': 'Roughness',
+    'metalness': 'Metalness',
+    'specular': 'Specular',
+    'normal': 'Normal',
+    'opacity': 'Opacity',
 }
 MAP_HINTS = {
+    'light': 'The light alone in HDR: a base layer (sun, sky, fixed lights) and one layer per lamp, switched in Road Agent.',
+    'glossiness': 'How sharp reflections are. Road Agent adds reflections with it.',
+    'roughness': 'How blurred reflections are. Road Agent adds reflections with it.',
+    'metalness': 'Metal or not.',
+    'specular': 'The colour of reflections.',
+    'normal': 'The small relief of the materials.',
+    'opacity': 'Cut-outs: white is solid.',
     'complete': 'The finished look: colours and light together. Road Agent shows it as it is.',
     'lighting': 'The light alone (direct, bounced, shadows). Road Agent keeps each object\'s own colours and textures under it.',
     'shadows': 'Where shadows fall. Used when there is no lighting map.',
     'ambient_occlusion': 'Soft darkening in corners and under furniture.',
-    'diffuse': 'The colours alone, without light.',
+    'diffuse': 'The colours alone, without light. Road Agent shows them in place of the object\'s own.',
 }
 
 # element: a bake element class, or (element class, texture map class) for an element that bakes
-# a texture (V-Ray Dirt, Corona AO for ambient occlusion).
+# a texture (V-Ray Dirt, Corona AO for ambient occlusion), or a list of those: the first one this
+# version of the renderer has is used.
 ELEMENTS = {
     'vray': {
+        'light': 'VRayRawTotalLightingMap',
+        'glossiness': 'VRayMtlReflectGlossinessBake',
+        'specular': 'VRayReflectionFilterMap',
+        'normal': 'VRayBumpNormalsMap',
         'complete': 'VRayCompleteMap',
         'lighting': 'VRayRawTotalLightingMap',
         'shadows': 'VRayRawShadowMap',
@@ -31,6 +53,13 @@ ELEMENTS = {
         'diffuse': 'VRayDiffuseFilterMap',
     },
     'corona': {
+        'light': 'Corona_Light',
+        'glossiness': ['Corona_ReflectGlossiness', 'Corona_Glossiness'],
+        'roughness': ['Corona_ReflectRoughness', 'Corona_Roughness'],
+        'metalness': ['Corona_Metalness'],
+        'specular': ['Corona_ReflectColor', 'Corona_Reflect'],
+        'normal': ['Corona_Normals', 'Corona_BumpNormals'],
+        'opacity': ['Corona_Opacity'],
         'complete': 'Corona_Beauty',
         'lighting': 'Corona_Light',
         'shadows': 'Corona_Shadows',
@@ -38,6 +67,10 @@ ELEMENTS = {
         'diffuse': 'Corona_DiffuseColor',
     },
     'scanline': {
+        'light': 'LightingMap',
+        'specular': 'SpecularMap',
+        'normal': 'NormalsMap',
+        'opacity': 'AlphaMap',
         'complete': 'CompleteMap',
         'lighting': 'LightingMap',
         'shadows': 'ShadowsMap',
@@ -66,19 +99,36 @@ def family(renderer_class):
     return 'other'
 
 
+def _choices(element):
+    return element if isinstance(element, list) else [element]
+
+
+def _names(choice):
+    return choice if isinstance(choice, tuple) else (choice,)
+
+
+def element_for(family_name, kind, has_class):
+    """The element (class name, texture map class or '') that bakes a map, or None."""
+    element = (ELEMENTS.get(family_name) or {}).get(kind)
+    for choice in (_choices(element) if element else []):
+        if all(has_class(n) for n in _names(choice)):
+            names = _names(choice)
+            return names[0], names[1] if len(names) > 1 else ''
+    return None
+
+
 def available(family_name, has_class):
     """{map: None if it can be baked, else why not}. has_class(name) -> bool asks 3ds Max."""
     table = ELEMENTS.get(family_name)
     out = {}
+    renderer = FAMILY_NAMES.get(family_name) or 'renderer'
     for kind in MAPS:
         if not table:
             out[kind] = NOT_BAKING.get(family_name, NOT_BAKING['other'])
-            continue
-        element = table[kind]
-        names = element if isinstance(element, tuple) else (element,)
-        missing = [n for n in names if not has_class(n)]
-        renderer = FAMILY_NAMES.get(family_name) or 'renderer'
-        out[kind] = None if not missing else 'This %s version can\'t bake %s. Update %s, or choose another map.' % (renderer, MAP_LABELS[kind].lower(), renderer)
+        elif kind not in table:
+            out[kind] = '%s can\'t bake %s through Render To Texture.' % (renderer, MAP_LABELS[kind].lower())
+        else:
+            out[kind] = None if element_for(family_name, kind, has_class) else 'This %s version can\'t bake %s. Update %s, or choose another map.' % (renderer, MAP_LABELS[kind].lower(), renderer)
     return out
 
 
@@ -87,4 +137,4 @@ def needs(family_name, kind):
     element = (ELEMENTS.get(family_name) or {}).get(kind)
     if not element:
         return ''
-    return 'Needs ' + ' and '.join(element if isinstance(element, tuple) else (element,))
+    return 'Needs ' + ' or '.join(' and '.join(_names(c)) for c in _choices(element))

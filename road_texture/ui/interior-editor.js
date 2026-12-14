@@ -1,22 +1,26 @@
 // Interior window: what the interior objects of the open imported scene do while walking inside a
-// unit. Four kinds, each a list of groups (layers) on the left and the chosen group's settings on the
-// right: Lights (on/off with a key while looking at them, or a wall switch), Doors (turn about a
+// unit. Objects: the interior objects as a tree (a group from the file opens to its objects) with a
+// 3D view beside it; each row's drop-down says what it is (a light, door, movable object or seat, in a
+// new or an existing group), and that kind's tab follows at once. Four kinds, each a list of groups
+// (layers) on the left and the chosen group's settings on the right: Lights (on/off with a key while looking at them, or a wall switch), Doors (turn about a
 // hinge), Movable (pick up, put down on a free surface) and Seats (chair, sofa, bed); a Keys page holds
 // the default keys. Saved with the scene (POST /api/imported-scenes/{id}/interior, app/interior.py);
 // the walk itself is interior-runtime.js, in the 3D tab and the exported page alike.
 import * as THREE from 'three';
 import { sceneRequest } from './imported-scene-api.js';
-import { KINDS, DEFAULT_KEYS, keyLabel, newEntry, nodesById, seatLayout, hingePoint, switchModel, placeSwitch, switchWorld, switchLocal } from './interior-runtime.js';
+import { KINDS, DEFAULT_KEYS, keyLabel, newEntry, nodesById, nodeOf, seatLayout, hingePoint, switchModel, placeSwitch, switchWorld, switchLocal } from './interior-runtime.js';
 
 const KEY_RE = /^(Key[A-Z]|Digit[0-9]|Numpad[0-9]|F[1-9]|F1[0-2]|Space|Enter|Tab|Backquote|Minus|Equal|BracketLeft|BracketRight|Semicolon|Quote|Comma|Period|Slash|Backslash|ShiftLeft|ShiftRight|ControlLeft|ControlRight|AltLeft|AltRight|ArrowUp|ArrowDown|ArrowLeft|ArrowRight)$/;
 const WALK_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight']);
 const INFO = {
+  objects: { label: 'Objects' },
   lights: { label: 'Lights', one: 'light group', add: 'New light group', empty: 'No light groups yet', hint: 'Lamps that switch together, such as the kitchen, the bedside or the bathroom. Switch them with a key while looking at them, or with a switch on the wall.' },
   doors: { label: 'Doors', one: 'door', add: 'New door', empty: 'No doors yet', hint: 'Doors, cupboards and drawers that turn about a hinge.' },
   movables: { label: 'Movable', one: 'movable object', add: 'New movable object', empty: 'No movable objects yet', hint: 'Objects to pick up and put down on a free surface: the floor, a table, a shelf. Never in the air or in a wall.' },
   seats: { label: 'Seats', one: 'seat', add: 'New seat', empty: 'No seats yet', hint: 'Chairs, sofas and beds to sit on or lie back on.' },
 };
 const ICON = {
+  objects: '<path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/>',
   lights: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1.1 1.3 1.1 2.2h5c0-.9.5-1.7 1.1-2.2A6 6 0 0 0 12 3z"/>',
   doors: '<path d="M5 21V4a1 1 0 0 1 1-1h9l4 2v16M3 21h18M14 12h.01"/>',
   movables: '<path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8"/>',
@@ -26,10 +30,13 @@ const ICON = {
 const svg = (d, s = 15) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = v => JSON.parse(JSON.stringify(v));
+const TABS = ['objects', ...KINDS, 'keys'];
+const isKind = k => KINDS.includes(k);
+const TINT = { lights: '#E8B04B', doors: '#D9776A', movables: '#5CC98F', seats: '#B58CFF' };   // each kind's colour in the Objects view
 const blankSetup = () => ({ version: 1, keys: { ...DEFAULT_KEYS }, prompt: true, lights: [], doors: [], movables: [], seats: [] });
 
 const STYLE = `
-#interiorEditor{position:fixed;z-index:160;top:78px;left:340px;width:780px;max-width:calc(100vw - 24px);height:min(640px,calc(100vh - 100px));min-width:560px;min-height:400px;resize:both;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;background:var(--panel,#262B30);color:var(--ink,#E4E7EA);border:1px solid var(--line,#383F46);border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55);font-size:13px;line-height:1.4}
+#interiorEditor{position:fixed;z-index:160;top:78px;left:340px;width:900px;max-width:calc(100vw - 24px);height:min(640px,calc(100vh - 100px));min-width:560px;min-height:400px;resize:both;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;background:var(--panel,#262B30);color:var(--ink,#E4E7EA);border:1px solid var(--line,#383F46);border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.55);font-size:13px;line-height:1.4}
 #interiorEditor[hidden]{display:none}
 #interiorEditor *{box-sizing:border-box}
 #interiorEditor header{display:flex;align-items:center;gap:10px;padding:10px 10px 10px 14px;border-bottom:1px solid var(--line,#383F46);cursor:move;user-select:none;touch-action:none}
@@ -118,6 +125,38 @@ const STYLE = `
 #interiorEditor footer .ie-ask{display:flex;align-items:center;gap:6px}
 #interiorEditor footer .ie-ask[hidden]{display:none}
 #interiorEditor footer .ie-ask .btn{width:auto;margin:0;padding:5px 12px;font-size:12px}
+#interiorEditor .ie-n.warn{background:color-mix(in srgb,var(--amber,#E0A33D) 22%,transparent);color:var(--amber,#E0A33D)}
+#interiorEditor .ie-body.objects{grid-template-columns:minmax(0,1fr)}
+#interiorEditor .ie-body.objects .ie-list{display:none}
+#interiorEditor .ie-body.objects .ie-props{padding:0;overflow:hidden}
+#interiorEditor .ie-ob{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);height:100%}
+#interiorEditor .ie-ob-side{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line,#383F46)}
+#interiorEditor .ie-ob-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:10px 12px 6px}
+#interiorEditor .ie-ob-head strong{font-size:12.5px}
+#interiorEditor .ie-ob-head span{font-size:11.5px;color:var(--muted,#98A0A8)}
+#interiorEditor .ie-ob-head span.warn{color:var(--amber,#E0A33D)}
+#interiorEditor .ie-tree{flex:1;min-height:0;overflow:auto;padding:2px 6px 8px}
+#interiorEditor .ie-tr{display:grid;grid-template-columns:18px 10px minmax(0,1fr) minmax(112px,46%);align-items:center;gap:6px;min-height:32px;padding:2px 4px 2px calc(4px + var(--d,0) * 16px);border:1px solid transparent;border-radius:6px;cursor:pointer;user-select:none}
+#interiorEditor .ie-tr:hover{background:var(--panel-2,#2E343A)}
+#interiorEditor .ie-tr[aria-selected=true]{background:color-mix(in srgb,var(--blue,#3D7BE0) 18%,transparent);border-color:color-mix(in srgb,var(--blue,#3D7BE0) 50%,transparent)}
+#interiorEditor .ie-tr:focus-visible{outline:2px solid var(--blue,#3D7BE0);outline-offset:-1px}
+#interiorEditor .ie-tw{width:18px;height:18px;padding:0;margin:0;display:grid;place-items:center;border:0;border-radius:4px;background:none;color:var(--muted,#98A0A8);cursor:pointer;transition:transform .12s ease}
+#interiorEditor .ie-tw:hover{color:var(--ink,#E4E7EA);background:var(--panel-2,#2E343A)}
+#interiorEditor .ie-tr[aria-expanded=true] .ie-tw{transform:rotate(90deg)}
+#interiorEditor .ie-dot{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--faint,#6C747C)}
+#interiorEditor .ie-dot.on{border-color:transparent}
+#interiorEditor .ie-dot.via{opacity:.45}
+#interiorEditor .ie-tn{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+#interiorEditor .ie-tn small{color:var(--faint,#6C747C);font-size:11px;margin-left:5px}
+#interiorEditor .ie-tr select{height:26px;font-size:12px;max-width:none;width:100%}
+#interiorEditor .ie-tr select.unset{color:var(--muted,#98A0A8)}
+#interiorEditor .ie-ob-foot{padding:8px 12px 10px;border-top:1px solid var(--line,#383F46);font-size:11.5px;color:var(--muted,#98A0A8)}
+#interiorEditor .ie-vp{position:relative;min-width:0;min-height:0;background:#15191d;overflow:hidden}
+#interiorEditor .ie-vp canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block;outline:none}
+#interiorEditor .ie-vp-legend{position:absolute;left:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 10px;border-radius:7px;background:rgba(15,18,22,.78);font-size:11px;color:var(--muted,#98A0A8);pointer-events:none}
+#interiorEditor .ie-vp-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:0}
+#interiorEditor .ie-vp-tip{position:absolute;right:10px;top:8px;font-size:11px;color:var(--faint,#6C747C);pointer-events:none}
+#interiorEditor .ie-vp-msg{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted,#98A0A8);font-size:12.5px}
 #interiorEditor .ie-pane{animation:ie-in .16s ease-out}
 @keyframes ie-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){#interiorEditor .ie-pane,#interiorEditor .ie-key.listening{animation:none}}
@@ -125,11 +164,11 @@ const STYLE = `
 
 let win = null;
 
-export function openInteriorEditor() {
+export function openInteriorEditor(options = {}) {
   const api = window.rtaSceneAPI, doc = api?.current;
   if (!doc) throw new Error('Open a scene first.');
   if (!win) win = build();
-  win.open(doc);
+  win.open(doc, options || {});
   return win;
 }
 
@@ -138,13 +177,13 @@ function build() {
   const host = document.createElement('section');
   host.id = 'interiorEditor'; host.hidden = true; host.setAttribute('role', 'dialog'); host.setAttribute('aria-label', 'Interior');
   host.innerHTML = `<header data-drag><div class="ie-title"><strong>Interior</strong><span data-scene></span></div><button class="btn" data-save type="button" title="Save the interior setup with the scene">Save</button><button class="ie-x" data-close type="button" aria-label="Close Interior" title="Close">×</button></header>
-<nav class="ie-tabs" role="tablist" aria-label="Interior kinds">${[...KINDS, 'keys'].map(k => `<button type="button" class="ie-tab" role="tab" data-tab="${k}" aria-selected="false">${svg(ICON[k])}<span>${k === 'keys' ? 'Keys' : INFO[k].label}</span>${k === 'keys' ? '' : '<span class="ie-n" data-n></span>'}</button>`).join('')}</nav>
+<nav class="ie-tabs" role="tablist" aria-label="Interior kinds">${TABS.map(k => `<button type="button" class="ie-tab" role="tab" data-tab="${k}" aria-selected="false">${svg(ICON[k])}<span>${k === 'keys' ? 'Keys' : INFO[k].label}</span>${k === 'keys' ? '' : '<span class="ie-n" data-n></span>'}</button>`).join('')}</nav>
 <div class="ie-body"><aside class="ie-list"><div class="ie-items" data-items role="listbox" aria-label="Groups"></div><div class="ie-loose" data-loose hidden></div><button class="btn secondary ie-new" data-new type="button"></button></aside><div class="ie-props" data-props role="tabpanel"></div></div>
 <footer><span data-status role="status"></span><div class="ie-ask" data-ask hidden><span>Save the changes?</span><button class="btn" type="button" data-ask-save>Save</button><button class="btn secondary" type="button" data-ask-discard>Discard</button><button class="btn secondary" type="button" data-ask-cancel>Cancel</button></div></footer>`;
   document.body.append(host);
   const $ = s => host.querySelector(s);
 
-  let doc = null, cfg = blankSetup(), tab = 'lights', chosen = {}, dirty = false, saving = false;
+  let doc = null, cfg = blankSetup(), tab = 'objects', chosen = {}, dirty = false, saving = false;
   let listening = null, placing = null, preview = null, marks = null, poll = 0;
 
   // ---- moving the window by its title bar (kept inside the page)
@@ -169,11 +208,14 @@ function build() {
   const layers = () => window.rtaSceneAPI?.layers || [];
   const layerName = id => layers().find(l => l.id === id)?.name || null;
   const entries = kind => (cfg[kind] ||= []);
-  const current = () => tab === 'keys' ? null : entries(tab).find(e => e.id === chosen[tab]) || null;
+  const current = () => !isKind(tab) ? null : entries(tab).find(e => e.id === chosen[tab]) || null;
+  // an object inside a layer is named "<layer id>/<name>/<name>" (nodeOf in interior-runtime.js)
+  const refLayer = ref => String(ref).split('/')[0];
+  const refName = ref => { const s = String(ref), at = s.indexOf('/'), n = layerName(at < 0 ? s : s.slice(0, at)); return n == null ? null : at < 0 ? n : n + ' › ' + s.slice(at + 1).split('/').join(' › '); };
   // the scene's layer objects by id (looked up again at most twice a second: sliders ask on every move)
   let nodeCache = null, nodeAt = 0;
   const nodes = () => { const v = view(); if (!v?.scene) return new Map(); const t = performance.now(); if (!nodeCache || t - nodeAt > 500 || nodeCache.scene !== v.scene) { nodeCache = { scene: v.scene, map: nodesById(v.scene) }; nodeAt = t; } return nodeCache.map; };
-  const own = entry => { const map = nodes(); return (entry?.objects || []).map(id => map.get(id)).filter(n => n?.parent); };
+  const own = entry => { const map = nodes(); return (entry?.objects || []).map(id => nodeOf(map, id)).filter(n => n?.parent); };
   const invalidate = () => view()?.invalidate?.();
 
   const setDirty = (on = true) => {
@@ -185,12 +227,21 @@ function build() {
   addEventListener('beforeunload', guard);
 
   // ---- tabs and the group list
-  const counts = () => { for (const k of KINDS) { const n = host.querySelector(`[data-tab="${k}"] [data-n]`); if (n) n.textContent = entries(k).length; } };
+  // interior layers with nothing set (neither the layer nor any object inside it)
+  const freeLayers = () => {
+    const used = new Set(KINDS.flatMap(k => entries(k).flatMap(e => (e.objects || []).map(refLayer))));
+    return layers().filter(l => l.role === 'interior' && !used.has(l.id));
+  };
+  const counts = () => {
+    for (const k of KINDS) { const n = host.querySelector(`[data-tab="${k}"] [data-n]`); if (n) n.textContent = entries(k).length; }
+    const n = host.querySelector('[data-tab="objects"] [data-n]'), free = freeLayers().length;
+    if (n) { n.textContent = free ? free + ' not set' : layers().filter(l => l.role === 'interior').length; n.classList.toggle('warn', !!free); }
+  };
   const loose = () => {
-    const used = new Set(KINDS.flatMap(k => entries(k).flatMap(e => e.objects || [])));
-    const free = layers().filter(l => l.role === 'interior' && !used.has(l.id));
-    const box = $('[data-loose]'); box.hidden = !free.length || tab === 'keys';
-    box.innerHTML = free.length ? `<span>${free.length} interior object${free.length === 1 ? ' is' : 's are'} not set yet</span><button type="button" class="ie-link" data-select-loose>Select</button>` : '';
+    const free = freeLayers();
+    const box = $('[data-loose]'); box.hidden = !free.length || !isKind(tab);
+    box.innerHTML = free.length ? `<span>${free.length} interior object${free.length === 1 ? ' is' : 's are'} not set yet</span><span><button type="button" class="ie-link" data-to-objects>Objects</button> · <button type="button" class="ie-link" data-select-loose>Select</button></span>` : '';
+    box.querySelector('[data-to-objects]')?.addEventListener('click', () => setTab('objects'));
     box.querySelector('[data-select-loose]')?.addEventListener('click', () => { window.rtaSceneAPI?.selectIds?.(free.map(l => l.id)); status('Selected ' + free.length + ' interior object(s). Use “' + INFO[tab].add + '” or “Add selected objects”.'); });
   };
   const summary = (kind, e) => {
@@ -203,12 +254,12 @@ function build() {
   const renderList = () => {
     counts(); loose();
     const box = $('[data-items]'); box.replaceChildren();
-    $('[data-new]').textContent = tab === 'keys' ? '' : '+ ' + INFO[tab].add;
-    if (tab === 'keys') return;
+    $('[data-new]').textContent = isKind(tab) ? '+ ' + INFO[tab].add : '';
+    if (!isKind(tab)) return;
     for (const e of entries(tab)) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'ie-item' + (e.enabled === false ? ' off' : '');
       b.setAttribute('role', 'option'); b.setAttribute('aria-selected', String(e.id === chosen[tab])); b.dataset.id = e.id;
-      const missing = (e.objects || []).filter(id => !layerName(id)).length;
+      const missing = (e.objects || []).filter(id => !refName(id)).length;
       const usesSwitch = tab === 'lights' && e.control === 'switch';
       b.innerHTML = `<span><b>${esc(e.name)}</b><small class="${(!e.objects?.length && !usesSwitch) || missing ? 'warn' : ''}">${esc(!e.objects?.length && !usesSwitch ? 'No objects yet' : missing ? missing + ' object(s) missing' : summary(tab, e))}</small></span><kbd title="Key">${esc(keyLabel(e.key))}</kbd>`;
       b.addEventListener('click', () => choose(e.id));
@@ -218,7 +269,7 @@ function build() {
   const updateItem = () => {
     const e = current(); if (!e) return;
     const b = host.querySelector(`.ie-item[data-id="${CSS.escape(e.id)}"]`); if (!b) return renderList();
-    const usesSwitch = tab === 'lights' && e.control === 'switch', missing = (e.objects || []).filter(id => !layerName(id)).length;
+    const usesSwitch = tab === 'lights' && e.control === 'switch', missing = (e.objects || []).filter(id => !refName(id)).length;
     b.classList.toggle('off', e.enabled === false);
     b.querySelector('b').textContent = e.name;
     const s = b.querySelector('small'); s.textContent = !e.objects?.length && !usesSwitch ? 'No objects yet' : missing ? missing + ' object(s) missing' : summary(tab, e);
@@ -229,8 +280,8 @@ function build() {
     stopPreview(); stopPlacing(); stopListening();
     tab = k;
     for (const t of host.querySelectorAll('.ie-tab')) t.setAttribute('aria-selected', String(t.dataset.tab === k));
-    $('.ie-body').classList.toggle('keys', k === 'keys');
-    if (k !== 'keys' && !entries(k).some(e => e.id === chosen[k])) chosen[k] = entries(k)[0]?.id || null;
+    $('.ie-body').classList.toggle('keys', k === 'keys'); $('.ie-body').classList.toggle('objects', k === 'objects');
+    if (isKind(k) && !entries(k).some(e => e.id === chosen[k])) chosen[k] = entries(k)[0]?.id || null;
     renderList(); renderProps();
   };
   const choose = id => { stopPreview(); stopPlacing(); stopListening(); chosen[tab] = id; for (const b of host.querySelectorAll('.ie-item')) b.setAttribute('aria-selected', String(b.dataset.id === id)); renderProps(); };
@@ -247,7 +298,7 @@ function build() {
     return { added, moved };
   };
   $('[data-new]').addEventListener('click', () => {
-    if (tab === 'keys') return;
+    if (!isKind(tab)) return;
     const ids = picked(), e = newEntry(tab, entries(tab).length, cfg.keys);
     if (ids.length === 1) e.name = (layerName(ids[0]) || e.name).slice(0, 80);
     let note = '';
@@ -272,13 +323,14 @@ function build() {
   const set = (e, f, v) => { const p = f.split('.'), last = p.pop(); let o = e; for (const k of p) o = (o[k] ||= {}); o[last] = v; };
 
   const objectsHTML = e => {
-    const items = (e.objects || []).map(id => { const n = layerName(id); return `<div class="ie-obj${n ? '' : ' gone'}"><span title="${esc(n || 'This object is no longer in the scene')}">${esc(n || 'Missing object')}</span><button type="button" data-remove="${esc(id)}" aria-label="Remove ${esc(n || 'missing object')}" title="Remove from this group">×</button></div>`; }).join('');
+    const items = (e.objects || []).map(id => { const n = refName(id); return `<div class="ie-obj${n ? '' : ' gone'}"><span title="${esc(n || 'This object is no longer in the scene')}">${esc(n || 'Missing object')}</span><button type="button" data-remove="${esc(id)}" aria-label="Remove ${esc(n || 'missing object')}" title="Remove from this group">×</button></div>`; }).join('');
     return `<div class="ie-objs">${items || '<p class="ie-note">No objects yet. Select them in the 3D view or the Scene layers window.</p>'}</div><div class="ie-btns"><button type="button" class="btn secondary" data-add>Add selected objects</button><button type="button" class="btn secondary" data-select ${e.objects?.length ? '' : 'disabled'}>Select in 3D view</button></div>`;
   };
 
   const renderProps = () => {
     const box = $('[data-props]');
     if (tab === 'keys') { box.innerHTML = keysHTML(); wire(box, null); return; }
+    if (tab === 'objects') { objectsPage(box); marksFor(null); return; }
     const e = current();
     if (!e) {
       box.innerHTML = `<div class="ie-empty ie-pane">${svg(ICON[tab], 34)}<strong>${INFO[tab].empty}</strong><p>${INFO[tab].hint}</p><button type="button" class="btn" data-empty-new>+ ${INFO[tab].add}</button><p class="ie-note">Select the objects first to add them at once.</p></div>`;
@@ -373,7 +425,7 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
       status('Added ' + r.added + ' object(s) to “' + e.name + '”' + (r.moved.length ? ' (moved from ' + r.moved.join(', ') + ')' : '') + '.');
     });
     box.querySelector('[data-select]')?.addEventListener('click', () => {
-      const ids = (e.objects || []).filter(layerName); window.rtaSceneAPI?.selectIds?.(ids);
+      const ids = [...new Set((e.objects || []).filter(refName).map(refLayer))]; window.rtaSceneAPI?.selectIds?.(ids);
       status(ids.length ? 'Selected ' + ids.length + ' object(s) of “' + e.name + '”.' : 'None of its objects are in the scene.');
     });
     for (const b of box.querySelectorAll('[data-remove]')) b.addEventListener('click', () => {
@@ -534,6 +586,243 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
     v.scene.add(group); marks = group; invalidate();
   };
 
+  // ---- Objects: the interior objects as a tree, what each one is, and a 3D view of them
+  let treeOpen = new Map(), treeSel = new Set(), vp = null, vpStale = true, vpBuilding = null;
+  const kindOf = ref => { for (const k of KINDS) { const e = entries(k).find(x => (x.objects || []).includes(ref)); if (e) return { kind: k, entry: e }; } return null; };
+  // the rows: each interior layer, and the named objects inside it (a node without a name passes its
+  // children up; a layer that holds one object only shows no children)
+  const treeRows = () => {
+    const map = nodes(), rows = [];
+    const kidsOf = (node, base, depth) => {
+      const out = [];
+      for (const c of node.children) {
+        if (c.userData?.interiorMark || c.userData?.rtaOverlay || c.userData?.road_object) continue;
+        if (!c.name) { out.push(...kidsOf(c, base, depth)); continue; }
+        const ref = base + '/' + c.name;
+        out.push({ ref, name: c.name, node: c, depth, kids: kidsOf(c, ref, depth + 1) });
+      }
+      return out;
+    };
+    for (const l of layers().filter(x => x.role === 'interior')) {
+      const node = map.get(l.id) || null;
+      let kids = node ? kidsOf(node, l.id, 1) : [];
+      while (kids.length === 1 && kids[0].kids.length > 1) kids = kids[0].kids.map(function lift(r) { return { ...r, depth: r.depth - 1, kids: r.kids.map(lift) }; });
+      if (kids.length === 1 && !kids[0].kids.length) kids = [];
+      rows.push({ ref: l.id, name: l.name || 'Object', node, depth: 0, kids, layer: true });
+    }
+    return rows;
+  };
+  const flat = (rows, out = []) => { for (const r of rows) { out.push(r); if (r.kids.length && treeOpen.get(r.ref) !== false) flat(r.kids, out); } return out; };
+  const ancestorKind = ref => { const p = String(ref).split('/'); for (let i = p.length - 1; i > 0; i--) { const at = kindOf(p.slice(0, i).join('/')); if (at) return at; } return null; };
+  const kindSelect = (r, at) => {
+    let html = `<option value="">${at || !ancestorKind(r.ref) ? 'Not set' : 'Same as its group'}</option>`;
+    for (const k of KINDS) {
+      html += `<optgroup label="${INFO[k].label}">` + entries(k).map(e => `<option value="${k}:${esc(e.id)}"${at?.entry === e ? ' selected' : ''}>${esc(e.name)}</option>`).join('') + `<option value="${k}:new">+ ${esc(INFO[k].add)}</option></optgroup>`;
+    }
+    return `<select data-kind-for="${esc(r.ref)}" class="${at ? '' : 'unset'}" data-no-undo aria-label="What “${esc(r.name)}” is">${html}</select>`;
+  };
+  const rowHTML = r => {
+    const at = kindOf(r.ref), via = at ? null : ancestorKind(r.ref), tint = TINT[(at || via)?.kind];
+    const open = r.kids.length ? treeOpen.get(r.ref) !== false : null;
+    const note = r.layer && r.kids.length ? `<small>${r.kids.length}</small>` : '';
+    return `<div class="ie-tr" role="treeitem" tabindex="0" data-ref="${esc(r.ref)}" aria-level="${r.depth + 1}" aria-selected="${treeSel.has(r.ref)}"${open == null ? '' : ` aria-expanded="${open}"`} style="--d:${r.depth}">`
+      + (r.kids.length ? `<button type="button" class="ie-tw" data-twist tabindex="-1" aria-label="${open ? 'Close' : 'Open'} ${esc(r.name)}">${svg('<path d="M9 6l6 6-6 6"/>', 13)}</button>` : '<span></span>')
+      + `<span class="ie-dot${tint ? ' on' : ''}${via ? ' via' : ''}" style="${tint ? 'background:' + tint : ''}" title="${esc(at ? INFO[at.kind].one + ': ' + at.entry.name : via ? 'With its group: ' + via.entry.name : 'Not set')}"></span>`
+      + `<span class="ie-tn" title="${esc(r.name)}">${esc(r.name)}${note}</span>${kindSelect(r, at)}</div>`;
+  };
+  const objectsPage = box => {
+    const rows = treeRows(), list = flat(rows), free = freeLayers().length;
+    let side = box.querySelector('.ie-ob');
+    if (!side) {
+      box.innerHTML = `<div class="ie-ob"><div class="ie-ob-side"><div class="ie-ob-head"><strong>Interior objects</strong><span data-ob-count></span></div><div class="ie-tree" role="tree" aria-label="Interior objects" aria-multiselectable="true" data-tree></div>`
+        + `<p class="ie-ob-foot">Choose what each object is. A group from the file opens to its objects; give the group one kind, or each object its own. Ctrl or Shift click picks several rows: the drop-down then sets them all.</p></div>`
+        + `<div class="ie-vp" data-vp><div class="ie-vp-msg" data-vp-msg>Loading the 3D view…</div><span class="ie-vp-tip">Drag to turn · wheel to zoom · click an object</span><div class="ie-vp-legend">${KINDS.map(k => `<span><i style="background:${TINT[k]}"></i>${INFO[k].label}</span>`).join('')}<span><i style="border:1.5px solid #6C747C"></i>Not set</span></div></div></div>`;
+      side = box.querySelector('.ie-ob');
+      wireTree(box);
+    }
+    const c = box.querySelector('[data-ob-count]');
+    c.textContent = !rows.length ? '' : free ? free + ' of ' + rows.length + ' not set' : 'All ' + rows.length + ' set'; c.classList.toggle('warn', !!free);
+    const tree = box.querySelector('[data-tree]');
+    const focused = document.activeElement?.closest?.('.ie-tr')?.dataset.ref;
+    tree.innerHTML = rows.length ? list.map(rowHTML).join('') : `<div class="ie-empty"><strong>No interior objects</strong><p>Import objects as Interior, or set an object's type to Interior in the Scene layers window.</p></div>`;
+    if (focused) tree.querySelector(`.ie-tr[data-ref="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    showViewport(box.querySelector('[data-vp]'), rows);
+  };
+  const selectRows = (ref, add, range) => {
+    const order = [...host.querySelectorAll('.ie-tr')].map(r => r.dataset.ref);
+    if (range && treeSel.size) {
+      const last = [...treeSel].pop(), a = order.indexOf(last), b = order.indexOf(ref);
+      if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) treeSel.add(order[i]);
+    } else if (add) { if (treeSel.has(ref)) treeSel.delete(ref); else treeSel.add(ref); }
+    else treeSel = new Set([ref]);
+    for (const r of host.querySelectorAll('.ie-tr')) r.setAttribute('aria-selected', String(treeSel.has(r.dataset.ref)));
+    vp?.paint();
+  };
+  // set what the objects are: out of the group they were in (of the kind shown), into the chosen one
+  const assign = (refs, value) => {
+    const before = KINDS.map(k => clone(entries(k)));
+    let kind = null, target = null;
+    if (value) {
+      kind = value.slice(0, value.indexOf(':')); const id = value.slice(kind.length + 1);
+      target = id === 'new' ? null : entries(kind).find(e => e.id === id) || null;
+      if (!target) {
+        target = newEntry(kind, entries(kind).length, cfg.keys);
+        if (refs.length === 1) target.name = (String(refs[0]).includes('/') ? String(refs[0]).split('/').pop() : layerName(refs[0]) || target.name).slice(0, 80);
+        entries(kind).push(target); chosen[kind] = target.id;
+      }
+    }
+    for (const ref of refs) {
+      const at = kindOf(ref);
+      if (at && at.entry !== target) at.entry.objects = at.entry.objects.filter(x => x !== ref);
+      if (!target) continue;
+      for (const other of entries(kind)) if (other !== target) other.objects = (other.objects || []).filter(x => x !== ref);
+      if (!target.objects.includes(ref)) target.objects.push(ref);
+    }
+    setDirty(); counts();
+    window.__rtaUndo?.push?.(() => { KINDS.forEach((k, i) => { cfg[k] = before[i]; }); setDirty(); counts(); if (tab === 'objects') objectsPage($('[data-props]')); else { renderList(); renderProps(); } }, { tag: 'interior-editor', label: 'What the object is' });
+    objectsPage($('[data-props]'));
+    const what = refs.length === 1 ? '“' + (refName(refs[0]) || 'The object') + '”' : refs.length + ' objects';
+    status(target ? what + (refs.length === 1 ? ' is' : ' are') + ' in ' + INFO[kind].one + ' “' + target.name + '”. Its settings are in the ' + INFO[kind].label + ' tab.' : what + (refs.length === 1 ? ' is' : ' are') + ' not set now.');
+  };
+  const wireTree = box => {
+    const tree = box.querySelector('[data-tree]');
+    tree.addEventListener('click', ev => {
+      const row = ev.target.closest('.ie-tr'); if (!row || ev.target.closest('select')) return;
+      if (ev.target.closest('[data-twist]')) { treeOpen.set(row.dataset.ref, row.getAttribute('aria-expanded') !== 'true'); objectsPage(box); return; }
+      selectRows(row.dataset.ref, ev.ctrlKey || ev.metaKey, ev.shiftKey);
+    });
+    tree.addEventListener('dblclick', ev => { const row = ev.target.closest('.ie-tr'); if (row && !ev.target.closest('select,[data-twist]')) vp?.frame([row.dataset.ref]); });
+    tree.addEventListener('keydown', ev => {
+      const row = ev.target.closest('.ie-tr'); if (!row || ev.target !== row) return;
+      const all = [...tree.querySelectorAll('.ie-tr')], i = all.indexOf(row);
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') all[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus();
+      else if ((ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') && row.hasAttribute('aria-expanded')) { treeOpen.set(row.dataset.ref, ev.key === 'ArrowRight'); objectsPage(box); }
+      else if (ev.key === 'Enter' || ev.key === ' ') selectRows(row.dataset.ref, ev.ctrlKey || ev.metaKey, ev.shiftKey);
+      else return;
+      ev.preventDefault(); ev.stopPropagation();   // the tree's keys, not the app's shortcuts
+    });
+    tree.addEventListener('change', ev => {
+      const sel = ev.target.closest('select[data-kind-for]'); if (!sel) return;
+      const ref = sel.dataset.kindFor;
+      assign(treeSel.has(ref) && treeSel.size > 1 ? [...treeSel] : [ref], sel.value);
+    });
+  };
+
+  // the 3D view: copies of the interior objects (their geometry, simple materials of their colour and
+  // picture) in a small renderer of its own, drawn only when something changes
+  const dropViewport = () => {
+    if (!vp) return;
+    vp.observer.disconnect(); vp.controls.dispose(); vp.canvas.remove();
+    vp.root.traverse(m => { if (m.isMesh) [].concat(m.material).forEach(x => x.dispose()); });
+    if (vp.grid) { vp.grid.geometry.dispose(); vp.grid.material.dispose(); } vp.renderer.dispose(); vp.renderer.forceContextLoss?.();
+    vp = null; vpStale = true;
+  };
+  const showViewport = (el, rows) => {
+    if (!el) return;
+    const msg = el.querySelector('[data-vp-msg]');
+    if (!rows.length) { if (vp) el.prepend(vp.canvas); msg.hidden = false; msg.textContent = 'No interior objects to show.'; return; }
+    if (!nodes().size) { msg.hidden = false; msg.textContent = 'Open the 3D tab to see the objects here.'; return; }
+    const ready = () => { if (!vp) return; if (vp.canvas.parentElement !== el) el.prepend(vp.canvas); if (vpStale) { vp.build(rows); vpStale = false; vp.fit(); } else vp.rows(rows); msg.hidden = true; vp.resize(); };
+    if (vp) return ready();
+    if (!vpBuilding) vpBuilding = import('three/addons/controls/OrbitControls.js').then(({ OrbitControls }) => { vp = makeViewport(OrbitControls); }).catch(err => { msg.textContent = 'The 3D view could not start: ' + err.message; }).finally(() => { vpBuilding = null; });
+    vpBuilding?.then(() => { const live = host.querySelector('[data-vp]'); if (vp && live && tab === 'objects' && !host.hidden) showViewport(live, treeRows()); });
+  };
+  const makeViewport = OrbitControls => {
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power' });
+    renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1)); renderer.setClearColor('#15191d');
+    const canvas = renderer.domElement; canvas.tabIndex = 0; canvas.setAttribute('aria-label', '3D view of the interior objects');
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.01, 2000);
+    scene.add(new THREE.HemisphereLight('#ffffff', '#3a4048', 0.75)); const sun = new THREE.DirectionalLight('#ffffff', 1.1); sun.position.set(0.4, 1, 0.6); camera.add(sun); scene.add(camera);
+    const root = new THREE.Group(); scene.add(root);
+    const controls = new OrbitControls(camera, canvas); controls.enableDamping = false; controls.screenSpacePanning = true;
+    let copies = [], byRef = new Map(), grid = null, frame = 0;
+    const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, camera); }); };
+    controls.addEventListener('change', draw);
+    const look = src => {
+      const one = s => {
+        const m = new THREE.MeshStandardMaterial({ color: s?.color?.isColor ? s.color.clone() : new THREE.Color('#c4cad1'), roughness: 0.8, metalness: 0, side: s?.side ?? THREE.FrontSide, transparent: !!s?.transparent, opacity: s?.opacity ?? 1, alphaTest: s?.alphaTest || 0, vertexColors: !!s?.vertexColors });
+        const map = s?.map; if (map?.isTexture && !map.isRenderTargetTexture && !map.isCompressedTexture && !map.isDataTexture && map.image?.width > 0) m.map = map;
+        m.userData.base = m.color.clone(); return m;
+      };
+      return Array.isArray(src) ? src.map(one) : one(src);
+    };
+    // each row's copies: a mesh counts for its own row and every row above it
+    const build = rows => {
+      root.traverse(m => { if (m.isMesh) [].concat(m.material).forEach(x => x.dispose()); });
+      root.clear(); copies = []; byRef = new Map();
+      const rowOf = new Map(); const walk = r => { if (r.node) rowOf.set(r.node, r.ref); r.kids.forEach(walk); }; rows.forEach(walk);
+      for (const r of rows) {
+        if (!r.node) continue;
+        r.node.updateWorldMatrix(true, true);
+        r.node.traverse(m => {
+          if (!m.isMesh || m.userData?.interiorMark || m.userData?.rtaOverlay) return;
+          for (let p = m; p && p !== r.node.parent; p = p.parent) if (p.visible === false) return;
+          const c = m.isInstancedMesh ? new THREE.InstancedMesh(m.geometry, look(m.material), m.count) : new THREE.Mesh(m.geometry, look(m.material));
+          if (m.isInstancedMesh) c.instanceMatrix = m.instanceMatrix;
+          c.matrixAutoUpdate = false; c.matrix.copy(m.matrixWorld); c.matrixWorldNeedsUpdate = true;
+          const refs = []; for (let p = m; p && p !== r.node.parent; p = p.parent) if (rowOf.has(p)) refs.push(rowOf.get(p));
+          c.userData.refs = refs; root.add(c); copies.push(c);
+          for (const ref of refs) { if (!byRef.has(ref)) byRef.set(ref, []); byRef.get(ref).push(c); }
+        });
+      }
+      const box = new THREE.Box3(); for (const c of copies) box.expandByObject(c);
+      if (grid) { grid.removeFromParent(); grid.geometry.dispose(); grid.material.dispose(); grid = null; }
+      if (!box.isEmpty()) { const s = box.getSize(new THREE.Vector3()), size = Math.max(1, Math.ceil(Math.max(s.x, s.z) * 1.4)); grid = new THREE.GridHelper(size, Math.min(60, size * 2), '#3a4048', '#2a2f35'); grid.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2); scene.add(grid); }
+      api.paint();
+    };
+    const fitTo = list => {
+      const box = new THREE.Box3(); for (const c of list) box.expandByObject(c);
+      if (box.isEmpty()) return;
+      const centre = box.getCenter(new THREE.Vector3()), r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
+      const dir = camera.position.clone().sub(controls.target); if (dir.lengthSq() < 1e-6 || !list.length) dir.set(1, 0.8, 1.2);
+      dir.normalize(); if (dir.y < 0.25) { dir.y = 0.25; dir.normalize(); }
+      controls.target.copy(centre); camera.position.copy(centre).addScaledVector(dir, r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05);
+      camera.near = Math.max(0.005, r / 200); camera.far = r * 60; camera.updateProjectionMatrix(); controls.update(); draw();
+    };
+    const api = {
+      canvas,
+      build,
+      rows: () => api.paint(),
+      fit: () => fitTo(copies),
+      frame: refs => fitTo(refs.flatMap(ref => byRef.get(ref) || [])),
+      // the kind's colour on what is set (from the object itself or its group), blue on the chosen rows
+      paint: () => {
+        const blue = new THREE.Color('#3D7BE0');
+        for (const c of copies) {
+          let at = null, hot = false;
+          for (const ref of c.userData.refs) { hot ||= treeSel.has(ref); at ||= kindOf(ref); }
+          for (const m of [].concat(c.material)) {
+            m.color.copy(m.userData.base); if (at) m.color.lerp(new THREE.Color(TINT[at.kind]), 0.7);
+            if (hot) { m.color.lerp(blue, 0.55); m.emissive.copy(blue); m.emissiveIntensity = 0.35; } else m.emissive.set(0x000000);
+          }
+        }
+        draw();
+      },
+      resize: () => { const el = canvas.parentElement; if (!el) return; const w = el.clientWidth, h = el.clientHeight; if (w < 2 || h < 2) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); draw(); },
+      observer: new ResizeObserver(() => api.resize()),
+      controls, renderer, root, get grid() { return grid; },
+    };
+    api.observer.observe(host);
+    // a click (not a drag) picks the object under it: its own row, else its group's
+    let down = null; const ray = new THREE.Raycaster();
+    canvas.addEventListener('pointerdown', ev => { down = { x: ev.clientX, y: ev.clientY }; });
+    canvas.addEventListener('pointerup', ev => {
+      if (!down || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 4) { down = null; return; }
+      down = null; const r = canvas.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), camera);
+      const hit = ray.intersectObjects(copies, false)[0], ref = hit?.object.userData.refs[0];
+      if (!ref) { if (!ev.ctrlKey && !ev.metaKey) { treeSel = new Set(); for (const row of host.querySelectorAll('.ie-tr')) row.setAttribute('aria-selected', 'false'); api.paint(); } return; }
+      // show the row: open the groups above it
+      const parts = ref.split('/'); let opened = false;
+      for (let i = 1; i < parts.length; i++) { const up = parts.slice(0, i).join('/'); if (treeOpen.get(up) === false) { treeOpen.set(up, true); opened = true; } }
+      if (opened) objectsPage($('[data-props]'));
+      selectRows(ref, ev.ctrlKey || ev.metaKey, false);
+      host.querySelector(`.ie-tr[data-ref="${CSS.escape(ref)}"]`)?.scrollIntoView({ block: 'nearest' });
+    });
+    canvas.addEventListener('dblclick', () => { if (treeSel.size) api.frame([...treeSel]); else api.fit(); });
+    return api;
+  };
+
   // ---- open, save, close
   const load = d => {
     doc = d; cfg = d.interior ? clone(d.interior) : blankSetup();
@@ -562,7 +851,7 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
   };
   const close = () => {
     stopPreview(); stopPlacing(); stopListening(); clearMarks();
-    $('[data-ask]').hidden = true; host.hidden = true; clearInterval(poll); poll = 0;
+    $('[data-ask]').hidden = true; host.hidden = true; clearInterval(poll); poll = 0; dropViewport();
     window.__rtaUndo?.clearTag?.('interior-editor');
   };
   const askClose = () => {
@@ -586,18 +875,17 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
       return;
     }
     const sig = (live?.layers || []).map(l => l.id + ':' + l.name + ':' + l.role).join('|');
-    if (sig !== seen) { seen = sig; if (tab !== 'keys') { renderList(); updateItem(); } else loose(); }
+    if (sig !== seen) { const first = !seen; seen = sig; if (tab === 'objects') { counts(); if (!first) { vpStale = true; objectsPage($('[data-props]')); } } else if (isKind(tab)) { renderList(); updateItem(); } else loose(); }
   };
 
   return {
-    open(d) {
-      if (host.hidden || !doc || doc.id !== d.id) { if (!dirty || doc?.id !== d.id) load(d); }
+    open(d, options = {}) {
+      if (host.hidden || !doc || doc.id !== d.id) { if (!dirty || doc?.id !== d.id) { load(d); vpStale = true; } }
       host.hidden = false; $('[data-ask]').hidden = true;
-      const first = KINDS.find(k => entries(k).length) || 'lights';
-      setTab(host.dataset.opened ? tab : first); host.dataset.opened = '1';
+      setTab(TABS.includes(options.tab) ? options.tab : host.dataset.opened ? tab : 'objects'); host.dataset.opened = '1';
       seen = ''; clearInterval(poll); poll = setInterval(watch, 1000);
       const free = layers().filter(l => l.role === 'interior').length;
-      status(free ? 'Choose a kind, then add groups of objects to it.' : 'Import objects as Interior, or add any scene object to a group.');
+      status(!free ? 'Import objects as Interior, or add any scene object to a group.' : tab === 'objects' ? 'Choose in each row what the object is. Its tab follows.' : 'Choose a kind, then add groups of objects to it.');
       host.querySelector('.ie-tab[aria-selected=true]')?.focus({ preventScroll: true });
     },
     close: askClose,

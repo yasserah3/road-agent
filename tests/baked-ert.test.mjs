@@ -99,3 +99,72 @@ test('the controller bakes a floor by names (and boxes for units), only where as
   assert.equal(loads, 1, 'the floor is read once');
   light.dispose(); assert.equal(light.active, 0);
 });
+
+// ------------------------------------------------------------ a layered bake (version 2)
+const {decodeRGBE, combineLight, shadowCard} = await import('../road_texture/ui/web-baked.js');
+const layered = readFileSync(new URL('./fixtures/layered-floor.ert', import.meta.url));
+globalThis.requestAnimationFrame ??= cb => setTimeout(() => cb(performance.now()), 5);
+const half = THREE.DataUtils.fromHalfFloat;
+
+test('Radiance HDR maps are read, flat and run-length', () => {
+  const head = s => new TextEncoder().encode(s);
+  const flat = new Uint8Array([...head('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 1\n'), 128, 64, 0, 129, 128, 128, 128, 128]);
+  const img = decodeRGBE(flat);
+  assert.deepEqual([img.width, img.height], [1, 2]);
+  assert.deepEqual(Array.from(img.data), [.5, .5, .5, 1, .5, 0], 'the first row (top) ends up last: v goes up');
+  // one scanline of 8 pixels, each channel a run of the same value
+  const rle = new Uint8Array([...head('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n'), 2, 2, 0, 8, 136, 128, 136, 64, 136, 0, 136, 130]);
+  const r = decodeRGBE(rle);
+  assert.deepEqual(Array.from(r.data.slice(0, 3)), [2, 1, 0]);
+  assert.throws(() => decodeRGBE(head('#?RADIANCE\n\n+Y 2 +X 1\n')), /top to bottom/);
+  // the base plus a lit layer of half the size, filtered
+  const sum = combineLight(THREE, {width: 2, height: 2, data: new Float32Array(12).fill(.5)}, [[{width: 1, height: 1, data: new Float32Array([1, 2, 3])}, 1]]);
+  assert.deepEqual([half(sum.data[0]), half(sum.data[1]), half(sum.data[2]), half(sum.data[3])], [1.5, 2.5, 3.5, 1]);
+});
+
+test('a lamp switches its light layer; a movable object has its own shadow card', async () => {
+  const ert = await parseERT(layered);
+  assert.equal(ert.manifest.lamps[0].id, 'L1');
+  const root = new THREE.Group(), meshes = {};
+  for (const o of ert.manifest.objects) {
+    const g = await objectGeometry(ert, o), geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({name: o.name}));mesh.name = o.name;root.add(mesh);meshes[o.name] = mesh;
+  }
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());lamp.name = 'Lamp';
+  let changes = 0;
+  const baked = createBakedLight(THREE, {load: async () => ({bytes: layered, placement: new THREE.Matrix4().toArray()}), decode: async () => fakeImage(), onChange: () => changes++});
+  assert.equal(baked.lamp(['Lamp'], false), false, 'no floor open yet: kept for later');
+  const result = await baked.apply({objectId: 'b', floor: 1, root, frame: new THREE.Matrix4()});
+  assert.equal(result.applied, 2);
+  const wallMat = meshes['Wall 01'].material, first = wallMat.lightMap;
+  assert.ok(first.isDataTexture && first.type === THREE.HalfFloatType);
+  assert.ok(Math.abs(half(first.image.data[0]) - .5) < 1e-3, 'the lamp is off: the base light alone');
+  const card = meshes.Chair.children.find(c => c.userData.rtaBakedShadow);
+  assert.ok(card, 'the chair has its shadow card, a child that moves with it');
+  assert.equal(card.material.blending, THREE.MultiplyBlending);
+  assert.deepEqual(baked.lamps(), [{id: 'L1', name: 'Lamp', on: false}]);
+  assert.equal(baked.lamp(['Lamp'], true), true);
+  const lit = meshes['Wall 01'].material.lightMap;
+  assert.notEqual(lit, first, 'the other texture');
+  assert.ok(Math.abs(half(lit.image.data[0]) - 1.5) < 1e-2, 'base 0.5 + the lamp 1.0');
+  await new Promise(r => setTimeout(r, 400));
+  assert.ok(changes > 2, 'it fades in, redrawing as it goes');
+  assert.equal(baked.lamp([lamp.name + '_1'], false), true, 'three.js renames a repeated name: still the lamp');
+  assert.ok(Math.abs(half(meshes['Wall 01'].material.lightMap.image.data[0]) - .5) < 1e-3);
+  assert.equal(baked.lamp(['Sofa'], true), false, 'not a lamp of this bake: its real light is used');
+  // the walk put another material on the chair meanwhile: it stays when the bake is taken off
+  const other = new THREE.MeshBasicMaterial();meshes.Chair.material = other;
+  baked.restore();
+  assert.equal(meshes.Chair.material, other);
+  assert.equal(meshes['Wall 01'].material.name, 'Wall 01');
+  assert.equal(meshes.Chair.children.length, 0, 'the card is gone');
+  baked.dispose();
+});
+
+test('a shadow card faces up whatever order its corners come in', () => {
+  const c = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 1), new THREE.Vector3(1, 0, 0)];
+  const card = shadowCard(THREE, c, null), i = card.geometry.index.array, p = card.geometry.attributes.position;
+  const a = new THREE.Vector3().fromBufferAttribute(p, i[0]), b = new THREE.Vector3().fromBufferAttribute(p, i[1]), d = new THREE.Vector3().fromBufferAttribute(p, i[2]);
+  assert.ok(new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(d, a)).y > 0);
+});

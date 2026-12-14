@@ -742,14 +742,14 @@ async function viewerRuntime() {
         const bytes=decode(record.data);
         if(folder){try{const handle=await folder.getFileHandle(name,{create:true}),w=await handle.createWritable();await w.write(bytes);await w.close();}catch{}}
         return {bytes,placement:record.placement,hash:record.hash,exposure:record.exposure||0};
-      }});
+      },onChange:()=>{shadows?.invalidate?.();grade?.markDirty?.();}});
     };
     const baked=await setupBakedLight().catch(error=>{console.warn('Baked light unavailable:',error);return null;});
     // the unit walk's interior (ui/interior-runtime.js): lights, doors, objects to pick up and place, seats
     let interior=null;
     const setupInterior=async()=>{
       interior?.dispose?.();interior=null;if(!libs.interior)return;
-      try{const {createInterior}=await import(moduleURL(libs.interior));interior=createInterior(THREE,{root:scene,config:data.interiorSetup||{},overlay:document.getElementById('viewport'),invalidate:()=>{shadows?.invalidate?.();grade?.markDirty?.();},surfaces:()=>floors?.walkSurfaces?.()||[]});}
+      try{const {createInterior}=await import(moduleURL(libs.interior));interior=createInterior(THREE,{root:scene,config:data.interiorSetup||{},overlay:document.getElementById('viewport'),invalidate:()=>{shadows?.invalidate?.();grade?.markDirty?.();},surfaces:()=>floors?.walkSurfaces?.()||[],bakedLamp:(names,on)=>baked?.lamp?.(names,on)===true});}
       catch(error){console.warn('Interior unavailable:',error);}
     };
     await setupInterior();

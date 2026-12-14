@@ -6,6 +6,15 @@ from pathlib import Path
 import numpy as np
 
 from ert_samples import sample_ert, ERT
+from app import baked_ert as BE
+
+
+def sample_png():
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new('L', (16, 16), 200).save(out, 'PNG')
+    return out.getvalue()
 from phase0_smoke import RestoredBaseline
 from building_floors_import_test import tower
 
@@ -34,7 +43,7 @@ class Format(unittest.TestCase):
         r = ERT.Reader(data)
         self.assertTrue(r.verify())
         m = r.manifest
-        self.assertEqual((m['format'], m['version'], m['floor']), ('ert', 1, {'number': 2, 'name': 'First floor'}))
+        self.assertEqual((m['format'], m['version'], m['floor']), ('ert', 2, {'number': 2, 'name': 'First floor'}))
         self.assertEqual([o['name'] for o in m['objects']], ['Wall 01', 'Sofa.002'])
         self.assertEqual([o['group'] for o in m['objects']], ['walls', 'interiors'])
         self.assertEqual(m['maps'], ['lighting', 'ambient_occlusion'])
@@ -64,6 +73,48 @@ class Format(unittest.TestCase):
             ERT.Reader(bytes(bad))
         with self.assertRaisesRegex(ERT.ERTError, 'not an .ert'):
             ERT.Reader(b'GLB.' + bytes(100))
+
+    def test_version_1_files_are_still_read(self):
+        data = bytearray(self.sample())
+        data[8] = 1
+        self.assertEqual(len(ERT.Reader(bytes(data)).manifest['objects']), 2)
+
+    def test_layers_units_lamps_and_shadow_cards(self):
+        def rgbe(w, h):
+            return b'#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %d +X %d\n' % (h, w) + bytes([128, 128, 128, 129]) * (w * h)
+        name, group, v, f = box('Sofa', [2, .5, 1], [1, .25, 1], 'interiors')
+        tri = v[f].reshape(-1).tolist()
+        uv = np.tile([0, 0, 1, 0, 0, 1], len(f)).astype(float).tolist()
+        w = ERT.Writer({'number': 1, 'name': 'Ground floor'})
+        w.add_unit('u1', 'Flat A', [[0, 0, 0], [3, 3, 3]])
+        w.add_lamp('L1', 'Pendant', 'u1', ['Pendant'], ['VRayLight001'], True, 'child')
+        w.warn('Fill belongs to no lamp')
+        w.add_object('Sofa', 'interiors', tri, uv, {'light': rgbe(8, 4)}, unit='u1', layers={'L1': rgbe(4, 2)}, movable=True,
+                     shadow=(sample_png(), [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]))
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as temp:
+            w.write(os.path.join(temp, 'f.ert'))
+            data = Path(temp, 'f.ert').read_bytes()
+        self.assertEqual(len(data), len(w.to_bytes()), 'written part by part, the same layout')
+        r = ERT.Reader(data)
+        self.assertTrue(r.verify())
+        o = r.manifest['objects'][0]
+        self.assertEqual((o['maps']['light']['mime'], o['maps']['light']['width'], o['maps']['light']['height']), ('image/vnd.radiance', 8, 4))
+        self.assertEqual((o['layers']['L1']['width'], o['unit'], o['movable'], len(o['shadow']['corners'])), (4, 'u1', True, 4))
+        self.assertEqual(r.manifest['lamps'][0]['lights'], ['VRayLight001'])
+        # a layer for a lamp the file does not have, a unit that is not there: refused
+        for bad in ({'layers': {'L9': o['layers']['L1']}}, {'unit': 'u9'}):
+            m = json.loads(json.dumps(r.manifest)); m['objects'][0].update(bad)
+            with self.assertRaises(ERT.ERTError):
+                ERT.Reader(ERT.build(m, [bytes(r.chunk(i)) for i in range(len(r.table))]))
+        # Road Agent's units: the file's unit stands in "A-101" (by place), else is found by its name
+        meshes = [{'name': 'Sofa', 'index': 0, 'primitives': [{'positions': v, 'indices': np.asarray(f)}]}]
+        units = [{'id': 'a', 'name': 'A-101', 'floor': 1, 'polygon': [[0, 0], [3, 0], [3, 3], [0, 3]]}, {'id': 'b', 'name': 'Flat A', 'floor': 2, 'polygon': [[9, 9], [10, 9], [10, 10]]}]
+        report = BE.check(r.manifest, r, meshes, {'number': 1, 'elevation_m': 0, 'height_m': 3}, [], None, units)
+        self.assertEqual([(u['name'], u['unit'], u['how'], u['objects']) for u in report['units']], [('Flat A', 'A-101', 'place', 1)])
+        self.assertEqual((report['lamps'][0]['layers'], report['lamps'][0]['found'], report['movables'], report['cards'], report['warnings']), (1, False, 1, 1, ['Fill belongs to no lamp']))
+        units[0]['polygon'] = [[5, 5], [6, 5], [6, 6]]; units[0]['name'] = 'flat a'
+        self.assertEqual(BE.check(r.manifest, r, meshes, {'number': 1}, [], None, units)['units'][0]['how'], 'name')
 
     def test_name_key_is_threes(self):
         self.assertEqual(ERT.name_key('Wall 01 [a].b:c/d'), 'Wall_01_abcd')
