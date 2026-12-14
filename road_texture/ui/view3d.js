@@ -25,6 +25,7 @@ import {surfaceSlots,slotIslands} from './scene-islands.js';
 import { createMeshletController } from './meshlet-lod.js';
 import { createHeavyLod } from './heavy-lod.js';
 import { createBatchDraw } from './batch-draw.js';
+import { createPerfHeat } from './perf-heat.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -2438,6 +2439,8 @@ function draw(){
   // A resting view whose picture is finished is shown again as it is: nothing is drawn (no
   // reflection, shadow or level-of-detail work), so a still view costs next to nothing.
   const moved = cameraMoved(), resized = bufferResized(); viewMoving = moved;
+  // frame cost view (console "fps heat"): drawn in its colours instead (perf-heat.js), also while playing
+  if(perfHeat?.on && !CAPTURE.busy && !webExporting){ drawHeat(moved || resized || accDirty); return; }
   ACC.rolling = waterTextures.size > 0;
   if(!moved && !resized && !accDirty && ACC.done && VIEW.sharp !== false && !floorView && !trafficOn() && !CAPTURE.busy){
     if(sunCascades && ++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }
@@ -2506,6 +2509,53 @@ function setMergeLooks(on){
   try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
   return VIEW.mergeLooks;
 }
+// ----------------------------------------------------------------- frame cost view (console "fps heat")
+// Every object drawn green → red by what it adds to a moving frame (perf-heat.js), with a legend in the view.
+// Drawn straight to the screen (no effects, no picture averaging); the scene itself is not changed.
+let perfHeat = null;
+const heatNames = { doc: null, n: -1, map: new Map() };
+function heatObjectOf(o){
+ let top = null, layer = null;
+ for(let n = o; n; n = n.parent){
+  const u = n.userData;
+  if(u?.rta_runtime || u?.rtaOverlay || u?.interiorMark || n.isTransformControlsRoot) return null;
+  if(!layer && (u?.rta_foliage || u?.road_object?.copy_id != null)) layer = n;
+  if(n.parent === world) top = n;
+ }
+ if(!top) return null;                                                  // the sky, the clouds, helpers: as they are
+ const u = layer?.userData;
+ if(u?.rta_foliage) return { key: 'plant:' + layer.uuid, name: u.rta_foliage.name || 'Plants' };
+ if(u?.road_object){
+  const doc = activeSceneDoc(), id = u.road_object.copy_id;
+  if(heatNames.doc !== doc || heatNames.n !== (doc?.layers?.length ?? -1)){ heatNames.doc = doc; heatNames.n = doc?.layers?.length ?? -1; heatNames.map = new Map((doc?.layers || []).map(l => [l.id, l.name])); }
+  return { key: 'layer:' + id, name: heatNames.map.get(id) || layer.name || 'Object' };
+ }
+ return { key: 'node:' + top.uuid, name: top.name || 'Object' };
+}
+const heat = () => perfHeat ||= createPerfHeat(THREE, { renderer, host, objectOf: heatObjectOf,
+ weightOf: m => RELIEF.has(m) ? 2.5 : 1,
+ shared: () => VIEW.mergeLooks === false ? null : batchDraw?.shared?.() || null,
+ sunPasses: () => sunCascades && sun && sun.visible !== false && (sun.intensity || 0) > 0 ? 1 : 0,
+ onChange: () => { accDirty = true; camKnown = false; } });
+function drawHeat(changed){
+ accDirty = false;
+ sceneDepth.update(); clipReadout();
+ if(!PROBE.skip.meshlet && meshletCtrl?.update(camera, host?.clientHeight || 900, { isMoving: changed, shadows: false })) changed = true;
+ const lodBack = heavyLod?.apply(world, camera, host?.clientHeight || 900);
+ try{
+  if(!perfHeat.frame(scene, camera, changed)) return;                  // nothing new: the last picture stays
+  const back = perfHeat.paint();
+  try{ renderer.setRenderTarget(null); renderer.render(scene, camera); } finally { back(); }
+  renderBlenderSelectionOutline();
+ } finally { lodBack?.(); }
+}
+window.rta3DHeat = {
+ get on(){ return !!perfHeat?.on; },
+ get parts(){ return !!perfHeat?.parts; },
+ set(on, opt){ return renderer ? heat().set(on, opt) : false; },
+ report: () => perfHeat?.report() ?? null,
+ measured: () => perfHeat ? perfHeat.measured() : Promise.resolve(null),
+};
 window.rta3DMaterials = {
   get merge(){ return VIEW.mergeLooks !== false; },
   setMerge: setMergeLooks,
