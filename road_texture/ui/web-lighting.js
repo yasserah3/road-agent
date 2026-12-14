@@ -305,7 +305,6 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    return redraw;
   },
   redrawAll(){for(const l of lights)l.shadow.needsUpdate=true;},
-  lights:()=>lights,                                   // read only (the frame cost view watches their fits)
   // Shadow quality: each slice's map size (the nearest first) and its edge softness in texels.
   setQuality(mapSizes,radius){const max=renderer.capabilities?.maxTextureSize||4096;
    lights.forEach((l,i)=>{const size=Math.min(max,mapSizes[i]||mapSizes[mapSizes.length-1]||2048);
