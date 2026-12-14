@@ -398,6 +398,8 @@
     if (e.repeat) return;
     // the walk simulation (walk-sim.js) owns the keyboard while it plays: W A S D, the interior's keys, Esc
     if (doc.body?.hasAttribute('data-rta-play')) return;
+    // the About window (about.js) keeps the keys pressed inside it
+    if (e.target?.closest?.('#rtaAbout')) return;
     // Smart search opens from anywhere, also from inside a field, when its key has Ctrl or Alt
     // (or the field is a slider, check box or list, where keys type nothing)
     if (state.bindings['sys.search'] && isEditableTarget(e.target)) {
