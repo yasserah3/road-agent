@@ -532,12 +532,34 @@ function onWheel(e){
 
 function onDoubleClick(e){
   if(floorView?.walk) return;
+  if(openEditorAt(e)) return;
   const p = onGround(rayAt(e.clientX, e.clientY));
   if(!p) return;
   if(photo && photo.on) stopPhoto('The camera moved: back to the live view.');
   const move = p.clone().sub(controls.target);
   camera.position.add(move); controls.target.add(move);
   controls.update();
+}
+
+// a double click on an object of the scene's layers opens its object editor (the clicks have selected
+// it); anywhere else the view moves there as before
+function openEditorAt(e){
+  const sceneDoc = activeSceneDoc();
+  if(!sceneDoc || !world || !importedSceneUI?.openEditorForSelected || sceneTransformControls?.dragging || (sceneTransformControls && sceneTransformControls.axis !== null)) return false;
+  const r = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+  ray.setFromCamera({x: (e.clientX - r.left) / r.width * 2 - 1, y: -(e.clientY - r.top) / r.height * 2 + 1}, camera);
+  const isRuntime = o => { for(let c = o; c; c = c.parent) if(c.userData?.rta_runtime) return true; return false; };
+  const ownerOf = o => { while(o && !o.userData?.road_object) o = o.parent; return o; };
+  const layerIds = new Set((sceneDoc.layers || []).map(l => l.id));
+  const hit = ray.intersectObject(world, true).filter(h => h.object?.isMesh && isNodeVisibleInScene(h.object) && !isRuntime(h.object))
+    .find(h => layerIds.has(ownerOf(h.object)?.userData.road_object.copy_id)) || null;
+  const node = hit ? ownerOf(hit.object) : ownerOf(gpuPickLayerAt(e.clientX, e.clientY, layerIds));
+  const cid = node?.userData?.road_object?.copy_id;
+  if(cid == null || !layerIds.has(cid)) return false;
+  const plant = plants?.pick?.(ray.ray);
+  if(plant && (!hit || plant.distance < hit.distance)) return false;     // a plant in front of it
+  importedSceneUI.select(cid, false);
+  return importedSceneUI.openEditorForSelected('edit') !== false;
 }
 
 const WALK_KEYS = ['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
@@ -4801,7 +4823,6 @@ document.querySelectorAll('[data-time3d]').forEach(b => b.addEventListener('clic
   lookApi?.syncForContext?.(currentSkyContext());
 }));
 $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre, radius); });
-{const v=$('#viewFocusSel');if(v){v.checked=VIEW.focusSel!==false;v.addEventListener('change',()=>{VIEW.focusSel=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewVertical');if(v){v.checked=!!VIEW.vertical;v.addEventListener('change',()=>{VIEW.vertical=v.checked;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
@@ -6105,14 +6126,15 @@ function releaseObjectsForDecals(){
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
 window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;},setInterior(cfg){interiorRT?.setConfig(cfg);},
  // after an import (imported-scene-editor.js): the camera goes to the new objects, not a view of the whole scene
+ frameSelection,
  focusLayers(ids){const set=new Set((ids||[]).map(String)),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world,box=new THREE.Box3();root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});if(!box.isEmpty())focusBox(box,900);return !box.isEmpty();},
  get walkSim(){return walkSim;}};
-// ----------------------------------------------------------------- focus on what is selected
-// Each new selection (objects or plants, picked in the view or in Scene layers, decals, the walk start)
-// brings the camera to it, as Unreal's F does: the same direction of view, near enough that it fills
-// most of the view, in 0.6 s. View "Focus on selection" (VIEW.focusSel) turns it off. Not while a gizmo
-// drags, just after a Shift+drag copy, in a floor view, the walk simulation, a photo or a capture.
-let focusKey='',focusQuiet=0,focusTimer=0,focusFlight=0;
+// ----------------------------------------------------------------- frame what is selected (F)
+// F (shortcut "Frame selected / scene", console "frame") brings the camera to the selection (objects or
+// plants, decals, the walk start), as Unreal's F does: the same direction of view, near enough that it
+// fills most of the view, in 0.6 s; with nothing selected, the whole scene. Selecting alone never moves
+// the camera.
+let focusKey='',focusTimer=0,focusFlight=0;
 function focusBox(box,ms=600){
  if(!box||box.isEmpty()||!camera||!controls)return;
  const sphere=box.getBoundingSphere(new THREE.Sphere()),c=sphere.center.clone(),r=Math.max(.3,sphere.radius);
@@ -6137,18 +6159,24 @@ function selectionNow(){
  const decals=decals3D?.selectionKey?.()||'';
  return {ids,entries,key:[...ids].sort().join('|')+(selectedFoliageEntry?'|plant:'+(selectedFoliageEntry.object_id??selectedFoliageEntry.template?.uuid??'1'):'')+(decals?'|decals:'+decals:'')};
 }
-function scheduleFocus(){clearTimeout(focusTimer);focusTimer=setTimeout(focusSelectionNow,0);}
-function focusSelectionNow(){
+// a new selection of something else drops the walk start's (walk-sim.js)
+function scheduleFocus(){clearTimeout(focusTimer);focusTimer=setTimeout(selectionChanged,0);}
+function selectionChanged(){
  const s=selectionNow();if(s.key===focusKey)return;focusKey=s.key;
- if(!s.key)return;
- walkSim?.deselect();                                              // something else is selected now
- if(VIEW.focusSel===false||!renderer||!world||!is3DTabActive())return;
- if(performance.now()<focusQuiet||window.isAnyTransformGizmoDragging?.()||walkSim?.on||walkSim?.dragging||floorView||(photo&&photo.on)||CAPTURE.busy||webExporting)return;
- const box=new THREE.Box3(),set=new Set(s.ids.filter(x=>!x.startsWith('foliage:'))),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
+ if(s.key)walkSim?.deselect();
+}
+// returns 'selection', 'scene', or false when the view cannot move now
+function frameSelection(){
+ if(!renderer||!world||!camera||!is3DTabActive())return false;
+ if(walkSim?.on||floorView?.walk||(photo&&photo.on)||CAPTURE.busy||webExporting||window.isAnyTransformGizmoDragging?.())return false;
+ const s=selectionNow(),box=new THREE.Box3(),set=new Set(s.ids.filter(x=>!x.startsWith('foliage:'))),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world;
  if(set.size)root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});
  for(const e of s.entries){const b=plants?.fieldWorldBounds?.(e);if(b&&!b.isEmpty())box.union(b);}
  const d=decals3D?.selectionBounds?.();if(d&&!d.isEmpty())box.union(d);
- focusBox(box);
+ const w=walkSim?.selected&&walkSim.start_point?.position;
+ if(w)box.union(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(w[0],w[1]+.85,w[2]),new THREE.Vector3(.8,1.75,.8)));
+ if(box.isEmpty()){focusFlight++;frame(centre,radius);accDirty=true;return 'scene';}
+ focusBox(box);return 'selection';
 }
 window.highlightSceneLayers=(ids=[])=>{
  scheduleFocus();
@@ -6378,7 +6406,6 @@ function ensureSceneTransformControls(){
      }
     }
     if(createdIds.length){
-     focusQuiet=performance.now()+400;   // the copies are selected where the drag left them: the camera stays
      importedSceneUI.selectIds?.(createdIds);
      window.highlightSceneLayers?.(createdIds);
      note(`${isInstance?'Instanced':'Duplicated'} ${createdIds.length} object(s).`);
@@ -6878,7 +6905,7 @@ walkSim=createWalkSim(THREE,{
  transformMode:()=>sceneTransformMode,
  otherGizmo:()=>!!(sceneTransformControls&&(sceneTransformControls.dragging||sceneTransformControls.axis!==null)),
  clearSelection:()=>{selectedFoliageEntry=null;importedSceneUI?.clearSelection?.();if(decals3D?.hasSelection?.())decals3D.clearSelection();window.highlightSceneLayers?.([]);hideInfoCard();window.syncSceneTransformGizmo?.();},
- onSelect:m=>{if(VIEW.focusSel!==false)focusBox(new THREE.Box3().setFromCenterAndSize(m.position.clone().add(new THREE.Vector3(0,.85,0)),new THREE.Vector3(.8,1.75,.8)));},
+ onSelect:()=>{},
  beforePlay:()=>{focusFlight++;keys.clear();hideInfoCard();selectedFoliageEntry=null;importedSceneUI?.clearSelection?.();if(decals3D?.hasSelection?.())decals3D.clearSelection();window.highlightSceneLayers?.([]);window.syncSceneTransformGizmo?.();},
  interior:{start:cam=>playInterior(cam),stop:()=>interiorRT?.end()},
  index:()=>indexScene()
