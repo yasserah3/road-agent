@@ -1,0 +1,203 @@
+<!-- User manual shown in the About window (ui/about.js). One <section> per chapter: its id is the
+     link, its <h3> the title in the contents list. Plain HTML; no scripts. -->
+<section id="m-start">
+  <h3>Getting started</h3>
+  <p>Road Texture Agent runs on your computer: a Python server (<code>server.py</code>) and this page in the
+    browser. Nothing is sent anywhere.</p>
+  <ol>
+    <li>Start the server: in the program folder run <code>python server.py</code>.</li>
+    <li>Open <code>http://127.0.0.1:8765</code> in the browser.</li>
+    <li>The dot at the right of the header says whether the page is connected to the server.</li>
+  </ol>
+  <p>Everything the program learns and makes (training, libraries, scenes, exports) is kept in the
+    <b>workspace</b> folder next to <code>server.py</code>. To keep it somewhere else, write its path in a file
+    called <code>workspace.txt</code> next to <code>server.py</code>, or set <code>RTA_WORKSPACE</code>.
+    Updates never touch the workspace.</p>
+  <h4>Finding your way</h4>
+  <ul>
+    <li><b>Tabs</b> along the header: Train, Generate, 3D, Dynamic creation, Layout, Memory, Video Edit,
+      Image Edit.</li>
+    <li><b>Smart search</b> <kbd>Ctrl</kbd>+<kbd>K</kbd>: finds any tab, panel, button, setting, shortcut
+      or console command, opens its tab and unfolds its section.</li>
+    <li><b>Help</b>: hover a control to see what it does; <b>!</b> opens the full description.</li>
+    <li><b>Shortcuts</b> (<kbd>F1</kbd>, header button): every keyboard shortcut, with Default, Blender and
+      3ds Max presets and your own.</li>
+    <li><b>Clean up</b> (header button): frees disk space the program no longer needs.</li>
+    <li><b>Undo</b> <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back the last value you changed.</li>
+    <li>Side panels fold from their title. In the 3D tab the chips above the left column (All, Scene,
+      Light, View, Export) show one group of panels at a time.</li>
+  </ul>
+</section>
+
+<section id="m-update">
+  <h3>Updating the program</h3>
+  <p>Click <b>Road Texture Agent</b> at the top left, open <b>Update</b> and press
+    <b>Update and restart</b>. The program then, by itself:</p>
+  <ol>
+    <li>stops the server (as <kbd>Ctrl</kbd>+<kbd>C</kbd> in its window would),</li>
+    <li>runs <code>git-update.bat</code> in its folder,</li>
+    <li>starts <code>python server.py</code> again in a new window called <i>Road Texture Agent</i>,</li>
+    <li>reloads this page when the server is back.</li>
+  </ol>
+  <p><code>git-update.bat</code> is looked for in the program folder (where <code>server.py</code> is) and in
+    the three folders above it. The Update page shows where it was found, the result of the last update
+    and everything the script printed. If the update fails, the server still starts again (with the files
+    as they are), and the output says why.</p>
+  <p>Work on the server stops when it restarts, so wait for running jobs (a generation, an export, a bake)
+    to finish first. Unsaved changes in an editor ask before the page reloads.</p>
+  <p>The older way still works: stop the server, run the update yourself, start
+    <code>python server.py</code>.</p>
+</section>
+
+<section id="m-train">
+  <h3>Train</h3>
+  <p>Teach the program your asphalt. Load photos of real roads with their masks; it learns the material,
+    the wear and the line paint from them and builds the tiles that new textures are made from.</p>
+  <ul>
+    <li><b>Load</b> a photo and its mask, <b>Add pair</b> for each one.</li>
+    <li><b>Run priming</b> prepares the first pairs; <b>Train on pairs</b> learns from all of them.</li>
+    <li><b>Detect junctions</b> finds and classifies the junctions of a mask.</li>
+    <li>The Material, Noise and Lines views show what was isolated from each photo.</li>
+  </ul>
+</section>
+
+<section id="m-generate">
+  <h3>Generate</h3>
+  <p>Turn a road mask into a finished texture.</p>
+  <ul>
+    <li>Load a mask (or download an area and make its alpha map), then set markings, lanes, bridges
+      and decals.</li>
+    <li>Place objects and plants on the map: <b>Import object (GLB, OBJ, FBX)</b>, <b>Add selected object to
+      the map</b>, <b>Place automatically on islands</b>, or draw rows and curves with <b>Place / Draw</b>.
+      Placements can be moved, turned, duplicated, flipped and spread again.</li>
+    <li><b>Generate texture</b> makes the texture; after changes, <b>Update 2D texture</b> redoes only what
+      changed and keeps a history of the settings.</li>
+  </ul>
+</section>
+
+<section id="m-3d">
+  <h3>3D</h3>
+  <p>Build and explore the scene in 3D: the roads, sidewalks, blocks and objects of the last texture
+    (<b>Generate 3D scene</b>, <b>Update view</b>), or an imported scene.</p>
+  <h4>Imported scenes and objects</h4>
+  <ul>
+    <li>Open or create a scene and import models into it (GLB, FBX, OBJ, Datasmith…). The import window
+      asks what the file is: buildings (with floors), objects, foliage or an <b>interior</b>.</li>
+    <li><b>Scene layers</b>: every imported object, with show/hide, rename, duplicate, delete (and restore)
+      and materials.</li>
+    <li>Selecting anything flies the camera to it (View → <b>Focus on selection</b> turns this off). After an
+      import the camera goes to the new objects.</li>
+  </ul>
+  <h4>Selecting and moving</h4>
+  <ul>
+    <li>Click to select; <kbd>Shift</kbd> adds, <kbd>Alt</kbd> takes away. <kbd>Q</kbd> cycles Tweak, Box,
+      Circle and Lasso selection.</li>
+    <li><kbd>0</kbd> Select, <kbd>1</kbd> Move, <kbd>2</kbd> Rotate, <kbd>3</kbd> Scale; <kbd>X</kbd> world /
+      local, <kbd>V</kbd> whole / individual.</li>
+    <li><kbd>Shift</kbd>+drag a gizmo makes a copy; <kbd>Alt</kbd>+<kbd>Shift</kbd>+drag makes a linked
+      instance.</li>
+    <li>Right-click in the view for the context menu.</li>
+  </ul>
+  <h4>Light, sky and look</h4>
+  <ul>
+    <li>Physical sky or a photographed HDRI (<b>Import HDRI…</b>); time of day (Dawn, Golden hour, Day, Night),
+      weather, shadows and their quality.</li>
+    <li><b>Bake light</b> bakes the light into the scene; look presets and the after-render look.</li>
+    <li><b>Render Photo</b>, <b>Render 4K</b>, saved camera views and fly-through videos.</li>
+  </ul>
+  <h4>Floors, units and interiors</h4>
+  <ul>
+    <li>Buildings imported with floors open in a floor view (the floors above are cut away); units can be
+      walked through from their start pins.</li>
+    <li>The <b>Interior</b> window sets up lights, doors, movable objects and seats with their keys (F lights,
+      E doors and seats, G pick up).</li>
+  </ul>
+  <h4>Speed</h4>
+  <ul>
+    <li>View panel: <b>Faster while moving</b>, <b>Simplify far detail</b>, <b>Draw look-alike materials
+      together</b>; the console's <code>fps</code> shows the frame rate and <code>fps probe</code> measures
+      what costs the most.</li>
+  </ul>
+</section>
+
+<section id="m-walk">
+  <h3>Walk simulation</h3>
+  <p>Walk through the scene as a visitor of the exported page would.</p>
+  <ul>
+    <li>Every scene has a green <b>start point</b>. Click it to move it (it never goes below the ground) or
+      turn it (Rotate). Right-click → <b>Add walk simulation here</b> puts it where you clicked.</li>
+    <li>Play: the <b>Play</b> button at the bottom of the view, <kbd>Alt</kbd>+<kbd>P</kbd>, or right-click →
+      <b>Play walk simulation</b>.</li>
+    <li><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or the arrows walk, the mouse looks around,
+      <kbd>Shift</kbd> runs. Walls and furniture stop you; stairs and steps are followed.</li>
+    <li>The scene's interior works as in the exported page: lights, doors, objects to pick up, seats.</li>
+    <li><kbd>Esc</kbd> stops and puts the camera back.</li>
+  </ul>
+</section>
+
+<section id="m-export">
+  <h3>Web export</h3>
+  <p><b>Export web scene</b> saves the scene as one HTML page that opens in any browser: orbit and walk
+    navigation, sun, sky and time of day, building and unit information, floors, saved views and the
+    interiors. <b>Export for mobile</b> makes a lighter page for phones.</p>
+  <ul>
+    <li>Choose the skies and the light (live or baked) in the export window before saving.</li>
+    <li>The exported page has a ☰ menu for its controls; its panels can be moved by their title bar.</li>
+  </ul>
+</section>
+
+<section id="m-create">
+  <h3>Dynamic creation</h3>
+  <p>Design buildings room by room.</p>
+  <ul>
+    <li>Start from a preset or draw a <b>Footprint</b>; add a <b>Ground floor</b>, more floors
+      (<b>Add floor</b>, <b>Duplicate storey above</b>) and a <b>Roof</b> (flat, gable, hip, shed).</li>
+    <li><b>Walls</b> draws outer and inner walls; closed loops become rooms with their own finishes.</li>
+    <li>Doors, windows, stairs (straight, L, U, spiral) with railings, columns, cladding, balconies, decks and
+      fences.</li>
+    <li><b>Preview in road scene</b> and <b>Use as object</b> put the building in the road scene.</li>
+    <li>Undo / redo: <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>.</li>
+  </ul>
+</section>
+
+<section id="m-layout">
+  <h3>Layout</h3>
+  <p>Bake an image or a high-detail model into one light surface: <b>Import geometry…</b>, <b>Generate
+    surface</b>, <b>Preview surface</b>, then <b>Add surface to scene</b>.</p>
+</section>
+
+<section id="m-memory">
+  <h3>Memory</h3>
+  <p>What the program has learned and done: the pairs it trained on, the tiles it built and the history of
+    each step. <b>Recalculate</b> and <b>Rebuild tiles</b> redo them.</p>
+</section>
+
+<section id="m-media">
+  <h3>Video Edit and Image Edit</h3>
+  <ul>
+    <li><b>Video Edit</b>: a timeline editor for the captured clips: media pool, timelines, edit tools, colour,
+      audio and effects; render and save to your computer.</li>
+    <li><b>Image Edit</b>: layers with blend modes, colour adjustments and LUTs, brush and text; export PNG,
+      JPG or WebP.</li>
+  </ul>
+</section>
+
+<section id="m-console">
+  <h3>Console</h3>
+  <p>The command console at the foot of the page runs commands such as <code>fps</code>,
+    <code>fps probe</code>, <code>frame</code>, <code>isolate</code>, <code>view ortho</code>,
+    <code>meshlet …</code> and <code>materials merge on|off</code>. <code>help</code> opens the list of every
+    command.</p>
+</section>
+
+<section id="m-trouble">
+  <h3>When something goes wrong</h3>
+  <ul>
+    <li><b>Old page after an update</b>: another server may still run on port 8765. Close every server
+      window and start one again; the server says so when the port is taken.</li>
+    <li><b>“Engine not connected”</b>: the server is not running, or is restarting.</li>
+    <li><b>Update failed</b>: the Update page shows the script's output. Fix the cause (for example a file
+      changed by hand that git will not overwrite) and press Update again.</li>
+    <li><b>Disk full</b>: use <b>Clean up</b> in the header.</li>
+  </ul>
+</section>
