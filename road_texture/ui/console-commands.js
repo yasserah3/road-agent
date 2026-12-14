@@ -76,7 +76,7 @@
     { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects with the same or look-alike materials together while the view moves (faster; same picture; the scene is not changed)' },
     { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw every object on its own while the view moves' },
     { cmd: 'fps probe', syntax: 'fps probe', argType: null, category: '3D View', desc: 'Measure what slows the 3D view: orbits about 20 s, leaving out shadows, reflections, effects or resolution one at a time, and lists what each costs' },
-    { cmd: 'fps heat', syntax: 'fps heat [on|off|parts|measure]', argType: null, category: '3D View', desc: 'Frame cost view: every object drawn from green (cheap) to red (heavy) by what it costs a frame, with a legend; stays on in Play. "parts" colours each part of an object, "measure" times this computer again' },
+    { cmd: 'fps heat', syntax: 'fps heat [on|off|parts|measure|report]', argType: null, category: '3D View', desc: 'Frame cost view: every object drawn from green (cheap) to red (heavy) by what it costs a frame, with a legend; stays on in Play. Turning it off offers a report (.txt) to download. "parts" colours each part of an object, "measure" times this computer again, "report" downloads the last report' },
 
     // Meshlet LOD (Nanite-style cluster rendering)
     { cmd: 'meshlet status', aliases: ['meshlet stats'], syntax: 'meshlet status', argType: null, category: 'Meshlet LOD', desc: 'Show current meshlet settings, cluster counts, triangle savings & cut timing' },
@@ -1115,9 +1115,14 @@
         if (verb === 'fps' && sub === 'heat') {
           const H = window.rta3DHeat, arg = (parts[2] || '').toLowerCase();
           if (!H) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
-          if (arg && !['on', 'off', 'parts', 'objects', 'measure'].includes(arg)) throw new Error('Use: fps heat, fps heat on, fps heat off, fps heat parts, or fps heat measure.');
+          if (arg && !['on', 'off', 'parts', 'objects', 'measure', 'report'].includes(arg)) throw new Error('Use: fps heat, fps heat on, fps heat off, fps heat parts, fps heat measure, or fps heat report.');
+          if (arg === 'report') {
+            const rep = H.lastReport();
+            if (!rep) throw new Error('No report yet: turn the frame cost view on (fps heat), move around or play, then turn it off.');
+            H.download(); printCmd(`Downloading ${rep.name}.`, 'ok'); return;
+          }
           const on = H.set(arg === 'off' ? false : arg ? true : undefined, { parts: arg === 'parts' ? true : arg === 'objects' || arg === 'on' ? false : undefined, measure: arg === 'measure' });
-          if (!on) { printCmd('Frame cost view off.', 'ok'); return; }
+          if (!on) { const rep = H.lastReport(); printCmd(rep ? `Frame cost view off. Report ready: ${rep.name} — Download is in the 3D view (or "fps heat report").` : 'Frame cost view off.', 'ok'); return; }
           printCmd(`Frame cost view on${H.parts ? ' (each part)' : ''}: green is cheap, red is heavy. Point at an object (or aim at it in Play) to see its cost. "fps heat off" turns it off.`, 'ok');
           const r = await Promise.race([H.measured(), new Promise(res => setTimeout(() => res(null), 8000))]);
           if (!r) return;

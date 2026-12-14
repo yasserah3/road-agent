@@ -2536,7 +2536,18 @@ const heat = () => perfHeat ||= createPerfHeat(THREE, { renderer, host, objectOf
  weightOf: m => RELIEF.has(m) ? 2.5 : 1,
  shared: () => VIEW.mergeLooks === false ? null : batchDraw?.shared?.() || null,
  sunPasses: () => sunCascades && sun && sun.visible !== false && (sun.intensity || 0) > 0 ? 1 : 0,
- onChange: () => { accDirty = true; camKnown = false; } });
+ onChange: () => { accDirty = true; camKnown = false; },
+ // for the report made when the view is turned off
+ context: () => { const ml = !!meshletCtrl?.getSettings?.()?.enabled, bs = batchDraw?.stats?.(); return { scene: activeSceneDoc()?.name || '', settings: [
+  ['Time of day', time],
+  ['Shadows', renderer.shadowMap.enabled ? `on (quality ${LIGHT.shadowQ || 'medium'})` : 'off'],
+  ['Meshlets', ml ? 'on' : 'off'],
+  ['Simplify far detail', VIEW.heavyLod === false ? 'off' : ml ? 'on (paused while meshlets are on)' : 'on'],
+  ['Draw look-alike materials together', VIEW.mergeLooks === false ? 'off' : bs ? `on (${bs.built} batch${bs.built === 1 ? '' : 'es'} drawing ${bs.members} objects)` : 'on'],
+  ['Faster while moving', VIEW.dynRes ? 'on' : 'off'],
+  ['Sharp when still', VIEW.sharp === false ? 'off' : 'on'],
+  ['Shader programs', renderer.info.programs?.length ?? '?'],
+ ] }; } });
 function drawHeat(changed){
  accDirty = false;
  sceneDepth.update(); clipReadout();
@@ -2555,6 +2566,8 @@ window.rta3DHeat = {
  set(on, opt){ return renderer ? heat().set(on, opt) : false; },
  report: () => perfHeat?.report() ?? null,
  measured: () => perfHeat ? perfHeat.measured() : Promise.resolve(null),
+ lastReport: () => perfHeat?.lastReport() ?? null,
+ download: () => !!perfHeat?.download(),
 };
 window.rta3DMaterials = {
   get merge(){ return VIEW.mergeLooks !== false; },
