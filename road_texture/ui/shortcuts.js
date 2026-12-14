@@ -78,7 +78,7 @@
     { id: 'scene.undo', cat: 'Scene & Editing', label: 'Undo last action', run: () => window.__rtaUndo?.undo?.() },
 
     // Viewport & Camera
-    { id: 'view.frame', cat: 'Viewport & Camera', label: 'Frame selected / scene', run: () => { if (decals()?.frameSelected()) return; window.rtaRunConsoleCommand?.('frame'); } },
+    { id: 'view.frame', cat: 'Viewport & Camera', label: 'Frame selected / scene', run: () => { if (decals()?.frameSelected()) return; if (window.rta3DView?.frameSelection) window.rta3DView.frameSelection(); else window.rtaRunConsoleCommand?.('frame'); } },
     { id: 'view.top', cat: 'Viewport & Camera', label: 'Top view (Orthographic)', run: () => window.focus3DCameraView?.('top') },
     { id: 'view.front', cat: 'Viewport & Camera', label: 'Front view (Orthographic)', run: () => window.focus3DCameraView?.('front') },
     { id: 'view.right', cat: 'Viewport & Camera', label: 'Right view (Orthographic)', run: () => window.focus3DCameraView?.('right') },

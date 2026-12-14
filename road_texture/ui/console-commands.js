@@ -68,6 +68,7 @@
     { cmd: 'quality medium', syntax: 'quality medium', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Medium quality (1.0× scale, PCF shadows, balanced relief)' },
     { cmd: 'quality max', syntax: 'quality max', argType: null, category: '3D Quality', desc: 'Set 3D tab viewport to Maximum quality (HiDPI up to 2×, soft shadows, full relief)' },
     { cmd: 'update view', syntax: 'update view', argType: null, category: '3D View', desc: 'Update / rebuild the 3D tab scene view' },
+    { cmd: 'frame', syntax: 'frame', argType: null, category: '3D View', desc: 'Bring the 3D camera to the selection (objects, plants, decals, the walk start), or to the whole scene when nothing is selected (shortcut F)' },
     { cmd: 'fps', syntax: 'fps', argType: null, category: '3D View', desc: 'Show or hide the FPS counter in the 3D viewport (frames a second, frame time, slowest frame)' },
     { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
     { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
@@ -1155,6 +1156,15 @@
           }
           return;
         }
+        if (verb === 'frame') {
+          const V = window.rta3DView;
+          if (!V?.frameSelection) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          const r = V.frameSelection();
+          if (!r) throw new Error('The 3D camera cannot move now (open the 3D tab, and leave a walk, a photo or an export first).');
+          printCmd(r === 'selection' ? 'Framed the selection.' : 'Nothing is selected: framed the whole scene.', 'ok');
+          return;
+        }
+
         if (verb === 'fps') {
           if (sub && !['on', 'off', 'show', 'hide', 'toggle'].includes(sub)) throw new Error('Use: fps, fps on, fps off, or fps probe.');
           if (typeof window.rta3DFps !== 'function') throw new Error('3D viewport is not initialized yet (open the 3D tab first).');

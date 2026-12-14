@@ -132,6 +132,8 @@ const STYLE = `
 #interiorEditor .ie-ob{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);height:100%}
 #interiorEditor .ie-ob-side{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line,#383F46)}
 #interiorEditor .ie-ob-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:10px 12px 6px}
+#interiorEditor .ie-ob-add{padding:0 12px 8px}
+#interiorEditor .ie-ob-add .btn{width:100%}
 #interiorEditor .ie-ob-head strong{font-size:12.5px}
 #interiorEditor .ie-ob-head span{font-size:11.5px;color:var(--muted,#98A0A8)}
 #interiorEditor .ie-ob-head span.warn{color:var(--amber,#E0A33D)}
@@ -634,19 +636,46 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
     const rows = treeRows(), list = flat(rows), free = freeLayers().length;
     let side = box.querySelector('.ie-ob');
     if (!side) {
-      box.innerHTML = `<div class="ie-ob"><div class="ie-ob-side"><div class="ie-ob-head"><strong>Interior objects</strong><span data-ob-count></span></div><div class="ie-tree" role="tree" aria-label="Interior objects" aria-multiselectable="true" data-tree></div>`
+      box.innerHTML = `<div class="ie-ob"><div class="ie-ob-side"><div class="ie-ob-head"><strong>Interior objects</strong><span data-ob-count></span></div><div class="ie-ob-add"><button type="button" class="btn secondary" data-ob-add>+ Add selected objects</button></div><div class="ie-tree" role="tree" aria-label="Interior objects" aria-multiselectable="true" data-tree></div>`
         + `<p class="ie-ob-foot">Choose what each object is. A group from the file opens to its objects; give the group one kind, or each object its own. Ctrl or Shift click picks several rows: the drop-down then sets them all.</p></div>`
         + `<div class="ie-vp" data-vp><div class="ie-vp-msg" data-vp-msg>Loading the 3D view…</div><span class="ie-vp-tip">Drag to turn · wheel to zoom · click an object</span><div class="ie-vp-legend">${KINDS.map(k => `<span><i style="background:${TINT[k]}"></i>${INFO[k].label}</span>`).join('')}<span><i style="border:1.5px solid #6C747C"></i>Not set</span></div></div></div>`;
       side = box.querySelector('.ie-ob');
       wireTree(box);
+      box.querySelector('[data-ob-add]').addEventListener('click', addToInterior);
     }
     const c = box.querySelector('[data-ob-count]');
     c.textContent = !rows.length ? '' : free ? free + ' of ' + rows.length + ' not set' : 'All ' + rows.length + ' set'; c.classList.toggle('warn', !!free);
     const tree = box.querySelector('[data-tree]');
     const focused = document.activeElement?.closest?.('.ie-tr')?.dataset.ref;
-    tree.innerHTML = rows.length ? list.map(rowHTML).join('') : `<div class="ie-empty"><strong>No interior objects</strong><p>Import objects as Interior, or set an object's type to Interior in the Scene layers window.</p></div>`;
+    tree.innerHTML = rows.length ? list.map(rowHTML).join('') : `<div class="ie-empty"><strong>No interior objects</strong><p>Import objects as Interior, or select objects in the 3D view and press Add selected objects.</p></div>`;
     if (focused) tree.querySelector(`.ie-tr[data-ref="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     showViewport(box.querySelector('[data-vp]'), rows);
+    syncAdd(box);
+  };
+  // scene objects selected in the 3D view or Scene layers that are not in the interior yet: the button
+  // makes them interior objects (their type in Scene layers), so they get a row here
+  const outside = () => picked().filter(id => layers().find(l => l.id === id)?.role !== 'interior');
+  const syncAdd = box => {
+    const b = box?.querySelector?.('[data-ob-add]'); if (!b || b.dataset.busy) return;
+    const n = outside().length;
+    b.textContent = n ? '+ Add ' + n + ' selected object' + (n === 1 ? '' : 's') : '+ Add selected objects';
+    b.title = n ? 'Make the objects selected in the 3D view part of this interior' : 'Select objects in the 3D view or the Scene layers window first';
+  };
+  const addToInterior = async () => {
+    const api = window.rtaSceneAPI, box = $('[data-props]'), b = box?.querySelector('[data-ob-add]');
+    const ids = picked(), fresh = outside();
+    if (!ids.length) { status('Select objects in the 3D view (or the Scene layers window) first, then press Add selected objects.', true); return; }
+    if (!fresh.length) { status((ids.length === 1 ? '“' + layerName(ids[0]) + '” is' : 'The selected objects are') + ' in the interior already.'); return; }
+    if (!api?.changeSelectedType || !api.selectIds) { status('Open the scene in the 3D tab first.', true); return; }
+    if (b) { b.disabled = true; b.dataset.busy = '1'; b.textContent = 'Adding…'; }
+    try {
+      api.selectIds(fresh);
+      const r = await api.changeSelectedType('interior');
+      vpStale = true;
+      if (tab === 'objects') objectsPage($('[data-props]'));
+      status(r?.count ? 'Added ' + r.count + ' object' + (r.count === 1 ? '' : 's') + ' to the interior. Choose in each row what ' + (r.count === 1 ? 'it is.' : 'they are.') : 'Nothing was added.');
+    } catch (err) { status('Could not add the objects: ' + (err?.message || err), true); }
+    finally { if (b) { b.disabled = false; delete b.dataset.busy; } syncAdd($('[data-props]')); }
   };
   const selectRows = (ref, add, range) => {
     const order = [...host.querySelectorAll('.ie-tr')].map(r => r.dataset.ref);
@@ -874,6 +903,7 @@ ${rowDiv('Preview', `<button type="button" class="btn secondary" data-preview st
       else status('Another scene is open now. Save or discard these changes first.', true);
       return;
     }
+    if (tab === 'objects') syncAdd($('[data-props]'));
     const sig = (live?.layers || []).map(l => l.id + ':' + l.name + ':' + l.role).join('|');
     if (sig !== seen) { const first = !seen; seen = sig; if (tab === 'objects') { counts(); if (!first) { vpStale = true; objectsPage($('[data-props]')); } } else if (isKind(tab)) { renderList(); updateItem(); } else loose(); }
   };
