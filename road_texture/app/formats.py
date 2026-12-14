@@ -74,7 +74,7 @@ def read_glb(path):
                             (m.get("pbrMetallicRoughness", {}), "metallicRoughnessTexture"), (m, "normalTexture")):
             if key in holder:
                 holder[key]["index"] = tex_image[holder[key]["index"]]
-    places = {}
+    places, plain = {}, {}
     for nd in gltf.get("nodes", []):
         if "mesh" not in nd:
             continue
@@ -86,7 +86,14 @@ def read_glb(path):
                                                       np.array(nd.get("rotation", [0.0, 0.0, 0.0, 1.0]), float),
                                                       sc))
         else:
-            places.setdefault(nd["mesh"], None)
+            plain[nd["mesh"]] = plain.get(nd["mesh"], 0) + 1
+    # a mesh placed once by a node without a transform has no places (as written); a mesh that
+    # nodes without a transform place more than once, or next to placed copies, has each as a place
+    for mi, n in plain.items():
+        if mi in places or n > 1:
+            places.setdefault(mi, []).extend((np.zeros(3), np.array([0.0, 0.0, 0.0, 1.0]), 1.0) for _ in range(n))
+        else:
+            places[mi] = None
     objects = []
     for mi, m in enumerate(gltf.get("meshes", [])):
         prims = []
@@ -221,14 +228,14 @@ def _ext(mime):
     return {"image/jpeg": "jpg", "image/png": "png"}.get(mime, "png")
 
 
-def _texture_files(model):
-    """Each picture's file name in textures/, and each material's roughness picture (the green channel)."""
-    names = [f"textures/image_{i + 1}.{_ext(m)}" for i, (_, m) in enumerate(model["images"])]
+def _texture_files(model, folder="textures"):
+    """Each picture's file name in the folder (textures/), and each material's roughness picture (the green channel)."""
+    names = [f"{folder}/image_{i + 1}.{_ext(m)}" for i, (_, m) in enumerate(model["images"])]
     rough = {}
     for m in model["materials"]:
         r = m.get("pbrMetallicRoughness", {}).get("metallicRoughnessTexture")
         if r is not None and r["index"] not in rough:
-            rough[r["index"]] = f"textures/image_{r['index'] + 1}_roughness.jpg"
+            rough[r["index"]] = f"{folder}/image_{r['index'] + 1}_roughness.jpg"
     return names, rough
 
 
@@ -262,9 +269,9 @@ def write_glb(model, path):
 
 
 # ------------------------------------------------------------------ OBJ
-def write_obj_zip(model, path, stem):
-    """An OBJ with its .mtl and pictures, in a zip."""
-    names, rough = _texture_files(model)
+def write_obj_zip(model, path, stem, textures="textures"):
+    """An OBJ with its .mtl and pictures (in the folder textures), in a zip."""
+    names, rough = _texture_files(model, textures)
     mats = [_safe(m.get("name") or f"material_{i + 1}") for i, m in enumerate(model["materials"])]
     seen = {}
     for i, n in enumerate(mats):                         # names must be unique
@@ -437,9 +444,9 @@ def _euler_xyz(q):
     return [math.degrees(x), math.degrees(y), math.degrees(z)]
 
 
-def write_fbx_zip(model, path, stem):
-    """A binary FBX (7.4) with its pictures, in a zip."""
-    names, rough = _texture_files(model)
+def write_fbx_zip(model, path, stem, textures="textures"):
+    """A binary FBX (7.4) with its pictures (in the folder textures), in a zip."""
+    names, rough = _texture_files(model, textures)
     uid = iter(range(1000000001, 2 ** 40))
     objects = _Node("Objects")
     conns = []
@@ -689,13 +696,14 @@ def write_fbx_zip(model, path, stem):
     return path
 
 
-def convert(glb_path, out_path, fmt, stem, combine_ground=False, combine_objects=False, front="+y"):
-    """The model at glb_path written as fmt ("glb", "fbx" or "obj"), its objects' front along front, combined as asked."""
+def convert(glb_path, out_path, fmt, stem, combine_ground=False, combine_objects=False, front="+y", textures="textures"):
+    """The model at glb_path written as fmt ("glb", "fbx" or "obj"), its objects' front along front, combined as asked
+    (FBX and OBJ: their pictures in the folder textures inside the zip)."""
     model = combine(face_front(read_glb(glb_path), front), combine_ground, combine_objects)
     if fmt == "fbx":
-        write_fbx_zip(model, out_path, stem)
+        write_fbx_zip(model, out_path, stem, textures)
     elif fmt == "obj":
-        write_obj_zip(model, out_path, stem)
+        write_obj_zip(model, out_path, stem, textures)
     else:
         write_glb(model, out_path)
     return {"objects": [o["name"] for o in model["objects"]][:50], "count": len(model["objects"]),
