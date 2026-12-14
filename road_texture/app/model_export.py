@@ -10,6 +10,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -51,9 +53,36 @@ def clean_folder(folder):
     return path
 
 
+def _windows_documents():
+    """The Documents folder Windows shows (moved into OneDrive on many computers), or None."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+        documents = GUID(0xFDD39AD0, 0x238F, 0x46AF, (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7))
+        get = ctypes.windll.shell32.SHGetKnownFolderPath
+        get.argtypes = [ctypes.POINTER(GUID), wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p)]
+        get.restype = ctypes.c_long
+        path = ctypes.c_wchar_p()
+        if get(ctypes.byref(documents), 0, None, ctypes.byref(path)) != 0:
+            return None
+        try:
+            return path.value
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(ctypes.cast(path, ctypes.c_void_p))
+    except Exception:
+        return None
+
+
 def default_folder():
     home = Path.home()
-    for p in (home / "Documents", home / "Downloads", home):
+    shown = _windows_documents()
+    for p in ((Path(shown),) if shown else ()) + (home / "Documents", home / "Downloads", home):
         if p.is_dir():
             return str(p)
     return str(home)
@@ -84,6 +113,16 @@ def outputs(folder, name, fmt):
     if fmt == "obj":
         extra.append(folder / (name + ".mtl"))
     return main, extra
+
+
+def reveal(path):
+    """The file shown in the computer's file window (Explorer with it selected, Finder, or its folder)."""
+    if os.name == "nt":
+        subprocess.Popen(["explorer", "/select,", str(path)])
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", "-R", str(path)])
+    else:
+        subprocess.Popen(["xdg-open", str(path.parent)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def _write(path, data):
@@ -131,6 +170,8 @@ def register(app, work):
         client = request.client.host if request.client else ""
         if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost", "[::1]") or client not in ("127.0.0.1", "::1", "localhost"):
             raise HTTPException(403, "Exporting to a folder works from the browser on the computer running Road Agent.")
+
+    exported = set()          # the files this run wrote: only these can be shown in the file window
 
     def fmt_of(value):
         fmt = str(value or "").lower()
@@ -184,6 +225,19 @@ def register(app, work):
         stem = p.name[:-len(ext)] if p.name.lower().endswith(ext) else p.name
         return {"folder": str(p.parent), "name": stem}
 
+    @app.post("/api/model-export/reveal")
+    def model_export_reveal(payload: dict, request: Request):
+        """An exported file shown in the computer's file window."""
+        own_page_only(request)
+        path = str(payload.get("path") or "")
+        if path not in exported or not Path(path).exists():
+            raise HTTPException(404, "That file is no longer there.")
+        try:
+            reveal(Path(path))
+        except OSError as e:
+            raise HTTPException(500, f"The folder could not be opened: {e}")
+        return {"ok": True}
+
     @app.post("/api/model-export")
     async def model_export(request: Request, format: str, name: str, folder: str):
         """The model sent (GLB, or the STL) written into the folder as the format asked."""
@@ -229,6 +283,7 @@ def register(app, work):
                 raise HTTPException(500, f"Could not write to {folder}: {e}")
             except (KeyError, ValueError, IndexError) as e:
                 raise HTTPException(400, f"The model could not be written as {fmt.upper()}: {e}")
+            exported.add(str(main))
             try:
                 save_settings(work, folder)
             except OSError:
