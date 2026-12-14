@@ -3,7 +3,7 @@
 // Camera clip: 'auto' fits near/far to the model; 'manual' uses the near and far given (metres).
 // Flat layers a few centimetres apart (road, pavement, ground) only stay apart on screen when
 // near is not tiny: depth precision falls with far/near.
-export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=9000,target=null,clip=null}={}) {
+export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=9000,target=null,clip=null,closest=null}={}) {
   const bounds=new THREE.Box3(),center=new THREE.Vector3(),size=new THREE.Vector3();
   let radius=0,mode='auto',manualNear=1,manualFar=20000;
   function setClip(value={}){
@@ -43,6 +43,9 @@ export function createSceneDepthController(THREE,camera,{minNear=.035,minFar=900
     // precision and a close-up or interior view (orbit point near) still sees close surfaces.
     const height=camera.position.y-bounds.min.y,focus=typeof target==='function'?target():target;
     if(height>0){const reach=focus?camera.position.distanceTo(focus)*.05:height*.08;near=Math.max(near,Math.min(height*.08,reach));}
+    // a close look (the 3D tab's wheel goes down to 2 cm from a selected object): near within that distance
+    const close=typeof closest==='function'?closest():null;
+    if(close!=null&&close<minNear*4)near=Math.min(near,Math.max(.002,close*.25));
     const far=Math.max(minFar,near*2,camera.position.distanceTo(center)+radius*1.1);
     if(Math.abs(camera.near-near)<1e-6&&Math.abs(camera.far-far)<1e-6)return false;
     camera.near=near;camera.far=far;camera.updateProjectionMatrix();return true;
