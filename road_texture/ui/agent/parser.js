@@ -434,7 +434,10 @@ function readSlots(toks, start, f, ctx) {
     }
     if (w === 'axis') continue;
     // on / off
-    if ((L.ON_WORDS.has(w) || L.OFF_WORDS.has(w)) && ['on', 'off', 'enabled', 'disabled', 'true', 'false', 'yes', 'no', 'visible', 'hidden', 'none'].includes(w) && !(w === 'no' && toks[i + 1]?.kind === 'word' && !L.STOP.has(toks[i + 1].w) && f.act)) {
+    // (“skip hidden objects”, “turn on hidden line view”: “hidden” / “visible” inside a name, or after “turn on / off”
+    // has said the switch, describes the next word; it is no switch of its own)
+    const describes = (w === 'hidden' || w === 'visible') && (f.onoff != null || np.words.length > 0 && toks[i + 1]?.kind === 'word' && !L.STOP.has(toks[i + 1].w));
+    if (!describes && (L.ON_WORDS.has(w) || L.OFF_WORDS.has(w)) && ['on', 'off', 'enabled', 'disabled', 'true', 'false', 'yes', 'no', 'visible', 'hidden', 'none'].includes(w) && !(w === 'no' && toks[i + 1]?.kind === 'word' && !L.STOP.has(toks[i + 1].w) && f.act)) {
       if (w === 'no' && toks[i + 1]) { f.onoff = false; f.trace.push('“no …”: off.'); continue; }
       f.onoff = L.ON_WORDS.has(w); f.trace.push(`Switch: ${f.onoff ? 'on' : 'off'}.`); continue;
     }

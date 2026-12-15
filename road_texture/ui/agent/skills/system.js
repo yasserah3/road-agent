@@ -13,6 +13,9 @@ import { fmt, plural, thingNamed, controlHas, kelvinHex } from './registry.js';
 import { senseOf } from '../senses.js';
 import { phraseOf } from '../knowledge.js';
 
+// controls the agent never presses by itself
+const NO_PRESS = '#cleanupBtn, [data-up-go], [data-up-yes]';
+
 const SET_ACTS = ['set', 'change', 'adjust', 'paint', 'color', 'colour', 'increase', 'decrease', 'enable', 'disable', 'toggle', 'switch', 'apply', 'make', 'press', 'run', 'start', 'stop', 'add', 'remove', 'use', 'reset', 'open', 'close', 'show', 'hide', 'check'];
 
 // are all the words of a control's label in the sentence? (“set the LUT strength to 0.5”)
@@ -131,6 +134,8 @@ export const systemSkills = [
       }
       if (!top) return null;
       const ctl = top.ctl;
+      // (Clean up empties the session trash and Update restarts the program: their own skills ask or leave them to you)
+      if (ctl.el?.matches?.(NO_PRESS)) return null;
       let score = 0.55 + Math.min(1, top.score / 6) * 0.8 + top.cover * 0.3;
       if (res[1] && res[1].score > top.score * 0.92 && res[1].ctl.label !== ctl.label) score -= 0.15;
       // a part about a Template node is the Template's; one about a picture the agent made (“make it golden”,
@@ -203,6 +208,7 @@ export const systemSkills = [
       const K = ctx.K;
       const ctl = K.scanControls(true).find(c => (args.controlId && c.id === args.controlId) || (!args.controlId && c.label === args.label));
       if (!ctl) return { ok: false, text: `I could not find “${args.label}” any more.` };
+      if (args.press && ctl.el?.matches?.(NO_PRESS)) return { ok: false, text: `I do not press “${ctl.label}” myself: ${ctl.el.id === 'cleanupBtn' ? 'it frees disk space at once, the session trash too (say “clean up” and I ask first)' : 'it closes the program to update it'}.` };
       if (args.press) { ctl.el.click(); return { text: `Pressed “${ctl.label}” (${K.where(ctl)}).` }; }
       if (args.value === undefined) return { ok: false, text: `What should “${ctl.label}” be?` };
       const before = K.valueOf(ctl);
@@ -225,6 +231,7 @@ export const systemSkills = [
       const cmdText = exact && /^\S+\s+(the\s+)?(console|console'?s? output|log|output|command (line|tab))\s*[.!]?$/i.test(raw) ? exact.cmd : raw;
       // (“run the console command …”, “type fps on in the console”: said to be a command, it beats a control)
       const said = /^(please\s+|can you\s+|could you\s+)*(run|execute|command|type|enter)\b/i.test(frame.text) || /\b(console|command)\b/i.test(frame.text) && raw !== frame.text.trim();
+      if (exact && exact.cmd === 'cleanup') return null;      // (asked first by Clean up's own skill)
       if (exact) return { score: said ? (/\b(console|command)\b/i.test(frame.text) ? 1.95 : 1.9) : 1.25, args: { command: cmdText }, why: `A console command: ${exact.cmd}.` };
       if ((/^(run|execute)\b/i.test(frame.text) || said) && first) {
         const best = ctx.K.commandsFor(contentWords(raw, ctx.K.known)).find(x => x.kind === 'command');
@@ -246,7 +253,7 @@ export const systemSkills = [
     match(frame, ctx) {
       const words = settingWords(frame).concat(frame.verb ? [frame.verb] : []);
       const best = ctx.K.commandsFor(words).find(x => x.kind === 'action');
-      if (!best || best.score < 0.5) return null;
+      if (!best || best.score < 0.5 || best.item.id === 'win.cleanup') return null;
       return { score: 0.4 + Math.min(0.7, best.score * 0.6), args: { action: best.item.id, label: best.item.label }, why: `Shortcut action “${best.item.label}”.` };
     },
     async run(args) { window.rtaShortcuts?.runAction?.(args.action); return { text: `Ran “${args.label || args.action}”.` }; },
