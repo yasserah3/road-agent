@@ -2462,14 +2462,15 @@ function draw(){
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
   // Skip objects hidden behind walls (View): heavy meshes the last frames found wholly hidden are left out of this
   // moving frame's view, their shadows kept (occlusion-cull.js); at rest, in captures, exports and photos all is drawn
+  // Skip shadows the sun can't reach (View): heavy meshes the sun cannot reach are left out of the sun's shadow pictures redrawn while moving (occlusion-cull.js)
   const occOn = moved && occlusionWanted();
-  if(occOn) occl().begin(world, camera, { skipGroup: occSelected() }); else occlusion?.idle();
+  if(occOn) occl().begin(world, camera, { skipGroup: occSelected(), main: VIEW.skipHidden !== false }); else occlusion?.idle();
   heavyLod ||= createHeavyLod(THREE, { isOff: () => VIEW.heavyLod === false || PROBE.skip.heavy || CAPTURE.busy || webExporting || !!(photo && photo.on) || !!meshletCtrl?.getSettings?.()?.enabled });
   const lodBack = heavyLod.apply(world, camera, host?.clientHeight || 900);
   // Objects with the same or look-alike materials drawn together while moving (View "Draw look-alike materials together"), the originals shown again before the outline (batch-draw.js)
   let batchBack = moved ? batching().apply(world, scene) : null;
   const unbatch = () => { const f = batchBack; batchBack = null; f?.(); };
-  try{ mirrorPass(); }catch(e){ lodBack?.(); unbatch(); throw e; }
+  try{ mirrorPass(); }catch(e){ occlusion?.disarm(); lodBack?.(); unbatch(); throw e; }
   look.setSun(sun, camera);
   // straight verticals (View): drawn with the camera held level and the view shifted
   const back = VIEW.vertical && !floorView?.walk && !walkSim?.on ? levelCamera(THREE, camera) : null;
@@ -2491,13 +2492,15 @@ function draw(){
       unbatch();
       if(!CAPTURE.busy && !webExporting) renderBlenderSelectionOutline();
     }
-  } finally { back?.(); lodBack?.(); unbatch(); }
+  } finally { occlusion?.disarm(); back?.(); lodBack?.(); unbatch(); }
 }
 let heavyLod = null, viewMoving = false, batchDraw = null, occlusion = null;
 // Skip objects hidden behind walls (View #viewSkipHidden, VIEW.skipHidden, console "occlusion on|off")
-const occl = () => occlusion ||= createOcclusionCull(THREE, { renderer, groupOf: m => { for(let n = m; n; n = n.parent){ const id = n.userData?.road_object?.copy_id; if(id != null) return id; } return null; } });
+// Skip shadows the sun can't reach (View #viewSkipSunHidden, VIEW.skipSunHidden, console "occlusion sun on|off")
+const occl = () => occlusion ||= createOcclusionCull(THREE, { renderer, groupOf: m => { for(let n = m; n; n = n.parent){ const id = n.userData?.road_object?.copy_id; if(id != null) return id; } return null; },
+  sunLights: () => VIEW.skipSunHidden !== false && sunCascades && !PROBE.skip.shadow && renderer.shadowMap.enabled && sun && sun.visible !== false && (sun.intensity || 0) > 0 ? sunCascades.lights : null });
 function occlusionWanted(){
-  return VIEW.skipHidden !== false && !PROBE.skip.occl && !!world && !CAPTURE.busy && !webExporting && !(photo && photo.on)
+  return (VIEW.skipHidden !== false || VIEW.skipSunHidden !== false) && !PROBE.skip.occl && !!world && !CAPTURE.busy && !webExporting && !(photo && photo.on)
     && !(meshletCtrl?.getSettings?.()?.enabled && meshletCtrl.getSettings().debugView !== 'off');
 }
 // selected objects are always drawn (a gizmo may be moving them)
@@ -2508,10 +2511,17 @@ function setSkipHidden(on){
   try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
   return VIEW.skipHidden;
 }
+function setSkipSunHidden(on){
+  VIEW.skipSunHidden = !!on; accDirty = true; occlusion?.sunReset(); occlusion?.idle();
+  const v = $('#viewSkipSunHidden'); if(v) v.checked = VIEW.skipSunHidden;
+  try{ localStorage.setItem('rta.view3d.view', JSON.stringify(VIEW)); }catch(e){}
+  return VIEW.skipSunHidden;
+}
 window.rta3DOcclusion = {
   get on(){ return VIEW.skipHidden !== false; },
   set: setSkipHidden,
-  stats: () => occlusion ? { ...occlusion.stats(), supported: occlusion.supported } : { candidates: 0, hidden: 0, skippedLastPass: 0, tested: 0, supported: true },
+  sun: { get on(){ return VIEW.skipSunHidden !== false; }, set: setSkipSunHidden, leftOut: (mesh, picture) => !!occlusion?.sunSkipped(mesh, picture) },
+  stats: () => occlusion ? { ...occlusion.stats(), supported: occlusion.supported } : { candidates: 0, hidden: 0, skippedLastPass: 0, tested: 0, supported: true, sun: { pictures: 0, leftOut: [], leftOutLastRedraw: 0 } },
 };
 // Meshlets only take meshes of minTriangles and more (all meshes in a debug view): the batches keep the small ones; a mesh whose index meshlets swap is drawn on its own (batch-draw sees the buffer change).
 let plantTick = 0;
@@ -2562,16 +2572,21 @@ const heat = () => perfHeat ||= createPerfHeat(THREE, { renderer, host, objectOf
  weightOf: m => RELIEF.has(m) ? 2.5 : 1,
  shared: () => VIEW.mergeLooks === false ? null : batchDraw?.shared?.() || null,
  // the sun's shadow pictures (the report counts how often each one is really redrawn while moving)
- sunShadow: () => !(sun && sun.visible !== false && (sun.intensity || 0) > 0) ? null : sunCascades ? sunCascades.lights() : sun.castShadow ? [sun] : null,
+ sunShadow: () => !(sun && sun.visible !== false && (sun.intensity || 0) > 0) ? null : sunCascades ? sunCascades.lights : sun.castShadow ? [sun] : null,
  occluded: m => !!occlusion?.skipped(m),
+ sunSkipped: (m, i) => !!occlusion?.sunSkipped(m, i),
+ simpler: m => VIEW.heavyLod === false || meshletCtrl?.getSettings?.()?.enabled ? null : heavyLod?.simplerOf?.(m) ?? null,
  onChange: () => { accDirty = true; camKnown = false; },
  // for the report made when the view is turned off
- context: () => { const ml = !!meshletCtrl?.getSettings?.()?.enabled, bs = batchDraw?.stats?.(); return { scene: activeSceneDoc()?.name || '', settings: [
+ context: () => { const ml = !!meshletCtrl?.getSettings?.()?.enabled, bs = batchDraw?.stats?.(); return { scene: activeSceneDoc()?.name || '', meshlets: ml, simplify: VIEW.heavyLod !== false && !ml,
+  occlusion: { view: VIEW.skipHidden !== false && !!occlusion?.supported, sun: VIEW.skipSunHidden !== false && !!occlusion?.supported }, settings: [
   ['Time of day', time],
   ['Shadows', renderer.shadowMap.enabled ? `on (quality ${LIGHT.shadowQ || 'medium'})` : 'off'],
   ['Meshlets', ml ? 'on' : 'off'],
   ['Simplify far detail', VIEW.heavyLod === false ? 'off' : ml ? 'on (paused while meshlets are on)' : 'on'],
   ['Draw look-alike materials together', VIEW.mergeLooks === false ? 'off' : bs ? `on (${bs.built} batch${bs.built === 1 ? '' : 'es'} drawing ${bs.members} objects)` : 'on'],
+  ['Skip objects hidden behind walls', VIEW.skipHidden === false ? 'off' : 'on'],
+  ['Skip shadows the sun can\'t reach', VIEW.skipSunHidden === false ? 'off' : 'on'],
   ['Faster while moving', VIEW.dynRes ? 'on' : 'off'],
   ['Sharp when still', VIEW.sharp === false ? 'off' : 'on'],
   ['Shader programs', renderer.info.programs?.length ?? '?'],
@@ -2584,7 +2599,7 @@ function drawHeat(changed){
  // them here (the colours take no shadows): a picture that refit is drawn by the next normal frame
  if(changed && !PROBE.skip.shadow) fitShadow();
  const occOn = changed && occlusionWanted();
- if(occOn) occl().begin(world, camera, { skipGroup: occSelected() }); else occlusion?.idle();
+ if(occOn) occl().begin(world, camera, { skipGroup: occSelected(), main: VIEW.skipHidden !== false }); else occlusion?.idle();
  const lodBack = heavyLod?.apply(world, camera, host?.clientHeight || 900);
  try{
   if(!perfHeat.frame(scene, camera, changed)) return;                  // nothing new: the last picture stays
@@ -4931,6 +4946,7 @@ $('#btnView3dReset').addEventListener('click', () => { if(renderer) frame(centre
 {const v=$('#viewDynRes');if(v){v.checked=VIEW.dynRes!==false;v.addEventListener('change',()=>{VIEW.dynRes=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 {const v=$('#viewMergeLooks');if(v){v.checked=VIEW.mergeLooks!==false;v.addEventListener('change',()=>setMergeLooks(v.checked));}}
 {const v=$('#viewSkipHidden');if(v){v.checked=VIEW.skipHidden!==false;v.addEventListener('change',()=>setSkipHidden(v.checked));}}
+{const v=$('#viewSkipSunHidden');if(v){v.checked=VIEW.skipSunHidden!==false;v.addEventListener('change',()=>setSkipSunHidden(v.checked));}}
 {const v=$('#viewHeavyLod');if(v){v.checked=VIEW.heavyLod!==false;v.addEventListener('change',()=>{VIEW.heavyLod=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
 heavyLodPausedUI();
 {const v=$('#viewSharp');if(v){v.checked=VIEW.sharp!==false;v.addEventListener('change',()=>{VIEW.sharp=v.checked;accDirty=true;try{localStorage.setItem('rta.view3d.view',JSON.stringify(VIEW));}catch(e){}});}}
@@ -5563,7 +5579,7 @@ function startInterior(v,u,room,item,eye,eyeW){
   const toLocal=v.group.matrixWorld.clone().invert(),rooms=u?.rooms?.length?u.rooms:[room];
   interiorRT.begin({camera,metre:eyeW/eye,contains:p=>{const l=p.clone().applyMatrix4(toLocal);return l.y>item.elevation_m-.3&&l.y<item.elevation_m+item.height_m+.3&&rooms.some(r=>insidePolygon([l.x,l.z],r.points)&&!(r.holes||[]).some(h=>insidePolygon([l.x,l.z],h)));}});
 }
-function newInteriorRT(cfg){return createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;sunCascades?.redrawAll();},surfaces:()=>walkSim?.on?[world]:[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});}
+function newInteriorRT(cfg){return createInterior(THREE,{root:scene,config:cfg,overlay:host,accent:'#8FB6F2',invalidate:()=>{accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();},surfaces:()=>walkSim?.on?[world]:[floorView?.walk?.item?.root],bakedLamp:(names,on)=>bakedLight.lamp(names,on)});}
 // the walk simulation (walk-sim.js): the interior of the whole scene takes part, as in the HTML
 function playInterior(cam){
   const cfg=window.rtaSceneAPI?.current?.interior;if(!cfg||!scene)return null;
@@ -5685,7 +5701,7 @@ function applyLayerShadows(doc=activeSceneDoc()){
    else if(!no&&noCastWas.has(m)){m.castShadow=noCastWas.get(m);noCastWas.delete(m);noCastCount--;changed++;restored++;}
   });
  });
- if(changed){if(restored&&world)flatGroundCastsNoShadow(THREE,world);sunCascades?.redrawAll();accDirty=true;}
+ if(changed){if(restored&&world)flatGroundCastsNoShadow(THREE,world);occlusion?.sunReset();sunCascades?.redrawAll();accDirty=true;}
  return changed;
 }
 window.applySceneLayerShadows=doc=>applyLayerShadows(doc||activeSceneDoc());
@@ -5705,7 +5721,7 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
  const res=applySceneLayerLivePatch(targetRoot,layer,basePose);
  if(res.found>0){
   // the shadows follow at once (while a gizmo drags it too), not only after the move is saved
-  accDirty=true;sunCascades?.redrawAll();
+  accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();
   if(!opts?.visibilityOnly){reflectionProbeEditor?.refresh?.();dropBakes();}
   return true;
  }
@@ -6250,7 +6266,7 @@ function releaseObjectsForDecals(){
  window.syncSceneTransformGizmo?.();
 }
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
-window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
+window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
  // after an import (imported-scene-editor.js): the camera goes to the new objects, not a view of the whole scene
  frameSelection,
  focusLayers(ids){const set=new Set((ids||[]).map(String)),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world,box=new THREE.Box3();root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});if(!box.isEmpty())focusBox(box,900);return !box.isEmpty();},
@@ -6694,7 +6710,7 @@ function ensureSceneTransformControls(){
     const sx=sceneGizmoProxy.scale.x/(d.proxyScale.x||1),sy=sceneGizmoProxy.scale.y/(d.proxyScale.y||1),sz=sceneGizmoProxy.scale.z/(d.proxyScale.z||1);
     t.scale.set(Math.max(0.05,d.origScale.x*sx),Math.max(0.05,d.origScale.y*sy),Math.max(0.05,d.origScale.z*sz));
    }
-   t.updateMatrixWorld(true);sunCascades?.redrawAll();accDirty=true;
+   t.updateMatrixWorld(true);occlusion?.sunReset();sunCascades?.redrawAll();accDirty=true;
    if(d.entry)showFoliageSelectionBox(d.entry);
   }
  });

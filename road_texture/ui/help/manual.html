@@ -134,6 +134,10 @@
       the other apartments) are not drawn. Their shadows stay, selected objects are always drawn, and at rest
       everything is drawn, so a still picture is the same. Something coming out from behind a wall may appear
       one frame late.</li>
+    <li><b>Skip shadows the sun can't reach</b> (on by default; console <code>occlusion sun on</code> /
+      <code>occlusion sun off</code>): while the view moves, heavy objects the sun cannot reach (the furniture
+      inside closed apartments) are left out when the sun's shadow pictures are redrawn. Their shadow falls where it
+      is already dark, so nothing you see changes; at rest the shadows are drawn whole.</li>
     <li><code>fps heat</code> colours every object from green (cheap) to red (heavy) by what it costs a frame,
       with a bar and the heaviest objects at the bottom left; point at an object (or aim at it in Play) to see
       its milliseconds, the fps it takes, its triangles and draw calls. It stays on while you play the walk
@@ -142,7 +146,7 @@
     <li>When you turn it off, a <b>Frame cost report</b> appears in the view with its file name
       (<code>frame-cost-report-….txt</code>) and <b>Download</b> beside it: your computer and settings, the
       scene's totals, where the frame time goes (with how often each sun shadow picture was really redrawn
-      while moving), the heaviest objects, parts and textures, and suggestions.
+      while moving, and how many objects were skipped behind walls or left out of the sun's shadows), the heaviest objects, parts and textures, and suggestions.
       <code>fps heat report</code> downloads it again.</li>
   </ul>
 </section>

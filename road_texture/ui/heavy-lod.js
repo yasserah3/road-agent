@@ -129,6 +129,9 @@ export function createHeavyLod(THREE, { minTriangles = 50000, maxPixelError = 0.
       if(!swapped.length) return null;
       return () => { for(let i = 0; i < swapped.length; i += 2) swapped[i].geometry = swapped[i + 1]; };
     },
+    // For the frame cost report: true when the mesh has simpler copies, false when it was looked at and has none
+    // (none kept its look), null when it is not one of the heavy meshes or not looked at yet.
+    simplerOf(m){ const e = data.get(m.geometry); return !e ? null : e.levels.length ? true : e.state === 'ready' ? false : null; },
     // Frees every simpler copy (graphics memory too), e.g. while meshlets draw the heavy meshes instead.
     release(){ for(const e of [...built]){ freeLevels(e); data.delete(e.g); } queue.length = 0; meshes = []; },
     stats(){

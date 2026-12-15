@@ -73,6 +73,7 @@
     { cmd: 'fps on', syntax: 'fps on', argType: null, category: '3D View', desc: 'Show the FPS counter in the 3D viewport' },
     { cmd: 'fps off', syntax: 'fps off', argType: null, category: '3D View', desc: 'Hide the FPS counter in the 3D viewport' },
     { cmd: 'occlusion', syntax: 'occlusion [on|off]', argType: null, category: '3D View', desc: 'Skip objects hidden behind walls while the view moves (their shadows stay; at rest everything is drawn): on, off, or how many heavy objects it watches and skips now' },
+    { cmd: 'occlusion sun', syntax: 'occlusion sun [on|off]', argType: null, category: '3D View', desc: 'Skip shadows the sun cannot reach while the view moves (objects inside closed rooms are left out of the sun shadow pictures; at rest they are drawn whole): on, off, or how many it leaves out now' },
     { cmd: 'materials merge', syntax: 'materials merge', argType: null, category: '3D View', desc: 'Show how many materials the 3D scene has, how many different looks they are, and whether look-alike materials are drawn together' },
     { cmd: 'materials merge on', syntax: 'materials merge on', argType: null, category: '3D View', desc: 'Draw objects with the same or look-alike materials together while the view moves (faster; same picture; the scene is not changed)' },
     { cmd: 'materials merge off', syntax: 'materials merge off', argType: null, category: '3D View', desc: 'Draw every object on its own while the view moves' },
@@ -1195,8 +1196,19 @@
           return;
         }
 
+        if (verb === 'occlusion' && sub === 'sun') {
+          const sub2 = (parts[2] || '').toLowerCase();
+          if (sub2 && !['on', 'off'].includes(sub2)) throw new Error('Use: occlusion sun, occlusion sun on, or occlusion sun off.');
+          const O = window.rta3DOcclusion;
+          if (!O) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
+          if (sub2) O.sun.set(sub2 === 'on');
+          const s = O.stats(), sun = s.sun || {};
+          printCmd(`Skip shadows the sun can't reach: ${O.sun.on ? 'on' : 'off'}${s.supported === false ? ' (this graphics card cannot: WebGL 2 is needed)' : ''}.`, 'ok');
+          if (O.sun.on) printCmd(sun.pictures ? `  Left out of the sun's shadow pictures now: ${(sun.leftOut || []).join(' / ')} (nearest / middle / farthest); ${sun.leftOutLastRedraw || 0} in the last redraw.` : '  Nothing yet: it works while the view moves, by day with shadows on.', 'info');
+          return;
+        }
         if (verb === 'occlusion') {
-          if (sub && !['on', 'off'].includes(sub)) throw new Error('Use: occlusion, occlusion on, or occlusion off.');
+          if (sub && !['on', 'off'].includes(sub)) throw new Error('Use: occlusion, occlusion on, occlusion off, or occlusion sun [on|off].');
           const O = window.rta3DOcclusion;
           if (!O) throw new Error('3D viewport is not initialized yet (open the 3D tab first).');
           if (sub) O.set(sub === 'on');

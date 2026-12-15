@@ -8,7 +8,15 @@
 // the camera or not wholly in the view counts as seen; a mesh is skipped after 3 answers in a row say hidden and is
 // drawn again from the frame after one says seen. Nothing in the scene is changed: a candidate gets its own
 // intersectsFrustum, which asks three's usual test except in the view's pass while it is skipped.
-export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxMeshes = 800, groupOf = () => null }) {
+// Shadows the sun cannot reach (View "Skip shadows the sun can't reach", console "occlusion sun on|off"): the same
+// boxes (larger by 5 cm) are drawn against each sun shadow picture's own depth, as it was drawn. A box with nothing
+// of it nearer the sun than what is already in that picture can add nothing to it (every point of the mesh is
+// behind something else, so is its shadow): after 2 such answers in a row the mesh is left out of that picture's
+// redraws while the view moves. Only a box wholly inside the picture (sides and the sun's side) is asked; the
+// answers are kept while the sun and the scene stay as they are (a new sun direction, a pause, a jump or a scene
+// change asks again). One that says seen again redraws the pictures it was left out of; at rest every picture
+// drawn without something is redrawn whole, so the still picture is exact.
+export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxMeshes = 800, groupOf = () => null, sunLights = () => null, sunBudget = 96 }) {
   const gl = renderer.getContext();
   const ok = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
   const items = new Map();                 // mesh -> {box (local), lo, hi (world, padded), q, pending, epoch, hidden answers in a row, group}
@@ -18,6 +26,9 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
   let topCount = -1, armed = false, queryNow = false, armCam = null, mainF = null, root = null, frame = 0, gathered = -1e9, epoch = 0;
   let lastBegin = 0, travel = 0, prog = null, vao = null, uVP = null, uLo = null, uHi = null, toQuery = [], skippedNow = 0, asked = 0, seenN = 0, hiddenN = 0;
   let probe = null;
+  // the sun's shadow pictures: index by frustum, each picture's view-projection as it was drawn, what was left out of it
+  const cascIdx = new Map(), mapVP = [], mapRev = [], mapStamp = [], inMap = [], sunSkip = [], vpv = new THREE.Vector4(), sunDir = new THREE.Vector3(), sunTo = new THREE.Vector3();
+  let sunArmed = false, sunLightsNow = null, sunEpoch = 0, sunKey = '', casters = '', sunQueue = [], sunRR = 0, sunAsked = 0, sunSeenN = 0, sunHiddenN = 0, sunSkippedNow = 0;
 
   // ---- the view's frustum test, answered "no" for a skipped mesh in the view's own pass only
   function isMain(f) {
@@ -31,6 +42,15 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
   }
   function guarded(f) {
     if (armed && hidden.has(this) && isMain(f)) { skippedNow++; return false; }
+    const c = cascIdx.get(f);
+    if (c !== undefined) {                                               // one of the sun's pictures is being drawn
+      const st = renderer.info.render.frame;
+      if (mapStamp[c] !== st) {                                          // a new drawing of it: its depth as it is drawn now
+        mapStamp[c] = st; inMap[c].clear();
+        const cam = sunLightsNow[c].shadow.camera; mapVP[c].multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); mapRev[c] = !!cam.reversedDepth;
+      }
+      if (sunArmed && sunSkip[c].has(this)) { inMap[c].add(this); sunSkippedNow++; return false; }
+    }
     const own = installed.get(this);
     return own ? own.call(this, f) : f.intersectsObject(this);
   }
@@ -61,11 +81,11 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
       keep.add(m);
       if (!items.has(m)) {
         const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
-        items.set(m, { box: g.boundingBox.clone(), lo: new THREE.Vector3(), hi: new THREE.Vector3(), q: null, pending: false, epoch: -1, n0: 0, group: groupOf(m), valid: false, wait: 0 });
+        items.set(m, { box: g.boundingBox.clone(), lo: new THREE.Vector3(), hi: new THREE.Vector3(), slo: new THREE.Vector3(), shi: new THREE.Vector3(), q: null, pending: false, epoch: -1, n0: 0, group: groupOf(m), valid: false, wait: 0, sun: [] });
         install(m);
       }
     }
-    for (const [m, it] of items) if (!keep.has(m)) { if (it.q) gl.deleteQuery(it.q); items.delete(m); hidden.delete(m); uninstall(m); }
+    for (const [m, it] of items) if (!keep.has(m)) { if (it.q) gl.deleteQuery(it.q); for (const e of it.sun) if (e?.q) gl.deleteQuery(e.q); items.delete(m); hidden.delete(m); uninstall(m); }
     root = world; gathered = frame; topCount = world.children.length;
   }
 
@@ -80,7 +100,7 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
   }
 
   // ---- each moving frame, before anything is drawn: read the answers that came back, choose what is skipped
-  function begin(world, camera, { skipGroup = null } = {}) {
+  function begin(world, camera, { skipGroup = null, main = true } = {}) {
     if (!ok || !world) { idle(); return 0; }
     frame++;
     const now = performance.now();
@@ -103,17 +123,80 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
     hidden.clear(); toQuery = [];
     for (const [m, it] of items) {
       box.copy(it.box).applyMatrix4(m.matrixWorld);
+      it.slo.copy(box.min).subScalar(0.05); it.shi.copy(box.max).addScalar(0.05);
       it.lo.copy(box.min).subScalar(pad); it.hi.copy(box.max).addScalar(pad);
-      it.valid = inView(it) && !(skipGroup && it.group != null && skipGroup(it.group));
+      it.valid = main && inView(it) && !(skipGroup && it.group != null && skipGroup(it.group));
       if (!it.valid) { it.n0 = 0; continue; }
       if (!it.pending) toQuery.push(it);
       if (it.n0 >= 3) hidden.add(m);
     }
+    sunBegin();
     return hidden.size;
   }
-  // a still frame: nothing skipped
-  function idle() { hidden.clear(); armed = false; queryNow = false; if (probe) probe.visible = false; }
-  function reset() { epoch++; for (const it of items.values()) it.n0 = 0; hidden.clear(); }
+  // a still frame: nothing skipped; a sun picture drawn without something is drawn whole again
+  function idle() { hidden.clear(); armed = false; queryNow = false; if (probe) probe.visible = false; sunRest(); }
+  function reset() { epoch++; sunEpoch++; for (const it of items.values()) it.n0 = 0; hidden.clear(); }
+  function sunRest() { sunArmed = false; sunQueue = []; flush(); }
+  // every sun picture drawn without something is drawn whole at the next render
+  function flush() { if (sunLightsNow) inMap.forEach((s, c) => { if (s.size) { sunLightsNow[c].shadow.needsUpdate = true; s.clear(); } }); }
+  function sunOff() { sunRest(); for (const s of sunSkip) s?.clear(); cascIdx.clear(); sunLightsNow = null; }
+
+  // the sun's part of a moving frame: read its answers, choose what each picture leaves out, queue the next questions
+  function sunBegin() {
+    const L = sunLights() || null;
+    if (!L?.length) { if (sunLightsNow) sunOff(); return; }
+    if (L !== sunLightsNow || cascIdx.size !== L.length) {
+      if (sunLightsNow) sunOff();
+      sunLightsNow = L; sunEpoch++;
+      L.forEach((l, c) => { cascIdx.set(l.shadow.getFrustum(), c); mapVP[c] ||= new THREE.Matrix4(); inMap[c] ||= new Set(); sunSkip[c] ||= new Set(); mapStamp[c] = -1; });
+    }
+    L[0].updateMatrixWorld(); sunDir.setFromMatrixPosition(L[0].target.matrixWorld).sub(sunTo.setFromMatrixPosition(L[0].matrixWorld)).normalize();
+    const key = sunDir.x.toFixed(4) + ',' + sunDir.y.toFixed(4) + ',' + sunDir.z.toFixed(4);
+    if (key !== sunKey) { sunKey = key; sunEpoch++; flush(); }          // the sun turned: what it reaches changes
+    for (const [m, it] of items) for (let c = 0; c < it.sun.length; c++) {
+      const e = it.sun[c]; if (!e?.pending) continue;
+      if (!gl.getQueryParameter(e.q, gl.QUERY_RESULT_AVAILABLE)) { if (++e.wait > 30) { gl.deleteQuery(e.q); e.q = null; e.pending = false; e.n = 0; } continue; }
+      const seen = gl.getQueryParameter(e.q, gl.QUERY_RESULT) > 0; e.pending = false;
+      if (e.epoch !== sunEpoch) continue;
+      if (!seen) { e.n++; sunHiddenN++; continue; }
+      e.n = 0; sunSeenN++;
+      if (inMap[c]?.has(m)) { inMap[c].delete(m); L[c].shadow.needsUpdate = true; }   // left out by mistake: its shadow back this frame
+    }
+    // what casts in the scene (visible meshes that cast, and which): a change (floors hidden, objects removed) asks again
+    let cnt = 0, ids = 0;
+    root.traverseVisible(o => { if (o.isMesh && o.castShadow) { cnt++; ids = (ids + o.id * 2654435761) % 4294967296; } });
+    const sig = cnt + ':' + ids;
+    if (sig !== casters) { if (casters) { sunEpoch++; flush(); } casters = sig; }
+    const need = [], again = [];
+    for (const s of sunSkip) s?.clear();
+    for (let c = 0; c < L.length; c++) {                                // grouped by picture: one framebuffer switch each
+      if (mapStamp[c] < 0 || !L[c].shadow.map) continue;               // not drawn yet
+      for (const [m, it] of items) {
+        if (!m.castShadow || !m.visible) continue;
+        const e = it.sun[c] ||= { q: null, pending: false, epoch: -1, n: 0, wait: 0 };
+        const known = e.epoch === sunEpoch && e.n >= 2;
+        if (known) sunSkip[c].add(m);
+        if (!e.pending) (known ? again : need).push(c, it);
+      }
+    }
+    sunQueue = [];
+    for (let i = 0; i < need.length && sunQueue.length < 2 * sunBudget; i += 2) if (insideMap(need[i], need[i + 1])) sunQueue.push(need[i], need[i + 1]);
+    for (let k = 0, n = again.length / 2; k < n && sunQueue.length < 2 * sunBudget; k++) {   // known ones asked again in turn
+      const i = ((sunRR + k) % n) * 2; if (insideMap(again[i], again[i + 1])) sunQueue.push(again[i], again[i + 1]);
+    }
+    sunRR += sunBudget; sunArmed = true;
+  }
+  // the 5 cm larger box wholly inside picture c, and wholly behind its sun-side plane (an orthographic picture)
+  function insideMap(c, it) {
+    const e = mapVP[c].elements, lo = it.slo, hi = it.shi;
+    const cx = (lo.x + hi.x) / 2, cy = (lo.y + hi.y) / 2, cz = (lo.z + hi.z) / 2, hx = (hi.x - lo.x) / 2, hy = (hi.y - lo.y) / 2, hz = (hi.z - lo.z) / 2;
+    for (let r = 0; r < 3; r++) {
+      const v = e[r] * cx + e[4 + r] * cy + e[8 + r] * cz + e[12 + r], x = Math.abs(e[r]) * hx + Math.abs(e[4 + r]) * hy + Math.abs(e[8 + r]) * hz;
+      if (r < 2) { if (v - x < -1 || v + x > 1) return false; }
+      else if (mapRev[c] ? v + x > 1 : v - x < -1) return false;
+    }
+    return true;
+  }
 
   // ---- around the view's scene pass
   function arm(scene, camera) {
@@ -129,9 +212,9 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
       probe.onAfterRender = (r, s, cam) => { if (queryNow && cam === armCam) { queryNow = false; ask(cam); } };
     }
     if (probe.parent !== scene) scene.add(probe);
-    probe.visible = true; armed = true; queryNow = toQuery.length > 0; armCam = camera; skippedNow = 0;
+    probe.visible = true; armed = true; queryNow = toQuery.length > 0 || sunQueue.length > 0; armCam = camera; skippedNow = 0; sunSkippedNow = 0;
   }
-  function disarm() { armed = false; queryNow = false; if (probe) probe.visible = false; }
+  function disarm() { armed = false; queryNow = false; sunArmed = false; if (probe) probe.visible = false; }
 
   // the boxes drawn against the picture's depth (the probe's state: depth test on, no colour or depth writes, no culling)
   function setup() {
@@ -163,12 +246,39 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
       it.pending = true; it.epoch = epoch; it.wait = 0; asked++;
     }
     toQuery = [];
+    if (sunQueue.length && sunLightsNow) askSun();
     gl.useProgram(prevProg); gl.bindVertexArray(prevVao);
+  }
+  // against each sun picture's depth: its framebuffer bound and its size as the viewport for the moment, then put back
+  function askSun() {
+    const prevDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), prevRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    renderer.getCurrentViewport(vpv);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST); if (scissor) gl.disable(gl.SCISSOR_TEST);
+    let cur = -1;
+    for (let i = 0; i < sunQueue.length; i += 2) {
+      const c = sunQueue[i], it = sunQueue[i + 1], e = it.sun[c];
+      if (c !== cur) {
+        const map = sunLightsNow[c]?.shadow.map; let fb = map && renderer.properties.get(map).__webglFramebuffer;
+        if (Array.isArray(fb)) fb = fb[0];
+        if (!fb) { cur = -2; continue; }
+        cur = c; gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, map.width, map.height);
+        gl.uniformMatrix4fv(uVP, false, mapVP[c].toArray(vpA));
+      } else if (cur === -2) continue;
+      gl.uniform3f(uLo, it.slo.x, it.slo.y, it.slo.z); gl.uniform3f(uHi, it.shi.x, it.shi.y, it.shi.z);
+      const q = e.q ||= gl.createQuery();
+      gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, q); gl.drawArrays(gl.TRIANGLES, 0, 36); gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+      if (e.epoch !== sunEpoch) e.n = 0;                                 // answers count again from a new start
+      e.pending = true; e.epoch = sunEpoch; e.wait = 0; sunAsked++;
+    }
+    sunQueue = [];
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, prevDraw); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prevRead);
+    gl.viewport(vpv.x, vpv.y, vpv.z, vpv.w);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
   }
 
   function dispose() {
-    disarm(); hidden.clear();
-    for (const it of items.values()) if (it.q) gl.deleteQuery(it.q);
+    disarm(); hidden.clear(); sunOff();
+    for (const it of items.values()) { if (it.q) gl.deleteQuery(it.q); for (const e of it.sun) if (e?.q) gl.deleteQuery(e.q); }
     for (const m of [...installed.keys()]) uninstall(m);
     items.clear(); root = null;
     if (probe) { probe.removeFromParent(); probe.geometry.dispose(); probe.material.dispose(); probe = null; }
@@ -178,7 +288,11 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
   return {
     get supported() { return ok; },
     begin, idle, arm, disarm, reset, dispose,
+    // the sun's answers start again (something that casts was moved, hidden, removed or stopped casting)
+    sunReset() { sunEpoch++; for (const s of sunSkip) s?.clear(); flush(); },
     skipped: m => hidden.has(m),
-    stats: () => ({ candidates: items.size, hidden: hidden.size, skippedLastPass: skippedNow, tested: [...items.values()].filter(i => i.valid).length, asked, answers: { seen: seenN, hidden: hiddenN } }),
+    sunSkipped: (m, c) => !!sunSkip[c]?.has(m),
+    stats: () => ({ candidates: items.size, hidden: hidden.size, skippedLastPass: skippedNow, tested: [...items.values()].filter(i => i.valid).length, asked, answers: { seen: seenN, hidden: hiddenN },
+      sun: { pictures: sunLightsNow?.length || 0, leftOut: sunSkip.map(s => s?.size || 0), leftOutLastRedraw: sunSkippedNow, drawnWithout: inMap.map(s => s?.size || 0), asked: sunAsked, answers: { seen: sunSeenN, hidden: sunHiddenN } } }),
   };
 }
