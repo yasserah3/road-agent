@@ -45,7 +45,7 @@ export function tokenize(text, opt = {}) {
   }
   if (opt.fix) {
     const eq = out.findIndex(t => t.w === '=');
-    out.forEach((t, k) => { if (t.kind === 'word' && (eq < 0 || k > eq)) { t.w = t.w.replace(/'s$/, ''); const f = opt.fix(t.w); if (f && f !== t.w) { t.fixed = t.w; t.w = f; } } });
+    out.forEach((t, k) => { if (t.kind === 'word' && (eq < 0 || k > eq)) { t.w = t.w.replace(/'s$/, ''); const f = opt.fix(t.w); if (f && f !== t.w) { t.fixed = t.w; t.w = f; t.t = f; } } });   // (the clause's text reads the fixed word too)
   }
   joinNumberWords(out);
   out.forEach((t, i) => { t.i = i; });
@@ -185,11 +185,24 @@ export class Vocabulary {
   freq(w) { return this.words.get(w)?.f || 0; }
   get size() { return this.words.size; }
   // the best known word for a typo, or null. Short words need a closer match.
-  correct(word) {
+  // names: the words of the open scene's objects, tried first with a little more room (“towr” → tower)
+  correct(word, { names = null } = {}) {
     const w = String(word || '').toLowerCase();
-    if (!w || this.has(w) || NO_CORRECT.has(w) || /\d/.test(w) || w.length < 4) return null;
+    if (!w || this.has(w) || NO_CORRECT.has(w) || /\d/.test(w) || w.length < 3) return null;
+    if (names?.size && w.length >= 4) {
+      const room = w.length <= 4 ? 1 : w.length <= 6 ? 1.3 : 2;
+      let bn = null, bs = Infinity;
+      for (const c of names) {
+        if (Math.abs(c.length - w.length) > 2 || c.length < 3) continue;
+        if (c[0] !== w[0] && !(c[1] === w[0] && c[0] === w[1])) continue;
+        const d = editDistance(w, c, room);
+        if (d <= room && d < bs) { bs = d; bn = c; }
+      }
+      if (bn) return bn;
+    }
     if (this.cache.has(w)) return this.cache.get(w);
-    const max = w.length <= 4 ? 0.7 : w.length <= 6 ? 1.2 : w.length <= 9 ? 2 : 2.6;
+    // (three letters: only two swapped ones, “tpo” → top)
+    const max = w.length === 3 ? 0.6 : w.length <= 4 ? 0.7 : w.length <= 6 ? 1.2 : w.length <= 9 ? 2 : 2.6;
     let best = null, bestScore = Infinity;
     for (let L = w.length - 2; L <= w.length + 2; L++) {
       for (const c of this.byLen.get(L) || []) {

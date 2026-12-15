@@ -49,8 +49,10 @@ export function pointsBack(frame) {
   if (!t) return !frame.object2 || !frame.object2.words?.length || frame.object2.words.every(w => valueWord(w) || RENDER_NOUNS.has(w));
   if (t.pronoun && !(t.words || []).filter(w => !valueWord(w)).length) return true;
   if (t.pronoun && /\blooks?\s+(like|as|more|less)\b/.test(String(frame.text || '').toLowerCase()) && (t.words || []).every(w => valueWord(w) || LOOK_WORDS_ANY.has(w))) return true;
-  // (“the render”, “the picture” point at the picture made before as much as “it” does)
-  const ws = (t.words || []).filter(w => !valueWord(w) && !RENDER_NOUNS.has(w));
+  // (“the render”, “the picture” point at the picture made before as much as “it” does; “the warm look” is
+  // a look for what we talk about, too)
+  const looky = (t.words || []).some(w => LOOK_NOUNS.has(w));
+  const ws = (t.words || []).filter(w => !valueWord(w) && !RENDER_NOUNS.has(w) && !(looky && LOOK_WORDS_ANY.has(w)));
   return !ws.length && !t.all && !t.everything && !t.selected;
 }
 
@@ -111,7 +113,7 @@ function readSense(frame, ctx) {
   // 4 the live view's Look panel
   if (VIEW_LOOK_WORDS.some(w => has(t, w))) return { sense: 'view', why: 'It names the 3D tab’s Look panel.' };
   // 4b “make the live view black and white”: a look for the live 3D view (not a time of day, not a camera view)
-  if (/\b(live (3d )?view|(3d )?viewport|3d view)\b/.test(t) && !/\b(top|side|front|back|bottom|perspective|ortho\w*|camera|zoom|orbit|frame)\b/.test(t)) {
+  if (/\b(live (3 ?d )?view|(3 ?d )?viewport|3 ?d view)\b/.test(t) && !/\b(top|side|front|back|bottom|perspective|ortho\w*|camera|zoom|orbit|frame)\b/.test(t)) {
     const l = lookNamed(t, { generic: false });
     if ((l && !['golden', 'night', 'enhance'].includes(l.key) || viewLookNamed(t)) && !lightWordIn(t)) return { sense: 'view', why: 'It asks for a look on the live 3D view.' };
   }
@@ -150,7 +152,12 @@ export function describeSubject(s) {
 // the look a frame asks for: from "look to X" / "X look" first, then any look named in its text
 export function renderLookOf(frame) {
   const p = frame.params?.look;
-  if (p?.text) { const l = lookNamed(p.text) || lookNamed(p.text + ' look'); if (l) return l.key; }
+  if (p?.text) {
+    // (“black and white look”: the look param is only “white”, the whole name is in the text)
+    const whole = lookNamed(frame.text);
+    if (whole?.specific && String(whole.word).includes(String(p.text).toLowerCase().trim()) && whole.word.length > String(p.text).trim().length) return whole.key;
+    const l = lookNamed(p.text) || lookNamed(p.text + ' look'); if (l) return l.key;
+  }
   const l = lookNamed(frame.text);
   return l ? l.key : null;
 }

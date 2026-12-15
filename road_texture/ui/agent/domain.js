@@ -93,6 +93,7 @@ export const COMPLEMENT_ADJ = new Set([
   'strong', 'stronger', 'weak', 'weaker', 'intense', 'subtle', 'mild', 'heavy', 'harsh', 'gentle', 'softer', 'sharper', 'crisper',
   'airy', 'cinematic', 'filmic', 'moody', 'dramatic', 'foggy', 'misty', 'hazy', 'vintage', 'retro', 'sepia', 'dreamy', 'crisp', 'photoreal', 'photorealistic', 'realistic',
   'cozy', 'cosy', 'icy', 'gloomy', 'punchy', 'contrasty', 'monochrome', 'grayscale', 'greyscale', 'noir', 'nicer', 'better', 'prettier', 'pop',
+  'warm', 'cool', 'cold', 'colder', 'soft', 'sharp', 'bright', 'dark', 'vivid', 'vibrant', 'colorful', 'colourful', 'muted', 'faded', 'dull', 'flat', 'clearer',
 ]);
 
 // ------------------------------------------------------------------ parameter words

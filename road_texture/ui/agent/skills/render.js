@@ -50,6 +50,9 @@ function sizeOf(text, def = 1600) {
 function lookFor(frame) {
   const p = frame.params?.look;
   if (p?.text) {
+    // (“black and white look”: the look param is only “white”, the whole name is in the text)
+    const whole = lookNamed(frame.text), pt = String(p.text).toLowerCase().trim();
+    if (whole?.specific && String(whole.word).includes(pt) && whole.word.length > pt.length) return { key: whole.key, specific: true, word: whole.word };
     const l = lookNamed(p.text) || lookNamed(p.text + ' look');
     if (l) return { key: l.key, specific: true, word: l.word };
   }
@@ -102,7 +105,7 @@ function adjustmentsOf(frame) {
   if (!out.some(a => a[0] === 'vibrance' || a[0] === 'saturation')) if (/\bmore (saturat|colou?r|vivid)|\bmore saturated\b|(?<!less |not |un)\bvivid\b|(?<!less |not )\bcolou?rful\b|(?<!less |not |de|un)\bsaturated\b/.test(t)) push('vibrance', 0.3);
   if (/\bless saturat|\bdesaturat|\bmuted\b|\bless colou?r/.test(t) && !out.some(a => a[0] === 'saturation')) push('saturation', -0.3);
   if (/\bsharp(er|en)\b|\bcrisper\b/.test(t)) push('sharpen', 0.5);
-  if (/\bsoft(er|en)\b|\bblurr(y|ier)\b/.test(t)) push('blur', 1.5);
+  if (/\bsoft(er|en)\b|\bblurr(y|ier|ed)\b|^\s*(?:please\s+)?blur\b|\b(?:a|some|more|add)\s+blur\b/.test(t)) push('blur', 1.5);
   if (/\bglow(ing|ier)?\b|\bbloom\b/.test(t)) out.push(['bloom', 0.25 * amt, 0.75]);
   if (/\bvignette\b/.test(t)) push('vignette', 0.3);
   if (/\bgrain\b|\bnoise\b/.test(t)) push('grain', 0.04);
@@ -150,6 +153,23 @@ export async function loadPasses(rid, names) {
   const meta = await renderMeta(rid), list = await passList(meta), out = {};
   await Promise.all(list.filter(p => names.includes(p.name)).map(async p => { out[p.name] = await imageDataOf(passUrl(p.rid, p.name)); }));
   return { meta, passes: out };
+}
+
+// “turn on the render neural photoreal” (a switch named with on/off), “set the render quality to good” (a list
+// named with one of its own choices), “set the render strength to 37” (a number no grade strength can be)
+function controlMeant(frame, ctx) {
+  const K = ctx.K;
+  if (!K?.labelsSaidIn) return false;
+  const onoff = frame.onoff != null || ['enable', 'disable', 'toggle'].includes(frame.act) || /^(turn|switch) (on|off)$/.test(frame.verb || '');
+  if (onoff && K.labelsSaidIn(frame.text, ['checkbox', 'toggle']).some(x => x.n >= 2)) return true;
+  const to = frame.toText || (frame.toWords || []).join(' ');
+  if (to) for (const x of K.labelsSaidIn(frame.text, ['select'])) {
+    const o = (x.ctl.options || []).find(o => String(o.label || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().startsWith(String(to).toLowerCase().trim()));
+    if (o) return true;
+  }
+  const v = frame.values?.find(v => v.mode === 'to' && !v.unit);
+  if (v && Math.abs(v.num) > 4 && K.labelsSaidIn(frame.text, ['range', 'number']).length) return true;
+  return false;
 }
 
 export const renderSkills = [
@@ -203,6 +223,9 @@ export const renderSkills = [
       const sn = senseOf(frame, ctx);
       // a Template node's look or the live view's Look panel is not a picture to grade
       if (sn.sense === 'node' || sn.sense === 'view') return null;
+      // a control said by its whole name with what to do to it is that control (“turn on the render neural
+      // photoreal”, “set the render quality to good”, “set the render strength to 37”), not a grade
+      if (controlMeant(frame, ctx)) return null;
       // “add some vignette” / “add film grain” right after a render: an effect for the picture
       const effectOnly = (frame.target?.words || []).length > 0 && frame.target.words.every(w => EFFECT_WORDS.has(w));
       // “make the shadows darker” / “increase the contrast” right after a render: the picture's tones

@@ -161,7 +161,10 @@ export function resolveTargets(np, frame, ctx) {
   // by name, type, group
   const words = np.words.filter(w => !['object', 'objects', 'thing', 'item', 'layer', 'one', 'model', 'mesh'].includes(w) || np.words.length === 1);
   let cands = [];
-  for (const l of (np.visible === false || frame?.act === 'show' ? all : all)) {
+  // “the biggest object”, “the 3 nearest things”: any object of the scene, then which ones
+  const anyThing = np.words.length && np.words.every(w => /^(object|objects|thing|things|item|items|one|ones|layer|layers|model|models|mesh|meshes)$/.test(w)) && (np.superlative || np.count != null);
+  if (anyThing) cands = (np.visible === false ? all : visible).map(l => ({ l, s: 1 }));
+  else for (const l of all) {
     const s = matchLayer(l, words);
     if (s >= 0.5) cands.push({ l, s });
   }
@@ -255,7 +258,7 @@ export class Brain {
   understand(text) {
     const K = this.K;
     K.layers();
-    return parse(text, { vocab: K.vocab, isName: w => K.isName(w) });
+    return parse(text, { vocab: K.vocab, isName: w => K.isName(w), names: K.sceneWords });
   }
 
   // all candidate readings of one frame, best first

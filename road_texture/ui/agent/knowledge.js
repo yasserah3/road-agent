@@ -12,6 +12,9 @@ import { baseVocabulary } from './vocab.js';
 
 const SKIP = '#pane-agent, .rta-ss, #smartSearchBtn, #rtaShortcutsModal, .rta-ctx-menu, .rta-ctx-sub, .rta-sc-flash, .rta-bang, script, style, template, .ag-root';
 const clean = t => String(t || '').replace(/\s+/g, ' ').trim();
+// words of a label or a sentence as one plain phrase (“Render 4K” → “render 4k”, “3-Pane …” → “3 pane …”)
+// (“3 d” / “4 k” as the tokens split them are read as 3d / 4k on both sides)
+export const phraseOf = t => String(t || '').toLowerCase().replace(/[^a-z0-9%]+/g, ' ').trim().replace(/\b(\d+) (d|k|px|mb|gb)\b/g, '$1$2');
 // a long text cut at the last sentence that fits (else at a word)
 const cutAt = (t, n) => { if (t.length <= n) return t; const c = t.slice(0, n), e = Math.max(c.lastIndexOf('. '), c.lastIndexOf('; ')); return e > n * 0.5 ? c.slice(0, e + 1) : c.slice(0, c.lastIndexOf(' ')) + ' …'; };
 const hasWord = t => /[A-Za-z]{2}/.test(t);
@@ -211,6 +214,23 @@ export class Knowledge {
   }
 
   // the controls that best match some words (and concepts); kinds narrows by control type
+  // the controls whose whole label is said word for word in the text (“remove last”, “render 4k”,
+  // “3-pane split viewport”), the longest label first: {ctl, n (words), phrase}
+  labelsSaidIn(text, kinds = null) {
+    const t = ' ' + phraseOf(text) + ' ', out = [];
+    for (const c of this.scanControls()) {
+      if (kinds && !kinds.includes(c.kind)) continue;
+      const p = phraseOf(String(c.label || '').replace(/\(.*?\)/g, ' '));
+      if (p.length < 3) continue;
+      if (!t.includes(' ' + p + ' ')) continue;
+      // (“the render quality”: a short label said after its panel's name counts the panel's words too)
+      const pp = phraseOf(String(c.panel || '').replace(/\(.*?\)|!.*$/g, ' '));
+      const withPanel = pp && pp !== p && t.includes(' ' + pp + ' ' + p + ' ');
+      out.push({ ctl: c, n: p.split(' ').length + (withPanel ? pp.split(' ').length : 0), phrase: p, withPanel });
+    }
+    return out.sort((a, b) => b.n - a.n || b.phrase.length - a.phrase.length);
+  }
+
   controlsFor(words, { concepts = [], kinds = null, phrase = '', limit = 8 } = {}) {
     const ctls = this.scanControls();
     let q = [...new Set(words.filter(Boolean))];

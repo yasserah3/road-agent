@@ -5,6 +5,32 @@
 //   run(args, ctx) (doing it: returns text, changes [{what, from, to}], focus ids, an image, an undo function).
 // The Skills view shows every skill with its summary, inputs and the code of match() and run().
 
+// common things a sentence can name that the open scene may not hold: “make the table glossy” in a scene with no
+// table is still about a table — the object skill says it found none, a setting that only shares a word with the
+// sentence does not take it (words that are also the program's own, such as tree / window / plant, are left out)
+export const THING_NOUNS = new Set(['chair', 'seat', 'stool', 'armchair', 'recliner', 'sofa', 'couch', 'settee', 'table', 'desk', 'bench', 'worktop', 'bed', 'mattress',
+  'lamp', 'lantern', 'chandelier', 'sconce', 'rug', 'carpet', 'curtain', 'drape', 'cabinet', 'cupboard', 'wardrobe', 'closet', 'shelf', 'bookcase', 'dresser', 'drawer',
+  'oven', 'fridge', 'refrigerator', 'stove', 'sink', 'microwave', 'dishwasher', 'toilet', 'bathtub', 'shower', 'basin', 'vase', 'painting', 'poster', 'sculpture', 'statue',
+  'mirror', 'clock', 'book', 'pillow', 'cushion', 'car', 'truck', 'van', 'bus', 'taxi', 'bicycle', 'bike', 'motorbike', 'scooter', 'person', 'man', 'woman', 'child',
+  'pedestrian', 'wall', 'fence', 'railing', 'balustrade', 'roof', 'chimney', 'door', 'gate', 'stair', 'staircase', 'column', 'pillar', 'bin', 'bollard', 'sign', 'signpost',
+  'mailbox', 'kiosk', 'lamppost', 'screen', 'tv', 'television', 'monitor', 'computer', 'laptop', 'fountain', 'pot', 'building', 'house', 'tower', 'shop', 'garage', 'villa', 'apartment']);
+export function thingNamed(frame) {
+  return (frame?.target?.words || []).find(w => THING_NOUNS.has(w)) || null;
+}
+// a light colour in kelvin as a colour (“warm white” = 3000 K)
+export function kelvinHex(k) {
+  const t = k / 100; let r, g, b;
+  if (t <= 66) { r = 255; g = 99.47 * Math.log(t) - 161.12; b = t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04; }
+  else { r = 329.7 * Math.pow(t - 60, -0.1332); g = 288.12 * Math.pow(t - 60, -0.0755); b = 255; }
+  const h = x => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, '0');
+  return '#' + h(r) + h(g) + h(b);
+}
+// does a control's name or panel hold a word (“Lamp colour” holds lamp)
+export function controlHas(ctl, word) {
+  const t = ' ' + String(`${ctl?.label || ''} ${ctl?.panel || ''}`).toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  return t.includes(' ' + word + ' ') || t.includes(' ' + word + 's ') || t.includes(' ' + word + 'es ');
+}
+
 export const CATEGORIES = [
   { id: 'objects', name: 'Objects', color: '#38bdf8', icon: '▣' },
   { id: 'light', name: 'Light & sky', color: '#fbbf24', icon: '☀' },

@@ -9,8 +9,9 @@ import * as L from '../lexicon.js';
 import { wordFit, changeOf } from '../brain.js';
 import { contentWords } from '../language.js';
 import { describeNP } from '../parser.js';
-import { fmt, plural } from './registry.js';
+import { fmt, plural, thingNamed, controlHas, kelvinHex } from './registry.js';
 import { senseOf } from '../senses.js';
+import { phraseOf } from '../knowledge.js';
 
 const SET_ACTS = ['set', 'change', 'adjust', 'paint', 'color', 'colour', 'increase', 'decrease', 'enable', 'disable', 'toggle', 'switch', 'apply', 'make', 'press', 'run', 'start', 'stop', 'add', 'remove', 'use', 'reset', 'open', 'close', 'show', 'hide', 'check'];
 
@@ -19,6 +20,8 @@ const SET_ACTS = ['set', 'change', 'adjust', 'paint', 'color', 'colour', 'increa
 const VIEW_CONCEPTS = new Set(['brightness', 'warmth', 'saturation', 'contrast', 'exposure']);
 // words that say only “the light” / “the colours” and not which control
 const GENERIC_SETTING_WORDS = new Set(['light', 'lighting', 'lights', 'colour', 'colours', 'color', 'colors', 'tone', 'tones', 'scene', 'view', 'viewport', 'everything', 'image', 'look', 'overall']);
+// one-word labels many controls have: said alone they do not pick a control over the other words
+const GENERIC_LABELS = new Set(['strength', 'quality', 'intensity', 'size', 'amount', 'speed', 'colour', 'color', 'height', 'width', 'rotation', 'scale', 'mode', 'type', 'opacity', 'radius', 'resolution', 'value', 'level', 'camera', 'preset', 'style', 'shape', 'length', 'depth', 'angle', 'distance', 'count', 'position', 'offset', 'spacing', 'density', 'detail', 'softness', 'scale', 'samples', 'format', 'source', 'target', 'name', 'time', 'light', 'look', 'view']);
 function labelSaid(ctl, frame) {
   const t = String(frame.text || '').toLowerCase();
   const ws = String(ctl.label || '').toLowerCase().replace(/\(.*?\)/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length > 1 && !L.STOP.has(w));
@@ -30,6 +33,51 @@ function settingWords(frame) {
   return [...new Set(ws.filter(w => !L.STOP.has(w) && !['value', 'setting', 'option', 'button', 'control', 'slider', 'checkbox', 'toggle', 'switch', 'thing'].includes(w)))];
 }
 
+// a control whose whole name is said word for word when the parser read those words as something else (“set
+// the shortest green to 20” — a colour, “press the day button” — a time of day, “press the left button” — a
+// side): a name of two words or more, or one followed by “button” / “switch” …, of a kind the sentence can set
+function namedControl(frame, K) {
+  const t = ' ' + phraseOf(frame.text) + ' ';
+  const press = ['press', 'run', 'open', 'close', 'click', 'hit', 'tap'].includes(frame.act) || /^(press|click|hit|tap|push)\b/.test(frame.verb || '');
+  const bool = ['enable', 'disable', 'toggle', 'switch', 'start', 'stop'].includes(frame.act) || frame.onoff != null;
+  for (const x of K.labelsSaidIn(frame.text)) {
+    const marked = t.includes(' ' + x.phrase + ' button ') || t.includes(' ' + x.phrase + ' switch ') || t.includes(' ' + x.phrase + ' checkbox ') || t.includes(' ' + x.phrase + ' toggle ') || t.includes(' ' + x.phrase + ' slider ') || t.includes(' ' + x.phrase + ' tab ') || t.includes(' ' + x.phrase + ' setting ');
+    if (x.n < 2 && !marked) continue;
+    const k = x.ctl.kind;
+    const fits = k === 'button' || k === 'tab' ? press || ['run', 'start', 'apply', 'enable'].includes(frame.act)
+      : k === 'checkbox' || k === 'toggle' || k === 'radio' ? bool || press
+      : k === 'range' || k === 'number' ? frame.values.length > 0 || ['increase', 'decrease'].includes(frame.act)
+      : k === 'select' ? !!(frame.toText || (frame.toWords || []).length)
+      : k === 'color' ? !!frame.color : false;
+    if (fits) return x;
+  }
+  return null;
+}
+
+// does a question name anything of this program (a control's word, the manual's, a skill's)? With no words
+// at all it does (“what is it?” is asked about what we talk about)
+function explainable(frame, ctx) {
+  const K = ctx.K;
+  const ws = [...new Set([...(frame.target?.words || []), ...(frame.words || [])])].filter(w => !['do', 'does', 'mean', 'work', 'thing', 'you', 'your'].includes(w) && !L.STOP.has(w));
+  if (!ws.length) return true;
+  K._agSkillWords ??= new Set([...(ctx.skills?.list?.() || []).flatMap(s => contentWords(s.name, K.known)),
+    ...Object.entries(L.CONCEPTS || {}).flatMap(([k, list]) => [k, ...list.flatMap(x => String(x).toLowerCase().split(/[^a-z0-9]+/))]).filter(w => w.length > 2)]);
+  return ws.some(w => K.idf?.has?.(w) || K.manualIdf?.has?.(w) || K._agSkillWords.has(w) || (K.commands || []).some(c => String(c.cmd || '').split(' ').includes(w)));
+}
+
+// the command in “run the console command show all”, “type 'fps on' in the console”, “execute fps heat”
+function commandText(text) {
+  let t = String(text || '').trim().replace(/[.!?]+$/, '');
+  const q = t.match(/[“"'`]([^”"'`]+)[”"'`]/);
+  if (q) return q[1].trim();
+  t = t.replace(/^(please\s+|can you\s+|could you\s+|would you\s+)+/i, '');
+  t = t.replace(/^(run|execute|type|enter)\s+/i, '');
+  t = t.replace(/^(the\s+)?(console\s+)?command\s+(called\s+|named\s+)?/i, '');
+  t = t.replace(/^(command|console)\s+/i, '');
+  t = t.replace(/\s+(in|on|into)\s+(the\s+)?console(\s+tab)?$/i, '').replace(/\s+please$/i, '');
+  return t.trim();
+}
+
 export const systemSkills = [
   // ---------------------------------------------------------------- settings
   {
@@ -39,8 +87,9 @@ export const systemSkills = [
     params: [{ name: 'control', type: 'control', label: 'Control' }, { name: 'value', type: 'any', label: 'Value' }],
     match(frame, ctx) {
       const K = ctx.K, words = settingWords(frame);
+      const spoken = !words.length || frame.color ? namedControl(frame, K) : null;
       // (“make it brighter” with nothing else named: the live view's own Look)
-      if (!words.length && !frame.concepts.length && !frame.comparatives.some(c => VIEW_CONCEPTS.has(c.concept))) return null;
+      if (!words.length && !spoken && !frame.concepts.length && !frame.comparatives.some(c => VIEW_CONCEPTS.has(c.concept))) return null;
       const wantBool = ['enable', 'disable', 'toggle', 'switch', 'start', 'stop'].includes(frame.act) || frame.onoff != null;
       const wantPress = ['press', 'run', 'open', 'close'].includes(frame.act);
       const hasNum = frame.values.length > 0 || frame.factor != null || ['increase', 'decrease'].includes(frame.act) || frame.comparatives.some(c => c.act === 'adjust');
@@ -54,6 +103,25 @@ export const systemSkills = [
         if (any.length && labelSaid(any[0].ctl, frame) && ['range', 'number', 'select', 'color'].includes(any[0].ctl.kind)) res = any;
       }
       let top = res[0] || null;
+      if (spoken && (!top || !labelSaid(top.ctl, frame))) top = { ctl: spoken.ctl, score: 6, cover: 1 };
+      // a control whose whole label is said word for word wins over one that only shares words with it (“remove
+      // last” → Remove last, not Remove placed; “render 4k” → Render 4K; “download” → Download, not Download
+      // 3D model). A one-word label that many controls could have (“strength”, “quality”) does not take a value
+      // away from the control the other words name.
+      {
+        const said = K.labelsSaidIn(frame.text, kinds && res.length ? kinds : null);
+        const best = said[0];
+        if (best) {
+          const topN = top ? (K.labelsSaidIn(frame.text).find(x => x.ctl === top.ctl)?.n || 0) : 0;
+          const generic = best.n === 1 && !best.withPanel && ['range', 'number', 'select', 'color'].includes(best.ctl.kind) && GENERIC_LABELS.has(best.phrase);
+          if (best.n > topN && !generic) {
+            // (the same label in several panels: the one the ranking liked best)
+            const same = said.filter(x => x.phrase === best.phrase && x.n === best.n).map(x => x.ctl);
+            const pick = res.find(r => same.includes(r.ctl))?.ctl || same[0];
+            top = { ctl: pick, score: Math.max(top?.score || 0, 6), cover: 1 };
+          }
+        }
+      }
       // “make the light warmer”: when the words only say “the light”, the change's own concept names the control (Warmth)
       const cc = frame.comparatives.map(c => c.concept).filter(Boolean);
       if (cc.length && (words.length ? words.every(w => GENERIC_SETTING_WORDS.has(w)) : cc.some(c => VIEW_CONCEPTS.has(c)))) {
@@ -73,6 +141,13 @@ export const systemSkills = [
       if (sn === 'render' && !(labelSaid(ctl, frame) && (frame.values.length || frame.toText || frame.onoff != null))) score -= 0.7;
       // (“make the house golden” names a scene object: its own skills, unless the control's whole name is said)
       if (sn === 'objects' && !labelSaid(ctl, frame)) score -= 0.5;
+      // (“make the table glossy”, “make the sign glow red”: a thing is named that the control is not about — even
+      // with no such thing in the scene the object's own skill answers)
+      { const th = thingNamed(frame); if (th && !controlHas(ctl, th)) score -= 0.6; }
+      // (“the walls warm white”: a colour is no value for a switch or a button)
+      if ((frame.color || frame.kelvin) && ['checkbox', 'toggle', 'radio', 'button', 'tab'].includes(ctl.kind)) score -= 0.7;
+      // (“the lamp 50% transparent”: a finish is said that the control is not about)
+      { const fin = /\b(transparent|translucent|opaque|see-through|glossy|matte|matt|shiny|metallic|chrome|reflective|polished)\b/i.exec(frame.text); if (fin && !controlHas(ctl, fin[1].toLowerCase())) score -= 0.5; }
       // (“change the lamp colour to white” is the control; “paint it white” paints objects)
       if (['paint', 'color', 'colour'].includes(frame.act) && !labelSaid(ctl, frame)) score -= 0.4;
       // what value
@@ -86,8 +161,10 @@ export const systemSkills = [
         else if (['increase', 'decrease'].includes(frame.act) || frame.comparatives.length) { const i = ctl.options.findIndex(x => x.value === K.valueOf(ctl)); const d = (frame.comparatives[0]?.dir ?? (frame.act === 'decrease' ? -1 : 1)); const o2 = ctl.options[Math.max(0, Math.min(ctl.options.length - 1, i + d))]; args.value = o2.value; args.valueLabel = o2.label; }
         else return { score: score - 0.2, args, ask: { question: `${ctl.label}: which one?`, options: ctl.options.slice(0, 10).map(o => ({ label: o.label, value: o.value })), slot: 'value' } };
       } else if (ctl.kind === 'color') {
-        if (!frame.color) return { score: score - 0.3, args, why: 'No colour given.' };
-        args.value = frame.color;
+        // (“change the lamp colour to warm white”: a light colour by its name)
+        if (!frame.color && frame.kelvin) args.value = kelvinHex(frame.kelvin), args.how = `${frame.kelvin} K`;
+        else if (!frame.color) return { score: score - 0.3, args, why: 'No colour given.' };
+        else args.value = frame.color;
       } else if (ctl.kind === 'range' || ctl.kind === 'number') {
         // worked out in the unit the slider shows (a Look slider keeps hundredths)
         const us = K.userScale(ctl), lo = ctl.min != null ? ctl.min / us : null, hi = ctl.max != null ? ctl.max / us : null;
@@ -140,14 +217,16 @@ export const systemSkills = [
     summary: 'Runs one of the console’s commands (fps, meshlet …, occlusion …, frame, isolate, view ortho …) — typed as is, or found by its description.',
     params: [{ name: 'command', type: 'text', label: 'Command' }],
     match(frame, ctx) {
-      const raw = frame.text.replace(/^(please |run |execute |command |console )+/i, '').trim();
+      const raw = commandText(frame.text);
       const first = raw.split(/\s+/)[0]?.toLowerCase();
       const cmds = window.RTA_CONSOLE_COMMANDS || [];
       const exact = cmds.find(c => c.cmd && (raw.toLowerCase() === c.cmd.toLowerCase() || raw.toLowerCase().startsWith(c.cmd.toLowerCase() + ' ')));
       // "clear the console" is the command "clear": words that only name the console are not its arguments
       const cmdText = exact && /^\S+\s+(the\s+)?(console|console'?s? output|log|output|command (line|tab))\s*[.!]?$/i.test(raw) ? exact.cmd : raw;
-      if (exact) return { score: /^(run|execute|command)/i.test(frame.text) ? 1.9 : 1.25, args: { command: cmdText }, why: `A console command: ${exact.cmd}.` };
-      if (/^(run|execute)\b/i.test(frame.text) && first) {
+      // (“run the console command …”, “type fps on in the console”: said to be a command, it beats a control)
+      const said = /^(please\s+|can you\s+|could you\s+)*(run|execute|command|type|enter)\b/i.test(frame.text) || /\b(console|command)\b/i.test(frame.text) && raw !== frame.text.trim();
+      if (exact) return { score: said ? (/\b(console|command)\b/i.test(frame.text) ? 1.95 : 1.9) : 1.25, args: { command: cmdText }, why: `A console command: ${exact.cmd}.` };
+      if ((/^(run|execute)\b/i.test(frame.text) || said) && first) {
         const best = ctx.K.commandsFor(contentWords(raw, ctx.K.known)).find(x => x.kind === 'command');
         if (best) return { score: 0.9, args: { command: best.item.cmd }, why: `Closest command: ${best.item.cmd}.` };
       }
@@ -195,7 +274,7 @@ export const systemSkills = [
   {
     id: 'help.capabilities', name: 'What I can do', cat: 'knowledge', kinds: ['question'], acts: ['help', 'know'],
     summary: 'Lists what the agent can do, by category, with examples.',
-    match(frame) { return frame.qword === 'capabilities' || /^(help|what can you do|what do you do|skills|commands)\b/i.test(frame.text) ? { score: 1.8, args: {}, sure: true } : null; },
+    match(frame) { return frame.qword === 'capabilities' || /^(help|what can you do|what do you do|what (?:are|is) your (?:skills?|abilities|commands)|which skills|what skills|list (?:your|all|the) skills|show (?:me )?(?:your|all|the) skills|skills|commands)\b/i.test(frame.text) ? { score: 1.8, args: {}, sure: true } : null; },
     async run(args, ctx) {
       const cats = ctx.skills.byCategory();
       const lines = [];
@@ -225,7 +304,9 @@ export const systemSkills = [
   {
     id: 'help.explain', name: 'Explain a feature', cat: 'knowledge', kinds: ['question'], acts: ['explain', 'tell', 'describe'],
     summary: 'Explains what a control, feature or piece of code is: its help text, the manual, and the code it lives in.',
-    match(frame) {
+    match(frame, ctx) {
+      // (“what is the meaning of life”, “tell me a joke”: nothing of this program is named — not mine to explain)
+      if (ctx?.K && !explainable(frame, ctx)) return null;
       if (frame.kind === 'question' && ['what', 'which', 'why', 'who', 'yesno'].includes(frame.qword) && !/\bselected\b|\bin the scene\b|\btime is it\b/.test(frame.text)) return { score: 1.05, args: { frame } };
       if (['explain', 'tell', 'describe'].includes(frame.act) && !/\bscene\b/.test(frame.text)) return { score: 1.2, args: { frame } };
       return null;
@@ -289,7 +370,7 @@ export const systemSkills = [
   {
     id: 'info.selection', name: 'What is selected', cat: 'knowledge', kinds: ['question'], acts: [],
     summary: 'Says what is selected, with names, types and sizes.',
-    match(frame) { return frame.kind === 'question' && /\bselect(ed|ion)\b/.test(frame.text) ? { score: 1.5, args: {} } : null; },
+    match(frame) { return frame.kind === 'question' && (/\bselect(ed|ion)\b/.test(frame.text) || ['what', 'which'].includes(frame.qword) && /\b(did|have|has)\s+(i|we|you)\s+select\b/.test(frame.text)) ? { score: 1.5, args: {} } : null; },
     async run(args, ctx) {
       const ids = window.rtaSceneAPI?.selectedIds || [], layers = ctx.K.layers();
       if (!ids.length) return { text: 'Nothing is selected.', answer: true };
@@ -325,8 +406,12 @@ export const systemSkills = [
       if (/\btime\b/.test(frame.text) && /\b(what|which)\b/.test(frame.text)) return { score: 1.4, args: { time: true } };
       // "what does X do?" / "what is X for?" asks for an explanation (help.explain), not the value
       if (/\b(do|does|did|mean|means|meant|purpose|works?)\b|\bfor\s*\??\s*$/.test(frame.text)) return null;
+      // (“what is a decal?”: what a thing is, not a value)
+      if (/^\s*what\s+(is|are)\s+(a|an)\b/.test(frame.text)) return null;
       const res = ctx.K.controlsFor(settingWords(frame), { concepts: frame.concepts, limit: 1 });
       if (!res.length || res[0].cover < 0.6) return null;
+      // (“what is the walk simulation?”: a switch or a button has no value to tell — “is it on?” asks its state)
+      if (frame.qword !== 'yesno' && ['button', 'toggle', 'checkbox', 'tab'].includes(res[0].ctl.kind) && !/\b(on|off|enabled|disabled|active)\s*\??\s*$/.test(frame.text)) return null;
       return { score: 1.15 + (frame.qword === 'yesno' ? 0.15 : 0), args: { controlId: res[0].ctl.id, label: res[0].ctl.label } };
     },
     async run(args, ctx) {
@@ -344,7 +429,7 @@ export const systemSkills = [
     how: 'Draws the view several times and takes the median time (view3dControl.timeDraw), reads the renderer’s counts, and lists the heaviest objects by triangles. For a full split by object use “fps heat”; for the split by feature, “fps probe”.',
     params: [{ name: 'frames', type: 'number', label: 'Frames to time', def: 5 }],
     match(frame) {
-      if (/\b(slow|lag|laggy|fps|frame ?rate|performance|speed|heavy|stutter|smooth)\b/.test(frame.text) && (frame.kind === 'question' || ['analyze', 'measure', 'check', 'find', 'explain'].includes(frame.act) || frame.qword === 'why')) return { score: 1.6, args: { frames: 5 }, sure: true };
+      if ((/\b(slow|lag|laggy|fps|frame ?rate|performance|speed|heavy|stutter|smooth)\b/.test(frame.text) || frame.kind === 'question' && /\bhow (fast|quick|smooth)\b/.test(frame.text)) && (frame.kind === 'question' || ['analyze', 'measure', 'check', 'find', 'explain'].includes(frame.act) || frame.qword === 'why')) return { score: 1.6, args: { frames: 5 }, sure: true };
       if (frame.act === 'analyze' && !/\b(image|render|picture|code|program)\b/.test(frame.text)) return { score: 1.1, args: { frames: 5 } };
       return null;
     },
@@ -386,7 +471,7 @@ export const systemSkills = [
   {
     id: 'project.list', name: 'List projects', cat: 'projects', acts: ['list', 'show', 'show_me', 'find', 'count'], kinds: ['question'],
     summary: 'Lists the projects (imported scenes) on this computer.',
-    match(frame) { return /\b(projects?|scenes)\b/.test(frame.text) && !/\bopen\b|\bload\b/.test(frame.text) && (frame.kind === 'question' || ['list', 'show', 'show_me', 'find', 'count'].includes(frame.act)) ? { score: 1.5, args: {} } : null; },
+    match(frame) { return /\b(projects?|scenes)\b/.test(frame.text) && !/\bopen\b|\bload\b/.test(frame.text) && (frame.kind === 'question' || ['list', 'show', 'show_me', 'find', 'count'].includes(frame.act)) ? { score: /\b(my|all|the|our)\s+(projects|scenes)\b/.test(frame.text) ? 1.75 : 1.5, args: {} } : null; },
     async run(args, ctx) {
       const ps = await ctx.K.loadProjects(true);
       return { text: ps.length ? `${plural(ps.length, 'project')}:\n${ps.map(p => '• ' + p.name).join('\n')}\nSay “open <name>” to open one.` : 'There are no projects yet.', answer: true };

@@ -43,6 +43,9 @@ export const viewSkills = [
       if (sn?.sense !== 'view' || frame.kind === 'question') return null;
       const sel = document.getElementById('lookPreset');
       if (!sel) return null;
+      // (“set the LUT / look preset to archviz warm”: another tab's control said by its whole, longer name)
+      const said = ctx?.K?.labelsSaidIn?.(frame.text)?.[0];
+      if (said && said.ctl.el !== sel && !/^lk_/.test(said.ctl.id || '') && said.n >= 3) return null;
       const t = frame.text.toLowerCase();
       let opt = viewLookNamed(t);
       if (!opt) {
@@ -66,7 +69,7 @@ export const viewSkills = [
       // not the time of day (“make the render golden”, “change the look node to golden”, “make the house golden”)
       const sn = ctx ? senseOf(frame, ctx) : { sense: null };
       const elsewhere = sn.sense === 'render' || sn.sense === 'node' || sn.sense === 'view' || sn.sense === 'objects' && /\b(golden|gold|amber)\b/i.test(frame.text);
-      if (frame.hour != null) { const s = sunForHour(frame.hour); return { score: sn.sense === 'node' ? 0.5 : 1.6, args: s, why: `${frame.hour}:00 → ${s.preset}, sun ${s.elev}° high from ${s.azim}°.`, sure: sn.sense !== 'node' }; }
+      if (frame.hour != null) { const s = sunForHour(frame.hour); return { score: sn.sense === 'node' ? 0.5 : 1.6, args: s, why: `${Math.floor(frame.hour)}:${String(Math.round((frame.hour % 1) * 60)).padStart(2, '0')} → ${s.preset}, sun ${s.elev}° high from ${s.azim}°.`, sure: sn.sense !== 'node' }; }
       if (!frame.time) return null;
       const args = { preset: frame.time.preset, elev: frame.time.elev, azim: frame.time.azim, word: frame.time.word };
       if (elsewhere) return { score: 0.55, args, why: `“${frame.time.word}” could be the ${frame.time.preset} light, but ${sn.why ? sn.why.charAt(0).toLowerCase() + sn.why.slice(1) : 'this is about something else.'}` };
@@ -161,8 +164,8 @@ export const viewSkills = [
       const t = String(frame.text || '').toLowerCase();
       const lamps = /\b(street ?lamps?|lamps?|street ?lights?|lamp ?posts?|bollards?)\b/.test(t), lights = /\b(the |all )?lights\b/.test(t);
       if (!lamps && !lights) return null;
-      // the colour, the sun, a bake, a room's lights or a Template node are not the lamps' strength
-      if (/\b(colou?r|sun|sky|bake[ds]?|baking|interior|room|indoor|node|template)\b/.test(t) || frame.color) return null;
+      // the colour, the sun, a bake, a room's lights, a Template node or a finish (“the lamp 50% transparent”) are not the lamps' strength
+      if (/\b(colou?r|sun|sky|bake[ds]?|baking|interior|room|indoor|node|template|transparent|translucent|opaque|glossy|matte|shiny|metallic|chrome|rough|roughness|metalness|opacity|reflective|glow|glowing)\b/.test(t) || frame.color) return null;
       const sn = ctx ? senseOf(frame, ctx).sense : null;
       if (sn === 'node' || sn === 'render') return null;
       const args = {};
@@ -198,14 +201,15 @@ export const viewSkills = [
     },
   },
   {
-    id: 'light.weather', name: 'Weather and haze', cat: 'light', acts: ['set', 'change', 'make', 'add', 'enable', 'disable', 'remove', 'clear', 'increase', 'decrease'],
+    id: 'light.weather', name: 'Weather and haze', cat: 'light', acts: ['set', 'change', 'make', 'add', 'enable', 'disable', 'remove', 'delete', 'clear', 'increase', 'decrease'],
     summary: 'Clear air, light haze, dust or fog (and how dense), as in the Weather panel.',
     params: [{ name: 'mode', type: 'choice', options: ['sky', 'clear', 'haze', 'dust', 'fog', 'dense'], def: 'haze', label: 'Weather' }, { name: 'density', type: 'number', label: 'Density', min: 0, max: 200 }],
     match(frame) {
       const t = frame.text;
-      const mode = /\bdense fog|thick fog|heavy fog\b/.test(t) ? 'dense' : /\bfog|foggy|mist|misty\b/.test(t) ? 'fog' : /\bhaze|hazy\b/.test(t) ? 'haze' : /\bdust|dusty|sand ?storm\b/.test(t) ? 'dust' : /\bclear (sky|air|weather)|no fog|no haze|without fog\b/.test(t) ? 'clear' : null;
+      const mode = /\bdense fog|thick fog|heavy fog\b/.test(t) ? 'dense' : /\bfog|foggy|mist|misty\b/.test(t) ? 'fog' : /\bhaze|hazy\b/.test(t) ? 'haze' : /\bdust|dusty|sand ?storm\b/.test(t) ? 'dust' : /\bclear (?:the |a )?(sky|air|weather)|no fog|no haze|without fog|clean air\b/.test(t) ? 'clear' : null;
       if (!mode && !frame.concepts.includes('fog')) return null;
       const off = ['disable', 'remove', 'clear', 'delete'].includes(frame.act) || frame.onoff === false;
+      // (“clear the sky”: no haze; “clear the selection” is not the weather)
       const v = frame.values.find(x => !x.unit || x.unit === '%');
       return { score: 1.5, args: { mode: off ? 'clear' : mode || 'haze', density: v ? v.num : undefined, factor: ['increase', 'decrease'].includes(frame.act) ? changeOf(frame).factor : undefined }, sure: true };
     },
@@ -225,9 +229,9 @@ export const viewSkills = [
     summary: 'Puts the camera in front of, behind, left or right of, above (top view) or at three-quarters (iso) to the selection or the whole scene.',
     params: [{ name: 'side', type: 'choice', options: ['front', 'back', 'left', 'right', 'top', 'iso'], def: 'front', label: 'From' }],
     match(frame) {
-      const m = /\b(front|back|rear|left|right|top|above|bird'?s?[- ]eye|plan|iso(metric)?|three[- ]quarter|side)\b.*\b(view|side)?\b/.exec(frame.text);
+      const m = /\b(front|back|rear|behind|left|right|top|above|bird'?s?[- ]eye|plan|iso(metric)?|three[- ]quarter|side)\b.*\b(view|side)?\b/.exec(frame.text);
       if (!m || !/\b(view|camera|look|from|see|show)\b/.test(frame.text)) return null;
-      const w = m[1].toLowerCase(), side = /top|above|bird|plan/.test(w) ? 'top' : /iso|three/.test(w) ? 'iso' : w === 'rear' ? 'back' : w === 'side' ? 'right' : w;
+      const w = m[1].toLowerCase(), side = /top|above|bird|plan/.test(w) ? 'top' : /iso|three/.test(w) ? 'iso' : w === 'rear' || w === 'behind' ? 'back' : w === 'side' ? 'right' : w;
       return { score: 1.5, args: { side }, sure: true };
     },
     async run(args, ctx) {
@@ -312,8 +316,10 @@ export const viewSkills = [
     summary: 'Starts the walk simulation (first person from the scene’s start point) or stops it.',
     params: [{ name: 'on', type: 'bool', label: 'Walking', def: true }],
     match(frame) {
-      if (!/\b(walk|play|first person|walkthrough|simulation)\b/.test(frame.text)) return null;
-      return { score: 1.4, args: { on: !(frame.act === 'stop' || frame.act === 'disable' || frame.onoff === false) } };
+      if (!/\b(walk|walking|play|first person|walk ?through|simulation)\b/.test(frame.text)) return null;
+      // (“start walking”, “stop the walk”: said with what to do, it is the walk)
+      const plain = ['play', 'start', 'stop', 'walk'].includes(frame.act) && /\b(walk(ing|through)?|walk simulation|first person)\b/.test(frame.text);
+      return { score: plain ? 1.75 : 1.4, args: { on: !(frame.act === 'stop' || frame.act === 'disable' || frame.onoff === false) } };
     },
     async run(args) {
       ensure3D();
@@ -334,7 +340,9 @@ export const viewSkills = [
       if (/\b(panel|section)s?\b/.test(t)) return null;
       const hit = tabs.find(x => new RegExp('\\b' + x.name.replace(/[^a-z0-9 ]/g, '') + '\\b').test(t) && /\btab\b|\bgo to\b|\bopen\b|\bswitch\b/.test(t)) || (/\b3d\b/.test(t) && /\b(tab|view)\b/.test(t) ? { id: 'view3d', name: '3d' } : null);
       if (!hit) return null;
-      return { score: 1.45, args: { tab: hit.id }, sure: true };
+      // (“open the generate tab”: the tab said by its name and “tab” — not a button that has the same name)
+      const said = new RegExp('\\b' + String(hit.name).replace(/[^a-z0-9 ]/g, '') + '\\s+tab\\b').test(t);
+      return { score: said ? 1.9 : 1.45, args: { tab: hit.id }, sure: true };
     },
     async run(args) {
       const btn = document.querySelector(`.tabs[role="tablist"] .tab[data-tab="${args.tab}"]`);

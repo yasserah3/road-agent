@@ -7,7 +7,7 @@
 
 import * as L from '../lexicon.js';
 import { wordFit, changeOf } from '../brain.js';
-import { fmt, plural } from './registry.js';
+import { fmt, plural, thingNamed } from './registry.js';
 
 const api = () => window.rtaSceneAPI;
 const layerOf = id => api()?.layers?.find(l => l.id === id) || null;
@@ -24,7 +24,7 @@ function objMatch(frame, ctx, { base = 1, words = [], concepts = [], needTarget 
   // nothing to act on: still the right skill for the act (it then says why), but any other reading wins
   // (“everything except the bnch”: the left-out part is what matches nothing)
   const miss = frame.target?.words?.length ? frame.target.text : frame.target?.except && t.how === 'nomatch' ? frame.target.except.text || null : null;
-  if (!t.ids.length) return needTarget ? { score: (frame.target ? base * 0.35 : base * 0.45) + fit * 0.2, args: { ids: [], missing: miss }, why: miss ? `No object matches “${miss}”.` : 'Nothing is selected or talked about yet.' } : { score: base + fit, args: { ids: [] } };
+  if (!t.ids.length) return needTarget ? { score: (frame.target ? base * (miss && thingNamed(frame) ? 0.95 : 0.35) : base * 0.45) + fit * 0.2, args: { ids: [], missing: miss }, why: miss ? `No object matches “${miss}”.` : 'Nothing is selected or talked about yet.' } : { score: base + fit, args: { ids: [] } };
   return { score: base + 0.5 + (t.how === 'name' || t.how === 'superlative' || t.how === 'alias' ? 0.25 : 0.1) + fit, args: { ids: t.ids, targetLabel: t.label }, why: `Acting on ${t.label} (found by ${t.how}).` };
 }
 const noTargets = args => {
@@ -114,10 +114,15 @@ export const objectSkills = [
     },
   },
   {
-    id: 'object.frame', name: 'Frame objects', cat: 'objects', acts: ['frame', 'zoomin', 'look', 'go'],
+    id: 'object.frame', name: 'Frame objects', cat: 'objects', acts: ['frame', 'zoomin', 'zoom', 'look', 'go'],
     summary: 'Flies the camera to the objects named (or the selection), like pressing F.',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }],
-    match(frame, ctx) { if (!frame.target) return { score: 0.9, args: { ids: [] } }; return objMatch(frame, ctx, { base: 0.95 }); },
+    match(frame, ctx) {
+      // (“zoom in” / “zoom out” move the camera; “zoom to the tower” flies to it)
+      if (frame.act === 'zoom' && !frame.target) return null;
+      if (!frame.target) return { score: 0.9, args: { ids: [] } };
+      return objMatch(frame, ctx, { base: frame.act === 'zoom' ? 1.1 : 0.95 });
+    },
     async run(args) {
       if (args.ids?.length) { window.rta3DView?.focusLayers?.(args.ids); return { text: `Camera on ${namesOf(args.ids)}.`, focus: args.ids }; }
       window.rta3DView?.frameSelection?.();
@@ -155,11 +160,20 @@ export const objectSkills = [
     },
   },
   {
-    id: 'object.isolate', name: 'Isolate objects', cat: 'objects', acts: ['isolate'],
+    id: 'object.isolate', name: 'Isolate objects', cat: 'objects', acts: ['isolate', 'stop', 'exit', 'end', 'leave', 'quit', 'disable', 'cancel'],
     summary: 'Shows only the objects named (the console’s “isolate”); “stop isolating” shows all again.',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }],
-    match(frame, ctx) { return objMatch(frame, ctx, { base: 1.1 }); },
+    match(frame, ctx) {
+      // “stop isolating”, “exit isolate mode”: everything as it was before
+      if (frame.act !== 'isolate') return /\bisolat(e|es|ed|ing|ion)\b/.test(frame.text) ? { score: 1.75, args: { ids: [], exit: true }, sure: true, why: 'Isolate mode off.' } : null;
+      return objMatch(frame, ctx, { base: 1.1 });
+    },
     async run(args) {
+      if (args.exit) {
+        if (!window.rtaExitIsolateMode) return { ok: false, text: 'Isolate mode is not ready yet (open the 3D tab once).' };
+        await window.rtaExitIsolateMode();
+        return { text: 'Isolate mode is off: everything is shown as before.' };
+      }
       needScene(); const e = noTargets(args); if (e) return e;
       api().selectIds(args.ids);
       await window.rtaRunConsoleCommand?.('isolate');
@@ -425,7 +439,7 @@ export const objectSkills = [
     },
   },
   {
-    id: 'object.group', name: 'Put objects in a group', cat: 'objects', acts: ['group', 'assign', 'add', 'move'],
+    id: 'object.group', name: 'Put objects in a group', cat: 'objects', acts: ['group', 'assign', 'add', 'move', 'place', 'put'],
     summary: 'Puts objects in an object group (“put the chairs in the furniture group”), or changes their type (building, layout, assets, interior).',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }, { name: 'group', type: 'text', label: 'Group' }, { name: 'type', type: 'choice', options: ['', 'building', 'layout', 'asset', 'foliage', 'interior'], label: 'Type' }],
     match(frame, ctx) {
