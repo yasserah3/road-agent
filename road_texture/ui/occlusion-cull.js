@@ -28,7 +28,7 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
   let probe = null;
   // the sun's shadow pictures: index by frustum, each picture's view-projection as it was drawn, what was left out of it
   const cascIdx = new Map(), mapVP = [], mapRev = [], mapStamp = [], inMap = [], sunSkip = [], vpv = new THREE.Vector4(), sunDir = new THREE.Vector3(), sunTo = new THREE.Vector3();
-  let sunArmed = false, sunLightsNow = null, sunEpoch = 0, sunKey = '', casters = '', sunQueue = [], sunRR = 0, sunAsked = 0, sunSeenN = 0, sunHiddenN = 0, sunSkippedNow = 0;
+  let sunArmed = false, sunLightsNow = null, sunEpoch = 0, sunKey = '', casters = '', sunQueue = [], sunRR = [0, 0, 0, 0, 0, 0, 0, 0], sunAsked = 0, sunSeenN = 0, sunHiddenN = 0, sunSkippedNow = 0;
 
   // ---- the view's frustum test, answered "no" for a skipped mesh in the view's own pass only
   function isMain(f) {
@@ -81,7 +81,7 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
       keep.add(m);
       if (!items.has(m)) {
         const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
-        items.set(m, { box: g.boundingBox.clone(), lo: new THREE.Vector3(), hi: new THREE.Vector3(), slo: new THREE.Vector3(), shi: new THREE.Vector3(), q: null, pending: false, epoch: -1, n0: 0, group: groupOf(m), valid: false, wait: 0, sun: [] });
+        items.set(m, { slot: items.size & 3, box: g.boundingBox.clone(), lo: new THREE.Vector3(), hi: new THREE.Vector3(), slo: new THREE.Vector3(), shi: new THREE.Vector3(), q: null, pending: false, epoch: -1, n0: 0, group: groupOf(m), valid: false, wait: 0, sun: [] });
         install(m);
       }
     }
@@ -127,7 +127,8 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
       it.lo.copy(box.min).subScalar(pad); it.hi.copy(box.max).addScalar(pad);
       it.valid = main && inView(it) && !(skipGroup && it.group != null && skipGroup(it.group));
       if (!it.valid) { it.n0 = 0; continue; }
-      if (!it.pending) toQuery.push(it);
+      // seen: asked again every 4th frame (it is drawn meanwhile); with a hidden answer, or not asked since the last start, every frame
+      if (!it.pending && (it.n0 > 0 || it.epoch !== epoch || ((frame + it.slot) & 3) === 0)) toQuery.push(it);
       if (it.n0 >= 3) hidden.add(m);
     }
     sunBegin();
@@ -167,35 +168,54 @@ export function createOcclusionCull(THREE, { renderer, minTriangles = 2000, maxM
     root.traverseVisible(o => { if (o.isMesh && o.castShadow) { cnt++; ids = (ids + o.id * 2654435761) % 4294967296; } });
     const sig = cnt + ':' + ids;
     if (sig !== casters) { if (casters) { sunEpoch++; flush(); } casters = sig; }
-    const need = [], again = [];
+    // per picture: those not asked since the last start first, then those with one hidden answer to confirm, then
+    // every other one again in turn from a small share (the answers stay right while the sun and the scene do)
     for (const s of sunSkip) s?.clear();
-    for (let c = 0; c < L.length; c++) {                                // grouped by picture: one framebuffer switch each
+    const lists = L.map(() => [[], [], []]);
+    for (let c = 0; c < L.length; c++) {
       if (mapStamp[c] < 0 || !L[c].shadow.map) continue;               // not drawn yet
       for (const [m, it] of items) {
         if (!m.castShadow || !m.visible) continue;
         const e = it.sun[c] ||= { q: null, pending: false, epoch: -1, n: 0, wait: 0 };
-        const known = e.epoch === sunEpoch && e.n >= 2;
-        if (known) sunSkip[c].add(m);
-        if (!e.pending) (known ? again : need).push(c, it);
+        if (e.epoch === sunEpoch && e.n >= 2) sunSkip[c].add(m);
+        if (!e.pending) lists[c][e.epoch !== sunEpoch ? 0 : e.n === 1 ? 1 : 2].push(it);
       }
     }
-    sunQueue = [];
-    for (let i = 0; i < need.length && sunQueue.length < 2 * sunBudget; i += 2) if (insideMap(need[i], need[i + 1])) sunQueue.push(need[i], need[i + 1]);
-    for (let k = 0, n = again.length / 2; k < n && sunQueue.length < 2 * sunBudget; k++) {   // known ones asked again in turn
-      const i = ((sunRR + k) % n) * 2; if (insideMap(again[i], again[i + 1])) sunQueue.push(again[i], again[i + 1]);
+    const per = L.map(() => []), at = L.map(() => 0);
+    let left = sunBudget;
+    for (const k of [1, 0]) {                                            // confirmations, then new ones: the pictures take turns
+      at.fill(0);
+      for (let more = true; more && left > 0;) {
+        more = false;
+        for (let c = 0; c < L.length && left > 0; c++) {
+          const list = lists[c][k];
+          while (at[c] < list.length) { const it = list[at[c]++]; if (insideMap(c, it)) { per[c].push(it); left--; break; } }
+          if (at[c] < list.length) more = true;
+        }
+      }
     }
-    sunRR += sunBudget; sunArmed = true;
+    for (let c = 0, again = Math.min(left, Math.ceil(sunBudget / 4)); c < L.length && again > 0; c++) {   // known ones again, in turn
+      const list = lists[c][2], n = list.length, share = Math.ceil(again / (L.length - c));
+      let took = 0;
+      for (let k = 0; k < n && took < share; k++) { const it = list[(sunRR[c] + k) % n]; if (insideMap(c, it)) { per[c].push(it); took++; } }
+      sunRR[c] = (sunRR[c] + share) % Math.max(1, n); again -= took;
+    }
+    sunQueue = [];
+    per.forEach((list, c) => { for (const it of list) sunQueue.push(c, it); });   // grouped by picture: one framebuffer switch each
+    sunArmed = true;
   }
-  // the 5 cm larger box wholly inside picture c, and wholly behind its sun-side plane (an orthographic picture)
+  // the 5 cm larger box wholly inside picture c, and wholly behind its sun-side plane (an orthographic picture), and
+  // covering at most an eighth of it (a bigger box costs many shadow texels to test and is seldom out of the sun)
   function insideMap(c, it) {
     const e = mapVP[c].elements, lo = it.slo, hi = it.shi;
     const cx = (lo.x + hi.x) / 2, cy = (lo.y + hi.y) / 2, cz = (lo.z + hi.z) / 2, hx = (hi.x - lo.x) / 2, hy = (hi.y - lo.y) / 2, hz = (hi.z - lo.z) / 2;
+    let area = 1;
     for (let r = 0; r < 3; r++) {
       const v = e[r] * cx + e[4 + r] * cy + e[8 + r] * cz + e[12 + r], x = Math.abs(e[r]) * hx + Math.abs(e[4 + r]) * hy + Math.abs(e[8 + r]) * hz;
-      if (r < 2) { if (v - x < -1 || v + x > 1) return false; }
+      if (r < 2) { if (v - x < -1 || v + x > 1) return false; area *= x; }
       else if (mapRev[c] ? v + x > 1 : v - x < -1) return false;
     }
-    return true;
+    return area <= 1 / 8;
   }
 
   // ---- around the view's scene pass
