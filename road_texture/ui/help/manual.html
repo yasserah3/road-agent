@@ -231,6 +231,37 @@
   </ul>
 </section>
 
+<section id="m-agent">
+  <h3>Agent</h3>
+  <p>The <b>Agent</b> tab is a helper that runs on this computer, with no internet: you write what you want in
+    plain English and it does it with the program's own controls, then says what changed. It knows every
+    control, console command and page of this manual, and the program's code.</p>
+  <ul>
+    <li><b>Ask in your own words</b>: “select the house and the garage then make them blue”, “make the two
+      biggest buildings 20% smaller”, “golden hour”, “set exposure to 1.2”, “turn off skip objects hidden
+      behind walls”, “render the view with passes”, “make it cinematic”, “where is the fog setting?”, “what
+      does simplify far detail do?”, “how do I export to html?”, “why is it slow?”. Spelling mistakes are
+      fine. When a name fits several objects it asks which one.</li>
+    <li><b>Every answer</b> shows the steps it ran, a table of what changed (from → to), <b>Undo</b> and
+      <b>How I understood it</b> (Understanding, Brain, Processing). Its changes are also on
+      <kbd>Ctrl</kbd>+<kbd>Z</kbd>, one step per change.</li>
+    <li><b>Renders</b>: a render keeps its passes (Beauty, Albedo, Normal, Depth, AO, Lighting, Clay, IDs,
+      Mask). Click the picture to see each pass, compare two with the slider line, and download them.
+      “Make it warm / cinematic / crisp” after a render enhances that render.</li>
+    <li><b>Project tabs and chats</b>: each tab at the top can be linked to a project. <b>New chat</b>
+      starts empty; a <b>child chat</b> (↳) knows everything of the chats above it: what was said, stored
+      values (“let width = 3”), named groups and renders.</li>
+    <li><b>Template</b>: each chat also has a node graph. Nodes are grouped on the left (Prompts, Objects,
+      Light, Camera, Render, Color, Logic, Variables, Output …); <b>+ Starter</b> builds a small example,
+      <b>Run</b> runs it and the output nodes show what changed and the pictures. <b>Open as nodes</b> under
+      an answer adds its steps to the graph.</li>
+    <li><b>Skills</b> lists what the agent can do; click one to read its summary and code.
+      <b>Brain</b> shows what it knows, and <b>Read it</b> shows how it reads a sentence without running
+      it.</li>
+    <li>The paint blob on the chat bar shows what the agent is doing. Click it, or drag and throw it.</li>
+  </ul>
+</section>
+
 <section id="m-console">
   <h3>Console</h3>
   <p>The command console at the foot of the page runs commands such as <code>fps</code>,

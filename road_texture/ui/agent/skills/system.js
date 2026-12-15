@@ -1,0 +1,548 @@
+// Settings, knowledge, analysis, projects, variables and chat skills.
+// Settings: any control of any tab by its label or meaning ("set shadow quality to ultra", "turn on faster
+// while moving", "exposure +20%", "press Export HTML"), console commands, shortcut actions.
+// Knowledge: what the agent can do, how to do something (manual + controls + its own skills), what a
+// control or feature is, where it is (tab › panel, or file:line in the code), the scene, the selection.
+// Analysis: frame speed and what costs most, the scene's size, the program's code.
+
+import * as L from '../lexicon.js';
+import { wordFit, changeOf } from '../brain.js';
+import { contentWords } from '../language.js';
+import { describeNP } from '../parser.js';
+import { fmt, plural } from './registry.js';
+
+const SET_ACTS = ['set', 'change', 'adjust', 'increase', 'decrease', 'enable', 'disable', 'toggle', 'switch', 'apply', 'make', 'press', 'run', 'start', 'stop', 'add', 'remove', 'use', 'reset', 'open', 'close', 'show', 'hide', 'check'];
+
+// the words of a frame that name a setting
+function settingWords(frame) {
+  const ws = [...(frame.target?.words || []), ...(frame.words || [])];
+  return [...new Set(ws.filter(w => !L.STOP.has(w) && !['value', 'setting', 'option', 'button', 'control', 'slider', 'checkbox', 'toggle', 'switch', 'thing'].includes(w)))];
+}
+
+export const systemSkills = [
+  // ---------------------------------------------------------------- settings
+  {
+    id: 'settings.set', name: 'Change a setting', cat: 'settings', acts: SET_ACTS,
+    summary: 'Changes any control of the program by its name or meaning: sliders and numbers (to a value, or up/down by an amount), on/off switches, choice lists, colours, and buttons.',
+    how: 'Every control of every tab is read with its label, help text, panel and range (Knowledge). The words of the sentence (and its concepts: “brighter” → exposure/brightness) are matched against them by tf-idf; the best fitting control of the right kind is set the way a person would set it, so the program reacts as usual. Percentages on a 0–1 slider are read as a share of its range.',
+    params: [{ name: 'control', type: 'control', label: 'Control' }, { name: 'value', type: 'any', label: 'Value' }],
+    match(frame, ctx) {
+      const K = ctx.K, words = settingWords(frame);
+      if (!words.length && !frame.concepts.length) return null;
+      const wantBool = ['enable', 'disable', 'toggle', 'switch', 'start', 'stop'].includes(frame.act) || frame.onoff != null;
+      const wantPress = ['press', 'run', 'open', 'close'].includes(frame.act);
+      const hasNum = frame.values.length > 0 || frame.factor != null || ['increase', 'decrease'].includes(frame.act) || frame.comparatives.some(c => c.act === 'adjust');
+      const kinds = wantBool ? ['checkbox', 'toggle', 'radio'] : wantPress ? ['button', 'toggle', 'tab'] : frame.color ? ['color'] : frame.toWords ? ['select', 'toggle', 'radio', 'text'] : hasNum ? ['range', 'number'] : null;
+      const concepts = [...frame.concepts, ...frame.comparatives.map(c => c.concept).filter(Boolean)];
+      let res = K.controlsFor(words, { concepts, kinds, phrase: frame.target?.text || '' });
+      if (!res.length && kinds) res = K.controlsFor(words, { concepts });
+      if (!res.length) return null;
+      const top = res[0], ctl = top.ctl;
+      let score = 0.55 + Math.min(1, top.score / 6) * 0.8 + top.cover * 0.3;
+      if (res[1] && res[1].score > top.score * 0.92 && res[1].ctl.label !== ctl.label) score -= 0.15;
+      // what value
+      const args = { controlId: ctl.id, label: ctl.label, where: K.where(ctl) };
+      const v = frame.values[0];
+      if (ctl.kind === 'checkbox' || ctl.kind === 'toggle' || ctl.kind === 'radio') {
+        args.value = frame.onoff != null ? frame.onoff : frame.act === 'disable' || frame.act === 'stop' || frame.act === 'remove' || frame.act === 'hide' ? false : frame.act === 'toggle' ? !K.valueOf(ctl) : true;
+      } else if (ctl.kind === 'select') {
+        const o = K.optionFor(ctl, frame.toWords || words, frame.toText || '');
+        if (o) { args.value = o.value; args.valueLabel = o.label; }
+        else if (['increase', 'decrease'].includes(frame.act) || frame.comparatives.length) { const i = ctl.options.findIndex(x => x.value === K.valueOf(ctl)); const d = (frame.comparatives[0]?.dir ?? (frame.act === 'decrease' ? -1 : 1)); const o2 = ctl.options[Math.max(0, Math.min(ctl.options.length - 1, i + d))]; args.value = o2.value; args.valueLabel = o2.label; }
+        else return { score: score - 0.2, args, ask: { question: `${ctl.label}: which one?`, options: ctl.options.slice(0, 10).map(o => ({ label: o.label, value: o.value })), slot: 'value' } };
+      } else if (ctl.kind === 'color') {
+        if (!frame.color) return { score: score - 0.3, args, why: 'No colour given.' };
+        args.value = frame.color;
+      } else if (ctl.kind === 'range' || ctl.kind === 'number') {
+        // worked out in the unit the slider shows (a Look slider keeps hundredths)
+        const us = K.userScale(ctl), lo = ctl.min != null ? ctl.min / us : null, hi = ctl.max != null ? ctl.max / us : null;
+        const now = (K.valueOf(ctl) ?? 0) / us, span = (hi ?? 100) - (lo ?? 0);
+        if (v && (v.mode === 'to' || (!v.mode && !['increase', 'decrease'].includes(frame.act) && !frame.comparatives.length && v.unit !== '%'))) {
+          let n = v.num;
+          if (v.unit === 'percent' || v.unit === '%') { if (hi != null && hi <= 10 && !/%/.test(ctl.label)) n = (lo ?? 0) + span * v.num / 100; }
+          args.value = n;
+        } else if (frame.act === 'set' && !v && !frame.comparatives.length) {
+          return { score: score - 0.25, args, ask: null, why: `${ctl.label}: no value given.` , need: 'value' };
+        } else {
+          const ch = changeOf(frame, { dir: frame.act === 'decrease' ? -1 : frame.comparatives[0]?.dir });
+          if (ch.absolutePct != null) args.value = /%/.test(ctl.label) || (hi ?? 0) > 10 ? ch.absolutePct : (lo ?? 0) + span * ch.absolutePct / 100;
+          else if (v && !v.unit && v.mode === 'by') args.value = now + v.num * (frame.act === 'decrease' ? -1 : 1);
+          else args.value = Math.abs(now) > 1e-6 ? now * ch.factor : (lo ?? 0) + span * (ch.factor - 1) * 0.5;
+          args.how = ch.how;
+        }
+      } else if (ctl.kind === 'button' || ctl.kind === 'tab') {
+        args.press = true; if (!wantPress && !['run', 'start', 'apply', 'make', 'enable'].includes(frame.act)) score -= 0.25;
+      } else if (ctl.kind === 'text') {
+        if (frame.name || frame.quote || frame.toText) args.value = frame.quote || frame.name || frame.toText; else score -= 0.4;
+      }
+      return { score, args, why: `Best control: “${ctl.label}” (${K.where(ctl)}), match ${top.score.toFixed(2)}${res[1] ? `; next “${res[1].ctl.label}” ${res[1].score.toFixed(2)}` : ''}.` };
+    },
+    async run(args, ctx) {
+      const K = ctx.K;
+      const ctl = K.scanControls(true).find(c => (args.controlId && c.id === args.controlId) || (!args.controlId && c.label === args.label));
+      if (!ctl) return { ok: false, text: `I could not find “${args.label}” any more.` };
+      if (args.press) { ctl.el.click(); return { text: `Pressed “${ctl.label}” (${K.where(ctl)}).` }; }
+      if (args.value === undefined) return { ok: false, text: `What should “${ctl.label}” be?` };
+      const before = K.valueOf(ctl);
+      const r = await K.setValueChecked(ctl, args.value);
+      const show = x => K.displayValue(ctl, x);
+      return { text: `${ctl.label}: ${show(r.from)} → ${show(r.to)}${args.how ? ' (' + args.how + ')' : ''}. (${K.where(ctl)})`, changes: [{ what: ctl.label, from: show(r.from), to: show(r.to) }],
+        undo: () => K.setValue(ctl, before, { raw: true }), value: r.to, verify: () => K.valueOf(ctl) === r.to || `it reads ${show(K.valueOf(ctl))}` };
+    },
+  },
+  {
+    id: 'settings.command', name: 'Run a console command', cat: 'settings', acts: ['run', 'execute', 'enable', 'disable', 'set', 'find', 'press'], anyAct: true,
+    summary: 'Runs one of the console’s commands (fps, meshlet …, occlusion …, frame, isolate, view ortho …) — typed as is, or found by its description.',
+    params: [{ name: 'command', type: 'text', label: 'Command' }],
+    match(frame, ctx) {
+      const raw = frame.text.replace(/^(please |run |execute |command |console )+/i, '').trim();
+      const first = raw.split(/\s+/)[0]?.toLowerCase();
+      const cmds = window.RTA_CONSOLE_COMMANDS || [];
+      const exact = cmds.find(c => c.cmd && (raw.toLowerCase() === c.cmd.toLowerCase() || raw.toLowerCase().startsWith(c.cmd.toLowerCase() + ' ')));
+      // "clear the console" is the command "clear": words that only name the console are not its arguments
+      const cmdText = exact && /^\S+\s+(the\s+)?(console|console'?s? output|log|output|command (line|tab))\s*[.!]?$/i.test(raw) ? exact.cmd : raw;
+      if (exact) return { score: /^(run|execute|command)/i.test(frame.text) ? 1.9 : 1.25, args: { command: cmdText }, why: `A console command: ${exact.cmd}.` };
+      if (/^(run|execute)\b/i.test(frame.text) && first) {
+        const best = ctx.K.commandsFor(contentWords(raw, ctx.K.known)).find(x => x.kind === 'command');
+        if (best) return { score: 0.9, args: { command: best.item.cmd }, why: `Closest command: ${best.item.cmd}.` };
+      }
+      return null;
+    },
+    async run(args) {
+      if (!window.rtaRunConsoleCommand) return { ok: false, text: 'The console is not ready.' };
+      const out = await window.rtaRunConsoleCommand(args.command);
+      const text = typeof out === 'string' ? out : Array.isArray(out) ? out.join('\n') : '';
+      return { text: `Ran “${args.command}”.${text ? '\n' + text.slice(0, 1200) : ' (Its answer is in the console’s Command tab.)'}` };
+    },
+  },
+  {
+    id: 'settings.action', name: 'Run a shortcut action', cat: 'settings', acts: SET_ACTS.concat(['frame', 'go', 'play', 'undo', 'redo']),
+    summary: 'Runs any action of the Shortcuts list by its name (the same as pressing its key).',
+    params: [{ name: 'action', type: 'text', label: 'Action id' }],
+    match(frame, ctx) {
+      const words = settingWords(frame).concat(frame.verb ? [frame.verb] : []);
+      const best = ctx.K.commandsFor(words).find(x => x.kind === 'action');
+      if (!best || best.score < 0.5) return null;
+      return { score: 0.4 + Math.min(0.7, best.score * 0.6), args: { action: best.item.id, label: best.item.label }, why: `Shortcut action “${best.item.label}”.` };
+    },
+    async run(args) { window.rtaShortcuts?.runAction?.(args.action); return { text: `Ran “${args.label || args.action}”.` }; },
+  },
+  {
+    id: 'settings.show', name: 'Show where a setting is', cat: 'settings', acts: ['show_me', 'find', 'open', 'go'],
+    summary: 'Opens the tab and the panel of a control and points at it.',
+    params: [{ name: 'controlId', type: 'text', label: 'Control id' }],
+    match(frame, ctx) {
+      const words = settingWords(frame);
+      if (!words.length) return null;
+      const res = ctx.K.controlsFor(words, { concepts: frame.concepts });
+      if (!res.length) return null;
+      return { score: 0.55 + Math.min(0.6, res[0].score / 8), args: { controlId: res[0].ctl.id, label: res[0].ctl.label } };
+    },
+    async run(args, ctx) {
+      const ctl = ctx.K.scanControls(true).find(c => c.id === args.controlId || c.label === args.label);
+      if (!ctl) return { ok: false, text: 'I lost that control.' };
+      revealControl(ctl);
+      return { text: `Here it is: “${ctl.label}” — ${ctx.K.where(ctl)}.` };
+    },
+  },
+
+  // ---------------------------------------------------------------- knowledge
+  {
+    id: 'help.capabilities', name: 'What I can do', cat: 'knowledge', kinds: ['question'], acts: ['help', 'know'],
+    summary: 'Lists what the agent can do, by category, with examples.',
+    match(frame) { return frame.qword === 'capabilities' || /^(help|what can you do|what do you do|skills|commands)\b/i.test(frame.text) ? { score: 1.8, args: {}, sure: true } : null; },
+    async run(args, ctx) {
+      const cats = ctx.skills.byCategory();
+      const lines = [];
+      for (const [cat, list] of cats) if (list.length) lines.push(`• ${cat[0].toUpperCase() + cat.slice(1)}: ${list.slice(0, 6).map(s => s.name).join(', ')}${list.length > 6 ? '…' : ''}`);
+      return { text: `I know ${ctx.K.summary().controls} controls, ${ctx.K.commands.length} console commands and ${ctx.skills.list().length} skills. Things I can do:\n${lines.join('\n')}\n\nTry: “make the chairs 20% bigger”, “put the lamp on the table”, “golden hour”, “render with passes”, “why is it slow?”, “how do I export to HTML?”. The Skills view lists all of them with their code.`, answer: true };
+    },
+  },
+  {
+    id: 'help.howto', name: 'How do I …', cat: 'knowledge', kinds: ['question'], acts: [],
+    summary: 'Answers “how do I …” from the manual and the program’s controls, and offers to do it when a skill can.',
+    match(frame) { return frame.kind === 'question' && (frame.qword === 'howto' || frame.qword === 'how') ? { score: 1.3, args: { frame } } : null; },
+    async run(args, ctx) {
+      const f = args.frame, K = ctx.K, words = [...new Set([...(f.words || []), ...(f.target?.words || []), ...(f.verb ? [f.verb] : []), ...(f.act ? [f.act] : [])])];
+      const man = K.manualFor(words, 2), ctls = K.controlsFor(words, { concepts: f.concepts, limit: 3 });
+      const parts = [];
+      for (const m of man) parts.push(`📖 ${m.p.chapter}${m.p.sub ? ' › ' + m.p.sub : ''}: ${m.p.text}`);
+      if (ctls.length) parts.push('Controls: ' + ctls.map(c => `“${c.ctl.label}” (${K.where(c.ctl)})`).join('; ') + '.');
+      // can a skill do it? the same words as a command
+      const cmd = { ...f, kind: 'command', act: f.act || f.verb || 'set', question: false };
+      ctx.frame = cmd; ctx._targets = new Map();
+      const best = ctx.brain.candidates(cmd, ctx).find(c => c.skill.cat !== 'knowledge' && c.score >= 1);
+      const offer = best ? { label: `Do it: ${best.skill.name}`, skill: best.skill.id, args: best.args } : null;
+      if (!parts.length && !offer) return { text: 'I did not find that in the manual or the controls. Try other words, or ask “what can you do?”.', answer: true };
+      return { text: parts.join('\n\n') || 'I can do that for you:', answer: true, offer };
+    },
+  },
+  {
+    id: 'help.explain', name: 'Explain a feature', cat: 'knowledge', kinds: ['question'], acts: ['explain', 'tell', 'describe'],
+    summary: 'Explains what a control, feature or piece of code is: its help text, the manual, and the code it lives in.',
+    match(frame) {
+      if (frame.kind === 'question' && ['what', 'which', 'why', 'who', 'yesno'].includes(frame.qword) && !/\bselected\b|\bin the scene\b|\btime is it\b/.test(frame.text)) return { score: 1.05, args: { frame } };
+      if (['explain', 'tell', 'describe'].includes(frame.act) && !/\bscene\b/.test(frame.text)) return { score: 1.2, args: { frame } };
+      return null;
+    },
+    async run(args, ctx) {
+      const f = args.frame, K = ctx.K, words = [...new Set([...(f.target?.words || []), ...(f.words || [])])].filter(w => !['do', 'does', 'mean', 'work', 'thing'].includes(w));
+      if (!words.length) return { text: 'What should I explain? Name a feature, a control or a part of the program.', answer: true };
+      const parts = [];
+      const ctl = K.controlsFor(words, { concepts: f.concepts, limit: 1 })[0];
+      if (ctl && ctl.cover >= 0.5) parts.push(`⚙ “${ctl.ctl.label}” (${K.where(ctl.ctl)})${ctl.ctl.desc ? ': ' + ctl.ctl.desc : ''}${ctl.ctl.kind === 'range' || ctl.ctl.kind === 'number' ? ` — now ${K.valueText(ctl.ctl)}` : ctl.ctl.kind === 'checkbox' || ctl.ctl.kind === 'toggle' ? ` — now ${K.valueOf(ctl.ctl) ? 'on' : 'off'}` : ''}`);
+      for (const m of K.manualFor(words, 2)) parts.push(`📖 ${m.p.chapter}${m.p.sub ? ' › ' + m.p.sub : ''}: ${m.p.text}`);
+      const sk = ctx.skills.list().filter(s => contentWords(s.name, K.known).some(w => words.includes(w)) || contentWords(s.summary, K.known).filter(w => words.includes(w)).length >= 2)[0];
+      if (sk) parts.push(`🧠 My skill “${sk.name}”: ${sk.summary}`);
+      const code = K.codeFor(words, 2).filter(c => c.hit >= Math.min(2, words.length) && c.e.doc);
+      for (const c of code) parts.push(`⌨ ${c.e.name} — ${c.e.file}:${c.e.line}: ${c.e.doc}`);
+      if (!parts.length) return { text: `I don’t know “${words.join(' ')}” yet. I read every control, the manual and the code; nothing matched closely.`, answer: true };
+      return { text: parts.join('\n\n'), answer: true };
+    },
+  },
+  {
+    id: 'help.where', name: 'Where is …', cat: 'knowledge', kinds: ['question'], acts: ['find'],
+    summary: 'Says where a control is (tab › panel) and opens it, or where something is in the code (file:line).',
+    match(frame) { return frame.kind === 'question' && frame.qword === 'where' ? { score: 1.35, args: { frame } } : null; },
+    async run(args, ctx) {
+      const f = args.frame, K = ctx.K, words = [...new Set([...(f.target?.words || []), ...(f.words || [])])];
+      if (/\b(code|file|function|implemented|written|source)\b/.test(f.text)) {
+        const hits = K.codeFor(words.filter(w => !['code', 'file', 'function', 'implement', 'write', 'source'].includes(w)), 5);
+        if (!hits.length) return { text: 'I did not find it in the code index.', answer: true };
+        return { text: 'In the code:\n' + hits.map(h => `• ${h.e.name} (${h.e.kind}) — ${h.e.file}:${h.e.line}${h.e.doc ? ' — ' + h.e.doc.slice(0, 140) : ''}`).join('\n'), answer: true };
+      }
+      const t = ctx.resolve(f.target, f);
+      if (t.ids.length && t.how !== 'selection') {
+        const b = K.boxOf(t.ids[0]), c = b?.getCenter(new ctx.THREE.Vector3());
+        window.rta3DView?.focusLayers?.(t.ids);
+        return { text: `${t.label} — ${c ? `at (${fmt(c.x)}, ${fmt(c.y)}, ${fmt(c.z)})` : 'in the scene'}. I put the camera on ${t.ids.length === 1 ? 'it' : 'them'}.`, answer: true, focus: t.ids };
+      }
+      const ctl = K.controlsFor(words, { concepts: f.concepts, limit: 1 })[0];
+      if (!ctl) return { text: 'I could not find it.', answer: true };
+      revealControl(ctl.ctl);
+      return { text: `“${ctl.ctl.label}” is in ${K.where(ctl.ctl)}. I opened it for you.`, answer: true };
+    },
+  },
+  {
+    id: 'info.count', name: 'Count objects', cat: 'knowledge', kinds: ['question'], acts: ['count', 'list'],
+    summary: 'How many objects of a kind there are (“how many chairs?”), or lists them.',
+    match(frame) { return frame.qword === 'count' || frame.act === 'count' || frame.act === 'list' && !/project|scene|skill|command/.test(frame.text) ? { score: 1.4, args: { frame } } : null; },
+    async run(args, ctx) {
+      const f = args.frame, layers = ctx.K.layers();
+      if (!ctx.K.scene) return { text: 'No scene is open.', answer: true };
+      if (!f.target || !f.target.words.filter(w => !['object', 'thing', 'item', 'layer'].includes(w)).length) {
+        const vis = layers.filter(l => l.visible !== false).length, types = {};
+        for (const l of layers) types[l.role || 'other'] = (types[l.role || 'other'] || 0) + 1;
+        return { text: `The scene “${ctx.K.scene.name}” has ${plural(layers.length, 'object')} (${vis} visible): ${Object.entries(types).map(([k, n]) => `${n} ${window.rtaSceneAPI?.roleNames?.[k] || k}`).join(', ')}.`, answer: true };
+      }
+      const np = { ...f.target, all: true };
+      const r = ctx.resolve(np, f);
+      const names = r.ids.map(id => layers.find(l => l.id === id)?.name).filter(Boolean);
+      return { text: r.ids.length ? `${plural(r.ids.length, describeNP(f.target).replace(/^all /, ''))}: ${names.slice(0, 12).join(', ')}${names.length > 12 ? '…' : ''}.` : `There are no ${describeNP(f.target)} in this scene.`, answer: true, focus: r.ids, focusLabel: describeNP(f.target) };
+    },
+  },
+  {
+    id: 'info.selection', name: 'What is selected', cat: 'knowledge', kinds: ['question'], acts: [],
+    summary: 'Says what is selected, with names, types and sizes.',
+    match(frame) { return frame.kind === 'question' && /\bselect(ed|ion)\b/.test(frame.text) ? { score: 1.5, args: {} } : null; },
+    async run(args, ctx) {
+      const ids = window.rtaSceneAPI?.selectedIds || [], layers = ctx.K.layers();
+      if (!ids.length) return { text: 'Nothing is selected.', answer: true };
+      const lines = ids.slice(0, 10).map(id => { const l = layers.find(x => x.id === id), b = ctx.K.boxOf(id), s = b?.getSize(new ctx.THREE.Vector3()); return `• ${l?.name || id}${l?.role ? ' (' + (window.rtaSceneAPI?.roleNames?.[l.role] || l.role) + ')' : ''}${s ? ` — ${fmt(s.x)} × ${fmt(s.y)} × ${fmt(s.z)} m` : ''}`; });
+      return { text: `${plural(ids.length, 'object')} selected:\n${lines.join('\n')}${ids.length > 10 ? '\n…' : ''}`, answer: true, focus: ids };
+    },
+  },
+  {
+    id: 'info.scene', name: 'Describe the scene', cat: 'knowledge', kinds: ['question'], acts: ['explain', 'describe', 'tell', 'analyze'],
+    summary: 'Describes the open scene: objects by type and group, its size, the light, the camera.',
+    match(frame) { return /\b(scene|project)\b/.test(frame.text) && (frame.kind === 'question' && ['what', 'how', 'which', 'yesno'].includes(frame.qword) || ['explain', 'describe', 'tell'].includes(frame.act)) ? { score: 1.45, args: {} } : null; },
+    async run(args, ctx) {
+      const K = ctx.K, doc = K.scene;
+      if (!doc) return { text: 'No scene is open right now.', answer: true };
+      const layers = K.layers(), types = {}, groups = {};
+      for (const l of layers) { types[l.role || 'other'] = (types[l.role || 'other'] || 0) + 1; if (l.object_group) groups[l.object_group] = (groups[l.object_group] || 0) + 1; }
+      const box = window.rta3DView?.world ? new ctx.THREE.Box3().setFromObject(window.rta3DView.world) : null, s = box && !box.isEmpty() ? box.getSize(new ctx.THREE.Vector3()) : null;
+      const st = window.view3dControl?.stats?.();
+      const time = document.querySelector('[data-time3d][aria-pressed="true"]')?.textContent?.trim();
+      const lines = [`“${doc.name}”: ${plural(layers.length, 'object')} — ${Object.entries(types).map(([k, n]) => `${n} ${window.rtaSceneAPI?.roleNames?.[k] || k}`).join(', ')}.`];
+      if (Object.keys(groups).length) lines.push('Groups: ' + Object.entries(groups).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([g, n]) => `${g} (${n})`).join(', ') + '.');
+      if (s) lines.push(`About ${fmt(s.x, 0)} × ${fmt(s.z, 0)} m, ${fmt(s.y, 0)} m high.`);
+      if (st) lines.push(`${st.triangles.toLocaleString('en-US')} triangles in ${st.meshes} meshes, ${st.textures} textures.`);
+      if (time) lines.push(`Light: ${time}.`);
+      return { text: lines.join('\n'), answer: true };
+    },
+  },
+  {
+    id: 'info.state', name: 'Current state', cat: 'knowledge', kinds: ['question'], acts: [],
+    summary: 'Answers “is X on?”, “what is the exposure?”, “what time is it?” from the program’s current values.',
+    match(frame, ctx) {
+      if (frame.kind !== 'question') return null;
+      if (/\btime\b/.test(frame.text) && /\b(what|which)\b/.test(frame.text)) return { score: 1.4, args: { time: true } };
+      // "what does X do?" / "what is X for?" asks for an explanation (help.explain), not the value
+      if (/\b(do|does|did|mean|means|meant|purpose|works?)\b|\bfor\s*\??\s*$/.test(frame.text)) return null;
+      const res = ctx.K.controlsFor(settingWords(frame), { concepts: frame.concepts, limit: 1 });
+      if (!res.length || res[0].cover < 0.6) return null;
+      return { score: 1.15 + (frame.qword === 'yesno' ? 0.15 : 0), args: { controlId: res[0].ctl.id, label: res[0].ctl.label } };
+    },
+    async run(args, ctx) {
+      if (args.time) return { text: `The scene’s light is ${document.querySelector('[data-time3d][aria-pressed="true"]')?.textContent?.trim() || 'day'}.`, answer: true };
+      const ctl = ctx.K.scanControls().find(c => c.id === args.controlId || c.label === args.label);
+      if (!ctl) return { text: 'I lost that control.', answer: true };
+      return { text: `${ctl.label} is ${ctx.K.displayValue(ctl)} (${ctx.K.where(ctl)}).`, answer: true };
+    },
+  },
+
+  // ---------------------------------------------------------------- analysis
+  {
+    id: 'analyze.performance', name: 'Analyze speed', cat: 'analysis', acts: ['analyze', 'measure'], kinds: ['question'],
+    summary: 'Measures how long a frame takes, what the view holds (triangles, draw calls, textures) and says what costs most and what would help.',
+    how: 'Draws the view several times and takes the median time (view3dControl.timeDraw), reads the renderer’s counts, and lists the heaviest objects by triangles. For a full split by object use “fps heat”; for the split by feature, “fps probe”.',
+    params: [{ name: 'frames', type: 'number', label: 'Frames to time', def: 5 }],
+    match(frame) {
+      if (/\b(slow|lag|laggy|fps|frame ?rate|performance|speed|heavy|stutter|smooth)\b/.test(frame.text) && (frame.kind === 'question' || ['analyze', 'measure', 'check', 'find', 'explain'].includes(frame.act) || frame.qword === 'why')) return { score: 1.6, args: { frames: 5 }, sure: true };
+      if (frame.act === 'analyze' && !/\b(image|render|picture|code|program)\b/.test(frame.text)) return { score: 1.1, args: { frames: 5 } };
+      return null;
+    },
+    async run(args, ctx) {
+      const c = window.view3dControl;
+      if (!window.rta3DView?.renderer || !c?.stats) return { ok: false, text: 'Open the 3D tab once so I can measure the view.' };
+      const ms = c.timeDraw?.(Math.max(3, Math.min(15, args.frames || 5)));
+      const st = c.stats();
+      const heavy = [];
+      for (const l of ctx.K.layers()) {
+        let tris = 0;
+        for (const n of ctx.K.nodesOf(l.id)) n.traverse(o => { if (o.isMesh && o.visible) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position?.count || 0) / 3 * (o.isInstancedMesh ? o.count : 1); });
+        if (tris) heavy.push({ name: l.name, tris });
+      }
+      heavy.sort((a, b) => b.tris - a.tris);
+      const fps = ms ? Math.round(1000 / Math.max(1, ms)) : null;
+      const tips = [];
+      if (st.triangles > 8e6) tips.push('Many triangles: View › “Simplify far detail” or meshlets (console “meshlet on”) draw far objects lighter.');
+      if (st.calls > 1500) tips.push('Many draw calls: View › “Draw look-alike materials together” groups them.');
+      if (heavy[0] && heavy[0].tris > st.triangles * 0.25) tips.push(`“${heavy[0].name}” alone is ${Math.round(heavy[0].tris / st.triangles * 100)} % of the triangles.`);
+      tips.push('For the cost of every object (and shadows) run “fps heat” and move around; “fps probe” splits it by feature.');
+      return { text: `A frame takes about ${ms ?? '?'} ms${fps ? ` (≈ ${fps} fps)` : ''}. The view has ${st.triangles.toLocaleString('en-US')} triangles, ${st.meshes} meshes, ${st.calls} draw calls, ${st.textures} textures.\nHeaviest objects: ${heavy.slice(0, 5).map(h => `${h.name} (${Math.round(h.tris).toLocaleString('en-US')})`).join(', ') || '—'}.\n${tips.map(t => '• ' + t).join('\n')}`, answer: true, value: { ms, ...st } };
+    },
+  },
+  {
+    id: 'analyze.code', name: 'Analyze the program', cat: 'analysis', acts: ['analyze', 'count', 'explain'], kinds: ['question'],
+    summary: 'Tells how big the program is (files, lines of code by language, functions, routes) from the code index the agent learned.',
+    match(frame) { return /\b(program|code ?base|codebase|source|lines of code|system)\b/.test(frame.text) && (frame.kind === 'question' || ['analyze', 'count', 'explain'].includes(frame.act)) && !/\bwhere\b/.test(frame.text) ? { score: 1.45, args: {} } : null; },
+    async run(args, ctx) {
+      const code = ctx.K.code || await ctx.K.loadCode().catch(() => null);
+      if (!code) return { ok: false, text: 'The code index is not available (is the server running?).' };
+      const t = code.totals, langs = Object.entries(code.languages).sort((a, b) => b[1].code - a[1].code);
+      const big = [...code.files].sort((a, b) => b.code - a.code).slice(0, 5);
+      return { text: `I have read ${t.files} files: ${t.lines.toLocaleString('en-US')} lines (${t.code.toLocaleString('en-US')} of code), ${t.symbols.toLocaleString('en-US')} functions and classes, ${t.apis} window APIs and ${t.routes} server routes.\nBy language: ${langs.map(([l, v]) => `${l} ${v.code.toLocaleString('en-US')}`).join(', ')}.\nLargest: ${big.map(f => `${f.path} (${f.code.toLocaleString('en-US')})`).join(', ')}.`, answer: true };
+    },
+  },
+
+  // ---------------------------------------------------------------- projects
+  {
+    id: 'project.list', name: 'List projects', cat: 'projects', acts: ['list', 'show', 'show_me', 'find', 'count'], kinds: ['question'],
+    summary: 'Lists the projects (imported scenes) on this computer.',
+    match(frame) { return /\b(projects?|scenes)\b/.test(frame.text) && !/\bopen\b|\bload\b/.test(frame.text) && (frame.kind === 'question' || ['list', 'show', 'show_me', 'find', 'count'].includes(frame.act)) ? { score: 1.5, args: {} } : null; },
+    async run(args, ctx) {
+      const ps = await ctx.K.loadProjects(true);
+      return { text: ps.length ? `${plural(ps.length, 'project')}:\n${ps.map(p => '• ' + p.name).join('\n')}\nSay “open <name>” to open one.` : 'There are no projects yet.', answer: true };
+    },
+  },
+  {
+    id: 'project.open', name: 'Open a project', cat: 'projects', acts: ['open', 'load', 'go', 'switch'],
+    summary: 'Opens a project (imported scene) by its name and links this Agent tab to it.',
+    params: [{ name: 'project', type: 'project', label: 'Project' }],
+    match(frame, ctx) {
+      if (!/\b(project|scene)\b/.test(frame.text) && frame.act !== 'open') return null;
+      const words = [...(frame.target?.words || []), ...(frame.words || [])].filter(w => !['project', 'scene', 'open', 'load'].includes(w));
+      const name = (frame.quote || '').toLowerCase();
+      const ps = ctx.K.projects;
+      let best = null, bs = 0;
+      for (const p of ps) {
+        let s = name && p.name.toLowerCase() === name ? 5 : 0;
+        for (const w of words) if (p.words.includes(w)) s += 1; else if (p.name.toLowerCase().includes(w)) s += 0.6;
+        if (s > bs) { bs = s; best = p; }
+      }
+      if (!best) return /\bproject\b/.test(frame.text) ? { score: 0.6, args: {}, ask: ps.length ? { question: 'Which project?', options: ps.slice(0, 8).map(p => ({ label: p.name, value: p.id })), slot: 'project' } : null } : null;
+      return { score: 1.2 + Math.min(0.6, bs * 0.2), args: { project: best.id, name: best.name } };
+    },
+    async run(args, ctx) {
+      const p = ctx.K.projects.find(x => x.id === args.project) || (await ctx.K.loadProjects(true)).find(x => x.id === args.project);
+      if (!p) return { ok: false, text: 'I could not find that project.' };
+      document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
+      await window.rtaSceneAPI?.open?.(p.id);
+      ctx.linkProject?.({ id: p.id, name: p.name });
+      document.querySelector('.tabs .tab[data-tab="agent"]')?.click();
+      return { text: `Opened “${p.name}” and linked this tab to it.` };
+    },
+  },
+
+  // ---------------------------------------------------------------- variables and memory
+  {
+    id: 'var.set', name: 'Store a value', cat: 'variables', kinds: ['assign'], acts: ['store'],
+    summary: 'Keeps a value under a name (“let width = 3”, “width = 2 * 1.5”); the name can be used later in sentences and nodes. A child chat sees its parents’ values.',
+    params: [{ name: 'name', type: 'text', label: 'Name' }, { name: 'value', type: 'any', label: 'Value' }],
+    match(frame) { return frame.kind === 'assign' ? { score: 2, args: { name: frame.name, expr: frame.expr }, sure: true } : null; },
+    async run(args, ctx) {
+      const v = args.value !== undefined ? args.value : evaluate(args.expr, ctx.memory.allVariables());
+      const before = ctx.memory.variable(args.name);
+      ctx.memory.setVariable(args.name, v);
+      return { text: `${args.name} = ${typeof v === 'object' ? JSON.stringify(v) : v}`, value: v, changes: [{ what: 'Variable ' + args.name, from: before === undefined ? '—' : String(before), to: String(v) }], undo: () => { if (before === undefined) delete ctx.memory.own.variables[args.name.toLowerCase()]; else ctx.memory.setVariable(args.name, before); } };
+    },
+  },
+  {
+    id: 'var.calc', name: 'Calculate', cat: 'variables', kinds: ['question', 'command'],
+    summary: 'Works out a sum with numbers and stored values (“what is width * 2?”, “calculate (3 + 4) / 2”, “sqrt(2)”).',
+    params: [{ name: 'expr', type: 'text', label: 'Sum' }],
+    match(frame, ctx) {
+      const e = calcExpr(frame.text, ctx.memory.allVariables());
+      return e ? { score: 1.95, args: { expr: e }, sure: true, why: `A sum: ${e}` } : null;
+    },
+    async run(args, ctx) {
+      const v = evaluate(args.expr, ctx.memory.allVariables());
+      if (typeof v !== 'number') return { ok: false, text: `I could not work out ${args.expr}.` };
+      return { text: `${args.expr} = ${v}`, value: v, answer: true };
+    },
+  },
+  {
+    id: 'var.list', name: 'Show stored values', cat: 'variables', kinds: ['question'], acts: ['list', 'show'],
+    summary: 'Lists the values stored in this chat (and its parents), and the names given to groups of objects.',
+    match(frame, ctx) {
+      if (/\b(variables?|values?|stored|remember(ed)?|memory)\b/.test(frame.text)) return { score: 1.5, args: {} };
+      const name = frame.target?.words?.join('_');
+      if (frame.kind === 'question' && name && ctx.memory.variable(name) !== undefined) return { score: 1.7, args: { name } };
+      return null;
+    },
+    async run(args, ctx) {
+      if (args.name) return { text: `${args.name} = ${JSON.stringify(ctx.memory.variable(args.name))}`, answer: true };
+      const vars = ctx.memory.allVariables(), al = ctx.memory.allAliases(), facts = ctx.memory.facts();
+      const lines = [];
+      if (Object.keys(vars).length) lines.push('Values: ' + Object.entries(vars).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', '));
+      if (Object.keys(al).length) lines.push('Names: ' + Object.entries(al).map(([k, v]) => `“${k}” (${v.length} objects)`).join(', '));
+      if (facts.length) lines.push('Facts: ' + facts.slice(-8).join(' · '));
+      return { text: lines.join('\n') || 'Nothing is stored in this chat yet. Try “let width = 3” or “remember these as the lobby chairs”.', answer: true };
+    },
+  },
+  {
+    id: 'memory.name', name: 'Name a group of objects', cat: 'variables', acts: ['rename', 'store', 'remember'],
+    summary: 'Remembers objects under a name for this chat (“call these the lobby chairs”, “remember them as the old lamps”), without renaming them.',
+    params: [{ name: 'name', type: 'text', label: 'Name' }, { name: 'ids', type: 'objects', label: 'Objects' }],
+    match(frame, ctx) {
+      if (!/\b(these|those|them|they|this group)\b/.test(frame.text) || frame.quote) return null;
+      const m = /\b(?:call|name|remember)\s+(?:these|those|them|this group)\s+(?:as\s+)?(?:the\s+)?(.+)$/i.exec(frame.text);
+      if (!m) return null;
+      const t = ctx.targets(frame);
+      return { score: 1.5, args: { name: m[1].trim().toLowerCase().replace(/[.!]$/, ''), ids: t.ids } };
+    },
+    async run(args, ctx) {
+      if (!args.ids?.length) return { ok: false, text: 'Select or name the objects first, then say what to call them.' };
+      ctx.memory.own.aliases[args.name] = [...args.ids];
+      return { text: `I’ll remember these ${args.ids.length} objects as “${args.name}” in this chat.`, focus: args.ids, focusLabel: args.name };
+    },
+  },
+  {
+    id: 'memory.fact', name: 'Remember a fact', cat: 'variables', acts: ['remember', 'store', 'know'],
+    summary: 'Keeps a sentence as a fact of this chat (“remember that the lobby is on floor 2”); child chats know it too.',
+    params: [{ name: 'fact', type: 'text', label: 'Fact' }],
+    match(frame) { const m = /^(?:please\s+)?(?:remember|note|keep in mind)\s+(?:that\s+)?(.{3,})$/i.exec(frame.text); return m && !/\b(these|those|them)\b/.test(frame.text) ? { score: 1.4, args: { fact: m[1] } } : null; },
+    async run(args, ctx) { ctx.memory.own.facts.push(args.fact); return { text: `Noted: “${args.fact}”.` }; },
+  },
+  {
+    id: 'chat.undo', name: 'Undo', cat: 'chat', acts: ['undo', 'revert'],
+    summary: 'Undoes what the agent did last in this chat (each step can also be undone from its card).',
+    match(frame) { return frame.act === 'undo' || /^(undo|revert|go back|take it back|undo that)\b/i.test(frame.text) ? { score: 1.8, args: { n: frame.values[0]?.num || 1 }, sure: true } : null; },
+    remember: false,
+    async run(args, ctx) { const n = await ctx.undoLast(Math.max(1, Math.min(20, args.n || 1))); return { text: n ? `Undid ${plural(n, 'step')}.` : 'There is nothing of mine to undo.' }; },
+  },
+  {
+    id: 'chat.repeat', name: 'Do it again', cat: 'chat', acts: ['repeat', 'continue'],
+    summary: 'Repeats the last thing the agent did (“again”, “do it again”, “once more”).',
+    match(frame, ctx) { return (/^(again|do it again|once more|repeat( that)?|same again)\b/i.test(frame.text)) && ctx.memory.last ? { score: 1.8, args: {} } : null; },
+    remember: false,
+    async run(args, ctx) {
+      const last = ctx.memory.last, sk = last && ctx.skills.get(last.skill);
+      if (!sk) return { text: 'There is nothing to repeat yet.' };
+      return sk.run({ ...last.args }, ctx);
+    },
+  },
+  {
+    id: 'chat.greet', name: 'Hello', cat: 'chat', kinds: ['greeting', 'thanks'], acts: [],
+    summary: 'Answers hello and thank you.', remember: false,
+    match(frame) { return frame.kind === 'greeting' || frame.kind === 'thanks' ? { score: 2, args: { thanks: frame.kind === 'thanks' } } : null; },
+    async run(args, ctx) {
+      const hi = ['Hi! What shall we make?', 'Hello! Ready when you are.', 'Hey! Tell me what to change.'], ty = ['You’re welcome!', 'Any time!', 'Glad it helped.', 'My pleasure — what next?'];
+      const list = args.thanks ? ty : hi;
+      ctx.mood?.(args.thanks ? 'happy' : 'wave');
+      return { text: list[(ctx.memory.own.turns || 0) % list.length], answer: true };
+    },
+  },
+  {
+    id: 'chat.say', name: 'Say', cat: 'chat', acts: [], summary: 'A plain reply.', remember: false,
+    match() { return null; },
+    async run(args) { return { text: args.text || '', answer: true }; },
+  },
+  {
+    id: 'help.unknown', name: 'Not understood', cat: 'chat', acts: [], summary: 'When nothing fits: says what was read and suggests the closest skills and controls.', remember: false,
+    match() { return null; },
+    async run(args, ctx) {
+      const f = args.frame || {}, words = [...new Set([...(f.words || []), ...(f.target?.words || [])])];
+      const ctl = words.length ? ctx.K.controlsFor(words, { concepts: f.concepts || [], limit: 3 }) : [];
+      const sug = [];
+      if (ctl.length) sug.push('Controls that sound close: ' + ctl.map(c => `“${c.ctl.label}” (${ctx.K.where(c.ctl)})`).join('; ') + '.');
+      const sk = ctx.skills.list().filter(s => s.summary && words.some(w => contentWords(s.name + ' ' + s.summary, ctx.K.known).includes(w))).slice(0, 3);
+      if (sk.length) sug.push('Skills that may fit: ' + sk.map(s => s.name).join(', ') + '.');
+      ctx.mood?.('confused');
+      return { ok: true, text: `I didn’t understand “${f.text || ''}”${f.act ? ` (I read the act “${f.act}”${f.target ? ' on ' + describeNP(f.target) : ''})` : ''}.${sug.length ? '\n' + sug.join('\n') : ' Try “what can you do?”.'}`, answer: true };
+    },
+  },
+];
+
+// a tiny safe expression reader for "let w = 2 * (x + 1)"
+// the sum in “what is width * 2?” / “calculate (3+4)/2”: only numbers, stored values, operators and Math functions,
+// with at least one operator or function (so “what is width?” stays a question about the value)
+export function calcExpr(text, vars = {}) {
+  const t = String(text || '').trim().replace(/\s*\?+\s*$/, '')
+    .replace(/^(what\s+is|what's|whats|how\s+much\s+is|calculate|compute|evaluate|work\s+out|solve)\s+/i, '');
+  if (!t || !/^[\w\s.+\-*/%^()]+$/.test(t)) return null;
+  const ids = t.match(/[A-Za-z_]\w*/g) || [];
+  const isFn = w => typeof Math[w] === 'function';
+  if (!ids.every(w => isFn(w) || typeof vars[w.toLowerCase()] === 'number')) return null;
+  if (!/[-+*/%^]/.test(t.replace(/^\s*-/, '')) && !ids.some(isFn)) return null;
+  if (!/\d|[A-Za-z_]/.test(t)) return null;
+  return t.replace(/\s+/g, ' ').replace(/\( /g, '(').replace(/ \)/g, ')');
+}
+
+export function evaluate(expr, vars = {}) {
+  const s = String(expr ?? '').trim();
+  if (!s) return '';
+  if (/^["'].*["']$/.test(s)) return s.slice(1, -1);
+  if (/^(true|yes|on)$/i.test(s)) return true;
+  if (/^(false|no|off)$/i.test(s)) return false;
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+  const toks = s.match(/\d+(?:\.\d+)?|[A-Za-z_]\w*|[-+*/%^()]/g) || [];
+  let i = 0;
+  const peek = () => toks[i], next = () => toks[i++];
+  const prim = () => {
+    const t = next();
+    if (t === '(') { const v = add(); next(); return v; }
+    if (t === '-') return -prim();
+    if (/^\d/.test(t)) return +t;
+    if (/^[A-Za-z_]/.test(t)) { const v = vars[t.toLowerCase()]; if (typeof v === 'number') return v; if (v !== undefined && toks.length === 1) return v; if (Math[t] && typeof Math[t] === 'function' && peek() === '(') { next(); const a = add(); next(); return Math[t](a); } if (toks.length === 1) return s; return NaN; }
+    return NaN;
+  };
+  const pow = () => { let v = prim(); while (peek() === '^') { next(); v = Math.pow(v, prim()); } return v; };
+  const mul = () => { let v = pow(); while (['*', '/', '%'].includes(peek())) { const o = next(), r = pow(); v = o === '*' ? v * r : o === '/' ? v / r : v % r; } return v; };
+  const add = () => { let v = mul(); while (['+', '-'].includes(peek())) { const o = next(), r = mul(); v = o === '+' ? v + r : v - r; } return v; };
+  try { const v = add(); return Number.isFinite(v) ? +v.toFixed(10) : (toks.length === 1 ? s : s); } catch (e) { return s; }
+}
+
+export function revealControl(ctl) {
+  if (ctl.tab) document.querySelector(`.tabs[role="tablist"] .tab[data-tab="${ctl.tab}"]`)?.click();
+  const panel = ctl.el.closest('.panel');
+  if (panel) { window.roadSections?.showPanel?.(panel); if (panel.classList.contains('rta-folded')) panel.querySelector(':scope > .panel-h')?.click(); }
+  const sub = ctl.el.closest('.rta-sub'); if (sub?.classList.contains('rta-sub-off')) sub.querySelector('.rta-sub-h')?.click();
+  setTimeout(() => {
+    ctl.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    ctl.el.classList.add('ag-pointed');
+    setTimeout(() => ctl.el.classList.remove('ag-pointed'), 2400);
+  }, 120);
+}

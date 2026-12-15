@@ -1,0 +1,21 @@
+// Brain · the vocabulary the spelling corrector reads against: everyday English, every word of the
+// lexicon, then (added by knowledge.js) the program's own labels, commands, manual and scene names, and
+// (phase 2) the words learned from the daily training text.
+import { Vocabulary } from './language.js';
+import { COMMON_ENGLISH } from './english.js';
+import * as L from './lexicon.js';
+
+export function baseVocabulary() {
+  const V = new Vocabulary();
+  for (const w of COMMON_ENGLISH) V.add(w, 2, 'english');
+  const keys = obj => Object.keys(obj).forEach(k => V.addText(k.replace(/_/g, ' '), 3, 'lexicon'));
+  [L.VERBS, L.PHRASAL, L.IRREGULAR, L.NUM_WORDS, L.NUM_SCALE, L.ORDINALS, L.FACTORS, L.UNITS, L.DIRECTIONS, L.AXES, L.SPIN, L.RELATIONS,
+   L.SUPERLATIVES, L.COMPARATIVES, L.AMOUNTS, L.COLORS, L.COLOR_MODS, L.KELVIN, L.TIMES, L.PRONOUNS, L.VISIBLE_WORDS, L.TYPE_WORDS, L.CONCEPTS, L.OBJECT_WORDS].forEach(keys);
+  Object.values(L.IRREGULAR).forEach(w => V.add(w, 2, 'lexicon'));
+  for (const set of [L.STOP, L.ON_WORDS, L.OFF_WORDS, L.YES, L.NO, L.GREETINGS, L.THANKS, L.QUESTION_WORDS, L.ALL_WORDS, L.SELECTED_WORDS]) for (const w of set) V.addText(w, 2, 'lexicon');
+  for (const ws of Object.values(L.OBJECT_WORDS)) ws.forEach(w => V.addText(w, 3, 'objects'));
+  for (const ws of Object.values(L.CONCEPTS)) ws.forEach(w => V.addText(w, 3, 'concepts'));
+  for (const ws of Object.values(L.TYPE_WORDS)) ws.forEach(w => V.addText(w, 3, 'types'));
+  L.FRAMING.forEach(w => V.addText(w, 1, 'lexicon'));
+  return V;
+}

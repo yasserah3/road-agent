@@ -5179,6 +5179,9 @@ from app import exported_materials as EM
 EM.register(app, ROOT / "exported_materials")
 from app import about as ABOUT
 ABOUT.register(app, ROOT, WORK, VERSION)
+# The Agent tab (ui/agent/): project tabs, the chat tree, templates, renders, the code index it learns from
+from app import agent as AGENT
+AGENT.register(app, ROOT, WORK)
 from app import model_export as MEX
 MEX.register(app, WORK)
 

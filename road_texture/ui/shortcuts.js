@@ -110,7 +110,7 @@
 
     // Tabs & Windows (unbound by default: give them any key, as in 3ds Max)
     ...[['train', 'Train'], ['generate', 'Generate'], ['view3d', '3D'], ['create', 'Dynamic creation'], ['layout', 'Layout'],
-      ['memory', 'Memory'], ['videoedit', 'Video Edit'], ['imageedit', 'Image Edit']]
+      ['memory', 'Memory'], ['videoedit', 'Video Edit'], ['imageedit', 'Image Edit'], ['agent', 'Agent']]
       .map(([tab, name]) => ({ id: 'tab.' + tab, cat: 'Tabs & Windows', label: `Open ${name} tab`, run: () => showTab(tab) })),
     { id: 'win.parallax', cat: 'Tabs & Windows', label: 'Open Parallax maps window', run: () => clickIn('view3d', '#openParallaxMaps') },
     { id: 'win.decal_editor', cat: 'Tabs & Windows', label: 'Open Decal Editor', run: () => { showTab('view3d'); window.rtaDecalsAPI?.openEditor?.(); } },
