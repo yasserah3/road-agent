@@ -404,12 +404,14 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     $('#pane-layout').hidden = S.tab !== 'layout';
     if($('#pane-videoedit')) $('#pane-videoedit').hidden = S.tab !== 'videoedit';
     if($('#pane-imageedit')) $('#pane-imageedit').hidden = S.tab !== 'imageedit';
-    $('.workspace').classList.toggle('dc-active', S.tab === 'create' || S.tab === 'videoedit' || S.tab === 'imageedit');
+    if($('#pane-agent')) $('#pane-agent').hidden = S.tab !== 'agent';
+    $('.workspace').classList.toggle('dc-active', S.tab === 'create' || S.tab === 'videoedit' || S.tab === 'imageedit' || S.tab === 'agent');
     $('.statusbar > span:last-child').firstChild.textContent = S.tab === 'create' ? 'Wheel: zoom  |  Drag: orbit' : 'Wheel: zoom  |  Drag: pan';
     window.dispatchEvent(new CustomEvent('view3d', { detail: S.tab === 'view3d' }));   // ui/view3d.js draws only while showing
     window.dispatchEvent(new CustomEvent('create-tab', { detail: S.tab === 'create' })); // and ui/building.js
     window.dispatchEvent(new CustomEvent('videoedit-tab', { detail: S.tab === 'videoedit' }));
     window.dispatchEvent(new CustomEvent('imageedit-tab', { detail: S.tab === 'imageedit' }));
+    window.dispatchEvent(new CustomEvent('agent-tab', { detail: S.tab === 'agent' }));   // ui/agent/
     if(S.tab === 'memory') renderPairs2();
     $('#clickHint').hidden = true;
     renderInfo();

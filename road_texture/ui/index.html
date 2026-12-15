@@ -533,6 +533,7 @@
     <button class="tab" role="tab" aria-selected="false" data-tab="memory">Memory</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="videoedit">Video Edit</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="imageedit">Image Edit</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="agent">Agent</button>
   </div>
   <div class="engine" title="Connection to the local Python server"><i></i>Engine not connected</div>
 </header>
@@ -1804,6 +1805,9 @@
   <!-- ===================== IMAGE EDIT TAB ===================== -->
   <div class="tabpane" id="pane-imageedit" hidden style="grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0"></div>
 
+  <!-- ===================== AGENT TAB (ui/agent/) ===================== -->
+  <div class="tabpane" id="pane-agent" hidden style="grid-column:1 / -1;grid-row:1 / -1;display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0"></div>
+
 </div>
 
 <footer class="statusbar">
@@ -1945,6 +1949,7 @@
 <script type="module" src="building.js"></script>
 <script type="module" src="video-editor.js"></script>
 <script type="module" src="image-editor.js"></script>
+<script type="module" src="agent/agent.js"></script>
 <script type="module" src="panel-resizer.js"></script>
 <!-- the look and the help (last: only styles and tooltips, no behaviour) -->
 <link rel="stylesheet" href="theme.css">

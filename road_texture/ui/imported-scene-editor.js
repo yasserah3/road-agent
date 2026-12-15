@@ -121,6 +121,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  let levelsPanel=null;
  const lock=value=>{busy=value;layerWindow.setBusy(value);levelsPanel?.setBusy(value);panel.querySelectorAll('button,input,select').forEach(n=>n.disabled=value);$('deleteImportedScene').disabled=value||!current||$('importedSceneChoice').value!==current.id;$('deleteImportedScene').title=current?'Delete open scene: '+current.name:'Open a scene first';};
  const dirtyLayers=new Set();let saveTimer=null,flushingPromise=null;
+ // visibility saves still on their way: a layer save waits for them, as it sends the revision they move on
+ const visSaves=new Set();
  async function flushLayerSaves(){
   clearTimeout(saveTimer);saveTimer=null;
   if(flushingPromise)await flushingPromise;
@@ -128,6 +130,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   flushingPromise=(async()=>{
    try{
     while(dirtyLayers.size&&current?.id){
+     if(visSaves.size)await Promise.allSettled([...visSaves]);
+     if(!current?.id)break;
      const [lid]=dirtyLayers;dirtyLayers.delete(lid);
      const item=current.items?.find(i=>i.id===lid);
      if(!item)continue;
@@ -146,8 +150,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
       material_override:item.material_override
      };
      if(!window.rtaIsIsolated?.())payload.visible=item.visible;
-     const res=await post('/api/imported-scenes/'+current.id+'/layers/'+lid,payload);
-     if(current&&res?.revision)current.revision=res.revision;
+     const sid=current.id,res=await post('/api/imported-scenes/'+sid+'/layers/'+lid,payload);
+     if(current?.id===sid&&res?.revision)current.revision=Math.max(Number(current.revision)||0,res.revision);
     }
    }catch(e){status(e.message);onError(e.message);}
    finally{flushingPromise=null;}
@@ -935,7 +939,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
     patch:lMap.size?{visible:vis}:{},
     foliage_ids:[...fIdMap.keys()],
     ...(fIdMap.size?{foliage_visible:vis}:{})
-   }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=res.revision;return res;});
+   }).then(res=>{if(current?.id===sid&&res?.revision)current.revision=Math.max(Number(current.revision)||0,res.revision);return res;});
+   const p=savePromise;visSaves.add(p);p.then(()=>visSaves.delete(p),()=>visSaves.delete(p));
   }
   // If unhiding objects that were saved hidden before the scene opened (not present in the loaded GLB):
   // - When persisting (normal unhide), save and reload the merged scene GLB so native-ref transforms match.
@@ -1292,6 +1297,7 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
    if(tids.length&&!opts?.skipUndo){
     window.__rtaUndo?.push?.(()=>{if(current?.id===sid)restoreDeletedObjects(tids);},{tag:'session-trash',sceneId:sid});
    }
+   if(tids.length)opts?.onTrash?.(tids,sid);   // the Agent tab keeps them for its own Undo
   });
   return count;
  }
@@ -1341,10 +1347,13 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   get foliage(){return current?.foliage||[];},
   removeSelected:()=>{const ids=layerWindow.getSelectedIds().filter(id=>!String(id).startsWith('foliage:'));if(!ids.length&&selectedLayer){if(String(selectedLayer).startsWith('foliage:')){const fid=String(selectedLayer).slice(8),grp=(current?.foliage||[]).find(g=>g.id===fid);if(grp)removeFoliageById(fid,grp.name);return;}ids.push(selectedLayer);}if(ids.length&&current)deleteLayersByIds(ids);},
   restoreLastDeleted:()=>restoreDeletedObjects(),
+  restoreDeleted:entryIds=>restoreDeletedObjects(entryIds),
   get deletedCount(){return Number(current?.deleted_count||0);},
   refresh:()=>current&&run(async()=>show(await request('/api/imported-scenes/'+current.id),true)),
   syncRoadDoc:(doc)=>{if(!doc?.id)return;if(current?.id===doc.id&&current.revision===doc.revision)return;current=doc;$('importedSceneName').value=doc.name||'';syncRestoreObjectBtn(doc);renderLayers();},
-  get current(){return current;}
+  get current(){return current;},
+  // resolves once the layer and visibility edits made so far are saved
+  whenSaved:async()=>{await flushLayerSaves();if(visSaves.size)await Promise.allSettled([...visSaves]);}
  };
  window.rtaSceneAPI=api;
  return api;

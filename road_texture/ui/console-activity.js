@@ -50,7 +50,7 @@
     const pane = el.closest('[id^="pane-"]');
     if (pane) {
       const id = pane.id.replace('pane-', '');
-      const map = { view3d: '3D', videoedit: 'Video Edit', imageedit: 'Image Edit', generate: 'Generate', train: 'Train', create: 'Buildings', layout: 'Layout', memory: 'Memory' };
+      const map = { view3d: '3D', videoedit: 'Video Edit', imageedit: 'Image Edit', agent: 'Agent', generate: 'Generate', train: 'Train', create: 'Buildings', layout: 'Layout', memory: 'Memory' };
       if (map[id]) return map[id];
     }
     return activeTabLabel();
