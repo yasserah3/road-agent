@@ -9,6 +9,7 @@ import { NodeEditor, resultView } from './nodes.js';
 import { createBlob, blobAvatar } from './blob.js';
 import { passUrl, PASS_INFO, PASS_ORDER } from './passes.js';
 import { revealControl } from './skills/system.js';
+import { mountTraining } from './training.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const api = async (url, opt = {}) => {
@@ -32,6 +33,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         <button type="button" role="tab" data-view="chats" aria-selected="true">Chats</button>
         <button type="button" role="tab" data-view="skills" aria-selected="false">Skills</button>
         <button type="button" role="tab" data-view="brain" aria-selected="false">Brain</button>
+        <button type="button" role="tab" data-view="training" aria-selected="false" title="The daily training from the dataset">Training</button>
       </div>
     </header>
     <div class="ag-body">
@@ -66,11 +68,12 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       </section>
       <section class="ag-v-skills" hidden></section>
       <section class="ag-v-brain" hidden></section>
+      <section class="ag-v-training" hidden></section>
     </div>
     <div class="ag-viewer" hidden role="dialog" aria-modal="true" aria-label="Render passes"></div>
   </div>`;
   const $ = s => pane.querySelector(s), $$ = s => [...pane.querySelectorAll(s)];
-  const S = { tabs: [], active: null, chats: [], chat: null, lineage: [], memory: null, editor: null, busy: false, saveT: 0, view: 'chats', sub: 'chat', showParents: false, stick: true };
+  const S = { tabs: [], active: null, chats: [], chat: null, lineage: [], memory: null, editor: null, busy: false, saveT: 0, view: 'chats', sub: 'chat', showParents: false, stick: true, training: null };
   const undoMap = new Map(); let undoSeq = 0;
   const blob = createBlob($('.ag-blob-host'), { onClick: () => {} });
   window.rtaAgentBlob = blob;
@@ -338,7 +341,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         ctx._undoIds.push(id);
         return id;
       },
-      progress: () => {}, mood: m => blob.setMood(m, 1600), linkProject, saveSoon,
+      progress: () => {}, mood: m => blob.setMood(m, 1600), linkProject, saveSoon, showView: (v, opt) => showView(v, opt),
       undoLast: async n => { let k = 0; const ids = [...undoMap.keys()].reverse(); for (const id of ids.slice(0, n)) { await undoOne(id); k++; } return k; },
       say: text => { pushMessage({ role: 'agent', text }); },
       ask: (text, o) => talk(text, { fromNode: true, ...o }),
@@ -463,15 +466,17 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     if (last.startsWith('render.')) return ['Make it cinematic', 'Warmer', 'Photoreal with the server', 'Analyze the render', 'Download the render'];
     if (last.startsWith('object.')) return ['Undo', 'Do it again', 'Frame them', 'Render with passes'];
     if (last.startsWith('light.')) return ['A bit brighter', 'Night', 'Render with passes', 'Undo'];
+    if (last.startsWith('training.')) return ['What did you learn today?', 'Training status', 'What does golden do?', 'Open training'];
     return ['What can you do?', 'Render with passes', 'Why is it slow?'];
   }
 
   // ---------------------------------------------------------------- views and sub-tabs
-  function showView(v) {
+  function showView(v, opt = {}) {
     S.view = v;
     $$('.ag-views [data-view]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === v)));
-    $('.ag-v-chats').hidden = v !== 'chats'; $('.ag-v-skills').hidden = v !== 'skills'; $('.ag-v-brain').hidden = v !== 'brain';
+    $('.ag-v-chats').hidden = v !== 'chats'; $('.ag-v-skills').hidden = v !== 'skills'; $('.ag-v-brain').hidden = v !== 'brain'; $('.ag-v-training').hidden = v !== 'training';
     if (v === 'skills') drawSkills(); if (v === 'brain') drawBrain();
+    if (v === 'training') { S.training ??= mountTraining($('.ag-v-training'), { K, note }); S.training.show(opt); } else S.training?.hide();
     blob.setActive(v === 'chats' && S.sub === 'chat' && !pane.hidden);
   }
   $$('.ag-views [data-view]').forEach(b => b.onclick = () => showView(b.dataset.view));
@@ -520,6 +525,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   async function drawBrain() {
     const box = $('.ag-v-brain');
     if (!K.code) await K.loadCode().catch(() => {});
+    if (!K.training) await K.loadTraining?.().catch(() => {});
     const k = K.summary(), code = k.code;
     box.innerHTML = `<div class="ag-br">
       <div class="ag-br-cards">
@@ -531,6 +537,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         <div class="ag-br-c"><b>${code ? code.symbols.toLocaleString('en-US') : '…'}</b><span>functions &amp; classes, ${k.routes} server routes</span></div>
         <div class="ag-br-c"><b>${skills.list().length}</b><span>skills in ${[...skills.byCategory()].filter(([, l]) => l.length).length} categories</span></div>
         <div class="ag-br-c"><b>${k.layers}</b><span>objects in the open scene · ${k.projects} projects</span></div>
+        <div class="ag-br-c tr"><b>${k.trainingSets.toLocaleString('en-US')}</b><span>dataset sets learned · ${k.trainingWords.toLocaleString('en-US')} words, ${k.trainingEffects} word effects</span></div>
       </div>
       <div class="ag-br-two">
         <section><h4>Try my understanding</h4><p class="ag-muted">Type a sentence: I show how I read it and which skill I would choose, without doing anything.</p>
@@ -571,6 +578,9 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   // the agent's pane keeps its keys (shortcuts.js leaves keys typed in fields alone; the canvas keeps its own)
   pane.addEventListener('keydown', e => { if (e.target.closest('textarea, input, select')) e.stopPropagation(); });
 
-  const visible = on => { blob.setActive(on && S.view === 'chats' && S.sub === 'chat'); if (on) { K.scanControls(); if (S.view === 'brain') drawBrain(); } };
+  const visible = on => {
+    blob.setActive(on && S.view === 'chats' && S.sub === 'chat');
+    if (on) { K.scanControls(); if (S.view === 'brain') drawBrain(); if (S.view === 'training') S.training?.show(); } else S.training?.hide();
+  };
   return { load, visible, send, openViewer, get state() { return S; }, flushSave, blob };
 }

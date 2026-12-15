@@ -15,6 +15,7 @@ export const CATEGORIES = [
   { id: 'settings', name: 'Settings', color: '#94a3b8', icon: '⚙' },
   { id: 'projects', name: 'Projects', color: '#60a5fa', icon: '▤' },
   { id: 'analysis', name: 'Analysis', color: '#f97316', icon: '⌁' },
+  { id: 'training', name: 'Training', color: '#2dd4bf', icon: '✦' },
   { id: 'knowledge', name: 'Knowledge', color: '#22d3ee', icon: '?' },
   { id: 'prompts', name: 'Prompts', color: '#c084fc', icon: '✎' },
   { id: 'variables', name: 'Variables', color: '#4ade80', icon: 'x' },

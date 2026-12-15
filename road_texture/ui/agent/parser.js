@@ -24,6 +24,7 @@ const CONCEPT_PHRASES = (() => {
 const ATTRIBUTES = new Set(['color', 'colour', 'size', 'scale', 'height', 'width', 'depth', 'length', 'position', 'location', 'rotation', 'angle', 'name', 'material', 'roughness', 'metalness', 'opacity', 'transparency', 'brightness', 'intensity', 'strength', 'temperature', 'exposure', 'texture', 'type', 'group', 'shadow', 'visibility']);
 const COUNT_NOUNS = new Set(['copy', 'copies', 'duplicate', 'duplicates', 'instance', 'instances', 'clone', 'clones', 'time', 'times', 'more', 'row', 'rows']);
 const SPLIT_WORDS = new Set(['then', 'afterwards', 'afterward', 'next', 'finally', 'lastly', 'later']);
+const NOT_SPLIT_AFTER = new Set(['the', 'a', 'an', 'my', 'your', 'our', 'its', 'their', 'his', 'her', 'this', 'that', 'is', 'was', 'be', 'until', 'till', 'since', 'for', 'at', 'by', 'of', 'to', 'from', 'than', 'week', 'day', 'time', 'sooner']);
 const LOOK_LIKE = new Set(['like', 'as']);
 const NAMING = new Set(['called', 'named', 'titled', 'labelled', 'labeled']);
 
@@ -70,7 +71,8 @@ function splitClauses(tokens) {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.kind === 'punct' && /[.;!?]/.test(t.w)) { if (t.w === '?') cur.push(t); push(); continue; }
-    if (t.kind === 'word' && SPLIT_WORDS.has(t.w) && cur.length) { push(); continue; }
+    // "then"/"next" start a new part, except as a word of the sentence: "the next training", "what comes next?"
+    if (t.kind === 'word' && SPLIT_WORDS.has(t.w) && cur.length && !NOT_SPLIT_AFTER.has(cur[cur.length - 1].w) && tokens[i + 1] && tokens[i + 1].kind !== 'punct' && !(t.w === 'next' && tokens[i + 1].w === 'to')) { push(); continue; }
     if (t.kind === 'word' && t.w === 'after' && tokens[i + 1]?.w === 'that') { push(); i++; continue; }
     if ((t.kind === 'word' && (t.w === 'and' || t.w === 'also' || t.w === 'plus')) || (t.kind === 'punct' && t.w === ',')) {
       let j = i + 1;

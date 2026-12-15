@@ -601,4 +601,7 @@ def register(app, root: Path, work: Path):
         return JSONResponse(code.build())
 
     app.state.agent_store = store
+    # phase 2: the daily training from the dataset (Google Drive or a folder)
+    from app import agent_training
+    agent_training.register(app, work)
     return store

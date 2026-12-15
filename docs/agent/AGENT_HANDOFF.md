@@ -4,15 +4,17 @@ This file is for continuing the Agent work in a new session: after a usage limit
 new conversation. It is updated at the end of each step. The report and the plan are in
 [AGENT_PHASES.md](AGENT_PHASES.md).
 
-**Last updated:** 2026-12-15, after phase 1 was merged.
+**Last updated:** 2026-12-15, after phase 2 was built and pushed (not merged yet).
 
 ## Where things stand
 
 - **Phase 1 is done and merged**: [yasserah3/road-agent#390](https://github.com/yasserah3/road-agent/pull/390),
   merge commit `b034e8e`.
-- **Branch**: `claude/zen-goldberg-t04ax6` was reset to `main` after the merge. It has no work of its own.
-- **Phase 2 has not started.** It waits for the user's OK and for a Google OAuth client ID (Desktop app type).
-- **Phase 3** comes after phase 2 is merged.
+- **Phase 2 is built, tested and pushed** to `claude/zen-goldberg-t04ax6` (with the docs commit
+  `678e3d1`). It is **not merged**: merge only when the user says "merge".
+- **Next (the user asked for it, after phase 2):** deepen the agent's Understanding and Brain. See
+  "Next steps" below for the exact failures the user showed.
+- **Phase 3** comes after that.
 
 ## The user's rules (keep them)
 
@@ -165,6 +167,25 @@ const msgs = JSON.parse(msgsJson || '[]');
 - Brain try box: `.ag-br-try input` and `button`, output in `.ag-br-out`
 - Phone tree toggle: `.ag-tree-tog`
 
+**Phase 2 selectors:** the view `[data-view="training"]`; run buttons `[data-run="all|fetch|learn"]`,
+`[data-stop]`; progress `.ag-tr-prog`; parts `.ag-tr-tabs [data-pane="days|knowledge|sets"]`; Google
+`[data-login]`, `[data-client-file]`, `.ag-tr-ok`; schedule `[data-sch-on]`, `[data-sch-time]`, `[data-day]`.
+
+**Testing the training without Google** (the scripts were in the scratchpad; rebuild them if gone):
+- `mkdata.py <root> <first day> <last day>`: writes a made-up dataset in the real layout (Architecture
+  Interior/Exterior 4 sets a day with golden-hour = warm and overcast = cool; Materials Concrete, Wood,
+  Terrazzo 2 a day with glossy = low roughness; a Light_Study with the 5 states; 3D Models/Seating with
+  1600×1200 sheets; `DAILY_PROGRESS_REPORT.md`).
+- `fake_google.py <folder> <port>`: a stand-in for Google (`/auth` redirects back with a code and checks
+  PKCE at `/token`; refresh tokens; `/revoke`; Drive v3 `/drive/v3/files` with 4 files a page, a shortcut
+  and a Google Doc at the top, `alt=media`, `/export`, `/about`; `POST /_expire` ends every access token;
+  `GET /_log`).
+- Start the server with `RTA_GOOGLE_AUTH_URL=http://127.0.0.1:8798/auth`,
+  `RTA_GOOGLE_TOKEN_URL=…/token`, `RTA_GOOGLE_REVOKE_URL=…/revoke`,
+  `RTA_GOOGLE_DRIVE_API=http://127.0.0.1:8798/drive/v3`. A test client id must end in
+  `.apps.googleusercontent.com`.
+- POST routes need `Origin: http://127.0.0.1:8797` (own page only).
+
 **The regression set that passed at the end of phase 1:**
 - hello
 - what can you do?
@@ -204,14 +225,18 @@ See the Agent entry in `CLAUDE.md` for the full description. In short:
 | `ui/agent/passes.js`, `image-ops.js` | Render passes and looks |
 | `ui/agent/nodes.js` | The Template node editor |
 | `ui/agent/ui.js`, `blob.js`, `agent.css` | The tab, the viewer and the paint blob |
+| `road_texture/app/agent_learn.py` | Phase 2 learning: one set → words, measures, effects; `aggregate`, `word_effects`, `gained` |
+| `road_texture/app/agent_training.py` | Phase 2 server: Google sign-in, Drive and folder sources, runs, schedule, day logs, routes |
+| `ui/agent/training.js` | The Training view |
+| `ui/agent/skills/training.js` | The 8 training skills, and `measureName` / `fmtMeasure` (plain words for the measures) |
 
-**Where phase 2 plugs in:**
-- `lexicon.js`, `english.js` and `vocab.js` already say that words learned from the daily training are
-  added to the same vocabulary.
-- New server code would go in `road_texture/app/agent_training.py` (Drive sign-in, sync, schedule,
-  analysis), registered from `agent.py` or `server.py`.
-- The image analysis reuses `road_texture/app/analysis.py`: neighbour pixels, far pixel pairs and
-  random rectangles.
+**How phase 2 plugs in:**
+- `agent.register()` ends by calling `agent_training.register(app, work)`.
+- `knowledge.js` `loadTraining()` (at start, and after each run the Training view sees end) adds the
+  learned words to the vocabulary and keeps the effects, categories and light presets.
+- `brain.js` puts the whole parsed sentence on `ctx.parsed`, so a skill can read past its own part.
+- `parser.js`: "next" / "then" no longer split a sentence after "the", "is" … or before "to"
+  ("the next training", "next to the sofa").
 
 ## The dataset (Google Drive, "Texture Agent")
 
@@ -294,15 +319,22 @@ See the Agent entry in `CLAUDE.md` for the full description. In short:
 
 ## Next steps
 
-1. **Wait for the user** to OK phase 2 and send a Google OAuth client ID (Desktop app type, Google
-   Drive API turned on, scope `drive.readonly`).
-2. **Build phase 2** as planned in [AGENT_PHASES.md](AGENT_PHASES.md):
-   - sign-in
-   - daily sync
-   - schedule
-   - text and image training
-   - per-day log
-   - the Training view
-3. **Test without the real Google account**: point the sync at a stand-in for Drive (a local folder
-   served in the same shape). Only the user can test the real sign-in, on their computer.
-4. **Commit, push and report.** Merge only on "merge". Then update this file.
+1. **Wait for the user's OK on phase 2** (merge only on "merge").
+2. **Deepen Understanding and Brain** (the user's request after phase 2). The failures the user showed:
+   - "take a screenshot of the 3d viewport and make the look look better using airy look with strength
+     1.5": it rendered, then did not understand the rest. It must render, then enhance with the look
+     **airy** at strength **1.5**.
+   - "do the same thing but change the look to airy": it explained a setting. It must repeat the last
+     steps with the look changed.
+   - "enhance the look of the viewport and use airy look with strength 1.5": it used the look "Enhance"
+     and set **LUT strength** to 2. It must render, then enhance with airy at 1.5. "Strength" next to a
+     look is the enhance strength, never a setting.
+   - "make it golden" (after renders), "capture screenshot of the 3d viewport and make it golden", "make
+     the render golden": it set the time of day. After a render, or when "render", "screenshot" or
+     "capture" is in the sentence, "golden" is the render's look.
+   - "change the enhance node look to golden": it set the time of day. It must change the Template's
+     enhance (Look) node's look to golden.
+   - Many commands in one message must all be understood and run in order.
+   - The user wants much more hand-written understanding: be specific, think about every way of saying
+     a thing, and get it right the first time.
+3. **Phase 3** after that, as planned in [AGENT_PHASES.md](AGENT_PHASES.md).

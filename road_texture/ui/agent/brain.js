@@ -230,6 +230,7 @@ export class Brain {
   plan(parsed, ctx) {
     const steps = [], thoughts = [];
     const mem = ctx.memory;
+    ctx.parsed = parsed;      // the whole sentence, for skills that read past their own part
     for (const [i, f] of parsed.clauses.entries()) {
       ctx.frame = f; ctx.frameIndex = i; ctx._targets = new Map();
       if (f.kind === 'command' && f.negated && !['disable', 'stop', 'hide', 'delete'].includes(f.act)) {
