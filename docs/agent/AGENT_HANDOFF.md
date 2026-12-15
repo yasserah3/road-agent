@@ -4,7 +4,8 @@ This file is for continuing the Agent work in a new session: after a usage limit
 new conversation. It is updated at the end of each step. The report and the plan are in
 [AGENT_PHASES.md](AGENT_PHASES.md).
 
-**Last updated:** 2026-12-15, after phase 2 was built and pushed (not merged yet).
+**Last updated:** 2026-12-15, after the understanding upgrade was built and pushed (phase 2 and the
+upgrade are not merged yet).
 
 ## Where things stand
 
@@ -12,9 +13,10 @@ new conversation. It is updated at the end of each step. The report and the plan
   merge commit `b034e8e`.
 - **Phase 2 is built, tested and pushed** to `claude/zen-goldberg-t04ax6` (with the docs commit
   `678e3d1`). It is **not merged**: merge only when the user says "merge".
-- **Next (the user asked for it, after phase 2):** deepen the agent's Understanding and Brain. See
-  "Next steps" below for the exact failures the user showed.
-- **Phase 3** comes after that.
+- **The understanding upgrade** (the user's request after phase 2) is built, tested and pushed on the
+  same branch. All seven failures the user showed now work; see "Deeper understanding and brain" in
+  [AGENT_PHASES.md](AGENT_PHASES.md). Not merged.
+- **Phase 3** comes next, after the user's OK.
 
 ## The user's rules (keep them)
 
@@ -218,10 +220,11 @@ See the Agent entry in `CLAUDE.md` for the full description. In short:
 |---|---|
 | `road_texture/app/agent.py` | Tabs, chats (tree, lineage), renders, code index. Everything is stored under `<workspace>/agent/` |
 | `ui/agent/agent.js` | Entry, `window.rtaAgent` `{ask, open, knowledge, skills, brain, ui}` |
-| `ui/agent/lexicon.js`, `vocab.js`, `english.js`, `language.js`, `parser.js` | Understanding |
+| `ui/agent/lexicon.js`, `vocab.js`, `english.js`, `language.js`, `parser.js` | Understanding. `parser.js` `plainEnglish()` rewrites simple English first ("more big" → "bigger", "widen X" → "make X wider", "enhance node change to airy" → "change the enhance node to airy"); a noun phrase can carry `except` ("everything but the tower") |
+| `ui/agent/domain.js`, `senses.js` | What each part is about (`senseOf`: Template, picture, grade, live view Look, light, objects, then the chat's subject), look names, strength (`strengthOf`) |
 | `ui/agent/knowledge.js` | Reads the program. `setValueChecked` learns a slider's shown unit (`localStorage` `rta.agent.scales.v1`) |
-| `ui/agent/brain.js` | Memory, `resolveTargets`, `runSteps` (waits for `rtaSceneAPI.whenSaved()` before each step) |
-| `ui/agent/skills/*.js` | The 64 skills, each `{id, name, cat, acts, summary, params, match, run}` |
+| `ui/agent/brain.js` | Memory (with `subject`, `lastPlan`, `lastMade`), `resolveTargets` (also `except`: a left-out part that matches nothing gives no objects), `plan` (`planSubject` / `planFocus` for later parts, `absorb`, `before` / `chain` steps), `planRedo` ("do the same …", "… instead": `retarget`, `reparam`, `rematch`; `valuesOf` counts only values the change itself says, not a skill's default), `runSteps` (waits for `rtaSceneAPI.whenSaved()` before each step) |
+| `ui/agent/skills/*.js` | The 85 skills (with training and Template), each `{id, name, cat, acts, summary, params, match, run}` |
 | `ui/agent/passes.js`, `image-ops.js` | Render passes and looks |
 | `ui/agent/nodes.js` | The Template node editor |
 | `ui/agent/ui.js`, `blob.js`, `agent.css` | The tab, the viewer and the paint blob |
@@ -319,22 +322,23 @@ See the Agent entry in `CLAUDE.md` for the full description. In short:
 
 ## Next steps
 
-1. **Wait for the user's OK on phase 2** (merge only on "merge").
-2. **Deepen Understanding and Brain** (the user's request after phase 2). The failures the user showed:
-   - "take a screenshot of the 3d viewport and make the look look better using airy look with strength
-     1.5": it rendered, then did not understand the rest. It must render, then enhance with the look
-     **airy** at strength **1.5**.
-   - "do the same thing but change the look to airy": it explained a setting. It must repeat the last
-     steps with the look changed.
-   - "enhance the look of the viewport and use airy look with strength 1.5": it used the look "Enhance"
-     and set **LUT strength** to 2. It must render, then enhance with airy at 1.5. "Strength" next to a
-     look is the enhance strength, never a setting.
-   - "make it golden" (after renders), "capture screenshot of the 3d viewport and make it golden", "make
-     the render golden": it set the time of day. After a render, or when "render", "screenshot" or
-     "capture" is in the sentence, "golden" is the render's look.
-   - "change the enhance node look to golden": it set the time of day. It must change the Template's
-     enhance (Look) node's look to golden.
-   - Many commands in one message must all be understood and run in order.
-   - The user wants much more hand-written understanding: be specific, think about every way of saying
-     a thing, and get it right the first time.
-3. **Phase 3** after that, as planned in [AGENT_PHASES.md](AGENT_PHASES.md).
+1. **Wait for the user's OK** on phase 2 and the understanding upgrade (merge only on "merge").
+2. **Phase 3**, as planned in [AGENT_PHASES.md](AGENT_PHASES.md).
+
+**Testing the understanding** (the scripts were in the scratchpad; rebuild them if gone):
+- `plan.js <scene id> '<json [{setup: [run for real], plan: [planned only]}]>'` opens the page like the chat
+  driver, starts a new chat per group, runs `setup` with `rtaAgent.ask`, then prints
+  `rtaAgent.plan(sentence)` for each `plan` sentence (`V=1` adds the agent's thoughts). The four lists
+  used (211 sentences: single commands, everyday requests, several commands in one message, simple
+  English) were compared before and after each change.
+- A real run of the 45 regression messages (the phase 1 list above plus the grading, redo, Template and
+  settings requests) with the chat driver, compared with the run before.
+- The user's seven sentences, as real runs:
+  1. "take a screenshot of the 3d viewport and make the look look better using airy look with strength
+     1.5" → a render, then airy at 1.5;
+  2. "do the same thing but change the look to airy";
+  3. "enhance the look of the viewport and use airy look with strength 1.5";
+  4. "make it golden" after a render;
+  5. "capture screenshot of the 3d viewport and make it golden";
+  6. "make the render golden";
+  7. "change the enhance node look to golden" (after "add an enhance node").

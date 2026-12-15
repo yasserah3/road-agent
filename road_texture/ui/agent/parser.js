@@ -52,6 +52,10 @@ export function plainEnglish(text) {
   });
   // “enhance node change to airy”, “look node set to golden”: the node named first, then the verb
   sub(/^\s*(?:the\s+)?([a-z]+(?:\s+[a-z]+)?)\s+(node|nodes)\s+(change|set|make|switch|turn)\s+(?:it\s+|its\s+\w+\s+)?(to|into)\s+/i, (m, n, nd, v, to) => `${v} the ${n} ${nd} ${to} `);
+  // “widen the view”, “narrow it a bit” → “make the view wider”, “make it narrower a bit” (as a verb at the
+  // start of a part only: “a narrow road” stays)
+  sub(/(^|[.;!?,]\s*|\b(?:then|and|also|please)\s+)(widen|broaden|narrow)\s+((?:the|this|that|a|an|my)\s+[a-z0-9 ]*?[a-z0-9]|it|them|this|that)(?=\s*(?:$|[.;!?,]|\b(?:then|and|to|by|a\s+bit|a\s+little|slightly|please)\b))/gi,
+    (m, lead, v, np) => `${lead}make ${np} ${/^narrow$/i.test(v) ? 'narrower' : 'wider'}`);
   return { text: t, notes };
 }
 
@@ -75,9 +79,15 @@ export function parse(text, ctx = {}) {
   shareTargets(clauses);
   // a part that asks to do the last thing again reads its change as parts of their own ("… but change the look to airy")
   for (const f of clauses) if (f.kind === 'redo' && f.change) {
-    const sub = parse(f.change, { ...ctx, depth: (ctx.depth || 0) + 1 });
-    f.changes = (ctx.depth || 0) < 2 ? sub.clauses : [];
-    corrections.push(...sub.corrections);
+    // (“for the tower but green”, “for the tower but make it glossy”: two changes; not “all but the house” = except)
+    const pieces = String(f.change).split(/\s*,?\s+but\s+(?:also\s+)?/i).filter(x => x.trim());
+    const joinBack = pieces.length > 1 && pieces.slice(0, -1).some(x => /\b(all|every\w*|any\w*|nothing|none|each)\s*$/i.test(x));
+    f.changes = [];
+    for (const piece of joinBack ? [f.change] : pieces) {
+      const sub = parse(piece, { ...ctx, depth: (ctx.depth || 0) + 1 });
+      if ((ctx.depth || 0) < 2) f.changes.push(...sub.clauses);
+      corrections.push(...sub.corrections);
+    }
   }
   return { text: said, read: text, tokens, clauses, corrections };
 }
@@ -285,13 +295,13 @@ function readClause(toks, ctx) {
 }
 
 function readSlots(toks, start, f, ctx) {
-  let np = newNP(), npList = [], rel = null, afterWith = false, afterTo = false, afterBy = false, conj = false;
+  let np = newNP(), npList = [], rel = null, afterWith = false, afterTo = false, afterBy = false, conj = false, except = false;
   const hasNP = () => np.words.length || np.pronoun || np.all || np.selected || np.count != null || np.everything || np.color || np.superlative;
   const flushNP = () => {
     if (hasNP()) {
       np.text = np.raw.join(' ');
-      npList.push({ np, rel, withWord: afterWith, conj });
-      conj = false;
+      npList.push({ np, rel, withWord: afterWith, conj, except: except && !conj });
+      conj = false; except = false;
     }
     np = newNP();
   };
@@ -447,6 +457,17 @@ function readSlots(toks, start, f, ctx) {
     if (L.SELECTED_WORDS.has(w)) { np.selected = true; np.raw.push(t.t); continue; }
     if (w in L.VISIBLE_WORDS && (np.det || np.all || !np.words.length)) { np.visible = L.VISIBLE_WORDS[w]; np.raw.push(t.t); continue; }
     if (w === 'scene' && (np.all || np.det)) { np.scene = true; }
+    // “everything except the house”, “all but the tower”, “the buildings apart from the garage”: what is left out
+    {
+      const two = (w === 'apart' && toks[i + 1]?.w === 'from') || (w === 'other' && toks[i + 1]?.w === 'than');
+      const lastAll = !hasNP() && npList.length && npList[npList.length - 1].np.all;
+      if ((w === 'except' || w === 'excluding' || w === 'exclude' || two || w === 'but' && (np.all || lastAll)) && (hasNP() || lastAll)) {
+        flushNP(); except = true;
+        if (two) i++;
+        if (toks[i + 1]?.w === 'for') i++;
+        continue;
+      }
+    }
     // “the house and the garage”: a list of things (a new verb after “and” is a new clause already)
     if ((w === 'and' || w === 'or') && hasNP() && !L.DIRECTIONS[toks[i + 1]?.w]) { flushNP(); conj = true; continue; }
     if (w === 'me' || w === 'you' || w === 'i' || w === 'please' || w === 'there' || w === 'is' || w === 'are' || w === 'be' || w === 'and' || w === 'or' || w === 'it' && np.words.length) continue;
@@ -475,6 +496,15 @@ function readSlots(toks, start, f, ctx) {
     const prev = npList[k - 1].np;
     prev.also = [...(prev.also || []), it.np, ...(it.np.also || [])]; it.np.also = null;
     prev.text = prev.text + ' and ' + it.np.text;
+    npList.splice(k, 1);
+  }
+  // what is left out goes with the thing before it (“everything except the house and the garage”)
+  for (let k = npList.length - 1; k > 0; k--) {
+    const it = npList[k];
+    if (!it.except) continue;
+    const prev = npList[k - 1].np;
+    prev.except = it.np; prev.text = prev.text + ' except ' + it.np.text;
+    f.trace.push(`Left out: ${describeNP(it.np)}.`);
     npList.splice(k, 1);
   }
   // the first noun phrase is the target, a later one (after with/next to/on ...) the second thing
@@ -673,7 +703,8 @@ export function describeNP(np) {
   if (np.pronoun) parts.push('“' + np.raw.join(' ') + '” (what we just talked about)');
   if (np.within) parts.push('in ' + describeNP(np.within));
   const one = parts.join(' ') || 'it';
-  return np.also?.length ? [one, ...np.also.map(describeNP)].join(' and ') : one || np.text;
+  const said = np.also?.length ? [one, ...np.also.map(describeNP)].join(' and ') : one || np.text;
+  return np.except ? `${said} except ${describeNP(np.except)}` : said;
 }
 
 // a colour lighter/darker/less saturated

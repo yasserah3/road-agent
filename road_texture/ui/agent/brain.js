@@ -14,6 +14,9 @@ import { lemma, editDistance, fmtNum } from './language.js';
 import { producedBy } from './domain.js';
 import { subjectNow, pointsBack, describeSubject } from './senses.js';
 
+// “it” as the parser writes it, for a change read about the objects a step acted on
+const newPronounNP = () => ({ words: [], raw: ['it'], det: null, all: false, everything: false, selected: false, pronoun: 'one', count: null, ordinal: null, superlative: null, visible: null, color: null, head: null, scene: false });
+
 // the scene editor saves layer edits a moment later; a step waits for the earlier ones, so two saves never race
 const scenesSaved = () => Promise.resolve(window.rtaSceneAPI?.whenSaved?.()).catch(() => {});
 
@@ -98,6 +101,17 @@ export function resolveTargets(np, frame, ctx) {
     const f = memory.focus.filter(id => byId.has(id));
     if (f.length) return out(f, 'memory', memory.own.focusLabel || `the ${f.length} object(s) we talked about`);
     return out([], 'none', 'nothing');
+  }
+  // “everything except the house”: what the rest names, without what is left out. A left-out part that
+  // matches nothing stops it (“delete everything except the hosue” must never delete everything)
+  if (np.except) {
+    const base = resolveTargets({ ...np, except: null }, frame, ctx);
+    if (base.ask || !base.ids.length) return base;
+    const ex = resolveTargets(np.except, frame, ctx);
+    if (!ex.ids.length) return out([], 'nomatch', `${base.label} except ${describeNP(np.except)} — nothing matches “${describeNP(np.except)}”, so I leave it`, { words: ex.words });
+    const drop = new Set(ex.ids), ids = base.ids.filter(id => !drop.has(id));
+    if (!ids.length) return out([], 'nomatch', `nothing is left of ${base.label} without ${ex.label}`);
+    return out(ids, base.how === 'all' ? 'all-except' : base.how, `${ids.length === 1 ? byId.get(ids[0])?.name || '1 object' : ids.length + ' objects'} (${base.label} except ${ex.label})`);
   }
   // a list (“the house and the garage”): each part on its own, then together
   if (np.also?.length) {
@@ -330,18 +344,67 @@ export class Brain {
       if (!st.skill) continue;
       let r = null;
       try { r = st.skill.absorb ? st.skill.absorb(f, st.args || {}, ctx, opt) : null; } catch (e) { console.warn('agent: absorb of', st.skill.id, 'failed', e); }
-      if (!r && opt.redo) r = this.retarget(st, f, ctx) || this.reparam(st, f);
+      if (!r && opt.redo) r = this.retarget(st, f, ctx) || this.reparam(st, f) || this.rematch(st, f, ctx);
       if (r) { st.args = r.args; return { step: st, why: r.why || 'new values', index: k }; }
     }
     return null;
   }
+  // “make it red instead” after “make the house blue”: the step's own skill reads the change as if it were said
+  // with the step's verb about the step's objects; the values it reads take the old ones' place (one step, not
+  // a second one). Only when the change really changes a value of the step — never just to swallow it.
+  rematch(st, f, ctx) {
+    const sk = st.skill;
+    if (!sk?.match || sk.remember === false || /^(help|info|chat)\./.test(sk.id)) return null;
+    if (f.target && !pointsBack(f)) return null;            // named objects: retarget's work
+    const act = f.verb ? f.act : (st.act || sk.acts?.[0] || f.act);
+    if (sk.acts && !sk.anyAct && !sk.acts.includes(act) && !(f.verb && (f.altActs || []).some(a => sk.acts.includes(a)))) return null;
+    const hasIds = Array.isArray(st.args?.ids) && st.args.ids.length;
+    const g = { ...f, act, target: f.target || (hasIds ? { ...newPronounNP() } : null) };
+    const v = this.valuesOf(st, g, ctx, hasIds ? st.args.ids : null);
+    if (!v) return null;
+    const args = { ...st.args, ...v.values };
+    return { args, why: 'now ' + v.moved.map(k => `${k} ${typeof args[k] === 'object' ? JSON.stringify(args[k]) : args[k]}`).join(', ') };
+  }
+  // the values a step's own skill reads from a change (on the objects given), only those the change itself
+  // says: a value the skill would also give for no words at all (“no amount = 25 %”) is its default, not
+  // the change's, and does not count. → {values, moved} or null
+  valuesOf(st, g, ctx, ids) {
+    const sk = st.skill, SAME = new Set(['ids', 'targetLabel', 'how', 'why', 'where', 'label', 'missing']);
+    const blank = { ...g, values: [], comparatives: [], color: null, colorWord: null, complement: null, params: {}, time: null, words: [], amount: null, factor: null, quote: null, toWords: [], toText: null, count: null, mode: null, dimension: null, axis: null, text: g.verb || g.act || '' };
+    const keepFocus = ctx.planFocus;
+    let m = null, b = null;
+    try {
+      if (ids) ctx.planFocus = [...ids];
+      ctx._targets = new Map(); m = sk.match(g, ctx);
+      ctx._targets = new Map(); try { b = sk.match(blank, ctx); } catch { b = null; }
+    } catch (e) { m = null; console.warn('agent: reading a change with', sk.id, 'failed', e); }
+    finally { ctx.planFocus = keepFocus; ctx._targets = new Map(); }
+    if (!m || !(m.score >= 0.5) || m.ask || !m.args) return null;
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    const moved = Object.keys(m.args).filter(k => !SAME.has(k) && m.args[k] != null && !same(m.args[k], st.args?.[k]) && !(b?.args && same(m.args[k], b.args[k])));
+    if (!moved.length) return null;
+    const values = {};
+    for (const k of moved) values[k] = m.args[k];
+    // (a value that goes with a moved one: the colour's word with the colour)
+    for (const k of Object.keys(m.args)) if (!SAME.has(k) && !(k in values) && moved.some(x => k.startsWith(x) || x.startsWith(k.replace(/Word$/, '')))) values[k] = m.args[k];
+    return { values, moved };
+  }
   // “do the same for the tower”: a step that acted on objects acts on the newly named ones
   retarget(st, f, ctx) {
     if (!('ids' in (st.args || {})) || !f.target || pointsBack(f)) return null;
-    if (f.act && !['find', 'select', 'apply', st.act].includes(f.act)) return null;
+    // (a change with no verb of its own may carry the act its words gave: “… but green” → paint)
+    if (f.act && !['find', 'select', 'apply', st.act].includes(f.act) && !(!f.verb && (st.skill.acts || []).includes(f.act))) return null;
     const r = resolveTargets(f.target, f, ctx);
     if (!r.ids.length) return null;
-    return { args: { ...st.args, ids: r.ids, targetLabel: r.label }, why: `now on ${r.label}` };
+    const args = { ...st.args, ids: r.ids, targetLabel: r.label };
+    // “make the garage red instead”: the new objects, and the values the change says for them
+    const act = f.verb ? f.act : st.act;
+    let more = '';
+    if (st.skill.match && act && (!st.skill.acts || st.skill.anyAct || st.skill.acts.includes(act))) {
+      const v = this.valuesOf(st, { ...f, act }, ctx, null);
+      if (v) { Object.assign(args, v.values); more = ', ' + v.moved.map(k => `${k} ${typeof args[k] === 'object' ? JSON.stringify(args[k]) : args[k]}`).join(', '); }
+    }
+    return { args, why: `now on ${r.label}${more}` };
   }
   // a named value that is one of the step's parameters (“… with size 2048”)
   reparam(st, f) {
@@ -365,19 +428,29 @@ export class Brain {
       if (last && this.skills.get(last.skill)) return { steps: [{ skill: this.skills.get(last.skill), args: { ...(last.args || {}) }, frame: f, score: 1.5, why: 'the last step again' }], thoughts: [`Part ${i + 1}: the last step again (${this.skills.get(last.skill).name}).`] };
       return { steps: [{ skill: this.skills.get('chat.say'), args: { text: 'There is nothing to do again yet — tell me what to do first.' }, frame: f, score: 1 }], thoughts: [`Part ${i + 1}: asked to repeat, but nothing was done in this chat yet.`], stop: true };
     }
-    const steps = base.map(b => ({ skill: this.skills.get(b.skill), args: JSON.parse(JSON.stringify(b.args || {})), act: b.act, frame: f, score: 1.5, why: 'from the last request', redo: true })).filter(x => x.skill);
+    const steps = base.map(b => ({ skill: this.skills.get(b.skill), args: JSON.parse(JSON.stringify(b.args || {})), act: b.act, frame: f, score: 1.5, why: 'from the last request', redo: true, undoIds: b.undoIds || [] })).filter(x => x.skill);
     thoughts.push(`Part ${i + 1}: the last request again — ${steps.map(x => x.skill.name).join(' → ')}${f.change ? `, changed: “${f.change}”` : ''}.`);
     const undo = f.instead ? (base.undoIds || base.flatMap(b => b.undoIds || [])) : [];
     if (f.instead && undo.length) { steps.unshift({ skill: this.skills.get('chat.undoSteps'), args: { ids: undo }, frame: f, score: 1.5, why: 'instead: the last change goes first' }); thoughts.push('  “instead”: I undo what the last request changed first.'); }
     this.notePlanned(steps, ctx);
     const touched = new Set(), added = new Set();
-    for (const c of f.changes || []) {
+    for (let c of f.changes || []) {
       ctx.frame = c; ctx._targets = new Map();
       // a change with no verb of its own (“… but airy”, “moody instead”) is applied to what is done again
       if (!c.verb && (!c.act || c.act === 'find') && c.kind === 'command') { c.act = 'apply'; c.trace.push('… a change with no verb of its own: apply it to what is done again.'); }
       const ab = this.absorbInto(steps, c, ctx, { redo: true });
-      if (ab) { touched.add(ab.step); thoughts.push(`  “${c.text}” → ${ab.step.skill.name}: ${ab.why}.`); continue; }
-      const cands = this.candidates(c, ctx), top = cands[0];
+      if (ab) { touched.add(ab.step); thoughts.push(`  “${c.text}” → ${ab.step.skill.name}: ${ab.why}.`); this.notePlanned(steps, ctx); continue; }
+      let cands = this.candidates(c, ctx);
+      // a change with no verb and no objects of its own (“glossy instead”) is about the objects done again
+      if (!c.verb && (!c.target || pointsBack(c) || !resolveTargets(c.target, c, ctx).ids?.length) && steps.some(s => s.redo && s.args?.ids?.length)) {
+        // (read again as “make it …”, so its words are what the objects should be: “glossy” → make it glossy)
+        const re = this.understand(`make it ${c.text}`).clauses[0];
+        const c2 = re ? { ...re, trace: [...(re.trace || []), '… about the objects of the last request.'] } : null;
+        const alt = c2 ? (ctx.frame = c2, ctx._targets = new Map(), this.candidates(c2, ctx)) : [];
+        if (alt[0] && alt[0].score >= 0.5 && (!cands[0] || alt[0].score > cands[0].score)) { cands = alt; c = c2; }
+        else { ctx.frame = c; ctx._targets = new Map(); }
+      }
+      const top = cands[0];
       if (!top || top.score < 0.3) { thoughts.push(`  “${c.text}”: no step of the last request takes it, and no skill fits.`); steps.push({ skill: this.skills.get('help.unknown'), args: { frame: c }, frame: c, score: 0 }); continue; }
       for (const b of top.before || []) { const sk = this.skills.get(b.skill); if (sk) steps.push({ skill: sk, args: b.args, frame: c, score: top.score }); }
       const own = { skill: top.skill, args: top.args, frame: c, score: top.score, why: top.why, ask: top.ask };
@@ -385,6 +458,16 @@ export class Brain {
       for (const b of top.chain || []) { const sk = this.skills.get(b.skill); if (sk) steps.push({ skill: sk, args: b.args, frame: c, score: top.score }); }
       thoughts.push(`  “${c.text}” → a step of its own: ${top.skill.name} ${top.score.toFixed(2)}.`);
       this.notePlanned(steps, ctx);
+    }
+    // “glossy instead” (after “make it blue”): the new step takes the place of the undone step of its kind,
+    // which is not done again; steps of other kinds (select, frame) stay
+    if (f.instead && added.size && !touched.size) {
+      const cats = new Set([...added].map(st => st.skill.cat));
+      const drop = steps.filter(st => st.redo && st.undoIds?.length && cats.has(st.skill.cat));
+      if (drop.length) {
+        for (const d of drop) steps.splice(steps.indexOf(d), 1);
+        thoughts.push(`  “instead”: ${drop.map(d => d.skill.name).join(', ')} is not done again — the new step takes its place.`);
+      }
     }
     // “airy instead”: only the grade changes, so the picture is not made again — the new look takes the old
     // one's place on the same picture
@@ -398,6 +481,7 @@ export class Brain {
       }
     }
     ctx.frame = f;
+    this.notePlanned(steps, ctx);   // (“… for the garage then frame it”: “it” is the garage now)
     return { steps, thoughts };
   }
 

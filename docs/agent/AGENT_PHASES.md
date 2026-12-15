@@ -332,13 +332,18 @@ of saying things were added around them.
 4. **Many commands in one message.** Each part becomes a step, in order. A part that only adds values
    joins the step before ("… using airy look with strength 1.5"). A step can bring the steps it needs
    ("render it at sunset" sets the time first, then renders).
-5. **Again, with a change.** "do the same but with airy", "the same for the garage", "make it blue
-   instead" repeat the last request with that one thing changed. "instead" first undoes the last
-   request.
+5. **Again, with a change.** "do the same but with airy", "the same for the garage", "make it red
+   instead", "do the same for the tower but green" repeat the last request with that one thing
+   changed. "instead" first undoes the last request; "make it glossy instead" (after "make it blue")
+   makes it glossy in place of the blue paint.
 6. **Strength and amounts.** "airy 1.5", "golden at 0.8", "strength 1.5", "vintage at 50%",
    "50% stronger", "a bit stronger", "less strong": all are the grade's strength, never a setting.
 7. **"The copies"** are what the last step made; **"the first one"** is the first of what we talk
    about.
+8. **Leaving things out.** "hide everything but the tower", "paint everything except the house blue",
+   "select all apart from the garage and the tower". Before, "hide everything but the tower" hid the
+   tower: the opposite. If the left-out part matches nothing (a name that is not in the scene),
+   nothing is done, so "delete everything except …" can never delete everything by mistake.
 
 ### New skills (13)
 
@@ -346,8 +351,8 @@ of saying things were added around them.
 |---|---|
 | Live view look | "make the live view black and white", "give the viewport a cinematic look" |
 | Street lamps | "turn the lights on" (by day it offers to switch to night), "dim the lamps to 50%" |
-| Open a panel | "open the light panel", "close the fog panel" |
-| Field of view | "set the field of view to 50", "make the view wider" (picks the nearest lens) |
+| Open a panel | "open the light panel", "close the weather panel"; "open the fog panel" opens Weather, the panel that holds the fog setting |
+| Field of view | "set the field of view to 50", "make the view wider", "widen the view" (picks the nearest lens) |
 | Undo the last request | used by "… instead" |
 | Template: Change a node | "change the enhance node look to golden", "set its strength to 0.8", "set the look in the template to airy" |
 | Template: Add a node | "add an enhance node", "add a prompt node that says make it warm" (wired in where it belongs) |
@@ -371,8 +376,8 @@ of saying things were added around them.
 
 ### Better settings
 
-- "make the light warmer" → the Warmth slider; "make it brighter" → Exposure (when nothing else is
-  meant).
+- "make the light warmer" → the Look panel's Warmth; "make it brighter" (with nothing rendered or
+  named) → the Look panel's Brightness.
 - A slider that goes below zero (Warmth, Tint …) is stepped, not multiplied, so "warmer" always
   makes it warmer.
 - "contrast to 0.2" on a slider that shows whole numbers or % is read as 20.

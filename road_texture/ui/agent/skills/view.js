@@ -347,7 +347,7 @@ export const viewSkills = [
     id: 'view.panel', name: 'Open a panel', cat: 'camera', acts: ['open', 'go', 'show', 'show_me', 'switch', 'expand', 'unfold', 'close', 'fold', 'collapse', 'hide', 'find'],
     summary: 'Opens a side panel by its title (“open the light panel”, “show me the look section”): its tab, its group in the filter chips, unfolded and scrolled into view; or folds it (“close the weather panel”).',
     params: [{ name: 'title', type: 'text', label: 'Panel title' }],
-    match(frame) {
+    match(frame, ctx) {
       const t = String(frame.text || '').toLowerCase();
       if (!/\b(panel|section|box)s?\b/.test(t)) return null;
       const want = (frame.target?.words || frame.words || []).map(w => String(w).toLowerCase()).filter(w => !PANEL_FILLER.has(w));
@@ -361,8 +361,24 @@ export const viewSkills = [
         const share = hit / tw.length + hit / want.length;
         if (!best || share > best.share || share === best.share && p.inView3D && !best.inView3D) best = { ...p, share };
       }
-      if (!best) return null;
       const fold = ['close', 'fold', 'collapse', 'hide'].includes(frame.act);
+      // no panel has that title (“the fog panel”): the panel that holds a setting of that name (Weather)
+      if (!best) {
+        // (the program's own control search: label, help text and panel; every word said must be found)
+        const panels = panelsOf(), found = new Map();
+        for (const r of ctx?.K?.controlsFor?.(want, { limit: 16 }) || []) {
+          if (r.cover < 1) continue;
+          const el = r.ctl.el?.closest?.('.panel'), p = el && panels.find(q => q.el === el);
+          if (!p) continue;
+          const f = found.get(p.key) || { p, best: 0, label: r.ctl.label };
+          if (r.score > f.best) { f.best = r.score; f.label = r.ctl.label; }
+          found.set(p.key, f);
+        }
+        const list = [...found.values()].sort((a, b) => b.best * (b.p.inView3D ? 1.3 : 1) - a.best * (a.p.inView3D ? 1.3 : 1));
+        if (!list.length) return null;
+        const p = list[0].p;
+        return { score: 1.6, args: { key: p.key, title: p.title, fold }, why: `No panel is called that; the “${p.title}” panel (${p.tabName} tab) holds “${list[0].label}”.` };
+      }
       return { score: 1.55 + Math.min(0.35, best.share * 0.2), args: { key: best.key, title: best.title, fold }, sure: best.share >= 1.5, why: `The “${best.title}” panel (${best.tabName} tab).` };
     },
     async run(args) {
@@ -380,13 +396,16 @@ export const viewSkills = [
     },
   },
   {
-    id: 'camera.fov', name: 'Field of view', cat: 'camera', acts: ['set', 'change', 'make', 'increase', 'decrease', 'adjust', 'use', 'widen', 'narrow'],
+    id: 'camera.fov', name: 'Field of view', cat: 'camera', acts: ['set', 'change', 'make', 'increase', 'decrease', 'adjust', 'use', 'widen', 'narrow', 'scale'],
     summary: 'Sets the camera’s field of view by choosing the nearest Lens (3D tab › Camera: 25 mm as it was, 18, 35, 50, 85, 135 mm): “set the field of view to 50”, “a wider field of view”.',
     how: 'The live camera’s field of view comes from its Lens on a 35 mm frame; a number of degrees picks the lens whose view is nearest (worked out for the view’s width and height), wider/narrower the next lens.',
     params: [{ name: 'deg', type: 'number', label: 'Field of view (°)', min: 5, max: 120 }],
     match(frame) {
       const t = String(frame.text || '').toLowerCase();
-      if (!/\b(field of view|fov|view angle|angle of view)\b/.test(t)) return null;
+      // “make the view wider”, “widen the camera”, “a narrower view”: the view itself named, nothing else
+      const tw = (frame.target?.words || []).map(w => String(w).toLowerCase());
+      const viewWide = tw.length > 0 && tw.every(w => FOV_VIEW_WORDS.has(w)) && (/\b(wider|narrower|widen|narrow|tighter)\b/.test(t) || ['widen', 'narrow'].includes(frame.act));
+      if (!/\b(field of view|fov|view angle|angle of view)\b/.test(t) && !viewWide) return null;
       const ang = frame.values.find(v => v.unit === 'angle' || !v.unit);
       const args = {};
       if (ang) args.deg = ang.num;
@@ -415,6 +434,8 @@ export const viewSkills = [
   },
 ];
 
+// the words that name only the view (“make the view wider” is its field of view)
+const FOV_VIEW_WORDS = new Set(['view', 'camera', 'lens', 'shot', 'viewport', '3d', 'live']);
 // the side panels of every tab: {el, title, key, tab, tabName, inView3D}
 const PANEL_FILLER = new Set(['panel', 'panels', 'section', 'sections', 'box', 'the', 'a', 'an', 'of', 'in', 'on', 'to', 'me', 'my', 'please', 'tab', 'settings', 'setting', 'options', 'open', 'show', 'go', 'up']);
 function panelsOf() {
