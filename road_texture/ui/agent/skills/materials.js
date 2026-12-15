@@ -6,6 +6,7 @@
 
 import { fmt, plural } from './registry.js';
 import { wordFit } from '../brain.js';
+import { senseOf } from '../senses.js';
 
 const api = () => window.rtaSceneAPI;
 const FINISH = {
@@ -19,6 +20,8 @@ const FINISH = {
   wood: { roughness: 0.7, metalness: 0, color: '#8b5a2b', label: 'wood' }, concrete: { roughness: 0.95, metalness: 0, color: '#9a9a96', label: 'concrete' }, marble: { roughness: 0.15, metalness: 0, color: '#ece8e2', label: 'marble' },
 };
 const RENDERISH = /\b(render|screenshot|picture|image|photo)\b/i;
+// time words that are colours when said of objects (“make the house golden”)
+const TIME_COLOURS = { golden: '#d4af37', gold: '#d4af37', amber: '#ffbf00' };
 
 // every mesh of the objects with their materials; a material used outside them is copied for them
 function materialsOf(ids, ctx) {
@@ -85,6 +88,14 @@ export const materialSkills = [
     how: 'The colour of every material of the objects is set (a material shared with other objects is copied first). Colour names, light colours, modifiers (dark, light, pale, deep, warm, cool) and #hex are read. Undo puts the old colours back.',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }, { name: 'color', type: 'color', label: 'Colour', def: '#cc8844' }],
     match(frame, ctx) {
+      // a picture the agent made or a Template node is not painted (“make it black and white” after a render)
+      const sn = senseOf(frame, ctx).sense;
+      if (sn === 'render' || sn === 'node') return null;
+      // “golden” of objects is their colour, not the time of day
+      if (!frame.color && frame.time && TIME_COLOURS[String(frame.time.word || '').toLowerCase()] && frame.target && senseOf(frame, ctx).sense === 'objects') {
+        const w = String(frame.time.word).toLowerCase();
+        frame = { ...frame, color: TIME_COLOURS[w], colorWord: w, act: frame.altActs?.[0] || frame.act };
+      }
       if (!frame.color || RENDERISH.test(frame.text) || /\b(light|lamp|sun|sky|fog|background)s?\b.*\b(colou?r)\b/i.test(frame.text) && !frame.target) return null;
       if (!['paint', 'color', 'colour'].includes(frame.act) && !frame.target) return null;
       const { t, ask } = needTargets(frame, ctx);

@@ -11,6 +11,8 @@
 import * as L from './lexicon.js';
 import { parse, describeNP } from './parser.js';
 import { lemma, editDistance, fmtNum } from './language.js';
+import { producedBy } from './domain.js';
+import { subjectNow, pointsBack, describeSubject } from './senses.js';
 
 // the scene editor saves layer edits a moment later; a step waits for the earlier ones, so two saves never race
 const scenesSaved = () => Promise.resolve(window.rtaSceneAPI?.whenSaved?.()).catch(() => {});
@@ -20,9 +22,14 @@ const pluralWord = w => /(s|x|z|ch|sh)$/.test(w) ? w + 'es' : /[^aeiou]y$/.test(
 // ================================================================== memory
 export class Memory {
   constructor(own = {}, inherited = []) {
-    this.own = Object.assign({ focus: [], focusLabel: '', last: null, variables: {}, aliases: {}, facts: [], renders: [], pending: null, turns: 0 }, own || {});
+    this.own = Object.assign({ focus: [], focusLabel: '', last: null, variables: {}, aliases: {}, facts: [], renders: [], pending: null, turns: 0, subject: null, lastPlan: null }, own || {});
     this.inherited = inherited || [];   // parents' memories, nearest first
   }
+  // what “it” is now: {kind: render|node|objects|light|view|setting, label, turn, rid?, nodeId?}
+  get subject() { return this.own.subject || this.inherited.find(m => m.subject)?.subject || null; }
+  set subject(v) { this.own.subject = v; }
+  // the last request that did something, step by step ({skill, args, act}), for “do the same but …”
+  get lastPlan() { return this.own.lastPlan?.length ? this.own.lastPlan : (this.inherited.find(m => m.lastPlan?.length)?.lastPlan || null); }
   get focus() { return this.own.focus?.length ? this.own.focus : (this.inherited.find(m => m.focus?.length)?.focus || []); }
   set focus(ids) { this.own.focus = [...new Set(ids || [])]; }
   get last() { return this.own.last || this.inherited.find(m => m.last)?.last || null; }
@@ -71,6 +78,14 @@ export function matchLayer(layer, words) {
   return total / words.length;
 }
 
+// a noun phrase that means what the steps before acted on: “it”, “them”, “the copies”, “the first one”
+function refersBack(np) {
+  if (!np) return false;
+  const ws = np.words || [];
+  if (np.pronoun && !ws.length) return true;
+  if (ws.length && ws.every(w => /^(copy|copies|duplicate|duplicates|clone|clones|instance|instances|new|ones|one)$/.test(w))) return true;
+  return np.ordinal != null && ws.every(w => /^(one|ones|object|objects|thing|things|item|items|them)$/.test(w));
+}
 export function resolveTargets(np, frame, ctx) {
   const { K, memory } = ctx;
   const all = K.layers().filter(l => l && l.id);
@@ -104,12 +119,27 @@ export function resolveTargets(np, frame, ctx) {
   if (al) return out(al, 'alias', `“${aliasKey}” (${al.length})`);
   if (np.pronoun === 'others') { const f = new Set(memory.focus); return out(visible.filter(l => !f.has(l.id)).map(l => l.id), 'others', 'the others'); }
   if (np.pronoun && !np.words.length) {
-    const f = memory.focus.filter(id => byId.has(id));
-    if (f.length) return out(f, 'memory', memory.own.focusLabel || 'what we talked about');
+    // (while planning, “it” after “select the tower, …” is the tower that part will select)
+    const f = (ctx.planFocus?.length ? ctx.planFocus : memory.focus).filter(id => byId.has(id));
+    if (f.length) return out(f, 'memory', (ctx.planFocus?.length && ctx.planSubject?.kind === 'objects' ? ctx.planSubject.label : memory.own.focusLabel) || 'what we talked about');
     if (sel.length) return out(sel, 'selection', `the ${sel.length} selected`);
     return out([], 'none', 'nothing (nothing was talked about or selected yet)');
   }
   if (np.selected && !np.words.length) return out(sel, 'selection', `the ${sel.length} selected`);
+  // “the copies”, “the new ones”: what the last step made (it is what we talk about now)
+  if (np.words.length && np.words.every(w => /^(copy|copies|duplicate|duplicates|clone|clones|instance|instances|new|ones|one)$/.test(w)) && np.words.some(w => !/^(new|ones|one)$/.test(w)) && memory.own.lastMade?.length) {
+    const f = memory.own.lastMade.filter(id => byId.has(id));
+    if (f.length) return out(f, 'memory', `the ${f.length} ${f.length === 1 ? 'copy' : 'copies'}`);
+  }
+  // “the first one”, “the last one” of what we talked about (in the order it was said), else of the selection
+  if (np.ordinal != null && !np.words.filter(w => !['one', 'ones', 'object', 'objects', 'thing', 'things', 'item', 'items', 'them'].includes(w)).length) {
+    const f = (ctx.planFocus?.length ? ctx.planFocus : memory.focus).filter(id => byId.has(id)), from = f.length ? f : sel;
+    if (from.length) {
+      const id = np.ordinal === -1 ? from[from.length - 1] : from[np.ordinal - 1];
+      if (!id) return out([], 'nomatch', `there is no #${np.ordinal} of the ${from.length}`);
+      return out([id], 'ordinal', byId.get(id)?.name || 'that one');
+    }
+  }
   if ((np.everything || np.all || np.scene) && !np.words.filter(w => !['object', 'thing', 'scene', 'layer', 'item'].includes(w)).length) {
     const pool = frame?.act === 'show' ? all : visible;
     return out(pool.map(l => l.id), 'all', `all ${pool.length} objects`);
@@ -219,7 +249,7 @@ export class Brain {
     const res = [];
     for (const s of this.skills.list()) {
       if (!s.match) continue;
-      if (s.acts && !s.acts.includes(frame.act) && !(s.kinds || []).includes(frame.kind) && !(s.anyAct)) continue;
+      if (s.acts && !s.acts.includes(frame.act) && !(frame.altActs || []).some(a => s.acts.includes(a)) && !(s.kinds || []).includes(frame.kind) && !(s.anyAct)) continue;
       let m;
       try { m = s.match(frame, ctx); } catch (e) { m = null; console.warn('agent: match of', s.id, 'failed', e); }
       if (m && m.score > 0) res.push({ skill: s, ...m });
@@ -231,12 +261,27 @@ export class Brain {
     const steps = [], thoughts = [];
     const mem = ctx.memory;
     ctx.parsed = parsed;      // the whole sentence, for skills that read past their own part
+    ctx.planSubject = null;   // what an earlier part of this sentence will leave behind (“… and make it golden”)
+    ctx.planFocus = null;     // the objects an earlier part will act on (“select the tower, make it red”)
+    ctx.planned = steps;
+    ctx._senses = new Map();
     for (const [i, f] of parsed.clauses.entries()) {
       ctx.frame = f; ctx.frameIndex = i; ctx._targets = new Map();
+      if (f.kind === 'redo') {
+        const r = this.planRedo(f, ctx, i);
+        thoughts.push(...r.thoughts); steps.push(...r.steps);
+        if (r.stop) break;
+        continue;
+      }
       if (f.kind === 'command' && f.negated && !['disable', 'stop', 'hide', 'delete'].includes(f.act)) {
         thoughts.push(`Part ${i + 1}: said with “not” — nothing to do.`);
         steps.push({ skill: this.skills.get('chat.say'), args: { text: 'Okay — I will leave that as it is.' }, frame: f, score: 1, why: 'negated' });
         continue;
+      }
+      // a part that only gives values to a step before it (“… and use the airy look with strength 1.5”)
+      if (steps.length && f.kind === 'command') {
+        const ab = this.absorbInto(steps, f, ctx);
+        if (ab) { thoughts.push(`Part ${i + 1} (“${f.text}”) adds to ${ab.step.skill.name}: ${ab.why}`); continue; }
       }
       const cands = this.candidates(f, ctx);
       const top = cands[0], second = cands[1];
@@ -257,8 +302,102 @@ export class Brain {
         break;
       }
       if (top.why) thoughts.push('  → ' + top.why);
+      for (const c of top.before || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why }); thoughts.push(`  first: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
       steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why });
+      for (const c of top.chain || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why }); thoughts.push(`  then: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
+      this.notePlanned(steps, ctx);
     }
+    return { steps, thoughts };
+  }
+
+  // the subject the steps planned so far leave behind, for the parts after them
+  notePlanned(steps, ctx) {
+    for (let k = steps.length - 1; k >= 0; k--) {
+      const nodeId = steps[k].args?.nodeId || null;
+      const kind = producedBy(steps[k].skill?.id, { nodeId });
+      if (!kind || kind === 'setting') continue;
+      const labels = { render: 'the picture made before', node: 'the node changed before', template: 'the Template', objects: steps[k].args?.targetLabel || 'the objects of the part before', light: 'the light', view: 'the view' };
+      ctx.planSubject = { kind, label: labels[kind] || kind, by: steps[k].skill.id, nodeId };
+      if (kind === 'objects' && steps[k].args?.ids?.length) ctx.planFocus = [...steps[k].args.ids];
+      return;
+    }
+  }
+
+  // a part that only adds values to a planned step: the step's skill decides (absorb), last step first
+  absorbInto(steps, f, ctx, opt = {}) {
+    for (let k = steps.length - 1; k >= 0; k--) {
+      const st = steps[k];
+      if (!st.skill) continue;
+      let r = null;
+      try { r = st.skill.absorb ? st.skill.absorb(f, st.args || {}, ctx, opt) : null; } catch (e) { console.warn('agent: absorb of', st.skill.id, 'failed', e); }
+      if (!r && opt.redo) r = this.retarget(st, f, ctx) || this.reparam(st, f);
+      if (r) { st.args = r.args; return { step: st, why: r.why || 'new values', index: k }; }
+    }
+    return null;
+  }
+  // “do the same for the tower”: a step that acted on objects acts on the newly named ones
+  retarget(st, f, ctx) {
+    if (!('ids' in (st.args || {})) || !f.target || pointsBack(f)) return null;
+    if (f.act && !['find', 'select', 'apply', st.act].includes(f.act)) return null;
+    const r = resolveTargets(f.target, f, ctx);
+    if (!r.ids.length) return null;
+    return { args: { ...st.args, ids: r.ids, targetLabel: r.label }, why: `now on ${r.label}` };
+  }
+  // a named value that is one of the step's parameters (“… with size 2048”)
+  reparam(st, f) {
+    const out = { ...st.args }, done = [];
+    for (const p of st.skill.params || []) {
+      const v = f.params?.[p.name];
+      if (!v) continue;
+      if (p.type === 'number' && v.num != null) { out[p.name] = v.num; done.push(`${p.label || p.name} ${v.num}`); }
+      else if ((p.type === 'select' || p.type === 'choice') && v.text) { const o = (p.options || []).find(x => String(x).toLowerCase() === v.text.toLowerCase()); if (o) { out[p.name] = o; done.push(`${p.label || p.name} ${o}`); } }
+      else if (p.type === 'text' && (v.text || v.num != null)) { out[p.name] = v.text ?? String(v.num); done.push(`${p.label || p.name} “${out[p.name]}”`); }
+    }
+    return done.length ? { args: out, why: done.join(', ') } : null;
+  }
+
+  // “do the same thing but change the look to airy”: the last request's steps again, each change given to the
+  // step it belongs to (or added as a step of its own)
+  planRedo(f, ctx, i) {
+    const base = ctx.memory.lastPlan, thoughts = [];
+    if (!base?.length) {
+      const last = ctx.memory.last;
+      if (last && this.skills.get(last.skill)) return { steps: [{ skill: this.skills.get(last.skill), args: { ...(last.args || {}) }, frame: f, score: 1.5, why: 'the last step again' }], thoughts: [`Part ${i + 1}: the last step again (${this.skills.get(last.skill).name}).`] };
+      return { steps: [{ skill: this.skills.get('chat.say'), args: { text: 'There is nothing to do again yet — tell me what to do first.' }, frame: f, score: 1 }], thoughts: [`Part ${i + 1}: asked to repeat, but nothing was done in this chat yet.`], stop: true };
+    }
+    const steps = base.map(b => ({ skill: this.skills.get(b.skill), args: JSON.parse(JSON.stringify(b.args || {})), act: b.act, frame: f, score: 1.5, why: 'from the last request', redo: true })).filter(x => x.skill);
+    thoughts.push(`Part ${i + 1}: the last request again — ${steps.map(x => x.skill.name).join(' → ')}${f.change ? `, changed: “${f.change}”` : ''}.`);
+    const undo = f.instead ? (base.undoIds || base.flatMap(b => b.undoIds || [])) : [];
+    if (f.instead && undo.length) { steps.unshift({ skill: this.skills.get('chat.undoSteps'), args: { ids: undo }, frame: f, score: 1.5, why: 'instead: the last change goes first' }); thoughts.push('  “instead”: I undo what the last request changed first.'); }
+    this.notePlanned(steps, ctx);
+    const touched = new Set(), added = new Set();
+    for (const c of f.changes || []) {
+      ctx.frame = c; ctx._targets = new Map();
+      // a change with no verb of its own (“… but airy”, “moody instead”) is applied to what is done again
+      if (!c.verb && (!c.act || c.act === 'find') && c.kind === 'command') { c.act = 'apply'; c.trace.push('… a change with no verb of its own: apply it to what is done again.'); }
+      const ab = this.absorbInto(steps, c, ctx, { redo: true });
+      if (ab) { touched.add(ab.step); thoughts.push(`  “${c.text}” → ${ab.step.skill.name}: ${ab.why}.`); continue; }
+      const cands = this.candidates(c, ctx), top = cands[0];
+      if (!top || top.score < 0.3) { thoughts.push(`  “${c.text}”: no step of the last request takes it, and no skill fits.`); steps.push({ skill: this.skills.get('help.unknown'), args: { frame: c }, frame: c, score: 0 }); continue; }
+      for (const b of top.before || []) { const sk = this.skills.get(b.skill); if (sk) steps.push({ skill: sk, args: b.args, frame: c, score: top.score }); }
+      const own = { skill: top.skill, args: top.args, frame: c, score: top.score, why: top.why, ask: top.ask };
+      steps.push(own); added.add(own);
+      for (const b of top.chain || []) { const sk = this.skills.get(b.skill); if (sk) steps.push({ skill: sk, args: b.args, frame: c, score: top.score }); }
+      thoughts.push(`  “${c.text}” → a step of its own: ${top.skill.name} ${top.score.toFixed(2)}.`);
+      this.notePlanned(steps, ctx);
+    }
+    // “airy instead”: only the grade changes, so the picture is not made again — the new look takes the old
+    // one's place on the same picture
+    const changed = [...touched, ...added];
+    if (f.instead && changed.length && changed.every(st => st.skill.id === 'render.enhance')) {
+      const drop = steps.filter(st => st.skill.id === 'render.passes' && !touched.has(st));
+      if (drop.length) {
+        for (const d of drop) steps.splice(steps.indexOf(d), 1);
+        for (const st of changed) { delete st.args.fresh; delete st.args.source; }
+        thoughts.push('  only the look changes: graded again from the same picture, not rendered again.');
+      }
+    }
+    ctx.frame = f;
     return { steps, thoughts };
   }
 
@@ -275,7 +414,12 @@ export class Brain {
     const parsed = this.understand(text);
     const understanding = [];
     if (parsed.corrections.length) understanding.push('Spelling: ' + parsed.corrections.map(c => `“${c.from}” → “${c.to}”`).join(', ') + '.');
-    parsed.clauses.forEach((f, i) => { understanding.push(`Part ${i + 1}: “${f.text}”`); f.trace.forEach(t => understanding.push('  ' + t)); });
+    const subj = subjectNow(ctx);
+    if (subj) understanding.push(`We were talking about ${describeSubject(subj)}.`);
+    parsed.clauses.forEach((f, i) => {
+      understanding.push(`Part ${i + 1}: “${f.text}”`); f.trace.forEach(t => understanding.push('  ' + t));
+      for (const c of f.changes || []) { understanding.push(`  change: “${c.text}”`); c.trace.forEach(t => understanding.push('    ' + t)); }
+    });
     if (!parsed.clauses.length) understanding.push('There was nothing to read.');
     const { steps, thoughts } = this.plan(parsed, ctx);
     return this.runSteps(steps, ctx, hooks, { understanding, brain: thoughts, t0, parsed });
@@ -315,12 +459,13 @@ export class Brain {
 
   async runSteps(steps, ctx, hooks, info) {
     const mem = ctx.memory;
-    const results = [], processing = [];
+    const results = [], processing = [], ran = [];
     let asked = null, focusMoved = false;
+    ctx.planFocus = null;      // running: “it” is what the steps really acted on
     for (const [i, st] of steps.entries()) {
       if (!st.skill) continue;
       // “select the house and the garage, then make them blue”: “them” is what the steps before it just acted on
-      if (focusMoved && st.frame?.target?.pronoun && !st.frame.target.words?.length && st.skill.match) {
+      if (focusMoved && refersBack(st.frame?.target) && st.skill.match) {
         ctx.frame = st.frame; ctx._targets = new Map();
         try { const m = st.skill.match(st.frame, ctx); if (m?.args) { st.args = m.args; if (m.ask) st.ask = m.ask; } } catch (e) { console.warn('agent: match again', e); }
       }
@@ -339,9 +484,23 @@ export class Brain {
         results.push({ skill: st.skill.id, name: st.skill.name, ok: r.ok !== false, ...r });
         processing.push(`${st.skill.name}: ${r.text || 'done'} (${r.ms} ms)`);
         if (r.verify) { const v = await r.verify(); processing.push(v === true ? '  checked: as asked.' : '  check: ' + v); }
-        if (r.focus?.length) { mem.focus = r.focus; mem.own.focusLabel = r.focusLabel || ''; focusMoved = true; }
-        if (r.undo) ctx.pushUndo(r.undo, st.skill.name);
+        if (r.focus?.length) { mem.focus = r.focus; mem.own.focusLabel = r.focusLabel || (/^(what we talked about|the \d+ selected|nothing)/.test(st.args?.targetLabel || '') ? '' : st.args?.targetLabel) || ''; focusMoved = true; }
+        // (what a step made, for “the copies” later)
+        if (r.focus?.length && /^object\.(duplicate|instance|array|add|create|import)/.test(st.skill?.id || '')) mem.own.lastMade = [...r.focus];
+        let undoId = null;
+        if (r.undo) undoId = ctx.pushUndo(r.undo, st.skill.name);
         if (st.skill.remember !== false && r.ok !== false) mem.last = { skill: st.skill.id, args: sanitizeArgs(st.args) };
+        // what “it” is from now on
+        // (a changed setting is kept on its own: “render it, set the exposure to 1, then make it golden” is the render)
+        const kind = r.ok !== false ? producedBy(st.skill.id, r) : null;
+        if (kind === 'setting') mem.own.lastSetting = { label: st.args?.label || '', controlId: st.args?.controlId || null, turn: mem.own.turns || 0 };
+        else if (kind) mem.subject = { kind, turn: mem.own.turns || 0, label: r.subjectLabel || r.image?.label || (kind === 'objects' ? r.focusLabel || st.args?.targetLabel || '' : ''), rid: r.image?.rid || null, nodeId: r.nodeId || null };
+        if (st.skill.remember !== false && r.ok !== false && !/^(help|info|chat)\./.test(st.skill.id)) {
+          const args = sanitizeArgs(r.replayArgs || st.args);
+          // an enhance of a render made earlier in this request reads the new render when done again
+          if (st.skill.id === 'render.enhance' && ran.some(x => x.rid)) delete args.source;
+          ran.push({ skill: st.skill.id, args, act: st.frame?.act || st.act || null, undoIds: undoId ? [undoId] : [], rid: r.image?.rid || null });
+        }
         hooks.step?.(i, { name: st.skill.name, state: r.ok === false ? 'error' : 'done', result: r });
         if (r.ask) { asked = r.ask; mem.own.pending = { skill: r.ask.skill || st.skill.id, args: r.ask.args || st.args, options: r.ask.options, slot: r.ask.slot, rest: [] }; break; }
       } catch (e) {
@@ -352,6 +511,8 @@ export class Brain {
         break;
       }
     }
+    // the request as done, for “do the same thing but …” (questions and plain replies leave the last one)
+    if (ran.length) { mem.own.lastPlan = ran.map(({ rid, ...x }) => x); processing.push(`Kept as the last request: ${ran.map(x => this.skills.get(x.skill)?.name || x.skill).join(' → ')}.`); }
     const ms = Math.round(performance.now() - (info.t0 || performance.now()));
     processing.push(`All in ${ms} ms.`);
     return { results, ask: asked, thoughts: { understanding: info.understanding || [], brain: info.brain || [], processing }, ms, parsed: info.parsed || null, steps };

@@ -10,9 +10,20 @@ import { wordFit, changeOf } from '../brain.js';
 import { contentWords } from '../language.js';
 import { describeNP } from '../parser.js';
 import { fmt, plural } from './registry.js';
+import { senseOf } from '../senses.js';
 
-const SET_ACTS = ['set', 'change', 'adjust', 'increase', 'decrease', 'enable', 'disable', 'toggle', 'switch', 'apply', 'make', 'press', 'run', 'start', 'stop', 'add', 'remove', 'use', 'reset', 'open', 'close', 'show', 'hide', 'check'];
+const SET_ACTS = ['set', 'change', 'adjust', 'paint', 'color', 'colour', 'increase', 'decrease', 'enable', 'disable', 'toggle', 'switch', 'apply', 'make', 'press', 'run', 'start', 'stop', 'add', 'remove', 'use', 'reset', 'open', 'close', 'show', 'hide', 'check'];
 
+// are all the words of a control's label in the sentence? (“set the LUT strength to 0.5”)
+// the changes a plain “make it …” with nothing named makes to the live view's Look
+const VIEW_CONCEPTS = new Set(['brightness', 'warmth', 'saturation', 'contrast', 'exposure']);
+// words that say only “the light” / “the colours” and not which control
+const GENERIC_SETTING_WORDS = new Set(['light', 'lighting', 'lights', 'colour', 'colours', 'color', 'colors', 'tone', 'tones', 'scene', 'view', 'viewport', 'everything', 'image', 'look', 'overall']);
+function labelSaid(ctl, frame) {
+  const t = String(frame.text || '').toLowerCase();
+  const ws = String(ctl.label || '').toLowerCase().replace(/\(.*?\)/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length > 1 && !L.STOP.has(w));
+  return ws.length > 0 && ws.every(w => new RegExp(`\\b${w}`).test(t));
+}
 // the words of a frame that name a setting
 function settingWords(frame) {
   const ws = [...(frame.target?.words || []), ...(frame.words || [])];
@@ -28,7 +39,8 @@ export const systemSkills = [
     params: [{ name: 'control', type: 'control', label: 'Control' }, { name: 'value', type: 'any', label: 'Value' }],
     match(frame, ctx) {
       const K = ctx.K, words = settingWords(frame);
-      if (!words.length && !frame.concepts.length) return null;
+      // (“make it brighter” with nothing else named: the live view's own Look)
+      if (!words.length && !frame.concepts.length && !frame.comparatives.some(c => VIEW_CONCEPTS.has(c.concept))) return null;
       const wantBool = ['enable', 'disable', 'toggle', 'switch', 'start', 'stop'].includes(frame.act) || frame.onoff != null;
       const wantPress = ['press', 'run', 'open', 'close'].includes(frame.act);
       const hasNum = frame.values.length > 0 || frame.factor != null || ['increase', 'decrease'].includes(frame.act) || frame.comparatives.some(c => c.act === 'adjust');
@@ -36,10 +48,33 @@ export const systemSkills = [
       const concepts = [...frame.concepts, ...frame.comparatives.map(c => c.concept).filter(Boolean)];
       let res = K.controlsFor(words, { concepts, kinds, phrase: frame.target?.text || '' });
       if (!res.length && kinds) res = K.controlsFor(words, { concepts });
-      if (!res.length) return null;
-      const top = res[0], ctl = top.ctl;
+      // a slider whose whole name is said wins over a switch that only shares a word (“turn on wet roads”)
+      else if (kinds && words.length && res.length && !labelSaid(res[0].ctl, frame)) {
+        const any = K.controlsFor(words, { concepts });
+        if (any.length && labelSaid(any[0].ctl, frame) && ['range', 'number', 'select', 'color'].includes(any[0].ctl.kind)) res = any;
+      }
+      let top = res[0] || null;
+      // “make the light warmer”: when the words only say “the light”, the change's own concept names the control (Warmth)
+      const cc = frame.comparatives.map(c => c.concept).filter(Boolean);
+      if (cc.length && (words.length ? words.every(w => GENERIC_SETTING_WORDS.has(w)) : cc.some(c => VIEW_CONCEPTS.has(c)))) {
+        const fit = K.scanControls().filter(c => (c.kind === 'range' || c.kind === 'number') && cc.includes(String(c.label || '').toLowerCase().trim()));
+        const named = fit.find(c => /^lk_/.test(c.id || '')) || fit[0];
+        if (named) top = { ctl: named, score: Math.max(6, top?.score || 0), cover: 1 };
+      }
+      if (!top) return null;
+      const ctl = top.ctl;
       let score = 0.55 + Math.min(1, top.score / 6) * 0.8 + top.cover * 0.3;
       if (res[1] && res[1].score > top.score * 0.92 && res[1].ctl.label !== ctl.label) score -= 0.15;
+      // a part about a Template node is the Template's; one about a picture the agent made (“make it golden”,
+      // “strength 1.5” after a render) is the picture's — a control only when its own name is said
+      const sn = senseOf(frame, ctx).sense;
+      if (sn === 'node') return null;
+      // (“set exposure to 1” names the control and a value: the control; “add some vignette” is the picture's)
+      if (sn === 'render' && !(labelSaid(ctl, frame) && (frame.values.length || frame.toText || frame.onoff != null))) score -= 0.7;
+      // (“make the house golden” names a scene object: its own skills, unless the control's whole name is said)
+      if (sn === 'objects' && !labelSaid(ctl, frame)) score -= 0.5;
+      // (“change the lamp colour to white” is the control; “paint it white” paints objects)
+      if (['paint', 'color', 'colour'].includes(frame.act) && !labelSaid(ctl, frame)) score -= 0.4;
       // what value
       const args = { controlId: ctl.id, label: ctl.label, where: K.where(ctl) };
       const v = frame.values[0];
@@ -60,14 +95,24 @@ export const systemSkills = [
         if (v && (v.mode === 'to' || (!v.mode && !['increase', 'decrease'].includes(frame.act) && !frame.comparatives.length && v.unit !== '%'))) {
           let n = v.num;
           if (v.unit === 'percent' || v.unit === '%') { if (hi != null && hi <= 10 && !/%/.test(ctl.label)) n = (lo ?? 0) + span * v.num / 100; }
+          // (“contrast to 0.2” on a slider that shows whole numbers −100…+100 or a %: a share, +20)
+          else if (!v.unit && Math.abs(n) < 1 && n !== 0 && !Number.isInteger(n) && hi != null && hi - (lo ?? 0) >= 50 && /^\s*[+−-]?\d+\s*%?\s*$/.test(K.shownOf?.(ctl)?.textContent || '')) { n = n * 100; args.how = `${v.num} read as ${fmt(n, 0)}`; }
           args.value = n;
+        } else if (!v && !frame.comparatives.length && (frame.onoff != null || frame.act === 'disable' || /^(turn on|switch on|enable|activate)$/.test(frame.verb || ''))) {
+          // a slider turned on or off (“turn on wet roads”): half way up when it is off, back to none when off
+          const on = frame.onoff ?? frame.act !== 'disable', none = lo != null && lo < 0 ? 0 : (lo ?? 0);
+          args.value = on ? (now > none ? now : none + ((hi ?? 100) - none) * 0.5) : none;
+          args.how = on ? (now > none ? 'already on' : 'on: half way') : 'off';
         } else if (frame.act === 'set' && !v && !frame.comparatives.length) {
           return { score: score - 0.25, args, ask: null, why: `${ctl.label}: no value given.` , need: 'value' };
         } else {
           const ch = changeOf(frame, { dir: frame.act === 'decrease' ? -1 : frame.comparatives[0]?.dir });
           if (ch.absolutePct != null) args.value = /%/.test(ctl.label) || (hi ?? 0) > 10 ? ch.absolutePct : (lo ?? 0) + span * ch.absolutePct / 100;
           else if (v && !v.unit && v.mode === 'by') args.value = now + v.num * (frame.act === 'decrease' ? -1 : 1);
+          // (a slider that goes below zero, Warmth −100…+100: a step along it, so “warmer” is warmer from any value)
+          else if (lo != null && lo < 0) args.value = now + span * (ch.factor - 1) * 0.5;
           else args.value = Math.abs(now) > 1e-6 ? now * ch.factor : (lo ?? 0) + span * (ch.factor - 1) * 0.5;
+          if (typeof args.value === 'number') args.value = Math.max(lo ?? -Infinity, Math.min(hi ?? Infinity, args.value));
           args.how = ch.how;
         }
       } else if (ctl.kind === 'button' || ctl.kind === 'tab') {
@@ -116,7 +161,7 @@ export const systemSkills = [
     },
   },
   {
-    id: 'settings.action', name: 'Run a shortcut action', cat: 'settings', acts: SET_ACTS.concat(['frame', 'go', 'play', 'undo', 'redo']),
+    id: 'settings.action', name: 'Run a shortcut action', cat: 'settings', acts: SET_ACTS.filter(a => !['paint', 'color', 'colour'].includes(a)).concat(['frame', 'go', 'play', 'undo', 'redo']),
     summary: 'Runs any action of the Shortcuts list by its name (the same as pressing its key).',
     params: [{ name: 'action', type: 'text', label: 'Action id' }],
     match(frame, ctx) {
@@ -447,11 +492,21 @@ export const systemSkills = [
     async run(args, ctx) { ctx.memory.own.facts.push(args.fact); return { text: `Noted: “${args.fact}”.` }; },
   },
   {
-    id: 'chat.undo', name: 'Undo', cat: 'chat', acts: ['undo', 'revert'],
+    id: 'chat.undo', name: 'Undo', cat: 'chat', acts: ['undo', 'revert', 'go', 'take', 'back'],
     summary: 'Undoes what the agent did last in this chat (each step can also be undone from its card).',
-    match(frame) { return frame.act === 'undo' || /^(undo|revert|go back|take it back|undo that)\b/i.test(frame.text) ? { score: 1.8, args: { n: frame.values[0]?.num || 1 }, sure: true } : null; },
+    match(frame) { return frame.act === 'undo' || /^(undo|revert)\b|^(go back|take (it|that|this) back|put (it|that) back)( (one|a|the last) (step|change))?( please)?\s*[.!]?$/i.test(frame.text) ? { score: 1.8, args: { n: frame.values[0]?.num || (frame.target?.raw || []).map(Number).find(x => Number.isInteger(x) && x > 0) || 1 }, sure: true } : null; },
     remember: false,
     async run(args, ctx) { const n = await ctx.undoLast(Math.max(1, Math.min(20, args.n || 1))); return { text: n ? `Undid ${plural(n, 'step')}.` : 'There is nothing of mine to undo.' }; },
+  },
+  {
+    // “… instead”: what the last request changed is undone before it is done again with the change
+    id: 'chat.undoSteps', name: 'Undo the last request', cat: 'chat', acts: [], remember: false,
+    summary: 'Undoes the changes of the last request first, when you say “… instead”.',
+    match() { return null; },
+    async run(args, ctx) {
+      const n = await ctx.undoIds?.(args.ids || []) || 0;
+      return { text: n ? `First undid the last request (${plural(n, 'change')}).` : 'The last request left nothing to undo.' };
+    },
   },
   {
     id: 'chat.repeat', name: 'Do it again', cat: 'chat', acts: ['repeat', 'continue'],

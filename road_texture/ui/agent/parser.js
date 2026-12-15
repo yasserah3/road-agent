@@ -7,6 +7,7 @@
 
 import * as L from './lexicon.js';
 import { tokenize, lemma, phraseAt } from './language.js';
+import { PARAM_WORDS, RENDER_NOUNS, NODE_NOUNS, LOOK_NOUNS, COMPLEMENT_ADJ, redoOf, npWords } from './domain.js';
 
 const PHRASAL = new Map(Object.entries(L.PHRASAL));
 const RELATIONS = new Map(Object.entries(L.RELATIONS));
@@ -28,9 +29,37 @@ const NOT_SPLIT_AFTER = new Set(['the', 'a', 'an', 'my', 'your', 'our', 'its', '
 const LOOK_LIKE = new Set(['like', 'as']);
 const NAMING = new Set(['called', 'named', 'titled', 'labelled', 'labeled']);
 
+// simple English said the way many people say it, put the way the rules read it: “more big” → “bigger”,
+// “more stronger” → “stronger”, “enhance node change to airy” → “change the enhance node to airy”,
+// “i don't like it, make it cinematic” → “make it cinematic”
+const MORE_ADJ = { big: 'bigger', small: 'smaller', high: 'higher', tall: 'taller', large: 'larger', wide: 'wider', long: 'longer', low: 'lower', short: 'shorter', bright: 'brighter', dark: 'darker', warm: 'warmer', cold: 'colder', cool: 'cooler', strong: 'stronger', weak: 'weaker', soft: 'softer', sharp: 'sharper', close: 'closer', near: 'nearer', far: 'further', fast: 'faster', slow: 'slower', thick: 'thicker', thin: 'thinner', heavy: 'heavier', dim: 'dimmer', light: 'lighter', deep: 'deeper', rich: 'richer', glossy: 'glossier', shiny: 'shinier', rough: 'rougher', smooth: 'smoother', clear: 'clearer', crisp: 'crisper' };
+const LESS_ADJ = { big: 'smaller', high: 'lower', tall: 'shorter', large: 'smaller', wide: 'narrower', long: 'shorter', bright: 'darker', dark: 'brighter', warm: 'cooler', strong: 'weaker' };
+const ER_WORDS = new Set(Object.values(MORE_ADJ).concat(['narrower', 'better', 'worse', 'nicer', 'prettier']));
+export function plainEnglish(text) {
+  let t = String(text || ''), notes = [];
+  const sub = (rx, fn) => { t = t.replace(rx, (...m) => { const to = typeof fn === 'function' ? fn(...m) : fn; if (to !== m[0]) notes.push({ from: m[0].trim(), to: String(to).trim() || '(left out)' }); return to; }); };
+  // a feeling before the request (“i don't like it, make it …”, “hmm ok,”) says nothing to do
+  sub(/^\s*(?:(?:hmm+|ok(?:ay)?|well|oh|so|ah)[,.!]?\s+)*(?:i\s+(?:do\s+not|don'?t|dont)\s+(?:like|love|want)\s+(?:it|this|that|the\s+\w+)|(?:it|this|that)\s+(?:is|looks)\s+(?:not\s+good|bad|ugly|wrong|not\s+right))\s*[,.!;:-]*\s*(?:so\s+|but\s+|please\s+)?(?=\w)/i, '');
+  // “more stronger” → “stronger” (said twice)
+  sub(/\b(more|much more)\s+([a-z]+er)\b/gi, (m, a, w) => ER_WORDS.has(w.toLowerCase()) ? w : m);
+  // “more big” → “bigger”, “less big” → “smaller” (not “more light” about a scene: “add more light”)
+  sub(/\b(more|less)\s+([a-z]+)\b/gi, (m, a, w, off, all) => {
+    const lw = w.toLowerCase(), more = a.toLowerCase() === 'more';
+    if (lw === 'light' && !/\b(it|them|this|that|picture|render|image|screenshot)\s*$/i.test(all.slice(0, off))) return m;
+    const to = more ? MORE_ADJ[lw] : LESS_ADJ[lw];
+    // (not before a noun: “more light bulbs”, “more big trees” stay)
+    return to && !/^\s+(?:trees?|bulbs?|lamps?|buildings?|houses?|copies|objects?)\b/i.test(all.slice(off + m.length)) ? to : m;
+  });
+  // “enhance node change to airy”, “look node set to golden”: the node named first, then the verb
+  sub(/^\s*(?:the\s+)?([a-z]+(?:\s+[a-z]+)?)\s+(node|nodes)\s+(change|set|make|switch|turn)\s+(?:it\s+|its\s+\w+\s+)?(to|into)\s+/i, (m, n, nd, v, to) => `${v} the ${n} ${nd} ${to} `);
+  return { text: t, notes };
+}
+
 export function parse(text, ctx = {}) {
   const vocab = ctx.vocab, known = w => !!vocab?.has(w) || !!L.VERBS[w];
   const corrections = [];
+  const said = text;
+  { const pe = plainEnglish(text); if (pe.notes.length) { text = pe.text; for (const n of pe.notes) corrections.push(n); } }
   const fix = w => {
     if (!vocab || vocab.has(w) || L.VERBS[w] || L.IRREGULAR[w] || L.UNITS[w] || L.STOP.has(w) || ctx.isName?.(w)) return null;
     const lem0 = lemma(w, known);
@@ -44,7 +73,13 @@ export function parse(text, ctx = {}) {
   for (const t of tokens) if (t.kind === 'word') t.lem = lemma(t.w, known);
   const clauses = splitClauses(tokens).map(c => readClause(c, ctx)).filter(f => f.kind !== 'empty');
   shareTargets(clauses);
-  return { text, tokens, clauses, corrections };
+  // a part that asks to do the last thing again reads its change as parts of their own ("… but change the look to airy")
+  for (const f of clauses) if (f.kind === 'redo' && f.change) {
+    const sub = parse(f.change, { ...ctx, depth: (ctx.depth || 0) + 1 });
+    f.changes = (ctx.depth || 0) < 2 ? sub.clauses : [];
+    corrections.push(...sub.corrections);
+  }
+  return { text: said, read: text, tokens, clauses, corrections };
 }
 
 // ------------------------------------------------------------------ clauses
@@ -64,6 +99,7 @@ function isVerbAt(toks, i) {
   return !!n && (n.kind === 'num' || n.kind === 'quote' || n.kind === 'word' && THING_START.has(n.w));
 }
 
+const SEQ_LEAD = new Set(['first', 'firstly', 'finally', 'lastly', 'afterwards', 'afterward', 'second', 'secondly', 'third', 'thirdly']);
 function splitClauses(tokens) {
   const out = [];
   let cur = [];
@@ -71,6 +107,24 @@ function splitClauses(tokens) {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.kind === 'punct' && /[.;!?]/.test(t.w)) { if (t.w === '?') cur.push(t); push(); continue; }
+    // “first select the garage, then …”, “finally render it”: a word that only says the order, before a verb
+    if (t.kind === 'word' && SEQ_LEAD.has(t.w) && !cur.some(x => x.kind === 'word' && !['and', 'then', 'now', 'please'].includes(x.w))) {
+      let j = i + 1;
+      if (t.w === 'first' && tokens[j]?.w === 'of' && tokens[j + 1]?.w === 'all') j += 2;
+      if (tokens[j]?.kind === 'punct' && tokens[j].w === ',') j++;
+      if (isVerbAt(tokens, j)) { i = j - 1; continue; }
+    }
+    // "do the same but …": the rest is the change, kept in one part
+    if (cur.length === 0 && redoOf(tokens.slice(i).map(x => x.t).join(' ').split(/\s*(?:\bthen\b|;|\.(?!\d))\s*/)[0])) {
+      let j = i;
+      while (j < tokens.length && !(tokens[j].kind === 'punct' && /[.;!?]/.test(tokens[j].w)) && !(tokens[j].kind === 'word' && tokens[j].w === 'then' && j > i)) j++;
+      cur = tokens.slice(i, j); push(); i = j - 1; continue;
+    }
+    // "make the garage glossy and the house red": the verb left out after "and" is copied into the new part
+    if ((t.kind === 'word' && t.w === 'and') || (t.kind === 'punct' && t.w === ',')) {
+      const verb = gapVerb(cur, tokens, i + 1);
+      if (verb) { push(); cur = verb.map(x => ({ ...x, copied: true })); continue; }
+    }
     // "then"/"next" start a new part, except as a word of the sentence: "the next training", "what comes next?"
     if (t.kind === 'word' && SPLIT_WORDS.has(t.w) && cur.length && !NOT_SPLIT_AFTER.has(cur[cur.length - 1].w) && tokens[i + 1] && tokens[i + 1].kind !== 'punct' && !(t.w === 'next' && tokens[i + 1].w === 'to')) { push(); continue; }
     if (t.kind === 'word' && t.w === 'after' && tokens[i + 1]?.w === 'that') { push(); i++; continue; }
@@ -83,6 +137,39 @@ function splitClauses(tokens) {
   }
   push();
   return out;
+}
+
+// a word that is a value after a thing: a colour, a number, a finish, a comparative, on/off, "to …" / "by …"
+const VALUE_ADJ = new Set(['glossy', 'shiny', 'matte', 'rough', 'smooth', 'metallic', 'chrome', 'glass', 'transparent', 'translucent', 'opaque', 'visible', 'hidden', 'invisible', 'on', 'off', 'golden', 'wooden', 'satin', 'polished']);
+function isValueAt(toks, k) {
+  const x = toks[k];
+  if (!x) return false;
+  if (x.kind === 'num' || x.kind === 'hex') return true;
+  if (x.kind !== 'word') return false;
+  if ((x.w === 'to' || x.w === 'by') && toks[k + 1] && (toks[k + 1].kind === 'num' || toks[k + 1].kind === 'word' && !['the', 'a', 'an'].includes(toks[k + 1].w))) return true;
+  return VALUE_ADJ.has(x.w) || COLORS.has(x.w) || COMPARATIVE_PHRASES.has(x.w);
+}
+// the verb tokens to copy into the part after "and" when that part is "[the] thing value" and the part before
+// was "verb [the] thing value"; null when the verb is not left out
+function gapVerb(cur, toks, j) {
+  let v = 0;
+  while (cur[v] && cur[v].kind === 'word' && ['please', 'now', 'also', 'and', 'then', 'just'].includes(cur[v].w)) v++;
+  if (!isVerbAt(cur, v) && !(cur[v] && cur[v].kind === 'word' && (L.VERBS[cur[v].lem] || L.VERBS[cur[v].w]))) return null;
+  const ph = phraseAt(cur, v, PHRASAL);
+  const vlen = ph && ph.len <= 2 ? ph.len : 1;
+  // before "and": a thing then a value
+  let k = v + vlen, thing = false;
+  while (cur[k] && cur[k].kind === 'word' && ['the', 'a', 'an', 'my', 'this', 'that', 'these', 'those', 'all'].includes(cur[k].w)) k++;
+  while (cur[k] && cur[k].kind === 'word' && !isValueAt(cur, k) && !L.STOP.has(cur[k].w) || cur[k]?.kind === 'word' && ['it', 'them'].includes(cur[k].w)) { thing = true; k++; }
+  if (!thing || !cur.slice(k).some((_, q) => isValueAt(cur, k + q))) return null;
+  // after "and": [the] 1-3 words then a value, then the end or another "and"
+  let m = j, det = false;
+  while (toks[m] && toks[m].kind === 'word' && ['the', 'a', 'an', 'my', 'this', 'that', 'these', 'those', 'all', 'its'].includes(toks[m].w)) { m++; det = true; }
+  let n = 0;
+  while (toks[m] && toks[m].kind === 'word' && !isValueAt(toks, m) && !L.STOP.has(toks[m].w) && !isVerbAt(toks, m) && n < 4) { m++; n++; }
+  if (!n || !isValueAt(toks, m)) return null;
+  if (!det && n === 1 && COLORS.has(toks[m - 1].w)) return null;
+  return cur.slice(v, v + vlen);
 }
 
 // a clause that needs a target and has none takes the next clause's ("scale and rotate it")
@@ -102,11 +189,15 @@ function readClause(toks, ctx) {
     target: null, object2: null, relation: null, attribute: null,
     values: [], value: null, mode: null, factor: null, amount: null, count: null, coords: null,
     dir: null, axis: null, spin: null, color: null, colorWord: null, kelvin: null, time: null, onoff: null, name: null, quote: null,
-    comparatives: [], superlative: null, concepts: [], words: [], lookLike: false, text: toks.map(t => t.t).join(' '), trace: [], tokens: toks,
+    comparatives: [], superlative: null, concepts: [], words: [], lookLike: false, params: {}, text: toks.map(t => t.t).join(' '), trace: [], tokens: toks,
   };
   if (!toks.some(t => t.kind !== 'punct')) { f.kind = 'empty'; return f; }
   const whole = toks.filter(t => t.kind !== 'punct' || t.w === '?').map(t => t.w).join(' ').replace(/ \?$/, '').trim();
   if (toks.some(t => t.w === '?')) f.question = true;
+
+  // "do the same thing but …", "again with …", "airy instead": the last request again, with a change
+  const redo = redoOf(toks.filter(t => !t.copied).map(t => t.t).join(' '));
+  if (redo) { f.kind = 'redo'; f.change = redo.change; f.instead = !!redo.instead; f.changes = []; f.trace.push(`Do the last request again${redo.change ? `, changed: “${redo.change}”` : ''}.`); return f; }
 
   // short replies first
   const bare = whole.replace(/[!.]+$/, '').replace(/\b(please|thanks?|thank you)\b/g, '').trim();
@@ -180,6 +271,7 @@ function readClause(toks, ctx) {
 
   // the rest: slots and noun phrases
   readSlots(toks, i, f, ctx);
+  readParams(toks, f);
   refineAct(f);
   if (!f.act && f.kind === 'command') {
     if (f.comparatives.length) { f.act = f.comparatives[0].act; f.trace.push(`No verb; “${f.comparatives[0].word}” asks to ${f.act}.`); }
@@ -259,6 +351,8 @@ function readSlots(toks, start, f, ctx) {
       const v = L.FACTORS[w];
       if (w === 'half' && toks[i + 1]?.w === 'a' && L.UNITS[toks[i + 2]?.w]) { f.value = { num: 0.5 * L.UNITS[toks[i + 2].w][1], unit: L.UNITS[toks[i + 2].w][0], raw: 'half a ' + toks[i + 2].w }; f.values.push(f.value); i += 2; continue; }
       if (w === 'third' && toks[i - 1]?.kind === 'num') { continue; }
+      // (“duplicate the tower twice”: how many copies)
+      if (['duplicate', 'repeat', 'instance', 'copy'].includes(f.act) && ['twice', 'thrice', 'double', 'triple'].includes(w)) { f.count = v; f.trace.push(`How many: ${v} (“${w}”).`); continue; }
       f.factor = v; f.trace.push(`A factor: ×${+v.toFixed(3)} (“${w}”).`);
       if (toks[i + 1]?.w === 'as') { i++; while (toks[i + 1] && ['big', 'large', 'small', 'tall', 'wide', 'long', 'high', 'bright', 'strong', 'much', 'many', 'as'].includes(toks[i + 1].w)) i++; }
       if (toks[i + 1]?.w === 'the' && ['size', 'height', 'width', 'scale', 'length'].includes(toks[i + 2]?.w)) i += 2;
@@ -363,6 +457,12 @@ function readSlots(toks, start, f, ctx) {
     const cc = phraseAt(toks, i, CONCEPT_PHRASES, 3);
     if (cc) { if (!f.concepts.includes(cc.value)) f.concepts.push(cc.value); }
     if (w === 'ones' || w === 'one') { if (!np.words.length && !np.pronoun) np.pronoun = 'one'; continue; }
+    // “make it glossy”: after “it” a word that says how it is describes it (kept as a word of the clause)
+    if (np.pronoun && !np.words.length && (COMPLEMENT_ADJ.has(w) || COMPLEMENT_ADJ.has(lem)) && !['these', 'those'].includes(np.det)) {
+      f.words.push(lem); (f.complement ||= []).push(lem);
+      if (!f.trace.some(x => x.startsWith('How it should be'))) f.trace.push(`How it should be: “${t.t}”.`);
+      continue;
+    }
     np.words.push(lem); np.raw.push(t.t);
     if (!np.head || !ATTRIBUTES.has(lem)) np.head = lem;
     f.words.push(lem);
@@ -438,11 +538,80 @@ function readNumber(toks, i, f, { afterTo, afterBy, np }) {
   return j - 1;
 }
 
+// named parameters: "strength 1.5", "with a strength of 150 %", "1.5 strength", "the look to airy", "airy look",
+// "size 4k", "the prompt to 'make it red'" -> f.params[key] = {num, unit, raw} | {words, text} | {text (quoted)}
+const PARAM_JOIN = new Set(['of', 'to', 'at', '=', ':', 'is', 'be', 'equal', 'equals', 'as', 'around', 'about', 'approximately', 'roughly', 'set']);
+const PARAM_END = new Set(['and', 'then', 'with', 'using', 'for', 'on', 'in', 'at', 'by', 'but', 'please', 'instead', 'node', 'nodes', 'template']);
+function readParams(toks, f) {
+  const P = {};
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.kind !== 'word') continue;
+    const key = PARAM_WORDS[t.w] || PARAM_WORDS[t.lem];
+    if (!key || P[key]) continue;
+    // the clause's own verb is not a value's name (“grade the picture …”, “filter the chairs”)
+    if ((t.w === f.verb || t.lem === f.verb) && toks.slice(0, i).every(x => x.kind !== 'word' || L.STOP.has(x.w))) continue;
+    let j = i + 1;
+    while (toks[j] && toks[j].kind === 'word' && (PARAM_JOIN.has(toks[j].w) || ['a', 'an', 'the'].includes(toks[j].w))) j++;
+    let v = toks[j];
+    // "<param> of the <thing> to <value>": "of" names whose it is, the value comes after "to"
+    if (toks[i + 1]?.w === 'of' && v && v.kind !== 'num' && v.kind !== 'quote') {
+      const q = toks.findIndex((x, n) => n > j && x.kind === 'word' && x.w === 'to');
+      if (q < 0 || !toks[q + 1]) continue;
+      j = q + 1; while (toks[j] && toks[j].kind === 'word' && ['a', 'an', 'the'].includes(toks[j].w)) j++;
+      v = toks[j];
+      if (!v) continue;
+    }
+    if (v?.kind === 'num') {
+      const u = toks[j + 1], unit = u && (u.kind === 'word' || u.kind === 'sym') && L.UNITS[u.w] && !(u.w === 'in' && !u.glued) ? u.w : null;
+      const val = { num: v.v, unit, raw: v.t + (unit ? (u.glued ? '' : ' ') + u.t : ''), word: t.w };
+      // a look is named, not counted: “the vintage look at 50 %” is how strong it is
+      if (key !== 'look') { P[key] = val; continue; }
+      if (!P.strength) P.strength = { ...val, word: 'strength' };
+    }
+    if (v?.kind === 'quote') { P[key] = { text: v.v, word: t.w, quoted: true }; continue; }
+    if (j > i + 1 && v?.kind === 'word') {
+      const ws = [];
+      let k = j;
+      while (toks[k] && toks[k].kind === 'word' && !PARAM_END.has(toks[k].w) && !(PARAM_WORDS[toks[k].w] && ws.length) && ws.length < 5) { ws.push(toks[k]); k++; }
+      if (ws.length && !ws.every(x => L.STOP.has(x.w))) { P[key] = { words: ws.map(x => x.w), text: ws.map(x => x.t).join(' '), word: t.w }; continue; }
+    }
+    // a number just before: "1.5 strength", "4k resolution"
+    let b = i - 1;
+    if (v?.kind === 'num' && key === 'look') b = -1;
+    if (toks[b] && toks[b].kind === 'word' && L.UNITS[toks[b].w] && toks[b - 1]?.kind === 'num') b--;
+    if (toks[b]?.kind === 'num' && !(key === 'count' || key === 'times')) { P[key] = { num: toks[b].v, unit: toks[b + 1] !== t ? toks[b + 1].w : null, raw: toks.slice(b, i).map(x => x.t).join(''), word: t.w, before: true }; continue; }
+    // words just before a look word: "airy look", "a golden hour style"
+    if (key === 'look') {
+      const ws = [];
+      let k = i - 1;
+      while (toks[k] && toks[k].kind === 'word' && !L.STOP.has(toks[k].w) && !PARAM_WORDS[toks[k].w] && !PARAM_END.has(toks[k].w) && !L.VERBS[toks[k].w] && !L.VERBS[toks[k].lem]
+        && !COMPARATIVE_PHRASES.has(toks[k].w) && !/ing$/.test(toks[k].w) && ws.length < 3) { ws.unshift(toks[k]); k--; }
+      if (ws.length) P[key] = { words: ws.map(x => x.w), text: ws.map(x => x.t).join(' '), word: t.w, before: true };
+    }
+  }
+  f.params = P;
+  const keys = Object.keys(P);
+  if (keys.length) f.trace.push('Named values: ' + keys.map(k => `${k} = ${P[k].raw ?? P[k].text}`).join(', ') + '.');
+}
+
+// does a frame name a thing that is not the scene's light (a picture, a node, a look)? then a time word is its value
+function namesNotLight(f) {
+  const ws = [...npWords(f.target), ...npWords(f.object2), ...f.words];
+  return ws.some(w => RENDER_NOUNS.has(w) || NODE_NOUNS.has(w) || LOOK_NOUNS.has(w));
+}
+
 // the act made exact from the words around it ("make it red" -> paint, "make 3 copies" -> duplicate)
 function refineAct(f) {
+  // “turn it black and white”, “turn the house red”: “turn” with no angle and no direction is “make”
+  if (f.act === 'rotate' && f.verb === 'turn' && !f.values.some(v => v.unit === 'angle') && !f.spin && !f.dir && !/\b(around|round|left|right|over|away|back|into)\b/.test(f.text || '')
+    && (f.color || f.complement || f.time || /\b(black and white|b ?& ?w|monochrome|gr[ae]yscale|sepia)\b/.test(f.text || ''))) {
+    f.act = 'make'; f.trace.push('… “turn it …” with no angle: make it so.');
+  }
   const a = f.act;
   if (a === 'make' || a === 'change' || a === 'set' || a === 'apply' || a === 'turn' || a === 'switch') {
-    if (f.time && (a !== 'set' || !f.target || f.concepts.includes('time') || f.concepts.includes('light') || f.concepts.includes('sun') || f.lookLike)) { f.act = 'time'; f.trace.push('… so it changes the time of day.'); return; }
+    if (f.time && namesNotLight(f)) { f.trace.push(`“${f.time.word}” is the value for ${describeNP(f.target)}, not the time of day.`); }
+    else if (f.time && (a !== 'set' || !f.target || f.concepts.includes('time') || f.concepts.includes('light') || f.concepts.includes('sun') || f.lookLike)) { f.altActs = [a]; f.act = 'time'; f.trace.push('… so it changes the time of day.'); return; }
     if (a === 'make' && f.count && (f.words.some(w => ['copy', 'duplicate', 'clone', 'instance'].includes(w)) || /^(cop|dup|clon|inst)/.test(f.countNoun || ''))) { f.act = /^inst/.test(f.countNoun || '') ? 'instance' : 'duplicate'; return; }
     if (a === 'make' && f.factor && f.target) { f.act = 'scale'; f.trace.push('… a factor, so it scales.'); return; }
     if (a === 'make' && f.comparatives.length) { f.act = f.comparatives[0].act; f.trace.push(`… “make … ${f.comparatives[0].word}” → ${f.act}.`); return; }
@@ -455,7 +624,8 @@ function refineAct(f) {
     if (a === 'set' && f.values.length === 0 && f.onoff != null) { f.act = f.onoff ? 'enable' : 'disable'; return; }
   }
   if (a === 'add') {
-    if (f.time) { f.act = 'time'; return; }
+    // (“add a prompt node that says render at night”: the time is the node's words)
+    if (f.time && !f.words.some(w => /^(node|nodes|template|prompt|prompts)$/.test(w))) { f.act = 'time'; return; }
     if (f.concepts.some(c => ['sun', 'light', 'shadow', 'fog', 'bloom', 'weather', 'dof', 'vignette', 'grain'].includes(c)) && !f.count) { f.act = 'enable'; f.trace.push('… “add” a light or an effect: switch it on.'); return; }
     if (f.values.some(v => v.mode !== 'to')) { f.act = 'increase'; return; }
     if (f.object2 && f.relation === 'inside' && /group/.test(f.object2.text)) { f.act = 'group'; return; }

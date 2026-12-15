@@ -4,6 +4,7 @@
 import { Vocabulary } from './language.js';
 import { COMMON_ENGLISH } from './english.js';
 import * as L from './lexicon.js';
+import { DOMAIN_VOCAB } from './domain.js';
 
 export function baseVocabulary() {
   const V = new Vocabulary();
@@ -17,5 +18,6 @@ export function baseVocabulary() {
   for (const ws of Object.values(L.CONCEPTS)) ws.forEach(w => V.addText(w, 3, 'concepts'));
   for (const ws of Object.values(L.TYPE_WORDS)) ws.forEach(w => V.addText(w, 3, 'types'));
   L.FRAMING.forEach(w => V.addText(w, 1, 'lexicon'));
+  DOMAIN_VOCAB.forEach(w => V.addText(w, 3, 'domain'));
   return V;
 }

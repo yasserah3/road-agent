@@ -17,6 +17,7 @@ export const CATEGORIES = [
   { id: 'analysis', name: 'Analysis', color: '#f97316', icon: '⌁' },
   { id: 'training', name: 'Training', color: '#2dd4bf', icon: '✦' },
   { id: 'knowledge', name: 'Knowledge', color: '#22d3ee', icon: '?' },
+  { id: 'template', name: 'Template', color: '#818cf8', icon: '⧉' },
   { id: 'prompts', name: 'Prompts', color: '#c084fc', icon: '✎' },
   { id: 'variables', name: 'Variables', color: '#4ade80', icon: 'x' },
   { id: 'logic', name: 'Logic & math', color: '#e879f9', icon: '∑' },

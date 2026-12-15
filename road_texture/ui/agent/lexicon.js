@@ -28,6 +28,8 @@ export const VERBS = {
   increase: 'increase', raises: 'increase', boost: 'increase', add: 'add', strengthen: 'increase', intensify: 'increase', brighten: 'brighten', warm: 'warm', heat: 'warm',
   decrease: 'decrease', reduce: 'decrease', lessen: 'decrease', weaken: 'decrease', diminish: 'decrease', cut: 'decrease', dim: 'darken', darken: 'darken', cool: 'cool', soften: 'soften', sharpen: 'sharpen', blur: 'blur',
   enable: 'enable', activate: 'enable', start: 'start', switch: 'switch', toggle: 'toggle', disable: 'disable', deactivate: 'disable', stop: 'stop', pause: 'stop', end: 'stop', quit: 'stop', exit: 'stop', resume: 'start', play: 'play', run: 'run', execute: 'run', launch: 'run', trigger: 'run', press: 'press', click: 'press', tick: 'enable', untick: 'disable', check: 'check',
+  // the Template's wires
+  connect: 'connect', wire: 'connect', link: 'connect', plug: 'connect', disconnect: 'disconnect', unwire: 'disconnect', unlink: 'disconnect', unplug: 'disconnect', detach: 'disconnect',
   reset: 'reset', restore: 'restore', revert: 'undo', undo: 'undo', redo: 'redo', recover: 'restore', bring_back: 'restore',
   // making things
   create: 'create', generate: 'generate', build: 'create', produce: 'create', construct: 'create', design: 'create', paint: 'paint', color: 'paint', colour: 'paint', tint: 'paint', texture: 'paint', spawn: 'create', insert: 'add', import: 'import', load: 'open', open: 'open', close: 'close', save: 'save', store: 'store', remember: 'store', keep: 'store', export: 'export', download: 'export', upload: 'import',
@@ -44,7 +46,7 @@ export const PHRASAL = {
   'turn on': 'enable', 'turn off': 'disable', 'switch on': 'enable', 'switch off': 'disable', 'shut off': 'disable', 'shut down': 'disable', 'power on': 'enable', 'power off': 'disable',
   'turn up': 'increase', 'turn down': 'decrease', 'crank up': 'increase', 'dial up': 'increase', 'dial down': 'decrease', 'tone down': 'decrease', 'ramp up': 'increase', 'bump up': 'increase', 'scale up': 'grow', 'scale down': 'shrink', 'size up': 'grow', 'size down': 'shrink',
   'turn around': 'turnaround', 'spin around': 'turnaround', 'flip over': 'mirror', 'bring back': 'restore', 'put back': 'restore', 'get rid': 'delete', 'get rid of': 'delete', 'take away': 'delete', 'take out': 'delete', 'throw away': 'delete',
-  'pick up': 'select', 'look at': 'frame', 'zoom in': 'zoomin', 'zoom out': 'zoomout', 'go to': 'go', 'move to': 'place', 'set up': 'set', 'line up': 'arrange', 'clean up': 'cleanup', 'tidy up': 'cleanup',
+  'hook up': 'connect', 'plug in': 'connect', 'pick up': 'select', 'look at': 'frame', 'zoom in': 'zoomin', 'zoom out': 'zoomout', 'go to': 'go', 'move to': 'place', 'set up': 'set', 'line up': 'arrange', 'clean up': 'cleanup', 'tidy up': 'cleanup',
   'take a screenshot': 'capture', 'take a picture': 'capture', 'take a photo': 'capture', 'take a render': 'render', 'make a render': 'render', 'show me': 'show_me', 'tell me': 'tell', 'find out': 'find', 'figure out': 'analyze', 'work out': 'analyze', 'carry on': 'continue', 'go on': 'continue', 'go ahead': 'continue', 'never mind': 'cancel', 'forget it': 'cancel', 'calm down': 'decrease',
 };
 

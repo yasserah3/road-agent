@@ -292,7 +292,7 @@ export function applySteps(img, steps, passes = {}, strength = 1) {
   for (const [op, ...a] of steps) {
     switch (op) {
       case 'levels': out = levels(out, a[0] || {}); log.push('levels (auto)'); break;
-      case 'curves': { const c = a[0] || {}; out = curves(out, { s: (c.s || 0) * k, lift: (c.lift || 0) * k, roll: (c.roll || 0) * k }); log.push(`curves S ${(c.s || 0) * k}`); break; }
+      case 'curves': { const c = a[0] || {}; out = curves(out, { s: (c.s || 0) * k, lift: (c.lift || 0) * k, roll: (c.roll || 0) * k }); log.push(['curves', c.s ? `S ${+((c.s || 0) * k).toFixed(3)}` : '', c.lift ? `shadows ${c.lift * k > 0 ? '+' : ''}${+(c.lift * k).toFixed(3)}` : '', c.roll ? `highlights ${c.roll * k > 0 ? '−' : '+'}${+Math.abs(c.roll * k).toFixed(3)}` : ''].filter(Boolean).join(' ')); break; }
       case 'exposure': out = exposure(out, a[0] * k); log.push(`exposure ${a[0] * k > 0 ? '+' : ''}${(a[0] * k).toFixed(2)} EV`); break;
       case 'contrast': out = contrast(out, a[0] * k); log.push(`contrast ${(a[0] * k).toFixed(2)}`); break;
       case 'saturation': out = saturation(out, a[0] * k); log.push(`saturation ${(a[0] * k).toFixed(2)}`); break;

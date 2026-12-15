@@ -1,6 +1,6 @@
 // The Agent tab (entry). It starts the first time the tab opens: the knowledge reads the program (every
 // control, command, manual page, the code index, the projects and the open scene), the skills are put
-// together, and the brain answers. window.rtaAgent: {ask(text), open(), knowledge, skills, brain}.
+// together, and the brain answers. window.rtaAgent: {ask(text), plan(text), open(), knowledge, skills, brain}.
 
 import * as THREE from 'three';
 import { Knowledge } from './knowledge.js';
@@ -11,6 +11,7 @@ import { systemSkills } from './skills/system.js';
 import { renderSkills } from './skills/render.js';
 import { materialSkills } from './skills/materials.js';
 import { trainingSkills } from './skills/training.js';
+import { templateSkills } from './skills/template.js';
 import { Brain } from './brain.js';
 import { mountAgent } from './ui.js';
 
@@ -20,7 +21,7 @@ document.head.append(link);
 
 const K = new Knowledge();
 K.THREE = THREE;
-const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...systemSkills);
+const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...templateSkills, ...systemSkills);
 const brain = new Brain({ K, skills });
 let ui = null, starting = null;
 
@@ -52,5 +53,7 @@ addEventListener('agent-tab', e => {
 window.rtaAgent = {
   async open() { document.querySelector('.tabs[role="tablist"] .tab[data-tab="agent"]')?.click(); return start(); },
   async ask(text) { const u = await start(); return u.send(text); },
+  // what a sentence would do in the open chat, without doing it
+  async plan(text) { const u = await start(); return u.plan(text); },
   get knowledge() { return K; }, get skills() { return skills; }, get brain() { return brain; }, get ui() { return ui; },
 };

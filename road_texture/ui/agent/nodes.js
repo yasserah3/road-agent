@@ -143,13 +143,19 @@ function skillType(s) {
     } };
 }
 
+// every node type: the editor's own and one per skill (not the chat's or the Template's own skills)
+export function nodeTypeMap(skills) {
+  const types = new Map();
+  for (const t of nativeTypes()) types.set(t.type, t);
+  for (const s of skills.list()) if (s.run && s.cat !== 'chat' && s.cat !== 'template') types.set('skill:' + s.id, skillType(s));
+  return types;
+}
+
 // ------------------------------------------------------------------ the editor
 export class NodeEditor {
   constructor(host, { skills, ctxFor, onChange, openImage }) {
     this.host = host; this.skills = skills; this.ctxFor = ctxFor; this.onChange = onChange; this.openImage = openImage;
-    this.types = new Map();
-    for (const t of nativeTypes()) this.types.set(t.type, t);
-    for (const s of skills.list()) if (s.run && s.cat !== 'chat') this.types.set('skill:' + s.id, skillType(s));
+    this.types = nodeTypeMap(skills);
     this.graph = { nodes: [], wires: [], view: { x: 40, y: 40, k: 1 } };
     this.sel = new Set(); this.outputs = new Map(); this.state = new Map(); this.running = false;
     this.build();

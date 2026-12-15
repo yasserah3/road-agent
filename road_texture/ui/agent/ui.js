@@ -5,7 +5,7 @@
 
 import { Memory, resolveTargets } from './brain.js';
 import { CATEGORIES } from './skills/registry.js';
-import { NodeEditor, resultView } from './nodes.js';
+import { NodeEditor, resultView, nodeTypeMap } from './nodes.js';
 import { createBlob, blobAvatar } from './blob.js';
 import { passUrl, PASS_INFO, PASS_ORDER } from './passes.js';
 import { revealControl } from './skills/system.js';
@@ -75,6 +75,9 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   const $ = s => pane.querySelector(s), $$ = s => [...pane.querySelectorAll(s)];
   const S = { tabs: [], active: null, chats: [], chat: null, lineage: [], memory: null, editor: null, busy: false, saveT: 0, view: 'chats', sub: 'chat', showParents: false, stick: true, training: null };
   const undoMap = new Map(); let undoSeq = 0;
+  // undo ids are kept with the chat (“… instead” undoes the last request): unique per page load, so an id saved
+  // before a reload never names a newer step
+  const undoPage = Date.now().toString(36);
   const blob = createBlob($('.ag-blob-host'), { onClick: () => {} });
   window.rtaAgentBlob = blob;
 
@@ -333,7 +336,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       targets(frame) { if (!ctx._targets.has(frame)) ctx._targets.set(frame, resolveTargets(frame.target || null, frame, ctx)); return ctx._targets.get(frame); },
       resolve(np, frame) { return resolveTargets(np, frame, ctx); },
       pushUndo(fn, name) {
-        const id = 'u' + (++undoSeq);
+        const id = 'u' + undoPage + '.' + (++undoSeq);
         const wrapped = async () => { undoMap.delete(id); try { await Promise.resolve(window.rtaSceneAPI?.whenSaved?.()).catch(() => {}); await fn(); } finally { markUndone(id); } };
         wrapped._rtaUndoMeta = { tag: 'agent', label: name };
         undoMap.set(id, wrapped);
@@ -342,7 +345,10 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         return id;
       },
       progress: () => {}, mood: m => blob.setMood(m, 1600), linkProject, saveSoon, showView: (v, opt) => showView(v, opt),
+      template: templateApi,
       undoLast: async n => { let k = 0; const ids = [...undoMap.keys()].reverse(); for (const id of ids.slice(0, n)) { await undoOne(id); k++; } return k; },
+      // undo these steps (newest first); those already undone or from before a reload are skipped
+      undoIds: async ids => { let k = 0; for (const id of [...(ids || [])].reverse()) if (await undoOne(id)) k++; return k; },
       say: text => { pushMessage({ role: 'agent', text }); },
       ask: (text, o) => talk(text, { fromNode: true, ...o }),
       runSkill: (id, args) => runSkillDirect(id, args, ctx),
@@ -485,13 +491,38 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     $$('.ag-sub [data-sub]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.sub === s)));
     $('.ag-chat-v').hidden = s !== 'chat'; $('.ag-tpl-v').hidden = s !== 'template';
     if (s === 'template') {
-      if (!S.editor) S.editor = new NodeEditor($('.ag-tpl-v'), { skills, ctxFor: () => ctxBase(), onChange: tpl => { if (S.chat) { S.chat.template = tpl; saveSoon(); } }, openImage: openViewer });
-      if (S.editor.chatId !== S.chat?.id) { S.editor.load(S.chat?.template); S.editor.chatId = S.chat?.id; }
-      requestAnimationFrame(() => S.editor.applyView());
+      ensureEditor();
+      requestAnimationFrame(() => { if (S.editor.fitLater) { S.editor.fitLater = false; S.editor.fit(); } else S.editor.applyView(); });
     }
     blob.setActive(S.view === 'chats' && s === 'chat' && !pane.hidden);
   }
   $$('.ag-sub [data-sub]').forEach(b => b.onclick = () => showSub(b.dataset.sub));
+  // the chat's Template editor (made on first use, also while the Template tab is not shown)
+  function ensureEditor() {
+    if (!S.editor) S.editor = new NodeEditor($('.ag-tpl-v'), { skills, ctxFor: () => ctxBase(), onChange: tpl => { if (S.chat) { S.chat.template = tpl; saveSoon(); } }, openImage: openViewer });
+    if (S.editor.chatId !== S.chat?.id) { S.editor.load(S.chat?.template); S.editor.chatId = S.chat?.id; }
+    return S.editor;
+  }
+  let typeCache = null;
+  // what the Template skills use: the graph (read without making the editor), the editor, the node types,
+  // a copy of the graph for undo, and showing it
+  const templateApi = {
+    types: () => (typeCache ??= nodeTypeMap(skills)),
+    graph() {
+      if (S.editor && S.editor.chatId === S.chat?.id) return S.editor.graph;
+      const tpl = S.chat?.template || {}, types = templateApi.types();
+      const nodes = (tpl.nodes || []).filter(n => types.has(n.type)), ids = new Set(nodes.map(n => n.id));
+      return { nodes, wires: (tpl.wires || []).filter(w => ids.has(w.from?.[0]) && ids.has(w.to?.[0])) };
+    },
+    editor: () => ensureEditor(),
+    editorIfMade: () => (S.editor && S.editor.chatId === S.chat?.id ? S.editor : null),
+    snapshot: () => JSON.parse(JSON.stringify(ensureEditor().toJSON())),
+    restore(snap) { const e = ensureEditor(); e.load(snap); e.changed(); if (S.sub !== 'template') e.fitLater = true; },
+    // after a change made while the Template is not shown: fit the view when it is opened
+    touched() { const e = ensureEditor(); e.render(); e.changed(); if (S.sub !== 'template' || S.view !== 'chats') e.fitLater = true; },
+    show() { showView('chats'); showSub('template'); },
+    shown: () => S.view === 'chats' && S.sub === 'template',
+  };
 
   // ---------------------------------------------------------------- the Skills view
   function drawSkills(sel = S.skillSel) {
@@ -566,11 +597,23 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
           ${tg ? `<p><b>Objects:</b> ${esc(tg.label)} (${esc(tg.how)})</p>` : ''}
           <p><b>Skills:</b> ${cands.map((c, j) => `<span class="${j ? '' : 'top'}">${esc(c.skill.name)} ${c.score.toFixed(2)}</span>`).join(' · ') || 'none fits'}</p></div>`;
       }).join('');
-      out.innerHTML = (p.corrections.length ? `<p><b>Spelling:</b> ${p.corrections.map(c => `${esc(c.from)} → ${esc(c.to)}`).join(', ')}</p>` : '') + html;
+      // the whole plan, as the chat would run it (parts joined, “do the same …” filled in, steps added before/after)
+      const pl = planOnly(t);
+      const plan = `<div class="ag-br-f"><h5>The plan</h5><ol>${pl.steps.map(st => `<li><b>${esc(st.name)}</b>${st.ask ? ` — would ask: ${esc(st.ask)}` : ''}${st.why ? ` <small>${esc(st.why)}</small>` : ''}</li>`).join('') || '<li>nothing to do</li>'}</ol>
+        <ul>${pl.thoughts.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`;
+      out.innerHTML = (p.corrections.length ? `<p><b>Read as:</b> ${p.corrections.map(c => `${esc(c.from)} → ${esc(c.to)}`).join(', ')}</p>` : '') + html + plan;
     };
     box.querySelector('.ag-br-try button').onclick = read;
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') read(); };
     box.querySelector('[data-reread]').onclick = async () => { K.scanControls(true); K.readCommands(); await Promise.allSettled([K.loadManual(), K.loadCode(), K.loadProjects(true)]); drawBrain(); };
+  }
+
+  // what a sentence would do in this chat, without doing it: the parts, the steps and the thinking
+  function planOnly(text) {
+    const ctx = ctxBase(), parsed = brain.understand(String(text || ''));
+    const { steps, thoughts } = brain.plan(parsed, ctx);
+    return { parts: parsed.clauses.map(f => ({ text: f.text, kind: f.kind, act: f.act, trace: f.trace, params: f.params, change: f.change || null })),
+      steps: steps.filter(st => st.skill).map(st => ({ skill: st.skill.id, name: st.skill.name, args: clean(st.args), why: st.why || '', ask: st.ask?.question || null })), thoughts, corrections: parsed.corrections };
   }
 
   // ---------------------------------------------------------------- small things
@@ -582,5 +625,5 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     blob.setActive(on && S.view === 'chats' && S.sub === 'chat');
     if (on) { K.scanControls(); if (S.view === 'brain') drawBrain(); if (S.view === 'training') S.training?.show(); } else S.training?.hide();
   };
-  return { load, visible, send, openViewer, get state() { return S; }, flushSave, blob };
+  return { plan: planOnly, load, visible, send, openViewer, get state() { return S; }, flushSave, blob };
 }

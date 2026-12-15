@@ -260,6 +260,34 @@
       it.</li>
     <li>The paint blob on the chat bar shows what the agent is doing. Click it, or drag and throw it.</li>
   </ul>
+  <h4>Talking to the agent</h4>
+  <ul>
+    <li><b>Several things in one message</b>: “select the tower, make it red, then move it 5 m up and frame it”,
+      “take a screenshot, make it cinematic with strength 1.2 and download it”, “make the house blue, the garage
+      green and the tower yellow”, “set the time to night, turn the lights on and render the view”. “It” and
+      “them” are what the part before acted on; “the copies” are what was just made; “the first one” is the
+      first of them.</li>
+    <li><b>Pictures</b>: “take a screenshot of the 3D viewport and make it look better using the airy look with
+      strength 1.5” renders and grades in one go. After a render, “make it golden”, “use the airy look”, “make
+      it stronger”, “50% stronger”, “strength 0.8”, “make it warmer and less saturated”, “make the shadows
+      darker”, “make the colours stronger”, “add some vignette”, “remove the vignette”, “turn it black and
+      white”, “make it look like a movie” change that picture. A new look takes the place of the old one;
+      say “also” to put it on top.</li>
+    <li><b>Again, with a change</b>: “do the same thing but change the look to airy”, “do the same but in 4k”,
+      “again with strength 2”, “golden instead” (undoes the last request first), “do the same for the
+      garage”.</li>
+    <li><b>The live view</b>: “make the live view black and white”, “change the look preset to warm dusk”,
+      “make the light warmer”, “turn on wet roads”, “turn the lights on” (the street lamps; by day it offers to
+      switch to night), “set the field of view to 50” (the nearest lens), “open the light panel”, “go to the 3D
+      tab”.</li>
+    <li><b>The Template by talking</b>: “turn it into nodes”, “change the enhance node look to golden”, “set its
+      strength to 0.8”, “add a look node after the enhance node”, “add a prompt node that says render at
+      night”, “connect the enhance node to the output”, “remove the look node”, “what nodes are there?”, “run
+      it”.</li>
+    <li><b>Simple English is fine</b>: “make tower more big”, “make render more stronger”, “enhance node change
+      to airy”, “i don't like it, make it cinematic”. <b>Brain › Read it</b> shows how it read a sentence
+      (“Read as”), what each part is about, and the steps it would run, without running them.</li>
+  </ul>
   <h4>Training</h4>
   <p>The <b>Training</b> view (beside Brain) lets the agent learn every day from the training dataset: the
     “Texture Agent” folder with Architecture, Materials, light studies and 3D Models. It reads every word of

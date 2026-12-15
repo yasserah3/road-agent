@@ -1,4 +1,4 @@
-# The Agent tab: phases 1 and 2, and the plan for phase 3
+# The Agent tab: phases 1 and 2, the understanding upgrade, and the plan for phase 3
 
 The Agent is a helper that runs on your own computer, with no internet and no AI service. It is made
 only for Road Texture Agent: you write in plain English, it works out what you mean, does it with the
@@ -10,6 +10,7 @@ The work comes in three phases. Each phase is tested, pushed and merged only aft
 |---|---|---|
 | 1 | The Agent tab, its brain and its skills | **Done**: merged into main ([yasserah3/road-agent#390](https://github.com/yasserah3/road-agent/pull/390)) |
 | 2 | Daily training from the Google Drive dataset | **Built and tested**, pushed to `claude/zen-goldberg-t04ax6`. Waits for your OK to merge |
+| 2b | Deeper understanding and brain (your request after phase 2) | **Built and tested**, pushed to the same branch. Waits for your OK to merge |
 | 3 | Skills that use the dataset | Not started. Comes after phase 2 |
 
 ---
@@ -48,6 +49,9 @@ hand for this program. Nothing is guessed by a model.
 - Each change gets an **Undo** button and one step on Ctrl+Z.
 
 ### The skills (64, in 14 groups)
+
+This is the list at the end of phase 1. Phase 2 added 8 training skills, and the understanding upgrade
+added 13 more (see below): 85 in all.
 
 | Group | Skills |
 |---|---|
@@ -287,6 +291,110 @@ same result. The code is `road_texture/app/agent_learn.py`.
 - The training runs only while the program is open.
 - The agent knows what the dataset says and measures, but does not yet *use* it on the scene (making a
   material, relighting). That is phase 3.
+
+---
+
+## Deeper understanding and brain (built after phase 2)
+
+You showed seven requests the agent got wrong. All seven now work the first time, and many more ways
+of saying things were added around them.
+
+### The seven requests you showed
+
+| You said | Before | Now |
+|---|---|---|
+| "take a screenshot of the 3d viewport and make the look look better using airy look with strength 1.5" | rendered, then did not understand the rest | renders, then grades it **airy** at strength **1.5** |
+| "do the same thing but change the look to airy" | explained a setting | does the last request again with the look **airy** |
+| "enhance the look of the viewport and use airy look with strength 1.5" | used the look "Enhance" and set LUT strength to 2 | renders, then grades it airy at 1.5 |
+| "make it golden" (after a render) | set the time of day | grades the render golden |
+| "capture screenshot of the 3d viewport and make it golden" | set the time of day | renders, then grades it golden |
+| "make the render golden" | set the time of day | grades the render golden |
+| "change the enhance node look to golden" | set the time of day | changes the Template's Enhance node to golden |
+
+### What changed in how it reads you
+
+1. **Simple English first.** Before the rules read a sentence, it is put in the form they know:
+   - "more big" → "bigger", "more stronger" → "stronger";
+   - "enhance node change to airy" → "change the enhance node to airy";
+   - "i don't like it, make it warmer" → "make it warmer";
+   - "first select the house …" (order words before a verb are skipped);
+   - "twice" after duplicate is a count of 2;
+   - "turn it black and white" means make, not rotate.
+   - Brain › **Read it** shows the rewritten sentence as "Read as".
+2. **What each part is about** (`senses.js`). Each part of a request is first given a subject, in
+   this order: the Template (node words), a picture (render, screenshot, capture), grade words, the
+   live view's Look, the light, named objects, and last "it" = what we were just talking about. So
+   "golden" after a render is the render's look, not the time of day, and "golden hour" alone is still
+   the time of day.
+3. **What we are talking about** is remembered: the last render, the last node, the last objects, the
+   light or the view. While a request with several parts is planned, each part sees the parts before
+   it: "select the tower, make it red, then frame it" works on the tower.
+4. **Many commands in one message.** Each part becomes a step, in order. A part that only adds values
+   joins the step before ("… using airy look with strength 1.5"). A step can bring the steps it needs
+   ("render it at sunset" sets the time first, then renders).
+5. **Again, with a change.** "do the same but with airy", "the same for the garage", "make it blue
+   instead" repeat the last request with that one thing changed. "instead" first undoes the last
+   request.
+6. **Strength and amounts.** "airy 1.5", "golden at 0.8", "strength 1.5", "vintage at 50%",
+   "50% stronger", "a bit stronger", "less strong": all are the grade's strength, never a setting.
+7. **"The copies"** are what the last step made; **"the first one"** is the first of what we talk
+   about.
+
+### New skills (13)
+
+| Skill | Example |
+|---|---|
+| Live view look | "make the live view black and white", "give the viewport a cinematic look" |
+| Street lamps | "turn the lights on" (by day it offers to switch to night), "dim the lamps to 50%" |
+| Open a panel | "open the light panel", "close the fog panel" |
+| Field of view | "set the field of view to 50", "make the view wider" (picks the nearest lens) |
+| Undo the last request | used by "… instead" |
+| Template: Change a node | "change the enhance node look to golden", "set its strength to 0.8", "set the look in the template to airy" |
+| Template: Add a node | "add an enhance node", "add a prompt node that says make it warm" (wired in where it belongs) |
+| Template: Remove a node | "remove the enhance node" |
+| Template: Wire two nodes | "connect the render node to the enhance node" |
+| Template: Run | "run the template", "run it" (after a Template change) |
+| Template: What is in it | "what is in the template?" |
+| Template: Open | "open the template" |
+| Template: Last request as nodes | "turn it into nodes" |
+
+### Better grading of a render
+
+- A new look **replaces** the old grade (the picture is graded again from its source); the same look
+  with "more" or "stronger" raises its strength.
+- "remove the vignette" (or the grain, the glow, the haze …) grades it again without that step.
+- "the shadows darker", "the highlights brighter" change only those tones.
+- "the colours stronger" adds vibrance; "the colours weaker" takes saturation away.
+- "add some vignette", "add grain" add only that effect.
+- Each render remembers its grade (look, strength, changes, what was removed), so later requests
+  build on it.
+
+### Better settings
+
+- "make the light warmer" → the Warmth slider; "make it brighter" → Exposure (when nothing else is
+  meant).
+- A slider that goes below zero (Warmth, Tint …) is stepped, not multiplied, so "warmer" always
+  makes it warmer.
+- "contrast to 0.2" on a slider that shows whole numbers or % is read as 20.
+- "turn on wet roads" turns a slider on to half way; "turn it off" sets it to none.
+- "undo the last two steps", "go back", "take it back" undo.
+- "what does X do?" explains, "is X on?" gives the state.
+
+### How it was tested
+
+- **211 sentences planned without running** (4 lists: single commands, everyday requests, several
+  commands in one message, simple English). Every change was checked against the earlier results, so
+  nothing that worked before broke.
+- **The 45 earlier test requests** run for real: 42 gave the same answer as before, and the other 3
+  differ only as intended (one more control found, the contrast fix, clearer grade wording).
+- **Real runs in the browser** of your seven requests, a grading sequence (cinematic → without the
+  vignette → 50 % stronger → darker shadows → stronger colours → black and white → weaker) and several
+  commands with undo. All gave the right result, and every change could be undone.
+
+### What it still cannot do
+
+- It reads English only, and what its words and the program's labels cover. A sentence it cannot
+  read gives "I did not understand" with the closest skills, never a wrong action without saying so.
 
 ---
 
