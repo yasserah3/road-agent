@@ -106,7 +106,55 @@ export class Knowledge {
     this.readCommands();
     await Promise.allSettled([this.loadManual(), this.loadProjects()]);
     this.loadCode().catch(() => {});      // big: in the background
+    this.loadTraining().catch(() => {});  // what the daily training learned (phase 2)
     return this;
+  }
+
+  // ------------------------------------------------------------------ the daily training (phase 2)
+  // The words of the dataset's texts join the vocabulary (spelling), and the brain can say what a word does
+  // to the pictures (effects), what a category looks like and what a light study measured.
+  async loadTraining(force = false) {
+    if (!force && this.training && Date.now() - this.trainingAt < 60000) return this.training;
+    if (this._trainingLoad) return this._trainingLoad;
+    this._trainingLoad = (async () => {
+      try {
+        const r = await fetch('/api/agent/training/knowledge');
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const k = await r.json();
+        const words = Object.entries(k.vocabulary || {});
+        // a word seen in many sets weighs more for the spelling corrector, but never more than everyday English
+        for (const [w, v] of words) this.vocab.add(w, Math.min(2, 0.4 + Math.log10(1 + (v?.[1] || 0)) * 0.6), 'training');
+        this.effects = new Map();
+        for (const e of k.effects || []) { if (!this.effects.has(e.word)) this.effects.set(e.word, []); this.effects.get(e.word).push(e); }
+        for (const list of this.effects.values()) list.sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+        this.trainCats = new Map();
+        for (const [dn, d] of Object.entries(k.domains || {})) for (const [cn, c] of Object.entries(d.categories || {})) {
+          const entry = { domain: dn, name: cn.replace(/_/g, ' '), c };
+          for (const key of catKeys(cn)) if (!this.trainCats.has(key)) this.trainCats.set(key, entry);
+        }
+        this.trainPresets = Object.entries(k.light_presets || {}).map(([key, v]) => ({ key, ...v, words: presetWords(v.name || key) }));
+        this.training = k; this.trainingAt = Date.now();
+        this.learned.words = words.length;
+      } catch (e) { this.training = this.training || { sets: 0 }; this.trainingAt = Date.now(); }
+      finally { this._trainingLoad = null; }
+      return this.training;
+    })();
+    return this._trainingLoad;
+  }
+  effectsOf(word) { return this.effects?.get(String(word || '').toLowerCase()) || []; }
+  trainingCategory(word) { return this.trainCats?.get(String(word || '').toLowerCase()) || null; }
+  // a light study by its words ("golden hour", "noon", "2700k"): the one with most of the words and the fewest others
+  trainingPreset(text) {
+    const ws = String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w && !['the', 'a', 'light', 'look', 'looks', 'like', 'how', 'does', 'what', 'is'].includes(w));
+    if (!ws.length || !this.trainPresets?.length) return null;
+    let best = null, bestS = 0;
+    for (const p of this.trainPresets) {
+      const hit = ws.filter(w => p.words.includes(w)).length;
+      if (hit < ws.length) continue;
+      const s = hit - 0.01 * p.words.length;
+      if (s > bestS) { bestS = s; best = p; }
+    }
+    return best;
   }
 
   // ------------------------------------------------------------------ controls
@@ -443,9 +491,23 @@ export class Knowledge {
       vocabulary: this.vocab.size, controls: ctls.length, controlKinds: kinds, actions: this.actions.length, commands: this.commands.length,
       manual: this.manual.length, chapters: new Set(this.manual.map(p => p.chapter)).size,
       code: this.code?.totals || null, languages: this.code?.languages || null, routes: this.routes.length,
-      projects: this.projects.length, layers: this.layers().length, tabs: [...new Set(ctls.map(c => c.tabName).filter(Boolean))],
+      projects: this.projects.length, layers: this.layers().length, trainingSets: this.training?.sets || 0, trainingWords: this.learned.words || 0, trainingEffects: this.training?.effects?.length || 0, tabs: [...new Set(ctls.map(c => c.tabName).filter(Boolean))],
     };
   }
+}
+
+// the names a category answers to: "Light_Study" → light study, light_study; "Woods" → wood
+function catKeys(name) {
+  const n = String(name).toLowerCase(), sp = n.replace(/[_-]+/g, ' ').trim();
+  const out = new Set([n, sp, sp.replace(/ /g, '')]);
+  for (const k of [...out]) { if (k.endsWith('s') && k.length > 3) out.add(k.slice(0, -1)); else out.add(k + 's'); }
+  return out;
+}
+// "GoldenHour_Grazing_Sunlight" → golden hour grazing sunlight (and goldenhour); "Night_Warm_Emissive_2700K" → … 2700k
+function presetWords(name) {
+  const parts = String(name).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const joined = String(name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return [...new Set([...parts, ...joined])];
 }
 
 function isAncestor(p, n) { for (let x = n.parent; x; x = x.parent) if (x === p) return true; return false; }

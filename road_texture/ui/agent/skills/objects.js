@@ -22,7 +22,9 @@ function objMatch(frame, ctx, { base = 1, words = [], concepts = [], needTarget 
   const fit = wordFit(frame, words, concepts);
   if (t.ask) return { score: base + 0.55 + fit, args: { ids: t.ids, targetLabel: t.label }, ask: { ...t.ask, slot: 'ids' }, why: `“${frame.target?.text}” fits several objects.` };
   // nothing to act on: still the right skill for the act (it then says why), but any other reading wins
-  if (!t.ids.length) return needTarget ? { score: (frame.target ? base * 0.35 : base * 0.45) + fit * 0.2, args: { ids: [], missing: frame.target?.words?.length ? frame.target.text : null }, why: frame.target?.words?.length ? `No object matches “${frame.target.text}”.` : 'Nothing is selected or talked about yet.' } : { score: base + fit, args: { ids: [] } };
+  // (“everything except the bnch”: the left-out part is what matches nothing)
+  const miss = frame.target?.words?.length ? frame.target.text : frame.target?.except && t.how === 'nomatch' ? frame.target.except.text || null : null;
+  if (!t.ids.length) return needTarget ? { score: (frame.target ? base * 0.35 : base * 0.45) + fit * 0.2, args: { ids: [], missing: miss }, why: miss ? `No object matches “${miss}”.` : 'Nothing is selected or talked about yet.' } : { score: base + fit, args: { ids: [] } };
   return { score: base + 0.5 + (t.how === 'name' || t.how === 'superlative' || t.how === 'alias' ? 0.25 : 0.1) + fit, args: { ids: t.ids, targetLabel: t.label }, why: `Acting on ${t.label} (found by ${t.how}).` };
 }
 const noTargets = args => {
