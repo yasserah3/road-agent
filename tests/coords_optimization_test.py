@@ -88,6 +88,21 @@ class CoordsOptimizationTests(unittest.TestCase):
             latest = svc.get(doc["id"])
             self.assertEqual(latest["stage"], "P001-001: alpha")
             self.assertEqual(latest["log"], ["P001-001: road alpha mask done in 0.42 s"])
+            self.assertEqual(svc._fmt_secs(125), "2 min 05 s")
+
+    def test_tile_progress_reports_tile_duration_and_remaining_time(self):
+        from app import generation as G
+        from app import progress as prog
+        with prog.job("test_tiles_eta", "Generate", G.TILED_PLAN) as j:
+            cb = G._tile_progress(None, "material")
+            cb("texture_tile", {"id": "r0c0", "seconds": 2.5}, 1, 4)
+            snap = j.snapshot()
+            self.assertIn("2.5 s/tile", snap["stage"])
+            self.assertIn("left", snap["stage"])
+            self.assertEqual(snap["detail"]["last_tile"], "r0c0")
+            self.assertEqual(snap["detail"]["tile_s"], 2.5)
+            self.assertIn("2.50 s", snap["detail"]["last_log"])
+            self.assertGreaterEqual(snap["detail"]["left_s"], 0.0)
 
 
 if __name__ == "__main__":

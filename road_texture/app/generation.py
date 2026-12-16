@@ -24,6 +24,7 @@ The agent decides what things look like. The geometry decides where they go.
 """
 
 import math
+import time
 
 import numpy as np
 from PIL import Image
@@ -1442,17 +1443,45 @@ def _tiles_run(tcfg, shape, scale, mask_shape):
 
 
 def _tile_progress(run, phase):
-    """As each tile is done: the job's bar, its line (tile n of all) and the tiles done, for the page's tile squares."""
+    """As each tile is done: the job's bar, per-tile duration and remaining ETA for console and card."""
     job = prog.current()
     done = []
+    t_start = time.perf_counter()
+    phase_label = 'material and wear' if phase == 'material' else 'the pictures'
+
+    def _fmt_eta(secs):
+        s = max(0, round(float(secs)))
+        if s < 60:
+            return f"{s} s"
+        m, sec = divmod(s, 60)
+        if m < 60:
+            return f"{m} min {sec:02d} s"
+        h, m = divmod(m, 60)
+        return f"{h} h {m:02d} min"
 
     def on_tile(kind, info, n, total):
         done.append(info["id"])
+        elapsed = max(1e-6, time.perf_counter() - t_start)
+        tile_s = float(info.get("seconds") or (elapsed / max(1, n)))
+        avg_s = elapsed / max(1, n)
+        left_s = round(max(avg_s, tile_s if n == 1 else avg_s) * max(0, total - n), 1)
+        left_txt = "all tiles done" if n >= total else f"about {_fmt_eta(left_s)} left"
+        last_log = f"{phase_label}: tile {info['id']} ({n}/{total}) in {tile_s:.2f} s · avg {avg_s:.2f} s/tile · {left_txt}"
+        print(f"[tiles] {last_log}", flush=True)
         if job is not None:
             job.part(n / max(1, total))
-            job.label = (f"{'material and wear' if phase == 'material' else 'the pictures'}: tile {n} of {total}"
-                         f" (the satellite's)")
-            job.detail = {"kind": "texture_tiles", "phase": phase, "done": list(done), "total": total}
+            job.label = f"{phase_label}: tile {n} of {total} ({tile_s:.1f} s/tile · {left_txt})"
+            job.detail = {
+                "kind": "texture_tiles",
+                "phase": phase,
+                "done": list(done),
+                "total": total,
+                "last_tile": info["id"],
+                "tile_s": round(tile_s, 2),
+                "avg_s": round(avg_s, 2),
+                "left_s": left_s,
+                "last_log": last_log,
+            }
     return on_tile
 
 
