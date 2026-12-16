@@ -13,7 +13,7 @@ export function planWebPackage(state){
  const patches=[];let batch=[],triangles=0;
  const flush=()=>{if(batch.length){patches.push(batch);batch=[];triangles=0;}};
  const skeleton=node=>{if(node.type==='SkinnedMesh')throw new Error('Use Single portable HTML for scenes containing skinned animation.');const copy={...node};copy.children=[];for(const child of node.children||[]){
-  if(child.geometry){const g=state.scene.geometries?.find(g=>g.uuid===child.geometry),packed=state.scene.rtaMeshes?.[g?.userData?.rtaMesh],n=(packed?.indices||g?.data?.index?.array?.length||g?.data?.attributes?.position?.array?.length/3||0)/3;if(triangles+n>120000)flush();triangles+=n;batch.push({parent:node.uuid,object:child});if(batch.length>=64)flush();}
+  if(child.geometry){const g=state.scene.geometries?.find(g=>g.uuid===child.geometry),packed=state.scene.rtaMeshes?.[g?.userData?.rtaMesh],n=(packed?.indices||g?.data?.index?.array?.length||g?.data?.attributes?.position?.array?.length/3||0)/3;if(triangles+n>400000)flush();triangles+=n;batch.push({parent:node.uuid,object:child});if(batch.length>=128)flush();}
   else copy.children.push(skeleton(child));
  }return copy;};
  const object=skeleton(state.scene.object);flush();
@@ -39,7 +39,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
   const task=(async()=>{const entry=records[id];if(!entry)throw new Error('Unknown package resource '+id);const record=(await read(entry.path)).value;
    if(entry.kind==='images'){const json={images:[record]};unpackImages(json);Object.assign(images,await loader.parseImagesAsync(json.images));}
    if(entry.kind==='textures'){await ensure('images/'+record.image);Object.assign(textures,loader.parseTextures([record],images));}
-   if(entry.kind==='materials'){for(const key of Object.keys(record))if(typeof record[key]==='string'&&records['textures/'+record[key]])await ensure('textures/'+record[key]);Object.assign(materials,loader.parseMaterials([record],textures));}
+   if(entry.kind==='materials'){const texIds=[];for(const key of Object.keys(record))if(typeof record[key]==='string'&&records['textures/'+record[key]])texIds.push('textures/'+record[key]);if(texIds.length)await Promise.all(texIds.map(ensure));Object.assign(materials,loader.parseMaterials([record],textures));}
    if(entry.kind==='geometries'){const json={geometries:[record],rtaMeshes:entry.packed?{[record.userData.rtaMesh]:(await read(entry.packed)).value}:{}};await unpackMeshes(json);Object.assign(geometries,loader.parseGeometries(json.geometries,loader.parseShapes(initial.scene.shapes||[])));}
    loaderCache[id]=true;
   })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
@@ -51,6 +51,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
  window.addEventListener('road-viewer-ready',async()=>{try{
   const viewer=window.roadViewer;THREE=viewer.THREE;loader=new THREE.ObjectLoader();
   const scene=viewer.scene;
+  const animations=loader.parseAnimations(initial.scene.animations||[]);
   for(const key of ['background','environment']){const uuid=environment[key];if(typeof uuid==='string'&&records['textures/'+uuid]){await ensure('textures/'+uuid);scene[key]=textures[uuid];}}
   let loaded=0,refreshDirty=false;
   const hasCached=typeof cached.has==='function';
@@ -67,10 +68,14 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
     onScreen(loading.textContent,loaded/(manifest.patches.length+manifest.details.length));
    }
    const patch=(await read(path)).value;
+   const deps=new Set();
+   const collect=node=>{if(node.geometry)deps.add('geometries/'+node.geometry);for(const uuid of [].concat(node.material||[]))deps.add('materials/'+uuid);for(const child of node.children||[])collect(child);};
+   for(const item of patch)collect(item.object);
+   const depList=[...deps].filter(id=>!loaderCache[id]);
+   for(let d=0;d<depList.length;d+=8)await Promise.all(depList.slice(d,d+8).map(ensure));
    for(const item of patch){
-    const visit=async node=>{if(node.geometry)await ensure('geometries/'+node.geometry);for(const uuid of [].concat(node.material||[]))await ensure('materials/'+uuid);for(const child of node.children||[])await visit(child);};await visit(item.object);
     const parent=scene.getObjectByProperty('uuid',item.parent);if(!parent)throw new Error('Missing patch parent '+item.parent);
-    parent.add(loader.parseObject(item.object,geometries,materials,textures,loader.parseAnimations(initial.scene.animations||[])));
+    parent.add(loader.parseObject(item.object,geometries,materials,textures,animations));
    }
    loaded++;
    refreshDirty=true;
@@ -131,8 +136,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
- const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=128*1048576;
- const deferredImageCache=[];
+ const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=192*1048576;
+ const tierHigh=[],tierGeom=[],tierImg=[];
  const tryStageCache=(path,value)=>{
   if(!cacheEnabled)return;
   try{
@@ -140,22 +145,23 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
    if(size<=32*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
   }catch{}
  };
- const resource=async (value,cacheMode='now')=>{
+ const resource=async (value,tier='high')=>{
   const path='objects/resource-'+serial+++'.js';
   const {header,blocks}=await encodeWebState({format:'road-resource',value});
   files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',"':'"'),block.slice(block.indexOf('>')+1,block.indexOf('</script>')),'"']),']};'],{type:'text/javascript'}));
   if(cacheEnabled){
-   if(cacheMode==='now')tryStageCache(path,value);
-   else if(cacheMode==='defer')deferredImageCache.push({path,value});
+   if(tier==='high')tierHigh.push({path,value});
+   else if(tier==='geom')tierGeom.push({path,value});
+   else tierImg.push({path,value});
   }
   return path;
  };
  const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:32*1048576,cacheMaxTotalBytes:256*1048576,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
- for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value,entry.kind==='images'?'defer':'now')};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],'now');manifest.resources[entry.id]=record;}
- for(const patch of plan.patches)manifest.patches.push(await resource(patch,'now'));
- for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},'now')});}
- manifest.initial=await resource(plan.initial,'now');
- for(const item of deferredImageCache)tryStageCache(item.path,item.value);
+ for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const tier=entry.kind==='images'?'img':entry.kind==='geometries'?'geom':'high';const record={kind:entry.kind,path:await resource(entry.value,tier)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],'geom');manifest.resources[entry.id]=record;}
+ for(const patch of plan.patches)manifest.patches.push(await resource(patch,'high'));
+ for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},'high')});}
+ manifest.initial=await resource(plan.initial,'high');
+ for(const item of [...tierHigh,...tierGeom,...tierImg])tryStageCache(item.path,item.value);
  for(const [path,blob] of files)manifest.sizes[path]=blob.size;
  let preCacheBlob=null,cacheError=null;
  if(cacheEnabled&&Object.keys(preCacheRecords).length){

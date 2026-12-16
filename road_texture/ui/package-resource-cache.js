@@ -25,13 +25,27 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
  try{
   folder=await cache.restore(identity);
   if(folder&&manifest.cacheKey){const saved=await readBundle(await cache.read(folder,key));if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;label('Folder cache loaded');}}
-  if(!Object.keys(records).length&&env.indexedDB&&manifest.cacheKey){const saved=await idbGet(key);if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;idbLoaded=true;label('HTML cache loaded ('+Object.keys(records).length+' records)');}}
+  if(!Object.keys(records).length&&env.indexedDB&&manifest.cacheKey){const saved=await readBundle(await idbGet(key));if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;idbLoaded=true;label('HTML cache loaded ('+Object.keys(records).length+' records)');}}
   if(!Object.keys(records).length&&manifest.preCache&&typeof env.fetch==='function'&&env.location?.protocol!=='file:'&&typeof cache.unpack==='function'){
    try{setLoadText('Downloading scene bundle…');const resp=await env.fetch(manifest.preCache);if(resp?.ok){setLoadText('Unpacking scene bundle…');const bundle=await readBundle(await cache.unpack(await resp.blob(),key));if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Scene cache loaded ('+Object.keys(records).length+' records)');}}}catch{}
   }
  }catch{}
  async function save(){if(!folder||!manifest.cacheKey)return;label('Saving folder cache...');const result=await cache.write(folder,key,{records,bytes});label(result.saved?'Folder cache saved: '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)':'Cache not saved: '+result.reason);}
- button.onclick=async()=>{button.disabled=true;try{if(env.showDirectoryPicker||typeof cache.choose==='function'){const filename=env.location?.protocol==='file:'?decodeURIComponent((env.location.pathname||'').split('/').pop()):null;folder=await cache.choose(identity,filename);await save();}else if(env.indexedDB){const ok=await idbPut(key,{records,bytes,savedAt:Date.now()});label(ok?'Browser cache saved: '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)':'Browser cache unavailable');}}catch(e){if(e.name!=='AbortError')label(e.message);}finally{button.disabled=false;}};
+ async function saveIDB(){
+  if(!env.indexedDB||!Object.keys(records).length)return false;
+  let payload={records,bytes,savedAt:Date.now()};
+  if(bytes>8*1048576&&typeof env.CompressionStream==='function'&&typeof env.Response==='function'&&typeof env.Blob==='function'){
+   try{
+    const parts=['{'];let first=true;
+    for(const [k,v] of Object.entries(records)){parts.push((first?'':',')+JSON.stringify(k)+':'+JSON.stringify(v));first=false;}
+    parts.push('}');
+    const gz=await new env.Response(new env.Blob(parts).stream().pipeThrough(new env.CompressionStream('gzip'))).arrayBuffer();
+    payload={recordsGzip:new Uint8Array(gz),bytes,savedAt:Date.now()};
+   }catch{}
+  }
+  return idbPut(key,payload);
+ }
+ button.onclick=async()=>{button.disabled=true;try{if(env.showDirectoryPicker||typeof cache.choose==='function'){const filename=env.location?.protocol==='file:'?decodeURIComponent((env.location.pathname||'').split('/').pop()):null;folder=await cache.choose(identity,filename);await save();}else if(env.indexedDB){const ok=await saveIDB();label(ok?'Browser cache saved: '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)':'Browser cache unavailable');}}catch(e){if(e.name!=='AbortError')label(e.message);}finally{button.disabled=false;}};
  return {
   async read(path,load){
    if(Object.hasOwn(records,path)){hits++;return JSON.parse(records[path]);}
@@ -42,7 +56,7 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
   async finish(){
    complete=true;
    let idbSaved=idbLoaded;
-   if(env.indexedDB&&(dirty||!idbLoaded)&&Object.keys(records).length)idbSaved=await idbPut(key,{records,bytes,savedAt:Date.now()});
+   if(env.indexedDB&&(dirty||!idbLoaded)&&Object.keys(records).length)idbSaved=await saveIDB();
    if(folder)try{await save();}catch(e){label('Cache not saved: '+e.message);}
    else if(idbSaved)label('HTML cache active · '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)');
    else label('Enable folder cache ('+Object.keys(records).length+' records ready)');
