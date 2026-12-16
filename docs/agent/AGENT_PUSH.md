@@ -170,9 +170,18 @@ plan the same as before (only random node ids differ).
 - **Plan bank (controls, console commands, features, grammar, conditionals):** 861/865 (99.5 %).
 - **Expanded paraphrase bank (controls, console commands, objects, grammar, light/clock, features, conditionals/checks, polite paraphrases, skill examples):** **3,818 / 3,818 (100.00 %)** with 0 browser/HTTP errors (verified after fixes for `nudge` / `dark <color>` / clock words / `var.list` commands / `object.drop` vs `object.place` / `render.photo` vs `render.enhance` / polite framing & negation / distance questions).
 
+### Phase 3 · skills that use the dataset (`app/agent_phase3.py`, `ui/agent/skills/dataset.js`)
+
+- **`dataset.material`**: Resolves dataset material sets (including `"from day N"`), converts DirectX normals (inverting green) to OpenGL, supports plain-English variations (`rougher`, `glossier`, `darker`, `lighter`, `warmer`, `cooler`, `metallic`, `"like this but rougher"`), writes real library materials via `/api/object-materials`, and assigns them via `/api/objects/{oid}/materials/{slot}` (with full Undo).
+- **`dataset.relight`**: Matches learned light studies (`light_presets`), switches base time preset, tunes sun strength, warmth, and street lamps with Undo.
+- **`dataset.enhance`**: Relights & grades renders using `beauty`, `albedo`, `lighting`, `ao`, and `depth` passes toward learned Architecture category stats (`saveRender({ beauty, before })` keeping source passes in the viewer).
+- **`dataset.model`**: Carves rough 3D massing GLB meshes (visual hull + Marching Cubes + `object_sheet` projected vertex colours + triplanar UVs) from six-view sheets (`object_sheet` + `clay_sheet`) and imports them cleanly into the active scene with Undo.
+- **`dataset.export`**: Saves renders + passes into the dataset folder layout (`NN_<Channel>.png` + `.txt` + `00_Prompt.txt`) and rebuilds Training knowledge immediately (`tr.rebuild()`).
+- **`dataset.compare`**: Compares live renders or object PBR materials against learned categories, returning similarity %, distance, measure deltas, and swatches.
+
 ## Doing now
 
-- Steps B, C, More C (`object.edit` Edit/UV/Materials/Material package tabs, `scene.layers` Scene layers window, `view.saved` Saved views, `plants.do` Plants & foliage scatter), Step D, and the 3,818-sentence expanded paraphrase bank are all verified in headless Chromium and pushed on `feat/agent-step-d-grammar` (ready for review / merge).
+- **Phase 3 (dataset skills)** implemented and verified end-to-end in headless Chromium (`test_phase3.py` 12/12 + `3,829 / 3,829` bank, 0 browser/HTTP errors) on `feat/agent-phase-3-dataset-skills` (ready for review / merge). Steps A–D & More C were merged into `main` in [yasserah3/road-agent#393](https://github.com/yasserah3/road-agent/pull/393).
 
 ## Next
 

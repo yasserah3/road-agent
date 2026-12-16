@@ -604,4 +604,7 @@ def register(app, root: Path, work: Path):
     # phase 2: the daily training from the dataset (Google Drive or a folder)
     from app import agent_training
     agent_training.register(app, work)
+    # phase 3: dataset skills (PBR materials, rough 6-view models, render-set export, comparison)
+    from app import agent_phase3
+    agent_phase3.register(app, work)
     return store

@@ -227,6 +227,7 @@ export const renderSkills = [
       // photoreal”, “set the render quality to good”, “set the render strength to 37”), not a grade
       if (controlMeant(frame, ctx)) return null;
       if (/\b(path[- ]?trac\w*|ray[- ]?trac\w*)\b/i.test(t)) return null;
+      if (/\b(dataset|architecture\s+set)\b/i.test(t) || /\b(which category|how far|compare)\b/i.test(t)) return null;
       // “add some vignette” / “add film grain” right after a render: an effect for the picture
       const effectOnly = (frame.target?.words || []).length > 0 && frame.target.words.every(w => EFFECT_WORDS.has(w));
       // “make the shadows darker” / “increase the contrast” right after a render: the picture's tones

@@ -32,7 +32,7 @@ export const VERBS = {
   connect: 'connect', wire: 'connect', link: 'connect', plug: 'connect', disconnect: 'disconnect', unwire: 'disconnect', unlink: 'disconnect', unplug: 'disconnect', detach: 'disconnect',
   reset: 'reset', restore: 'restore', revert: 'undo', undo: 'undo', redo: 'redo', recover: 'restore', bring_back: 'restore',
   // making things
-  create: 'create', generate: 'generate', build: 'create', produce: 'create', construct: 'create', design: 'create', paint: 'paint', color: 'paint', colour: 'paint', tint: 'paint', texture: 'paint', spawn: 'create', insert: 'add', import: 'import', load: 'open', open: 'open', close: 'close', save: 'save', store: 'store', remember: 'store', keep: 'store', export: 'export', download: 'export', upload: 'import',
+  create: 'create', generate: 'generate', build: 'create', carve: 'create', produce: 'create', construct: 'create', design: 'create', paint: 'paint', color: 'paint', colour: 'paint', tint: 'paint', texture: 'paint', spawn: 'create', insert: 'add', import: 'import', load: 'open', open: 'open', close: 'close', save: 'save', store: 'store', remember: 'store', keep: 'store', export: 'export', download: 'export', upload: 'import',
   // pictures
   render: 'render', capture: 'capture', screenshot: 'capture', snap_shot: 'capture', photograph: 'capture', shoot: 'capture', take: 'take', grade: 'grade', enhance: 'enhance', improve: 'enhance', beautify: 'enhance', polish: 'enhance', relight: 'relight', light: 'light', illuminate: 'light',
   // understanding
