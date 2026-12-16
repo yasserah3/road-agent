@@ -66,6 +66,29 @@ class CoordsOptimizationTests(unittest.TestCase):
             for name in ("satellite_preview.jpg", "street_preview.png", "alpha_preview.png", "check_preview.jpg"):
                 self.assertTrue((td / name).is_file(), f"Missing {name}")
 
+    def test_large_area_log_streaming_updates_stage_and_log(self):
+        from app import large_areas as LA
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            mask_path = td / "mask.png"
+            _make_sample_map(256, 256).convert("L").save(mask_path)
+            svc = LA.Service(
+                td / "la",
+                lambda mid: {"id": mid, "path": str(mask_path), "width": 256, "height": 256},
+                lambda *a: {},
+                td / "coords",
+                lambda *a: {},
+                lambda *a: {},
+                lambda *a: {},
+                lambda *a: td,
+            )
+            doc = svc.create({"kind": "alpha", "mask": "m1", "mpp": 0.25})
+            svc._log(doc["id"], "P001-001: road alpha mask done in 0.42 s", stage="P001-001: alpha")
+            svc._log(doc["id"], "P001-001: road alpha mask done in 0.42 s")  # consecutive duplicate collapsed
+            latest = svc.get(doc["id"])
+            self.assertEqual(latest["stage"], "P001-001: alpha")
+            self.assertEqual(latest["log"], ["P001-001: road alpha mask done in 0.42 s"])
+
 
 if __name__ == "__main__":
     unittest.main()

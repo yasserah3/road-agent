@@ -1397,10 +1397,14 @@ def _run(job, est, settings, root, register):
 def build_area(est, settings, root, register, job=None):
     from app.osm import satellite as SAT
     job = job if job is not None else {"log": [], "cancel": False}
-    say = lambda s: (job["log"].append(s), prog.note(s))
-    cancelled = lambda: bool(job.get("cancel"))
     bounds, zoom = est["bounds"], est["zoom"]
     key = area_key(bounds, zoom)
+    say = lambda s: (job["log"].append(s), prog.note(s), print(f"[coords {key}] {s}", flush=True))
+    cancelled = lambda: bool(job.get("cancel"))
+    def step(stage_key, label):
+        prog.stage(stage_key, label)
+        say(label)
+        return time.perf_counter()
     folder = root / key
     folder.mkdir(parents=True, exist_ok=True)
     rec_file = folder / "area.json"
@@ -1467,7 +1471,7 @@ def build_area(est, settings, root, register, job=None):
     bmap_path = download("buildings_map", bmap, f"bld{bmap}", f"buildings map (type {bmap})") if bmap > 0 else None
     area["buildings_map_type"] = bmap
 
-    prog.stage("crop", "cutting both maps to the area")
+    t_crop = step("crop", "cutting and aligning maps to the area grid")
     sat_geo = read_geo(sat_path)
     box, ext = crop_box(sat_geo, bounds)
     size = (box[2] - box[0], box[3] - box[1])
@@ -1478,13 +1482,14 @@ def build_area(est, settings, root, register, job=None):
     sat = _kept(folder / "satellite.png", [sat_path], size) if same else None
     street = _kept(folder / "street.png", [street_path], size) if sat is not None else None
     if sat is not None and street is not None:
-        say("the satellite and street maps: cut before from the same downloads, kept")
+        say(f"the satellite and street maps: cut before from the same downloads, kept ({time.perf_counter() - t_crop:.2f} s)")
     else:
         with Image.open(sat_path) as im:
             sat = im.convert("RGB").crop(box)
         street = onto_grid(street_path, read_geo(street_path), ext, size)
         _write(sat, folder / "satellite.png", compress_level=1)
         _write(street, folder / "street.png", compress_level=1)
+        say(f"cut and saved satellite/street maps ({size[0]} × {size[1]} px) in {time.perf_counter() - t_crop:.2f} s")
     if bmap_path is not None:
         if _kept(folder / "buildings_map.png", [bmap_path], size) is None:
             _write(onto_grid(bmap_path, read_geo(bmap_path), ext, size), folder / "buildings_map.png", compress_level=1)
@@ -1503,17 +1508,21 @@ def build_area(est, settings, root, register, job=None):
     mpp = (ext[2] - ext[0]) / size[0] * math.cos(math.radians(lat))
     area["mpp"] = mpp
 
-    prog.stage("missing", "looking for missing tiles")
+    t_missing = step("missing", "scanning for missing satellite tiles")
     sat_a = np.asarray(sat)
     gaps = missing_tiles(sat_a, ext, zoom)
     area["missing_tiles"] = gaps
     if gaps:
         say(f"{len(gaps)} satellite tile(s) missing (flat white or black squares): the analysis counts them as unseen")
+    else:
+        say(f"missing-tile check done in {time.perf_counter() - t_missing:.2f} s (0 missing)")
 
     osm_lines = None
     roads = []
-    prog.stage("osm", "the OSM roads of the PBF")
+    t_osm = prog.stage("osm", "the OSM roads of the PBF") or time.perf_counter()
     if index is not None:
+        say("loading and rendering OSM road ways from PBF")
+        t_osm = time.perf_counter()
         from app.osm import core
         roads = core.query_roads(index, tuple(bounds), include_minor=True)
         lines = core.render(roads, tuple(bounds), size[0], size[1], line_width=1, transparent=True)
@@ -1522,9 +1531,9 @@ def build_area(est, settings, root, register, job=None):
         _write(over, folder / "overlay.png", compress_level=1)
         _geojson(roads, folder / "roads.geojson")
         area["osm_roads"] = len(roads)
-        say(f"{len(roads)} OSM road ways in the area")
+        say(f"{len(roads)} OSM road ways in the area ({time.perf_counter() - t_osm:.2f} s)")
 
-    prog.stage("alpha", "the alpha from the street map's roads")
+    t_alpha = step("alpha", "building road alpha mask (thin lines, tidy, under buildings, edges)")
     street_arr = np.asarray(street)
     pal = palette(root)
     alpha_cache = {}
@@ -1532,15 +1541,17 @@ def build_area(est, settings, root, register, job=None):
     road_area = road                                   # the area's own map's streets: its buildings are read off them
     notes["streets_from"] = zoom
     if low_path is not None:
+        t_low = time.perf_counter()
+        say(f"refining streets from zoom {sz} map")
         with Image.open(low_path) as im:
             low, ln = low_streets(im, read_geo(low_path), ext, size, road, mpp, pal, osm_lines)
         if low is not None and low.any():
             road = low
             notes = {"style": notes["style"], "streets_from": sz, **ln, "area_alpha": notes}
             say(f"the streets from the street map at zoom {sz} (no buildings drawn over them): "
-                f"{round(100 * ln.get('streets_agree', 0))}% the same as zoom {zoom}'s")
+                f"{round(100 * ln.get('streets_agree', 0))}% the same as zoom {zoom}'s ({time.perf_counter() - t_low:.2f} s)")
         else:
-            say(f"the street map at zoom {sz}: {ln.get('streets_low', 'no streets read')}; the streets from zoom {zoom}'s")
+            say(f"the street map at zoom {sz}: {ln.get('streets_low', 'no streets read')}; the streets from zoom {zoom}'s ({time.perf_counter() - t_low:.2f} s)")
         _low_preview(low_path, folder)
     alpha_path = folder / "alpha.png"
     alpha = (road * 255).astype(np.uint8)
@@ -1551,6 +1562,7 @@ def build_area(est, settings, root, register, job=None):
         unchanged = False
     if not unchanged:
         _write(Image.fromarray(alpha, "L"), alpha_path, compress_level=1)
+    say(f"road alpha mask done in {time.perf_counter() - t_alpha:.2f} s ({notes.get('road_px', 0):,} road px)")
     area["alpha"] = notes
     if notes.get("thin_lines"):
         say(f"{notes['thin_lines']} thin line(s) left out of the alpha ({notes['thin_m2']:.0f} m²): "
@@ -1567,8 +1579,9 @@ def build_area(est, settings, root, register, job=None):
 
     if settings.get("defer_buildings"):
         area["buildings"] = {"deferred": True, "source": "buildings_map.png" if bmap_path is not None else "street.png"}
+        say("buildings deferred until Layout is opened")
     else:
-        prog.stage("buildings", "the buildings on the street map")
+        t_bld = step("buildings", "detecting building footprints on the street map")
         from app import footprints as FP
         try:
             cached_kind = alpha_cache.get("bld_kind") if bmap_path is None else None
@@ -1582,13 +1595,14 @@ def build_area(est, settings, root, register, job=None):
                 precomputed_kind=cached_kind,
             )
             area["buildings"] = dict(bdoc["notes"], source=bdoc["source"])
-            say(f"{len(bdoc['buildings'])} buildings on the {'buildings' if bmap_path is not None else 'street'} map")
+            say(f"{len(bdoc['buildings'])} buildings on the {'buildings' if bmap_path is not None else 'street'} map ({time.perf_counter() - t_bld:.2f} s)")
         except Exception as e:                    # noqa: BLE001 - the alpha stands without them
             area["buildings"] = {"buildings": 0, "error": f"{type(e).__name__}: {e}"}
             say(f"the buildings could not be read: {e}")
 
-    prog.stage("previews", "previews")
+    t_prev = step("previews", "rendering preview thumbnails")
     _previews(folder, sat, street, road, osm_lines, gaps)
+    say(f"previews done in {time.perf_counter() - t_prev:.2f} s")
     save()
     info = {"key": key, "bounds": bounds, "zoom": zoom, "mpp": mpp, "extent": list(ext),
             "width": size[0], "height": size[1], "missing_tiles": len(gaps), "osm_roads": area.get("osm_roads"),

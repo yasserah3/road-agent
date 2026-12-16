@@ -234,7 +234,7 @@ class Service:
             task={'ids':ids,'mode':mode,'payload':copy.deepcopy(payload)}
             job=self.jobs.get(key)
             if doc.get(mode+'_running'):raise ValueError('This operation is already queued or running')
-            doc.update(running=True,stage='Queued',error=None,selected=ids);doc[mode+'_running']=True
+            doc.update(running=True,stage='Queued',error=None,selected=ids,log=[]);doc[mode+'_running']=True
             if job:
                 # One worker only: a model request runs between map downloads, never alongside one.
                 job['queue'].insert(0,task);self.save(doc);return doc
@@ -249,6 +249,19 @@ class Service:
                 if job.get('child'):CO.cancel(job['child'])
         return self.get(pid)
 
+    def _log(self,pid,message,stage=None):
+        line=str(message or '').strip()
+        if line:print(f'[large-area {pid}] {line}',flush=True)
+        with self.lock:
+            doc=self.get(pid)
+            if stage:doc['stage']=stage
+            if line:
+                log=doc.setdefault('log',[])
+                if not log or log[-1]!=line:
+                    log.append(line)
+                    if len(log)>250:del log[:-250]
+            self.save(doc)
+
     def patch_update(self,pid,patch_id,**values):
         with self.lock:
             doc=self.get(pid);patch=next(p for p in doc['patches'] if p['id']==patch_id);patch.update(values);self.save(doc)
@@ -258,8 +271,17 @@ class Service:
         if doc['kind']=='coords':
             settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
             next(j for k,j in self.jobs.items() if k.startswith(pid+':') and j['stop'] is stop)['child']=jid
+            seen_log=0;last_stage=None
             while not stop.wait(.25):
                 state=CO.job_state(jid)
+                logs=state.get('log') or []
+                if len(logs)>seen_log:
+                    for entry in logs[seen_log:]:self._log(pid,f"{patch['id']}: {entry}")
+                    seen_log=len(logs)
+                st_stage=state.get('stage')
+                if st_stage and st_stage!=last_stage:
+                    last_stage=st_stage
+                    self._log(pid,f"{patch['id']}: {st_stage}",stage=f"{patch['id']}: {st_stage}")
                 if state['state'] in ('queued','running'):continue
                 if state['state']!='done':raise ValueError(state.get('error') or state['state'])
                 result=state['result'];patch.update(mask=result['mask'],area=result['area'],state='ready',preview=f"/api/coords/area/{result['area']['key']}/street")
@@ -275,7 +297,9 @@ class Service:
         with Image.open(source) as im:
             im.thumbnail((side,side));im.convert('RGB').save(thumb,quality=80)
         patch['preview']=f'/api/large-areas/{pid}/preview/{patch["id"]}'
-        self.patch_update(pid,patch['id'],**{k:patch[k] for k in ('mask','area','state','preview') if k in patch});return patch
+        self.patch_update(pid,patch['id'],**{k:patch[k] for k in ('mask','area','state','preview') if k in patch})
+        self._log(pid,f"{patch['id']}: map ready")
+        return patch
 
     def run(self,pid,stop):
         key=pid+':work';worker=self.jobs[key]
@@ -285,12 +309,12 @@ class Service:
                     job=self.jobs[key]
                     if not job['queue']:
                         result=self.get(pid);failed=[p['id'] for p in result['patches'] if p.get('error')];result.update(running=False,download_running=False,model_running=False,stage='Finished with failed patches' if failed else 'Finished',error=', '.join(failed) or None);self.save(result)
+                        self._log(pid,result['stage'])
                         self.jobs.pop(key,None);return
                     task=job['queue'].pop(0);identity=task['ids'].pop(0)
                 if stop.is_set():raise InterruptedError('Stopped')
                 doc=self.get(pid);patch=next(p for p in doc['patches'] if p['id']==identity);mode=task['mode']
-                with self.lock:
-                    latest=self.get(pid);latest['stage']=f"{identity}: {'building model' if mode=='model' else 'downloading map'}";self.save(latest)
+                self._log(pid,f"{identity}: {'building model' if mode=='model' else 'downloading map'}",stage=f"{identity}: {'building model' if mode=='model' else 'downloading map'}")
                 self.patch_update(pid,identity,state='downloading' if not patch.get('mask') else patch.get('state','ready'),error=None)
                 try:
                     patch=self.download(pid,patch,doc,stop)
@@ -300,6 +324,7 @@ class Service:
                             self.build(pid,patch,doc,task['payload'],stop)
                 except InterruptedError:raise
                 except Exception as error:
+                    self._log(pid,f"{identity}: failed — {getattr(error,'detail',error)}")
                     self.patch_update(pid,identity,state='failed' if not patch.get('mask') else 'ready',model_state='failed' if mode=='model' else patch.get('model_state','pending'),error=str(getattr(error,'detail',error)))
                 with self.lock:
                     if task['ids']:
@@ -310,12 +335,14 @@ class Service:
         except Exception as error:
             with self.lock:
                 result=self.get(pid);result.update(running=False,download_running=False,model_running=False,stage='Stopped' if isinstance(error,InterruptedError) else 'Failed',error=str(error));self.save(result)
+                self._log(pid,f"{result['stage']}: {result['error']}")
         finally:
             with self.lock:
                 if self.jobs.get(key) is worker:self.jobs.pop(key,None)
 
     def build(self,pid,patch,doc,payload,stop):
         from app import formats as FM
+        t_build=time.perf_counter()
         self.patch_update(pid,patch['id'],model_state='building',error=None)
         folder=self.path(pid)/patch['id'];folder.mkdir(exist_ok=True);token=uuid.uuid4().hex[:8];paths=[];lamps=[]
         mask=self.mask_get(patch['mask']['id']);image=Image.open(mask['path']).convert('L');w,h=image.size;m=patch['m'];sx=(m[2]-m[0])/w;sy=(m[3]-m[1])/h
@@ -327,7 +354,7 @@ class Service:
             if candidate.exists():picture=Image.open(candidate).convert('RGB');picture=picture.resize(image.size)
         if picture is None:
             a=np.asarray(image);rgb=np.empty((h,w,3),np.uint8);rgb[:]=[131,128,108];rgb[a>127]=[64,68,72];picture=Image.fromarray(rgb)
-        number=0
+        number=0;detail_idx=0
         for section in sections(m,doc['active_areas'],doc['active_enabled']):
             x0,y0,x1,y1=section['rect'];px=[max(0,round((x0-m[0])/sx)),max(0,round((y0-m[1])/sy)),min(w,round((x1-m[0])/sx)),min(h,round((y1-m[1])/sy))]
             if px[2]<=px[0] or px[3]<=px[1]:continue
@@ -340,16 +367,20 @@ class Service:
                     crop=[xx,yy,min(px[2],xx+PROCESS_SIDE),min(px[3],yy+PROCESS_SIDE)]
                     if not np.any(np.asarray(image.crop(crop))>127):
                         out=folder/f'{token}_{number}.glb';number+=1;write_context(out,picture.crop(crop),[m[0]+crop[0]*sx,m[1]+crop[1]*sy,m[0]+crop[2]*sx,m[1]+crop[3]*sy],map_size);paths.append(out);continue
+                    detail_idx+=1;t_chunk=time.perf_counter()
                     sample=[max(0,crop[0]-64),max(0,crop[1]-64),min(w,crop[2]+64),min(h,crop[3]+64)]
                     file=folder/f'chunk_{token}_{number}.png';image.crop(sample).save(file)
                     record=self.register(file,scale,pid,patch['id']);texture,model=chunk_settings(payload,patch,[m[0]+sample[0]*sx,m[1]+sample[1]*sy],scale)
                     texture.update(mask=record['id'],scale=scale,output_scale=min(2,float(texture.get('output_scale',1))))
+                    self._log(pid,f"{patch['id']}: chunk {detail_idx} ({sample[2]-sample[0]}×{sample[3]-sample[1]} px) — generating texture",stage=f"{patch['id']}: chunk {detail_idx} texture")
                     generation=self.generate(dict(texture,_area_layers=payload.get('layers'),_area_decal_mode=model.get('decals','separate'),_skip_surface_cache=True,_fast_png=True));model.update(generation=generation['id'],mesh='tiled')
+                    self._log(pid,f"{patch['id']}: chunk {detail_idx} — building 3D model",stage=f"{patch['id']}: chunk {detail_idx} 3D")
                     result=self.model(model);source=self.artifact(result['url']);out=folder/f'{token}_{number}.glb';number+=1
                     position=[m[0]+(sample[0]+sample[2])/2*sx-map_size[0]/2,0,m[1]+(sample[1]+sample[3])/2*sy-map_size[1]/2]
                     clipped=folder/f'clip_{token}_{number}.glb';cx=(sample[0]+sample[2])/2;cy=(sample[1]+sample[3])/2
                     keep=[(crop[0]-cx)*scale,(crop[1]-cy)*scale,(crop[2]-cx)*scale,(crop[3]-cy)*scale]
                     clip_model(source,clipped,keep);place_glb(clipped,out,position,[sx/scale,1,sy/scale]);clipped.unlink();paths.append(out)
+                    self._log(pid,f"{patch['id']}: chunk {detail_idx} ready ({time.perf_counter()-t_chunk:.1f} s)")
                     for lamp in result.get('lamps',[]):
                         q=copy.deepcopy(lamp)
                         if isinstance(q,list) and not (keep[0]<=q[0]<keep[2] and keep[1]<=q[2]<keep[3]):continue
@@ -361,12 +392,15 @@ class Service:
         if not paths:raise ValueError('Patch has no modelable pixels')
         out=folder/f'model_{token}.glb'
         if len(paths)==1:os.replace(paths[0],out)
-        else:FM.merge_glbs(paths,out)
+        else:
+            self._log(pid,f"{patch['id']}: merging {len(paths)} GLB parts",stage=f"{patch['id']}: merging 3D model")
+            FM.merge_glbs(paths,out)
         for part in paths:
             if part.exists():part.unlink()
         report={'lamps':lamps,'active_revision':doc['revision'],'context':'textured ground, two triangles per inactive section','bytes':out.stat().st_size}
         out.with_suffix('.json').write_text(json.dumps(report),encoding='utf-8')
         self.patch_update(pid,patch['id'],model_state='ready',model=f'/api/large-areas/{pid}/model/{patch["id"]}/{out.name}',model_revision=doc['revision'],model_bytes=out.stat().st_size)
+        self._log(pid,f"{patch['id']}: 3D model ready ({time.perf_counter()-t_build:.1f} s, {out.stat().st_size/1024:.0f} KB)")
 
     def export(self,pid,ids):
         doc=self.get(pid);patches=selected(doc,ids)
