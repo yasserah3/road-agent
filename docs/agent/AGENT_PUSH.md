@@ -5,15 +5,14 @@ pushed after every step, so it is always current (also if the weekly usage limit
 For the whole agent see [AGENT_PHASES.md](AGENT_PHASES.md); for how to run and test it see
 [AGENT_HANDOFF.md](AGENT_HANDOFF.md).
 
-**Last updated:** 2026-12-15, after step C (feature skills).
+**Last updated:** 2026-12-16, after step D (more grammar, conditions & yes/no checks).
 
 ## Where it started
 
 - Phase 1, phase 2 and the understanding upgrade are merged
   ([yasserah3/road-agent#390](https://github.com/yasserah3/road-agent/pull/390),
-  [yasserah3/road-agent#391](https://github.com/yasserah3/road-agent/pull/391)).
-- The agent was about 11,300 lines (85 skills).
-- The work goes on in `claude/zen-goldberg-t04ax6`. Merge only when the user says "merge".
+  [yasserah3/road-agent#391](https://github.com/yasserah3/road-agent/pull/391)), and step C is merged ([yasserah3/road-agent#392](https://github.com/yasserah3/road-agent/pull/392)).
+- The agent was about 11,300 lines (85 skills → 105 skills with C + D).
 
 ## The plan
 
@@ -22,7 +21,7 @@ For the whole agent see [AGENT_PHASES.md](AGENT_PHASES.md); for how to run and t
 | A | A test bank of thousands of sentences, each with the answer it must give, and a score per group | Done (1,545 sentences, grows with C and D) |
 | B | Fix the failures group by group until the score is near 100 %, with no regressions | First round done: 79.5 % → 99.7 % |
 | C | Its own skill for every big feature (walk simulation, interior, model export, HTML export, meshlets, frame cost, layers, object editor, decals, plants, views, bake light …) | Done: 18 skills, bank 99.9 % |
-| D | More grammar: "next to the tower", "if it's night …", "every second tree", number words, "is the sun on?" | Next |
+| D | More grammar: "next to / within 10 m of", "if / when / unless … otherwise …", "every second / other", "the first one / two", clock words, `info.check` yes/no & measures | Done: 37/37 Step D + 22/22 regression tests pass headless |
 
 ## Done
 
@@ -145,17 +144,34 @@ restart**. The settings skill never presses those now (`NO_PRESS`); Clean up ask
 every older group is back at 100 %. The one left is the odd option label from before. The earlier corpora
 plan the same as before (only random node ids differ).
 
+### D · more grammar, conditions & yes/no checks
+
+- **Parser fixes (`ui/agent/parser.js`)**:
+  - `"the first one"` / `"the first two"`: `hasNP()` counts `np.ordinal != null && np.det` and `np.every`; `"one"`/`"ones"` number tokens after an ordinal or superlative are added to `np.raw` without setting `np.pronoun` or emitting a stray numeric value; ordinal + count (`"the first two"`) works even without a trailing noun.
+  - `every N-th` / `"every other"` / `"every 2nd"`: after `"every"`/`"each"`, sets `np.every` (2 for `other` / `second`).
+  - `within <num> [length unit] of|from X`: captures `rel = 'near'` and exact metre distance before `readNumber`'s `m of` unit skip.
+  - `near / next to` filter: for non-placement verbs (including `"which object is next to X?"`), attaches `{ np, rel, dist }` to `f.target.near` instead of `object2`.
+  - Clock words in `plainEnglish()`: `"half past five"`, `"quarter to seven"`, `"ten past six"`, `"twenty to nine"` convert to hours (`17.5 h`, etc.) respecting `am/pm` and `morning/evening/night` (else 1–6 → pm, 7–11 → am, 12 → noon).
+- **Target resolution (`ui/agent/brain.js` `resolveTargets`) & drop vs place (`ui/agent/skills/objects.js`)**:
+  - `np.near` filters visible objects by `boxGap` (excluding reference objects; default `2–25 m` for `near`, `≥ 1 m` for `beside`/`next to`).
+  - `np.every` orders objects along their horizontal ground axis with the widest XZ spread and picks every N-th.
+  - `np.ordinal` supports `np.count` (`"the first two objects"`), and generic nouns like `"object"` resolve against the scene (not single-item memory) while `"the first one"` uses memory/selection only when multiple items are focused/selected.
+  - `except` resolves ordinals against the base list (`"select everything except the first one"`).
+  - `object.drop` gives way to `object.place` when `object2` has words besides bare `ground`/`floor` (`"put the garage on top of the ground slab"`).
+- **Conditions & yes/no checks (`ui/agent/conditions.js`, `chat.when`, `info.check`)**:
+  - `splitCondition` strips politeness (`"if possible"`, `"when ready"`), rewrites `"tell me / check / see / do you know if|whether X"` as yes/no questions (`"is X?"`), and splits `"if / when / unless … otherwise …"` conditionals while leaving real questions untouched.
+  - `readStatement` / `checkStatement` evaluate time of day, sun, street lamps, selection, active features (`fps`, `heat`, `meshlets`, `walk`), object existence/visibility/hidden/selected/deleted, 14 colour families (`toHex` + `colorFamily`), size comparisons (vs number or object), switches, and numeric controls.
+  - `Brain.plan` inserts `chat.when` gate steps and tags `then`/`else` branches (`Brain.runSteps` skips mismatched branches); unreadable conditions abort cleanly and list what can be checked.
+  - `info.check` (`skills/system.js`) answers yes/no checks (`"Yes — …"` / `"No — …"`, yielding plain switch checks to `info.state` and meshlets to `view.meshlets`) plus measurements (`how tall/wide/deep/big is X`, `how far is X from Y`, `what colour is X`, `which object is next to X`, `which is the tallest`).
+
+**Headless verification (`feat/agent-step-d-grammar`):** 37/37 Step D checks and 22/22 regression checks passed against the live 5-box scene (`House`, `Garage`, `Tower`, `Bench`, `Ground slab`) in Chromium with 0 console/HTTP errors.
+
 ## Doing now
 
-- C is committed and pushed. The 45 earlier real runs give the same results as before; the new feature skills
-  were run for real too (fps, frame cost, meshlets, speed switches with undo, decals, foliage, stats, presets
-  with undo, About, Smart search, Interior, walk start with undo, Clean up asks, model export window).
-- Starting D (grammar).
+- D is implemented, verified in headless Chromium, and ready for review on `feat/agent-step-d-grammar`.
 
 ## Next
 
-- **D**: more grammar (places “next to the tower”, conditions “if it's night …”, “every second tree”, number
-  words, yes/no questions “is the sun on?”), each with its sentences in the bank.
 - More C: the object editor (open at Edit / UV / Materials), Scene layers window, plants (place / remove),
   views (save / go to a saved view), each with sentences.
 - Then grow the bank toward 3,000–5,000 sentences (more ways to say each thing) and fix what it finds.

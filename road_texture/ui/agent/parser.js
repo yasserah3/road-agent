@@ -8,6 +8,7 @@
 import * as L from './lexicon.js';
 import { tokenize, lemma, phraseAt } from './language.js';
 import { PARAM_WORDS, RENDER_NOUNS, NODE_NOUNS, LOOK_NOUNS, COMPLEMENT_ADJ, redoOf, npWords, looksNamed } from './domain.js';
+import { splitCondition } from './conditions.js';
 
 const PHRASAL = new Map(Object.entries(L.PHRASAL));
 const RELATIONS = new Map(Object.entries(L.RELATIONS));
@@ -61,6 +62,36 @@ export function plainEnglish(text) {
     if (ap && /^a/i.test(ap) && +hh === 12) h -= 12;
     return `${lead}${+h.toFixed(3)} h`;
   });
+  // clock words: "half past five", "quarter to seven", "ten past six", "twenty to nine" -> hours
+  {
+    const CW_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, 'twenty five': 25, 'twenty-five': 25, thirty: 30, noon: 12, midnight: 0 };
+    const parseNum = w => /^\d+$/.test(w) ? +w : CW_NUM[w.toLowerCase()];
+    const minRx = '(half|quarter|five|ten|fifteen|twenty(?:[-\\s]five)?|[1-5]?\\d(?:\\s+minutes?)?)';
+    const hrRx = '(midnight|noon|twelve|eleven|ten|nine|eight|seven|six|five|four|three|two|one|1[0-2]|0?[1-9]|2[0-3])';
+    const clockRx = new RegExp(`\\b${minRx}\\s+(past|to)\\s+${hrRx}(?:\\s*(am|pm|a\\.m\\.|p\\.m\\.))?(?:\\s+(?:in\\s+the\\s+)?(morning|afternoon|evening|night))?\\b`, 'gi');
+    sub(clockRx, (m, minS, dir, hrS, ap, tod, off, all) => {
+      const mc = minS.replace(/\s+minutes?$/i, '').trim().toLowerCase();
+      const mins = mc === 'half' ? 30 : mc === 'quarter' ? 15 : parseNum(mc);
+      let hr = parseNum(hrS);
+      if (mins == null || mins < 0 || mins > 59 || hr == null || hr > 23) return m;
+      const explicitWord = /^(half|quarter)$/i.test(mc) || /\bminutes?\b/i.test(minS);
+      if (dir.toLowerCase() === 'to' && !explicitWord) {
+        if (/\bfrom\s*$/i.test(all.slice(0, off))) return m;
+        const looksTime = /\b(time|hour|clock|sun|sunlight|light|lighting|at|around|about|until|till|by|be|set|morning|afternoon|evening|night|day)\b/i.test(all) || ap || tod || !/^\d+$/.test(hrS);
+        if (!looksTime) return m;
+      }
+      const hasAp = ap || tod;
+      const wantPm = ap ? /^p/i.test(ap) : tod && /^(afternoon|evening|night)$/i.test(tod);
+      const wantAm = ap ? /^a/i.test(ap) : tod && /^morning$/i.test(tod);
+      if (hr >= 1 && hr <= 12) {
+        if (hasAp) { if (wantPm && hr < 12) hr += 12; else if (wantAm && hr === 12) hr = 0; }
+        else if (!/^(noon|midnight)$/i.test(hrS) && hr <= 6) hr += 12;
+      }
+      if (/^midnight$/i.test(hrS) && dir.toLowerCase() === 'to') hr = 24;
+      const h = ((hr + (dir.toLowerCase() === 'to' ? -mins : mins) / 60) % 24 + 24) % 24;
+      return `${+h.toFixed(3)} h`;
+    });
+  }
   // “i want a render of the view”, “i'd like a screenshot”: give me one
   sub(/^\s*(?:i\s+(?:want|need|would\s+like)|i'?d\s+like|can\s+i\s+(?:get|have)|could\s+i\s+(?:get|have)|may\s+i\s+have)\s+(a|an|another|one|some)\s+(?=(?:new\s+|fresh\s+|quick\s+)?(?:render|screenshot|picture|photo|image|snapshot|shot)\b)/i, (m, det) => `give me ${det} `);
   // “show only the tower”, “show me only the trees”, “only show the house” → “isolate …” (the others hidden)
@@ -80,6 +111,27 @@ export function parse(text, ctx = {}) {
   const vocab = ctx.vocab, known = w => !!vocab?.has(w) || !!L.VERBS[w];
   const corrections = [];
   const said = text;
+  if (!ctx.depth) {
+    const condSplit = splitCondition(text);
+    if (condSplit?.rewriteQuestion) {
+      text = condSplit.rewriteQuestion;
+    } else if (condSplit?.cond) {
+      const subPre = condSplit.pre ? parse(condSplit.pre, { ...ctx, depth: (ctx.depth || 0) + 1 }) : null;
+      const subThen = parse(condSplit.then, { ...ctx, depth: (ctx.depth || 0) + 1 });
+      const subElse = condSplit.else ? parse(condSplit.else, { ...ctx, depth: (ctx.depth || 0) + 1 }) : null;
+      const preC = subPre?.clauses || [];
+      const thenC = (subThen?.clauses || []).map(f => ({ ...f, branch: 'then' }));
+      const elseC = (subElse?.clauses || []).map(f => ({ ...f, branch: 'else' }));
+      return {
+        text: said,
+        read: text,
+        tokens: [...(subPre?.tokens || []), ...(subThen?.tokens || []), ...(subElse?.tokens || [])],
+        clauses: [...preC, ...thenC, ...elseC],
+        corrections: [...(subPre?.corrections || []), ...(subThen?.corrections || []), ...(subElse?.corrections || [])],
+        condition: { text: condSplit.cond.text, negate: condSplit.cond.negate, at: preC.length, thenText: condSplit.then, elseText: condSplit.else, elseCount: elseC.length },
+      };
+    }
+  }
   { const pe = plainEnglish(text); if (pe.notes.length) { text = pe.text; for (const n of pe.notes) corrections.push(n); } }
   const fix = w => {
     if (!vocab || vocab.has(w) || L.VERBS[w] || L.IRREGULAR[w] || L.UNITS[w] || L.STOP.has(w) || ctx.isName?.(w)) return null;
@@ -327,13 +379,13 @@ function readClause(toks, ctx) {
 }
 
 function readSlots(toks, start, f, ctx) {
-  let np = newNP(), npList = [], rel = null, afterWith = false, afterTo = false, afterBy = false, conj = false, except = false;
-  const hasNP = () => np.words.length || np.pronoun || np.all || np.selected || np.count != null || np.everything || np.color || np.superlative;
+  let np = newNP(), npList = [], rel = null, relDist = null, afterWith = false, afterTo = false, afterBy = false, conj = false, except = false;
+  const hasNP = () => np.words.length || np.pronoun || np.all || np.selected || np.count != null || np.everything || np.color || np.superlative || (np.ordinal != null && np.det) || np.every != null;
   const flushNP = () => {
     if (hasNP()) {
       np.text = np.raw.join(' ');
-      npList.push({ np, rel, withWord: afterWith, conj, except: except && !conj });
-      conj = false; except = false;
+      npList.push({ np, rel, dist: relDist, withWord: afterWith, conj, except: except && !conj });
+      conj = false; except = false; relDist = null;
     }
     np = newNP();
   };
@@ -343,7 +395,19 @@ function readSlots(toks, start, f, ctx) {
     if (t.kind === 'punct') { if (t.w === ',' && np.words.length) { flushNP(); conj = true; } continue; }
     if (t.kind === 'quote') { f.quote = t.v; if (!f.name) f.name = t.v; f.trace.push(`A name in quotes: “${t.v}”.`); continue; }
     if (t.kind === 'hex') { f.color = t.v; f.colorWord = t.t; f.trace.push(`The colour ${t.v}.`); continue; }
-    if (t.kind === 'num') { i = readNumber(toks, i, f, { afterTo, afterBy, np }); afterTo = afterBy = false; continue; }
+    if (t.kind === 'num') {
+      // "every 2nd object", "every 3rd chair"
+      if (np.all && (toks[i - 1]?.w === 'every' || toks[i - 1]?.w === 'each') && Number.isInteger(t.v) && t.v > 1 && /^(st|nd|rd|th)$/.test(toks[i + 1]?.w || '')) {
+        np.every = t.v; np.raw.push(t.t + toks[i + 1].t); i++; continue;
+      }
+      // "the first one" / "the tallest one" -> skip "one" token after ordinal or superlative
+      if (t.v === 1 && t.words && /^one$/i.test(t.t) && (np.ordinal != null || np.superlative)) { np.raw.push(t.t); continue; }
+      // "the first two" / "the last three" (ordinal + count even with no noun after)
+      if (np.ordinal != null && Number.isInteger(t.v) && t.v >= 2 && t.v < 1000 && !L.UNITS[toks[i + 1]?.w] && !afterTo && !afterBy) {
+        np.count = t.v; np.raw.push(t.t); f.trace.push(`How many of them: ${t.v}.`); continue;
+      }
+      i = readNumber(toks, i, f, { afterTo, afterBy, np }); afterTo = afterBy = false; continue;
+    }
     if (t.kind !== 'word') continue;
     const w = t.w, lem = t.lem;
 
@@ -400,12 +464,28 @@ function readSlots(toks, start, f, ctx) {
       if (toks[i + 1]?.w === 'the' && ['size', 'height', 'width', 'scale', 'length'].includes(toks[i + 2]?.w)) i += 2;
       continue;
     }
+    // "every second object" / "every other object"
+    if (np.all && (toks[i - 1]?.w === 'every' || toks[i - 1]?.w === 'each')) {
+      if (L.ORDINALS[w] != null && L.ORDINALS[w] > 1) { np.every = L.ORDINALS[w]; np.raw.push(t.t); continue; }
+      if (w === 'other' && toks[i + 1]?.w !== 'than') { np.every = 2; np.raw.push(t.t); continue; }
+    }
     // ordinals ("the second chair", "the last one")
     if (L.ORDINALS[w] != null && !(w === 'second' && toks[i - 1]?.kind === 'num')) { np.ordinal = L.ORDINALS[w]; np.raw.push(t.t); continue; }
     // superlatives
     if (L.SUPERLATIVES[w]) { const [key, order] = L.SUPERLATIVES[w]; np.superlative = { key, order, word: w }; np.raw.push(t.t); f.superlative = np.superlative; continue; }
     // spin
     if (L.SPIN[w] != null) { f.spin = L.SPIN[w]; f.trace.push(`The turn: ${w}.`); continue; }
+    // "within 10 m of X" / "within 5 ft from X" -> near filter with exact distance
+    if (w === 'within' && toks[i + 1]?.kind === 'num') {
+      let dist = toks[i + 1].v, k = i + 2;
+      if (toks[k] && (toks[k].kind === 'word' || toks[k].kind === 'sym') && L.UNITS[toks[k].w]?.[0] === 'length') {
+        dist *= L.UNITS[toks[k].w][1]; k++;
+      }
+      if (toks[k]?.w === 'of' || toks[k]?.w === 'from') {
+        flushNP(); rel = 'near'; relDist = +dist.toFixed(4); f.nearDist = relDist; afterWith = false;
+        f.trace.push(`Within ${relDist} m of …`); i = k; continue;
+      }
+    }
     // direction words; "to the left of X" is a relation, "left" alone a direction
     const relp = phraseAt(toks, i, RELATIONS, 5);
     if (relp && relp.len > 1 || relp && ['next', 'beside', 'onto', 'on', 'under', 'underneath', 'beneath', 'behind', 'near', 'between', 'inside', 'into', 'atop', 'against', 'opposite', 'facing', 'around', 'among', 'alongside', 'above', 'below', 'over'].includes(relp.key)) {
@@ -512,7 +592,11 @@ function readSlots(toks, start, f, ctx) {
     // concepts
     const cc = phraseAt(toks, i, CONCEPT_PHRASES, 3);
     if (cc) { if (!f.concepts.includes(cc.value)) f.concepts.push(cc.value); }
-    if (w === 'ones' || w === 'one') { if (!np.words.length && !np.pronoun) np.pronoun = 'one'; continue; }
+    if (w === 'ones' || w === 'one') {
+      if (np.ordinal != null || np.superlative) { np.raw.push(t.t); continue; }
+      if (!np.words.length && !np.pronoun) np.pronoun = 'one';
+      continue;
+    }
     // “make it glossy”: after “it” a word that says how it is describes it (kept as a word of the clause)
     if (np.pronoun && !np.words.length && (COMPLEMENT_ADJ.has(w) || COMPLEMENT_ADJ.has(lem)) && !['these', 'those'].includes(np.det)) {
       f.words.push(lem); (f.complement ||= []).push(lem);
@@ -543,11 +627,16 @@ function readSlots(toks, start, f, ctx) {
     npList.splice(k, 1);
   }
   // the first noun phrase is the target, a later one (after with/next to/on ...) the second thing
+  const PLACE_ACTS = new Set(['move', 'place', 'put', 'bring', 'align', 'arrange', 'drop', 'snap', 'duplicate', 'instance', 'copy', 'add', 'create', 'import', 'array', 'mirror', 'replace']);
   const first = npList.find(x => !x.rel && !x.withWord) || npList.find(x => !x.withWord && x.rel === 'inside' && !['move', 'place'].includes(f.act)) || null;
   const second = npList.find(x => x !== first && (x.rel || x.withWord)) || npList.find(x => x !== first) || null;
   if (first) { f.target = first.np; f.trace.push(`What it acts on: ${describeNP(first.np)}.`); }
   if (second) {
     if (second.rel === 'inside' && !['move', 'place'].includes(f.act) && f.target) { f.target.within = second.np; f.trace.push(`Only those in: ${describeNP(second.np)}.`); }
+    else if ((second.rel === 'near' || second.rel === 'beside') && !PLACE_ACTS.has(f.act) && f.target) {
+      f.target.near = { np: second.np, rel: second.rel, dist: second.dist ?? f.nearDist ?? null };
+      f.trace.push(`Only those ${second.dist != null ? 'within ' + second.dist + ' m of ' : second.rel === 'beside' ? 'next to ' : 'near '}${describeNP(second.np)}.`);
+    }
     else { f.object2 = second.np; f.relation = second.rel || f.relation || (second.withWord ? 'with' : null); f.trace.push(`The second thing (${f.relation || 'with'}): ${describeNP(second.np)}.`); }
   }
   if (!f.value && f.values.length) f.value = f.values[0];
@@ -736,19 +825,20 @@ function refineAct(f) {
     const [concept, dir] = map[a];
     f.comparatives.push({ act: 'adjust', dir, concept, word: a }); f.act = 'adjust'; return;
   }
-  if (a === 'show' && f.target && !f.target.words.length && !f.target.pronoun && !f.target.all) { f.act = 'show_me'; }
+  if (a === 'show' && f.target && !f.target.words.length && !f.target.pronoun && !f.target.all && f.target.ordinal == null && !f.target.every && !f.target.near && !f.target.superlative) { f.act = 'show_me'; }
   if (a === 'cleanup') { f.act = 'cleanup'; }
 }
 
-function newNP() { return { words: [], raw: [], det: null, all: false, everything: false, selected: false, pronoun: null, count: null, ordinal: null, superlative: null, visible: null, color: null, head: null, scene: false }; }
+function newNP() { return { words: [], raw: [], det: null, all: false, everything: false, selected: false, pronoun: null, count: null, ordinal: null, every: null, superlative: null, visible: null, color: null, head: null, scene: false }; }
 
 export function describeNP(np) {
   if (!np) return 'nothing';
   const parts = [];
-  if (np.everything) parts.push('everything');
+  if (np.every) parts.push(`every ${np.every}${np.every === 2 ? 'nd' : np.every === 3 ? 'rd' : 'th'}`);
+  else if (np.everything) parts.push('everything');
   else if (np.all) parts.push('all');
-  if (np.count != null) parts.push(np.count);
   if (np.ordinal != null) parts.push(np.ordinal === -1 ? 'the last' : '#' + np.ordinal);
+  if (np.count != null) parts.push(np.count);
   if (np.superlative) parts.push(np.superlative.word);
   if (np.selected) parts.push('selected');
   if (np.visible === true) parts.push('visible'); else if (np.visible === false) parts.push('hidden');
@@ -756,6 +846,7 @@ export function describeNP(np) {
   if (np.words.length) parts.push(np.words.join(' '));
   if (np.pronoun) parts.push('“' + np.raw.join(' ') + '” (what we just talked about)');
   if (np.within) parts.push('in ' + describeNP(np.within));
+  if (np.near) parts.push((np.near.dist != null ? `within ${np.near.dist} m of ` : np.near.rel === 'beside' ? 'next to ' : 'near ') + describeNP(np.near.np));
   const one = parts.join(' ') || 'it';
   const said = np.also?.length ? [one, ...np.also.map(describeNP)].join(' and ') : one || np.text;
   return np.except ? `${said} except ${describeNP(np.except)}` : said;
