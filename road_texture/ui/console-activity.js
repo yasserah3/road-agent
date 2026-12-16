@@ -204,9 +204,10 @@
   });
 
   function stagePrefix(text) {
-    // Strip trailing percentages, sample counters, and elapsed timers to detect same-stage ticks
+    // Strip trailing percentages, sample counters, and elapsed/remaining timers to detect same-stage ticks
     return text
-      .replace(/\b\d+(\.\d+)?\s*(%|s|ms|min|MB|KB|GB)\b/gi, '#')
+      .replace(/\b\d+(\.\d+)?\s*(%|s|ms|min|h|MB|KB|GB)\b/gi, '#')
+      .replace(/\babout\b.*?\bleft\b/gi, '#')
       .replace(/\b\d+\s*\/\s*\d+\b/g, '#/#')
       .replace(/\s+/g, ' ')
       .trim()
@@ -214,26 +215,27 @@
   }
 
   function recordStatusEl(el) {
-    if (!el || el.closest?.('section.console')) return;
+    if (!el || el.closest?.('section.console') || el.closest?.('[data-no-console]')) return;
     const text = cleanText(el.textContent);
     if (!text || text.length < 2) return;
     if (text === 'Ready.' || text === 'Loading Render Studio…') return;
     if (lastStatusText.get(el) === text) return;
     lastStatusText.set(el, text);
 
-    const kind = el.getAttribute('role') === 'alert' ? 'bad' : classifyMessage(text);
+    const hasLiveCounter = /\b(left|so far|avg)\b|\b\d+\s*\/\s*\d+\b/i.test(text);
+    const kind = el.getAttribute('role') === 'alert' ? 'bad' : (hasLiveCounter ? 'proc' : classifyMessage(text));
     // Skip static multi-sentence help/hint paragraphs that are not an error, completion, warning, or active process
     if (!kind && text.length > 160) return;
     const ctx = el.id === 'cleanupResult' ? 'Clean up' : contextLabel(el);
     const prev = liveLines.get(el);
     const sig = stagePrefix(text);
 
-    if (kind === 'proc' && prev && prev.sig === sig && prev.li?.isConnected) {
+    if ((kind === 'proc' || hasLiveCounter) && prev && prev.sig === sig && prev.li?.isConnected) {
       emit(text, kind, ctx, { replaceEl: prev.li });
       return;
     }
     const li = emit(text, kind, ctx);
-    if (kind === 'proc' && li) {
+    if ((kind === 'proc' || hasLiveCounter) && li) {
       liveLines.set(el, { li, sig });
     } else {
       liveLines.delete(el);

@@ -306,7 +306,13 @@ class Service:
                     total=max(1,st_stats.get('total',1));done_c=st_stats.get('done',0);durs=st_stats.get('durations') or []
                     avg_s=sum(durs)/len(durs) if durs else None
                     rem_after=max(0,total-done_c-1)
-                    eta_s=(st_left or 0.0)+(avg_s*rem_after if avg_s is not None else ((st_left or 0.0)/max(0.05,1.0-st_done)*rem_after if st_left is not None else 0.0)) if (st_left is not None or avg_s is not None) else None
+                    if avg_s is not None:
+                        cur_left=max(0.0,avg_s-(now-t_patch))
+                        eta_s=cur_left+avg_s*rem_after
+                    elif st_left is not None:
+                        eta_s=(st_left or 0.0)+(st_left or 0.0)/max(0.05,1.0-st_done)*rem_after
+                    else:
+                        eta_s=None
                     done_frac=round(min(0.999,(done_c+st_done)/total),4)
                     if st_stage and st_stage!=last_stage:
                         last_stage=st_stage
