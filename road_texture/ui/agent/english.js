@@ -45,7 +45,7 @@ bigger smaller larger taller shorter wider narrower thicker thinner longer deepe
 nicer prettier better worse faster slower stronger weaker heavier lighter closer nearer further farther cleaner smoother rougher shinier glossier realistic photorealistic
 looks look looking feel style modern classic rustic industrial minimal minimalist luxury cozy cosy elegant natural vibrant moody dramatic cinematic soft harsh subtle
 interior exterior architecture architectural material materials texture textures render renders rendering lighting shadows reflections reflection glossy matte metallic
-emissive ambient occlusion albedo normal depth roughness metalness specular displacement height bump tile tiles tileable seamless pattern grain noise detail details
+emissive ambient occlusion albedo normal depth roughness metalness specular displacement height bump tile tiles tileable seamless pattern grain noise detail details trace traced tracing nudge nudged nudging
 furniture sofa couch armchair stool bench cabinet shelf wardrobe drawer lamp chandelier pendant sconce rug carpet curtain blind cushion pillow vase plant tree palm
 balcony terrace facade window windows door doors stair stairs staircase railing column beam roof gutter chimney skylight courtyard lobby corridor hallway bedroom
 bathroom kitchen living dining office studio apartment villa tower skyscraper street sidewalk asphalt concrete brick stone marble granite wood oak walnut glass

@@ -554,7 +554,13 @@ export const objectSkills = [
     id: 'object.drop', name: 'Drop objects to the ground', cat: 'objects', acts: ['drop', 'place', 'lower', 'move', 'snap', 'align'],
     summary: 'Lets objects fall straight down onto what is under them (a floor, a table, the ground).',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }],
-    match(frame, ctx) { if (!/\b(ground|floor|drop|fall|land|snap)\b/.test(frame.text) || frame.object2 && frame.relation === 'on' && !/ground|floor/.test(frame.object2.text)) return null; return objMatch(frame, ctx, { base: 1.2 }); },
+    match(frame, ctx) {
+      if (/\b(drop|fall|land|snap)\b/.test(frame.text)) return objMatch(frame, ctx, { base: 1.2 });
+      const hasGroundObj2 = frame.object2 && /^(the\s+|a\s+|an\s+|this\s+|that\s+)?(ground|floor)(\s+level)?$/i.test(frame.object2.text.trim());
+      if (hasGroundObj2) return objMatch(frame, ctx, { base: 1.2 });
+      const hasGroundWord = !frame.object2 && /\b(ground|floor)\b/.test(frame.text) && !frame.dir && !frame.coords && !(frame.target?.words || []).some(w => /^(ground|floor)$/.test(w));
+      return hasGroundWord ? objMatch(frame, ctx, { base: 1.2 }) : null;
+    },
     async run(args, ctx) {
       needScene(); const e = noTargets(args); if (e) return e;
       const THREE = ctx.THREE, world = window.rta3DView?.world, ray = new THREE.Raycaster(), patches = [], changes = [];
@@ -576,16 +582,53 @@ export const objectSkills = [
     },
   },
   {
-    id: 'object.edit', name: 'Open the object editor', cat: 'objects', acts: ['edit', 'open'],
-    summary: 'Opens the object editor (Edit mode, UV, Materials) for an object.',
-    params: [{ name: 'ids', type: 'objects', label: 'Object' }],
-    match(frame, ctx) { if (frame.act === 'open' && !/\b(edit|editor|mesh|uv|vertices|faces)\b/.test(frame.text)) return null; return objMatch(frame, ctx, { base: 1 }); },
+    id: 'object.edit', name: 'Open the object editor', cat: 'objects', anyAct: true, acts: ['edit', 'open', 'switch', 'show'],
+    summary: 'Opens the object editor (Edit mode, UV, Materials, Material package) for an object or switches its tab (“edit the house”, “open the uv editor for the house”, “open materials in the object editor”, “open material package for the tower”).',
+    params: [{ name: 'ids', type: 'objects', label: 'Object' }, { name: 'tab', type: 'choice', options: ['edit', 'uv', 'materials', 'package'], def: 'edit', label: 'Tab' }],
+    match(frame, ctx) {
+      if (frame.kind === 'question') return null;
+      const t = String(frame.text || '').toLowerCase();
+      const raw = String(ctx?.parsed?.text || t).toLowerCase();
+      const s = t + ' ' + raw;
+      const tab = /\b(uvs?|unwrap|udim)\b/.test(s) ? 'uv'
+        : /\b(?:material\s+)?packages?\b|\bpkg\b/.test(s) ? 'package'
+        : /\bmaterials?\b/.test(s) ? 'materials'
+        : 'edit';
+      const namedEditor = /\b(object\s+editor|uv\s+editor|edit\s+mode|material\s+package)\b/.test(s);
+      const oeOpen = !!document.querySelector('dialog.oe-dialog[open] .oe-tab');
+      if (!['edit'].includes(frame.act) && !namedEditor && !(oeOpen && (tab !== 'edit' || /\bedit\b/.test(s))) && !/\b(edit|editor|mesh|uvs?|udim|vertices|edges|faces)\b/.test(s) && !(tab === 'materials' && frame.target && /\b(for|of|in)\b/.test(s))) return null;
+      if (oeOpen && (namedEditor || !frame.target?.words?.filter(w => !['object', 'editor', 'uv', 'mode', 'tab', 'material', 'package'].includes(w)).length)) {
+        return { score: 1.92, args: { ids: [], tab }, sure: true, why: `Object editor → ${tab} tab.` };
+      }
+      // Try target first; if target was "uv editor"/"object editor", resolve object2 or current selection/focus
+      let m = objMatch(frame, ctx, { base: namedEditor || tab === 'uv' || tab === 'package' ? 1.92 : 1.05 });
+      if (frame.object2) {
+        const r2 = ctx.resolve(frame.object2, frame);
+        if (r2.ids.length && (!m?.args?.ids?.length || /^(object|editor|uv|material|package|tab|mode)+$/.test((frame.target?.words || []).join('')))) {
+          m = { score: 1.92, args: { ids: r2.ids, targetLabel: r2.label, tab }, sure: true, why: `Object editor (${tab}) for ${r2.label}.` };
+        }
+      }
+      if ((!m || !m.args?.ids?.length) && namedEditor) {
+        const sel = ctx.K?.sceneAPI?.selectedIds || [], foc = ctx.memory?.focus || [];
+        const fallback = sel.length ? sel : foc;
+        if (fallback.length) return { score: 1.92, args: { ids: [fallback[0]], tab }, sure: true, why: `Object editor → ${tab}.` };
+      }
+      if (!m) return null;
+      return { ...m, score: namedEditor ? Math.max(m.score, 1.92) : m.score, args: { ...m.args, tab }, sure: m.sure || namedEditor };
+    },
     async run(args) {
+      const tabLabels = { edit: 'Edit mode', uv: 'UV', materials: 'Materials', package: 'Material package' };
+      const tab = tabLabels[args.tab] ? args.tab : 'edit';
+      const existing = document.querySelector('dialog.oe-dialog[open]');
+      if (existing && !args.ids?.length) {
+        const btn = existing.querySelector(`.oe-tab[data-tab="${tab}"]`);
+        if (btn) { btn.click(); return { text: `Switched Object editor to ${tabLabels[tab]}.` }; }
+      }
       needScene(); const e = noTargets(args); if (e) return e;
       api().selectIds([args.ids[0]]);
-      const tab = document.querySelector('.tabs .tab[data-tab="view3d"]'); tab?.click();
-      const ok = api().openEditorForSelected('edit');
-      return ok ? { text: `Opened the object editor for ${nameOf(args.ids[0])}.`, focus: [args.ids[0]] } : { ok: false, text: 'That object cannot be opened in the editor.' };
+      const tabBtn = document.querySelector('.tabs .tab[data-tab="view3d"]'); tabBtn?.click();
+      const ok = api().openEditorForSelected(tab);
+      return ok ? { text: `Opened the object editor (${tabLabels[tab]}) for ${nameOf(args.ids[0])}.`, focus: [args.ids[0]] } : { ok: false, text: 'That object cannot be opened in the editor.' };
     },
   },
 ];

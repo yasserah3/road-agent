@@ -6,12 +6,13 @@
 // Analysis: frame speed and what costs most, the scene's size, the program's code.
 
 import * as L from '../lexicon.js';
-import { wordFit, changeOf } from '../brain.js';
+import { wordFit, changeOf, resolveTargets } from '../brain.js';
 import { contentWords } from '../language.js';
 import { describeNP } from '../parser.js';
 import { fmt, plural, thingNamed, controlHas, kelvinHex } from './registry.js';
 import { senseOf } from '../senses.js';
 import { phraseOf } from '../knowledge.js';
+import { readStatement, checkStatement, findLayers, layerSize, colorFamily, toHex, boxGap } from '../conditions.js';
 
 // controls the agent never presses by itself
 const NO_PRESS = '#cleanupBtn, [data-up-go], [data-up-yes]';
@@ -428,6 +429,94 @@ export const systemSkills = [
       return { text: `${ctl.label} is ${ctx.K.displayValue(ctl)} (${ctx.K.where(ctl)}).`, answer: true };
     },
   },
+  {
+    id: 'info.check', name: 'Check or measure', cat: 'knowledge', kinds: ['question'], acts: [], remember: false,
+    summary: 'Answers yes/no questions (“is it night?”, “is the garage red?”, “is the tower taller than the house?”) and measures (“how tall is the tower?”, “how far is X from Y?”, “what colour is X?”, “which object is next to X?”, “which is the tallest?”).',
+    match(frame, ctx) {
+      if (frame.kind !== 'question') return null;
+      const t = String(frame.text || '').trim();
+      // yield meshlet status/enabled questions to view.meshlets
+      if (/\b(meshlets?|nanite|cluster(ed)? (lod|dag))\b/i.test(t) && !/\bhow (tall|high|wide|big|far)\b/i.test(t)) return null;
+      // 1. Measures: size, distance, colour, superlative, near/next to
+      const mSize = t.match(/\bhow\s+(tall|high|wide|narrow|long|deep|big|large|small)\s+(?:is|are)\s+(.+?)\s*\??$/i);
+      if (mSize) return { score: 1.85, args: { mode: 'size', dim: mSize[1].toLowerCase(), target: mSize[2].trim() }, sure: true, why: `Measure ${mSize[1]}.` };
+      const mDist = t.match(/\bhow\s+(?:far|close)(?:\s+apart)?\s+(?:is|are)\s+(.+?)\s+(?:from|to|and)\s+(.+?)\s*\??$/i)
+        || t.match(/\bdistance\s+(?:between|from)\s+(.+?)\s+(?:and|to)\s+(.+?)\s*\??$/i);
+      if (mDist) return { score: 1.85, args: { mode: 'distance', a: mDist[1].trim(), b: mDist[2].trim() }, sure: true, why: 'Measure distance.' };
+      const mCol = t.match(/\bwhat\s+colou?rs?\s+(?:is|are)\s+(.+?)\s*\??$/i);
+      if (mCol) return { score: 1.85, args: { mode: 'color', target: mCol[1].trim() }, sure: true, why: 'Read colour.' };
+      if (frame.target?.near && /\b(which|what)\b/i.test(t)) {
+        return { score: 1.85, args: { mode: 'near', np: frame.target }, sure: true, why: 'Find nearby objects.' };
+      }
+      const sup = frame.target?.superlative || frame.superlative;
+      if (sup && /\b(which|what)\b/i.test(t)) {
+        const np = frame.target?.superlative ? frame.target : { ...(frame.target || { words: [], raw: [] }), superlative: sup };
+        if (!np.words?.length) np.words = ['object'];
+        return { score: 1.8, args: { mode: 'superlative', np, sup }, sure: true, why: `Find the ${sup.word}.` };
+      }
+      // 2. Yes/no checks from readStatement (yield plain control switch checks to info.state)
+      const st = readStatement(t, ctx);
+      if (st && st.kind !== 'ctlBool') {
+        return { score: st.kind === 'ctlNum' ? 1.5 : 1.8, args: { mode: 'yesno', st }, sure: true, why: 'Check current state.' };
+      }
+      return null;
+    },
+    async run(args, ctx) {
+      if (args.mode === 'yesno') {
+        const r = checkStatement(args.st, ctx);
+        if (!r.known) return { text: r.says, answer: true };
+        return { text: `${r.value ? 'Yes' : 'No'} — ${r.says}.`, answer: true, focus: r.ids?.length ? r.ids : undefined };
+      }
+      if (args.mode === 'size') {
+        const ls = findLayers(args.target, ctx, { includeHidden: true });
+        if (!ls.length) return { text: `I could not find “${args.target}”.`, answer: true };
+        const sz = layerSize(ls[0], ctx);
+        if (!sz) return { text: `I could not measure ${ls[0].name}.`, answer: true };
+        const ids = [ls[0].id];
+        if (['big', 'large', 'small'].includes(args.dim)) {
+          return { text: `${ls[0].name} is ${fmt(sz.width, 2)} × ${fmt(sz.height, 2)} × ${fmt(sz.depth, 2)} m (W × H × D).`, answer: true, focus: ids };
+        }
+        const wordMap = { tall: 'tall', high: 'high', wide: 'wide', narrow: 'wide', long: 'long', deep: 'deep' };
+        return { text: `${ls[0].name} is ${fmt(sz[args.dim], 2)} m ${wordMap[args.dim] || args.dim}.`, answer: true, focus: ids };
+      }
+      if (args.mode === 'distance') {
+        const la = findLayers(args.a, ctx, { includeHidden: true });
+        const lb = findLayers(args.b, ctx, { includeHidden: true });
+        if (!la.length) return { text: `I could not find “${args.a}”.`, answer: true };
+        if (!lb.length) return { text: `I could not find “${args.b}”.`, answer: true };
+        const ba = ctx.K.boxOf(la[0].id), bb = ctx.K.boxOf(lb[0].id);
+        if (!ba || !bb || !ctx.THREE) return { text: 'I could not read their positions yet.', answer: true };
+        const ca = ba.getCenter(new ctx.THREE.Vector3()), cb = bb.getCenter(new ctx.THREE.Vector3());
+        const gap = boxGap(ba, bb), center = ca.distanceTo(cb);
+        return {
+          text: `${la[0].name} and ${lb[0].name} are ${gap <= 0.01 ? 'touching (0 m gap' : `${fmt(gap, 2)} m apart (${fmt(gap, 2)} m gap`}, ${fmt(center, 2)} m center-to-center).`,
+          answer: true,
+          focus: [la[0].id, lb[0].id],
+        };
+      }
+      if (args.mode === 'color') {
+        const ls = findLayers(args.target, ctx, { includeHidden: true });
+        if (!ls.length) return { text: `I could not find “${args.target}”.`, answer: true };
+        const raw = ctx.K.colorOf(ls[0].id);
+        const hex = toHex(raw) || raw;
+        if (!hex) return { text: `${ls[0].name} has no colour I can read.`, answer: true };
+        const fam = colorFamily(hex);
+        return { text: `${ls[0].name} is ${fam ? `${fam} (${hex})` : hex}.`, answer: true, focus: [ls[0].id] };
+      }
+      if (args.mode === 'near' || args.mode === 'superlative') {
+        const res = resolveTargets(args.np, null, ctx);
+        if (!res.ids.length) return { text: res.label || 'Nothing matched.', answer: true };
+        const names = res.ids.map(id => ctx.K.layers().find(l => l.id === id)?.name).filter(Boolean);
+        return {
+          text: `${names.join(', ')}${args.mode === 'superlative' ? ` (${res.label})` : ` — ${res.label}`}.`,
+          answer: true,
+          focus: res.ids,
+          focusLabel: res.label,
+        };
+      }
+      return { text: 'I could not check that.', answer: true };
+    },
+  },
 
   // ---------------------------------------------------------------- analysis
   {
@@ -541,10 +630,10 @@ export const systemSkills = [
     },
   },
   {
-    id: 'var.list', name: 'Show stored values', cat: 'variables', kinds: ['question'], acts: ['list', 'show'],
+    id: 'var.list', name: 'Show stored values', cat: 'variables', kinds: ['question', 'command'], acts: ['list', 'show'],
     summary: 'Lists the values stored in this chat (and its parents), and the names given to groups of objects.',
     match(frame, ctx) {
-      if (/\b(variables?|values?|stored|remember(ed)?|memory)\b/.test(frame.text)) return { score: 1.5, args: {} };
+      if (/\b(variables?|values?|stored|remember(ed)?|memory)\b/.test(frame.text)) return { score: 1.8, args: {} };
       const name = frame.target?.words?.join('_');
       if (frame.kind === 'question' && name && ctx.memory.variable(name) !== undefined) return { score: 1.7, args: { name } };
       return null;
@@ -626,6 +715,24 @@ export const systemSkills = [
     id: 'chat.say', name: 'Say', cat: 'chat', acts: [], summary: 'A plain reply.', remember: false,
     match() { return null; },
     async run(args) { return { text: args.text || '', answer: true }; },
+  },
+  {
+    id: 'chat.when', name: 'Check condition', cat: 'chat', acts: [], summary: 'Evaluates an if/when/unless condition before deciding which steps to run.', remember: false,
+    match() { return null; },
+    async run(args, ctx) {
+      const cond = args.cond || {};
+      const st = (cond.text ? readStatement(cond.text, ctx) : null) || args.st;
+      const res = checkStatement(st, ctx);
+      if (!res.known) return { ok: false, branch: '__none__', text: `${res.says}, so I did nothing.`, answer: true };
+      const passed = cond.negate ? !res.value : !!res.value;
+      const branch = passed ? 'then' : 'else';
+      const text = passed
+        ? `✓ ${res.says}`
+        : cond.elseCount > 0
+          ? `${res.says}, so I did the other part.`
+          : `${res.says}, so I left “${cond.thenText || 'it'}”.`;
+      return { text, branch, focus: res.ids?.length ? res.ids : undefined, answer: true };
+    },
   },
   {
     id: 'help.unknown', name: 'Not understood', cat: 'chat', acts: [], summary: 'When nothing fits: says what was read and suggests the closest skills and controls.', remember: false,

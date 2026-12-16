@@ -13,6 +13,7 @@ import { parse, describeNP } from './parser.js';
 import { lemma, editDistance, fmtNum } from './language.js';
 import { producedBy } from './domain.js';
 import { subjectNow, pointsBack, describeSubject } from './senses.js';
+import { readStatement, checkStatement, CHECKABLE } from './conditions.js';
 
 // “it” as the parser writes it, for a change read about the objects a step acted on
 const newPronounNP = () => ({ words: [], raw: ['it'], det: null, all: false, everything: false, selected: false, pronoun: 'one', count: null, ordinal: null, superlative: null, visible: null, color: null, head: null, scene: false });
@@ -107,7 +108,13 @@ export function resolveTargets(np, frame, ctx) {
   if (np.except) {
     const base = resolveTargets({ ...np, except: null }, frame, ctx);
     if (base.ask || !base.ids.length) return base;
-    const ex = resolveTargets(np.except, frame, ctx);
+    const isOrdOnly = np.except.ordinal != null && !np.except.words.filter(w => !['one', 'ones', 'object', 'objects', 'thing', 'things', 'item', 'items', 'them'].includes(w)).length;
+    const ex = isOrdOnly ? (() => {
+      const ordered = base.ids.map(id => byId.get(id)).filter(Boolean).sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+      const n = Math.max(1, np.except.count || 1);
+      const pick = np.except.ordinal === -1 ? ordered.slice(-n) : ordered.slice(np.except.ordinal - 1, np.except.ordinal - 1 + n);
+      return pick.length ? out(pick.map(l => l.id), 'ordinal', pick.map(l => l.name).join(', ')) : out([], 'nomatch', `there is no #${np.except.ordinal} in ${base.label}`);
+    })() : resolveTargets(np.except, frame, ctx);
     if (!ex.ids.length) return out([], 'nomatch', `${base.label} except ${describeNP(np.except)} — nothing matches “${describeNP(np.except)}”, so I leave it`, { words: ex.words });
     const drop = new Set(ex.ids), ids = base.ids.filter(id => !drop.has(id));
     if (!ids.length) return out([], 'nomatch', `nothing is left of ${base.label} without ${ex.label}`);
@@ -145,24 +152,32 @@ export function resolveTargets(np, frame, ctx) {
     const f = memory.own.lastMade.filter(id => byId.has(id));
     if (f.length) return out(f, 'memory', `the ${f.length} ${f.length === 1 ? 'copy' : 'copies'}`);
   }
-  // “the first one”, “the last one” of what we talked about (in the order it was said), else of the selection
-  if (np.ordinal != null && !np.words.filter(w => !['one', 'ones', 'object', 'objects', 'thing', 'things', 'item', 'items', 'them'].includes(w)).length) {
+  // “the first one”, “the last one” of what we talked about (when multiple were talked about/selected), else fall through to the scene
+  if (np.ordinal != null && !np.every && !np.words.some(w => /^(object|objects|thing|things|item|items|layer|layers|model|models|mesh|meshes)$/.test(w)) && !np.words.filter(w => !['one', 'ones', 'them'].includes(w)).length) {
     const f = (ctx.planFocus?.length ? ctx.planFocus : memory.focus).filter(id => byId.has(id)), from = f.length ? f : sel;
-    if (from.length) {
+    const need = Math.max(1, np.count || 1);
+    if (from.length > 1 && from.length >= need) {
+      if (need > 1) {
+        const pick = np.ordinal === -1 ? from.slice(-need) : from.slice(np.ordinal - 1, np.ordinal - 1 + need);
+        if (!pick.length) return out([], 'nomatch', `there is no #${np.ordinal} of the ${from.length}`);
+        return out(pick, 'ordinal', `${pick.length} of them`);
+      }
       const id = np.ordinal === -1 ? from[from.length - 1] : from[np.ordinal - 1];
       if (!id) return out([], 'nomatch', `there is no #${np.ordinal} of the ${from.length}`);
       return out([id], 'ordinal', byId.get(id)?.name || 'that one');
     }
   }
-  if ((np.everything || np.all || np.scene) && !np.words.filter(w => !['object', 'thing', 'scene', 'layer', 'item'].includes(w)).length) {
+  if ((np.everything || np.all || np.scene) && !np.every && !np.near && !np.within && !np.words.filter(w => !['object', 'thing', 'scene', 'layer', 'item'].includes(w)).length) {
     const pool = frame?.act === 'show' ? all : visible;
     return out(pool.map(l => l.id), 'all', `all ${pool.length} objects`);
   }
   // by name, type, group
   const words = np.words.filter(w => !['object', 'objects', 'thing', 'item', 'layer', 'one', 'model', 'mesh'].includes(w) || np.words.length === 1);
   let cands = [];
-  // “the biggest object”, “the 3 nearest things”: any object of the scene, then which ones
-  const anyThing = np.words.length && np.words.every(w => /^(object|objects|thing|things|item|items|one|ones|layer|layers|model|models|mesh|meshes)$/.test(w)) && (np.superlative || np.count != null);
+  // “the biggest object”, “the 3 nearest things”, “the first one”, “every second object”: any visible object
+  const isGenericWord = w => /^(object|objects|thing|things|item|items|one|ones|layer|layers|model|models|mesh|meshes)$/.test(w);
+  const anyThing = (np.words.length && np.words.every(isGenericWord) && (np.superlative || np.count != null || np.ordinal != null || np.every != null || np.near != null || np.within != null || np.color || np.visible != null))
+    || (!np.words.length && !np.pronoun && (np.ordinal != null || np.every != null || np.near != null || np.superlative));
   if (anyThing) cands = (np.visible === false ? all : visible).map(l => ({ l, s: 1 }));
   else for (const l of all) {
     const s = matchLayer(l, words);
@@ -192,8 +207,46 @@ export function resolveTargets(np, frame, ctx) {
       list = list.filter(l => gw.some(x => (l._agWords || []).includes(x)));
     }
   }
+  if (np.near) {
+    const ref = resolveTargets(np.near.np, frame, ctx);
+    if (!ref.ids.length) return out([], 'nomatch', `nothing matches “${describeNP(np.near.np)}”`);
+    const refSet = new Set(ref.ids);
+    const boxes = ref.ids.map(id => K.boxOf(id)).filter(Boolean);
+    const boxGap = (a, b) => {
+      let d2 = 0;
+      for (const ax of ['x', 'y', 'z']) {
+        if (a.max[ax] < b.min[ax]) d2 += (b.min[ax] - a.max[ax]) ** 2;
+        else if (b.max[ax] < a.min[ax]) d2 += (a.min[ax] - b.max[ax]) ** 2;
+      }
+      return Math.sqrt(d2);
+    };
+    const maxDistFor = b => {
+      if (np.near.dist != null) return np.near.dist;
+      const sz = b.getSize(new K.THREE.Vector3()), maxSide = Math.max(sz.x, sz.y, sz.z);
+      return np.near.rel === 'beside' ? Math.max(1, 0.25 * maxSide) : Math.min(25, Math.max(2, 0.6 * maxSide));
+    };
+    list = list.filter(l => {
+      if (refSet.has(l.id)) return false;
+      const lb = K.boxOf(l.id);
+      return lb && boxes.some(b => boxGap(lb, b) <= maxDistFor(b));
+    });
+    if (!list.length) {
+      const relStr = np.near.dist != null ? `within ${np.near.dist} m of` : np.near.rel === 'beside' ? 'next to' : 'near';
+      return out([], 'nomatch', `nothing is ${relStr} ${ref.label}`);
+    }
+  }
   if (!list.length) return out([], 'nomatch', describeNP(np), { words });
-  // which ones: superlative, ordinal, count
+  // which ones: every N-th, superlative, ordinal, count
+  if (np.every && np.every > 1) {
+    const pts = list.map(l => { const c = K.boxOf(l.id)?.getCenter(new K.THREE.Vector3()); return { l, x: c?.x || 0, z: c?.z || 0 }; });
+    const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
+    const spanX = Math.max(...xs) - Math.min(...xs), spanZ = Math.max(...zs) - Math.min(...zs);
+    const cmpName = (a, b) => String(a.l.name).localeCompare(String(b.l.name), undefined, { numeric: true });
+    pts.sort((a, b) => (spanX >= spanZ ? (a.x - b.x || a.z - b.z) : (a.z - b.z || a.x - b.x)) || cmpName(a, b));
+    const pick = pts.filter((_, i) => i % np.every === 0).map(p => p.l);
+    const ord = n => n === 2 ? '2nd' : n === 3 ? '3rd' : n + 'th';
+    return out(pick.map(l => l.id), 'every', `every ${ord(np.every)} of ${list.length} (${pick.map(l => l.name).join(', ')})`);
+  }
   if (np.superlative) {
     const m = metric(np.superlative.key, list, ctx);
     list = m.sort((a, b) => (a.v - b.v) * np.superlative.order).map(x => x.l);
@@ -203,6 +256,12 @@ export function resolveTargets(np, frame, ctx) {
   }
   if (np.ordinal != null) {
     list.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
+    const n = Math.max(1, np.count || 1);
+    if (n > 1) {
+      const pick = np.ordinal === -1 ? list.slice(-n) : list.slice(np.ordinal - 1, np.ordinal - 1 + n);
+      if (!pick.length) return out([], 'nomatch', `there is no #${np.ordinal}`);
+      return out(pick.map(l => l.id), 'ordinal', `${np.ordinal === -1 ? 'the last ' : 'the first '}${pick.length} (${pick.map(l => l.name).join(', ')})`);
+    }
     const l = np.ordinal === -1 ? list[list.length - 1] : list[np.ordinal - 1];
     if (!l) return out([], 'nomatch', `there is no #${np.ordinal}`);
     return out([l.id], 'ordinal', l.name);
@@ -277,26 +336,62 @@ export class Brain {
   plan(parsed, ctx) {
     const steps = [], thoughts = [];
     const mem = ctx.memory;
+    const cond = parsed.condition || null;
+    let gateInserted = false, preBranchSnap = null, lastBranch = null;
     ctx.parsed = parsed;      // the whole sentence, for skills that read past their own part
     ctx.planSubject = null;   // what an earlier part of this sentence will leave behind (“… and make it golden”)
     ctx.planFocus = null;     // the objects an earlier part will act on (“select the tower, make it red”)
     ctx.planned = steps;
     ctx._senses = new Map();
+    const insertGate = () => {
+      if (!cond || gateInserted) return true;
+      gateInserted = true;
+      preBranchSnap = { focus: ctx.planFocus ? [...ctx.planFocus] : null, subject: ctx.planSubject ? { ...ctx.planSubject } : null };
+      const st = readStatement(cond.text, ctx);
+      if (!st) {
+        thoughts.push(`Condition “${cond.text}” could not be read.`);
+        steps.length = 0;
+        steps.push({ skill: this.skills.get('chat.say'), args: { text: `I can’t check “${cond.text}” yet, so I did nothing.\n${CHECKABLE}` }, frame: null, score: 1, why: 'unreadable condition' });
+        return false;
+      }
+      const preview = checkStatement(st, ctx);
+      if (preview.ids?.length && !ctx.planFocus?.length) {
+        ctx.planFocus = [...preview.ids];
+        ctx.planSubject = { kind: 'objects', label: preview.subjectLabel || 'it' };
+        preBranchSnap = { focus: [...ctx.planFocus], subject: { ...ctx.planSubject } };
+      }
+      const whenSk = this.skills.get('chat.when');
+      if (whenSk) {
+        thoughts.push(`Condition (${cond.negate ? 'unless' : 'if'}): ${cond.text}.`);
+        steps.push({ skill: whenSk, args: { cond, st }, gateId: 'gate0', frame: null, score: 1, why: `check: ${cond.text}` });
+      }
+      return true;
+    };
     for (const [i, f] of parsed.clauses.entries()) {
+      if (cond && !gateInserted && i >= (cond.at || 0)) {
+        if (!insertGate()) return { steps, thoughts };
+      }
+      if (f.branch && lastBranch && f.branch !== lastBranch && preBranchSnap) {
+        ctx.planFocus = preBranchSnap.focus ? [...preBranchSnap.focus] : null;
+        ctx.planSubject = preBranchSnap.subject ? { ...preBranchSnap.subject } : null;
+      }
+      lastBranch = f.branch || lastBranch;
+      const gate = f.branch && gateInserted ? { id: 'gate0', branch: f.branch } : null;
       ctx.frame = f; ctx.frameIndex = i; ctx._targets = new Map();
       if (f.kind === 'redo') {
         const r = this.planRedo(f, ctx, i);
+        for (const s of r.steps) if (gate) s.gate = gate;
         thoughts.push(...r.thoughts); steps.push(...r.steps);
         if (r.stop) break;
         continue;
       }
       if (f.kind === 'command' && f.negated && !['disable', 'stop', 'hide', 'delete'].includes(f.act)) {
         thoughts.push(`Part ${i + 1}: said with “not” — nothing to do.`);
-        steps.push({ skill: this.skills.get('chat.say'), args: { text: 'Okay — I will leave that as it is.' }, frame: f, score: 1, why: 'negated' });
+        steps.push({ skill: this.skills.get('chat.say'), args: { text: 'Okay — I will leave that as it is.' }, frame: f, score: 1, why: 'negated', gate });
         continue;
       }
       // a part that only gives values to a step before it (“… and use the airy look with strength 1.5”)
-      if (steps.length && f.kind === 'command') {
+      if (steps.length && f.kind === 'command' && (!f.branch || steps[steps.length - 1]?.gate?.branch === f.branch)) {
         const ab = this.absorbInto(steps, f, ctx);
         if (ab) { thoughts.push(`Part ${i + 1} (“${f.text}”) adds to ${ab.step.skill.name}: ${ab.why}`); continue; }
       }
@@ -305,13 +400,13 @@ export class Brain {
       const line = cands.slice(0, 4).map(c => `${c.skill.name} ${c.score.toFixed(2)}`).join(' · ');
       thoughts.push(`Part ${i + 1} (${f.kind}${f.act ? ': ' + f.act : ''}): ${line || 'no skill fits'}.`);
       if (!top || top.score < 0.3) {
-        steps.push({ skill: this.skills.get('help.unknown'), args: { frame: f }, frame: f, score: 0, why: 'nothing fits' });
+        steps.push({ skill: this.skills.get('help.unknown'), args: { frame: f }, frame: f, score: 0, why: 'nothing fits', gate });
         continue;
       }
-      if (top.ask) { steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, ask: top.ask, why: top.why }); break; }
+      if (top.ask) { steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, ask: top.ask, why: top.why, gate }); break; }
       // two different skills almost equally good: ask which one was meant
       if (second && second.skill.id !== top.skill.id && top.score - second.score < 0.08 && top.score < 1.6 && !top.sure) {
-        steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why, ask: {
+        steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why, gate, ask: {
           question: `Do you mean “${top.skill.name}” or “${second.skill.name}”?`,
           options: [{ label: top.skill.name, choose: 0 }, { label: second.skill.name, choose: 1 }],
           choices: [{ skill: top.skill.id, args: top.args }, { skill: second.skill.id, args: second.args }],
@@ -319,11 +414,12 @@ export class Brain {
         break;
       }
       if (top.why) thoughts.push('  → ' + top.why);
-      for (const c of top.before || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why }); thoughts.push(`  first: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
-      steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why });
-      for (const c of top.chain || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why }); thoughts.push(`  then: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
+      for (const c of top.before || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why, gate }); thoughts.push(`  first: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
+      steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why, gate });
+      for (const c of top.chain || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why, gate }); thoughts.push(`  then: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
       this.notePlanned(steps, ctx);
     }
+    if (cond && !gateInserted) insertGate();
     return { steps, thoughts };
   }
 
@@ -546,11 +642,16 @@ export class Brain {
 
   async runSteps(steps, ctx, hooks, info) {
     const mem = ctx.memory;
-    const results = [], processing = [], ran = [];
+    const results = [], processing = [], ran = [], gates = new Map();
     let asked = null, focusMoved = false;
     ctx.planFocus = null;      // running: “it” is what the steps really acted on
     for (const [i, st] of steps.entries()) {
       if (!st.skill) continue;
+      if (st.gate && gates.get(st.gate.id) !== st.gate.branch) {
+        processing.push(`Skipped (${st.skill.name}): condition was not met.`);
+        hooks.step?.(i, { name: st.skill.name, state: 'skipped' });
+        continue;
+      }
       // “select the house and the garage, then make them blue”: “them” is what the steps before it just acted on
       if (focusMoved && refersBack(st.frame?.target) && st.skill.match) {
         ctx.frame = st.frame; ctx._targets = new Map();
@@ -568,6 +669,7 @@ export class Brain {
         await scenesSaved();
         const r = await st.skill.run(st.args || {}, ctx) || {};
         r.ms = Math.round(performance.now() - t1);
+        if (st.gateId) gates.set(st.gateId, r.ok === false ? '__none__' : (r.branch || 'then'));
         results.push({ skill: st.skill.id, name: st.skill.name, ok: r.ok !== false, ...r });
         processing.push(`${st.skill.name}: ${r.text || 'done'} (${r.ms} ms)`);
         if (r.verify) { const v = await r.verify(); processing.push(v === true ? '  checked: as asked.' : '  check: ' + v); }

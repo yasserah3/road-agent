@@ -724,4 +724,236 @@ export const featureSkills = [
       return { text: 'Pressed Clean up: the card under it in the top bar shows what was freed.' };
     },
   },
+  {
+    id: 'scene.layers', name: 'Scene layers window', cat: 'objects', anyAct: true,
+    summary: 'Opens, closes, searches, filters, expands, or collapses the Scene layers window (“open scene layers”, “close the layers window”, “search scene layers for house”, “collapse scene layers”, “expand all layers”).',
+    how: 'Uses the Scene layers window (#openSceneLayers / #sceneLayerWindow).',
+    params: [{ name: 'action', type: 'choice', options: ['open', 'close', 'search', 'filter', 'collapse', 'expand', 'visible_only'], def: 'open', label: 'Action' }, { name: 'query', type: 'text', label: 'Search or type' }],
+    match(frame, ctx) {
+      const t = low(frame);
+      if (/\b(decal|parallax|exit isolate|stop isolating)\b/.test(t)) return null;
+      if (yieldsTo(frame, ctx)) return null;
+      const named = /\b(scene\s+layers?|layers?\s+window|layer\s+explorer|layers?\s+list|layers?\s+panel)\b/.test(t) || /\b(expand|collapse)\s+(?:all\s+)?layers?\b/.test(t);
+      const layerAct = /\blayers?\b/.test(t) && ['open', 'close', 'show', 'hide', 'search', 'find', 'filter', 'collapse', 'expand'].includes(frame.act) && !frame.target?.words?.some(w => !['layer', 'layers', 'scene', 'window', 'panel'].includes(w));
+      if (!named && !layerAct) return null;
+      let action = 'open', query = '';
+      if (/\b(close|hide|shut|dismiss)\b/.test(t) || ['close', 'hide'].includes(frame.act)) action = 'close';
+      else if (/\bcollapse\b/.test(t)) action = 'collapse';
+      else if (/\bexpand\b/.test(t)) action = 'expand';
+      else if (/\bvisible only|hide hidden\b/.test(t)) action = 'visible_only';
+      else if (/\b(search|find|filter|lookup|look for)\b/.test(t) || ['search', 'find'].includes(frame.act)) {
+        const mQ = t.match(/\b(?:for|matching|called|named|filter(?:ed)?\s+(?:by|to))\s+["']?([a-z0-9 _-]+?)["']?$/i);
+        const roleHit = /\b(buildings?|layout|streets?|foliage|plants?|assets?|interior)\b/.exec(t)?.[1] || '';
+        if (roleHit && /\b(filter|only|type|show)\b/.test(t) && !mQ) { action = 'filter'; query = roleHit; }
+        else {
+          action = 'search';
+          query = mQ ? mQ[1].trim() : (frame.words || []).filter(w => !['search', 'find', 'filter', 'open', 'show', 'scene', 'layer', 'window', 'panel', 'explorer', 'list'].includes(w)).join(' ');
+        }
+      }
+      return { score: named ? 1.88 : 1.72, args: { action, query }, sure: named, why: `Scene layers (${action}${query ? ': ' + query : ''}).` };
+    },
+    async run(args) {
+      ensure3D();
+      const win = () => document.getElementById('sceneLayerWindow');
+      const openBtn = () => document.getElementById('openSceneLayers');
+      if (args.action === 'close') {
+        const w = win();
+        if (!w || w.hidden) return { text: 'Scene layers window is already closed.' };
+        w.querySelector('[data-close]')?.click();
+        return { text: 'Closed the Scene layers window.', undo: () => openBtn()?.click() };
+      }
+      const w0 = win(), wasHidden = !w0 || w0.hidden;
+      if (wasHidden) {
+        if (!openBtn()) return notReady('Scene layers');
+        openBtn().click();
+      }
+      const w = win();
+      if (!w) return notReady('Scene layers');
+      if (args.action === 'collapse') { w.querySelector('[data-collapse-all]')?.click(); return { text: 'Collapsed all groups in Scene layers.' }; }
+      if (args.action === 'expand') { w.querySelector('[data-expand-all]')?.click(); return { text: 'Expanded all groups in Scene layers.' }; }
+      if (args.action === 'visible_only') {
+        const btn = w.querySelector('[data-vis-toggle]');
+        if (btn && !btn.hidden) { btn.click(); return { text: `Scene layers: ${btn.classList.contains('active') ? 'showing visible only' : 'showing all objects'}.` }; }
+        return { text: 'All objects are visible right now (Scene layers open).' };
+      }
+      if (args.action === 'filter') {
+        const sel = w.querySelector('[data-role]');
+        const map = { building: 'building', buildings: 'building', layout: 'layout', street: 'layout', streets: 'layout', foliage: 'foliage', plant: 'foliage', plants: 'foliage', asset: 'asset', assets: 'asset', interior: 'interior' };
+        const val = map[String(args.query || '').toLowerCase()] || '';
+        if (sel) { const prev = sel.value; sel.value = val; sel.dispatchEvent(new Event('change', { bubbles: true })); return { text: `Filtered Scene layers by ${val || 'all types'}.`, undo: () => { sel.value = prev; sel.dispatchEvent(new Event('change', { bubbles: true })); } }; }
+      }
+      if (args.action === 'search') {
+        const inp = w.querySelector('[data-search]');
+        if (inp) {
+          const prev = inp.value; inp.value = args.query || ''; inp.dispatchEvent(new Event('input', { bubbles: true }));
+          return { text: `Filtered Scene layers for “${args.query}”.`, undo: () => { inp.value = prev; inp.dispatchEvent(new Event('input', { bubbles: true })); } };
+        }
+      }
+      return { text: 'Opened the Scene layers window.', undo: wasHidden ? () => { w.querySelector('[data-close]')?.click(); } : undefined };
+    },
+  },
+  {
+    id: 'view.saved', name: 'Saved views', cat: 'camera', anyAct: true,
+    summary: 'Saves the current camera view, flies to a saved view, lists saved views, or deletes one (“save this view”, “save view as Hero”, “go to saved view 1”, “list saved views”, “delete saved view Hero”).',
+    how: 'Uses the 3D tab’s Views panel (#shotsPanel).',
+    params: [{ name: 'action', type: 'choice', options: ['save', 'go', 'list', 'delete'], def: 'list', label: 'Action' }, { name: 'query', type: 'text', label: 'View name or #' }],
+    match(frame, ctx) {
+      const t = low(frame);
+      const raw = String(ctx?.parsed?.text || t);
+      const rawLow = raw.toLowerCase();
+      if (yieldsTo(frame, ctx)) return null;
+      const isStdSide = /\b(top|bottom|left|right|front|back|side|ortho(?:graphic)?|perspective|isometric|bird'?s? eye|plan)\s+view\b/.test(t);
+      const savedNamed = /\b(saved?\s+(?:this\s+|the\s+|current\s+|camera\s+|my\s+)?views?|fly[- ]?through\s+views?|bookmark(?:ed)?\s+views?|views?\s+list|this\s+view)\b/.test(rawLow) || /\bsave\s+(?:the\s+)?(?:camera\s+)?view\b/.test(rawLow);
+      const rows = [...document.querySelectorAll('#shotsPanel .sh-row input')].map(i => i.value.trim()).filter(Boolean);
+      const hitShot = rows.find(r => r.length >= 2 && new RegExp(`\\b${r.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(rawLow));
+      const goViewNum = /\b(go to|jump to|fly to|switch to|open|load|delete|remove)\s+(?:saved\s+)?view\s*(?:#?\d+|"[^"]+"|'[^']+'|[a-z0-9_-]+)\b/i.test(rawLow);
+      if (!savedNamed && !hitShot && !goViewNum) return null;
+      if (isStdSide && !savedNamed) return null;
+      let action = 'list', query = frame.quote || frame.name || '';
+      if (['create', 'add', 'save', 'store'].includes(frame.act) || /\b(save|bookmark|remember|store|add)\b/.test(rawLow)) {
+        action = 'save';
+        const mN = raw.match(/\b(?:as|called|named)\s+["']?([a-z0-9 _-]+?)["']?$/i);
+        if (mN) query = mN[1].trim();
+      } else if (['delete', 'remove', 'clear'].includes(frame.act) || /\b(delete|remove|clear)\b/.test(rawLow)) {
+        action = 'delete';
+        if (!query) query = hitShot || frame.values?.[0]?.raw || (raw.match(/\bview\s*(?:#?(\d+)|([a-z0-9_-]+))$/i)?.[1] || raw.match(/\bview\s+([a-z0-9_-]+)$/i)?.[1] || '');
+      } else if (frame.kind === 'question' || ['list', 'count', 'tell'].includes(frame.act) || /\b(list|what|which|how many|show)\b/.test(rawLow) && !hitShot && !goViewNum) {
+        action = 'list';
+      } else {
+        action = 'go';
+        if (!query) query = hitShot || (raw.match(/\bview\s*#?(\d+)\b/i)?.[1]) || frame.values?.[0]?.raw || (raw.match(/\bview\s+([a-z0-9 _-]+)$/i)?.[1] || '');
+      }
+      return { score: savedNamed || goViewNum ? 1.88 : 1.75, args: { action, query: String(query || '').trim() }, sure: true, why: `Saved views (${action}${query ? ': ' + query : ''}).` };
+    },
+    async run(args) {
+      ensure3D();
+      const panel = document.getElementById('shotsPanel');
+      if (!panel) return notReady('Saved views');
+      const rows = () => [...panel.querySelectorAll('.sh-row')].map((el, i) => ({
+        index: i + 1,
+        el,
+        input: el.querySelector('input'),
+        name: el.querySelector('input')?.value?.trim() || `View ${i + 1}`,
+        go: el.querySelector('.sh-go'),
+        del: el.querySelector('button[title*="Delete"]'),
+      }));
+      const findRow = q => {
+        const list = rows();
+        if (!list.length) return null;
+        if (/^#?\d+$/.test(q)) { const idx = parseInt(q.replace('#', ''), 10) - 1; return list[idx] || null; }
+        const ql = q.toLowerCase();
+        return list.find(r => r.name.toLowerCase() === ql) || list.find(r => r.name.toLowerCase().includes(ql)) || list[0];
+      };
+      if (args.action === 'list') {
+        const list = rows();
+        if (!list.length) return { text: 'There are no saved views yet. Say “save this view” to save one.', answer: true };
+        return { text: `${plural(list.length, 'saved view')}: ${list.map(r => `${r.index}. ${r.name}`).join(', ')}.`, answer: true };
+      }
+      if (args.action === 'save') {
+        const btn = document.getElementById('btnShotAdd');
+        if (!btn) return { ok: false, text: 'Save this view button is not available.' };
+        btn.click();
+        const added = rows().at(-1);
+        if (added && args.query) {
+          added.input.value = args.query.slice(0, 60);
+          added.input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        const savedName = rows().at(-1)?.name || 'View';
+        return {
+          text: `Saved current camera view as “${savedName}”.`,
+          changes: [{ what: 'Saved views', from: `${rows().length - 1} views`, to: `${rows().length} views (${savedName})` }],
+          undo: () => rows().at(-1)?.del?.click(),
+        };
+      }
+      if (args.action === 'delete') {
+        const list = rows();
+        if (!list.length) return { ok: false, text: 'There are no saved views to delete.' };
+        if (/^\s*(all|everything)\s*$/i.test(args.query) || !args.query && list.length === 1) {
+          const n = list.length;
+          while (rows().length) rows()[0].del?.click();
+          return { text: `Deleted ${plural(n, 'saved view')}.` };
+        }
+        const hit = findRow(args.query);
+        if (!hit) return { ok: false, text: `I could not find saved view “${args.query}”.` };
+        hit.del?.click();
+        return { text: `Deleted saved view “${hit.name}”.` };
+      }
+      // go
+      const hit = findRow(args.query);
+      if (!hit) return { ok: false, text: 'There are no saved views yet. Save one first.' };
+      const c = window.view3dControl?.camera?.(), pBefore = c?.position?.toArray?.(), tBefore = window.rta3DView?.controls?.target?.toArray?.();
+      hit.go?.click();
+      return {
+        text: `Flying to saved view “${hit.name}”.`,
+        undo: pBefore && tBefore ? () => window.view3dControl?.view?.(pBefore, tBefore) : undefined,
+      };
+    },
+  },
+  {
+    id: 'plants.do', name: 'Plants & foliage scatter', cat: 'objects', anyAct: true,
+    summary: 'Lists or counts planted foliage and imported plant models, removes or clears foliage layers (with undo), or opens/runs plant placement and Scatter on material islands (“list plants”, “how many plants are there?”, “remove all plants”, “scatter plants”, “place plants on the scene”).',
+    how: 'Reads scene foliage from Scene layers / /api/imported-scenes/{id}/plants and uses the Generate tab’s plant placement and material-island scatter tools.',
+    params: [{ name: 'action', type: 'choice', options: ['list', 'remove', 'place'], def: 'list', label: 'Action' }, { name: 'query', type: 'text', label: 'Plant name or slot' }],
+    match(frame, ctx) {
+      const t = low(frame);
+      if (!/\b(plants?|foliage|trees?|palms?|bushes?|shrubs?|vegetation|scatter)\b/.test(t)) return null;
+      if (yieldsTo(frame, ctx)) return null;
+      // plain visibility (“hide the foliage”, “show only the trees”) stays with objects.kind
+      if (/\b(show|hide|only|isolate|unhide)\b/.test(t) && !/\b(scatter|place|add|create|remove|delete|clear|list|how many|count)\b/.test(t)) return null;
+      // “what is X?” stays with help.explain unless asking what/which plants exist or how many
+      let action = null;
+      if (/\b(remove|delete|clear)\b/.test(t) || ['delete', 'remove', 'clear'].includes(frame.act)) action = 'remove';
+      else if (/\b(scatter|place|plant|add|create|populate|open scatter)\b/.test(t) || ['add', 'create', 'place'].includes(frame.act)) action = 'place';
+      else if (frame.kind === 'question' && /\b(list|what|which|how many|count)\b/.test(t) || ['list', 'count'].includes(frame.act)) action = 'list';
+      if (!action) return null;
+      const query = frame.quote || (frame.target?.words || []).filter(w => !['plant', 'plants', 'foliage', 'tree', 'trees', 'all', 'scene'].includes(w)).join(' ');
+      return { score: 1.82, args: { action, query }, sure: true, why: `Plants (${action}).` };
+    },
+    async run(args) {
+      const a = api();
+      const fol = a?.current?.foliage || [];
+      if (args.action === 'list') {
+        let imported = [];
+        if (a?.current?.id) {
+          try { const r = await fetch(`/api/imported-scenes/${a.current.id}/plants`); if (r.ok) imported = (await r.json()).objects || []; } catch {}
+        }
+        const totalCopies = fol.reduce((s, g) => s + (g.count || 0), 0);
+        if (!fol.length && !imported.length) return { text: 'There are no planted foliage groups or imported plant models in this scene yet.', answer: true };
+        const parts = [];
+        if (fol.length) parts.push(`${plural(fol.length, 'foliage group')} (${totalCopies.toLocaleString()} copies): ${fol.map(g => `${g.name} (${g.count || 0})`).join(', ')}`);
+        if (imported.length) parts.push(`${plural(imported.length, 'imported plant model')}: ${imported.map(o => o.name).join(', ')}`);
+        return { text: parts.join('. ') + '.', answer: true };
+      }
+      if (args.action === 'remove') {
+        if (!a?.current) return notReady('The open scene');
+        const q = String(args.query || '').toLowerCase();
+        const hits = q ? fol.filter(g => String(g.name || '').toLowerCase().includes(q)) : fol;
+        if (!hits.length) return { ok: false, text: fol.length ? `No foliage matches “${args.query}”.` : 'There are no foliage groups in this scene to remove.' };
+        if (!a.batchDelete) return { ok: false, text: 'Foliage removal is not available right now.' };
+        await a.batchDelete([], hits.map(g => g.id), q ? `plants matching “${q}”` : 'all plants');
+        return {
+          text: `Removed ${plural(hits.length, 'foliage group')} (${hits.map(g => g.name).join(', ')}). Moved to session trash.`,
+          undo: () => a.restoreLastDeleted?.(),
+        };
+      }
+      // place / scatter
+      document.querySelector('.tabs .tab[data-tab="gen"]')?.click();
+      const scatterBtn = document.querySelector('#pane-generate [data-scatter]');
+      const findBtn = document.querySelector('#pane-generate [data-find]');
+      const plantSel = document.querySelector('#pane-generate [data-plant]');
+      const hasPlant = plantSel && [...plantSel.options].some(o => o.value);
+      if (!hasPlant) {
+        return { text: 'No plant models are imported yet — import a plant under Foliage / Objects first, then use Scatter on material islands in the Generate tab (I opened Generate for you).' };
+      }
+      if (scatterBtn && !scatterBtn.disabled) {
+        scatterBtn.click();
+        return { text: 'Scattered the selected plant on the chosen material islands in the Generate tab.' };
+      }
+      if (findBtn && !findBtn.disabled) {
+        findBtn.click();
+        return { text: 'Opened Generate › Scatter on material islands and searched islands for the active material slot. Pick islands on the map, then scatter.' };
+      }
+      return { text: 'Opened the Generate tab where you can Place objects/plants or use Scatter on material islands.' };
+    },
+  },
 ];

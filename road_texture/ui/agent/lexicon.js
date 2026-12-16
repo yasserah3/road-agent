@@ -14,7 +14,7 @@ export const VERBS = {
   hide: 'hide', conceal: 'hide', unhide: 'show', show: 'show', reveal: 'show', display: 'show', unhid: 'show',
   isolate: 'isolate', solo: 'isolate', focus: 'frame', frame: 'frame', zoom: 'zoom', center: 'frame', centre: 'frame', fit: 'frame',
   // transforming
-  move: 'move', shift: 'move', translate: 'move', slide: 'move', push: 'move', pull: 'move', drag: 'move', bring: 'move', send: 'move',
+  move: 'move', shift: 'move', nudge: 'move', translate: 'move', slide: 'move', push: 'move', pull: 'move', drag: 'move', bring: 'move', send: 'move',
   put: 'place', place: 'place', position: 'place', set: 'set', locate: 'place', relocate: 'move', raise: 'raise', lift: 'raise', lower: 'lower', sink: 'lower',
   rotate: 'rotate', turn: 'turn', spin: 'rotate', twist: 'rotate', orient: 'rotate', flip: 'mirror', mirror: 'mirror', face: 'face',
   scale: 'scale', resize: 'scale', grow: 'grow', shrink: 'shrink', enlarge: 'grow', expand: 'grow', stretch: 'scale', squash: 'scale', size: 'scale', double: 'double', halve: 'halve',
