@@ -1040,10 +1040,26 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       const r = await api('/api/coords/start', { method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, progress: job.id }) });
       CO.job = r.job;
+      let seenLog = 0, lastStage = '';
+      const flushLogs = st => {
+        const entries = Array.isArray(st?.log) ? st.log : [];
+        for(; seenLog < entries.length; seenLog++){
+          const entry = String(entries[seenLog] || '').trim();
+          if(!entry) continue;
+          log(entry, undefined, 'Coordinates');
+          console.info('[Coordinates]', entry);
+        }
+      };
       for(;;){
         await new Promise(res => setTimeout(res, 1000));
         const st = await api('/api/coords/job/' + r.job);
+        flushLogs(st);
         if(st.state === 'queued' || st.state === 'running'){
+          if(st.stage && st.stage !== lastStage){
+            lastStage = st.stage;
+            log(st.stage, 'proc', 'Coordinates');
+            console.info('[Coordinates stage]', st.stage);
+          }
           coBar(st.done, `${st.stage || 'waiting for the downloader'}${st.done != null ? ` · ${Math.floor(st.done * 100)}%` : ''}${st.left != null ? ` · about ${fmtTime(st.left)} left` : ''}`);
           continue;
         }
