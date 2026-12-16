@@ -224,13 +224,13 @@ export async function stillRenderLibraries() {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','lumen-pass.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],foliage:texts[16],mobile:texts[17],culling:texts[18],baked:texts[19],clientEditor:texts[20],interior:texts[21]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],lumen:texts[16],foliage:texts[17],mobile:texts[18],culling:texts[19],baked:texts[20],clientEditor:texts[21],interior:texts[22]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -338,8 +338,10 @@ async function viewerRuntime() {
     const map = document.createElement('script'); map.type = 'importmap';
     // Render when still (libs.pathtracer): the tracer imports three-mesh-bvh and three's Pass by name
     const bvhURL = libs.bvh ? moduleURL(libs.bvh) : null;
-    const lookURL = libs.look ? moduleURL(libs.look) : null;
+    const lumenURL = libs.lumen ? moduleURL(libs.lumen) : null;
+    const lookURL = libs.look ? moduleURL(lumenURL ? libs.look.replaceAll('./lumen-pass.js', lumenURL) : libs.look) : null;
     map.textContent = JSON.stringify({imports: {'three/core': moduleURL(libs.core), three: moduleURL(libs.three), 'road-controls': moduleURL(libs.controls),
+      ...(lumenURL ? {'./lumen-pass.js': lumenURL} : {}),
       ...(lookURL ? {'./web-look.js': lookURL} : {}),
       ...(libs.pathtracer && bvhURL && libs.pass ? {'three-mesh-bvh': bvhURL, 'three/examples/jsm/postprocessing/Pass.js': moduleURL(libs.pass)} : {})}});
     document.head.appendChild(map);
@@ -349,15 +351,17 @@ async function viewerRuntime() {
     let mobileLevel = mobileModule ? mobileModule.mobileQuality() : null, mobileQ = mobileModule ? mobileModule.MOBILE_QUALITY[mobileLevel] : null;
     // Desktop follows camera movement at up to 30 Hz; dynamic shadows are independently throttled.
     // Refit mobile cascades during orbit at 33 ms; waiting for camera settle leaves shadows outside the moving view.
+    const lumenDepth = Math.max(0, Math.min(1, Number(data.lumen?.shadowDepth ?? 0.65)));
+    const lumenBiasScale = data.lumen?.deepShadows ? Math.max(0.28, 0.55 - 0.25 * lumenDepth) : 1.0;
     const desktopShadowPresets = {low:{mapSize:1024,shadowRadius:1},medium:{mapSize:2048,shadowRadius:1.5},high:{mapSize:3072,shadowRadius:2.5},ultra:{mapSize:4096,shadowRadius:3}};
     const desktopShadow = desktopShadowPresets[data.shadowQuality] || desktopShadowPresets.medium;
-    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 0} : {off: true}) : {...desktopShadow, updateInterval: 33, dynamicInterval: 80};
+    const liveShadowOptions = mobileQ ? (mobileQ.shadows ? {count: mobileQ.shadows, mapSize: mobileQ.mapSize, dynamicInterval: 100, updateInterval: 33, cameraSettleMs: 0, biasScale: lumenBiasScale} : {off: true}) : {...desktopShadow, updateInterval: 33, dynamicInterval: 80, biasScale: lumenBiasScale};
     // a phone bake (sky light in its light maps, the sun live): the sun's shadow is one map over the
     // whole scene, drawn again only when the sun or the scene changes, at every quality level
     const staticSize = !mobileQ ? 4096 : mobileLevel === 'high' ? 4096 : mobileLevel === 'medium' ? 2048 : 1024;
     // a desktop bake (full meshes, sky light baked): the desktop keeps its sharp live sun cascades
     const desktopBake = !!data.phoneBake && data.phoneBake.target === 'desktop' && !mobileQ && !data.phoneBake.withSun;
-    const shadowOptions = desktopBake ? liveShadowOptions : data.phoneBake && !data.phoneBake.withSun ? {static: {mapSize: staticSize, cameraSettleMs: 80, dynamicInterval: 100}} : data.phoneBake ? {off: true} : liveShadowOptions;
+    const shadowOptions = desktopBake ? liveShadowOptions : data.phoneBake && !data.phoneBake.withSun ? {static: {mapSize: staticSize, cameraSettleMs: 80, dynamicInterval: 100, biasScale: lumenBiasScale}} : data.phoneBake ? {off: true} : liveShadowOptions;
     const renderer = new THREE.WebGLRenderer({antialias: !mobileQ, powerPreference:'high-performance', reversedDepthBuffer:data.rendering?.depthMode==='reversed'});
     if(libs.textureTranscoderJS)await INSTALL_TEXTURE_CODEC(THREE,renderer,libs);
     const scene = await new THREE.ObjectLoader().parseAsync(data.scene);
@@ -379,10 +383,10 @@ async function viewerRuntime() {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.AgXToneMapping;
     renderer.toneMappingExposure = data.exposure;
-    // The look exported from the 3D tab (film, grade, LUT): applied after every frame and
-    // independent of the lighting, so changing the sun, sky or exposure keeps it.
+    // The look exported from the 3D tab (film, grade, LUT) plus Lumen Lighting & Shadows settings:
+    // applied after every frame and independent of the lighting, so changing sun/sky keeps both.
     let grade = null, lighting = null;
-    const setLook = async look => {grade?.dispose(); grade = null; if (!libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(moduleURL(libs.look)); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null, sharp: data.camera?.sharp === false ? null : () => !floors?.handlesCamera && !heroMoving && !traffic?.settings?.enabled && !lighting?.isAnimating?.() && !document.hidden});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
+    const setLook = async look => {grade?.dispose(); grade = null; if (!libs.look || (mobileQ && !mobileQ.look)) return; try {const {createWebLook} = await import(lookURL); grade = createWebLook(THREE, renderer, look || {settings:{}}, {mobile: !!mobileQ, dof: data.dof || null, lumen: data.lumen || null, sharp: data.camera?.sharp === false ? null : () => !floors?.handlesCamera && !heroMoving && !traffic?.settings?.enabled && !lighting?.isAnimating?.() && !document.hidden});} catch (error) {console.warn('Look / depth of field not applied:', error);}};
     await setLook(data.look);
     // sharp when still: anything the visitor does starts the picture's averaging again
     for (const type of ['pointerdown','pointerup','wheel','keydown','keyup','input','change','resize']) addEventListener(type, () => grade?.markDirty?.(), true);

@@ -321,9 +321,10 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
 
 // A still scene's sun shadow (phone bakes): one shadow map over the whole scene, redrawn when
 // lighting/objects change or shortly after camera movement. Dynamic actors use a bounded cadence.
-function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048,cameraSettleMs=80,dynamicInterval=100,now:nowFn}={}){
+function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048,cameraSettleMs=80,dynamicInterval=100,biasScale=1,now:nowFn}={}){
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
  const size=Math.min(mapSize,renderer.capabilities.maxTextureSize||mapSize);
+ const bScale=Math.max(0.25,Math.min(1,Number(biasScale)||1));
  sun.castShadow=true;delete sun.userData.sunCascades;sun.shadow.map?.dispose();sun.shadow.map=null;
  sun.shadow.mapSize.set(size,size);sun.shadow.autoUpdate=false;sun.shadow.needsUpdate=true;
  const box=new THREE.Box3(),corner=new THREE.Vector3(),view=new THREE.Matrix4(),lastDir=new THREE.Vector3(),lastCam=new THREE.Matrix4();
@@ -340,7 +341,9 @@ function createStaticSunShadow(THREE,scene,renderer,camera,sun,{mapSize=2048,cam
   for(let i=0;i<8;i++){corner.set(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z).applyMatrix4(view);
    x0=Math.min(x0,corner.x);x1=Math.max(x1,corner.x);y0=Math.min(y0,corner.y);y1=Math.max(y1,corner.y);z0=Math.min(z0,corner.z);z1=Math.max(z1,corner.z);}
   const c=sun.shadow.camera,m=Math.max(x1-x0,y1-y0)*0.02+1;c.left=x0-m;c.right=x1+m;c.bottom=y0-m;c.top=y1+m;c.near=-z1-50;c.far=-z0+50;c.updateProjectionMatrix();
-  const texel=Math.max(x1-x0,y1-y0)/size;sun.shadow.bias=-Math.max(0.0004,texel*0.002/Math.max(1,(c.far-c.near)/1000));sun.shadow.normalBias=Math.min(1.5,Math.max(0.03,texel*1.2));
+  const texel=Math.max(x1-x0,y1-y0)/size;
+  sun.shadow.bias=-Math.max(0.00015,texel*0.002/Math.max(1,(c.far-c.near)/1000)*bScale);
+  sun.shadow.normalBias=Math.min(1.5,Math.max(0.008,texel*1.2*bScale));
   sun.shadow.needsUpdate=true;lastDraw=nowOf();pending=false;
  };
   let lastTransShadow = -Infinity;
@@ -376,6 +379,7 @@ export function createWebShadowController(THREE,scene,renderer,camera,controls,o
  scene.getObjectByName('Sun shadow cascades')?.removeFromParent();
  const cascades=createSunCascades(THREE,{scene,camera,sun,renderer,...(options.count?{count:options.count}:{}),...(options.mapSize?{mapSize:options.mapSize}:{}),...(options.shadowRadius!==undefined?{shadowRadius:options.shadowRadius}:{})});
  if(!cascades)return {tick(){return false;},invalidate(){}};
+ if(options.biasScale!=null)cascades.setBiasScale?.(options.biasScale);
  let wasDynamic=false,lastDynamicDraw=0,lastTransDraw=-Infinity;
  const cascadeUpdateDue=createShadowUpdateThrottle(options.updateInterval);
  // Mobile GPUs should keep the last completed shadows while the camera is moving.

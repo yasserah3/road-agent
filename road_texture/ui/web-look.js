@@ -2,6 +2,7 @@
 // full-screen pass: shared by the 3D tab's Look panel (look.js) and the exported HTML viewer, so an
 // export looks exactly as the 3D tab. Imports only 'three'; embedded in exports as a library.
 import * as THREE from 'three';
+import { LUMEN_VERT, LUMEN_FRAG, normalizeLumenSettings, needsDepthBufferForLumen, isLumenActiveNow } from './lumen-pass.js';
 
 export const LOOK_VERT = `
 precision highp float;
@@ -294,9 +295,11 @@ void main(){
   outColor=vec4(sum/weight,1.0);
 }`;
 
-export function createWebLook(THREE, renderer, look, {mobile = false, dof = null, sharp = null} = {}){
+export function createWebLook(THREE, renderer, look, {mobile = false, dof = null, sharp = null, lumen = null} = {}){
   const dofEnabled = !!dof?.on && !mobile;
-  if(!look?.settings && !dofEnabled) return null;
+  let lumenCfg = lumen ? normalizeLumenSettings(lumen) : null;
+  let lumenNeedsGBuffer = !mobile && !!lumenCfg && needsDepthBufferForLumen(lumenCfg);
+  if(!look?.settings && !dofEnabled && !lumenNeedsGBuffer) return null;
   const uniforms = lookUniforms(), settings = applyLookSettings(uniforms, look?.settings || {});
   let lut = null;
   if(look?.lut?.half){
@@ -315,8 +318,9 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
   const size = new THREE.Vector2();
   // Mobile GPUs pay a large memory/bandwidth cost for a multisampled HDR intermediate.
   // The final full-screen pass has no geometry edges of its own, so keep MSAA on desktop only.
-  const depthTexture = dofEnabled ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null;
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: mobile || dofEnabled ? 0 : 4, depthBuffer: true, depthTexture });
+  const needDepth = dofEnabled || lumenNeedsGBuffer;
+  const depthTexture = needDepth ? new THREE.DepthTexture(1, 1, THREE.UnsignedIntType) : null;
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: mobile || needDepth ? 0 : 4, depthBuffer: true, depthTexture });
   const dofUniforms = dofEnabled ? {
     tDiffuse:{value:null}, tDepth:{value:depthTexture}, texel:{value:new THREE.Vector2()},
     near:{value:0.1}, far:{value:1000}, focus:{value:25}, lensF:{value:0.035}, aperture:{value:0.0125},
@@ -327,12 +331,64 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
   const dofScreen = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
   const dofTarget = dofEnabled ? new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:false}) : null;
   if(dofQuad){dofQuad.geometry.setAttribute('position',new THREE.Float32BufferAttribute([-1,3,0,-1,-1,0,3,-1,0],3));dofQuad.geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,2,0,0,2,0],2));dofQuad.frustumCulled=false;}
+
+  const aoWhiteTex = lumenNeedsGBuffer ? (() => {
+    const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+    t.needsUpdate = true;
+    return t;
+  })() : null;
+  const normalMat = lumenNeedsGBuffer ? new THREE.MeshNormalMaterial() : null;
+  const normalTarget = lumenNeedsGBuffer ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }) : null;
+  const lumenTarget = lumenNeedsGBuffer ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }) : null;
+  const lumenUniforms = lumenNeedsGBuffer ? {
+    tDiffuse: { value: null },
+    tDepth: { value: depthTexture },
+    tNormal: { value: normalTarget.texture },
+    tAO: { value: aoWhiteTex },
+    uProj: { value: new THREE.Matrix4() },
+    uProjInv: { value: new THREE.Matrix4() },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uSunViewDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunActive: { value: 1 },
+    uExposure: { value: 1 },
+    uSeed: { value: 1 },
+    uIsOrtho: { value: 0 },
+    uMoving: { value: 0 },
+    uHasGBuffer: { value: 1 },
+    uShadowDepth: { value: 0 },
+    uAOStrength: { value: 0 },
+    uContactStrength: { value: 0 },
+    uGIStrength: { value: 0 },
+    uSSRStrength: { value: 0 },
+  } : null;
+  const syncLumenUniforms = () => {
+    if (!lumenUniforms || !lumenCfg) return;
+    lumenUniforms.uShadowDepth.value = lumenCfg.deepShadows ? lumenCfg.shadowDepth : 0;
+    lumenUniforms.uAOStrength.value = lumenCfg.contactAO ? lumenCfg.aoStrength : 0;
+    lumenUniforms.uContactStrength.value = lumenCfg.contactShadows ? lumenCfg.contactShadowStrength : 0;
+    lumenUniforms.uGIStrength.value = lumenCfg.ssgi ? lumenCfg.giStrength : 0;
+    lumenUniforms.uSSRStrength.value = lumenCfg.ssr ? lumenCfg.ssrStrength : 0;
+  };
+  syncLumenUniforms();
+  const lumenMaterial = lumenNeedsGBuffer ? new THREE.ShaderMaterial({ name: 'WebLumenGIShader', uniforms: lumenUniforms, vertexShader: LUMEN_VERT, fragmentShader: LUMEN_FRAG, depthTest: false, depthWrite: false }) : null;
+  const lumenQuad = lumenNeedsGBuffer ? new THREE.Mesh(new THREE.BufferGeometry(), lumenMaterial) : null;
+  const lumenScreen = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  if (lumenQuad) { lumenQuad.geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3)); lumenQuad.geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2)); lumenQuad.frustumCulled = false; }
+  const _lumenSunWorld = new THREE.Vector3(0.4, 0.8, 0.4), _lumenSunView = new THREE.Vector3(0.4, 0.8, 0.4), _lumenSunTarget = new THREE.Vector3();
+
   let frame = 0, sun = null, dirty = true;
   // sharp when still (desktop): sharp() -> whether it may run now (nothing animating)
   const acc = sharp && !mobile ? createAccumulator(THREE, {frames: 16}) : null, ldr = acc ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }) : null;
   return {
     settings,
+    get lumen(){ return lumenCfg; },
     markDirty(){ dirty = true; },
+    setLumen(patch = {}){
+      if (!lumenCfg) return;
+      lumenCfg = normalizeLumenSettings({ ...lumenCfg, ...patch });
+      syncLumenUniforms();
+      dirty = true;
+    },
     update(patch = {}){
       Object.assign(settings, patch);
       applyLookSettings(uniforms, settings);
@@ -356,6 +412,50 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
       const keep = renderer.getRenderTarget();
       renderer.setRenderTarget(target); renderer.render(scene, camera);
       let source = target.texture;
+      const moving = acc ? !still : false;
+      const lumenActive = lumenNeedsGBuffer && isLumenActiveNow(lumenCfg, { moving });
+      if (lumenActive && normalTarget && lumenTarget && lumenUniforms) {
+        if (normalTarget.width !== size.x || normalTarget.height !== size.y) normalTarget.setSize(size.x, size.y);
+        if (lumenTarget.width !== size.x || lumenTarget.height !== size.y) lumenTarget.setSize(size.x, size.y);
+        const prevBg = scene.background, prevFog = scene.fog, prevOver = scene.overrideMaterial;
+        try {
+          scene.background = null;
+          scene.fog = null;
+          scene.overrideMaterial = normalMat;
+          renderer.setRenderTarget(normalTarget);
+          renderer.clear();
+          renderer.render(scene, camera);
+        } finally {
+          scene.overrideMaterial = prevOver;
+          scene.background = prevBg;
+          scene.fog = prevFog;
+        }
+        if (!sun || !sun.parent || frame % 60 === 0) sun = findSun(scene);
+        lumenUniforms.tDiffuse.value = source;
+        lumenUniforms.uResolution.value.set(size.x, size.y);
+        lumenUniforms.uProj.value.copy(camera.projectionMatrix);
+        lumenUniforms.uProjInv.value.copy(camera.projectionMatrixInverse);
+        lumenUniforms.uIsOrtho.value = camera.isOrthographicCamera ? 1 : 0;
+        lumenUniforms.uMoving.value = moving ? 1 : 0;
+        lumenUniforms.uExposure.value = Math.max(0.05, Number(renderer.toneMappingExposure * Math.pow(2, settings.exposure)) || 1);
+        lumenUniforms.uSeed.value = (frame % 256) + 1;
+        if (sun && (sun.intensity || 0) > 0.01) {
+          sun.updateMatrixWorld();
+          sun.target?.updateMatrixWorld?.();
+          _lumenSunWorld.setFromMatrixPosition(sun.matrixWorld);
+          if (sun.target) _lumenSunTarget.setFromMatrixPosition(sun.target.matrixWorld); else _lumenSunTarget.set(0, 0, 0);
+          _lumenSunWorld.sub(_lumenSunTarget);
+          if (_lumenSunWorld.lengthSq() > 1e-8) {
+            _lumenSunWorld.normalize();
+            _lumenSunView.copy(_lumenSunWorld).transformDirection(camera.matrixWorldInverse).normalize();
+            lumenUniforms.uSunViewDir.value.copy(_lumenSunView);
+            lumenUniforms.uSunActive.value = 1;
+          } else lumenUniforms.uSunActive.value = 0;
+        } else lumenUniforms.uSunActive.value = 0;
+        renderer.setRenderTarget(lumenTarget);
+        renderer.render(lumenQuad, lumenScreen);
+        source = lumenTarget.texture;
+      }
       if(dofEnabled){
         const f=camera.getFocalLength()/1000,filmH=camera.getFilmHeight()/1000;
         const focus=Math.max(+dof.focusDistance||25,f*1.01),fstop=Math.max(0.005,+dof.fstop||2.8);
@@ -364,7 +464,7 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
         dofUniforms.lensF.value=f;dofUniforms.aperture.value=f/fstop;dofUniforms.filmH.value=filmH;
         dofUniforms.maxCoc.value=Math.min(Math.max(inf*1.5,1),0.025*size.y,32);
         dofUniforms.reversedDepth.value=renderer.capabilities?.reversedDepthBuffer?1:0;
-        dofUniforms.texel.value.set(1/size.x,1/size.y);dofUniforms.tDiffuse.value=target.texture;
+        dofUniforms.texel.value.set(1/size.x,1/size.y);dofUniforms.tDiffuse.value=source;
         renderer.setRenderTarget(dofTarget);renderer.render(dofQuad,dofScreen);source=dofTarget.texture;
       }
       uniforms.tDiffuse.value = source;
@@ -385,6 +485,6 @@ export function createWebLook(THREE, renderer, look, {mobile = false, dof = null
       uniforms.seed.value = (frame++ % 997) + 1;
       const keep = renderer.getRenderTarget(); renderer.setRenderTarget(null); renderer.render(quad, screen); renderer.setRenderTarget(keep);
     },
-    dispose(){ acc?.dispose(); ldr?.dispose(); target.dispose(); dofTarget?.dispose(); dofMaterial?.dispose(); dofQuad?.geometry.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
+    dispose(){ acc?.dispose(); ldr?.dispose(); target.dispose(); dofTarget?.dispose(); dofMaterial?.dispose(); dofQuad?.geometry.dispose(); normalTarget?.dispose(); normalMat?.dispose(); lumenTarget?.dispose(); lumenMaterial?.dispose(); lumenQuad?.geometry.dispose(); aoWhiteTex?.dispose(); material.dispose(); quad.geometry.dispose(); lut?.dispose(); },
   };
 }

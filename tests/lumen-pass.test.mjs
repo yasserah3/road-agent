@@ -148,3 +148,27 @@ test('index.html exposes every individual Lumen toggle and slider cleanly', asyn
     assert.ok(html.includes(`id="${id}"`), `missing UI control #${id}`);
   }
 });
+
+test('HTML export packages Lumen pass, syncs shadowQuality, and forwards data.lumen + biasScale into viewer', async () => {
+  const { buildWebHTML } = await import('../road_texture/ui/web-export.js');
+  const html = buildWebHTML(
+    {
+      version: 1,
+      scene: { object: {} },
+      camera: { fov: 50, near: 0.1, far: 1000, position: [0, 10, 10], target: [0, 0, 0], navigation: {} },
+      shadowQuality: 'ultra',
+      lumen: { ...LUMEN_PRESETS.cinema, alwaysLive: true },
+    },
+    { lumen: 'export const X = 1;', look: "import { LUMEN_FRAG } from './lumen-pass.js'; export const createWebLook = () => null;" },
+  );
+  assert.ok(html.includes('"shadowQuality":"ultra"'), 'expected shadowQuality in exported state');
+  assert.ok(html.includes('"preset":"cinema"'), 'expected Lumen settings in exported state');
+  assert.ok(html.includes('"giStrength":0.85'), 'expected Lumen strengths in exported state');
+  assert.ok(html.includes('lumenBiasScale'), 'expected lumenBiasScale shadow tightening in exported viewer');
+  assert.ok(html.includes('biasScale: lumenBiasScale'), 'expected biasScale forwarded to createWebShadowController');
+  assert.ok(html.includes('lumen: data.lumen || null'), 'expected data.lumen passed to createWebLook');
+
+  const viewSrc = await fs.readFile(new URL('../road_texture/ui/view3d.js', import.meta.url), 'utf8');
+  assert.match(viewSrc, /state\.lumen\s*=\s*normalizeLumenSettings\(LUMEN\)/);
+  assert.match(viewSrc, /LIGHT\.shadowQ/);
+});

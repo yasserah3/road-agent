@@ -4473,7 +4473,8 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.camera.vertical=!!VIEW.vertical;                              // straight verticals (View)
     state.camera.sharp=VIEW.sharp!==false;                              // sharp when still (View)
     state.shots=shotsPanel?.list()||[];                                  // saved views (the HTML's Views button)
-    state.shadowQuality = $('#webShadowQuality')?.value || 'medium';
+    state.shadowQuality = ($('#webShadowQuality')?.dataset.userChosen ? $('#webShadowQuality').value : (SHADOW_QUALITY[LIGHT.shadowQ] ? LIGHT.shadowQ : ($('#webShadowQuality')?.value || 'medium')));
+    state.lumen = normalizeLumenSettings(LUMEN);
     state.stillRender = forMobile ? stillPhone : stillDesktop;
     state.look = captureLook(look.settings, look.lut);
     state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
@@ -4677,10 +4678,12 @@ const showLight = () => {
   $('#puddles').value = Math.round(LIGHT.puddles * 100); $('#puddlesVal').textContent = Math.round(LIGHT.puddles * 100) + '%';
   $('#liveMirror').checked = !!LIGHT.mirror;
   if($('#shadowQuality')) $('#shadowQuality').value = SHADOW_QUALITY[LIGHT.shadowQ] ? LIGHT.shadowQ : 'medium';
+  if($('#webShadowQuality') && !$('#webShadowQuality').dataset.userChosen) $('#webShadowQuality').value = SHADOW_QUALITY[LIGHT.shadowQ] ? LIGHT.shadowQ : 'medium';
   $('#puddles').disabled = !(LIGHT.wet > 0); $('#liveMirror').disabled = !(LIGHT.wet > 0);
   $('#reliefAmt').value = Math.round(LIGHT.relief * 100); $('#reliefAmtVal').textContent = Math.round(LIGHT.relief * 100) + '%';
 };
 showLight();
+$('#webShadowQuality')?.addEventListener('change', e => { e.target.dataset.userChosen = '1'; });
 $('#sunStrength').addEventListener('input', () => {
   LIGHT.sun = +$('#sunStrength').value / 100; showLight(); saveLight();
   if(!renderer) return;
@@ -4705,7 +4708,7 @@ $('#puddles').addEventListener('input', () => {
   if(photo && photo.on) stopPhoto();
 });
 $('#liveMirror').addEventListener('change', () => { LIGHT.mirror = $('#liveMirror').checked; saveLight(); });
-$('#shadowQuality')?.addEventListener('change', () => { LIGHT.shadowQ = $('#shadowQuality').value; saveLight(); applyShadowQuality(); if(photo && photo.on) stopPhoto(); });
+$('#shadowQuality')?.addEventListener('change', () => { LIGHT.shadowQ = $('#shadowQuality').value; saveLight(); showLight(); applyShadowQuality(); if(photo && photo.on) stopPhoto(); });
 $('#reliefAmt').addEventListener('input', () => {
   LIGHT.relief = +$('#reliefAmt').value / 100; showLight(); saveLight();
   RELIEF_U.reliefScale.value = LIGHT.relief;
