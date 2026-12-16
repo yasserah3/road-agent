@@ -179,10 +179,26 @@ plan the same as before (only random node ids differ).
 - **`dataset.export`**: Saves renders + passes into the dataset folder layout (`NN_<Channel>.png` + `.txt` + `00_Prompt.txt`) and rebuilds Training knowledge immediately (`tr.rebuild()`).
 - **`dataset.compare`**: Compares live renders or object PBR materials against learned categories, returning similarity %, distance, measure deltas, and swatches.
 
+### 3D Spatial & Goal-Planning Engine + CI Refactoring (`ui/agent/spatial.js`, `ui/agent/goals.js`, `ui/agent/skills/spatial.js`, `tests/`, `.github/workflows/ci.yml`)
+
+- **3D spatial geometry solver (`ui/agent/spatial.js`)**: Pure, Three-independent 3D AABB & ray solver with `sunDirection`, `findOverlaps` (excluding valid vertical stacking), `findFloatingObjects`, `checkSightline`, `bestCameraVantage`, `isInShade`, `findClearSpot` (radial rings + clearance + sun/shade preference), and `sceneDiagnostics`.
+- **Goal-oriented multi-step playbook planner (`ui/agent/goals.js`)**: Decomposes high-level goals (`optimize_fps`, `stage_hero_shot`, `audit_scene`) into concrete ordered skills tailored to live scene/lighting/triangle state.
+- **New spatial & goal skills (`ui/agent/skills/spatial.js`)**:
+  - `spatial.placeClear`: collision-free placement with explicit metre clearance and optional sun/shade preference + Undo.
+  - `spatial.sightline`: detects blockers in camera sightline (`frame.object` / `frame.object2` fallback) or moves camera to an unobstructed vantage + Undo.
+  - `spatial.overlaps`: audits visible scene bounds for horizontal overlaps and floating objects.
+  - `goal.run`: executes multi-step goal playbooks (`"optimize the scene for 60 fps"`, `"stage a golden hour hero shot"`, `"audit the scene"`) with composite Undo and Template image output support (`nodes.js`).
+- **Parser refactoring & CI checks**: Extracted `stripPoliteLead` stage cleanly in `parser.js`; added `tests/agent-parser.test.mjs` (8 tests), `tests/agent-spatial-goals.test.mjs` (6 tests), `tests/agent_phase3_api_test.py` (3 API tests), and `.github/workflows/ci.yml`.
+- **Verified results**:
+  - Node unit suites (`node --test`): **14 / 14 passed**.
+  - Phase 3 Python API tests (`pytest`): **3 / 3 passed**.
+  - Live headless Chromium suite (`test_spatial_goals_live.py`): **8 / 8 passed**, 0 browser/HTTP errors.
+  - Expanded paraphrase bank (`bank_expand.py`): **3,839 / 3,839 (100.00 %)**, 0 fails, 0 browser/HTTP errors.
+
 ## Doing now
 
-- **Phase 3 (dataset skills)** implemented and verified end-to-end in headless Chromium (`test_phase3.py` 12/12 + `3,829 / 3,829` bank, 0 browser/HTTP errors) on `feat/agent-phase-3-dataset-skills` (ready for review / merge). Steps A–D & More C were merged into `main` in [yasserah3/road-agent#393](https://github.com/yasserah3/road-agent/pull/393).
+- **Phase 3 (dataset skills)** implemented on `feat/agent-phase-3-dataset-skills`, and **3D Spatial Geometry, Goal-Planning Engine & Automated CI** implemented and verified on `feat/agent-spatial-goal-ci` (ready for review / merge). Steps A–D & More C were merged into `main` in [yasserah3/road-agent#393](https://github.com/yasserah3/road-agent/pull/393).
 
 ## Next
 
-- Optional Phase 3 skills (dataset-driven materials, relighting, render grading, six-view placeholder models, dataset export/compare from [AGENT_PHASES.md](AGENT_PHASES.md)), plus continuing to expand paraphrased sentences in the offline test bank as new features are added.
+- Review / merge `feat/agent-spatial-goal-ci` (which builds on `feat/agent-phase-3-dataset-skills`) via PR, and continue adding regression tests alongside new skills.

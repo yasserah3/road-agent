@@ -27,7 +27,7 @@ export const VERBS = {
   change: 'change', make: 'make', adjust: 'change', modify: 'change', tweak: 'change', alter: 'change', update: 'change', edit: 'edit', tune: 'change', configure: 'change', apply: 'apply', use: 'apply', give: 'apply',
   increase: 'increase', raises: 'increase', boost: 'increase', add: 'add', strengthen: 'increase', intensify: 'increase', brighten: 'brighten', warm: 'warm', heat: 'warm',
   decrease: 'decrease', reduce: 'decrease', lessen: 'decrease', weaken: 'decrease', diminish: 'decrease', cut: 'decrease', dim: 'darken', darken: 'darken', cool: 'cool', soften: 'soften', sharpen: 'sharpen', blur: 'blur',
-  enable: 'enable', activate: 'enable', start: 'start', switch: 'switch', toggle: 'toggle', disable: 'disable', deactivate: 'disable', stop: 'stop', pause: 'stop', end: 'stop', quit: 'stop', exit: 'stop', resume: 'start', play: 'play', run: 'run', execute: 'run', launch: 'run', trigger: 'run', press: 'press', click: 'press', tick: 'enable', untick: 'disable', check: 'check',
+  enable: 'enable', activate: 'enable', start: 'start', switch: 'switch', toggle: 'toggle', disable: 'disable', deactivate: 'disable', stop: 'stop', pause: 'stop', end: 'stop', quit: 'stop', exit: 'stop', resume: 'start', play: 'play', run: 'run', execute: 'run', launch: 'run', trigger: 'run', press: 'press', click: 'press', tick: 'enable', untick: 'disable', check: 'check', optimize: 'optimize', optimise: 'optimize', stage: 'stage', prepare: 'prepare',
   // the Template's wires
   connect: 'connect', wire: 'connect', link: 'connect', plug: 'connect', disconnect: 'disconnect', unwire: 'disconnect', unlink: 'disconnect', unplug: 'disconnect', detach: 'disconnect',
   reset: 'reset', restore: 'restore', revert: 'undo', undo: 'undo', redo: 'redo', recover: 'restore', bring_back: 'restore',
@@ -36,7 +36,7 @@ export const VERBS = {
   // pictures
   render: 'render', capture: 'capture', screenshot: 'capture', snap_shot: 'capture', photograph: 'capture', shoot: 'capture', take: 'take', grade: 'grade', enhance: 'enhance', improve: 'enhance', beautify: 'enhance', polish: 'enhance', relight: 'relight', light: 'light', illuminate: 'light',
   // understanding
-  analyze: 'analyze', analyse: 'analyze', inspect: 'analyze', examine: 'analyze', diagnose: 'analyze', profile: 'analyze', measure: 'measure', test: 'analyze', benchmark: 'analyze', audit: 'analyze', evaluate: 'analyze', review: 'analyze',
+  analyze: 'analyze', analyse: 'analyze', inspect: 'analyze', examine: 'analyze', diagnose: 'analyze', profile: 'analyze', audit: 'audit', measure: 'measure', test: 'analyze', benchmark: 'analyze', evaluate: 'analyze', review: 'analyze',
   explain: 'explain', describe: 'explain', tell: 'tell', teach: 'explain', define: 'explain', summarize: 'explain', summarise: 'explain', clarify: 'explain',
   find: 'find', search: 'find', look: 'look', locate_: 'find', seek: 'find', where: 'find', list: 'list', count: 'count', enumerate: 'list', see: 'look', view: 'look', watch: 'look', go: 'go', walk: 'walk', fly: 'go', navigate: 'go', visit: 'go', enter: 'go', orbit: 'orbit', compare: 'compare', learn: 'learn', train: 'train', study: 'learn', know: 'know', understand: 'know', think: 'know', help: 'help', let: 'let', want: 'want', need: 'want', like: 'want', wish: 'want', try: 'try', can: 'can', could: 'can', would: 'can', should: 'can', please: 'please',
 };

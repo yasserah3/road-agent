@@ -120,7 +120,7 @@ function skillType(s) {
     ins.push({ name: p.name, type, label: p.label || p.name, field, def: p.def ?? (p.type === 'objects' ? '' : undefined), options: p.options, min: p.min, max: p.max, step: p.step, objects: p.type === 'objects' });
   }
   const outs = [{ name: 'out', type: 'flow' }, { name: 'result', type: 'any', label: 'Result' }];
-  if (s.cat === 'render' || s.id.startsWith('render.') || s.id === 'dataset.enhance') outs.push({ name: 'image', type: 'image', label: 'Render' });
+  if (s.cat === 'render' || s.id.startsWith('render.') || s.id === 'dataset.enhance' || s.id === 'goal.run') outs.push({ name: 'image', type: 'image', label: 'Render' });
   if ((s.params || []).some(p => p.type === 'objects') || s.id === 'dataset.model') outs.push({ name: 'objects', type: 'objects', label: 'Objects' });
   return { type: 'skill:' + s.id, skill: s.id, cat: s.cat, name: s.name, summary: s.summary, inputs: ins, outputs: outs,
     async run(I, ctx) {
