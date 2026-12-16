@@ -1,6 +1,864 @@
 // Standalone Client Editor for the exported HTML viewer. No editor dependencies.
 import { LOOK_PRESETS, LOOK_NEUTRAL } from './web-look.js';
 
+export const NON_ROAD_SURFACE_RE = /\b(sidewalk|sidewalks|kerb|kerbs|curb|curbs|block|blocks|grass|lawn|turf|garden|park|median|medians|island|islands|paving|pavement|pavet|paver|pavers|terrain|ground|plaza|walkway|footpath|footway|courtyard|lot|parcel|building|wall|roof|divider|roundabout|planter|barrier|bollard|kiosk|fountain|statue|monument|fence|railing|stairs|step|deck|terrace)\b/i;
+const MARKINGS_OVERLAY_RE = /\b(roadmarkings|roadmarkingsyellow|markings|marking|zebra|crosswalk|decal|decals|cloud|rain|sky|star|stars)\b/i;
+const STREET_NAME_RE = /\b(street|streets|road|roads|asphalt|lane|lanes|avenue|boulevard|bridgedeck)\b|street|road|asphalt|avenue|boulevard|bridgedeck/i;
+
+export function findObjectRoadMeta(node, scene) {
+  let cur = node;
+  while (cur && cur !== scene) {
+    if (cur.userData?.road_object) return cur.userData.road_object;
+    cur = cur.parent;
+  }
+  return null;
+}
+
+export function isBuildingNode(node, scene = null) {
+  let cur = node;
+  while (cur && cur !== scene) {
+    const ro = cur.userData?.road_object;
+    if (ro) {
+      if (ro.kind === 'building' || ro.scene_role === 'building' || /building/i.test(ro.object_group || '')) return cur;
+    }
+    cur = cur.parent;
+  }
+  return null;
+}
+
+export function isNonRoadMaterial(mat) {
+  if (!mat) return false;
+  const part = String(mat.userData?.part || '').toLowerCase();
+  if (part === 'paving' || part === 'objects') return true;
+  const surf = String(mat.userData?.surface || '').toLowerCase();
+  if (surf && ['paving', 'concrete', 'ground', 'grass', 'soil', 'sand', 'stone'].includes(surf)) return true;
+  if (surf === 'asphalt') return false;
+  if (NON_ROAD_SURFACE_RE.test(mat.name || '') && !STREET_NAME_RE.test(mat.name || '')) return true;
+  // Detect untextured green grass/park slabs inside combined layout meshes
+  if (!mat.map && mat.color && mat.color.g > mat.color.r * 1.14 && mat.color.g > mat.color.b * 1.14 && mat.color.g > 0.12) return true;
+  return false;
+}
+
+// Passable overlays NEVER block streets: runtime traffic/UI helpers, weather, and flat painted road stripes/decals.
+// All physical 3D objects at street height (buildings, sidewalks, medians, blocks, barriers, parked cars, trees, props)
+// MUST be carved so GPS routes strictly avoid objects overlapped on the street.
+export function isPassableStreetOverlay(node, scene = null) {
+  let cur = node;
+  while (cur && cur !== scene) {
+    if (cur.userData?.webSelectionOverlay || cur.userData?.rta_runtime) return true;
+    const ro = cur.userData?.road_object;
+    if (ro) {
+      const grp = String(ro.object_group || '').toLowerCase();
+      if (/\b(decals?|markings?|zebra|crosswalk)\b/i.test(grp)) return true;
+    }
+    if (MARKINGS_OVERLAY_RE.test(cur.name || '')) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+export function isStreetLayoutMesh(mesh, scene = null) {
+  if (!mesh) return 0;
+  if (MARKINGS_OVERLAY_RE.test(mesh.name || '')) return 0;
+  if (NON_ROAD_SURFACE_RE.test(mesh.name || '') && !STREET_NAME_RE.test(mesh.name || '')) return 0;
+  if (!Array.isArray(mesh.material) && isNonRoadMaterial(mesh.material)) return 0;
+  let cur = mesh;
+  while (cur && cur !== scene) {
+    const ro = cur.userData?.road_object;
+    if (ro) {
+      const role = String(ro.scene_role || ro.kind || '').toLowerCase();
+      const grp = String(ro.object_group || '').toLowerCase();
+      if (role === 'layout' && /street|road/.test(grp)) return 1; // Tier 1: layout / street
+      if ((/street|road/.test(grp) || role === 'street') && role !== 'asset' && role !== 'foliage' && role !== 'building') return 2;
+    }
+    if (cur.userData?.rta_system_road === true) return 2; // Tier 2: System road ("Road", "BridgeDeck")
+    cur = cur.parent;
+  }
+  if (STREET_NAME_RE.test(mesh.name || '')) return 3; // Tier 3: name fallback
+  return 0;
+}
+
+function collectObjectFootprintXZ(THREE, obj, maxEdges = 450) {
+  const edges = [];
+  const pts = [];
+  const box = new THREE.Box3().setFromObject(obj);
+  if (box.isEmpty()) return { edges, pts, box };
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  const instM = new THREE.Matrix4();
+  const worldM = new THREE.Matrix4();
+  obj.traverse(m => {
+    if (!m.isMesh || !m.visible || !m.geometry?.attributes?.position) return;
+    const pos = m.geometry.attributes.position;
+    const index = m.geometry.index;
+    const triCount = Math.floor((index ? index.count : pos.count) / 3);
+    if (!triCount) return;
+    const instCount = m.isInstancedMesh ? Math.min(m.count || 0, 12) : 1;
+    const triStep = Math.max(1, Math.ceil((triCount * instCount) / maxEdges));
+    for (let inst = 0; inst < instCount; inst++) {
+      let mat = m.matrixWorld;
+      if (m.isInstancedMesh) {
+        m.getMatrixAt(inst, instM);
+        worldM.multiplyMatrices(m.matrixWorld, instM);
+        mat = worldM;
+      }
+      for (let t = 0; t < triCount; t += triStep) {
+        const b = t * 3;
+        const i0 = index ? index.getX(b) : b;
+        const i1 = index ? index.getX(b + 1) : b + 1;
+        const i2 = index ? index.getX(b + 2) : b + 2;
+        v0.fromBufferAttribute(pos, i0).applyMatrix4(mat);
+        v1.fromBufferAttribute(pos, i1).applyMatrix4(mat);
+        v2.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+        if (Math.hypot(v1.x - v0.x, v1.z - v0.z) > 0.2) edges.push([v0.x, v0.z, v1.x, v1.z]);
+        if (Math.hypot(v2.x - v1.x, v2.z - v1.z) > 0.2) edges.push([v1.x, v1.z, v2.x, v2.z]);
+        if (Math.hypot(v0.x - v2.x, v0.z - v2.z) > 0.2) edges.push([v2.x, v2.z, v0.x, v0.z]);
+        pts.push([v0.x, v0.z]);
+      }
+    }
+  });
+  return { edges, pts, box };
+}
+
+function closestFootprintPoint(fp, wx, wz, y) {
+  const { box, edges, pts } = fp;
+  if (edges && edges.length) {
+    let bx = wx, bz = wz, bestD2 = Infinity;
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      const dx = e[2] - e[0], dz = e[3] - e[1];
+      const l2 = dx * dx + dz * dz;
+      let t = l2 > 1e-8 ? ((wx - e[0]) * dx + (wz - e[1]) * dz) / l2 : 0;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const px = e[0] + t * dx, pz = e[1] + t * dz;
+      const d2 = (wx - px) * (wx - px) + (wz - pz) * (wz - pz);
+      if (d2 < bestD2) { bestD2 = d2; bx = px; bz = pz; }
+    }
+    if (Number.isFinite(bestD2)) return { x: bx, y, z: bz, dist: Math.sqrt(bestD2) };
+  }
+  const bestX = Math.max(box.min.x, Math.min(box.max.x, wx));
+  const bestZ = Math.max(box.min.z, Math.min(box.max.z, wz));
+  const bestD = Math.hypot(wx - bestX, wz - bestZ);
+  if (pts.length) {
+    let vx = bestX, vz = bestZ, vBest = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const dx = pts[i][0] - wx, dz = pts[i][1] - wz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < vBest) { vBest = d2; vx = pts[i][0]; vz = pts[i][1]; }
+    }
+    const vd = Math.sqrt(vBest);
+    if (vd < bestD) return { x: vx, y, z: vz, dist: vd };
+  }
+  return { x: bestX, y, z: bestZ, dist: bestD };
+}
+
+function buildStreetGridInBounds(THREE, scene, streetMeshes, streetMeshSet, allVisibleMeshes, tierCounts, bounds, maxCells = 420, excludeObjs = []) {
+  const spanX = Math.max(10, bounds.max.x - bounds.min.x);
+  const spanZ = Math.max(10, bounds.max.z - bounds.min.z);
+  const maxSpan = Math.max(spanX, spanZ);
+  const cell = Math.max(0.55, maxSpan / maxCells);
+  const cols = Math.max(8, Math.ceil(spanX / cell) + 1);
+  const rows = Math.max(8, Math.ceil(spanZ / cell) + 1);
+  const n = cols * rows;
+  const walkable = new Uint8Array(n);
+  const heightY = new Float32Array(n).fill(-1e9);
+  const solidBlockers = new Uint8Array(n);
+  const minX = bounds.min.x, minZ = bounds.min.z;
+  const maxXBound = minX + cols * cell, maxZBound = minZ + rows * cell;
+  const excludeSet = new Set(excludeObjs.filter(Boolean));
+  const isInsideExcluded = node => {
+    let cur = node;
+    while (cur && cur !== scene) {
+      if (excludeSet.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const instMat = new THREE.Matrix4(), worldInstMat = new THREE.Matrix4();
+  const sphere = new THREE.Sphere();
+
+  const rasterizeTri = (a, b, c, requireUpward, onCell, coverEdges = false) => {
+    e1.subVectors(b, a);
+    e2.subVectors(c, a);
+    nrm.crossVectors(e1, e2);
+    const len = nrm.length();
+    if (len < 1e-6) return;
+    const nyRatio = Math.abs(nrm.y) / len;
+    if (requireUpward && nyRatio < 0.45) return;
+    const isSteep = nyRatio < 0.35;
+
+    const triMinX = Math.min(a.x, b.x, c.x), triMaxX = Math.max(a.x, b.x, c.x);
+    const triMinZ = Math.min(a.z, b.z, c.z), triMaxZ = Math.max(a.z, b.z, c.z);
+    if (triMaxX < minX || triMinX > maxXBound || triMaxZ < minZ || triMinZ > maxZBound) return;
+    const triMinY = Math.min(a.y, b.y, c.y), triMaxY = Math.max(a.y, b.y, c.y);
+
+    if (coverEdges) {
+      const stepEdge = (p0, p1) => {
+        const dist = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+        const steps = Math.max(1, Math.ceil(dist / (cell * 0.45)));
+        for (let s = 0; s <= steps; s++) {
+          const t = s / steps;
+          const ex = p0.x + (p1.x - p0.x) * t;
+          const ey = p0.y + (p1.y - p0.y) * t;
+          const ez = p0.z + (p1.z - p0.z) * t;
+          const gx = Math.floor((ex - minX) / cell);
+          const gz = Math.floor((ez - minZ) / cell);
+          if (gx >= 0 && gx < cols && gz >= 0 && gz < rows) {
+            onCell(gx + gz * cols, ey, triMinY, triMaxY, isSteep);
+          }
+        }
+      };
+      stepEdge(a, b); stepEdge(b, c); stepEdge(c, a);
+    }
+
+    const tx0 = Math.max(0, Math.floor((triMinX - minX) / cell));
+    const tx1 = Math.min(cols - 1, Math.floor((triMaxX - minX) / cell));
+    const tz0 = Math.max(0, Math.floor((triMinZ - minZ) / cell));
+    const tz1 = Math.min(rows - 1, Math.floor((triMaxZ - minZ) / cell));
+    const d0x = b.x - a.x, d0z = b.z - a.z;
+    const d1x = c.x - a.x, d1z = c.z - a.z;
+    const denom = d0x * d1z - d1x * d0z;
+    if (Math.abs(denom) < 1e-6) return;
+    const invD = 1 / denom;
+    for (let gz = tz0; gz <= tz1; gz++) {
+      const pz = minZ + (gz + 0.5) * cell;
+      for (let gx = tx0; gx <= tx1; gx++) {
+        const px = minX + (gx + 0.5) * cell;
+        const qx = px - a.x, qz = pz - a.z;
+        const u = (qx * d1z - d1x * qz) * invD;
+        const v = (d0x * qz - qx * d0z) * invD;
+        if (u >= -0.002 && v >= -0.002 && (u + v) <= 1.002) {
+          const triY = a.y + u * (b.y - a.y) + v * (c.y - a.y);
+          onCell(gx + gz * cols, triY, triMinY, triMaxY, isSteep);
+        }
+      }
+    }
+  };
+
+  const iterMeshTris = (m, rangeStart, rangeCount, cb) => {
+    const pos = m.geometry.attributes?.position;
+    if (!pos) return;
+    const index = m.geometry.index;
+    const totalVerts = index ? index.count : pos.count;
+    const start = Math.max(0, rangeStart || 0);
+    const count = rangeCount != null ? Math.min(rangeCount, totalVerts - start) : (totalVerts - start);
+    const triCount = Math.floor(count / 3);
+    if (triCount <= 0) return;
+
+    if (m.isInstancedMesh) {
+      if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+      const baseSphere = m.geometry.boundingSphere;
+      const visibleInsts = [];
+      for (let inst = 0; inst < (m.count || 0); inst++) {
+        m.getMatrixAt(inst, instMat);
+        worldInstMat.multiplyMatrices(m.matrixWorld, instMat);
+        if (baseSphere) {
+          sphere.copy(baseSphere).applyMatrix4(worldInstMat);
+          if (sphere.center.x + sphere.radius < minX || sphere.center.x - sphere.radius > maxXBound ||
+              sphere.center.z + sphere.radius < minZ || sphere.center.z - sphere.radius > maxZBound) continue;
+        }
+        visibleInsts.push(inst);
+      }
+      if (!visibleInsts.length) return;
+      const budget = Math.max(1, Math.floor(300000 / visibleInsts.length));
+      const step = triCount > budget ? Math.ceil(triCount / budget) : 1;
+      for (const inst of visibleInsts) {
+        m.getMatrixAt(inst, instMat);
+        worldInstMat.multiplyMatrices(m.matrixWorld, instMat);
+        for (let t = 0; t < triCount; t += step) {
+          const base = start + t * 3;
+          const i0 = index ? index.getX(base) : base;
+          const i1 = index ? index.getX(base + 1) : base + 1;
+          const i2 = index ? index.getX(base + 2) : base + 2;
+          vA.fromBufferAttribute(pos, i0).applyMatrix4(worldInstMat);
+          vB.fromBufferAttribute(pos, i1).applyMatrix4(worldInstMat);
+          vC.fromBufferAttribute(pos, i2).applyMatrix4(worldInstMat);
+          cb(vA, vB, vC);
+        }
+      }
+      return;
+    }
+
+    const step = triCount > 350000 ? Math.ceil(triCount / 350000) : 1;
+    const mat = m.matrixWorld;
+    for (let t = 0; t < triCount; t += step) {
+      const base = start + t * 3;
+      const i0 = index ? index.getX(base) : base;
+      const i1 = index ? index.getX(base + 1) : base + 1;
+      const i2 = index ? index.getX(base + 2) : base + 2;
+      vA.fromBufferAttribute(pos, i0).applyMatrix4(mat);
+      vB.fromBufferAttribute(pos, i1).applyMatrix4(mat);
+      vC.fromBufferAttribute(pos, i2).applyMatrix4(mat);
+      cb(vA, vB, vC);
+    }
+  };
+
+  // Pass 1: Rasterize drivable street surfaces (combining Layout/Streets + System Road primitives, splitting non-road materials)
+  const inlineBlockerGroups = [];
+  const markStreetCell = (idx, y) => {
+    if (!walkable[idx]) {
+      walkable[idx] = 1;
+      heightY[idx] = y;
+    } else if (y > heightY[idx]) {
+      // Keep true top drivable asphalt Y (never -0.003 sub-road fill)
+      heightY[idx] = y;
+    }
+  };
+
+  for (const m of streetMeshes) {
+    const mats = Array.isArray(m.material) ? m.material : null;
+    const groups = mats && Array.isArray(m.geometry.groups) && m.geometry.groups.length ? m.geometry.groups : null;
+    if (groups) {
+      for (const g of groups) {
+        const mat = mats[g.materialIndex];
+        if (isNonRoadMaterial(mat)) {
+          inlineBlockerGroups.push({ mesh: m, start: g.start, count: g.count });
+          continue;
+        }
+        iterMeshTris(m, g.start, g.count, (a, b, c) => {
+          rasterizeTri(a, b, c, true, markStreetCell, false);
+        });
+      }
+    } else {
+      iterMeshTris(m, 0, null, (a, b, c) => {
+        rasterizeTri(a, b, c, true, markStreetCell, false);
+      });
+    }
+  }
+
+  // Bridge only single-cell triangulation seams on flat street surfaces BEFORE obstacle carving
+  const preWalk = new Uint8Array(walkable);
+  for (let gz = 1; gz < rows - 1; gz++) {
+    for (let gx = 1; gx < cols - 1; gx++) {
+      const idx = gx + gz * cols;
+      if (preWalk[idx]) continue;
+      if (preWalk[idx - 1] && preWalk[idx + 1] && preWalk[idx - cols] && preWalk[idx + cols]) {
+        const avg = (heightY[idx - 1] + heightY[idx + 1] + heightY[idx - cols] + heightY[idx + cols]) * 0.25;
+        walkable[idx] = 1;
+        heightY[idx] = avg;
+      }
+    }
+  }
+
+  let globalStreetMinY = Infinity, globalStreetMaxY = -Infinity, streetCells = 0;
+  for (let i = 0; i < n; i++) {
+    if (!walkable[i]) continue;
+    streetCells++;
+    if (heightY[i] < globalStreetMinY) globalStreetMinY = heightY[i];
+    if (heightY[i] > globalStreetMaxY) globalStreetMaxY = heightY[i];
+  }
+  if (!streetCells) return null;
+
+  // Pass 2: Carve EVERY non-street object overlapping the street surface at driving height [sy - 0.005, sy + 2.6],
+  // while NEVER letting strictly subterranean ground/fill layers (y < sy - 0.005) or high overhead spans (> sy + 2.6) carve streets.
+  const carveCell = (idx, triY, triMinY, triMaxY, isSteep, isBldg, blockerMode) => {
+    if (walkable[idx]) {
+      const sy = heightY[idx];
+      if (isBldg) {
+        if (triMinY <= sy + 6.0 && triMaxY >= sy - 1.5) walkable[idx] = 0;
+      } else if (isSteep) {
+        if (triMinY <= sy + 2.6 && triMaxY >= sy + 0.004) walkable[idx] = 0;
+      } else {
+        if (triY >= sy - 0.005 && triY <= sy + 2.6) walkable[idx] = 0;
+      }
+    }
+    if (blockerMode) {
+      const refY = walkable[idx] ? heightY[idx] : globalStreetMinY;
+      const minH = blockerMode === 2 ? 0.04 : 0.35;
+      if (isBldg ? (triMinY <= refY + 6.0 && triMaxY >= refY - 1.5)
+        : (isSteep ? (triMinY <= refY + 4.0 && triMaxY >= refY + minH)
+          : (triY >= refY + minH && triY <= refY + 4.0))) {
+        solidBlockers[idx] = 1;
+      }
+    }
+  };
+
+  for (const bg of inlineBlockerGroups) {
+    iterMeshTris(bg.mesh, bg.start, bg.count, (a, b, c) => {
+      rasterizeTri(a, b, c, false, (idx, y, yMin, yMax, isSteep) => carveCell(idx, y, yMin, yMax, isSteep, false, 0), true);
+    });
+  }
+
+  const tmpBox = new THREE.Box3();
+  for (const m of allVisibleMeshes) {
+    if (streetMeshSet.has(m)) continue;
+    if (isPassableStreetOverlay(m, scene)) continue;
+    tmpBox.setFromObject(m);
+    if (tmpBox.isEmpty()) continue;
+    if (tmpBox.max.x < minX || tmpBox.min.x > maxXBound || tmpBox.max.z < minZ || tmpBox.min.z > maxZBound) continue;
+    if (tmpBox.max.y < globalStreetMinY - 0.006 || tmpBox.min.y > globalStreetMaxY + 6.1) continue;
+
+    const bldgNode = isBuildingNode(m, scene);
+    const isBldg = !!bldgNode;
+    if (!isBldg && tmpBox.min.y > globalStreetMaxY + 2.8) continue;
+    const blockerMode = isInsideExcluded(m)
+      ? 0
+      : (isBldg ? 1 : (/median|island|divider|barrier|wall|fence|planter|bollard|kerb/i.test(m.name || '') ? 2 : (/ground|terrain/i.test(m.name || '') ? 0 : 1)));
+
+    iterMeshTris(m, 0, null, (a, b, c) => {
+      rasterizeTri(a, b, c, false, (idx, y, yMin, yMax, isSteep) => carveCell(idx, y, yMin, yMax, isSteep, isBldg, blockerMode), true);
+    });
+  }
+
+  const walkableList = [];
+  for (let i = 0; i < n; i++) if (walkable[i]) walkableList.push(i);
+  if (!walkableList.length) return null;
+
+  // Pass 3: BFS curb/obstacle clearance + 8-way no-corner-cutting connected components
+  const clearance = new Uint8Array(n);
+  const bfsQ = new Int32Array(n);
+  let qHead = 0, qTail = 0;
+  for (const idx of walkableList) {
+    const gx = idx % cols, gz = (idx / cols) | 0;
+    const isEdge = gx === 0 || gx === cols - 1 || gz === 0 || gz === rows - 1
+      || !walkable[idx - 1] || !walkable[idx + 1] || !walkable[idx - cols] || !walkable[idx + cols];
+    if (isEdge) {
+      clearance[idx] = 1;
+      bfsQ[qTail++] = idx;
+    }
+  }
+  while (qHead < qTail) {
+    const cur = bfsQ[qHead++];
+    const dNext = Math.min(255, clearance[cur] + 1);
+    const cx = cur % cols, cz = (cur / cols) | 0;
+    if (cx > 0 && walkable[cur - 1] && !clearance[cur - 1]) { clearance[cur - 1] = dNext; bfsQ[qTail++] = cur - 1; }
+    if (cx < cols - 1 && walkable[cur + 1] && !clearance[cur + 1]) { clearance[cur + 1] = dNext; bfsQ[qTail++] = cur + 1; }
+    if (cz > 0 && walkable[cur - cols] && !clearance[cur - cols]) { clearance[cur - cols] = dNext; bfsQ[qTail++] = cur - cols; }
+    if (cz < rows - 1 && walkable[cur + cols] && !clearance[cur + cols]) { clearance[cur + cols] = dNext; bfsQ[qTail++] = cur + cols; }
+  }
+
+  const compId = new Int32Array(n);
+  const compSize = [0];
+  let nextComp = 0;
+  for (const seed of walkableList) {
+    if (compId[seed]) continue;
+    nextComp++;
+    let head = 0, tail = 0;
+    compId[seed] = nextComp;
+    bfsQ[tail++] = seed;
+    while (head < tail) {
+      const cur = bfsQ[head++];
+      const cx = cur % cols, cz = (cur / cols) | 0;
+      for (let dz = -1; dz <= 1; dz++) {
+        const nz = cz + dz;
+        if (nz < 0 || nz >= rows) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dz) continue;
+          const nx = cx + dx;
+          if (nx < 0 || nx >= cols) continue;
+          if (dx && dz && (!walkable[(cx + dx) + cz * cols] || !walkable[cx + (cz + dz) * cols])) continue;
+          const ni = nx + nz * cols;
+          if (walkable[ni] && !compId[ni]) {
+            compId[ni] = nextComp;
+            bfsQ[tail++] = ni;
+          }
+        }
+      }
+    }
+    compSize[nextComp] = tail;
+  }
+
+  const { tier1, tier2 } = tierCounts;
+  const sourceLabel = tier1 && tier2 ? 'Streets (Layout + System)' : (tier1 ? 'Layout / Streets' : (tier2 ? 'Streets' : 'Road Surface'));
+  return { cols, rows, cell, minX, minZ, maxSpan, walkable, solidBlockers, clearance, compId, compSize, heightY, walkableList, sourceLabel };
+}
+
+function segmentHitsBlockerGrid(grid, x0, z0, x1, z1, includeWalkableObstacles = true) {
+  const { cols, rows, cell, minX, minZ, solidBlockers, walkable } = grid;
+  const steps = Math.max(2, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / (cell * 0.45)));
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const gx = Math.floor((x0 + (x1 - x0) * t - minX) / cell);
+    const gz = Math.floor((z0 + (z1 - z0) * t - minZ) / cell);
+    if (gx < 0 || gx >= cols || gz < 0 || gz >= rows) continue;
+    const k = gx + gz * cols;
+    if (solidBlockers[k]) return true;
+    if (includeWalkableObstacles && walkable[k]) continue;
+  }
+  return false;
+}
+
+function routeConnectorAroundObstacles(THREE, grid, pFrom, pTo, yLift = 0) {
+  if (!segmentHitsBlockerGrid(grid, pFrom.x, pFrom.z, pTo.x, pTo.z, false)) {
+    return [pFrom, pTo];
+  }
+  const { cols, rows, cell, minX, minZ, solidBlockers } = grid;
+  const toGrid = p => [
+    Math.max(0, Math.min(cols - 1, Math.floor((p.x - minX) / cell))),
+    Math.max(0, Math.min(rows - 1, Math.floor((p.z - minZ) / cell))),
+  ];
+  const [sx, sz] = toGrid(pFrom);
+  const [gx, gz] = toGrid(pTo);
+  const start = sx + sz * cols, goal = gx + gz * cols;
+  if (start === goal) return [pFrom, pTo];
+
+  // Bounded local window A* so sidewalk approaches route smoothly around buildings/walls
+  const pad = Math.max(12, Math.ceil(Math.hypot(gx - sx, gz - sz) * 0.8));
+  const xMin = Math.max(0, Math.min(sx, gx) - pad), xMax = Math.min(cols - 1, Math.max(sx, gx) + pad);
+  const zMin = Math.max(0, Math.min(sz, gz) - pad), zMax = Math.min(rows - 1, Math.max(sz, gz) + pad);
+
+  const gScore = new Map([[start, 0]]);
+  const came = new Map();
+  const closed = new Set();
+  const heap = [[start, Math.hypot(gx - sx, gz - sz)]];
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      while (true) {
+        let l = i * 2 + 1, r = i * 2 + 2, s = i;
+        if (l < heap.length && heap[l][1] < heap[s][1]) s = l;
+        if (r < heap.length && heap[r][1] < heap[s][1]) s = r;
+        if (s === i) break;
+        [heap[i], heap[s]] = [heap[s], heap[i]];
+        i = s;
+      }
+    }
+    return top[0];
+  };
+  const push = (idx, f) => {
+    heap.push([idx, f]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p][1] <= heap[i][1]) break;
+      [heap[p], heap[i]] = [heap[i], heap[p]];
+      i = p;
+    }
+  };
+  const dirs = [[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[1,1,1.4142]];
+  let found = false;
+  let guard = 0;
+  while (heap.length && guard++ < 25000) {
+    const cur = pop();
+    if (cur === goal) { found = true; break; }
+    if (closed.has(cur)) continue;
+    closed.add(cur);
+    const cx = cur % cols, cz = (cur / cols) | 0;
+    for (const [dx, dz, cost] of dirs) {
+      const nx = cx + dx, nz = cz + dz;
+      if (nx < xMin || nx > xMax || nz < zMin || nz > zMax) continue;
+      const ni = nx + nz * cols;
+      if (closed.has(ni)) continue;
+      if (ni !== goal && ni !== start && solidBlockers[ni]) continue;
+      if (dx && dz && solidBlockers[(cx + dx) + cz * cols] && solidBlockers[cx + (cz + dz) * cols]) continue;
+      const ng = gScore.get(cur) + cost;
+      if (ng < (gScore.get(ni) ?? Infinity)) {
+        gScore.set(ni, ng);
+        came.set(ni, cur);
+        push(ni, ng + Math.hypot(gx - nx, gz - nz));
+      }
+    }
+  }
+  if (!found) return [pFrom, pTo];
+
+  const cells = [];
+  for (let c = goal; c !== undefined; c = came.get(c)) {
+    cells.push(c);
+    if (c === start) break;
+  }
+  cells.reverse();
+  const out = [pFrom];
+  for (let i = 1; i < cells.length - 1; i++) {
+    const cx = cells[i] % cols, cz = (cells[i] / cols) | 0;
+    const pt = new THREE.Vector3(minX + (cx + 0.5) * cell, pFrom.y + (pTo.y - pFrom.y) * (i / cells.length) + yLift, minZ + (cz + 0.5) * cell);
+    const prev = out[out.length - 1];
+    if (!segmentHitsBlockerGrid(grid, prev.x, prev.z, pt.x, pt.z, false) && out.length >= 2) {
+      const pprev = out[out.length - 2];
+      if (!segmentHitsBlockerGrid(grid, pprev.x, pprev.z, pt.x, pt.z, false)) out.pop();
+    }
+    out.push(pt);
+  }
+  out.push(pTo);
+  return out;
+}
+
+function solveAStarOnGrid(THREE, grid, objA, objB, fpA, fpB) {
+  const { cols, rows, cell, minX, minZ, maxSpan, walkable, clearance, compId, compSize, heightY, walkableList, sourceLabel } = grid;
+  const cellToWorld = idx => {
+    const gx = idx % cols, gz = (idx / cols) | 0;
+    return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.45, minZ + (gz + 0.5) * cell);
+  };
+
+  const candidatesFor = (fp, obj, limit = 18) => {
+    const { box } = fp;
+    const cx = (box.min.x + box.max.x) * 0.5, cz = (box.min.z + box.max.z) * 0.5;
+    const scored = [];
+    for (const idx of walkableList) {
+      const gx = idx % cols, gz = (idx / cols) | 0;
+      const wx = minX + (gx + 0.5) * cell, wz = minZ + (gz + 0.5) * cell;
+      const fpPt = closestFootprintPoint(fp, wx, wz, heightY[idx]);
+      const centerTie = Math.hypot(wx - cx, wz - cz) * 0.015;
+      const clrBonus = Math.min(1.8, (clearance[idx] - 1) * 0.55);
+      const blockedPenalty = segmentHitsBlockerGrid(grid, wx, wz, fpPt.x, fpPt.z, false) ? 600 : 0;
+      const smallCompPenalty = (compSize[compId[idx]] || 0) < 8 ? 350 : 0;
+      const score = fpPt.dist + centerTie - clrBonus + blockedPenalty + smallCompPenalty;
+      scored.push({ idx, score, edgeDist: fpPt.dist, fpPt, comp: compId[idx] });
+    }
+    scored.sort((a, b) => a.score - b.score);
+    const out = [];
+    const seen = new Set();
+    for (const item of scored) {
+      if (seen.has(item.idx)) continue;
+      seen.add(item.idx);
+      out.push(item);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+
+  const candsA = candidatesFor(fpA, objA, 18);
+  const candsB = candidatesFor(fpB, objB, 28);
+  if (!candsA.length || !candsB.length) return null;
+
+  // Choose the best pair (startIdx, goalSet) sharing the SAME connected open-street component
+  const byCompA = new Map();
+  for (const c of candsA) if (!byCompA.has(c.comp)) byCompA.set(c.comp, c);
+  let bestPair = null;
+  for (const b of candsB) {
+    const a = byCompA.get(b.comp);
+    if (!a) continue;
+    const wxA = minX + ((a.idx % cols) + 0.5) * cell, wzA = minZ + (((a.idx / cols) | 0) + 0.5) * cell;
+    const wxB = minX + ((b.idx % cols) + 0.5) * cell, wzB = minZ + (((b.idx / cols) | 0) + 0.5) * cell;
+    const est = a.score + b.score + Math.hypot(wxB - wxA, wzB - wzA) * 0.05;
+    if (!bestPair || est < bestPair.est) bestPair = { a, b, est, comp: b.comp };
+  }
+  if (!bestPair) return null;
+
+  const startIdx = bestPair.a.idx;
+  // Multi-goal set: allow A* to arrive cleanly at any top-ranking cell in B's shared component,
+  // optimizing street length + approach quality to B's actual facade!
+  const goalMap = new Map();
+  for (const b of candsB) {
+    if (b.comp === bestPair.comp && (b.score <= bestPair.b.score + 18 || goalMap.size < 4)) {
+      goalMap.set(b.idx, b);
+    }
+  }
+  const goalList = [...goalMap.keys()];
+
+  const n = cols * rows;
+  const gScore = new Float32Array(n).fill(Infinity);
+  const cameFrom = new Int32Array(n).fill(-1);
+  const closed = new Uint8Array(n);
+  const h = idx => {
+    const cx = idx % cols, cz = (idx / cols) | 0;
+    let best = Infinity;
+    for (let i = 0; i < goalList.length; i++) {
+      const gi = goalList[i];
+      const d = Math.hypot(cx - (gi % cols), cz - ((gi / cols) | 0));
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const heap = [];
+  const push = (idx, f) => {
+    heap.push([idx, f]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p][1] <= heap[i][1]) break;
+      [heap[p], heap[i]] = [heap[i], heap[p]];
+      i = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      while (true) {
+        let l = i * 2 + 1, r = i * 2 + 2, s = i;
+        if (l < heap.length && heap[l][1] < heap[s][1]) s = l;
+        if (r < heap.length && heap[r][1] < heap[s][1]) s = r;
+        if (s === i) break;
+        [heap[i], heap[s]] = [heap[s], heap[i]];
+        i = s;
+      }
+    }
+    return top[0];
+  };
+
+  gScore[startIdx] = 0;
+  push(startIdx, h(startIdx));
+  const dirs = [[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[1,1,1.4142]];
+  let reachedGoal = -1;
+
+  while (heap.length) {
+    const cur = pop();
+    if (goalMap.has(cur)) { reachedGoal = cur; break; }
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    const cx = cur % cols, cz = (cur / cols) | 0;
+    for (const [dx, dz, cost] of dirs) {
+      const nx = cx + dx, nz = cz + dz;
+      if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
+      const ni = nx + nz * cols;
+      if (closed[ni] || !walkable[ni]) continue;
+      if (dx !== 0 && dz !== 0 && (!walkable[(cx + dx) + cz * cols] || !walkable[cx + (cz + dz) * cols])) continue;
+      const edgePenalty = 1.65 / (1 + (clearance[ni] || 1));
+      // Add B's approach quality on terminal steps so closer clear frontages beat slightly farther ones
+      const goalBias = goalMap.has(ni) ? (goalMap.get(ni).score / cell) * 0.75 : 0;
+      const ng = gScore[cur] + cost + edgePenalty + goalBias;
+      if (ng < gScore[ni]) {
+        gScore[ni] = ng;
+        cameFrom[ni] = cur;
+        push(ni, ng + h(ni));
+      }
+    }
+  }
+  if (reachedGoal < 0) return null;
+
+  const rawCells = [];
+  for (let cur = reachedGoal; cur !== -1; cur = cameFrom[cur]) rawCells.push(cur);
+  rawCells.reverse();
+
+  const hasWalkableLOS = (idx1, idx2) => {
+    const x1 = idx1 % cols, z1 = (idx1 / cols) | 0;
+    const x2 = idx2 % cols, z2 = (idx2 / cols) | 0;
+    const minClr = Math.min(clearance[idx1] || 1, clearance[idx2] || 1);
+    const reqClr = minClr >= 3 ? minClr - 1 : minClr;
+    const steps = Math.max(4, Math.ceil(Math.hypot(x2 - x1, z2 - z1) * 4));
+    for (let s = 1; s < steps; s++) {
+      const fx = x1 + (x2 - x1) * (s / steps);
+      const fz = z1 + (z2 - z1) * (s / steps);
+      const x0 = Math.floor(fx), x1c = Math.ceil(fx);
+      const z0 = Math.floor(fz), z1c = Math.ceil(fz);
+      for (let gz = z0; gz <= z1c; gz++) {
+        if (gz < 0 || gz >= rows) return false;
+        for (let gx = x0; gx <= x1c; gx++) {
+          if (gx < 0 || gx >= cols) return false;
+          const k = gx + gz * cols;
+          if (!walkable[k]) return false;
+          if (reqClr >= 2 && clearance[k] < reqClr) return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const smoothCells = [rawCells[0]];
+  let anchor = 0;
+  while (anchor < rawCells.length - 1) {
+    let far = rawCells.length - 1;
+    while (far > anchor + 1 && !hasWalkableLOS(rawCells[anchor], rawCells[far])) far--;
+    smoothCells.push(rawCells[far]);
+    anchor = far;
+  }
+
+  const pts = smoothCells.map(cellToWorld);
+  const safeHalfWidths = smoothCells.map(idx => Math.max(0.55, ((clearance[idx] || 1) - 0.15) * cell));
+
+  const fpEdgeA = closestFootprintPoint(fpA, pts[0].x, pts[0].z, pts[0].y);
+  const fpEdgeB = closestFootprintPoint(fpB, pts[pts.length - 1].x, pts[pts.length - 1].z, pts[pts.length - 1].y);
+  const edgeA = new THREE.Vector3(fpEdgeA.x, pts[0].y, fpEdgeA.z);
+  const edgeB = new THREE.Vector3(fpEdgeB.x, pts[pts.length - 1].y, fpEdgeB.z);
+
+  const approachA = edgeA.distanceTo(pts[0]) > 0.35
+    ? routeConnectorAroundObstacles(THREE, grid, edgeA, pts[0])
+    : [];
+  const approachB = edgeB.distanceTo(pts[pts.length - 1]) > 0.35
+    ? routeConnectorAroundObstacles(THREE, grid, pts[pts.length - 1], edgeB)
+    : [];
+
+  const connectors = [];
+  if (approachA.length >= 2) {
+    for (let i = 1; i < approachA.length; i++) connectors.push([approachA[i - 1], approachA[i]]);
+  }
+  if (approachB.length >= 2) {
+    for (let i = 1; i < approachB.length; i++) connectors.push([approachB[i - 1], approachB[i]]);
+  }
+
+  let dist = 0;
+  for (let i = 1; i < pts.length; i++) dist += pts[i].distanceTo(pts[i - 1]);
+  for (const [p0, p1] of connectors) dist += p0.distanceTo(p1);
+  return {
+    pts, safeHalfWidths, connectors, edgeA, edgeB, approachA, approachB,
+    dist, mode: sourceLabel, span: maxSpan, disconnected: false, cellSize: cell,
+  };
+}
+
+export function findShortestStreetRoute(THREE, scene, objA, objB) {
+  scene.updateMatrixWorld(true);
+  const fpA = collectObjectFootprintXZ(THREE, objA);
+  const fpB = collectObjectFootprintXZ(THREE, objB);
+  const cA = fpA.box.getCenter(new THREE.Vector3());
+  const cB = fpB.box.getCenter(new THREE.Vector3());
+  const directDist = Math.hypot(cB.x - cA.x, cB.z - cA.z);
+
+  const tier1 = [], tier2 = [], tier3 = [], allVisibleMeshes = [];
+  scene.traverse(o => {
+    if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.userData?.rta_runtime || !o.geometry) return;
+    if (o.name === 'WeatherRain' || o.name === 'stars') return;
+    allVisibleMeshes.push(o);
+    const tier = isStreetLayoutMesh(o, scene);
+    if (tier === 1) tier1.push(o);
+    else if (tier === 2) tier2.push(o);
+    else if (tier === 3) tier3.push(o);
+  });
+
+  // Always combine Layout/Streets (tier1) + System road (tier2); never drop System roads when Layout streets exist
+  const streetMeshes = (tier1.length || tier2.length) ? [...tier1, ...tier2] : tier3;
+  const tierCounts = { tier1: tier1.length, tier2: tier2.length, tier3: tier3.length };
+  if (!streetMeshes.length) {
+    const y = Math.max(fpA.box.min.y, fpB.box.min.y) + 0.8;
+    return {
+      pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)],
+      connectors: [], dist: directDist, directDist,
+      mode: 'Direct (no streets found)', span: directDist, disconnected: true,
+    };
+  }
+
+  const streetMeshSet = new Set(streetMeshes);
+  const fullBounds = new THREE.Box3();
+  for (const m of streetMeshes) fullBounds.expandByObject(m);
+  if (fullBounds.isEmpty()) {
+    const y = Math.max(fpA.box.min.y, fpB.box.min.y) + 0.8;
+    return {
+      pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)],
+      connectors: [], dist: directDist, directDist,
+      mode: 'Direct (no streets found)', span: directDist, disconnected: true,
+    };
+  }
+
+  const fullSpan = Math.max(fullBounds.max.x - fullBounds.min.x, fullBounds.max.z - fullBounds.min.z);
+  const pad = Math.max(240, directDist * 1.45);
+  const roiBounds = new THREE.Box3(fpA.box.min.clone(), fpA.box.max.clone()).union(fpB.box);
+  roiBounds.min.x = Math.max(fullBounds.min.x, roiBounds.min.x - pad);
+  roiBounds.max.x = Math.min(fullBounds.max.x, roiBounds.max.x + pad);
+  roiBounds.min.z = Math.max(fullBounds.min.z, roiBounds.min.z - pad);
+  roiBounds.max.z = Math.min(fullBounds.max.z, roiBounds.max.z + pad);
+
+  const roiSpan = Math.max(roiBounds.max.x - roiBounds.min.x, roiBounds.max.z - roiBounds.min.z);
+  const excludeObjs = [objA, objB];
+
+  // Try crisp local ROI corridor grid first (0.55m-1.5m precision on large cities),
+  // automatically widening to fullBounds if an outer detour is needed.
+  let solved = null;
+  if (roiSpan < fullSpan * 0.85 && fullSpan > 500) {
+    const roiGrid = buildStreetGridInBounds(THREE, scene, streetMeshes, streetMeshSet, allVisibleMeshes, tierCounts, roiBounds, 420, excludeObjs);
+    if (roiGrid) solved = solveAStarOnGrid(THREE, roiGrid, objA, objB, fpA, fpB);
+  }
+  if (!solved) {
+    const fullGrid = buildStreetGridInBounds(THREE, scene, streetMeshes, streetMeshSet, allVisibleMeshes, tierCounts, fullBounds, 440, excludeObjs);
+    if (fullGrid) solved = solveAStarOnGrid(THREE, fullGrid, objA, objB, fpA, fpB);
+  }
+
+  if (!solved) {
+    const y = Math.max(fpA.box.min.y, fpB.box.min.y) + 0.8;
+    return {
+      pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)],
+      connectors: [], dist: directDist, directDist,
+      mode: 'No clear unblocked street route (blocked / disconnected)', span: fullSpan, disconnected: true,
+    };
+  }
+  return { ...solved, directDist };
+}
+
 export function setupClientEditor({ THREE, scene, camera, controls = null, renderer = null, lighting, getGrade, onGradeChange, home, levels = null, activeLevel = 'main', onLevelSwitch = null }) {
   const $ = id => document.getElementById(id) || window.__roadClientDoc?.getElementById(id);
   const panel = $('clientEditorPanel');
@@ -1037,67 +1895,6 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     disposeHighlightGroup(grp);
   };
 
-  const isBuildingNode = node => {
-    let cur = node;
-    while (cur && cur !== scene) {
-      const ro = cur.userData?.road_object;
-      if (ro) {
-        if (ro.kind === 'building' || ro.scene_role === 'building' || /building/i.test(ro.object_group || '')) return cur;
-      }
-      cur = cur.parent;
-    }
-    return null;
-  };
-
-  const NON_ROAD_SURFACE_RE = /\b(sidewalk|sidewalks|kerb|kerbs|curb|curbs|block|blocks|grass|lawn|turf|garden|park|median|medians|island|islands|paving|pavement|pavet|paver|pavers|terrain|ground|plaza|walkway|footpath|footway|courtyard|lot|parcel|building|wall|roof|divider|roundabout|planter|barrier|bollard|kiosk|fountain|statue|monument|fence|railing|stairs|step|deck|terrace)\b/i;
-  const PASSABLE_OVERLAY_RE = /\b(foliage|palm|tree|trees|bush|bushes|plant|plants|lamp|lamps|street_lamps|traffic_signs|sign|signs|car|cars|vehicle|traffic|person|people|cloud|rain|sky|star|crosswalk|marking|markings|zebra|line|lines|decal|decals)\b/i;
-  const isNonRoadMaterial = mat => {
-    if (!mat) return false;
-    if (NON_ROAD_SURFACE_RE.test(mat.name || '')) return true;
-    // Detect untextured green grass/park slabs inside combined layout meshes
-    if (!mat.map && mat.color && mat.color.g > mat.color.r * 1.14 && mat.color.g > mat.color.b * 1.14 && mat.color.g > 0.12) return true;
-    return false;
-  };
-  // Only exempt foliage canopies, moving/parked cars, street lamp poles/arms, traffic signs, and road decals/markings.
-  // Any solid raised object on the street (pavement, island, median, planter, wall, barrier, environment/street structure)
-  // MUST be treated as an obstacle so the route never crosses over it!
-  const isPassableStreetOverlay = node => {
-    let cur = node;
-    while (cur && cur !== scene) {
-      if (cur.userData?.rta_foliage || cur.userData?.webSelectionOverlay || cur.userData?.rta_runtime) return true;
-      const ro = cur.userData?.road_object;
-      if (ro) {
-        const role = String(ro.scene_role || ro.kind || '').toLowerCase();
-        const grp = String(ro.object_group || '').toLowerCase();
-        if (role === 'foliage') return true;
-        if (grp === 'cars' || grp === 'street_lamps' || grp === 'traffic_signs') return true;
-        if (PASSABLE_OVERLAY_RE.test(grp)) return true;
-      }
-      if (PASSABLE_OVERLAY_RE.test(cur.name || '')) return true;
-      cur = cur.parent;
-    }
-    return false;
-  };
-  const isStreetLayoutMesh = mesh => {
-    // Never classify explicit block/sidewalk/grass/curb/median/island/pavement sub-meshes as drivable streets
-    if (NON_ROAD_SURFACE_RE.test(mesh.name || '') && !/street|road|asphalt|lane|avenue|boulevard/i.test(mesh.name || '')) return 0;
-    if (!Array.isArray(mesh.material) && isNonRoadMaterial(mesh.material) && !/street|road|asphalt/i.test(mesh.material?.name || '')) return 0;
-    let cur = mesh;
-    while (cur && cur !== scene) {
-      const ro = cur.userData?.road_object;
-      if (ro) {
-        const role = String(ro.scene_role || ro.kind || '').toLowerCase();
-        const grp = String(ro.object_group || '').toLowerCase();
-        if (role === 'layout' && /street|road/.test(grp)) return 1; // Tier 1: exact type=layout & group=streets
-        if (/street|road/.test(grp) && role !== 'asset' && role !== 'foliage') return 2;
-      }
-      if (cur.userData?.rta_system_road === true) return 2; // Tier 2: system road mesh
-      cur = cur.parent;
-    }
-    if (/street|road|asphalt|lane|avenue|boulevard/i.test(mesh.name || '')) return 3; // Tier 3: name fallback
-    return 0;
-  };
-
   const getObjDisplayName = obj => {
     const ro = findRoadObject(obj);
     return (ro?.properties?.name || ro?.name || obj?.name || 'Building').trim();
@@ -1367,485 +2164,18 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
   };
 
   // --- Street / Layout Navigation Grid + A* Shortest Path ---
-  const buildStreetNavGrid = () => {
-    if (cachedStreetGrid) return cachedStreetGrid;
-    const tier1 = [], tier2 = [], tier3 = [];
-    const allVisibleMeshes = [];
-    scene.updateMatrixWorld(true);
-    scene.traverse(o => {
-      if (!o.isMesh || !o.visible || o.userData?.webSelectionOverlay || o.userData?.rta_runtime || !o.geometry) return;
-      if (o.name === 'WeatherRain' || o.name === 'stars') return;
-      allVisibleMeshes.push(o);
-      const tier = isStreetLayoutMesh(o);
-      if (tier === 1) tier1.push(o);
-      else if (tier === 2) tier2.push(o);
-      else if (tier === 3) tier3.push(o);
-    });
-    const streetMeshes = tier1.length ? tier1 : (tier2.length ? tier2 : tier3);
-    if (!streetMeshes.length) return null;
-    const streetMeshSet = new Set(streetMeshes);
+  const findShortestStreetPath = (objA, objB) => findShortestStreetRoute(THREE, scene, objA, objB);
+  let lastMeasureBlocked = false;
 
-    const bounds = new THREE.Box3();
-    for (const m of streetMeshes) bounds.expandByObject(m);
-    if (bounds.isEmpty()) return null;
-
-    // Higher-res grid (~1.0-2.5m cells) resolves narrow lanes, medians, and block curbs cleanly
-    const spanX = Math.max(10, bounds.max.x - bounds.min.x);
-    const spanZ = Math.max(10, bounds.max.z - bounds.min.z);
-    const maxSpan = Math.max(spanX, spanZ);
-    const GRID_MAX = 320;
-    const cell = Math.max(1.0, maxSpan / GRID_MAX);
-    const cols = Math.max(8, Math.ceil(spanX / cell) + 1);
-    const rows = Math.max(8, Math.ceil(spanZ / cell) + 1);
-    const walkable = new Uint8Array(cols * rows);
-    const heightY = new Float32Array(cols * rows);
-    const streetMinY = new Float32Array(cols * rows);
-    const streetMaxY = new Float32Array(cols * rows);
-    const minX = bounds.min.x, minZ = bounds.min.z;
-
-    const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
-    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), nrm = new THREE.Vector3();
-    const instMat = new THREE.Matrix4(), worldInstMat = new THREE.Matrix4();
-
-    // Shared tight triangle rasterizer (exact barycentric test — no bloated padding across blocks)
-    const rasterizeTri = (a, b, c, requireUpward, onCell, coverEdges = false) => {
-      if (requireUpward) {
-        e1.subVectors(b, a);
-        e2.subVectors(c, a);
-        nrm.crossVectors(e1, e2);
-        const len = nrm.length();
-        if (len < 1e-6 || Math.abs(nrm.y) / len < 0.45) return;
-      }
-      const triMinX = Math.min(a.x, b.x, c.x), triMaxX = Math.max(a.x, b.x, c.x);
-      const triMinZ = Math.min(a.z, b.z, c.z), triMaxZ = Math.max(a.z, b.z, c.z);
-      if (triMaxX < minX || triMinX > minX + cols * cell || triMaxZ < minZ || triMinZ > minZ + rows * cell) return;
-      const triMinY = Math.min(a.y, b.y, c.y), triMaxY = Math.max(a.y, b.y, c.y);
-
-      if (coverEdges) {
-        // Supercover triangle edges so thin raised curbs, median dividers, fences, and narrow islands
-        // (< 1 cell wide) can NEVER slip between grid cell centers!
-        const stepEdge = (p0, p1) => {
-          const dist = Math.hypot(p1.x - p0.x, p1.z - p0.z);
-          const steps = Math.max(1, Math.ceil(dist / (cell * 0.45)));
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            const ex = p0.x + (p1.x - p0.x) * t;
-            const ey = p0.y + (p1.y - p0.y) * t;
-            const ez = p0.z + (p1.z - p0.z) * t;
-            const gx = Math.floor((ex - minX) / cell);
-            const gz = Math.floor((ez - minZ) / cell);
-            if (gx >= 0 && gx < cols && gz >= 0 && gz < rows) {
-              onCell(gx + gz * cols, ey, triMinY, triMaxY);
-            }
-          }
-        };
-        stepEdge(a, b); stepEdge(b, c); stepEdge(c, a);
-      }
-
-      const tx0 = Math.max(0, Math.floor((triMinX - minX) / cell));
-      const tx1 = Math.min(cols - 1, Math.floor((triMaxX - minX) / cell));
-      const tz0 = Math.max(0, Math.floor((triMinZ - minZ) / cell));
-      const tz1 = Math.min(rows - 1, Math.floor((triMaxZ - minZ) / cell));
-      const d0x = b.x - a.x, d0z = b.z - a.z;
-      const d1x = c.x - a.x, d1z = c.z - a.z;
-      const denom = d0x * d1z - d1x * d0z;
-      if (Math.abs(denom) < 1e-6) return;
-      const invD = 1 / denom;
-      for (let gz = tz0; gz <= tz1; gz++) {
-        const pz = minZ + (gz + 0.5) * cell;
-        for (let gx = tx0; gx <= tx1; gx++) {
-          const px = minX + (gx + 0.5) * cell;
-          const qx = px - a.x, qz = pz - a.z;
-          const u = (qx * d1z - d1x * qz) * invD;
-          const v = (d0x * qz - qx * d0z) * invD;
-          if (u >= -0.002 && v >= -0.002 && (u + v) <= 1.002) {
-            const triY = a.y + u * (b.y - a.y) + v * (c.y - a.y);
-            onCell(gx + gz * cols, triY, triMinY, triMaxY);
-          }
-        }
-      }
-    };
-
-    const iterMeshTris = (m, rangeStart, rangeCount, cb) => {
-      const pos = m.geometry.attributes?.position;
-      if (!pos) return;
-      const index = m.geometry.index;
-      const totalVerts = index ? index.count : pos.count;
-      const start = Math.max(0, rangeStart || 0);
-      const count = rangeCount != null ? Math.min(rangeCount, totalVerts - start) : (totalVerts - start);
-      const triCount = Math.floor(count / 3);
-      if (triCount <= 0) return;
-      const instCount = m.isInstancedMesh ? Math.min(m.count || 0, 2000) : 1;
-      const budget = Math.max(1, Math.floor(80000 / Math.max(1, instCount)));
-      const step = triCount > budget ? Math.ceil(triCount / budget) : 1;
-      for (let inst = 0; inst < instCount; inst++) {
-        let mat = m.matrixWorld;
-        if (m.isInstancedMesh) {
-          m.getMatrixAt(inst, instMat);
-          worldInstMat.multiplyMatrices(m.matrixWorld, instMat);
-          mat = worldInstMat;
-        }
-        for (let t = 0; t < triCount; t += step) {
-          const base = start + t * 3;
-          const i0 = index ? index.getX(base) : base;
-          const i1 = index ? index.getX(base + 1) : base + 1;
-          const i2 = index ? index.getX(base + 2) : base + 2;
-          vA.fromBufferAttribute(pos, i0).applyMatrix4(mat);
-          vB.fromBufferAttribute(pos, i1).applyMatrix4(mat);
-          vC.fromBufferAttribute(pos, i2).applyMatrix4(mat);
-          cb(vA, vB, vC);
-        }
-      }
-    };
-
-    // Pass 1: Rasterize drivable street surfaces (splitting out non-road material sub-groups if combined)
-    const inlineBlockerGroups = [];
-    const markStreetCell = (idx, y) => {
-      if (!walkable[idx]) {
-        walkable[idx] = 1;
-        heightY[idx] = y;
-        streetMinY[idx] = y;
-        streetMaxY[idx] = y;
-      } else {
-        if (y < streetMinY[idx]) streetMinY[idx] = y;
-        if (y > streetMaxY[idx]) streetMaxY[idx] = y;
-        // Keep the base street plane height (lowest surface) so overlapping raised slabs above it get detected!
-        if (y < heightY[idx]) heightY[idx] = y;
-      }
-    };
-    for (const m of streetMeshes) {
-      const mats = Array.isArray(m.material) ? m.material : null;
-      const groups = mats && Array.isArray(m.geometry.groups) && m.geometry.groups.length ? m.geometry.groups : null;
-      if (groups) {
-        for (const g of groups) {
-          const mat = mats[g.materialIndex];
-          if (isNonRoadMaterial(mat) && !/street|road|asphalt/i.test(mat?.name || '')) {
-            inlineBlockerGroups.push({ mesh: m, start: g.start, count: g.count, explicit: true });
-            continue;
-          }
-          iterMeshTris(m, g.start, g.count, (a, b, c) => {
-            rasterizeTri(a, b, c, true, markStreetCell, false);
-          });
-        }
-      } else {
-        iterMeshTris(m, 0, null, (a, b, c) => {
-          rasterizeTri(a, b, c, true, markStreetCell, false);
-        });
-      }
-    }
-
-    // Bridge only sub-cell triangulation seams BEFORE obstacle carving (so blocks/medians/islands are never bridged!)
-    const preWalk = new Uint8Array(walkable);
-    for (let gz = 1; gz < rows - 1; gz++) {
-      for (let gx = 1; gx < cols - 1; gx++) {
-        const idx = gx + gz * cols;
-        if (preWalk[idx]) continue;
-        if (preWalk[idx - 1] && preWalk[idx + 1] && preWalk[idx - cols] && preWalk[idx + cols]) {
-          walkable[idx] = 1;
-          const avg = (heightY[idx - 1] + heightY[idx + 1] + heightY[idx - cols] + heightY[idx + cols]) * 0.25;
-          heightY[idx] = streetMinY[idx] = streetMaxY[idx] = avg;
-        }
-      }
-    }
-
-    // Pass 2: Universal top-down obstacle & overlapping raised-object carving.
-    // Even if the street is a single flat plane, ANY raised object overlapping it — pavement,
-    // sidewalk, traffic island, median, curb, planter, barrier, wall, environment prop, building,
-    // or a raised slab inside the street mesh itself — is carved out so the route NEVER crosses over it!
-    let streetCountBeforeCarve = 0;
-    for (let i = 0; i < walkable.length; i++) if (walkable[i]) streetCountBeforeCarve++;
-    if (!streetCountBeforeCarve) return null;
-
-    const carved = new Uint8Array(walkable);
-
-    // 2a. Carve overlapping raised slabs sitting 3cm..2.5m directly above a flat street plane inside streetMeshes itself
-    for (let i = 0; i < carved.length; i++) {
-      if (!carved[i]) continue;
-      const dy = streetMaxY[i] - streetMinY[i];
-      if (dy >= 0.03 && dy <= 2.5) carved[i] = 0;
-    }
-
-    // 2b. Carve any non-street object resting on or raised above the street surface (ignoring high overhead spans > 2.2m above road)
-    const carveCell = (idx, triY, triMinY, triMaxY, isBuilding, explicitNonRoad) => {
-      if (!carved[idx]) return;
-      const sy = heightY[idx];
-      if (isBuilding) {
-        if (triMinY <= sy + 6.0 && triMaxY >= sy - 2.0) carved[idx] = 0;
-      } else if (explicitNonRoad) {
-        if (triMinY <= sy + 2.2 && triMaxY >= sy - 0.02) carved[idx] = 0;
-      } else {
-        // ANY raised geometry overlapping the street (>= 1.5 cm above the road, grounded within 2.2 m of road)
-        if (triMinY <= sy + 2.2 && triMaxY > sy + 0.015) carved[idx] = 0;
-      }
-    };
-
-    for (const bg of inlineBlockerGroups) {
-      iterMeshTris(bg.mesh, bg.start, bg.count, (a, b, c) => {
-        rasterizeTri(a, b, c, false, (idx, y, yMin, yMax) => carveCell(idx, y, yMin, yMax, false, true), true);
-      });
-    }
-
-    const tmpBox = new THREE.Box3();
-    for (const m of allVisibleMeshes) {
-      if (streetMeshSet.has(m)) continue;
-      if (isPassableStreetOverlay(m)) continue;
-      if (m.name === 'ground' && m.geometry?.type === 'CircleGeometry') continue;
-      tmpBox.setFromObject(m);
-      if (tmpBox.isEmpty()) continue;
-      if (tmpBox.max.x < minX || tmpBox.min.x > minX + cols * cell || tmpBox.max.z < minZ || tmpBox.min.z > minZ + rows * cell) continue;
-
-      const isBldg = !!isBuildingNode(m);
-      const ro = findRoadObject(m);
-      const grp = String(ro?.object_group || '').toLowerCase();
-      const role = String(ro?.scene_role || ro?.kind || '').toLowerCase();
-      const explicitNonRoad = !isBldg && (
-        (role === 'layout' && !/street|road/.test(grp)) ||
-        NON_ROAD_SURFACE_RE.test(m.name || '') ||
-        NON_ROAD_SURFACE_RE.test(grp) ||
-        (!Array.isArray(m.material) && isNonRoadMaterial(m.material))
-      );
-
-      // Rasterize ALL triangle orientations + triangle edges so thin raised curbs, islands, medians,
-      // pavements, walls, and barriers over a flat street plane are 100% carved out!
-      iterMeshTris(m, 0, null, (a, b, c) => {
-        rasterizeTri(a, b, c, false, (idx, y, yMin, yMax) => carveCell(idx, y, yMin, yMax, isBldg, explicitNonRoad), true);
-      });
-    }
-
-    let streetCountAfterCarve = 0;
-    for (let i = 0; i < carved.length; i++) if (carved[i]) streetCountAfterCarve++;
-    // Apply carving as long as it leaves open streets (>= 1% of pre-carve street cells)
-    if (streetCountAfterCarve >= Math.max(8, Math.floor(streetCountBeforeCarve * 0.01))) {
-      walkable.set(carved);
-    }
-
-    const walkableList = [];
-    for (let i = 0; i < walkable.length; i++) if (walkable[i]) walkableList.push(i);
-    if (!walkableList.length) return null;
-
-    // Pass 3: Multi-source BFS clearance from curb/block edges so A* hugs street centerlines
-    const clearance = new Uint8Array(cols * rows);
-    const bfsQ = new Int32Array(cols * rows);
-    let qHead = 0, qTail = 0;
-    for (const idx of walkableList) {
-      const gx = idx % cols, gz = (idx / cols) | 0;
-      const isEdge = gx === 0 || gx === cols - 1 || gz === 0 || gz === rows - 1
-        || !walkable[idx - 1] || !walkable[idx + 1] || !walkable[idx - cols] || !walkable[idx + cols];
-      if (isEdge) {
-        clearance[idx] = 1;
-        bfsQ[qTail++] = idx;
-      }
-    }
-    while (qHead < qTail) {
-      const cur = bfsQ[qHead++];
-      const dNext = Math.min(255, clearance[cur] + 1);
-      const cx = cur % cols, cz = (cur / cols) | 0;
-      const nbrs = [
-        cx > 0 ? cur - 1 : -1,
-        cx < cols - 1 ? cur + 1 : -1,
-        cz > 0 ? cur - cols : -1,
-        cz < rows - 1 ? cur + cols : -1,
-      ];
-      for (const ni of nbrs) {
-        if (ni >= 0 && walkable[ni] && !clearance[ni]) {
-          clearance[ni] = dNext;
-          bfsQ[qTail++] = ni;
-        }
-      }
-    }
-
-    cachedStreetGrid = {
-      cols, rows, cell, minX, minZ, maxSpan, walkable, clearance, heightY, walkableList,
-      sourceLabel: tier1.length ? 'Layout / Streets' : (tier2.length ? 'Streets' : 'Road Surface'),
-    };
-    return cachedStreetGrid;
-  };
-
-  const findShortestStreetPath = (objA, objB) => {
-    const boxA = new THREE.Box3().setFromObject(objA);
-    const boxB = new THREE.Box3().setFromObject(objB);
-    const cA = boxA.getCenter(new THREE.Vector3());
-    const cB = boxB.getCenter(new THREE.Vector3());
-    const directDist = Math.hypot(cB.x - cA.x, cB.z - cA.z);
-    const clampEdgeXZ = (box, target, y) => new THREE.Vector3(
-      Math.max(box.min.x, Math.min(box.max.x, target.x)),
-      y,
-      Math.max(box.min.z, Math.min(box.max.z, target.z))
-    );
-    const grid = buildStreetNavGrid();
-    if (!grid) {
-      const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct (no streets found)', span: directDist };
-    }
-
-    const { cols, rows, cell, minX, minZ, maxSpan, walkable, clearance, heightY, walkableList, sourceLabel } = grid;
-    const cellToWorld = idx => {
-      const gx = idx % cols, gz = (idx / cols) | 0;
-      return new THREE.Vector3(minX + (gx + 0.5) * cell, heightY[idx] + 0.45, minZ + (gz + 0.5) * cell);
-    };
-    // Snap to the nearest open street cell measured from the building's footprint perimeter,
-    // gently preferring street-centerline cells (clearance >= 2) over curb cells.
-    const nearestCellForBox = box => {
-      let best = -1, bestScore = Infinity;
-      const cx = (box.min.x + box.max.x) * 0.5, cz = (box.min.z + box.max.z) * 0.5;
-      for (const idx of walkableList) {
-        const gx = idx % cols, gz = (idx / cols) | 0;
-        const wx = minX + (gx + 0.5) * cell, wz = minZ + (gz + 0.5) * cell;
-        const ex = Math.max(box.min.x, Math.min(box.max.x, wx));
-        const ez = Math.max(box.min.z, Math.min(box.max.z, wz));
-        const edgeDist = Math.hypot(wx - ex, wz - ez);
-        const centerTie = Math.hypot(wx - cx, wz - cz) * 0.02;
-        const clrBonus = Math.min(1.8, (clearance[idx] - 1) * 0.6);
-        const score = edgeDist + centerTie - clrBonus;
-        if (score < bestScore) { bestScore = score; best = idx; }
-      }
-      return best;
-    };
-
-    const startIdx = nearestCellForBox(boxA);
-    const goalIdx = nearestCellForBox(boxB);
-    if (startIdx < 0 || goalIdx < 0) {
-      const y = Math.max(boxA.min.y, boxB.min.y) + 0.8;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct', span: maxSpan };
-    }
-
-    if (startIdx === goalIdx) {
-      const sp = cellToWorld(startIdx);
-      const pA = clampEdgeXZ(boxA, sp, sp.y);
-      const pB = clampEdgeXZ(boxB, sp, sp.y);
-      const pts = [pA, sp, pB];
-      const dist = pA.distanceTo(sp) + sp.distanceTo(pB);
-      return { pts, connectors: [], dist, directDist, mode: sourceLabel, span: maxSpan };
-    }
-
-    // 8-way A* over carved open street cells with strict no-corner-cutting & centerline preference
-    const n = cols * rows;
-    const gScore = new Float32Array(n).fill(Infinity);
-    const cameFrom = new Int32Array(n).fill(-1);
-    const closed = new Uint8Array(n);
-    const gxGoal = goalIdx % cols, gzGoal = (goalIdx / cols) | 0;
-    const h = idx => Math.hypot((idx % cols) - gxGoal, ((idx / cols) | 0) - gzGoal);
-
-    const heap = [];
-    const push = (idx, f) => {
-      heap.push([idx, f]);
-      let i = heap.length - 1;
-      while (i > 0) {
-        const p = (i - 1) >> 1;
-        if (heap[p][1] <= heap[i][1]) break;
-        [heap[p], heap[i]] = [heap[i], heap[p]];
-        i = p;
-      }
-    };
-    const pop = () => {
-      const top = heap[0];
-      const last = heap.pop();
-      if (heap.length) {
-        heap[0] = last;
-        let i = 0;
-        while (true) {
-          let l = i * 2 + 1, r = i * 2 + 2, s = i;
-          if (l < heap.length && heap[l][1] < heap[s][1]) s = l;
-          if (r < heap.length && heap[r][1] < heap[s][1]) s = r;
-          if (s === i) break;
-          [heap[i], heap[s]] = [heap[s], heap[i]];
-          i = s;
-        }
-      }
-      return top[0];
-    };
-
-    gScore[startIdx] = 0;
-    push(startIdx, h(startIdx));
-    const dirs = [[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[1,1,1.4142]];
-    let found = false;
-
-    while (heap.length) {
-      const cur = pop();
-      if (cur === goalIdx) { found = true; break; }
-      if (closed[cur]) continue;
-      closed[cur] = 1;
-      const cx = cur % cols, cz = (cur / cols) | 0;
-      for (const [dx, dz, cost] of dirs) {
-        const nx = cx + dx, nz = cz + dz;
-        if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
-        const ni = nx + nz * cols;
-        if (closed[ni] || !walkable[ni]) continue;
-        // Never squeeze diagonally across a block corner
-        if (dx !== 0 && dz !== 0 && (!walkable[(cx + dx) + cz * cols] || !walkable[cx + (cz + dz) * cols])) continue;
-        // Strongly prefer the true center ridge of each street over curb-hugging cells
-        const edgePenalty = 1.65 / (1 + (clearance[ni] || 1));
-        const ng = gScore[cur] + cost + edgePenalty;
-        if (ng < gScore[ni]) {
-          gScore[ni] = ng;
-          cameFrom[ni] = cur;
-          push(ni, ng + h(ni));
-        }
-      }
-    }
-
-    if (!found) {
-      const y = heightY[startIdx] + 0.8;
-      return { pts: [new THREE.Vector3(cA.x, y, cA.z), new THREE.Vector3(cB.x, y, cB.z)], connectors: [], dist: directDist, directDist, mode: 'Direct (disconnected streets)', span: maxSpan };
-    }
-
-    const rawCells = [];
-    for (let cur = goalIdx; cur !== -1; cur = cameFrom[cur]) rawCells.push(cur);
-    rawCells.reverse();
-
-    // Strict supercover line-of-sight check: verifies ALL touched cells (floor & ceil) stay on open
-    // street and preserve street-centerline clearance so routes stay dead-center and never clip corners!
-    const hasWalkableLOS = (idx1, idx2) => {
-      const x1 = idx1 % cols, z1 = (idx1 / cols) | 0;
-      const x2 = idx2 % cols, z2 = (idx2 / cols) | 0;
-      const minClr = Math.min(clearance[idx1] || 1, clearance[idx2] || 1);
-      const reqClr = minClr >= 3 ? minClr - 1 : minClr;
-      const steps = Math.max(4, Math.ceil(Math.hypot(x2 - x1, z2 - z1) * 4));
-      for (let s = 1; s < steps; s++) {
-        const fx = x1 + (x2 - x1) * (s / steps);
-        const fz = z1 + (z2 - z1) * (s / steps);
-        const x0 = Math.floor(fx), x1c = Math.ceil(fx);
-        const z0 = Math.floor(fz), z1c = Math.ceil(fz);
-        for (let gz = z0; gz <= z1c; gz++) {
-          if (gz < 0 || gz >= rows) return false;
-          for (let gx = x0; gx <= x1c; gx++) {
-            if (gx < 0 || gx >= cols) return false;
-            const k = gx + gz * cols;
-            if (!walkable[k]) return false;
-            if (reqClr >= 2 && clearance[k] < reqClr) return false;
-          }
-        }
-      }
-      return true;
-    };
-    const smoothCells = [rawCells[0]];
-    let anchor = 0;
-    while (anchor < rawCells.length - 1) {
-      let far = rawCells.length - 1;
-      while (far > anchor + 1 && !hasWalkableLOS(rawCells[anchor], rawCells[far])) far--;
-      smoothCells.push(rawCells[far]);
-      anchor = far;
-    }
-
-    const pts = smoothCells.map(cellToWorld);
-    const edgeA = clampEdgeXZ(boxA, pts[0], pts[0].y);
-    const edgeB = clampEdgeXZ(boxB, pts[pts.length - 1], pts[pts.length - 1].y);
-    const connectors = [];
-    if (edgeA.distanceTo(pts[0]) > 0.6) connectors.push([edgeA, pts[0]]);
-    if (edgeB.distanceTo(pts[pts.length - 1]) > 0.6) connectors.push([pts[pts.length - 1], edgeB]);
-
-    let dist = edgeA.distanceTo(pts[0]) + edgeB.distanceTo(pts[pts.length - 1]);
-    for (let i = 1; i < pts.length; i++) dist += pts[i].distanceTo(pts[i - 1]);
-    return { pts, connectors, dist, directDist, mode: sourceLabel, span: maxSpan };
-  };
-
-  // Flat ground-hugging ribbon geometry (miter-clamped along XZ) for crisp Google Maps GPS lines
-  const buildFlatRibbonGeo = (samples, halfWidth, yOffset = 0) => {
+  // Flat ground-hugging ribbon geometry (miter-clamped along XZ, with optional per-vertex safe half-width)
+  const buildFlatRibbonGeo = (samples, halfWidthOrArr, yOffset = 0) => {
     const n = samples.length;
+    const isArr = Array.isArray(halfWidthOrArr);
     const positions = new Float32Array(n * 2 * 3);
     const indices = new Uint32Array((n - 1) * 6);
     for (let i = 0; i < n; i++) {
       const p = samples[i];
+      const hw = isArr ? halfWidthOrArr[i] : halfWidthOrArr;
       let tx = 0, tz = 0;
       if (i === 0) {
         tx = samples[1].x - p.x;
@@ -1866,14 +2196,14 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       const tl = Math.hypot(tx, tz) || 1;
       tx /= tl; tz /= tl;
       const nx = -tz, nz = tx;
-      let miter = halfWidth;
+      let miter = hw;
       if (i > 0 && i < n - 1) {
         let ax = p.x - samples[i - 1].x, az = p.z - samples[i - 1].z;
         const al = Math.hypot(ax, az) || 1;
         ax /= al; az /= al;
         const anx = -az, anz = ax;
         const dot = Math.max(0.55, nx * anx + nz * anz);
-        miter = Math.min(halfWidth * 1.55, halfWidth / dot);
+        miter = Math.min(hw * 1.55, hw / dot);
       }
       const y = p.y + yOffset;
       const vi = i * 6;
@@ -1912,65 +2242,115 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     return geo;
   };
 
-  const renderAnimatedMeasurePath = (pts, span = 300, connectors = []) => {
+  const renderAnimatedMeasurePath = (routeResOrPts, spanArg = 300, connectorsArg = []) => {
     if (measurePathGroup) { untrackAndDisposeMeasureGroup(measurePathGroup); measurePathGroup = null; }
     measurePathMeshes = [];
     measurePathChevrons = [];
+    const res = Array.isArray(routeResOrPts)
+      ? { pts: routeResOrPts, span: spanArg, connectors: connectorsArg }
+      : (routeResOrPts || {});
+    const { pts, span = 300, connectors = [], safeHalfWidths = null, disconnected = false, edgeA = null, edgeB = null } = res;
     if (!pts || pts.length < 2) return;
-
-    // Deduplicate near-identical points so CatmullRomCurve3 never gets zero-length segments
-    const cleanPts = [pts[0].clone()];
-    for (let i = 1; i < pts.length; i++) {
-      if (pts[i].distanceTo(cleanPts[cleanPts.length - 1]) > 0.15) cleanPts.push(pts[i].clone());
-    }
-    if (cleanPts.length < 2) return;
-    if (cleanPts.length === 2) {
-      cleanPts.splice(1, 0, cleanPts[0].clone().lerp(cleanPts[1], 0.5));
-    }
 
     const grp = new THREE.Group();
     grp.name = '__rta_measure_path__';
     grp.userData.webSelectionOverlay = true;
 
+    const halfCore = Math.max(1.05, Math.min(2.6, span * 0.0038));
+    const halfBorder = halfCore * 1.46;
+
+    // When streets are genuinely blocked or disconnected, NEVER fake a blue GPS ribbon over buildings:
+    // render a translucent amber dotted reference indicator instead.
+    if (disconnected) {
+      const warnOuterMat = makeGpsMat(0xd97706, { transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 0.9 });
+      const warnInnerMat = makeGpsMat(0xfbbf24, { transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.0 });
+      const dotOutGeo = new THREE.CircleGeometry(halfCore * 0.48, 16);
+      const dotInGeo = new THREE.CircleGeometry(halfCore * 0.30, 16);
+      const p0 = pts[0], p1 = pts[pts.length - 1];
+      const d = p0.distanceTo(p1);
+      const steps = Math.max(4, Math.min(36, Math.round(d / Math.max(3.5, halfCore * 2.5))));
+      for (let k = 1; k < steps; k++) {
+        const p = p0.clone().lerp(p1, k / steps);
+        const oMesh = new THREE.Mesh(dotOutGeo, warnOuterMat);
+        oMesh.rotation.x = -Math.PI / 2;
+        oMesh.position.set(p.x, p.y + 0.2, p.z);
+        oMesh.renderOrder = 1002;
+        oMesh.userData.webSelectionOverlay = true;
+        oMesh.userData.rtaOwnGeo = true;
+        grp.add(oMesh);
+        const iMesh = new THREE.Mesh(dotInGeo, warnInnerMat);
+        iMesh.rotation.x = -Math.PI / 2;
+        iMesh.position.set(p.x, p.y + 0.22, p.z);
+        iMesh.renderOrder = 1003;
+        iMesh.userData.webSelectionOverlay = true;
+        iMesh.userData.rtaOwnGeo = true;
+        grp.add(iMesh);
+      }
+      measurePathGroup = grp;
+      scene.add(grp);
+      ensureMeasureAnimLoop();
+      onGradeChange?.();
+      return;
+    }
+
+    // Deduplicate near-identical points while preserving aligned per-point safeHalfWidths
+    const cleanPts = [pts[0].clone()];
+    const cleanWidths = [Array.isArray(safeHalfWidths) && safeHalfWidths[0] ? Math.min(halfCore, safeHalfWidths[0]) : halfCore];
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].distanceTo(cleanPts[cleanPts.length - 1]) > 0.15) {
+        cleanPts.push(pts[i].clone());
+        cleanWidths.push(Array.isArray(safeHalfWidths) && safeHalfWidths[i] ? Math.min(halfCore, safeHalfWidths[i]) : halfCore);
+      }
+    }
+    if (cleanPts.length < 2) return;
+    if (cleanPts.length === 2) {
+      cleanPts.splice(1, 0, cleanPts[0].clone().lerp(cleanPts[1], 0.5));
+      cleanWidths.splice(1, 0, (cleanWidths[0] + cleanWidths[1]) * 0.5);
+    }
+
     // Build an exact straight-segment GPS path with tight intersection corner fillets
     // (avoids Catmull-Rom overshoot/bowing off narrow streets on unequal-length blocks).
     const curve = new THREE.CurvePath();
-    if (cleanPts.length === 2) {
-      curve.add(new THREE.LineCurve3(cleanPts[0], cleanPts[1]));
-    } else {
-      let prev = cleanPts[0].clone();
-      for (let i = 1; i < cleanPts.length - 1; i++) {
-        const cur = cleanPts[i];
-        const next = cleanPts[i + 1];
-        const dIn = prev.distanceTo(cur);
-        const dOut = cur.distanceTo(next);
-        const fillet = Math.min(3.2, dIn * 0.35, dOut * 0.35);
-        if (fillet > 0.25) {
-          const pBefore = cur.clone().lerp(prev, fillet / dIn);
-          const pAfter = cur.clone().lerp(next, fillet / dOut);
-          if (prev.distanceTo(pBefore) > 0.05) curve.add(new THREE.LineCurve3(prev, pBefore));
-          curve.add(new THREE.QuadraticBezierCurve3(pBefore, cur.clone(), pAfter));
-          prev = pAfter;
-        } else {
-          if (prev.distanceTo(cur) > 0.05) curve.add(new THREE.LineCurve3(prev, cur.clone()));
-          prev = cur.clone();
-        }
+    let prev = cleanPts[0].clone();
+    for (let i = 1; i < cleanPts.length - 1; i++) {
+      const cur = cleanPts[i];
+      const next = cleanPts[i + 1];
+      const dIn = prev.distanceTo(cur);
+      const dOut = cur.distanceTo(next);
+      const fillet = Math.min(2.8, dIn * 0.35, dOut * 0.35);
+      if (fillet > 0.25) {
+        const pBefore = cur.clone().lerp(prev, fillet / dIn);
+        const pAfter = cur.clone().lerp(next, fillet / dOut);
+        if (prev.distanceTo(pBefore) > 0.05) curve.add(new THREE.LineCurve3(prev, pBefore));
+        curve.add(new THREE.QuadraticBezierCurve3(pBefore, cur.clone(), pAfter));
+        prev = pAfter;
+      } else {
+        if (prev.distanceTo(cur) > 0.05) curve.add(new THREE.LineCurve3(prev, cur.clone()));
+        prev = cur.clone();
       }
-      const last = cleanPts[cleanPts.length - 1];
-      if (prev.distanceTo(last) > 0.05) curve.add(new THREE.LineCurve3(prev, last.clone()));
     }
+    const last = cleanPts[cleanPts.length - 1];
+    if (prev.distanceTo(last) > 0.05) curve.add(new THREE.LineCurve3(prev, last.clone()));
     if (!curve.curves.length) curve.add(new THREE.LineCurve3(cleanPts[0], cleanPts[cleanPts.length - 1]));
     measurePathCurve = curve;
     const totalLen = Math.max(1, curve.getLength());
     const segs = Math.max(64, Math.min(360, Math.round(totalLen / 1.4)));
     const sampled = curve.getSpacedPoints(segs);
 
-    // Google Maps GPS blue route widths scaled cleanly to city size
-    const halfCore = Math.max(1.35, Math.min(3.6, span * 0.0048));
-    const halfBorder = halfCore * 1.48;
+    // Map each sampled vertex along the street ribbon to its safe lane width so narrow obstacle detours never spill onto curbs/objects
+    const coreWidths = sampled.map(sp => {
+      let bestW = halfCore, bestD2 = Infinity;
+      for (let i = 0; i < cleanPts.length; i++) {
+        const dx = sp.x - cleanPts[i].x, dz = sp.z - cleanPts[i].z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) { bestD2 = d2; bestW = cleanWidths[i]; }
+      }
+      return Math.max(0.55, Math.min(halfCore, bestW));
+    });
+    const borderWidths = coreWidths.map(w => w * 1.46);
 
     // 1. Outer deep-blue Google GPS border casing (#1a56db)
-    const borderGeo = buildFlatRibbonGeo(sampled, halfBorder, 0.08);
+    const borderGeo = buildFlatRibbonGeo(sampled, borderWidths, 0.08);
     const borderMat = makeGpsMat(0x1a56db, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 0.95 });
     const borderMesh = new THREE.Mesh(borderGeo, borderMat);
     borderMesh.renderOrder = 1002;
@@ -1981,7 +2361,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     grp.add(borderMesh);
 
     // 2. Inner vibrant Google Maps GPS blue fill (#4285f4)
-    const coreGeo = buildFlatRibbonGeo(sampled, halfCore, 0.14);
+    const coreGeo = buildFlatRibbonGeo(sampled, coreWidths, 0.14);
     const coreMat = makeGpsMat(0x4285f4, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.05 });
     const coreMesh = new THREE.Mesh(coreGeo, coreMat);
     coreMesh.renderOrder = 1003;
@@ -1991,11 +2371,12 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     coreGeo.setDrawRange(0, Math.min(coreGeo.index.count, 12));
     grp.add(coreMesh);
 
-    // 3. Rounded start & end caps so the Google GPS route ends smoothly
-    const capBorderGeo = new THREE.CircleGeometry(halfBorder, 24);
-    const capCoreGeo = new THREE.CircleGeometry(halfCore, 24);
-    for (const endPt of [sampled[0], sampled[sampled.length - 1]]) {
-      const cb = new THREE.Mesh(capBorderGeo, borderMat);
+    // 3. Rounded start & end caps matching local street widths
+    for (const [endPt, cW, bW] of [
+      [sampled[0], coreWidths[0], borderWidths[0]],
+      [sampled[sampled.length - 1], coreWidths[coreWidths.length - 1], borderWidths[borderWidths.length - 1]],
+    ]) {
+      const cb = new THREE.Mesh(new THREE.CircleGeometry(bW, 24), borderMat);
       cb.rotation.x = -Math.PI / 2;
       cb.position.set(endPt.x, endPt.y + 0.08, endPt.z);
       cb.renderOrder = 1002;
@@ -2003,7 +2384,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       cb.userData.rtaOwnGeo = true;
       grp.add(cb);
 
-      const cc = new THREE.Mesh(capCoreGeo, coreMat);
+      const cc = new THREE.Mesh(new THREE.CircleGeometry(cW, 24), coreMat);
       cc.rotation.x = -Math.PI / 2;
       cc.position.set(endPt.x, endPt.y + 0.14, endPt.z);
       cc.renderOrder = 1003;
@@ -2012,19 +2393,19 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       grp.add(cc);
     }
 
-    // 4. Dotted walking connectors from building footprints to street entry/exit (Google Maps walking dots)
+    // 4. Obstacle-free GPS walking dots connecting actual building perimeter walls (A & B) right to street entry/exit
     if (Array.isArray(connectors) && connectors.length) {
-      const dotOuterGeo = new THREE.CircleGeometry(halfCore * 0.52, 16);
-      const dotInnerGeo = new THREE.CircleGeometry(halfCore * 0.34, 16);
-      const dotWhiteMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.1 });
+      const dotOuterGeo = new THREE.CircleGeometry(halfCore * 0.56, 16);
+      const dotInnerGeo = new THREE.CircleGeometry(halfCore * 0.36, 16);
+      const dotWhiteMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.15 });
       for (const [p0, p1] of connectors) {
         const d = p0.distanceTo(p1);
-        const steps = Math.max(2, Math.min(10, Math.round(d / (halfCore * 1.9))));
-        for (let k = 1; k < steps; k++) {
+        const steps = Math.max(2, Math.min(18, Math.round(d / Math.max(0.9, halfCore * 1.45))));
+        for (let k = 0; k <= steps; k++) {
           const p = p0.clone().lerp(p1, k / steps);
           const dOut = new THREE.Mesh(dotOuterGeo, borderMat);
           dOut.rotation.x = -Math.PI / 2;
-          dOut.position.set(p.x, p.y + 0.10, p.z);
+          dOut.position.set(p.x, p.y + 0.11, p.z);
           dOut.renderOrder = 1002;
           dOut.userData.webSelectionOverlay = true;
           dOut.userData.rtaOwnGeo = true;
@@ -2032,7 +2413,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
 
           const dIn = new THREE.Mesh(dotInnerGeo, dotWhiteMat);
           dIn.rotation.x = -Math.PI / 2;
-          dIn.position.set(p.x, p.y + 0.15, p.z);
+          dIn.position.set(p.x, p.y + 0.16, p.z);
           dIn.renderOrder = 1004;
           dIn.userData.webSelectionOverlay = true;
           dIn.userData.rtaOwnGeo = true;
@@ -2040,10 +2421,26 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
         }
       }
     }
+    if (edgeB) {
+      const destRingOut = new THREE.Mesh(new THREE.CircleGeometry(halfCore * 0.85, 20), makeGpsMat(0xef4444, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.1 }));
+      destRingOut.rotation.x = -Math.PI / 2;
+      destRingOut.position.set(edgeB.x, edgeB.y + 0.13, edgeB.z);
+      destRingOut.renderOrder = 1004;
+      destRingOut.userData.webSelectionOverlay = true;
+      destRingOut.userData.rtaOwnGeo = true;
+      grp.add(destRingOut);
+      const destRingIn = new THREE.Mesh(new THREE.CircleGeometry(halfCore * 0.45, 18), makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.2 }));
+      destRingIn.rotation.x = -Math.PI / 2;
+      destRingIn.position.set(edgeB.x, edgeB.y + 0.18, edgeB.z);
+      destRingIn.renderOrder = 1005;
+      destRingIn.userData.webSelectionOverlay = true;
+      destRingIn.userData.rtaOwnGeo = true;
+      grp.add(destRingIn);
+    }
 
     // 5. Animated white Google GPS directional chevrons (> > >) gliding along the route from A -> B
     const chevronCount = Math.max(4, Math.min(14, Math.round(totalLen / Math.max(16, halfCore * 10))));
-    const chevronGeo = buildGpsChevronGeo(halfCore * 0.92);
+    const chevronGeo = buildGpsChevronGeo(Math.min(halfCore * 0.9, coreWidths[0] * 0.92));
     const chevronMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.2 });
     const chevrons = [];
     for (let i = 0; i < chevronCount; i++) {
@@ -2057,7 +2454,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     }
 
     // 6. Crisp glowing white navigation bead gliding at the leading edge
-    const orbGeo = new THREE.CircleGeometry(halfCore * 1.15, 24);
+    const orbGeo = new THREE.CircleGeometry(halfCore * 1.05, 24);
     const orbMat = makeGpsMat(0xffffff, { side: THREE.DoubleSide, depthTest: false, depthWrite: false, boostMul: 1.25 });
     const orb = new THREE.Mesh(orbGeo, orbMat);
     orb.rotation.x = -Math.PI / 2;
@@ -2085,6 +2482,8 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       mStatusEl.innerHTML = '<b>Step 1:</b> Hover and click the <b>Start Building (A)</b>.';
     } else if (!measureEndObj) {
       mStatusEl.innerHTML = `<b>Step 2:</b> Start is <b>${getObjDisplayName(measureStartObj).replace(/</g, '&lt;')}</b>. Click the <b>Destination Building (B)</b>.`;
+    } else if (lastMeasureBlocked) {
+      mStatusEl.innerHTML = 'No clear unblocked street route reaches that destination (road blocked by an overlapping object or disconnected). Pick another building or clear overlapping street obstacles.';
     } else {
       mStatusEl.innerHTML = 'Shortest street path measured! Click another building to start a new measurement, or click <b>Exit Measure</b>.';
     }
@@ -2105,6 +2504,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     } else {
       measureStartObj = null;
       measureEndObj = null;
+      lastMeasureBlocked = false;
       clearMeasureVisuals();
       if (mResultBox) mResultBox.hidden = true;
     }
@@ -2115,6 +2515,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
   if (mClearBtn) mClearBtn.onclick = () => {
     measureStartObj = null;
     measureEndObj = null;
+    lastMeasureBlocked = false;
     clearMeasureVisuals();
     if (mResultBox) mResultBox.hidden = true;
     updateMeasureStatus();
@@ -2179,6 +2580,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     if (!measureStartObj || (measureStartObj && measureEndObj)) {
       // Start fresh selection with Building A (Google GPS Blue start marker)
       clearMeasureVisuals();
+      lastMeasureBlocked = false;
       measureStartObj = bldg;
       measureEndObj = null;
       measureStartGlow = buildWhiteGlowGroup(bldg, { name: '__rta_measure_start__', baseOpacity: 0.28, ringColor: 0x4285f4, withBeacon: true });
@@ -2198,16 +2600,21 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
       scene.add(measureEndGlow);
 
       const res = findShortestStreetPath(measureStartObj, measureEndObj);
-      renderAnimatedMeasurePath(res.pts, res.span, res.connectors);
+      lastMeasureBlocked = !!res.disconnected;
+      renderAnimatedMeasurePath(res);
 
-      const distStr = res.dist >= 1000 ? `${(res.dist / 1000).toFixed(2)} km` : `${res.dist.toFixed(1)} m`;
+      const distStr = res.disconnected
+        ? 'Blocked'
+        : (res.dist >= 1000 ? `${(res.dist / 1000).toFixed(2)} km` : `${res.dist.toFixed(1)} m`);
       const walkMin = Math.max(1, Math.round(res.dist / 80));
       const driveSec = Math.max(5, Math.round(res.dist / 8.33));
       if (mResultBox) mResultBox.hidden = false;
       if (mAEl) mAEl.textContent = getObjDisplayName(measureStartObj);
       if (mBEl) mBEl.textContent = getObjDisplayName(measureEndObj);
       if (mDistEl) mDistEl.textContent = distStr;
-      if (mMetaEl) mMetaEl.textContent = `Route: ${res.mode} · 🚶 ~${walkMin} min · 🚗 ~${driveSec}s`;
+      if (mMetaEl) mMetaEl.textContent = res.disconnected
+        ? `Route: ${res.mode}`
+        : `Route: ${res.mode} · 🚶 ~${walkMin} min · 🚗 ~${driveSec}s`;
       if (mDirectEl) mDirectEl.textContent = `Direct: ${res.directDist.toFixed(1)} m`;
       updateMeasureStatus();
     }
