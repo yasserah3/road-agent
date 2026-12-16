@@ -1377,6 +1377,31 @@
           <div class="note">Kept for the next time. They also apply to Render photo.</div>
         </div>
       </section>
+      <section class="panel" id="lumenPanel">
+        <div class="panel-h">Lumen Lighting &amp; Shadows</div>
+        <div class="panel-b">
+          <div class="field"><label for="lumenPreset">Preset</label>
+            <select id="lumenPreset" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
+              <option value="off">Off · Original</option>
+              <option value="shadows">Deep shadows only (0 ms)</option>
+              <option value="balanced" selected>Balanced Lumen</option>
+              <option value="cinema">Ultra Cinema (UE5 look)</option>
+              <option value="custom">Custom</option>
+            </select></div>
+          <div class="field"><label for="lumenAlwaysLive" title="Unchecked (Zero-Lag): keeps max FPS while orbiting and converges full Lumen cleanly ~0.4 s after you stop. Checked: runs screen-space Lumen while orbiting too.">Run while moving</label><input type="checkbox" id="lumenAlwaysLive" style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="lumenDeepShadows" title="Tightens shadow normal bias on thin railings/planters and deepens unlit shadow valleys (0 ms GPU cost).">Deep shadow depth</label><input type="checkbox" id="lumenDeepShadows" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="lumenShadowDepth">Shadow depth <span id="lumenShadowDepthVal" class="mono" style="color:var(--faint)">65%</span></label><input type="range" id="lumenShadowDepth" min="0" max="100" value="65"></div>
+          <div class="field"><label for="lumenContactShadows" title="Short screen-space sun ray-march closing light leaks under rails, furniture legs and curbs.">Sun contact shadows</label><input type="checkbox" id="lumenContactShadows" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="lumenContactStrength">Contact strength <span id="lumenContactStrengthVal" class="mono" style="color:var(--faint)">75%</span></label><input type="range" id="lumenContactStrength" min="0" max="100" value="75"></div>
+          <div class="field"><label for="lumenContactAO" title="Dual-scale corner & crevice occlusion masked off direct sunlit stone so walls stay bright.">Indirect contact AO</label><input type="checkbox" id="lumenContactAO" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="lumenAOStrength">AO intensity <span id="lumenAOStrengthVal" class="mono" style="color:var(--faint)">75%</span></label><input type="range" id="lumenAOStrength" min="0" max="100" value="75"></div>
+          <div class="field"><label for="lumenSSGI" title="Lumen screen-space diffuse color bounce radiating warm wall/floor light into shaded ceilings & recesses.">Diffuse GI bounce</label><input type="checkbox" id="lumenSSGI" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="lumenGIStrength">GI bounce <span id="lumenGIStrengthVal" class="mono" style="color:var(--faint)">65%</span></label><input type="range" id="lumenGIStrength" min="0" max="100" value="65"></div>
+          <div class="field"><label for="lumenSSR" title="Screen-space reflections on glass railings, dark metal mullions & grazing stone/pavers.">Live SSR reflections</label><input type="checkbox" id="lumenSSR" checked style="justify-self:start;accent-color:var(--blue)"></div>
+          <div class="field"><label for="lumenSSRStrength">SSR strength <span id="lumenSSRStrengthVal" class="mono" style="color:var(--faint)">55%</span></label><input type="range" id="lumenSSRStrength" min="0" max="100" value="55"></div>
+          <div class="note" id="lumenNote">Zero-Lag: full FPS while orbiting, Lumen converges when paused &amp; in renders.</div>
+        </div>
+      </section>
       <section class="panel" id="renderStudioPanel">
         <div class="panel-h">Render</div>
         <div class="panel-b">

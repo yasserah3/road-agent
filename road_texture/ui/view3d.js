@@ -54,7 +54,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { createLumenPass, LUMEN_DEFAULTS, normalizeLumenSettings, applyLumenPreset, shadowBiasScaleFor, needsDepthBufferForLumen, isLumenActiveNow } from './lumen-pass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { applySceneEdits, applyEdits, fetchEdits } from './geometry-edits.js';
 import { buildSkyMaps } from './sky_blender.js';
@@ -129,6 +130,46 @@ function applyShadowQuality(){
   const q = (SHADOW_QUALITY[LIGHT.shadowQ] || SHADOW_QUALITY.medium)((renderer.capabilities.maxTextureSize || 0) >= 16384);
   sunCascades.setQuality(q.sizes, q.radius);
   accDirty = true;
+}
+const LUMEN = (() => {
+  try{ return normalizeLumenSettings(JSON.parse(localStorage.getItem('rta.view3d.lumen') || 'null')); }
+  catch(e){ return { ...LUMEN_DEFAULTS }; }
+})();
+const saveLumen = () => { try{ localStorage.setItem('rta.view3d.lumen', JSON.stringify(LUMEN)); }catch(e){} };
+let lumenPass = null, gtaoSampleCount = 16;
+function applyLumenSettings(){
+  sunCascades?.setBiasScale?.(shadowBiasScaleFor(LUMEN));
+  lumenPass?.setSettings(LUMEN);
+  if(gtao){
+    const wantSamples = LUMEN.contactAO ? 16 : 2;
+    if(wantSamples !== gtaoSampleCount){
+      gtaoSampleCount = wantSamples;
+      gtao.updateGtaoMaterial({ samples: wantSamples });
+    }
+  }
+  accDirty = true;
+  if(typeof showLumen === 'function') showLumen();
+}
+function syncLumenPasses(isMoving){
+  if(!gtao || !lumenPass) return;
+  const probeOff = !!(PROBE.on && PROBE.skip.post);
+  const baked = !!BAKE.shown;
+  const lumenOn = !baked && isLumenActiveNow(LUMEN, { moving: isMoving, capture: !!(CAPTURE.busy || webExporting), probePostOff: probeOff });
+  const needDepth = lumenOn && needsDepthBufferForLumen(LUMEN);
+  gtao.blendIntensity = 0;
+  gtao.enabled = !probeOff && (!!DOF.on || needDepth);
+  lumenPass.enabled = lumenOn;
+  if(lumenOn){
+    lumenPass.setInputs({
+      depthTexture: gtao.depthTexture,
+      normalTexture: gtao.normalTexture,
+      aoTexture: gtao.pdRenderTarget.texture,
+      sunLight: sun,
+      activeCamera: camera,
+      moving: isMoving,
+      exposure: renderer ? renderer.toneMappingExposure : 1,
+    });
+  }
 }
 // the Ground plane panel: the land round the place, moved, turned and sized (metres);
 // colour '' follows the time of day
@@ -338,6 +379,7 @@ function init(){
   // the view never matched the file. Contact shadows come from Baked light, the same in both.
   // It runs only for depth of field, which reads its depth.
   gtao.blendIntensity = 0; gtao.enabled = DOF.on;
+  lumenPass = createLumenPass(THREE, Pass, FullScreenQuad, { camera, sun });
   bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.4, 4.0);
   // the glow is blurred over the whole picture: one invalid pixel (not a number, or
   // infinite) would spread through it and blacken everything, so it never gets in
@@ -345,8 +387,9 @@ function init(){
   hp.fragmentShader = hp.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );',
     'vec4 texel = texture2D( tDiffuse, vUv );\n' + SANE_GLSL.replace(/c\b/g, 'texel.rgb'));
   hp.needsUpdate = true;
-  composer.addPass(renderPass); composer.addPass(gtao); composer.addPass(dof); composer.addPass(bloom); composer.addPass(look);
+  composer.addPass(renderPass); composer.addPass(gtao); composer.addPass(lumenPass); composer.addPass(dof); composer.addPass(bloom); composer.addPass(look);
   dof.depth = gtao.depthTexture; dof.camera = camera; dof.enabled = DOF.on; gtao.enabled = DOF.on;
+  applyLumenSettings();
   // the pools of lamp light are painted on, not surfaces: left out of the contact shadows
   const hide = gtao._overrideVisibility.bind(gtao);
   gtao._overrideVisibility = function(){
@@ -848,7 +891,7 @@ function fitShadow(){
   sc.near = 1; sc.far = r * 6;
   sc.updateProjectionMatrix();
   // Offsets follow the shadow texel, so ground surfaces do not shadow themselves (shadow acne).
-  const bias = shadowBias(texel, sc.far - sc.near); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
+  const bias = shadowBias(texel, sc.far - sc.near, shadowBiasScaleFor(LUMEN)); sun.shadow.normalBias = bias.normalBias; sun.shadow.bias = bias.bias;
   if(sunCascades){
     // New or reloaded materials (and replaced shader hooks) are picked up a few times a second.
     if(++cascadeFrame % 30 === 0){ sunCascades.patchScene(); if(performance.now() - lastInput > 1500) prewarmLampShaders(); }   // lamp shaders: only while the view is left alone
@@ -2472,6 +2515,7 @@ function draw(){
   const unbatch = () => { const f = batchBack; batchBack = null; f?.(); };
   try{ mirrorPass(); }catch(e){ occlusion?.disarm(); lodBack?.(); unbatch(); throw e; }
   look.setSun(sun, camera);
+  syncLumenPasses(moved);
   // straight verticals (View): drawn with the camera held level and the view shifted
   const back = VIEW.vertical && !floorView?.walk && !walkSim?.on ? levelCamera(THREE, camera) : null;
   try {
@@ -4030,9 +4074,9 @@ async function fpsProbe(onRow){
   const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const keep = { pos: camera.position.clone(), target: controls.target.clone(), gtao: gtao?.enabled, bloom: bloom?.enabled, dof: dof.enabled,
+  const keep = { pos: camera.position.clone(), target: controls.target.clone(), gtao: gtao?.enabled, lumen: lumenPass?.enabled, bloom: bloom?.enabled, dof: dof.enabled,
                  sunAuto: sun?.shadow?.autoUpdate, autoReset: renderer.info.autoReset };
-  const post = !!(keep.gtao || keep.bloom || keep.dof);
+  const post = !!(keep.gtao || keep.lumen || keep.bloom || keep.dof);
   const tests = [
     ['As you see it now', { dyn: VIEW.dynRes !== false }],
     ['Full resolution', {}],
@@ -4047,11 +4091,12 @@ async function fpsProbe(onRow){
     ['  all of these off, half resolution', { all: 1 }],
   ].filter(Boolean);
   const apply = c => {
-    PROBE.skip = c.all ? { shadow: 1, refl: 1, plants: 1, clouds: 1, meshlet: 1 } : (c.skip || {});
+    PROBE.skip = c.all ? { shadow: 1, refl: 1, plants: 1, clouds: 1, meshlet: 1, post: 1 } : (c.skip ? { ...c.skip } : {});
+    if(c.post) PROBE.skip.post = 1;
     PROBE.res = c.all ? .5 : (c.res || 0); PROBE.dyn = !!c.dyn;
     renderer.setOpaqueSort(c.matSort ? opaqueByMaterial : null);
     const off = !!(c.all || c.post);
-    if(gtao) gtao.enabled = off ? false : keep.gtao; if(bloom) bloom.enabled = off ? false : keep.bloom; dof.enabled = off ? false : keep.dof;
+    if(gtao) gtao.enabled = off ? false : keep.gtao; if(lumenPass) lumenPass.enabled = off ? false : keep.lumen; if(bloom) bloom.enabled = off ? false : keep.bloom; dof.enabled = off ? false : keep.dof;
     if(sun && !sunCascades) sun.shadow.autoUpdate = PROBE.skip.shadow ? false : keep.sunAuto;
   };
   const off = controls.target.clone(), d = camera.position.clone().sub(off), rad = Math.hypot(d.x, d.z), y = d.y, a0 = Math.atan2(d.z, d.x);
@@ -4083,7 +4128,7 @@ async function fpsProbe(onRow){
   } finally {
     PROBE.on = false; PROBE.skip = {}; PROBE.res = 0; renderer.setOpaqueSort(null);
     DYN.low = false; composer?.setPixelRatio(renderer.getPixelRatio());
-    if(gtao) gtao.enabled = keep.gtao; if(bloom) bloom.enabled = keep.bloom; dof.enabled = keep.dof;
+    if(gtao) gtao.enabled = keep.gtao; if(lumenPass) lumenPass.enabled = keep.lumen; if(bloom) bloom.enabled = keep.bloom; dof.enabled = keep.dof;
     if(sun && !sunCascades) sun.shadow.autoUpdate = keep.sunAuto;
     renderer.info.autoReset = keep.autoReset; renderer.info.reset();
     camera.position.copy(keep.pos); controls.target.copy(keep.target); controls.update();
@@ -4671,6 +4716,71 @@ $('#lampColour').addEventListener('input', () => {
   if(photo && photo.on) stopPhoto();
   if(lamps) lampLevel(TIMES[time].lamps);
   applyBake();
+});
+function showLumen(){
+  if(!$('#lumenPanel')) return;
+  $('#lumenPreset').value = LUMEN.preset || 'custom';
+  $('#lumenAlwaysLive').checked = !!LUMEN.alwaysLive;
+  const pairs = [
+    ['lumenDeepShadows', 'deepShadows', 'lumenShadowDepth', 'lumenShadowDepthVal', 'shadowDepth'],
+    ['lumenContactShadows', 'contactShadows', 'lumenContactStrength', 'lumenContactStrengthVal', 'contactShadowStrength'],
+    ['lumenContactAO', 'contactAO', 'lumenAOStrength', 'lumenAOStrengthVal', 'aoStrength'],
+    ['lumenSSGI', 'ssgi', 'lumenGIStrength', 'lumenGIStrengthVal', 'giStrength'],
+    ['lumenSSR', 'ssr', 'lumenSSRStrength', 'lumenSSRStrengthVal', 'ssrStrength'],
+  ];
+  const activeNames = [];
+  for(const [chkId, flagKey, rngId, valId, numKey] of pairs){
+    const on = !!LUMEN[flagKey];
+    const chk = $('#' + chkId), rng = $('#' + rngId), val = $('#' + valId);
+    if(chk) chk.checked = on;
+    if(rng){ rng.value = Math.round((LUMEN[numKey] || 0) * 100); rng.disabled = !on; }
+    if(val) val.textContent = Math.round((LUMEN[numKey] || 0) * 100) + '%';
+    if(on) activeNames.push(flagKey === 'deepShadows' ? 'Bias/Depth' : flagKey === 'contactShadows' ? 'Contact Shadows' : flagKey === 'contactAO' ? 'Indirect AO' : flagKey === 'ssgi' ? 'GI Bounce' : 'SSR');
+  }
+  const hasScreen = needsDepthBufferForLumen(LUMEN);
+  const noteEl = $('#lumenNote');
+  if(noteEl){
+    noteEl.textContent = !activeNames.length
+      ? 'Original lighting & shadows (all Lumen enhancements off).'
+      : !hasScreen
+        ? `Active: ${activeNames.join(', ')} (0 ms GPU overhead).`
+        : LUMEN.alwaysLive
+          ? `Always-Live: ${activeNames.join(', ')} running every frame.`
+          : `Zero-Lag: ${activeNames.join(', ')} · full FPS moving, converges when paused & in renders.`;
+  }
+}
+showLumen();
+$('#lumenPreset')?.addEventListener('change', () => {
+  const id = $('#lumenPreset').value;
+  if(id !== 'custom') Object.assign(LUMEN, applyLumenPreset(id, LUMEN));
+  else LUMEN.preset = 'custom';
+  saveLumen(); applyLumenSettings();
+  if(photo && photo.on) stopPhoto();
+});
+$('#lumenAlwaysLive')?.addEventListener('change', () => {
+  LUMEN.alwaysLive = $('#lumenAlwaysLive').checked;
+  saveLumen(); applyLumenSettings();
+  if(photo && photo.on) stopPhoto();
+});
+[
+  ['lumenDeepShadows', 'deepShadows', 'lumenShadowDepth', 'shadowDepth'],
+  ['lumenContactShadows', 'contactShadows', 'lumenContactStrength', 'contactShadowStrength'],
+  ['lumenContactAO', 'contactAO', 'lumenAOStrength', 'aoStrength'],
+  ['lumenSSGI', 'ssgi', 'lumenGIStrength', 'giStrength'],
+  ['lumenSSR', 'ssr', 'lumenSSRStrength', 'ssrStrength'],
+].forEach(([chkId, flagKey, rngId, numKey]) => {
+  $('#' + chkId)?.addEventListener('change', () => {
+    LUMEN[flagKey] = $('#' + chkId).checked;
+    LUMEN.preset = 'custom';
+    saveLumen(); applyLumenSettings();
+    if(photo && photo.on) stopPhoto();
+  });
+  $('#' + rngId)?.addEventListener('input', () => {
+    LUMEN[numKey] = Math.max(0, Math.min(1, +$('#' + rngId).value / 100));
+    LUMEN.preset = 'custom';
+    saveLumen(); applyLumenSettings();
+    if(photo && photo.on) stopPhoto();
+  });
 });
 // the Sky panel: the physical sky or an HDRI, its rotation and strength, your own skies
 const PHYSICAL_THUMB = 'linear-gradient(#3f6fb0, #8fb5df 70%, #d8e3ea)';

@@ -104,8 +104,9 @@ export function flatGroundCastsNoShadow(THREE,root){
  for(const [n,b] of fresh){if(b.max.y<=level+GROUND_BAND){n.castShadow=false;n.userData.flatGroundNoShadow=true;count++;}}
  return count;
 }
-export function shadowBias(texel,depthRange){
- return {normalBias:Math.min(1.5,Math.max(.02,texel*1.5)),bias:-Math.max(.002,texel*.6)/Math.max(1e-6,depthRange)};
+export function shadowBias(texel,depthRange,scale=1){
+ const s=Math.max(.25,Math.min(1,Number(scale)||1));
+ return {normalBias:Math.min(1.5,Math.max(.02*s,texel*1.5*s)),bias:-Math.max(.002*Math.max(.4,s),texel*.6*Math.max(.5,s))/Math.max(1e-6,depthRange)};
 }
 
 // Cascaded sun shadows. The scene's sun keeps lighting the scene; CASCADES extra directional
@@ -187,7 +188,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
  const far=new Float32Array(count),uniform={value:far},toward={value:new THREE.Vector3(0,1,0)},patched=new WeakSet();
  const offsetChunk=THREE.ShaderChunk.shadowmap_vertex;
  const bounds=new THREE.Box3(),casters=new THREE.Box3(),reach=new THREE.Box3(),corner=new THREE.Vector3(),f=new THREE.Vector3(),r=new THREE.Vector3(),u=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
- const last=lights.map(()=>''),wait=lights.map(()=>0),fits=lights.map(()=>null);let lastSun='';
+ const last=lights.map(()=>''),wait=lights.map(()=>0),fits=lights.map(()=>null);let lastSun='',biasScale=1;
  function patch(material){
   if(!material||!(material.isMeshStandardMaterial||material.isMeshLambertMaterial||material.isMeshPhongMaterial))return;
   // Already patched, unless the app replaced the material's shader hook since.
@@ -292,7 +293,7 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
      light.position.copy(r).multiplyScalar(cx).addScaledVector(u,cy).addScaledVector(f,zmin-2);
      light.target.position.copy(light.position).add(f);light.target.updateMatrixWorld();light.updateMatrixWorld();
      const c=light.shadow.camera;c.left=-h;c.right=h;c.top=h;c.bottom=-h;c.near=0;c.far=zmax-zmin+4;c.updateProjectionMatrix();
-     const bias=shadowBias(texel,c.far-c.near);light.shadow.normalBias=bias.normalBias;light.shadow.bias=bias.bias;
+     const bias=shadowBias(texel,c.far-c.near,biasScale);light.shadow.normalBias=bias.normalBias;light.shadow.bias=bias.bias;
      light.shadow.needsUpdate=true;
     }});
     from=to;
@@ -305,6 +306,10 @@ export function createSunCascades(THREE,{scene,camera,sun,renderer,count=CASCADE
    return redraw;
   },
   redrawAll(){for(const l of lights)l.shadow.needsUpdate=true;},
+  setBiasScale(scale){
+   const next=Math.max(.25,Math.min(1,Number(scale)||1));
+   if(next!==biasScale){biasScale=next;last.fill('');lights.forEach(l=>l.shadow.needsUpdate=true);}
+  },
   // Shadow quality: each slice's map size (the nearest first) and its edge softness in texels.
   setQuality(mapSizes,radius){const max=renderer.capabilities?.maxTextureSize||4096;
    lights.forEach((l,i)=>{const size=Math.min(max,mapSizes[i]||mapSizes[mapSizes.length-1]||2048);
