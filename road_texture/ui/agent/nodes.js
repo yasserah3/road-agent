@@ -11,37 +11,148 @@ import { evaluate } from './skills/system.js';
 import { parse } from './parser.js';
 import { resolveTargets } from './brain.js';
 
-const TYPE_COLORS = { flow: '#e2e8f0', objects: '#38bdf8', image: '#f472b6', number: '#a3e635', text: '#fbbf24', color: '#fb7185', bool: '#c084fc', any: '#94a3b8' };
+const TYPE_COLORS = { flow: '#e2e8f0', objects: '#38bdf8', image: '#f472b6', video: '#06b6d4', number: '#a3e635', text: '#fbbf24', color: '#fb7185', bool: '#c084fc', any: '#94a3b8' };
 const compatible = (a, b) => a === b || a === 'any' || b === 'any' || (a === 'number' && b === 'text') || (a === 'bool' && b === 'number');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let uid = 0;
 const newId = () => 'n' + Date.now().toString(36) + (uid++).toString(36);
 
+export const PROCESS_GROUPS = {
+  scenario:  { title: 'Scenario',     icon: '📜', color: '#a855f7', order: 0 },
+  directing: { title: 'Directing',    icon: '🎬', color: '#818cf8', order: 1 },
+  shooting:  { title: 'Shooting',     icon: '🎥', color: '#38bdf8', order: 2 },
+  rendering: { title: 'Rendering',    icon: '✨', color: '#f472b6', order: 3 },
+  editing:   { title: 'Editing',      icon: '✂',  color: '#22d3ee', order: 4 },
+  colorist:  { title: 'Colorist',     icon: '🎨', color: '#fb7185', order: 5 },
+  output:    { title: 'Video Output', icon: '▶',  color: '#10b981', order: 6 },
+};
+
+export function processCategoryForSkill(s) {
+  if (!s) return 'scenario';
+  if (s.processGroup) return s.processGroup;
+  const id = String(s.id || '');
+  if (id.startsWith('camera.')) return 'directing';
+  if (id.startsWith('video.shoot.')) return 'shooting';
+  if (id === 'video.editor.render_preview' || id.startsWith('render.')) return 'render';
+  if (id === 'video.editor.grade') return 'colorist';
+  if (id.startsWith('video.editor.')) return 'editing';
+  if (id === 'video.approve.save' || id === 'video.bind.building') return 'output';
+  return s.cat || 'prompts';
+}
+
+export function processRoleOf(t) {
+  if (!t) return 'scenario';
+  if (t.group && PROCESS_GROUPS[t.group]) return t.group;
+  const c = String(t.cat || '');
+  if (c === 'scenario' || c === 'prompts' || c === 'variables' || c === 'objects') return 'scenario';
+  if (c === 'directing' || c === 'camera' || c === 'light') return 'directing';
+  if (c === 'shooting') return 'shooting';
+  if (c === 'render' || c === 'rendering') return 'rendering';
+  if (c === 'editing' || c === 'video') return 'editing';
+  if (c === 'colorist' || c === 'color') return 'colorist';
+  if (c === 'output' || c === 'export') return 'output';
+  return 'scenario';
+}
+
 // ------------------------------------------------------------------ the node types
-// a type: {type, cat, name, summary, inputs: [{name, type, label, field?, def, options, min, max, step}], outputs: [{name, type, label}], run(inputs, ctx, node)}
+// a type: {type, cat, group, name, summary, inputs: [{name, type, label, field?, def, options, min, max, step}], outputs: [{name, type, label}], run(inputs, ctx, node)}
 function nativeTypes() {
   const T = [];
   const add = t => T.push(t);
   const num = (name, label, def = 0, more = {}) => ({ name, type: 'number', label, field: 'number', def, ...more });
-  // prompts
-  add({ type: 'prompt', cat: 'prompts', name: 'Prompt', summary: 'A sentence for the agent, run as if typed in the chat (“make the chairs 20% bigger and render it warm”). Its {names} are filled from inputs or variables.', wide: true,
+  // scenario & prompts
+  add({
+    type: 'scenario', cat: 'scenario', group: 'scenario', wide: true, name: 'Scenario',
+    summary: 'Structured cinema scenario brief (like Prompt shaped for directing & shooting): hero subject, story/shot direction, time of day, mood, and duration.',
+    inputs: [
+      { name: 'in', type: 'flow' },
+      { name: 'title', type: 'text', label: 'Project / Title', field: 'text', def: 'Architectural Commercial' },
+      { name: 'subject', type: 'objects', label: 'Hero Building', field: 'text', def: '' },
+      { name: 'story', type: 'text', label: 'Scenario Script', field: 'textarea', def: 'Cinematic 4-cut showcase highlighting main facade, telephoto bokeh reveal, and ascending finale.' },
+      { name: 'timeOfDay', type: 'text', label: 'Time of Day', field: 'choice', options: ['keep', 'golden', 'sunset', 'dawn', 'day', 'night'], def: 'golden' },
+      { name: 'mood', type: 'text', label: 'Mood / Style', field: 'choice', options: ['Cinematic Showcase', 'Commercial Trailer', 'Luxury Reveal', 'Architectural Documentary'], def: 'Commercial Trailer' },
+      num('duration', 'Duration (sec)', 12, { min: 3, max: 60 }),
+    ],
+    outputs: [
+      { name: 'out', type: 'flow' },
+      { name: 'objects', type: 'objects', label: 'Hero Objects' },
+      { name: 'scenario', type: 'text', label: 'Scenario Brief' },
+      { name: 'result', type: 'any', label: 'Spec' },
+    ],
+    async run(I, ctx) {
+      let targetIds = Array.isArray(I.subject) ? I.subject : [];
+      let heroLabel = '';
+      if (!targetIds.length && typeof I.subject === 'string' && I.subject.trim()) {
+        const pr = parse('select ' + I.subject.trim(), { vocab: ctx.K?.vocab, isName: w => ctx.K?.isName?.(w) });
+        const f = pr.clauses[0];
+        const res = resolveTargets(f?.target || null, f, ctx);
+        targetIds = res.ids || [];
+        heroLabel = res.label || I.subject.trim();
+      } else if (!targetIds.length && typeof window !== 'undefined' && window.rtaSceneAPI?.selectedIds?.length) {
+        targetIds = [...window.rtaSceneAPI.selectedIds];
+      }
+      if (!heroLabel && targetIds.length && ctx.K?.layers) {
+        heroLabel = ctx.K.layers().find(l => targetIds.includes(l.id))?.name || '';
+      }
+      const timeOfDay = I.timeOfDay && I.timeOfDay !== 'keep' ? I.timeOfDay : null;
+      if (timeOfDay && typeof window !== 'undefined') {
+        try {
+          const btn = document.querySelector(`[data-time3d="${timeOfDay}"]`);
+          if (btn) btn.click(); else window.view3dControl?.setTime?.(timeOfDay);
+          window.rta3DView?.invalidate?.();
+        } catch {}
+      }
+      const spec = {
+        title: String(I.title || 'Architectural Commercial').trim(),
+        story: String(I.story || '').trim(),
+        mood: I.mood || 'Commercial Trailer',
+        timeOfDay,
+        duration: Math.max(3, Math.min(60, Number(I.duration) || 12)),
+        targetIds,
+        heroLabel,
+      };
+      if (ctx?.memory?.own) ctx.memory.own.scenarioSpec = spec;
+      const brief = `${spec.title}${heroLabel ? ` starring ${heroLabel}` : ''} (${spec.mood}, ${spec.duration}s${timeOfDay ? `, ${timeOfDay}` : ''}): ${spec.story}`;
+      return { objects: targetIds, scenario: brief, result: spec, _note: `${heroLabel || 'Scene'} · ${spec.duration}s` };
+    },
+  });
+  add({ type: 'prompt', cat: 'prompts', group: 'scenario', name: 'Prompt', summary: 'A sentence for the agent, run as if typed in the chat (“make the chairs 20% bigger and render it warm”). Its {names} are filled from inputs or variables.', wide: true,
     inputs: [{ name: 'in', type: 'flow' }, { name: 'text', type: 'text', label: 'Prompt', field: 'textarea', def: 'render the view' }, { name: 'a', type: 'any', label: '{a}' }, { name: 'b', type: 'any', label: '{b}' }],
-    outputs: [{ name: 'out', type: 'flow' }, { name: 'result', type: 'any', label: 'Result' }, { name: 'image', type: 'image', label: 'Image' }, { name: 'objects', type: 'objects', label: 'Objects' }, { name: 'text', type: 'text', label: 'Reply' }],
+    outputs: [{ name: 'out', type: 'flow' }, { name: 'result', type: 'any', label: 'Result' }, { name: 'image', type: 'image', label: 'Image' }, { name: 'video', type: 'video', label: 'Video' }, { name: 'objects', type: 'objects', label: 'Objects' }, { name: 'text', type: 'text', label: 'Reply' }],
     async run(I, ctx) {
       const vars = ctx.memory.allVariables();
       const text = String(I.text || '').replace(/\{(\w+)\}/g, (m, k) => { const v = k === 'a' ? I.a : k === 'b' ? I.b : vars[k.toLowerCase()]; return v == null ? m : typeof v === 'object' ? (v.label || JSON.stringify(v)) : String(v); });
       const r = await ctx.ask(text, { node: true });
       const img = [...(r.results || [])].reverse().find(x => x.image)?.image || null;
+      const vid = [...(r.results || [])].reverse().find(x => x.video)?.video || null;
       const objs = [...(r.results || [])].reverse().find(x => x.focus?.length)?.focus || ctx.memory.focus;
-      return { result: r, image: img ? { ...img, kind: 'render' } : null, objects: objs, text: (r.results || []).map(x => x.text).join('\n'), _report: r };
+      return { result: r, image: img ? { ...img, kind: 'render' } : null, video: vid, objects: objs, text: (r.results || []).map(x => x.text).join('\n'), _report: r };
     } });
-  add({ type: 'text', cat: 'prompts', name: 'Text', summary: 'A piece of text.', inputs: [{ name: 'value', type: 'text', label: 'Text', field: 'textarea', def: '' }], outputs: [{ name: 'value', type: 'text', label: 'Text' }], run: I => ({ value: String(I.value ?? '') }) });
-  add({ type: 'join', cat: 'prompts', name: 'Join text', summary: 'Joins texts with a separator.', inputs: [{ name: 'a', type: 'text', label: 'A', field: 'text' }, { name: 'b', type: 'text', label: 'B', field: 'text' }, { name: 'sep', type: 'text', label: 'Between', field: 'text', def: ' ' }], outputs: [{ name: 'value', type: 'text', label: 'Text' }], run: I => ({ value: [I.a, I.b].filter(x => x != null && x !== '').join(I.sep ?? ' ') }) });
+  add({ type: 'text', cat: 'prompts', group: 'scenario', name: 'Text', summary: 'A piece of text.', inputs: [{ name: 'value', type: 'text', label: 'Text', field: 'textarea', def: '' }], outputs: [{ name: 'value', type: 'text', label: 'Text' }], run: I => ({ value: String(I.value ?? '') }) });
+  add({ type: 'join', cat: 'prompts', group: 'scenario', name: 'Join text', summary: 'Joins texts with a separator.', inputs: [{ name: 'a', type: 'text', label: 'A', field: 'text' }, { name: 'b', type: 'text', label: 'B', field: 'text' }, { name: 'sep', type: 'text', label: 'Between', field: 'text', def: ' ' }], outputs: [{ name: 'value', type: 'text', label: 'Text' }], run: I => ({ value: [I.a, I.b].filter(x => x != null && x !== '').join(I.sep ?? ' ') }) });
+  // directing native node
+  add({
+    type: 'cinema.sightline', cat: 'directing', group: 'directing', name: 'Sightline Occlusion Guard',
+    summary: 'Ray-traced camera sightline safety guard that steers waypoints clear of blocking buildings above safe ground height.',
+    inputs: [
+      { name: 'in', type: 'flow' },
+      { name: 'objects', type: 'objects', label: 'Hero Target', field: 'text', def: '' },
+      num('clearance', 'Clearance (m)', 2.0, { min: 0.5, max: 15, step: 0.2 }),
+      num('minGroundY', 'Min Height (m)', 1.2, { min: 0.5, max: 20, step: 0.2 }),
+      { name: 'enabled', type: 'bool', label: 'Avoid Occlusions', field: 'bool', def: true },
+    ],
+    outputs: [{ name: 'out', type: 'flow' }, { name: 'objects', type: 'objects', label: 'Objects' }, { name: 'result', type: 'any', label: 'Guard' }],
+    run(I, ctx) {
+      const cfg = { enabled: !!I.enabled, clearance: Number(I.clearance) || 2.0, minGroundY: Number(I.minGroundY) || 1.2 };
+      if (ctx?.memory?.own) ctx.memory.own.sightlineConfig = cfg;
+      return { objects: Array.isArray(I.objects) ? I.objects : [], result: cfg, _note: cfg.enabled ? `Clearance ${cfg.clearance}m` : 'Disabled' };
+    },
+  });
   // variables
-  add({ type: 'number', cat: 'variables', name: 'Number', summary: 'A number (or a sum like 2 * width).', inputs: [{ name: 'value', type: 'text', label: 'Value', field: 'text', def: '1' }], outputs: [{ name: 'value', type: 'number', label: 'Number' }], run: (I, ctx) => ({ value: +evaluate(I.value, ctx.memory.allVariables()) || 0 }) });
-  add({ type: 'bool', cat: 'variables', name: 'On / off', summary: 'True or false.', inputs: [{ name: 'value', type: 'bool', label: 'On', field: 'bool', def: true }], outputs: [{ name: 'value', type: 'bool', label: 'Value' }], run: I => ({ value: !!I.value }) });
-  add({ type: 'color', cat: 'variables', name: 'Colour', summary: 'A colour.', inputs: [{ name: 'value', type: 'color', label: 'Colour', field: 'color', def: '#d9a066' }], outputs: [{ name: 'value', type: 'color', label: 'Colour' }], run: I => ({ value: I.value || '#ffffff' }) });
-  add({ type: 'objects', cat: 'variables', name: 'Objects', summary: 'Objects of the scene by name, type or group (“chairs”, “the biggest table”, “everything”), or the selection when empty.', inputs: [{ name: 'names', type: 'text', label: 'Which', field: 'text', def: '' }], outputs: [{ name: 'ids', type: 'objects', label: 'Objects' }, { name: 'count', type: 'number', label: 'Count' }],
+  add({ type: 'number', cat: 'variables', group: 'scenario', name: 'Number', summary: 'A number (or a sum like 2 * width).', inputs: [{ name: 'value', type: 'text', label: 'Value', field: 'text', def: '1' }], outputs: [{ name: 'value', type: 'number', label: 'Number' }], run: (I, ctx) => ({ value: +evaluate(I.value, ctx.memory.allVariables()) || 0 }) });
+  add({ type: 'bool', cat: 'variables', group: 'scenario', name: 'On / off', summary: 'True or false.', inputs: [{ name: 'value', type: 'bool', label: 'On', field: 'bool', def: true }], outputs: [{ name: 'value', type: 'bool', label: 'Value' }], run: I => ({ value: !!I.value }) });
+  add({ type: 'color', cat: 'variables', group: 'colorist', name: 'Colour', summary: 'A colour.', inputs: [{ name: 'value', type: 'color', label: 'Colour', field: 'color', def: '#d9a066' }], outputs: [{ name: 'value', type: 'color', label: 'Colour' }], run: I => ({ value: I.value || '#ffffff' }) });
+  add({ type: 'objects', cat: 'variables', group: 'scenario', name: 'Objects', summary: 'Objects of the scene by name, type or group (“chairs”, “the biggest table”, “everything”), or the selection when empty.', inputs: [{ name: 'names', type: 'text', label: 'Which', field: 'text', def: '' }], outputs: [{ name: 'ids', type: 'objects', label: 'Objects' }, { name: 'count', type: 'number', label: 'Count' }],
     run(I, ctx) {
       const t = String(I.names || '').trim();
       if (!t) { const ids = [...(window.rtaSceneAPI?.selectedIds || [])]; return { ids, count: ids.length, _note: ids.length + ' selected' }; }
@@ -49,9 +160,9 @@ function nativeTypes() {
       const r = resolveTargets(f?.target || null, f, ctx);
       return { ids: r.ids, count: r.ids.length, _note: r.label };
     } });
-  add({ type: 'selection', cat: 'variables', name: 'Selection', summary: 'The objects selected now.', inputs: [{ name: 'in', type: 'flow' }], outputs: [{ name: 'out', type: 'flow' }, { name: 'ids', type: 'objects', label: 'Objects' }, { name: 'count', type: 'number', label: 'Count' }], run: () => { const ids = [...(window.rtaSceneAPI?.selectedIds || [])]; return { ids, count: ids.length }; } });
-  add({ type: 'getvar', cat: 'variables', name: 'Get variable', summary: 'Reads a value stored in this chat (or its parents).', inputs: [{ name: 'name', type: 'text', label: 'Name', field: 'text', def: 'width' }], outputs: [{ name: 'value', type: 'any', label: 'Value' }], run: (I, ctx) => ({ value: ctx.memory.variable(I.name) }) });
-  add({ type: 'setvar', cat: 'variables', name: 'Set variable', summary: 'Stores a value in this chat under a name; child chats see it.', inputs: [{ name: 'in', type: 'flow' }, { name: 'name', type: 'text', label: 'Name', field: 'text', def: 'width' }, { name: 'value', type: 'any', label: 'Value', field: 'text', def: '' }], outputs: [{ name: 'out', type: 'flow' }, { name: 'value', type: 'any', label: 'Value' }],
+  add({ type: 'selection', cat: 'variables', group: 'scenario', name: 'Selection', summary: 'The objects selected now.', inputs: [{ name: 'in', type: 'flow' }], outputs: [{ name: 'out', type: 'flow' }, { name: 'ids', type: 'objects', label: 'Objects' }, { name: 'count', type: 'number', label: 'Count' }], run: () => { const ids = [...(window.rtaSceneAPI?.selectedIds || [])]; return { ids, count: ids.length }; } });
+  add({ type: 'getvar', cat: 'variables', group: 'scenario', name: 'Get variable', summary: 'Reads a value stored in this chat (or its parents).', inputs: [{ name: 'name', type: 'text', label: 'Name', field: 'text', def: 'width' }], outputs: [{ name: 'value', type: 'any', label: 'Value' }], run: (I, ctx) => ({ value: ctx.memory.variable(I.name) }) });
+  add({ type: 'setvar', cat: 'variables', group: 'scenario', name: 'Set variable', summary: 'Stores a value in this chat under a name; child chats see it.', inputs: [{ name: 'in', type: 'flow' }, { name: 'name', type: 'text', label: 'Name', field: 'text', def: 'width' }, { name: 'value', type: 'any', label: 'Value', field: 'text', def: '' }], outputs: [{ name: 'out', type: 'flow' }, { name: 'value', type: 'any', label: 'Value' }],
     run(I, ctx) { const v = typeof I.value === 'string' ? evaluate(I.value, ctx.memory.allVariables()) : I.value; ctx.memory.setVariable(I.name, v && typeof v === 'object' && v.data ? (v.label || 'image') : v); ctx.saveSoon?.(); return { value: v }; } });
   // logic & math
   add({ type: 'math', cat: 'logic', name: 'Math', summary: 'A op B: + − × ÷, power, min, max, modulo.', inputs: [{ name: 'a', type: 'number', label: 'A', field: 'number', def: 1 }, { name: 'op', type: 'text', label: 'Op', field: 'choice', options: ['+', '-', '*', '/', '^', 'min', 'max', '%'], def: '*' }, { name: 'b', type: 'number', label: 'B', field: 'number', def: 2 }], outputs: [{ name: 'value', type: 'number', label: 'Result' }],
@@ -65,9 +176,42 @@ function nativeTypes() {
   add({ type: 'maprange', cat: 'logic', name: 'Map range', summary: 'Maps a value from one range to another.', inputs: [num('v', 'Value', 0.5), num('a0', 'From min', 0), num('a1', 'From max', 1), num('b0', 'To min', 0), num('b1', 'To max', 100), { name: 'clamp', type: 'bool', label: 'Clamp', field: 'bool', def: true }], outputs: [{ name: 'value', type: 'number', label: 'Value' }],
     run(I) { let t = ((+I.v) - (+I.a0)) / (((+I.a1) - (+I.a0)) || 1); if (I.clamp) t = Math.max(0, Math.min(1, t)); return { value: +((+I.b0) + t * ((+I.b1) - (+I.b0))).toFixed(6) }; } });
   add({ type: 'wait', cat: 'logic', name: 'Wait', summary: 'Waits some seconds (for the view to settle).', inputs: [{ name: 'in', type: 'flow' }, num('s', 'Seconds', 1, { min: 0, max: 60, step: 0.1 })], outputs: [{ name: 'out', type: 'flow' }], run: async I => { await new Promise(r => setTimeout(r, Math.max(0, Math.min(60, +I.s || 0)) * 1000)); return {}; } });
-  // colour & image
+  // colour & colorist
   const imgIn = { name: 'image', type: 'image', label: 'Image' }, imgOut = [{ name: 'image', type: 'image', label: 'Image' }];
-  add({ type: 'adjust', cat: 'color', name: 'Adjust image', summary: 'Exposure, contrast, saturation, warmth, clarity, sharpen, bloom, vignette on a picture.', inputs: [imgIn, num('exposure', 'Exposure (EV)', 0, { step: 0.05, min: -4, max: 4 }), num('contrast', 'Contrast', 0, { step: 0.05, min: -1, max: 1 }), num('saturation', 'Saturation', 0, { step: 0.05, min: -1, max: 1 }), num('temperature', 'Warmth', 0, { step: 0.05, min: -1, max: 1 }), num('clarity', 'Clarity', 0, { step: 0.05, min: -1, max: 1 }), num('sharpen', 'Sharpen', 0, { step: 0.05, min: 0, max: 2 }), num('bloom', 'Bloom', 0, { step: 0.05, min: 0, max: 1 }), num('vignette', 'Vignette', 0, { step: 0.05, min: 0, max: 1 })], outputs: imgOut,
+  add({
+    type: 'cinema.color.wheels', cat: 'colorist', group: 'colorist', name: 'DaVinci Color Wheels',
+    summary: 'Colorist grade node: applies Lift/Gamma/Gain luminance, LUT preset, temperature tint, saturation, vignette & film grain to the timeline video.',
+    inputs: [
+      { name: 'in', type: 'flow' },
+      { name: 'video', type: 'video', label: 'Video' },
+      { name: 'lut', type: 'text', label: 'LUT Preset', field: 'choice', options: ['tealOrange', 'goldenHour', 'archviz', 'kodak2383', 'moodyNight', 'cinemaCold', 'noir', 'neutral'], def: 'tealOrange' },
+      num('exposure', 'Gain EV', 0.04, { step: 0.02, min: -1, max: 1 }),
+      num('contrast', 'Contrast', 1.15, { step: 0.05, min: 0.4, max: 2.0 }),
+      num('saturation', 'Saturation', 1.18, { step: 0.05, min: 0, max: 2.0 }),
+      num('temp', 'Temperature', 12, { step: 2, min: -50, max: 50 }),
+      num('vignette', 'Vignette', 0.2, { step: 0.05, min: 0, max: 0.8 }),
+      { name: 'grain', type: 'bool', label: 'Film Grain', field: 'bool', def: false },
+    ],
+    outputs: [{ name: 'out', type: 'flow' }, { name: 'video', type: 'video', label: 'Graded Video' }, { name: 'result', type: 'any', label: 'Grade' }],
+    async run(I, ctx) {
+      const ve = ctx?.mockEditor || (typeof window !== 'undefined' ? window.rtaVideoEditor : null);
+      if (ve?.setClipGrade) {
+        const res = await ctx.runSkill('video.editor.grade', {
+          lut: I.lut,
+          exposure: Number(I.exposure),
+          contrast: Number(I.contrast),
+          saturation: Number(I.saturation),
+          temp: Number(I.temp),
+          all: true,
+        });
+        if (I.vignette > 0.05 && ve.addClipEffect) ve.addClipEffect(null, { id: 'fx_vignette', name: 'Cinema Vignette' });
+        if (I.grain && ve.addClipEffect) ve.addClipEffect(null, { id: 'fx_grain', name: 'Film Grain' });
+        return { video: res.video || I.video || null, result: res, _report: res, _note: `LUT: ${I.lut}` };
+      }
+      return { video: I.video || null, result: { lut: I.lut }, _note: `Prepared ${I.lut} grade` };
+    },
+  });
+  add({ type: 'adjust', cat: 'color', group: 'colorist', name: 'Adjust image', summary: 'Exposure, contrast, saturation, warmth, clarity, sharpen, bloom, vignette on a picture.', inputs: [imgIn, num('exposure', 'Exposure (EV)', 0, { step: 0.05, min: -4, max: 4 }), num('contrast', 'Contrast', 0, { step: 0.05, min: -1, max: 1 }), num('saturation', 'Saturation', 0, { step: 0.05, min: -1, max: 1 }), num('temperature', 'Warmth', 0, { step: 0.05, min: -1, max: 1 }), num('clarity', 'Clarity', 0, { step: 0.05, min: -1, max: 1 }), num('sharpen', 'Sharpen', 0, { step: 0.05, min: 0, max: 2 }), num('bloom', 'Bloom', 0, { step: 0.05, min: 0, max: 1 }), num('vignette', 'Vignette', 0, { step: 0.05, min: 0, max: 1 })], outputs: imgOut,
     async run(I) {
       const src = await imageOf(I.image); if (!src) throw new Error('No image on the input.');
       let im = src.data;
@@ -76,26 +220,104 @@ function nativeTypes() {
       if (+I.bloom) im = IO.bloom(im, +I.bloom); if (+I.vignette) im = IO.vignette(im, +I.vignette);
       return { image: { ...src, data: im, rid: null, label: (src.label || 'Image') + ' · adjusted', basis: src } };
     } });
-  add({ type: 'look', cat: 'color', name: 'Look', summary: 'A named grade: ' + Object.values(IO.LOOKS).map(l => l.label).join(', ') + '. Uses the render’s AO and depth passes when it has them.', inputs: [imgIn, { name: 'look', type: 'text', label: 'Look', field: 'choice', options: Object.keys(IO.LOOKS), def: 'enhance' }, num('strength', 'Strength', 1, { step: 0.05, min: 0, max: 2 })], outputs: imgOut,
+  add({ type: 'look', cat: 'color', group: 'colorist', name: 'Look', summary: 'A named grade: ' + Object.values(IO.LOOKS).map(l => l.label).join(', ') + '. Uses the render’s AO and depth passes when it has them.', inputs: [imgIn, { name: 'look', type: 'text', label: 'Look', field: 'choice', options: Object.keys(IO.LOOKS), def: 'enhance' }, num('strength', 'Strength', 1, { step: 0.05, min: 0, max: 2 })], outputs: imgOut,
     async run(I) {
       const src = await imageOf(I.image); if (!src) throw new Error('No image on the input.');
       const passes = await passesOf(src, ['depth', 'ao', 'albedo', 'lighting']);
       const r = IO.applySteps(src.data, IO.LOOKS[I.look]?.steps || [], passes, +I.strength || 1);
       return { image: { ...src, data: r.img, rid: null, label: IO.LOOKS[I.look]?.label || 'Look', basis: src }, _note: r.log.join(' · ') };
     } });
-  add({ type: 'blend', cat: 'color', name: 'Blend images', summary: 'Puts B over A: ' + IO.BLEND_MODES.join(', ') + ', with opacity and an optional mask.', inputs: [{ name: 'a', type: 'image', label: 'A (under)' }, { name: 'b', type: 'image', label: 'B (over)' }, { name: 'mask', type: 'image', label: 'Mask' }, { name: 'mode', type: 'text', label: 'Mode', field: 'choice', options: IO.BLEND_MODES, def: 'normal' }, num('opacity', 'Opacity', 0.5, { min: 0, max: 1, step: 0.05 })], outputs: imgOut,
+  add({ type: 'blend', cat: 'color', group: 'colorist', name: 'Blend images', summary: 'Puts B over A: ' + IO.BLEND_MODES.join(', ') + ', with opacity and an optional mask.', inputs: [{ name: 'a', type: 'image', label: 'A (under)' }, { name: 'b', type: 'image', label: 'B (over)' }, { name: 'mask', type: 'image', label: 'Mask' }, { name: 'mode', type: 'text', label: 'Mode', field: 'choice', options: IO.BLEND_MODES, def: 'normal' }, num('opacity', 'Opacity', 0.5, { min: 0, max: 1, step: 0.05 })], outputs: imgOut,
     async run(I) { const a = await imageOf(I.a), b = await imageOf(I.b), m = await imageOf(I.mask); if (!a || !b) throw new Error('Blend needs two images.'); return { image: { ...a, data: IO.blend(a.data, b.data, I.mode, +I.opacity, m?.data), rid: null, label: 'Blend', basis: a } }; } });
-  add({ type: 'pass', cat: 'render', name: 'Pick a pass', summary: 'One pass of a render: ' + PASS_ORDER.join(', ') + '.', inputs: [{ name: 'render', type: 'image', label: 'Render' }, { name: 'pass', type: 'text', label: 'Pass', field: 'choice', options: PASS_ORDER, def: 'depth' }], outputs: imgOut,
+  // rendering nodes
+  add({
+    type: 'cinema.render.photoreal', cat: 'render', group: 'rendering', name: 'Photoreal & DoF Render Settings',
+    summary: 'Sets temporal supersampling (1–16 Halton sub-frames), real-time WebGL Depth-of-Field aperture, resolution & FPS for camera captures.',
+    inputs: [
+      { name: 'in', type: 'flow' },
+      { name: 'quality', type: 'text', label: 'Quality Mode', field: 'choice', options: ['standard', 'high', 'photoreal'], def: 'photoreal' },
+      num('samplesPerFrame', 'Samples / Frame', 4, { min: 1, max: 16 }),
+      { name: 'dof', type: 'bool', label: 'Real-Time WebGL DoF', field: 'bool', def: true },
+      num('fstop', 'Aperture f-stop', 1.8, { min: 1.0, max: 16, step: 0.1 }),
+      { name: 'resolution', type: 'text', label: 'Resolution', field: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '1080p' },
+      num('fps', 'Frame Rate (FPS)', 30, { min: 12, max: 60 }),
+    ],
+    outputs: [{ name: 'out', type: 'flow' }, { name: 'result', type: 'any', label: 'Render Profile' }],
+    run(I, ctx) {
+      const nSamples = Math.max(1, Math.min(16, Math.round(Number(I.samplesPerFrame) || (I.quality === 'photoreal' ? 4 : 1))));
+      const prof = {
+        quality: I.quality || 'photoreal',
+        samplesPerFrame: nSamples,
+        dof: !!I.dof,
+        fstop: Math.max(1.0, Number(I.fstop) || 1.8),
+        resolution: I.resolution || '1080p',
+        fps: Math.max(12, Math.min(60, Number(I.fps) || 30)),
+      };
+      if (ctx?.memory?.own) ctx.memory.own.renderProfile = prof;
+      return { result: prof, _note: `${prof.quality} (${prof.samplesPerFrame}× samples, f/${prof.fstop})` };
+    },
+  });
+  add({
+    type: 'cinema.render.webcodecs', cat: 'render', group: 'rendering', name: 'WebCodecs Deterministic Render',
+    summary: 'Frame-exact Video Editor timeline render via WebCodecs (with Fairlight WebAudio mix when audio tracks are active). Stages result for preview without auto-saving.',
+    inputs: [
+      { name: 'in', type: 'flow' },
+      { name: 'video', type: 'video', label: 'Timeline Video' },
+      num('width', 'Width', 1280, { min: 320, max: 3840 }),
+      num('height', 'Height', 720, { min: 240, max: 2160 }),
+      num('fps', 'FPS', 30, { min: 12, max: 60 }),
+      num('bitrateMbps', 'Bitrate (Mbps)', 14, { min: 2, max: 60 }),
+      { name: 'deterministic', type: 'bool', label: 'WebCodecs Exact', field: 'bool', def: true },
+    ],
+    outputs: [{ name: 'out', type: 'flow' }, { name: 'video', type: 'video', label: 'Rendered Video' }, { name: 'result', type: 'any', label: 'Render' }],
+    async run(I, ctx) {
+      const ve = ctx?.mockEditor || (typeof window !== 'undefined' ? window.rtaVideoEditor : null);
+      if (ve?.renderTimelineBlob && ve?.getActiveTimeline?.()?.clips?.length) {
+        const res = await ve.renderTimelineBlob({
+          width: Number(I.width) || 1280,
+          height: Number(I.height) || 720,
+          fps: Number(I.fps) || 30,
+          bitrate: Math.max(2, Number(I.bitrateMbps) || 14) * 1_000_000,
+          deterministic: I.deterministic !== false,
+        });
+        if (res?.blob) {
+          const url = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(res.blob) : '';
+          const draftId = `vd_${Date.now().toString(36)}`;
+          const vid = { draftId, url, blob: res.blob, label: res.timelineName || 'WebCodecs Master', width: res.width, height: res.height, fps: res.fps, duration: res.duration, mime: res.mime, status: 'Rendered · Awaiting Approval' };
+          if (typeof window !== 'undefined') {
+            window.rtaVideoDrafts = window.rtaVideoDrafts || new Map();
+            window.rtaVideoDrafts.set(draftId, { ...vid, savedTargets: [], shootSpec: ctx?.memory?.own?.pendingVideo?.shootSpec || ctx?.memory?.own?.scenarioSpec || null });
+          }
+          if (ctx?.memory?.own) ctx.memory.own.pendingVideo = { ...vid };
+          return { video: vid, result: vid, _note: `${res.width}×${res.height} @ ${res.fps}fps (${res.deterministic ? 'WebCodecs' : 'MediaRecorder'})` };
+        }
+      }
+      return { video: I.video || ctx?.memory?.own?.pendingVideo || null, result: I.video || null, _note: 'Pass-through render' };
+    },
+  });
+  add({ type: 'pass', cat: 'render', group: 'rendering', name: 'Pick a pass', summary: 'One pass of a render: ' + PASS_ORDER.join(', ') + '.', inputs: [{ name: 'render', type: 'image', label: 'Render' }, { name: 'pass', type: 'text', label: 'Pass', field: 'choice', options: PASS_ORDER, def: 'depth' }], outputs: imgOut,
     async run(I) { const r = I.render; if (!r?.passes) throw new Error('Connect a render.'); const p = r.passes.find(x => x.name === I.pass); if (!p) throw new Error(`That render has no ${I.pass} pass.`); return { image: { kind: 'image', data: await imageDataOf(passUrl(p.rid, p.name)), label: I.pass, rid: null, basis: r } }; } });
-  add({ type: 'lastrender', cat: 'render', name: 'Last render', summary: 'The last render of this chat (or its parents).', inputs: [{ name: 'in', type: 'flow' }], outputs: [{ name: 'out', type: 'flow' }, { name: 'render', type: 'image', label: 'Render' }],
+  add({ type: 'lastrender', cat: 'render', group: 'rendering', name: 'Last render', summary: 'The last render of this chat (or its parents).', inputs: [{ name: 'in', type: 'flow' }], outputs: [{ name: 'out', type: 'flow' }, { name: 'render', type: 'image', label: 'Render' }],
     async run(I, ctx) { const rid = [...(ctx.memory.own.renders || [])].pop() || ctx.memory.inherited.map(m => m.renders?.at?.(-1)).find(Boolean); if (!rid) throw new Error('No render yet.'); const meta = await (await fetch('/api/agent/renders/' + rid)).json(); const { renderImageResult } = await import('./skills/render.js'); return { render: { ...(await renderImageResult(meta)), kind: 'render' } }; } });
   add({ type: 'stats', cat: 'analysis', name: 'Image stats', summary: 'Brightness, contrast, saturation, warmth and the main colours of a picture.', inputs: [imgIn], outputs: [{ name: 'brightness', type: 'number', label: 'Brightness' }, { name: 'contrast', type: 'number', label: 'Contrast' }, { name: 'saturation', type: 'number', label: 'Saturation' }, { name: 'color', type: 'color', label: 'Main colour' }, { name: 'stats', type: 'any', label: 'All' }],
     async run(I) { const src = await imageOf(I.image); if (!src) throw new Error('No image.'); const s = IO.stats(src.data); return { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, color: s.colors[0]?.hex || '#000000', stats: s, _note: `brightness ${Math.round(s.brightness * 100)} %, contrast ${Math.round(s.contrast * 100)} %` }; } });
   // output
-  add({ type: 'out.result', cat: 'output', name: 'Result', summary: 'Shows what changed (from → to), the progress and when it is done.', output: true, wide: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'value', type: 'any', label: 'Result' }], outputs: [], run: I => ({ _show: I.value }) });
-  add({ type: 'out.render', cat: 'output', name: 'Render view', summary: 'Shows a picture; a click opens it with every pass of its render.', output: true, wide: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'image', type: 'image', label: 'Image' }], outputs: [], run: I => ({ _show: I.image }) });
-  add({ type: 'out.value', cat: 'output', name: 'Value', summary: 'Shows a value.', output: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'value', type: 'any', label: 'Value' }], outputs: [], run: I => ({ _show: I.value }) });
-  add({ type: 'out.text', cat: 'output', name: 'Say', summary: 'Writes a text into the chat.', output: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'text', type: 'text', label: 'Text', field: 'text', def: 'Done!' }], outputs: [], run: (I, ctx) => { ctx.say?.(String(I.text ?? '')); return { _show: I.text }; } });
+  add({
+    type: 'out.video', cat: 'output', group: 'output', name: 'Video Output',
+    summary: 'Single unified Video Output node at the end of the cinema workflow: plays the finished video inside the node graph with one-click approval to save to PC, System Clips, HTML Content (bound to hero building), or Loading Screen.',
+    output: true, wide: true,
+    inputs: [{ name: 'in', type: 'flow' }, { name: 'video', type: 'video', label: 'Final Video' }, { name: 'heroTarget', type: 'objects', label: 'Hero Building' }],
+    outputs: [{ name: 'out', type: 'flow' }, { name: 'video', type: 'video', label: 'Video' }],
+    run(I, ctx) {
+      const pending = ctx?.memory?.own?.pendingVideo;
+      const vid = I.video || (pending?.draftId && typeof window !== 'undefined' ? window.rtaVideoDrafts?.get(pending.draftId) : null) || pending || null;
+      return { video: vid, _show: vid ? { ...vid, _isVideoOutput: true } : null, _note: vid ? `${vid.width || 1280}×${vid.height || 720} · ${Number(vid.duration || 0).toFixed(1)}s` : 'Awaiting video input' };
+    },
+  });
+  add({ type: 'out.result', cat: 'output', group: 'output', name: 'Result', summary: 'Shows what changed (from → to), the progress and when it is done.', output: true, wide: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'value', type: 'any', label: 'Result' }], outputs: [], run: I => ({ _show: I.value }) });
+  add({ type: 'out.render', cat: 'output', group: 'output', name: 'Render view', summary: 'Shows a picture; a click opens it with every pass of its render.', output: true, wide: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'image', type: 'image', label: 'Image' }], outputs: [], run: I => ({ _show: I.image }) });
+  add({ type: 'out.value', cat: 'output', group: 'output', name: 'Value', summary: 'Shows a value.', output: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'value', type: 'any', label: 'Value' }], outputs: [], run: I => ({ _show: I.value }) });
+  add({ type: 'out.text', cat: 'output', group: 'output', name: 'Say', summary: 'Writes a text into the chat.', output: true, inputs: [{ name: 'in', type: 'flow' }, { name: 'text', type: 'text', label: 'Text', field: 'text', def: 'Done!' }], outputs: [], run: (I, ctx) => { ctx.say?.(String(I.text ?? '')); return { _show: I.text }; } });
   return T;
 }
 
@@ -114,15 +336,21 @@ async function passesOf(v, names) {
 
 function skillType(s) {
   const ins = [{ name: 'in', type: 'flow' }];
+  const isVideoSkill = String(s.id || '').startsWith('video.');
+  const needsVideoIn = String(s.id || '').startsWith('video.editor.') || s.id === 'video.bind.building' || s.id === 'video.approve.save' || s.id === 'video.shoot.reshoot';
+  if (needsVideoIn) ins.push({ name: 'video', type: 'video', label: 'Video' });
   for (const p of s.params || []) {
-    const type = p.type === 'objects' ? 'objects' : p.type === 'number' ? 'number' : p.type === 'bool' ? 'bool' : p.type === 'color' ? 'color' : p.type === 'image' ? 'image' : 'text';
+    const type = p.type === 'objects' ? 'objects' : p.type === 'number' ? 'number' : p.type === 'bool' ? 'bool' : p.type === 'color' ? 'color' : p.type === 'image' ? 'image' : p.type === 'video' ? 'video' : 'text';
     const field = p.type === 'objects' ? 'text' : p.type === 'choice' || p.type === 'select' ? 'choice' : p.type === 'list' ? 'text' : p.type === 'bool' ? 'bool' : p.type === 'number' ? 'number' : p.type === 'color' ? 'color' : 'text';
     ins.push({ name: p.name, type, label: p.label || p.name, field, def: p.def ?? (p.type === 'objects' ? '' : undefined), options: p.options, min: p.min, max: p.max, step: p.step, objects: p.type === 'objects' });
   }
   const outs = [{ name: 'out', type: 'flow' }, { name: 'result', type: 'any', label: 'Result' }];
+  if (isVideoSkill) outs.push({ name: 'video', type: 'video', label: 'Video' });
   if (s.cat === 'render' || s.id.startsWith('render.') || s.id === 'dataset.enhance' || s.id === 'goal.run') outs.push({ name: 'image', type: 'image', label: 'Render' });
   if ((s.params || []).some(p => p.type === 'objects') || s.id === 'dataset.model') outs.push({ name: 'objects', type: 'objects', label: 'Objects' });
-  return { type: 'skill:' + s.id, skill: s.id, cat: s.cat, name: s.name, summary: s.summary, inputs: ins, outputs: outs,
+  const cat = processCategoryForSkill(s);
+  const group = processRoleOf({ cat, group: s.processGroup });
+  return { type: 'skill:' + s.id, skill: s.id, cat, group, name: s.name, summary: s.summary, inputs: ins, outputs: outs,
     async run(I, ctx) {
       const args = {};
       for (const p of s.params || []) {
@@ -130,7 +358,7 @@ function skillType(s) {
         if (p.type === 'objects') {
           if (Array.isArray(v)) { /* wired ids */ }
           else if (typeof v === 'string' && v.trim()) { const pr = parse('select ' + v, { vocab: ctx.K.vocab, isName: w => ctx.K.isName(w) }); v = resolveTargets(pr.clauses[0]?.target || null, pr.clauses[0], ctx).ids; }
-          else v = [...(window.rtaSceneAPI?.selectedIds || [])].length ? [...window.rtaSceneAPI.selectedIds] : ctx.memory.focus;
+          else v = (typeof window !== 'undefined' && window.rtaSceneAPI?.selectedIds?.length) ? [...window.rtaSceneAPI.selectedIds] : (ctx.memory?.own?.scenarioSpec?.targetIds || ctx.memory.focus);
         }
         if (p.type === 'number' && v !== '' && v != null) v = +evaluate(v, ctx.memory.allVariables());
         if (p.type === 'number' && (v === '' || v == null || Number.isNaN(v))) v = undefined;
@@ -138,8 +366,10 @@ function skillType(s) {
         if (v !== undefined) args[p.name] = v;
       }
       if (args.ids) args.targetLabel = args.targetLabel || `${args.ids.length} object${args.ids.length === 1 ? '' : 's'}`;
+      if (I.video?.draftId && !args.draftId) args.draftId = I.video.draftId;
       const r = await ctx.runSkill(s.id, args);
-      return { result: r, image: r.image ? { ...r.image, kind: 'render' } : null, objects: r.focus || args.ids || [], _report: r };
+      const vidOut = r.video || I.video || (ctx.memory?.own?.pendingVideo?.draftId && typeof window !== 'undefined' ? window.rtaVideoDrafts?.get(ctx.memory.own.pendingVideo.draftId) : ctx.memory?.own?.pendingVideo) || null;
+      return { result: r, image: r.image ? { ...r.image, kind: 'render' } : null, video: vidOut, objects: r.focus || args.ids || args.targetIds || [], _report: r };
     } };
 }
 
@@ -151,12 +381,190 @@ export function nodeTypeMap(skills) {
   return types;
 }
 
+function fitGroupBounds(graph, types) {
+  const alive = [];
+  for (const g of (graph.groups || [])) {
+    const members = (graph.nodes || []).filter(n => n.groupId === g.id);
+    if (!members.length) continue;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const n of members) {
+      const t = types.get(n.type);
+      const w = t?.wide ? 280 : 230;
+      const h = Math.max(160, 75 + ((t?.inputs?.length || 2) + (t?.outputs?.length || 1)) * 34);
+      x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
+      x1 = Math.max(x1, n.x + w); y1 = Math.max(y1, n.y + h);
+    }
+    g.x = Math.round(x0 - 22);
+    g.y = Math.round(y0 - 46);
+    g.w = Math.round((x1 - x0) + 44);
+    g.h = Math.round((y1 - y0) + 70);
+    alive.push(g);
+  }
+  graph.groups = alive;
+}
+
+function makeGraphNode(types, type, at, values = {}, groupId = null) {
+  const t = types.get(type);
+  if (!t) return null;
+  const v = {};
+  for (const p of t.inputs) if (p.field && p.def !== undefined) v[p.name] = p.def;
+  return { id: newId(), type, x: at.x, y: at.y, ...(groupId ? { groupId } : {}), values: { ...v, ...values } };
+}
+
+function wireGraphPorts(graph, types, from, to) {
+  const nFrom = graph.nodes.find(x => x.id === from[0]);
+  const nTo = graph.nodes.find(x => x.id === to[0]);
+  const a = nFrom && types.get(nFrom.type)?.outputs.find(p => p.name === from[1]);
+  const b = nTo && types.get(nTo.type)?.inputs.find(p => p.name === to[1]);
+  if (!a || !b || from[0] === to[0] || !compatible(a.type, b.type)) return false;
+  if (b.type !== 'flow') graph.wires = graph.wires.filter(w => !(w.to[0] === to[0] && w.to[1] === to[1]));
+  if (graph.wires.some(w => w.from[0] === from[0] && w.from[1] === from[1] && w.to[0] === to[0] && w.to[1] === to[1])) return false;
+  graph.wires.push({ from, to });
+  return true;
+}
+
+// Groups an arbitrary node graph into labeled Process Groups ending in one Video Output
+export function groupGraphByProcess(graph, types, { arrange = true, singleVideoOutput = true } = {}) {
+  if (!graph?.nodes?.length) return graph?.groups || [];
+  graph.groups = [];
+  graph.wires = graph.wires || [];
+  const grpByRole = new Map();
+  const byRole = new Map();
+  const getGrp = role => {
+    if (grpByRole.has(role)) return grpByRole.get(role);
+    const meta = PROCESS_GROUPS[role] || PROCESS_GROUPS.scenario;
+    const g = { id: 'grp_' + role + '_' + (uid++).toString(36), role, title: meta.title, icon: meta.icon, color: meta.color, x: 20, y: 20, w: 300, h: 240 };
+    grpByRole.set(role, g);
+    graph.groups.push(g);
+    return g;
+  };
+  for (const n of graph.nodes) {
+    const t = types.get(n.type);
+    const role = processRoleOf(t);
+    const g = getGrp(role);
+    n.groupId = g.id;
+    if (!byRole.has(role)) byRole.set(role, []);
+    byRole.get(role).push(n);
+  }
+  const orderedRoles = [...byRole.keys()].sort((a, b) => (PROCESS_GROUPS[a]?.order ?? 9) - (PROCESS_GROUPS[b]?.order ?? 9));
+  if (singleVideoOutput && !byRole.has('output') && orderedRoles.some(r => ['directing', 'shooting', 'editing', 'colorist', 'rendering'].includes(r))) {
+    const outG = getGrp('output');
+    const outNode = makeGraphNode(types, 'out.video', { x: 40 + orderedRoles.length * 360, y: 80 }, {}, outG.id);
+    if (outNode) {
+      graph.nodes.push(outNode);
+      byRole.set('output', [outNode]);
+      orderedRoles.push('output');
+    }
+  }
+  if (arrange) {
+    let colX = 40;
+    let prevTail = null;
+    let lastVideoOut = null;
+    for (const role of orderedRoles) {
+      const list = byRole.get(role) || [];
+      let maxW = 240;
+      let curY = 70;
+      for (const n of list) {
+        const t = types.get(n.type);
+        const w = t?.wide ? 290 : 240;
+        maxW = Math.max(maxW, w);
+        n.x = colX;
+        n.y = curY;
+        const estH = 120 + ((t?.inputs?.length || 2) + (t?.outputs?.length || 1)) * 34;
+        curY += estH + 28;
+        if (prevTail && !graph.wires.some(w2 => w2.to[0] === n.id && w2.to[1] === 'in')) {
+          wireGraphPorts(graph, types, [prevTail.id, 'out'], [n.id, 'in']);
+        }
+        if (lastVideoOut && t?.inputs?.some(p => p.name === 'video' && p.type === 'video') && !graph.wires.some(w2 => w2.to[0] === n.id && w2.to[1] === 'video')) {
+          wireGraphPorts(graph, types, [lastVideoOut.id, 'video'], [n.id, 'video']);
+        }
+        if (t?.outputs?.some(p => p.name === 'video' && p.type === 'video')) lastVideoOut = n;
+        prevTail = n;
+      }
+      colX += maxW + 90;
+    }
+  }
+  fitGroupBounds(graph, types);
+  return graph.groups;
+}
+
+// Builds the full 7-stage Cinema Production Pipeline grouped cleanly left-to-right ending in ONE out.video node
+export function buildCinemaPipelineGraph(types, { heroName = '' } = {}) {
+  const graph = { nodes: [], wires: [], groups: [], view: { x: 40, y: 40, k: 1 } };
+  const makeGrp = role => {
+    const meta = PROCESS_GROUPS[role] || PROCESS_GROUPS.scenario;
+    const g = { id: 'grp_' + role + '_' + (uid++).toString(36), role, title: meta.title, icon: meta.icon, color: meta.color, x: 20, y: 20, w: 300, h: 240 };
+    graph.groups.push(g);
+    return g;
+  };
+  const put = (type, at, values, grp) => {
+    const n = makeGraphNode(types, type, at, values, grp.id);
+    if (n) graph.nodes.push(n);
+    return n;
+  };
+
+  const gScen = makeGrp('scenario');
+  const gDir  = makeGrp('directing');
+  const gSht  = makeGrp('shooting');
+  const gEdit = makeGrp('editing');
+  const gCol  = makeGrp('colorist');
+  const gRen  = makeGrp('rendering');
+  const gOut  = makeGrp('output');
+
+  const nScen = put('scenario', { x: 40, y: 80 }, {
+    title: heroName ? `${heroName} Commercial` : 'Architectural Commercial',
+    subject: heroName || '',
+    story: '4-cut commercial trailer: Wide aerial -> low push-in -> telephoto bokeh rack focus -> crane reveal.',
+    timeOfDay: 'golden',
+    mood: 'Commercial Trailer',
+    duration: 12,
+  }, gScen);
+
+  const nCam  = put('skill:camera.create', { x: 390, y: 70 }, { focal: 35, aspect: '16:9', fstop: 1.8 }, gDir);
+  const nDof  = put('skill:camera.dof', { x: 390, y: 310 }, { enabled: true, fstop: 1.8 }, gDir);
+  const nGrd  = put('cinema.sightline', { x: 390, y: 520 }, { clearance: 2.0, minGroundY: 1.2, enabled: true }, gDir);
+
+  const nSht  = put('skill:video.shoot.trailer', { x: 710, y: 70 }, { duration: 12, resolution: '1080p', aspect: '16:9', fps: 30, fstop: 1.8, lut: 'tealOrange', samplesPerFrame: 4 }, gSht);
+  const nRack = put('skill:video.shoot.rackfocus', { x: 710, y: 460 }, { focusDistStart: 6, focusDistEnd: 28, fstop: 1.8, focal: 85, duration: 6 }, gSht);
+
+  const nVfx  = put('skill:video.editor.effects', { x: 1050, y: 70 }, { vignette: true, grain: false, glow: false, titleText: heroName || 'Architectural Showcase', transition: 'fx_dissolve' }, gEdit);
+  const nSpd  = put('skill:video.editor.speed', { x: 1050, y: 360 }, { speed: 1, speedCurve: 'heroSlowMo' }, gEdit);
+  const nAud  = put('skill:video.editor.audio', { x: 1050, y: 570 }, { volume: 100, fadeIn: 0.5, fadeOut: 0.6, muted: false, eq: true }, gEdit);
+
+  const nCol  = put('cinema.color.wheels', { x: 1390, y: 70 }, { lut: 'tealOrange', exposure: 0.04, contrast: 1.15, saturation: 1.18, temp: 12, vignette: 0.2 }, gCol);
+
+  const nRenP = put('cinema.render.photoreal', { x: 1730, y: 70 }, { quality: 'photoreal', samplesPerFrame: 4, dof: true, fstop: 1.8, resolution: '1080p', fps: 30 }, gRen);
+  const nRenW = put('cinema.render.webcodecs', { x: 1730, y: 380 }, { width: 1920, height: 1080, fps: 30, bitrateMbps: 14, deterministic: true }, gRen);
+
+  const nOut  = put('out.video', { x: 2070, y: 70 }, {}, gOut);
+  const nBind = put('skill:video.bind.building', { x: 2070, y: 390 }, { heroLabel: heroName || '' }, gOut);
+
+  if (nScen && nCam) { wireGraphPorts(graph, types, [nScen.id, 'out'], [nCam.id, 'in']); wireGraphPorts(graph, types, [nScen.id, 'objects'], [nGrd.id, 'objects']); }
+  if (nCam && nDof) wireGraphPorts(graph, types, [nCam.id, 'out'], [nDof.id, 'in']);
+  if (nDof && nGrd) wireGraphPorts(graph, types, [nDof.id, 'out'], [nGrd.id, 'in']);
+  if (nGrd && nSht) { wireGraphPorts(graph, types, [nGrd.id, 'out'], [nSht.id, 'in']); if (nScen) wireGraphPorts(graph, types, [nScen.id, 'objects'], [nSht.id, 'targetIds']); }
+  if (nScen && nRack) wireGraphPorts(graph, types, [nScen.id, 'objects'], [nRack.id, 'targetIds']);
+  if (nSht && nVfx) { wireGraphPorts(graph, types, [nSht.id, 'out'], [nVfx.id, 'in']); wireGraphPorts(graph, types, [nSht.id, 'video'], [nVfx.id, 'video']); }
+  if (nVfx && nSpd) { wireGraphPorts(graph, types, [nVfx.id, 'out'], [nSpd.id, 'in']); wireGraphPorts(graph, types, [nVfx.id, 'video'], [nSpd.id, 'video']); }
+  if (nSpd && nAud) { wireGraphPorts(graph, types, [nSpd.id, 'out'], [nAud.id, 'in']); wireGraphPorts(graph, types, [nSpd.id, 'video'], [nAud.id, 'video']); }
+  if (nAud && nCol) { wireGraphPorts(graph, types, [nAud.id, 'out'], [nCol.id, 'in']); wireGraphPorts(graph, types, [nAud.id, 'video'], [nCol.id, 'video']); }
+  if (nCol && nRenP) wireGraphPorts(graph, types, [nCol.id, 'out'], [nRenP.id, 'in']);
+  if (nRenP && nRenW) wireGraphPorts(graph, types, [nRenP.id, 'out'], [nRenW.id, 'in']);
+  if (nCol && nRenW) wireGraphPorts(graph, types, [nCol.id, 'video'], [nRenW.id, 'video']);
+  if (nRenW && nOut) { wireGraphPorts(graph, types, [nRenW.id, 'out'], [nOut.id, 'in']); wireGraphPorts(graph, types, [nRenW.id, 'video'], [nOut.id, 'video']); }
+  if (nOut && nBind) { wireGraphPorts(graph, types, [nOut.id, 'out'], [nBind.id, 'in']); wireGraphPorts(graph, types, [nOut.id, 'video'], [nBind.id, 'video']); }
+  if (nScen && nOut) wireGraphPorts(graph, types, [nScen.id, 'objects'], [nOut.id, 'heroTarget']);
+
+  fitGroupBounds(graph, types);
+  return graph;
+}
+
 // ------------------------------------------------------------------ the editor
 export class NodeEditor {
   constructor(host, { skills, ctxFor, onChange, openImage }) {
     this.host = host; this.skills = skills; this.ctxFor = ctxFor; this.onChange = onChange; this.openImage = openImage;
     this.types = nodeTypeMap(skills);
-    this.graph = { nodes: [], wires: [], view: { x: 40, y: 40, k: 1 } };
+    this.graph = { nodes: [], wires: [], groups: [], view: { x: 40, y: 40, k: 1 } };
     this.sel = new Set(); this.outputs = new Map(); this.state = new Map(); this.running = false;
     this.build();
   }
@@ -173,19 +581,28 @@ export class NodeEditor {
             <button class="ag-btn" data-ne="fit" title="Show all nodes">Fit</button>
             <button class="ag-btn" data-ne="tidy" title="Line the nodes up in wire order">Tidy</button>
             <button class="ag-btn" data-ne="starter" title="A prompt, a render and its output">+ Starter</button>
+            <button class="ag-btn" data-ne="cinema" title="Build grouped Scenario → Directing → Shooting → Rendering → Editing → Colorist → Video Output pipeline">🎬 + Cinema Pipeline</button>
+            <button class="ag-btn" data-ne="group" title="Group and color-code every node by its production process">🗂 Group by Process</button>
             <button class="ag-btn danger" data-ne="clear" title="Remove every node">Clear</button>
             <span class="ag-ne-status" aria-live="polite"></span>
           </div>
           <div class="ag-ne-canvas" tabindex="0" aria-label="Node canvas: drag the background to move, wheel to zoom, Delete removes the chosen nodes">
             <svg class="ag-ne-wires"></svg>
-            <div class="ag-ne-layer"></div>
-            <div class="ag-ne-empty"><p>Drag nodes here from the left, or press <b>+ Starter</b>.<br>A chat answer’s <b>Open as nodes</b> lays out what it did.</p></div>
+            <div class="ag-ne-layer">
+              <div class="ag-ne-groups"></div>
+              <div class="ag-ne-nodes"></div>
+            </div>
+            <div class="ag-ne-empty"><p>Drag nodes here from the left, press <b>🎬 + Cinema Pipeline</b>, or press <b>+ Starter</b>.<br>A chat answer’s <b>Open as nodes</b> lays out its process groups automatically.</p></div>
           </div>
         </div>
         <aside class="ag-ne-info"><div class="ag-ne-info-b">Choose a node to see what it does.</div></aside>
       </div>`;
     this.$ = s => h.querySelector(s);
-    this.canvas = this.$('.ag-ne-canvas'); this.layer = this.$('.ag-ne-layer'); this.svg = this.$('.ag-ne-wires');
+    this.canvas = this.$('.ag-ne-canvas');
+    this.layer = this.$('.ag-ne-layer');
+    this.groupsLayer = this.$('.ag-ne-groups');
+    this.nodesLayer = this.$('.ag-ne-nodes');
+    this.svg = this.$('.ag-ne-wires');
     this.library();
     this.$('.ag-ne-find').addEventListener('input', () => this.library());
     h.querySelector('[data-ne="run"]').onclick = () => this.run();
@@ -193,7 +610,9 @@ export class NodeEditor {
     h.querySelector('[data-ne="fit"]').onclick = () => this.fit();
     h.querySelector('[data-ne="tidy"]').onclick = () => { this.tidy(); this.changed(); };
     h.querySelector('[data-ne="starter"]').onclick = () => this.starter();
-    h.querySelector('[data-ne="clear"]').onclick = () => { if (!this.graph.nodes.length || confirm('Remove every node of this template?')) { this.graph.nodes = []; this.graph.wires = []; this.outputs.clear(); this.state.clear(); this.render(); this.changed(); } };
+    h.querySelector('[data-ne="cinema"]').onclick = () => this.cinemaPipeline();
+    h.querySelector('[data-ne="group"]').onclick = () => { this.autoGroupByProcess({ arrange: true, singleVideoOutput: true }); this.changed(); this.flash('Grouped nodes by production process.'); };
+    h.querySelector('[data-ne="clear"]').onclick = () => { if (!this.graph.nodes.length || confirm('Remove every node of this template?')) { this.graph.nodes = []; this.graph.wires = []; this.graph.groups = []; this.outputs.clear(); this.state.clear(); this.render(); this.changed(); } };
     this.interactions();
   }
   library() {
@@ -204,7 +623,7 @@ export class NodeEditor {
     for (const t of this.types.values()) { if (q && !(t.name + ' ' + t.summary + ' ' + t.cat).toLowerCase().includes(q)) continue; if (!byCat.has(t.cat)) byCat.set(t.cat, []); byCat.get(t.cat).push(t); }
     for (const cid of [...byCat.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
       const c = CATEGORIES.find(x => x.id === cid) || { name: cid, color: '#94a3b8', icon: '•' };
-      const det = document.createElement('details'); det.className = 'ag-ne-cat'; det.open = !!q || ['prompts', 'output'].includes(cid);
+      const det = document.createElement('details'); det.className = 'ag-ne-cat'; det.open = !!q || ['scenario', 'directing', 'shooting', 'render', 'editing', 'colorist', 'prompts', 'output'].includes(cid);
       det.style.setProperty('--cat', c.color);
       det.innerHTML = `<summary><span class="ag-cat-dot">${esc(c.icon)}</span>${esc(c.name)} <small>${byCat.get(cid).length}</small></summary>`;
       for (const t of byCat.get(cid).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -229,21 +648,69 @@ export class NodeEditor {
 
   // ---------------------------------------------------------------- graph
   load(tpl) {
-    this.graph = { nodes: (tpl?.nodes || []).filter(n => this.types.has(n.type)), wires: tpl?.wires || [], view: tpl?.view || { x: 40, y: 40, k: 1 } };
+    this.graph = {
+      nodes: (tpl?.nodes || []).filter(n => this.types.has(n.type)),
+      wires: tpl?.wires || [],
+      groups: Array.isArray(tpl?.groups) ? tpl.groups.map(g => ({ ...g })) : [],
+      view: tpl?.view || { x: 40, y: 40, k: 1 },
+    };
     const ids = new Set(this.graph.nodes.map(n => n.id));
     this.graph.wires = this.graph.wires.filter(w => ids.has(w.from[0]) && ids.has(w.to[0]));
     this.outputs.clear(); this.state.clear(); this.sel.clear();
+    this.fitGroups();
     this.render();
   }
-  toJSON() { return { nodes: this.graph.nodes.map(n => ({ id: n.id, type: n.type, x: Math.round(n.x), y: Math.round(n.y), values: n.values })), wires: this.graph.wires, view: this.graph.view }; }
+  toJSON() {
+    return {
+      nodes: this.graph.nodes.map(n => ({ id: n.id, type: n.type, x: Math.round(n.x), y: Math.round(n.y), ...(n.groupId ? { groupId: n.groupId } : {}), values: n.values })),
+      wires: this.graph.wires,
+      groups: (this.graph.groups || []).map(g => ({ ...g })),
+      view: this.graph.view,
+    };
+  }
   changed() { this.onChange?.(this.toJSON()); }
-  addNode(type, at, values = {}) {
+  addNode(type, at, values = {}, groupId = null) {
     const t = this.types.get(type); if (!t) return null;
     const v = {}; for (const p of t.inputs) if (p.field && p.def !== undefined) v[p.name] = p.def;
-    const n = { id: newId(), type, x: at.x, y: at.y, values: { ...v, ...values } };
+    const n = { id: newId(), type, x: at.x, y: at.y, ...(groupId ? { groupId } : {}), values: { ...v, ...values } };
     this.graph.nodes.push(n); this.sel = new Set([n.id]);
+    this.fitGroups();
     this.render(); this.changed(); this.info(t, n);
     return n;
+  }
+  ensureGroup(role) {
+    const meta = PROCESS_GROUPS[role] || PROCESS_GROUPS.scenario;
+    this.graph.groups = this.graph.groups || [];
+    let g = this.graph.groups.find(x => x.role === role);
+    if (!g) {
+      g = { id: 'grp_' + role + '_' + (uid++).toString(36), role, title: meta.title, icon: meta.icon, color: meta.color, x: 20, y: 20, w: 300, h: 240 };
+      this.graph.groups.push(g);
+    }
+    return g;
+  }
+  fitGroups() {
+    if (!this.graph.groups?.length) return;
+    const els = this.nodesLayer ? [...this.nodesLayer.children] : [];
+    const alive = [];
+    for (const g of this.graph.groups) {
+      const members = this.graph.nodes.filter(n => n.groupId === g.id);
+      if (!members.length) continue;
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const n of members) {
+        const t = this.types.get(n.type);
+        const el = els.find(e => e.dataset.id === n.id);
+        const w = el?.offsetWidth || (t?.wide ? 280 : 230);
+        const h = el?.offsetHeight || Math.max(160, 75 + ((t?.inputs?.length || 2) + (t?.outputs?.length || 1)) * 34);
+        x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
+        x1 = Math.max(x1, n.x + w); y1 = Math.max(y1, n.y + h);
+      }
+      g.x = Math.round(x0 - 22);
+      g.y = Math.round(y0 - 46);
+      g.w = Math.round((x1 - x0) + 44);
+      g.h = Math.round((y1 - y0) + 70);
+      alive.push(g);
+    }
+    this.graph.groups = alive;
   }
   connect(from, to) {
     const a = this.nodeT(from[0])?.outputs.find(p => p.name === from[1]), b = this.nodeT(to[0])?.inputs.find(p => p.name === to[1]);
@@ -263,28 +730,68 @@ export class NodeEditor {
     this.graph.nodes = this.graph.nodes.filter(n => !s.has(n.id));
     this.graph.wires = this.graph.wires.filter(w => !s.has(w.from[0]) && !s.has(w.to[0]));
     for (const id of s) { this.outputs.delete(id); this.state.delete(id); }
+    this.fitGroups();
     this.sel.clear(); this.render(); this.changed();
   }
-  // a plan from the chat (the skills a message ran) as nodes in a chain, ending in its output
+  // Organizes all nodes into visual Process Groups (Scenario -> Directing -> Shooting -> Rendering -> Editing -> Colorist -> Video Output)
+  autoGroupByProcess(opts = {}) {
+    const res = groupGraphByProcess(this.graph, this.types, opts);
+    this.fitGroups();
+    this.render();
+    this.fitGroups();
+    this.renderGroups();
+    this.drawWires();
+    this.fit();
+    return res;
+  }
+  // Complete Cinema Production Pipeline preset grouped by process with ONE unified Video Output node
+  cinemaPipeline(opts = {}) {
+    const g = buildCinemaPipelineGraph(this.types, opts);
+    this.graph = g;
+    this.outputs.clear();
+    this.state.clear();
+    this.sel.clear();
+    this.fitGroups();
+    this.render();
+    this.fitGroups();
+    this.renderGroups();
+    this.changed();
+    this.fit();
+    return this.graph;
+  }
+  // a plan from the chat (the skills a message ran) as grouped nodes in a chain, ending in one Video Output (or Render/Result)
   fromSteps(steps) {
-    const y0 = Math.max(40, ...this.graph.nodes.map(n => n.y + 260)) + (this.graph.nodes.length ? 40 : 0);
-    let prev = null, x = 40, lastImg = null;
+    const y0 = Math.max(80, ...this.graph.nodes.map(n => n.y + 280)) + (this.graph.nodes.length ? 50 : 0);
+    let prev = null, x = 40, lastImg = null, lastVid = null;
     const made = [];
     for (const st of steps) {
       const t = this.types.get('skill:' + st.skill); if (!t) continue;
+      const role = processRoleOf(t);
+      const grp = this.ensureGroup(role);
       const vals = {};
       for (const p of t.inputs) if (p.field && st.args?.[p.name] !== undefined) vals[p.name] = Array.isArray(st.args[p.name]) && p.objects ? (st.args.targetLabel && !/^\d+ objects?$/.test(st.args.targetLabel) ? st.args.targetLabel.replace(/\s*\(.*$/, '') : '') : st.args[p.name];
-      const n = this.addNode(t.type, { x, y: y0 }, vals); made.push(n);
+      const n = this.addNode(t.type, { x, y: y0 }, vals, grp.id); made.push(n);
       if (prev) this.connect([prev.id, 'out'], [n.id, 'in']);
+      if (lastVid && t.inputs.some(p => p.name === 'video' && p.type === 'video')) this.connect([lastVid.id, 'video'], [n.id, 'video']);
       if (t.outputs.some(o => o.name === 'image')) lastImg = n;
-      prev = n; x += 300;
+      if (t.outputs.some(o => o.name === 'video')) lastVid = n;
+      prev = n; x += 310;
     }
     if (prev) {
-      const out = this.addNode(lastImg ? 'out.render' : 'out.result', { x, y: y0 });
+      const outG = this.ensureGroup('output');
+      const outType = lastVid ? 'out.video' : (lastImg ? 'out.render' : 'out.result');
+      const out = this.addNode(outType, { x, y: y0 }, {}, outG.id);
       this.connect([prev.id, 'out'], [out.id, 'in']);
-      if (lastImg) this.connect([lastImg.id, 'image'], [out.id, 'image']); else this.connect([prev.id, 'result'], [out.id, 'value']);
+      if (lastVid) this.connect([lastVid.id, 'video'], [out.id, 'video']);
+      else if (lastImg) this.connect([lastImg.id, 'image'], [out.id, 'image']);
+      else this.connect([prev.id, 'result'], [out.id, 'value']);
     }
-    this.render(); this.changed(); this.fit();
+    this.fitGroups();
+    this.render();
+    this.fitGroups();
+    this.renderGroups();
+    this.changed();
+    this.fit();
     return made.length;
   }
   starter() {
@@ -301,7 +808,8 @@ export class NodeEditor {
     const d = id => { if (depth.has(id)) return depth.get(id); depth.set(id, 0); const ins = this.graph.wires.filter(w => w.to[0] === id); const v = ins.length ? 1 + Math.max(...ins.map(w => d(w.from[0]))) : 0; depth.set(id, v); return v; };
     const cols = new Map();
     for (const n of ns) { const k = d(n.id); if (!cols.has(k)) cols.set(k, []); cols.get(k).push(n); }
-    for (const [k, list] of cols) list.forEach((n, i) => { n.x = 40 + k * 310; n.y = 40 + i * 240; });
+    for (const [k, list] of cols) list.forEach((n, i) => { n.x = 40 + k * 320; n.y = 70 + i * 250; });
+    this.fitGroups();
     this.render(); this.fit();
   }
 
@@ -310,17 +818,31 @@ export class NodeEditor {
   applyView() { const v = this.graph.view; this.layer.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`; this.drawWires(); this.canvas.style.setProperty('--grid', `${24 * v.k}px`); this.canvas.style.backgroundPosition = `${v.x}px ${v.y}px`; }
   fit() {
     const ns = this.graph.nodes; if (!ns.length) { this.graph.view = { x: 40, y: 40, k: 1 }; this.applyView(); return; }
-    const els = [...this.layer.children];
+    const els = [...this.nodesLayer.children];
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (const n of ns) { const el = els.find(e => e.dataset.id === n.id); const w = el?.offsetWidth || 220, h = el?.offsetHeight || 140; x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + w); y1 = Math.max(y1, n.y + h); }
-    const r = this.canvas.getBoundingClientRect(), k = Math.max(0.25, Math.min(1.2, Math.min((r.width - 60) / (x1 - x0 || 1), (r.height - 60) / (y1 - y0 || 1))));
+    for (const n of ns) { const el = els.find(e => e.dataset.id === n.id); const w = el?.offsetWidth || 240, h = el?.offsetHeight || 160; x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + w); y1 = Math.max(y1, n.y + h); }
+    for (const g of (this.graph.groups || [])) { x0 = Math.min(x0, g.x); y0 = Math.min(y0, g.y); x1 = Math.max(x1, g.x + g.w); y1 = Math.max(y1, g.y + g.h); }
+    const r = this.canvas.getBoundingClientRect(), k = Math.max(0.18, Math.min(1.2, Math.min((r.width - 60) / (x1 - x0 || 1), (r.height - 60) / (y1 - y0 || 1))));
     this.graph.view = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
     this.applyView();
   }
+  renderGroups() {
+    if (!this.groupsLayer) return;
+    this.groupsLayer.replaceChildren();
+    for (const g of (this.graph.groups || [])) {
+      const el = document.createElement('div');
+      el.className = 'ag-group';
+      el.dataset.gid = g.id;
+      el.style.cssText = `left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;--grp:${g.color || '#6366f1'}`;
+      el.innerHTML = `<div class="ag-group-h" data-gdrag="${esc(g.id)}"><span>${esc(g.icon || '▣')}</span><b>${esc(g.title || g.role)}</b></div>`;
+      this.groupsLayer.append(el);
+    }
+  }
   render() {
-    this.layer.replaceChildren();
+    this.renderGroups();
+    this.nodesLayer.replaceChildren();
     this.$('.ag-ne-empty').hidden = this.graph.nodes.length > 0;
-    for (const n of this.graph.nodes) this.layer.append(this.nodeEl(n));
+    for (const n of this.graph.nodes) this.nodesLayer.append(this.nodeEl(n));
     this.applyView();
   }
   nodeEl(n) {
@@ -354,7 +876,7 @@ export class NodeEditor {
     const view = document.createElement('div'); view.className = 'ag-node-view'; body.append(view);
     this.showOutput(n, el);
     el.querySelector('.ag-node-x').onclick = e => { e.stopPropagation(); this.removeNodes([n.id]); };
-    el.addEventListener('pointerdown', e => { if (e.target.closest('input,select,textarea,button,.ag-port')) return; if (!e.shiftKey && !this.sel.has(n.id)) this.sel = new Set([n.id]); else if (e.shiftKey) this.sel.has(n.id) ? this.sel.delete(n.id) : this.sel.add(n.id); this.layer.querySelectorAll('.ag-node').forEach(x => x.classList.toggle('sel', this.sel.has(x.dataset.id))); this.info(t, n); });
+    el.addEventListener('pointerdown', e => { if (e.target.closest('input,select,textarea,button,.ag-port,video')) return; if (!e.shiftKey && !this.sel.has(n.id)) this.sel = new Set([n.id]); else if (e.shiftKey) this.sel.has(n.id) ? this.sel.delete(n.id) : this.sel.add(n.id); this.nodesLayer.querySelectorAll('.ag-node').forEach(x => x.classList.toggle('sel', this.sel.has(x.dataset.id))); this.info(t, n); });
     return el;
   }
   field(n, p) {
@@ -370,7 +892,7 @@ export class NodeEditor {
     f.addEventListener('keydown', e => e.stopPropagation());
     return f;
   }
-  showOutput(n, el = this.layer.querySelector(`.ag-node[data-id="${n.id}"]`)) {
+  showOutput(n, el = this.nodesLayer.querySelector(`.ag-node[data-id="${n.id}"]`)) {
     if (!el) return;
     const t = this.types.get(n.type), o = this.outputs.get(n.id), st = this.state.get(n.id), view = el.querySelector('.ag-node-view');
     el.dataset.state = st?.state || '';
@@ -382,11 +904,47 @@ export class NodeEditor {
     if (!o) return;
     if (o._note) view.insertAdjacentHTML('beforeend', `<p class="ag-muted">${esc(o._note)}</p>`);
     const show = t.output ? o._show : null;
+    if (t.type === 'out.video' || show?._isVideoOutput) { this.videoOutputView(view, show || o.video); return; }
     if (t.type === 'out.render' || (show && (show.data || show.passes))) { this.thumb(view, show); return; }
     if (t.type === 'out.result') { view.append(resultView(show)); return; }
     if (t.type === 'out.value' || t.type === 'out.text') { view.innerHTML = `<pre class="ag-val">${esc(valueText(show))}</pre>`; return; }
     if (o._report?.text && !t.output) view.insertAdjacentHTML('beforeend', `<p class="ag-node-rep">${esc(o._report.text).slice(0, 220)}</p>`);
     if (o.image && !t.output) this.thumb(view, o.image, true);
+  }
+  videoOutputView(view, vid) {
+    if (!vid || (!vid.url && !vid.blob)) {
+      view.innerHTML = '<p class="ag-muted">No final video rendered yet. Connect Shooting/Editing/Rendering and press ▶ Run.</p>';
+      return;
+    }
+    let src = vid.url || '';
+    if (!src && vid.blob && typeof URL !== 'undefined' && URL.createObjectURL) src = URL.createObjectURL(vid.blob);
+    const card = document.createElement('div');
+    card.className = 'ag-vid-node';
+    card.innerHTML = `
+      ${src ? `<video controls playsinline preload="metadata" src="${esc(src)}"></video>` : '<div class="ag-muted">Video blob ready</div>'}
+      <div class="ag-vid-meta">${esc(vid.label || 'Final Video')} · ${vid.width || 1280}×${vid.height || 720} @ ${vid.fps || 30}fps · ${Number(vid.duration || 0).toFixed(1)}s</div>
+      <div class="ag-vid-acts">
+        <button type="button" class="ag-btn primary" data-vsave="pc">Save to PC</button>
+        <button type="button" class="ag-btn" data-vsave="system">System</button>
+        <button type="button" class="ag-btn" data-vsave="content">Content (HTML)</button>
+        <button type="button" class="ag-btn" data-vsave="loading">Loading</button>
+      </div>`;
+    card.querySelectorAll('[data-vsave]').forEach(btn => {
+      btn.onclick = async e => {
+        e.stopPropagation();
+        const dest = btn.dataset.vsave;
+        btn.disabled = true;
+        try {
+          const r = await this.ctxFor().runSkill('video.approve.save', { destination: dest, draftId: vid.draftId });
+          this.flash(r?.text || `Saved (${dest})`);
+        } catch (err) {
+          this.flash(err?.message || 'Save failed');
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
+    view.append(card);
   }
   thumb(view, img, small = false) {
     if (!img) { view.innerHTML = '<p class="ag-muted">No picture yet.</p>'; return; }
@@ -404,7 +962,7 @@ export class NodeEditor {
   drawWires(temp = null) {
     const svg = this.svg, v = this.graph.view, cr = this.canvas.getBoundingClientRect();
     const pos = (id, port, dir) => {
-      const el = this.layer.querySelector(`.ag-node[data-id="${id}"] .ag-port[data-dir="${dir}"][data-port="${port}"]`);
+      const el = this.nodesLayer.querySelector(`.ag-node[data-id="${id}"] .ag-port[data-dir="${dir}"][data-port="${port}"]`);
       if (!el) { const n = this.graph.nodes.find(x => x.id === id); return n ? { x: n.x * v.k + v.x, y: n.y * v.k + v.y } : { x: 0, y: 0 }; }
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2 - cr.left, y: r.top + r.height / 2 - cr.top };
@@ -431,18 +989,28 @@ export class NodeEditor {
         e.preventDefault(); e.stopPropagation();
         const nid = port.closest('.ag-node').dataset.id, dir = port.dataset.dir, name = port.dataset.port;
         if (dir === 'in') {
-          // pick an existing wire up from its input
           const w = this.graph.wires.find(x => x.to[0] === nid && x.to[1] === name);
           if (!w) return;
           this.graph.wires.splice(this.graph.wires.indexOf(w), 1);
           drag = { kind: 'wire', from: w.from, type: this.nodeT(w.from[0]).outputs.find(p => p.name === w.from[1]).type };
           this.render();
         } else drag = { kind: 'wire', from: [nid, name], type: port.dataset.type };
-        const r = this.layer.querySelector(`.ag-node[data-id="${drag.from[0]}"] .ag-port[data-dir="out"][data-port="${drag.from[1]}"]`).getBoundingClientRect(), cr = cv.getBoundingClientRect();
+        const r = this.nodesLayer.querySelector(`.ag-node[data-id="${drag.from[0]}"] .ag-port[data-dir="out"][data-port="${drag.from[1]}"]`).getBoundingClientRect(), cr = cv.getBoundingClientRect();
         drag.a = { x: r.left + r.width / 2 - cr.left, y: r.top + r.height / 2 - cr.top };
         cv.setPointerCapture(e.pointerId);
         cv.classList.add('wiring'); cv.dataset.wiring = drag.type;
         return;
+      }
+      const gHead = e.target.closest('[data-gdrag]');
+      if (gHead) {
+        const gid = gHead.dataset.gdrag;
+        const g = (this.graph.groups || []).find(x => x.id === gid);
+        if (g) {
+          const members = this.graph.nodes.filter(n => n.groupId === gid);
+          drag = { kind: 'moveGroup', g, gx: g.x, gy: g.y, x: e.clientX, y: e.clientY, start: members.map(n => [n, n.x, n.y]) };
+          cv.setPointerCapture(e.pointerId);
+          return;
+        }
       }
       const head = e.target.closest('[data-drag]');
       if (head && !e.target.closest('button')) {
@@ -460,7 +1028,15 @@ export class NodeEditor {
     cv.addEventListener('pointermove', e => {
       if (!drag) return;
       if (drag.kind === 'pan') { drag.moved = drag.moved || Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3; this.graph.view.x = drag.vx + e.clientX - drag.x; this.graph.view.y = drag.vy + e.clientY - drag.y; this.applyView(); }
-      else if (drag.kind === 'move') { const k = this.graph.view.k; for (const [n, x, y] of drag.start) { n.x = x + (e.clientX - drag.x) / k; n.y = y + (e.clientY - drag.y) / k; const el = this.layer.querySelector(`.ag-node[data-id="${n.id}"]`); if (el) { el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; } } this.drawWires(); }
+      else if (drag.kind === 'moveGroup') {
+        const k = this.graph.view.k, dx = (e.clientX - drag.x) / k, dy = (e.clientY - drag.y) / k;
+        drag.g.x = drag.gx + dx; drag.g.y = drag.gy + dy;
+        const gel = this.groupsLayer?.querySelector(`.ag-group[data-gid="${drag.g.id}"]`);
+        if (gel) { gel.style.left = drag.g.x + 'px'; gel.style.top = drag.g.y + 'px'; }
+        for (const [n, x, y] of drag.start) { n.x = x + dx; n.y = y + dy; const el = this.nodesLayer.querySelector(`.ag-node[data-id="${n.id}"]`); if (el) { el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; } }
+        this.drawWires();
+      }
+      else if (drag.kind === 'move') { const k = this.graph.view.k; for (const [n, x, y] of drag.start) { n.x = x + (e.clientX - drag.x) / k; n.y = y + (e.clientY - drag.y) / k; const el = this.nodesLayer.querySelector(`.ag-node[data-id="${n.id}"]`); if (el) { el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; } } this.fitGroups(); this.renderGroups(); this.drawWires(); }
       else if (drag.kind === 'wire') { const cr = cv.getBoundingClientRect(); this.drawWires({ a: drag.a, b: { x: e.clientX - cr.left, y: e.clientY - cr.top }, type: drag.type }); }
     });
     const end = e => {
@@ -471,8 +1047,8 @@ export class NodeEditor {
         const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.ag-port[data-dir="in"]');
         if (el) { const ok = this.connect(d.from, [el.closest('.ag-node').dataset.id, el.dataset.port]); if (!ok) this.flash('Those two do not fit together.'); }
         this.render(); this.changed();
-      } else if (d.kind === 'move') this.changed();
-      else if (d.kind === 'pan') { if (!d.moved) { this.sel.clear(); this.layer.querySelectorAll('.ag-node.sel').forEach(x => x.classList.remove('sel')); } this.changed(); }
+      } else if (d.kind === 'move' || d.kind === 'moveGroup') { this.fitGroups(); this.renderGroups(); this.drawWires(); this.changed(); }
+      else if (d.kind === 'pan') { if (!d.moved) { this.sel.clear(); this.nodesLayer.querySelectorAll('.ag-node.sel').forEach(x => x.classList.remove('sel')); } this.changed(); }
     };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
     cv.addEventListener('wheel', e => {

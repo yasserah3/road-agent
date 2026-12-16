@@ -548,30 +548,39 @@ async function shootTrajectory(ctx, {
 
 async function executeShootSpec(ctx, spec = {}) {
   ensure3DTab();
+  const scen = ctx?.memory?.own?.scenarioSpec || {};
+  const rprof = ctx?.memory?.own?.renderProfile || {};
   const s = {
     kind: 'hero',
-    duration: 9,
-    resolution: '720p',
+    duration: scen.duration || 9,
+    resolution: rprof.resolution || '720p',
     aspect: '16:9',
-    fps: 30,
+    fps: rprof.fps || 30,
     focal: null,
     azimuthDeg: 18,
     elevMul: 1,
     distMul: 1,
     sweepDeg: 360,
     camName: null,
-    targetIds: [],
-    heroLabel: '',
-    timeOfDay: null,
+    targetIds: Array.isArray(scen.targetIds) ? scen.targetIds : [],
+    heroLabel: scen.heroLabel || '',
+    timeOfDay: scen.timeOfDay || null,
     postPipeline: null,
-    dof: false,
-    fstop: 2.8,
+    dof: !!rprof.dof,
+    fstop: rprof.fstop || 2.8,
     focusDistStart: null,
     focusDistEnd: null,
-    samplesPerFrame: 1,
-    quality: 'standard',
+    samplesPerFrame: rprof.samplesPerFrame || 1,
+    quality: rprof.quality || 'standard',
     ...spec,
   };
+  if ((!s.targetIds || !s.targetIds.length) && Array.isArray(scen.targetIds) && scen.targetIds.length) s.targetIds = scen.targetIds;
+  if (!s.heroLabel && scen.heroLabel) s.heroLabel = scen.heroLabel;
+  if (!s.timeOfDay && scen.timeOfDay) s.timeOfDay = scen.timeOfDay;
+  if ((!spec.samplesPerFrame || spec.samplesPerFrame <= 1) && rprof.samplesPerFrame > 1) {
+    s.samplesPerFrame = rprof.samplesPerFrame;
+    s.quality = rprof.quality || 'photoreal';
+  }
   const metrics = metricsForTargets(ctx, s.targetIds);
   const aspRatio = (CINEMA_ASPECTS[s.aspect] || CINEMA_ASPECTS['16:9']).ratio;
   const effRadius = Math.max(6, metrics.radius * (s.distMul || 1));
@@ -1331,9 +1340,16 @@ export const cinemaVideoSkills = [
     id: 'video.shoot.hero', name: 'Shoot cinematic hero video focused on a building/object', cat: 'video', anyAct: true,
     acts: ['record', 'capture', 'create', 'make', 'take', 'shoot'],
     summary: 'Full Director + Colorist + Editor hero showcase: shoots a 3-beat cinematic sequence (low push-in → sculpted 115° arc → crane reveal) focused on a building with optional lighting, raycast sightline avoidance, DoF bokeh, photoreal supersampling, color LUT, speed ramp, and lower-third title.',
+    processGroup: 'shooting',
     params: [
-      { name: 'duration', type: 'number', label: 'Duration (sec)', def: 9 },
+      { name: 'targetIds', type: 'objects', label: 'Hero building' },
+      { name: 'duration', type: 'number', label: 'Duration (sec)', def: 9, min: 2, max: 60 },
       { name: 'resolution', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
+      { name: 'aspect', type: 'choice', options: ['16:9', '21:9', '9:16', '4:3', '1:1'], def: '16:9', label: 'Aspect' },
+      { name: 'fps', type: 'number', label: 'FPS', def: 30, min: 12, max: 60 },
+      { name: 'focal', type: 'number', label: 'Lens (mm)', def: 36, min: 12, max: 200 },
+      { name: 'samplesPerFrame', type: 'number', label: 'Samples/Frame', def: 1, min: 1, max: 16 },
+      { name: 'lut', type: 'choice', options: ['', ...Object.keys(COLOR_GRADE_RECIPES)], def: 'tealOrange', label: 'Color LUT' },
     ],
     match(frame, ctx) {
       const t = lower(frame.text);
@@ -1451,8 +1467,20 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.shoot.trailer', name: 'Shoot & edit multi-cut commercial trailer', cat: 'video', anyAct: true,
+    processGroup: 'shooting',
     acts: ['record', 'capture', 'create', 'make', 'take', 'shoot', 'edit', 'produce'],
     summary: 'Full Director + Cinematographer + Editor pipeline: shoots 4 contrasting camera cuts around the hero building (Wide Aerial 24mm, Low Push-In 35mm, Telephoto 85mm Bokeh f/1.8 Rack Focus, Ascending Crane 28mm), assembles them in Video Editor with dissolves, color LUT, vignette & lower-third title, renders deterministically, and stages ONE finished trailer in chat for approval.',
+    params: [
+      { name: 'targetIds', type: 'objects', label: 'Hero building' },
+      { name: 'duration', type: 'number', label: 'Total duration (s)', def: 12, min: 4, max: 60 },
+      { name: 'resolution', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
+      { name: 'aspect', type: 'choice', options: ['16:9', '21:9', '9:16', '4:3', '1:1'], def: '16:9', label: 'Aspect' },
+      { name: 'fps', type: 'number', label: 'FPS', def: 30, min: 12, max: 60 },
+      { name: 'fstop', type: 'number', label: 'Aperture f-stop', def: 1.8, min: 1.0, max: 16, step: 0.1 },
+      { name: 'lut', type: 'choice', options: Object.keys(COLOR_GRADE_RECIPES), def: 'tealOrange', label: 'Trailer LUT' },
+      { name: 'titleText', type: 'text', label: 'Lower-third title', def: '' },
+      { name: 'samplesPerFrame', type: 'number', label: 'Samples/Frame', def: 1, min: 1, max: 16 },
+    ],
     match(frame, ctx) {
       const t = lower(frame.text);
       const whole = Array.isArray(ctx?.clauses) && ctx.clauses.length ? lower(ctx.clauses.map(c => c.text).join(' ')) : t;
@@ -1494,42 +1522,53 @@ export const cinemaVideoSkills = [
       if (!ve?.assembleSequence || !ve?.renderTimelineBlob || !ve?.importBlob) {
         return { ok: false, text: 'Video Editor is not ready for multi-cut trailer assembly.' };
       }
-      if (args.timeOfDay) applyAtmosphereBeforeShoot(args.timeOfDay);
-      const metrics = metricsForTargets(ctx, args.targetIds || []);
+      const scen = ctx?.memory?.own?.scenarioSpec || {};
+      const rprof = ctx?.memory?.own?.renderProfile || {};
+      const effIds = (args.targetIds?.length ? args.targetIds : scen.targetIds) || [];
+      const effLabel = args.heroLabel || scen.heroLabel || '';
+      const effTime = args.timeOfDay || scen.timeOfDay || null;
+      const effRes = args.resolution || rprof.resolution || '720p';
+      const effSamples = Math.max(1, Number(args.samplesPerFrame) || Number(rprof.samplesPerFrame) || 1);
+      const effQuality = effSamples > 1 ? 'photoreal' : (args.quality || rprof.quality || 'standard');
+      const effFpsVal = Number(args.fps) || Number(rprof.fps) || 30;
+      const effDur = Number(args.duration) || Number(scen.duration) || 12;
+
+      if (effTime) applyAtmosphereBeforeShoot(effTime);
+      const metrics = metricsForTargets(ctx, effIds);
       const aspRatio = (CINEMA_ASPECTS[args.aspect || '16:9'] || CINEMA_ASPECTS['16:9']).ratio;
       const beats = planTrailerShots(metrics, {
-        totalDuration: Number(args.duration) || 12,
+        totalDuration: effDur,
         azimuthDeg: args.azimuthDeg ?? 20,
         aspect: aspRatio,
-        fstop: args.fstop || 1.8,
-        heroLabel: args.heroLabel || '',
+        fstop: args.fstop || rprof.fstop || 1.8,
+        heroLabel: effLabel,
       });
 
       const recordedAssets = [];
       let totalAdjusted = 0;
-      const { width, height } = resolutionFor(args.resolution || '720p', args.aspect || '16:9');
-      const effFps = Math.max(12, Math.min(60, Number(args.fps) || 30));
+      const { width, height } = resolutionFor(effRes, args.aspect || '16:9');
+      const effFps = Math.max(12, Math.min(60, effFpsVal));
 
       for (let i = 0; i < beats.length; i++) {
         const beat = beats[i];
         const { out, occ } = await recordTrajectoryRaw(ctx, {
           label: beat.name,
           pathPlan: beat.pathPlan,
-          resolution: args.resolution || '720p',
+          resolution: effRes,
           aspect: args.aspect || '16:9',
           fps: effFps,
           dof: !!beat.dof,
           fstop: beat.fstop || 1.8,
           focusDistStart: beat.focusDistStart ?? null,
           focusDistEnd: beat.focusDistEnd ?? null,
-          samplesPerFrame: args.samplesPerFrame || 1,
-          quality: args.quality || 'standard',
-          heroIds: args.targetIds || [],
+          samplesPerFrame: effSamples,
+          quality: effQuality,
+          heroIds: effIds,
           progressPrefix: `Cut ${i + 1}/${beats.length}: ${beat.name}`,
         });
         totalAdjusted += occ.adjustedCount || 0;
         const asset = await ve.importBlob({
-          name: `${args.heroLabel ? args.heroLabel + ' · ' : ''}${beat.name}`,
+          name: `${effLabel ? effLabel + ' · ' : ''}${beat.name}`,
           kind: 'video',
           mime: out.mime || 'video/webm',
           width: out.width || width,
@@ -1546,14 +1585,14 @@ export const cinemaVideoSkills = [
         });
       }
 
-      const tlName = args.heroLabel ? `${args.heroLabel} Trailer` : 'Commercial Trailer';
+      const tlName = effLabel ? `${effLabel} Trailer` : 'Commercial Trailer';
       ve.assembleSequence({
         name: tlName,
         width,
         height,
         fps: effFps,
         lut: args.lut || 'tealOrange',
-        titleText: args.titleText || args.heroLabel || 'Architectural Showcase',
+        titleText: args.titleText || effLabel || scen.title || 'Architectural Showcase',
         titleSubtitle: '4-Cut Commercial Showcase',
         clips: recordedAssets.map((r, idx) => ({
           mediaId: r.asset?.id,
@@ -1568,16 +1607,16 @@ export const cinemaVideoSkills = [
 
       const shootSpec = {
         kind: 'trailer',
-        duration: Number(args.duration) || 12,
-        resolution: args.resolution || '720p',
+        duration: effDur,
+        resolution: effRes,
         aspect: args.aspect || '16:9',
         fps: effFps,
-        targetIds: args.targetIds || [],
-        heroLabel: args.heroLabel || '',
+        targetIds: effIds,
+        heroLabel: effLabel,
         lut: args.lut || 'tealOrange',
-        timeOfDay: args.timeOfDay || null,
-        samplesPerFrame: args.samplesPerFrame || 1,
-        quality: args.quality || 'standard',
+        timeOfDay: effTime,
+        samplesPerFrame: effSamples,
+        quality: effQuality,
       };
 
       const gradeLabel = COLOR_GRADE_RECIPES[args.lut]?.label || args.lut || 'Teal & Orange';
@@ -1585,15 +1624,26 @@ export const cinemaVideoSkills = [
         ...beats.map((b, idx) => ({ what: `Cut ${idx + 1}`, from: '—', to: `${b.name} (${b.duration.toFixed(1)}s)` })),
         { what: 'Edit & Grade', from: '4 raw cuts', to: `${gradeLabel} LUT · Cross Dissolve & Dip-to-Black · Title "${shootSpec.heroLabel || 'Showcase'}"` },
       ];
-      const note = `Assembled 4-cut commercial trailer${args.heroLabel ? ` starring "${args.heroLabel}"` : ''}${totalAdjusted > 0 ? ` (${totalAdjusted} occluded waypoints steered clear)` : ''}.`;
+      const note = `Assembled 4-cut commercial trailer${effLabel ? ` starring "${effLabel}"` : ''}${totalAdjusted > 0 ? ` (${totalAdjusted} occluded waypoints steered clear)` : ''}.`;
       return renderEditorAndStage(ctx, ve, tlName, note, changes, shootSpec);
     },
   },
 
   {
     id: 'video.shoot.rackfocus', name: 'Shoot optical depth-of-field rack focus video', cat: 'video', anyAct: true,
+    processGroup: 'shooting',
     acts: ['record', 'capture', 'create', 'make', 'take', 'shoot'],
     summary: 'Shoots a telephoto shallow-depth-of-field (bokeh) video with smooth frame-by-frame rack focus pull from foreground to hero building.',
+    params: [
+      { name: 'targetIds', type: 'objects', label: 'Hero building' },
+      { name: 'focusDistStart', type: 'number', label: 'Focus start (m)', def: 6, min: 0.5, max: 300 },
+      { name: 'focusDistEnd', type: 'number', label: 'Focus end (m)', def: 28, min: 0.5, max: 300 },
+      { name: 'fstop', type: 'number', label: 'Aperture f-stop', def: 1.8, min: 1.0, max: 16, step: 0.1 },
+      { name: 'focal', type: 'number', label: 'Telephoto lens (mm)', def: 85, min: 24, max: 200 },
+      { name: 'duration', type: 'number', label: 'Duration (s)', def: 6, min: 2, max: 30 },
+      { name: 'resolution', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
+      { name: 'samplesPerFrame', type: 'number', label: 'Samples/Frame', def: 1, min: 1, max: 16 },
+    ],
     match(frame, ctx) {
       const t = lower(frame.text);
       const whole = Array.isArray(ctx?.clauses) && ctx.clauses.length ? lower(ctx.clauses.map(c => c.text).join(' ')) : t;
@@ -1647,8 +1697,14 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.bind.building', name: 'Bind showcase video to a building for HTML Export', cat: 'video', anyAct: true,
+    processGroup: 'output',
     acts: ['bind', 'attach', 'link', 'assign', 'connect', 'set'],
     summary: 'Binds a saved Content Video (or current draft video) to a specific 3D building so clicking that building in exported HTML reveals its Watch Video button.',
+    params: [
+      { name: 'targetIds', type: 'objects', label: 'Hero building' },
+      { name: 'heroLabel', type: 'text', label: 'Button label', def: '' },
+      { name: 'videoName', type: 'text', label: 'Content video name', def: '' },
+    ],
     match(frame, ctx) {
       const t = lower(frame.text);
       if (!/\b(bind|attach|link|connect|assign)\b/.test(t)) return null;
@@ -1910,8 +1966,17 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.editor.assemble', name: 'Assemble multi-clip showcase in Video Editor', cat: 'video', anyAct: true,
+    processGroup: 'editing',
     acts: ['assemble', 'create', 'make', 'compile', 'stitch', 'edit'],
     summary: 'Auto-assembles clips from the Video Editor Media Pool into a polished timeline with transitions, LUT grade, optional title overlay, and renders a chat preview.',
+    params: [
+      { name: 'template', type: 'choice', options: Object.keys(MONTAGE_TEMPLATES), def: 'commercial15', label: 'Montage preset' },
+      { name: 'lut', type: 'choice', options: Object.keys(COLOR_GRADE_RECIPES), def: 'tealOrange', label: 'Base LUT' },
+      { name: 'aspect', type: 'choice', options: ['16:9', '21:9', '9:16', '4:3', '1:1'], def: '16:9', label: 'Aspect' },
+      { name: 'res', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
+      { name: 'fps', type: 'number', label: 'FPS', def: 30, min: 12, max: 60 },
+      { name: 'titleText', type: 'text', label: 'Opening title', def: '' },
+    ],
     match(frame) {
       const t = lower(frame.text);
       if (!/\b(assemble|compile|stitch|combine|montage|reel|showcase edit)\b/.test(t) || !/\b(video|clip|clips|timeline|edit|reel|montage|footage)\b/.test(t)) return null;
@@ -1941,8 +2006,14 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.editor.cut_trim', name: 'Trim, split, delete or duplicate timeline clip', cat: 'video', anyAct: true,
+    processGroup: 'editing',
     acts: ['trim', 'split', 'delete', 'duplicate', 'decrease', 'edit', 'cut'],
     summary: 'Trims clip in/out points, splits a clip at a timestamp, ripple-deletes a clip, or duplicates a clip on the Video Editor timeline and re-renders preview.',
+    params: [
+      { name: 'op', type: 'choice', options: ['trim', 'split', 'duplicate', 'delete'], def: 'trim', label: 'Edit operation' },
+      { name: 'seconds', type: 'number', label: 'Seconds / Cut point', def: 2, min: 0.5, max: 60 },
+      { name: 'trimStart', type: 'bool', def: false, label: 'Trim start (in-point)' },
+    ],
     match(frame) {
       const t = lower(frame.text);
       if (/\bcamera\b/.test(t)) return null;
@@ -1990,36 +2061,43 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.editor.speed', name: 'Change video playback speed / slow-mo / timelapse', cat: 'video', anyAct: true,
+    processGroup: 'editing',
     acts: ['speed', 'increase', 'decrease', 'change', 'make', 'set'],
-    summary: 'Speeds up (timelapse 1.5x–4x) or slows down (slow motion 0.25x–0.75x) the video clip in the Video Editor and returns a fresh preview.',
-    params: [{ name: 'speed', type: 'number', label: 'Speed multiplier', def: 1.5 }],
+    summary: 'Speeds up (timelapse 1.5x–4x) or slows down (slow motion 0.25x–0.75x) or applies a heroSlowMo speed ramp curve in Video Editor.',
+    params: [
+      { name: 'speed', type: 'number', label: 'Speed multiplier', def: 1.5, min: 0.2, max: 8, step: 0.1 },
+      { name: 'speedCurve', type: 'choice', options: ['', 'heroSlowMo'], def: '', label: 'Speed curve' },
+    ],
     match(frame) {
       const t = lower(frame.text);
-      if (!/\b(speed|slow[- ]?mo|slow motion|timelapse|time[- ]?lapse|faster|slower|playback rate)\b/.test(t)) return null;
+      if (!/\b(speed|slow[- ]?mo|slow motion|timelapse|time[- ]?lapse|faster|slower|playback rate|speed ramp)\b/.test(t)) return null;
       if (/\b(viewport|walk|fps|3d view)\b/.test(t) && !/\b(video|clip|timeline|playback|it)\b/.test(t)) return null;
       const multM = /\b(\d+(?:\.\d+)?)\s*x\b/.exec(t) || /\bto\s+(\d+(?:\.\d+)?)\b/.exec(t);
       let speed = multM ? Number(multM[1]) : null;
       if (!speed) speed = /\b(slow[- ]?mo|slow motion|slower|half)\b/.test(t) ? 0.5 : /\b(timelapse|2x)\b/.test(t) ? 2.0 : 1.5;
-      return { score: 2.05, args: { speed: Math.max(0.2, Math.min(8, speed)) }, sure: true };
+      const speedCurve = /\bspeed ramp\b/.test(t) ? 'heroSlowMo' : '';
+      return { score: 2.05, args: { speed: Math.max(0.2, Math.min(8, speed)), speedCurve }, sure: true };
     },
     async run(args, ctx) {
       const { ve } = await ensureEditorLoaded(ctx);
-      const clip = ve.setClipSpeed(null, args.speed || 1.5);
+      const clip = ve.setClipSpeed(null, args.speed || 1.5, args.speedCurve || null);
       if (!clip) return { ok: false, text: 'No clip on the timeline to adjust speed.' };
-      return renderEditorAndStage(ctx, ve, `Speed ${clip.speed}×`, `Adjusted "${clip.name}" playback speed to ${clip.speed}× (new duration ${clip.duration}s).`, [{ what: 'Clip Speed', from: '1.0×', to: `${clip.speed}×` }]);
+      return renderEditorAndStage(ctx, ve, `Speed ${clip.speed}×`, `Adjusted "${clip.name}" playback speed to ${clip.speed}×${args.speedCurve ? ` (${args.speedCurve})` : ''} (new duration ${clip.duration}s).`, [{ what: 'Clip Speed', from: '1.0×', to: `${clip.speed}×` }]);
     },
   },
 
   {
     id: 'video.editor.grade', name: 'DaVinci color grade & LUTs in Video Editor', cat: 'color', anyAct: true,
+    processGroup: 'colorist',
     acts: ['grade', 'apply', 'set', 'change', 'make', 'warm', 'cool', 'brighten', 'darken', 'increase', 'decrease', 'reset'],
     summary: 'Applies DaVinci Resolve LUT looks (Teal & Orange, Golden Hour, ArchViz Warm, Kodak 2383, Film Noir, Moody Night, Cinema Cold) or exposure/contrast/saturation/temp/lift-gamma-gain adjustments to Video Editor clips.',
     params: [
-      { name: 'lut', type: 'choice', options: Object.keys(COLOR_GRADE_RECIPES), label: 'Color LUT' },
-      { name: 'exposure', type: 'number', label: 'Exposure' },
-      { name: 'contrast', type: 'number', label: 'Contrast' },
-      { name: 'saturation', type: 'number', label: 'Saturation' },
-      { name: 'temp', type: 'number', label: 'Temperature' },
+      { name: 'lut', type: 'choice', options: Object.keys(COLOR_GRADE_RECIPES), def: 'tealOrange', label: 'Color LUT' },
+      { name: 'exposure', type: 'number', label: 'Exposure', def: 0, min: -1, max: 1, step: 0.02 },
+      { name: 'contrast', type: 'number', label: 'Contrast', def: 1.0, min: 0.5, max: 2, step: 0.05 },
+      { name: 'saturation', type: 'number', label: 'Saturation', def: 1.0, min: 0, max: 2, step: 0.05 },
+      { name: 'temp', type: 'number', label: 'Temperature', def: 0, min: -50, max: 50, step: 2 },
+      { name: 'all', type: 'bool', def: true, label: 'Apply to all clips' },
     ],
     match(frame, ctx) {
       const t = lower(frame.text);
@@ -2046,6 +2124,10 @@ export const cinemaVideoSkills = [
       if (args.lut && COLOR_GRADE_RECIPES[args.lut]) {
         Object.assign(patch, COLOR_GRADE_RECIPES[args.lut]);
       }
+      if (args.exposure != null && args.exposure !== 0) patch.exposure = Number(args.exposure);
+      if (args.contrast != null && args.contrast !== 1) patch.contrast = Number(args.contrast);
+      if (args.saturation != null && args.saturation !== 1) patch.saturation = Number(args.saturation);
+      if (args.temp != null && args.temp !== 0) patch.temp = Number(args.temp);
       if (args.delta && Object.keys(args.delta).length) patch.delta = args.delta;
       const grade = ve.setClipGrade(null, patch);
       if (!grade) return { ok: false, text: 'No clip on the timeline to color grade.' };
@@ -2056,8 +2138,17 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.editor.effects', name: 'Add video VFX, titles & transitions', cat: 'video', anyAct: true,
+    processGroup: 'editing',
     acts: ['add', 'apply', 'enable', 'set', 'remove', 'clear'],
     summary: 'Adds or removes Video Editor VFX (vignette, film grain, soft glow, sharpen, blur, title overlay) or transitions (Cross Dissolve, Dip to Black, Slide Wipe, Zoom Cut).',
+    params: [
+      { name: 'vignette', type: 'bool', def: true, label: 'Cinema vignette' },
+      { name: 'grain', type: 'bool', def: false, label: 'Film grain' },
+      { name: 'glow', type: 'bool', def: false, label: 'Soft glow' },
+      { name: 'titleText', type: 'text', def: '', label: 'Lower-third title' },
+      { name: 'subtitle', type: 'text', def: 'Architectural Showcase', label: 'Subtitle' },
+      { name: 'transition', type: 'choice', options: ['', 'fx_dissolve', 'fx_dipblack', 'fx_slide', 'fx_zoom'], def: 'fx_dissolve', label: 'Transition' },
+    ],
     match(frame) {
       const t = lower(frame.text);
       if (/\b(render|photo|screenshot|still|image)\b/.test(t)) return null;
@@ -2085,8 +2176,15 @@ export const cinemaVideoSkills = [
         if (!res) return { ok: false, text: 'No active clip found.' };
         return renderEditorAndStage(ctx, ve, 'Cleaned Effects', 'Removed video effects from clip.');
       }
+      const fxList = [...(args.effects || [])];
+      if (!fxList.length) {
+        if (args.vignette) fxList.push({ id: 'fx_vignette', name: 'Cinema Vignette' });
+        if (args.grain) fxList.push({ id: 'fx_grain', name: 'Film Grain' });
+        if (args.glow) fxList.push({ id: 'fx_glow', name: 'Soft Glow' });
+        if (args.titleText) fxList.push({ id: 'fx_title', name: 'Title Overlay', cat: 'title', text: args.titleText, subtitle: args.subtitle || '' });
+      }
       const names = [];
-      for (const fx of (args.effects || [])) {
+      for (const fx of fxList) {
         ve.addClipEffect(null, fx);
         names.push(fx.text ? `Title "${fx.text}"` : fx.name);
       }
@@ -2094,14 +2192,21 @@ export const cinemaVideoSkills = [
         ve.setClipTransition(null, { transitionIn: args.transition, transitionOut: args.transition });
         names.push(`Transition ${args.transition}`);
       }
-      return renderEditorAndStage(ctx, ve, names.join(' + ') || 'VFX Edit', `Applied ${names.join(', ')} in Video Editor.`, [{ what: 'Effects', from: '—', to: names.join(', ') }]);
+      return renderEditorAndStage(ctx, ve, names.join(' + ') || 'VFX Edit', `Applied ${names.join(', ') || 'clip polish'} in Video Editor.`, [{ what: 'Effects', from: '—', to: names.join(', ') || 'Updated' }]);
     },
   },
 
   {
     id: 'video.editor.transform', name: 'Transform video aspect, resolution, crop & zoom', cat: 'video', anyAct: true,
+    processGroup: 'editing',
     acts: ['set', 'change', 'make', 'scale', 'rotate', 'crop', 'adjust'],
     summary: 'Updates timeline aspect/resolution (16:9, 9:16 vertical, 21:9, 4K, 1080p) or clip transform (scale/zoom, rotation, X/Y offset, opacity) in Video Editor.',
+    params: [
+      { name: 'aspect', type: 'choice', options: ['16:9', '21:9', '9:16', '4:3', '1:1'], def: '16:9', label: 'Aspect ratio' },
+      { name: 'res', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '1080p', label: 'Resolution' },
+      { name: 'scale', type: 'number', label: 'Zoom scale', def: 1.0, min: 0.2, max: 4, step: 0.05 },
+      { name: 'rot', type: 'number', label: 'Rotation (°)', def: 0, min: -180, max: 180 },
+    ],
     match(frame) {
       const t = lower(frame.text);
       if (/\bcamera\b/.test(t)) return null;
@@ -2127,8 +2232,16 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.editor.audio', name: 'Fairlight audio mix, fade, EQ & mute', cat: 'video', anyAct: true,
+    processGroup: 'editing',
     acts: ['mute', 'unmute', 'set', 'adjust', 'fade', 'increase', 'decrease', 'apply'],
     summary: 'Adjusts Fairlight clip audio volume, mute/unmute, audio fade-in/fade-out, broadcast EQ, or hall reverb in the Video Editor.',
+    params: [
+      { name: 'volume', type: 'number', label: 'Volume (%)', def: 100, min: 0, max: 200 },
+      { name: 'fadeIn', type: 'number', label: 'Fade in (s)', def: 0.5, min: 0, max: 5, step: 0.1 },
+      { name: 'fadeOut', type: 'number', label: 'Fade out (s)', def: 0.5, min: 0, max: 5, step: 0.1 },
+      { name: 'muted', type: 'bool', def: false, label: 'Mute' },
+      { name: 'eq', type: 'bool', def: false, label: 'Broadcast EQ' },
+    ],
     match(frame) {
       const t = lower(frame.text);
       if (!/\b(audio|sound|volume|mute|unmute|eq|reverb|fade in|fade out|fairlight)\b/.test(t)) return null;
@@ -2142,8 +2255,8 @@ export const cinemaVideoSkills = [
       const patch = {};
       if (args.volume != null) patch.volume = args.volume;
       if (args.muted !== undefined) patch.muted = args.muted;
-      if (args.fadeIn != null) { patch.fadeIn = args.fadeIn; patch.fadeOut = args.fadeOut; }
-      if (args.eq) { patch.eq60 = 3; patch.eq12k = 2; }
+      if (args.fadeIn != null) { patch.fadeIn = args.fadeIn; patch.fadeOut = args.fadeOut ?? args.fadeIn; }
+      if (args.eq) { patch.eqLow = 2; patch.eqHigh = 2; patch.eq60 = 3; patch.eq12k = 2; }
       if (args.reverb) patch.reverb = 0.25;
       const res = ve.setClipAudio(null, patch);
       if (!res) return { ok: false, text: 'No clip on the timeline to adjust audio.' };
@@ -2153,6 +2266,7 @@ export const cinemaVideoSkills = [
 
   {
     id: 'video.editor.render_preview', name: 'Render timeline preview for chat review', cat: 'video', anyAct: true,
+    processGroup: 'render',
     acts: ['render', 'export', 'preview', 'play', 'show'],
     summary: 'Renders the current Video Editor timeline directly into the chat for your review before saving.',
     match(frame) {

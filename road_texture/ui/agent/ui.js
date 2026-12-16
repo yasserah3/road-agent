@@ -663,7 +663,11 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       if (S.editor && S.editor.chatId === S.chat?.id) return S.editor.graph;
       const tpl = S.chat?.template || {}, types = templateApi.types();
       const nodes = (tpl.nodes || []).filter(n => types.has(n.type)), ids = new Set(nodes.map(n => n.id));
-      return { nodes, wires: (tpl.wires || []).filter(w => ids.has(w.from?.[0]) && ids.has(w.to?.[0])) };
+      return {
+        nodes,
+        wires: (tpl.wires || []).filter(w => ids.has(w.from?.[0]) && ids.has(w.to?.[0])),
+        groups: Array.isArray(tpl.groups) ? tpl.groups : [],
+      };
     },
     editor: () => ensureEditor(),
     editorIfMade: () => (S.editor && S.editor.chatId === S.chat?.id ? S.editor : null),

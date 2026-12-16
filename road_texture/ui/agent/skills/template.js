@@ -536,6 +536,69 @@ export const templateSkills = [
     },
   },
   {
+    id: 'template.cinemaWorkflow', name: 'Build & view grouped Cinema Pipeline in Template', cat: 'template', anyAct: true,
+    acts: ['show', 'show_me', 'view', 'open', 'create', 'make', 'build', 'add', 'generate', 'put', 'lay', 'display'],
+    summary: 'Builds and opens the complete Cinema Production Node Pipeline inside the Template tab, grouped by Scenario, Directing, Shooting, Rendering, Editing, Colorist, and connected to one unified Video Output node.',
+    params: [{ name: 'heroName', type: 'text', label: 'Hero Building', def: '' }],
+    match(frame) {
+      const t = String(frame.text || '').toLowerCase();
+      const hasNodeOrTpl = /\b(template|templates|nodes?|node system|node editor|node template|graph|workflow|pipeline)\b/.test(t);
+      const hasCinemaTerms = /\b(cinema|cinematic|video|directing|shooting|colorist|scenario|editing|trailer|photoreal|webcodecs|all features|those changes|that change|every process)\b/.test(t);
+      if (!hasNodeOrTpl || !hasCinemaTerms) return null;
+      if (/\b(group|categor|organize)\b/.test(t) && !/\b(add|build|create|make|view|show|pipeline|cinema|video)\b/.test(t)) return null;
+      const m = /\b(?:for|of|about|starring)\s+([a-z0-9 _-]{2,32})$/i.exec(frame.text || '');
+      const heroName = m && !/\b(the|node|nodes|template|system|video)\b/i.test(m[1]) ? m[1].trim() : '';
+      return { score: 2.15, args: { heroName }, sure: true, why: 'Builds the grouped Cinema Pipeline in the Template node editor and opens it.' };
+    },
+    async run(args, ctx) {
+      const tp = tpl(ctx);
+      if (!tp) return { ok: false, text: 'Template system is not available in this context.' };
+      const ed = tp.editor(), snap = tp.snapshot();
+      const g = ed.cinemaPipeline({ heroName: args.heroName || ctx?.memory?.own?.scenarioSpec?.heroLabel || '' });
+      tp.touched();
+      tp.show();
+      const groupList = (g.groups || []).map(x => `${x.icon || ''} ${x.title}`).join(' → ');
+      return {
+        text: `Built & opened the grouped Cinema Pipeline (${g.nodes.length} nodes, ${g.wires.length} wires, ${(g.groups || []).length} process groups: ${groupList}) ending in ONE Video Output node.`,
+        changes: [{ what: 'Cinema Node Pipeline', from: `${snap?.nodes?.length || 0} nodes`, to: `${g.nodes.length} nodes · ${(g.groups || []).length} groups` }],
+        undo: () => tp.restore(snap),
+        offer: { label: 'Open the Template', skill: 'template.open', args: {} },
+      };
+    },
+  },
+  {
+    id: 'template.groupByProcess', name: 'Group template nodes by process', cat: 'template', anyAct: true,
+    acts: ['group', 'categorize', 'organize', 'arrange', 'sort', 'tidy'],
+    summary: 'Groups all nodes in the Template into visual Process Groups (Scenario, Directing, Shooting, Rendering, Editing, Colorist, Video Output) and connects them to one Video Output node.',
+    params: [],
+    match(frame, ctx) {
+      if (!tpl(ctx)) return null;
+      const t = String(frame.text || '').toLowerCase();
+      const wantsGroup = /\b(group|categor\w+|organize|sort|bundle)\b/.test(t);
+      const hasContext = /\b(process|processes|template|nodes?|node system|editing|shooting|directing|scenario|colorist|workflow)\b/.test(t);
+      if (!wantsGroup || !hasContext) return null;
+      return { score: 2.1, args: {}, sure: true, why: 'Organizes Template nodes into labeled Process Groups ending in Video Output.' };
+    },
+    async run(args, ctx) {
+      const tp = tpl(ctx), ed = tp?.editor(), snap = tp?.snapshot();
+      if (!ed) return { ok: false, text: 'Template system is not available.' };
+      if (!ed.graph.nodes.length) {
+        ed.cinemaPipeline({});
+      } else {
+        ed.autoGroupByProcess({ arrange: true, singleVideoOutput: true });
+      }
+      tp.touched();
+      tp.show();
+      const groups = ed.graph.groups || [];
+      return {
+        text: `Grouped ${ed.graph.nodes.length} nodes into ${groups.length} process groups (${groups.map(g => g.title).join(', ')}) wired to a single Video Output node.`,
+        changes: [{ what: 'Process Groups', from: `${snap?.groups?.length || 0} groups`, to: `${groups.length} groups` }],
+        undo: () => tp.restore(snap),
+        offer: { label: 'Open the Template', skill: 'template.open', args: {} },
+      };
+    },
+  },
+  {
     id: 'template.open', name: 'Open the Template', cat: 'template', acts: ['open', 'show', 'show_me', 'go', 'switch', 'look'],
     summary: 'Shows the chat’s Template (the node editor).',
     params: [],
@@ -549,13 +612,13 @@ export const templateSkills = [
   },
   {
     id: 'template.fromLast', name: 'Last request as nodes', cat: 'template', anyAct: true,
-    summary: 'Lays the last request out as nodes in the Template (“turn it into nodes”, “make a template from that”, “open it as nodes”).',
+    summary: 'Lays the last request out as grouped process nodes in the Template (“turn it into nodes”, “make a template from that”, “open it as nodes”).',
     params: [],
     match(frame, ctx) {
       if (!tpl(ctx) || frame.kind === 'question') return null;
       const t = frame.text.toLowerCase();
       if (!(/\b(turn|make|put|lay|convert|save|build|open|change|show)\b.*\b(as|into|to|in)\s+(a\s+)?(nodes?|template|node graph|graph)\b/.test(t) || /\b(make|build|create|save)\s+(a\s+)?(template|node graph|graph)\s+(of|from|out of|for)\b/.test(t))) return null;
-      return { score: 1.95, args: {}, sure: true, why: 'The last request, step by step, as nodes.' };
+      return { score: 1.95, args: {}, sure: true, why: 'The last request, step by step, as process-grouped nodes.' };
     },
     async run(args, ctx) {
       const tp = tpl(ctx), plan = ctx.memory.lastPlan;
@@ -563,7 +626,8 @@ export const templateSkills = [
       const ed = tp.editor(), snap = tp.snapshot(), count0 = ed.graph.nodes.length;
       const n = ed.fromSteps(plan.map(s => ({ skill: s.skill, args: s.args })));
       tp.touched();
-      return { text: `Laid the last request out as ${plural(n, 'node')} (and its output) in the Template.`, changes: [{ what: 'Template', from: plural(count0, 'node'), to: plural(ed.graph.nodes.length, 'node') }], undo: () => tp.restore(snap), offer: { label: 'Open the Template', skill: 'template.open', args: {} } };
+      tp.show();
+      return { text: `Laid the last request out as ${plural(n, 'node')} grouped into ${(ed.graph.groups || []).length} process group(s) in the Template.`, changes: [{ what: 'Template', from: plural(count0, 'node'), to: `${plural(ed.graph.nodes.length, 'node')} · ${(ed.graph.groups || []).length} groups` }], undo: () => tp.restore(snap), offer: { label: 'Open the Template', skill: 'template.open', args: {} } };
     },
   },
 ];

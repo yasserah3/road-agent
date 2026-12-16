@@ -7,12 +7,14 @@ import { Skills } from '../road_texture/ui/agent/skills/registry.js';
 import { cinemaVideoSkills, getDraftMap } from '../road_texture/ui/agent/skills/cinema_video.js';
 import { systemSkills } from '../road_texture/ui/agent/skills/system.js';
 import { conversationSkills } from '../road_texture/ui/agent/skills/conversation.js';
+import { templateSkills } from '../road_texture/ui/agent/skills/template.js';
+import { nodeTypeMap, buildCinemaPipelineGraph, groupGraphByProcess, PROCESS_GROUPS } from '../road_texture/ui/agent/nodes.js';
 import { baseVocabulary } from '../road_texture/ui/agent/vocab.js';
 import { applyHtmlExportCustomizations } from '../road_texture/ui/html-export-modal.js';
 
 function createMockKnowledge() {
   const vocab = baseVocabulary();
-  vocab.addText('tower building plaza sky villa camera video clip timeline grade lut teal orange vignette trailer commercial rack focus photoreal samples bind', 3, 'domain');
+  vocab.addText('tower building plaza sky villa camera video clip timeline grade lut teal orange vignette trailer commercial rack focus photoreal samples bind scenario directing shooting editing colorist pipeline template nodes group', 3, 'domain');
   const layers = [
     { id: 'layer_tower', name: 'Sky Tower', role: 'building', _agWords: ['sky', 'tower', 'building'] },
     { id: 'layer_villa', name: 'Villa 2', role: 'building', _agWords: ['villa', '2', 'house', 'building'] },
@@ -41,7 +43,7 @@ function createMockKnowledge() {
 
 function createHarness() {
   const K = createMockKnowledge();
-  const skills = new Skills().add(...cinemaVideoSkills, ...conversationSkills, ...systemSkills);
+  const skills = new Skills().add(...cinemaVideoSkills, ...templateSkills, ...conversationSkills, ...systemSkills);
   const brain = new Brain({ K, skills });
 
   const studioCameras = [];
@@ -590,4 +592,114 @@ test('video.approve.save + video.bind.building + HTML export inject interactive 
   assert.ok(exported.includes('road-building-selected'), 'Should bind building click/selection event');
   assert.ok(exported.includes('rtaHeroVidBtn'), 'Should inject floating building Watch Video button');
   assert.ok(exported.includes('rtaHeroVidModal'), 'Should inject fullscreen hero video player modal');
+});
+
+test('nodeTypeMap exposes nodes for Scenario, Directing, Shooting, Rendering, Editing, Colorist & single Video Output', () => {
+  const h = createHarness();
+  const types = nodeTypeMap(h.skills);
+
+  for (const id of [
+    'scenario', 'cinema.sightline', 'cinema.render.photoreal', 'cinema.render.webcodecs',
+    'cinema.color.wheels', 'out.video',
+    'skill:camera.create', 'skill:camera.dof', 'skill:video.shoot.hero',
+    'skill:video.shoot.trailer', 'skill:video.shoot.rackfocus',
+    'skill:video.editor.effects', 'skill:video.editor.speed', 'skill:video.editor.audio',
+    'skill:video.editor.grade', 'skill:video.bind.building', 'skill:video.approve.save',
+  ]) {
+    assert.ok(types.has(id), `Expected node type ${id} in nodeTypeMap`);
+  }
+
+  assert.equal(types.get('scenario').cat, 'scenario');
+  assert.equal(types.get('skill:camera.create').cat, 'directing');
+  assert.equal(types.get('skill:video.shoot.trailer').cat, 'shooting');
+  assert.equal(types.get('skill:video.editor.effects').cat, 'editing');
+  assert.equal(types.get('skill:video.editor.grade').cat, 'colorist');
+  assert.equal(types.get('cinema.render.webcodecs').cat, 'render');
+  assert.equal(types.get('out.video').cat, 'output');
+  assert.ok(types.get('skill:video.shoot.trailer').outputs.some(p => p.type === 'video'));
+  assert.ok(types.get('cinema.color.wheels').inputs.some(p => p.type === 'video'));
+});
+
+test('buildCinemaPipelineGraph & groupGraphByProcess organize 7 process groups wired to ONE Video Output node', () => {
+  const h = createHarness();
+  const types = nodeTypeMap(h.skills);
+  const g = buildCinemaPipelineGraph(types, { heroName: 'Sky Tower' });
+
+  // All 7 distinct process groups present
+  const roles = new Set(g.groups.map(grp => grp.role));
+  for (const r of Object.keys(PROCESS_GROUPS)) {
+    assert.ok(roles.has(r), `Missing process group "${r}"`);
+  }
+
+  // Non-overlapping horizontal process columns in order
+  const sortedGroups = [...g.groups].sort((a, b) => a.x - b.x);
+  for (let i = 1; i < sortedGroups.length; i++) {
+    assert.ok(sortedGroups[i].x > sortedGroups[i - 1].x, 'Process group columns should not overlap horizontally');
+  }
+
+  // Single unified out.video node at the end receiving rendered video
+  const videoOuts = g.nodes.filter(n => n.type === 'out.video');
+  assert.equal(videoOuts.length, 1, 'Pipeline must end in ONE out.video node');
+  const outId = videoOuts[0].id;
+  assert.ok(g.wires.some(w => w.to[0] === outId && w.to[1] === 'video'), 'Final out.video node must have wired video input');
+
+  // Arbitrary ungrouped nodes get grouped and connected to ONE single out.video node
+  const rawGraph = {
+    nodes: [
+      { id: 'n1', type: 'scenario', x: 0, y: 0, values: { title: 'Test' } },
+      { id: 'n2', type: 'skill:camera.create', x: 0, y: 0, values: {} },
+      { id: 'n3', type: 'skill:video.shoot.hero', x: 0, y: 0, values: {} },
+      { id: 'n4', type: 'skill:video.editor.grade', x: 0, y: 0, values: {} },
+    ],
+    wires: [],
+    groups: [],
+  };
+  const grouped = groupGraphByProcess(rawGraph, types, { arrange: true, singleVideoOutput: true });
+  assert.equal(grouped.length, 5, 'Should group scenario, directing, shooting, colorist + output');
+  assert.equal(rawGraph.nodes.filter(n => n.type === 'out.video').length, 1);
+  assert.ok(rawGraph.wires.length >= 4, 'Should wire stages end-to-end');
+});
+
+test('Agent template.cinemaWorkflow & template.groupByProcess view grouped cinema workflow in Template tab', async () => {
+  const h = createHarness();
+  const types = nodeTypeMap(h.skills);
+  let shown = false;
+  let currentGraph = { nodes: [], wires: [], groups: [], view: { x: 40, y: 40, k: 1 } };
+
+  const mockEditor = {
+    get graph() { return currentGraph; },
+    cinemaPipeline(opts) {
+      currentGraph = buildCinemaPipelineGraph(types, opts);
+      return currentGraph;
+    },
+    autoGroupByProcess(opts) {
+      groupGraphByProcess(currentGraph, types, opts);
+      return currentGraph.groups;
+    },
+    fromSteps() { return 0; },
+    load(snap) { currentGraph = snap; },
+    render() {},
+    fit() {},
+  };
+
+  h.ctx.template = {
+    types: () => types,
+    graph: () => currentGraph,
+    editor: () => mockEditor,
+    snapshot: () => JSON.parse(JSON.stringify(currentGraph)),
+    restore(s) { currentGraph = s; },
+    touched() {},
+    show() { shown = true; },
+    shown: () => shown,
+  };
+
+  const r1 = await h.brain.respond('view the cinema workflow in node template for Sky Tower', h.ctx);
+  assert.equal(r1.steps[0].skill.id, 'template.cinemaWorkflow');
+  assert.equal(shown, true, 'Should open the Template node view');
+  assert.equal(currentGraph.groups.length, 7);
+  assert.equal(currentGraph.nodes.filter(n => n.type === 'out.video').length, 1);
+
+  const r2 = await h.brain.respond('group everything inside the template node by process', h.ctx);
+  assert.equal(r2.steps[0].skill.id, 'template.groupByProcess');
+  assert.ok(currentGraph.groups.length >= 6);
 });
