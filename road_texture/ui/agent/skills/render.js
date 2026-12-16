@@ -224,6 +224,7 @@ export const renderSkills = [
       const sn = senseOf(frame, ctx);
       // a Template node's look or the live view's Look panel is not a picture to grade
       if (sn.sense === 'node' || sn.sense === 'view') return null;
+      if (/\b(video|footage|reel|timelapse|slow[- ]?mo|timeline|video editor)\b/i.test(t) && !/\b(render|photo|picture|image|screenshot|still)\b/i.test(t)) return null;
       // a control said by its whole name with what to do to it is that control (“turn on the render neural
       // photoreal”, “set the render quality to good”, “set the render strength to 37”), not a grade
       if (controlMeant(frame, ctx)) return null;

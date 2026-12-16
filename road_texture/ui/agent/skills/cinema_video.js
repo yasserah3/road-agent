@@ -9,9 +9,10 @@ import {
   focalToFovDeg, fovToFocalMm, resolutionFor, computeDofMetrics,
   extractSceneMetrics, computeFramingPose,
   planOrbitPath, planDollyPath, planCranePath, planSpiralRevealPath,
-  planVertigoPath, planFlyoverPath, planWalkthroughPath, planStoryboardRigs, rollAtProgress,
+  planVertigoPath, planFlyoverPath, planWalkthroughPath, planHeroShowcasePath, planStoryboardRigs, rollAtProgress,
   vAdd, vSub, vScale, vNorm, vLen,
 } from '../cinematography.js';
+import { resolveTargets, matchLayer } from '../brain.js';
 import { saveMediaItem, saveBlobToPc } from '../../media-store.js';
 
 // Session draft store shared with agent/ui.js renderVideoCard
@@ -125,9 +126,76 @@ function parseColorLook(raw) {
   return null;
 }
 
+const VIDEO_NOISE_WORDS = new Set(['video', 'clip', 'footage', 'movie', 'film', 'shot', 'cinematic', 'hero', 'showcase', 'scene', 'view', 'orbit', 'dolly', 'crane', 'spiral', 'vertigo', 'flyover', 'walkthrough', 'take', 'make', 'shoot', 'record', 'capture']);
+
+function resolveHeroTargets(frame, ctx) {
+  const layers = ctx?.K?.layers?.() || [];
+  const candidates = [];
+  const considerClause = (cl) => {
+    if (!cl) return;
+    if (ctx?.targets) {
+      const tw = (cl.target?.words || []).filter(w => !VIDEO_NOISE_WORDS.has(lower(w)));
+      if (tw.length || cl.target?.selected || cl.target?.pronoun) {
+        const res = ctx.targets(cl);
+        if (res?.ids?.length) candidates.push({ ids: res.ids, label: res.label || '' });
+      }
+    }
+    if (!candidates.length && ctx?.K && cl.toWords?.length) {
+      const ws = cl.toWords.filter(w => !VIDEO_NOISE_WORDS.has(lower(w)));
+      if (ws.length) {
+        const r = resolveTargets({ words: ws, raw: ws }, cl, ctx);
+        if (r?.ids?.length) candidates.push({ ids: r.ids, label: r.label || ws.join(' ') });
+      }
+    }
+  };
+  considerClause(frame);
+  if (!candidates.length && Array.isArray(ctx?.clauses)) {
+    for (const cl of ctx.clauses) {
+      if (cl !== frame) considerClause(cl);
+    }
+  }
+  // Scan all non-noise words from all clauses against scene layer names (handles "hero of this video is Sky Tower")
+  if (!candidates.length && layers.length) {
+    const allText = Array.isArray(ctx?.clauses) && ctx.clauses.length
+      ? ctx.clauses.map(c => c.text).join(' ')
+      : String(frame?.text || '');
+    const cleaned = lower(allText).replace(/[^a-z0-9\s_-]+/g, ' ').split(/\s+/)
+      .filter(w => w.length >= 2 && !VIDEO_NOISE_WORDS.has(w) && !/^(the|is|of|this|that|a|an|in|on|at|to|for|with|and|about|around|focus|focused|focusing|where|make|it)$/.test(w));
+    if (cleaned.length) {
+      let bestIds = [], bestScore = 0, bestLabel = '';
+      for (const l of layers) {
+        const nameLower = lower(l.name || '');
+        if (!nameLower) continue;
+        // Exact substring or word match on layer name
+        const exactHit = nameLower.length >= 3 && lower(allText).includes(nameLower);
+        const s = exactHit ? 2 : matchLayer(l, cleaned);
+        if (s > 0.55) {
+          if (s > bestScore + 0.05) { bestScore = s; bestIds = [l.id]; bestLabel = l.name; }
+          else if (Math.abs(s - bestScore) <= 0.05) { bestIds.push(l.id); }
+        }
+      }
+      if (bestIds.length) candidates.push({ ids: bestIds, label: bestLabel || `${bestIds.length} object(s)` });
+    }
+  }
+  // Fallback to currently selected 3D objects if user mentions "selected" or "this building"
+  const wholeText = Array.isArray(ctx?.clauses) && ctx.clauses.length ? ctx.clauses.map(c => c.text).join(' ') : String(frame?.text || '');
+  if (!candidates.length && /\b(selected|this)\b/i.test(wholeText)) {
+    const sel = (ctx?.K?.sceneAPI?.selectedIds || (typeof window !== 'undefined' ? window.rtaSceneAPI?.selectedIds : []) || []);
+    if (sel.length) candidates.push({ ids: [...sel], label: 'selected object' });
+  }
+  if (!candidates.length) return { ids: [], label: '' };
+  const picked = candidates[0];
+  if (!picked.label && layers.length) {
+    picked.label = picked.ids.slice(0, 2).map(id => layers.find(l => l.id === id)?.name || id).join(', ');
+  }
+  return picked;
+}
+
 function metricsForTargets(ctx, targetIds = []) {
   const v3 = view3dOf(ctx);
-  if (ctx?.mockMetrics) return ctx.mockMetrics;
+  if (ctx?.mockMetrics) {
+    return typeof ctx.mockMetrics === 'function' ? ctx.mockMetrics(targetIds) : ctx.mockMetrics;
+  }
   if (!ctx?.THREE || !v3?.world) {
     return { empty: false, center: [0, 3, 0], size: [24, 10, 24], radius: 18, minY: 0, maxY: 10, obstacles: [] };
   }
@@ -828,12 +896,12 @@ export const cinemaVideoSkills = [
       if (!wantsVideo || !/\b(orbit|turntable|around|360|180|circle|arc)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
       const sweep = /\b180\b/.test(t) ? 180 : /\b90\b/.test(t) ? 90 : /\barc\b/.test(t) ? 120 : 360;
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      const hero = resolveHeroTargets(frame, ctx);
       return {
         score: 2.15,
-        args: { sweepDeg: sweep, duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: targets },
+        args: { sweepDeg: sweep, duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: hero.ids, heroLabel: hero.label },
         sure: true,
-        why: `Shoot a ${sweep}° cinematic orbit video (${sp.res || '720p'}) for chat review.`,
+        why: `Shoot a ${sweep}° cinematic orbit video${hero.label ? ` around ${hero.label}` : ''} (${sp.res || '720p'}) for chat review.`,
       };
     },
     async run(args, ctx) {
@@ -852,7 +920,7 @@ export const cinemaVideoSkills = [
         obstacles: metrics.obstacles,
       });
       return shootTrajectory(ctx, {
-        label: `Orbit ${args.sweepDeg || 360}°`,
+        label: args.heroLabel ? `Orbit ${args.sweepDeg || 360}° · ${args.heroLabel}` : `Orbit ${args.sweepDeg || 360}°`,
         pathPlan,
         resolution: args.resolution || '720p',
         aspect: args.aspect || '16:9',
@@ -879,8 +947,8 @@ export const cinemaVideoSkills = [
       else if (/\btruck\b|\bslider\b|\btracking\b/.test(t)) move = 'truckRight';
       else if (/\bpedestal\b.*\bdown\b/.test(t)) move = 'pedestalDown';
       else if (/\bpedestal\b/.test(t)) move = 'pedestalUp';
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
-      return { score: 2.1, args: { move, duration: sp.duration || 6, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: targets }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.1, args: { move, duration: sp.duration || 6, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -895,7 +963,7 @@ export const cinemaVideoSkills = [
         duration: Number(args.duration) || 6,
         obstacles: metrics.obstacles,
       });
-      return shootTrajectory(ctx, { label: `Dolly (${args.move || 'pushIn'})`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, camName: args.camera });
+      return shootTrajectory(ctx, { label: args.heroLabel ? `Dolly (${args.move || 'pushIn'}) · ${args.heroLabel}` : `Dolly (${args.move || 'pushIn'})`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, camName: args.camera });
     },
   },
 
@@ -909,8 +977,8 @@ export const cinemaVideoSkills = [
       if (!/\b(video|clip|shot|film|record|shoot|reveal|sweep)\b/.test(t) && frame.act !== 'crane') return null;
       const sp = parseSpecifiers(frame.text);
       const direction = /\bdown|descend|drop\b/.test(t) ? 'down' : 'up';
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
-      return { score: 2.1, args: { direction, duration: sp.duration || 7, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, targetIds: targets }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.1, args: { direction, duration: sp.duration || 7, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -923,7 +991,7 @@ export const cinemaVideoSkills = [
         duration: Number(args.duration) || 7,
         obstacles: metrics.obstacles,
       });
-      return shootTrajectory(ctx, { label: `Crane ${args.direction === 'down' ? 'Descent' : 'Reveal'}`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, camName: args.camera });
+      return shootTrajectory(ctx, { label: `Crane ${args.direction === 'down' ? 'Descent' : 'Reveal'}${args.heroLabel ? ` · ${args.heroLabel}` : ''}`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, camName: args.camera });
     },
   },
 
@@ -935,8 +1003,8 @@ export const cinemaVideoSkills = [
       const t = lower(frame.text);
       if (!/\b(spiral|corkscrew|helix|helical)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
-      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: targets }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -948,7 +1016,7 @@ export const cinemaVideoSkills = [
         duration: Number(args.duration) || 8,
         obstacles: metrics.obstacles,
       });
-      return shootTrajectory(ctx, { label: 'Spiral Reveal', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+      return shootTrajectory(ctx, { label: args.heroLabel ? `Spiral Reveal · ${args.heroLabel}` : 'Spiral Reveal', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
     },
   },
 
@@ -961,8 +1029,8 @@ export const cinemaVideoSkills = [
       if (!/\b(vertigo|dolly[- ]?zoom|hitchcock|zolly)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
       const direction = /\bpush|wide\b/.test(t) ? 'pushInFocalWide' : 'pullOutFocalZoom';
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
-      return { score: 2.25, args: { direction, duration: sp.duration || 5, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: targets }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.25, args: { direction, duration: sp.duration || 5, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -975,7 +1043,73 @@ export const cinemaVideoSkills = [
         duration: Number(args.duration) || 5,
         obstacles: metrics.obstacles,
       });
-      return shootTrajectory(ctx, { label: 'Hitchcock Dolly Zoom', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, note: `Focal shift ${pathPlan.fovStart}° → ${pathPlan.fovEnd}° synchronized with inverse dolly distance.` });
+      return shootTrajectory(ctx, { label: args.heroLabel ? `Dolly Zoom · ${args.heroLabel}` : 'Hitchcock Dolly Zoom', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, note: `Focal shift ${pathPlan.fovStart}° → ${pathPlan.fovEnd}° synchronized with inverse dolly distance.` });
+    },
+  },
+
+  {
+    id: 'video.shoot.hero', name: 'Shoot cinematic hero video focused on a building/object', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'take', 'shoot'],
+    summary: 'Shoots a 3-beat cinematic hero video (dramatic push-in → sculpted 115° arc → elevated crane reveal) locked onto a named or selected hero building and stages it in chat for review before saving.',
+    params: [
+      { name: 'duration', type: 'number', label: 'Duration (sec)', def: 9 },
+      { name: 'resolution', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
+    ],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const whole = Array.isArray(ctx?.clauses) && ctx.clauses.length ? lower(ctx.clauses.map(c => c.text).join(' ')) : t;
+      const wantsVideo = /\b(video|clip|footage|film|record|shoot|movie|reel|showcase)\b/.test(t)
+        || ['record', 'capture'].includes(frame.act) && /\b(video|cinema|cinematic|hero|showcase)\b/.test(t);
+      if (!wantsVideo) return null;
+      if (/\b(orbit|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|multicam|views|storyboard)\b/.test(t)) return null;
+      const isCinemaOrHero = /\b(cinematic|hero|showcase|feature|featuring|focus on|focusing on|about|highlight|main building|star of)\b/.test(whole)
+        || /\b(?:take|shoot|record|make|create)\s+(?:a|an)\s+(?:\w+\s+)*video\b/.test(t);
+      if (!isCinemaOrHero) return null;
+      const sp = parseSpecifiers(whole);
+      const hero = resolveHeroTargets(frame, ctx);
+      const lut = parseColorLook(whole) || (/\bcinematic\b/.test(whole) ? 'tealOrange' : null);
+      return {
+        score: hero.ids.length || /\bhero\b/.test(whole) ? 2.2 : 2.02,
+        args: { duration: sp.duration || 9, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: hero.ids, heroLabel: hero.label, lut },
+        sure: true,
+        why: `Shoot a 3-beat cinematic hero video${hero.label ? ` starring ${hero.label}` : ''}.`,
+      };
+    },
+    absorb(frame, args, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(hero|star|subject|focus|focused|focusing|feature|building|tower|house|villa|plaza)\b/.test(t)) return null;
+      const hero = resolveHeroTargets(frame, ctx);
+      const lut = parseColorLook(frame.text) || args.lut;
+      if (!hero.ids.length && !lut) return null;
+      return {
+        args: { ...args, ...(hero.ids.length ? { targetIds: hero.ids, heroLabel: hero.label } : {}), ...(lut ? { lut } : {}) },
+        why: hero.label ? `Hero focus: ${hero.label}` : `Look: ${lut}`,
+      };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const fov = args.focal ? focalToFovDeg(args.focal, 36, 16 / 9) : 36;
+      const pathPlan = planHeroShowcasePath({
+        center: metrics.center,
+        size: metrics.size,
+        radius: Math.max(8, metrics.radius),
+        minY: metrics.minY,
+        fov,
+        duration: Number(args.duration) || 9,
+        obstacles: metrics.obstacles,
+      });
+      const label = args.heroLabel ? `Cinematic Hero · ${args.heroLabel}` : 'Cinematic Hero Showcase';
+      const note = `Shot 3-beat cinematic showcase (low push-in → ${pathPlan.arcDeg}° sculpted arc → ascending crane reveal)${args.heroLabel ? ` focused on "${args.heroLabel}"` : ''}.`;
+      return shootTrajectory(ctx, {
+        label,
+        pathPlan,
+        resolution: args.resolution || '720p',
+        aspect: args.aspect || '16:9',
+        fps: args.fps || 30,
+        camName: args.camera,
+        note,
+      });
     },
   },
 
@@ -987,10 +1121,10 @@ export const cinemaVideoSkills = [
       const t = lower(frame.text);
       const wantsVideo = /\b(video|clip|footage|shot|film|record|shoot|movie|flyover|flythrough)\b/.test(t) || ['record', 'capture'].includes(frame.act);
       if (!wantsVideo) return null;
-      if (!/\b(flyover|fly[- ]?over|flythrough|fly[- ]?through|drone|aerial|showcase video|take a video|shoot a video|record a video|make a video)\b/.test(t)) return null;
+      if (!/\b(flyover|fly[- ]?over|flythrough|fly[- ]?through|drone|aerial|bird'?s?[- ]?eye)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
-      return { score: 2.0, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, bankDeg: /\bdrone|bank\b/.test(t) ? 5 : 0, targetIds: targets }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, bankDeg: /\bdrone|bank\b/.test(t) ? 5 : 2, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -1004,7 +1138,7 @@ export const cinemaVideoSkills = [
         duration: Number(args.duration) || 8,
         obstacles: metrics.obstacles,
       });
-      return shootTrajectory(ctx, { label: 'Aerial Drone Flyover', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, bankDeg: args.bankDeg || 3 });
+      return shootTrajectory(ctx, { label: args.heroLabel ? `Aerial Flyover · ${args.heroLabel}` : 'Aerial Drone Flyover', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, bankDeg: args.bankDeg || 3 });
     },
   },
 
@@ -1017,8 +1151,8 @@ export const cinemaVideoSkills = [
       if (!/\b(video|clip|shoot|record|film|steadicam)\b/.test(t)) return null;
       if (!/\b(walkthrough|walk[- ]?through|street level|steadicam)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
-      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
-      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: targets }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -1030,7 +1164,7 @@ export const cinemaVideoSkills = [
         duration: Number(args.duration) || 8,
         obstacles: metrics.obstacles,
       });
-      return shootTrajectory(ctx, { label: 'Steadicam Walkthrough', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+      return shootTrajectory(ctx, { label: args.heroLabel ? `Walkthrough · ${args.heroLabel}` : 'Steadicam Walkthrough', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
     },
   },
 
@@ -1038,13 +1172,14 @@ export const cinemaVideoSkills = [
     id: 'video.shoot.multicam', name: 'Shoot saved Views or multi-camera sequence', cat: 'video', anyAct: true,
     acts: ['record', 'capture', 'create', 'make', 'assemble', 'take'],
     summary: 'Shoots a continuous cinematic tour through saved Camera Views or records from all Studio Cameras and stitches them with transitions in the Video Editor.',
-    match(frame) {
+    match(frame, ctx) {
       const t = lower(frame.text);
       if (!/\b(views|cameras|multicam|multi[- ]?cam|storyboard)\b/.test(t)) return null;
       if (!/\b(video|shoot|record|film|tour|reel|montage|sequence)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
       const useCams = /\b(cameras|multicam|multi[- ]?cam|storyboard)\b/.test(t);
-      return { score: 2.15, args: { source: useCams ? 'cameras' : 'views', duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30 }, sure: true };
+      const hero = resolveHeroTargets(frame, ctx);
+      return { score: 2.15, args: { source: useCams ? 'cameras' : 'views', duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: hero.ids, heroLabel: hero.label }, sure: true };
     },
     async run(args, ctx) {
       ensure3DTab();
@@ -1071,10 +1206,10 @@ export const cinemaVideoSkills = [
         return renderEditorAndStage(ctx, ve, `Multi-Cam Edit (${recorded.length} cameras)`, `Recorded ${recorded.length} studio cameras and assembled them with Cross Dissolve transitions in Video Editor.`);
       }
       // Fallback: generate storyboard waypoints automatically and shoot smooth continuous sequence
-      const metrics = metricsForTargets(ctx, []);
+      const metrics = metricsForTargets(ctx, args.targetIds);
       const rigs = planStoryboardRigs(metrics, 'architectural');
       const shots = rigs.map(r => ({ position: r.pos, target: r.target, fov: r.fov }));
-      return shootTrajectory(ctx, { label: 'Multi-Angle Showcase', pathPlan: { duration: Number(args.duration) || 10, shots }, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+      return shootTrajectory(ctx, { label: args.heroLabel ? `Multi-Angle · ${args.heroLabel}` : 'Multi-Angle Showcase', pathPlan: { duration: Number(args.duration) || 10, shots }, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
     },
   },
 

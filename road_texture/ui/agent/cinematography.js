@@ -601,6 +601,64 @@ export function planWalkthroughPath({
   return { kind: 'walkthrough', duration, fov, shots };
 }
 
+// Signature 3-beat Hero Building Cinematic Showcase:
+//   Beat 1: dramatic low approach push-in onto facade
+//   Beat 2: smooth ~110° sculpted hero arc locked onto hero center
+//   Beat 3: graceful ascending crane departure revealing skyline/context
+export function planHeroShowcasePath({
+  center = [0, 3, 0],
+  size = [20, 12, 20],
+  radius = 16,
+  minY = 0,
+  startAzimDeg = 18,
+  arcDeg = 115,
+  fov = 36,
+  duration = 9,
+  samples = 28,
+  obstacles = [],
+} = {}) {
+  const n = Math.max(9, samples);
+  const r = Math.max(5, radius);
+  const shots = [];
+  const heroTarget = [center[0], minY + Math.max(1.5, size[1] * 0.42), center[2]];
+
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    const e = easeValue(u, 'easeInOutSine');
+    const az = ((startAzimDeg + arcDeg * e) * Math.PI) / 180;
+    // Distance pulls closer slightly in middle beat, widens gently for crane reveal end
+    const distMul = u < 0.35
+      ? 1.95 - (u / 0.35) * 0.55
+      : u < 0.72
+        ? 1.4 - ((u - 0.35) / 0.37) * 0.1
+        : 1.3 + ((u - 0.72) / 0.28) * 0.65;
+    const dist = r * distMul;
+    // Height begins at dramatic low angle, settles near hero mid-elevation, climbs to crane vista
+    const y = minY + Math.max(1.6,
+      u < 0.3
+        ? size[1] * (0.14 + 0.18 * (u / 0.3))
+        : u < 0.7
+          ? size[1] * (0.32 + 0.16 * ((u - 0.3) / 0.4))
+          : size[1] * 0.48 + r * 0.55 * Math.pow((u - 0.7) / 0.3, 1.15)
+    );
+    const rawPos = [
+      heroTarget[0] + Math.sin(az) * dist,
+      y,
+      heroTarget[2] + Math.cos(az) * dist,
+    ];
+    const safePos = enforceSightlineSafety(rawPos, heroTarget, obstacles, { minGroundY: minY + 1.2 });
+    const blendFov = Number((fov + (u < 0.5 ? -3 * (u / 0.5) : -3 + 5 * ((u - 0.5) / 0.5))).toFixed(2));
+    shots.push({
+      position: safePos,
+      target: heroTarget,
+      fov: blendFov,
+      rollDeg: 0,
+      t: Number((u * duration).toFixed(3)),
+    });
+  }
+  return { kind: 'hero', duration, fov, arcDeg, shots };
+}
+
 export function planStoryboardRigs(metrics, style = 'architectural') {
   const base = {
     center: metrics?.center || [0, 2, 0],

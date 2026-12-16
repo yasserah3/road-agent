@@ -11,15 +11,19 @@ import { baseVocabulary } from '../road_texture/ui/agent/vocab.js';
 
 function createMockKnowledge() {
   const vocab = baseVocabulary();
-  vocab.addText('tower building plaza camera video clip timeline grade lut teal orange vignette', 3, 'domain');
+  vocab.addText('tower building plaza sky villa camera video clip timeline grade lut teal orange vignette', 3, 'domain');
+  const layers = [
+    { id: 'layer_tower', name: 'Sky Tower', role: 'building', _agWords: ['sky', 'tower', 'building'] },
+    { id: 'layer_villa', name: 'Villa 2', role: 'building', _agWords: ['villa', '2', 'house', 'building'] },
+  ];
   return {
     known: w => vocab.has(w),
     vocab,
     vocabulary: vocab,
-    sceneWords: new Set(['tower', 'plaza', 'building']),
-    layers: () => [],
+    sceneWords: new Set(['tower', 'plaza', 'building', 'sky', 'villa']),
+    layers: () => layers,
     nodesOf: () => [],
-    isName: w => ['tower', 'plaza', 'building'].includes(String(w || '').toLowerCase()),
+    isName: w => ['tower', 'plaza', 'building', 'sky', 'villa'].includes(String(w || '').toLowerCase()),
     controlsFor: () => [],
     commandsFor: () => [],
     labelsSaidIn: () => [],
@@ -398,4 +402,31 @@ test('multi-camera assembly, camera navigation, aspect/slow-mo edits, and system
   const rLoad = await h.brain.respond('save video as loading screen', h.ctx);
   assert.equal(rLoad.steps[0].skill.id, 'video.approve.save');
   assert.equal(h.saves[1].dest, 'loading');
+});
+
+test('cinematic hero video targets a specific named or selected building across clauses', async () => {
+  getDraftMap().clear();
+  const h = createHarness();
+  let lastTargetIds = null;
+  h.ctx.mockMetrics = (targetIds) => {
+    lastTargetIds = targetIds;
+    return targetIds?.includes('layer_tower')
+      ? { empty: false, center: [42, 18, -15], size: [14, 36, 14], radius: 22, minY: 0, maxY: 36, obstacles: [] }
+      : { empty: false, center: [0, 4, 0], size: [50, 12, 50], radius: 30, minY: 0, maxY: 12, obstacles: [] };
+  };
+
+  const res = await h.brain.respond('take a cinematic video and the hero of this video is Sky Tower', h.ctx);
+  assert.equal(res.steps.length, 1, 'Two-clause hero request should absorb cleanly into a single video shoot step');
+  assert.equal(res.steps[0].skill.id, 'video.shoot.hero');
+  assert.deepEqual(lastTargetIds, ['layer_tower']);
+  assert.match(res.results[0].video.label, /Sky Tower/);
+  // Camera path must stay aimed closely around Sky Tower's bounds, not world origin
+  const firstShot = h.ctx.mockView.lastRecordedPath.shots[0];
+  assert.ok(Math.abs(firstShot.target[0] - 42) < 1 && Math.abs(firstShot.target[2] + 15) < 1);
+  assert.equal(h.saves.length, 0);
+
+  const resVilla = await h.brain.respond('shoot a 360 orbit video around Villa 2', h.ctx);
+  assert.equal(resVilla.steps[0].skill.id, 'video.shoot.orbit');
+  assert.deepEqual(lastTargetIds, ['layer_villa']);
+  assert.match(resVilla.results[0].video.label, /Villa 2/);
 });
