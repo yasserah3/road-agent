@@ -554,7 +554,13 @@ export const objectSkills = [
     id: 'object.drop', name: 'Drop objects to the ground', cat: 'objects', acts: ['drop', 'place', 'lower', 'move', 'snap', 'align'],
     summary: 'Lets objects fall straight down onto what is under them (a floor, a table, the ground).',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }],
-    match(frame, ctx) { if (!/\b(ground|floor|drop|fall|land|snap)\b/.test(frame.text) || frame.object2 && !/^(the\s+|a\s+|an\s+|this\s+|that\s+)?(ground|floor)(\s+level)?$/i.test(frame.object2.text.trim())) return null; return objMatch(frame, ctx, { base: 1.2 }); },
+    match(frame, ctx) {
+      if (/\b(drop|fall|land|snap)\b/.test(frame.text)) return objMatch(frame, ctx, { base: 1.2 });
+      const hasGroundObj2 = frame.object2 && /^(the\s+|a\s+|an\s+|this\s+|that\s+)?(ground|floor)(\s+level)?$/i.test(frame.object2.text.trim());
+      if (hasGroundObj2) return objMatch(frame, ctx, { base: 1.2 });
+      const hasGroundWord = !frame.object2 && /\b(ground|floor)\b/.test(frame.text) && !frame.dir && !frame.coords && !(frame.target?.words || []).some(w => /^(ground|floor)$/.test(w));
+      return hasGroundWord ? objMatch(frame, ctx, { base: 1.2 }) : null;
+    },
     async run(args, ctx) {
       needScene(); const e = noTargets(args); if (e) return e;
       const THREE = ctx.THREE, world = window.rta3DView?.world, ray = new THREE.Raycaster(), patches = [], changes = [];

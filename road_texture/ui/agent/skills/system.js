@@ -630,10 +630,10 @@ export const systemSkills = [
     },
   },
   {
-    id: 'var.list', name: 'Show stored values', cat: 'variables', kinds: ['question'], acts: ['list', 'show'],
+    id: 'var.list', name: 'Show stored values', cat: 'variables', kinds: ['question', 'command'], acts: ['list', 'show'],
     summary: 'Lists the values stored in this chat (and its parents), and the names given to groups of objects.',
     match(frame, ctx) {
-      if (/\b(variables?|values?|stored|remember(ed)?|memory)\b/.test(frame.text)) return { score: 1.5, args: {} };
+      if (/\b(variables?|values?|stored|remember(ed)?|memory)\b/.test(frame.text)) return { score: 1.8, args: {} };
       const name = frame.target?.words?.join('_');
       if (frame.kind === 'question' && name && ctx.memory.variable(name) !== undefined) return { score: 1.7, args: { name } };
       return null;

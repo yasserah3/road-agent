@@ -66,7 +66,7 @@ export function plainEnglish(text) {
   {
     const CW_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, 'twenty five': 25, 'twenty-five': 25, thirty: 30, noon: 12, midnight: 0 };
     const parseNum = w => /^\d+$/.test(w) ? +w : CW_NUM[w.toLowerCase()];
-    const minRx = '(half|quarter|five|ten|fifteen|twenty(?:[-\\s]five)?|[1-5]?\\d(?:\\s+minutes?)?)';
+    const minRx = '((?:half|quarter|five|ten|fifteen|twenty(?:[-\\s]five)?|[1-5]?\\d)(?:\\s+minutes?)?)';
     const hrRx = '(midnight|noon|twelve|eleven|ten|nine|eight|seven|six|five|four|three|two|one|1[0-2]|0?[1-9]|2[0-3])';
     const clockRx = new RegExp(`\\b${minRx}\\s+(past|to)\\s+${hrRx}(?:\\s*(am|pm|a\\.m\\.|p\\.m\\.))?(?:\\s+(?:in\\s+the\\s+)?(morning|afternoon|evening|night))?\\b`, 'gi');
     sub(clockRx, (m, minS, dir, hrS, ap, tod, off, all) => {
@@ -92,6 +92,10 @@ export function plainEnglish(text) {
       return `${+h.toFixed(3)} h`;
     });
   }
+  // polite "go ahead and ...", "tell me, is it night?", "can you tell me how tall...", "can you tell me hide the bench" -> strip leading framing
+  sub(/^\s*(?:(?:please|(?:can|could|would)\s+you)\s+(?:please\s+)?)?go\s+ahead\s+(?:and\s+)?/i, () => '');
+  sub(/^\s*(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)*tell\s+me\s*,?\s+(?=(?:is|are|was|were|do|does|did|has|have|what|which|who|where|why|how|distance)\b)/i, () => '');
+  sub(/^\s*(?:can|could|would)\s+you\s+(?:please\s+)?tell\s+me\s*,?\s+(?=(?:select|hide|show|frame|open|close|save|paint|make|set|turn|switch|move|rotate|scale|delete|drop|place)\b)/i, () => '');
   // “i want a render of the view”, “i'd like a screenshot”: give me one
   sub(/^\s*(?:i\s+(?:want|need|would\s+like)|i'?d\s+like|can\s+i\s+(?:get|have)|could\s+i\s+(?:get|have)|may\s+i\s+have)\s+(a|an|another|one|some)\s+(?=(?:new\s+|fresh\s+|quick\s+)?(?:render|screenshot|picture|photo|image|snapshot|shot)\b)/i, (m, det) => `give me ${det} `);
   // “show only the tower”, “show me only the trees”, “only show the house” → “isolate …” (the others hidden)
@@ -302,14 +306,16 @@ function readClause(toks, ctx) {
     const p = phraseAt(toks, i, FRAMING, 5);
     if (!p) break;
     if (p.key === 'can you' || p.key === 'could you' || p.key === 'would you' || p.key === 'will you') {
-      if (!isVerbAt(toks, i + p.len) && !(toks[i + p.len]?.w === 'please')) break;   // "can you see ..." still a command when a verb follows
+      const nv = toks[i + p.len], nv1 = toks[i + p.len + 1];
+      const looksCmdVerb = nv && L.VERBS[nv.lem || nv.w] && !['be', 'have', 'do', 'can', 'will', 'would', 'could', 'should', 'see', 'tell'].includes(nv.w) && nv1?.kind === 'word';
+      if (!isVerbAt(toks, i + p.len) && !(nv?.w === 'please') && !looksCmdVerb) break;   // "can you see ..." still a command when a verb follows
     }
     i += p.len;
   }
 
   // questions: what / how many / where / how do I / is it / can I ...
   const q0 = toks[i]?.w, q1 = toks[i + 1]?.w;
-  if (q0 && L.QUESTION_WORDS.has(q0) && !(['can', 'could', 'would', 'will'].includes(q0) && q1 === 'you' && isVerbAt(toks, i + 2))) {
+  if (q0 && L.QUESTION_WORDS.has(q0) && !(['can', 'could', 'would', 'will'].includes(q0) && q1 === 'you' && isVerbAt(toks, i + 2)) && !(q0 === 'do' && ['not', 'never', 'dont'].includes(q1))) {
     f.kind = 'question';
     if (q0 === 'how' && (q1 === 'many' || q1 === 'much')) f.qword = 'count';
     else if (q0 === 'how' && (['do', 'can', 'should', 'to', 'would', 'could'].includes(q1))) f.qword = 'howto';
@@ -322,6 +328,8 @@ function readClause(toks, ctx) {
     if (f.qword === 'howto') { i += 2; if (['i', 'we', 'you'].includes(toks[i]?.w)) i++; if (toks[i]?.w === 'to') i++; }
     else { i += f.qword === 'count' ? 2 : 1; }
     while (toks[i] && ['is', 'are', 'was', 'were', 'do', 'does', 'did', 'the', 'there', 'i', 'you', 'we', 'it', 'have', 'has', 'can', 'will', 'should'].includes(toks[i].w) && !isVerbAt(toks, i)) i++;
+  } else if (f.question && /^(?:distance|gap|space)\s+(?:between|from)\b/i.test(toks.slice(i).map(t => t.w).join(' '))) {
+    f.kind = 'question'; f.qword = 'how'; f.trace.push('A question (distance).');
   }
   // "let x = 5", "x = 5", "remember that ..."
   const eq = toks.findIndex(t => t.w === '=');
@@ -422,7 +430,7 @@ function readSlots(toks, start, f, ctx) {
 
     // times of day ("golden hour", "blue hour", "noon")
     const tm = phraseAt(toks, i, TIMES, 3);
-    if (tm && !(tm.key === 'day' && toks[i - 1]?.w === 'a') && !(tm.key === 'dark' && f.comparatives.length)) {
+    if (tm && !(tm.key === 'day' && toks[i - 1]?.w === 'a') && !(tm.key === 'dark' && (f.comparatives.length || COLORS.has(toks[i + 1]?.w)))) {
       if (!(tm.key === 'golden' && COLORS.has(toks[i + 1]?.w)) && !(tm.key === 'light' )) {
         f.time = { ...tm.value, word: tm.key }; f.trace.push(`The time of day: ${tm.key} (${tm.value.preset}).`); i += tm.len - 1;
         if (toks[i + 1]?.w === 'time') i++;

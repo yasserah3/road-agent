@@ -82,15 +82,19 @@ export function splitCondition(text) {
     return { rewriteQuestion: q + '?' };
   }
 
+  // Strip leading polite/framing words before conditional splitting ("please if ...", "could you if ...", "go ahead and if ...")
+  const condBody = cleanSpaces(withoutPolite.replace(/^(?:(?:please|kindly|just|ok|okay|so|now|go\s+ahead(?:\s+and)?|(?:can|could|would|will)\s+you(?:\s+please)?)\s*,?\s*)+/i, ''));
+  if (!condBody) return null;
+
   // Never split real questions ("when does sun rise?", "tell me when it is night", "what is red?")
-  if (/\?$/.test(withoutPolite) || /^(?:what|which|who|whom|whose|where|why|how|is|are|does|do|did|tell me when|ask)\b/i.test(withoutPolite)) {
+  if (/\?$/.test(condBody) || /^(?:what|which|who|whom|whose|where|why|how|is|are|does|do|did|tell me when|ask)\b/i.test(condBody)) {
     return null;
   }
 
   const KW = '(?:only\\s+if|as\\s+long\\s+as|provided(?:\\s+that)?|in\\s+case|whenever|unless|if|when)';
 
   // 1. Pre-steps before a conditional: "select the tower, then if it is taller than 10 m frame it"
-  const mPre = withoutPolite.match(new RegExp(`^(.+?)\\s*(?:[,;]\\s*(?:then\\s+|and\\s+)?|\\b(?:and\\s+then|then|and)\\s+)(${KW})\\s+(.+)$`, 'i'));
+  const mPre = condBody.match(new RegExp(`^(.+?)\\s*(?:[,;]\\s*(?:then\\s+|and\\s+)?|\\b(?:and\\s+then|then|and)\\s+)(${KW})\\s+(.+)$`, 'i'));
   if (mPre) {
     const pre = cleanSpaces(mPre[1]);
     const kw = mPre[2].toLowerCase();
@@ -110,7 +114,7 @@ export function splitCondition(text) {
   }
 
   // 2. Leading conditional: "if it's night, turn the lights on" / "unless the house is red hide it otherwise frame it"
-  const mLead = withoutPolite.match(new RegExp(`^(${KW})\\s+(.+)$`, 'i'));
+  const mLead = condBody.match(new RegExp(`^(${KW})\\s+(.+)$`, 'i'));
   if (mLead) {
     const kw = mLead[1].toLowerCase();
     const parts = splitNoComma(mLead[2]);
@@ -128,7 +132,7 @@ export function splitCondition(text) {
   }
 
   // 3. Trailing conditional: "turn the lights on if it is night" / "hide the bench unless it is selected otherwise frame it"
-  const mTrail = withoutPolite.match(new RegExp(`^(.+?)\\s*,?\\s*\\b(${KW})\\b\\s+(.+)$`, 'i'));
+  const mTrail = condBody.match(new RegExp(`^(.+?)\\s*,?\\s*\\b(${KW})\\b\\s+(.+)$`, 'i'));
   if (mTrail) {
     const preBody = cleanSpaces(mTrail[1]);
     const kw = mTrail[2].toLowerCase();
@@ -272,6 +276,7 @@ function parseLengthNum(numStr, unitStr) {
 function normCond(s) {
   return String(s || '')
     .trim()
+    .replace(/^(?:(?:please|kindly|just|ok|okay|so|now|go\s+ahead(?:\s+and)?|(?:can|could|would|will)\s+you(?:\s+(?:please|tell\s+me))?|tell\s+me)\s*,?\s*)+/i, '')
     .replace(/[?!.]+$/g, '')
     .replace(/\bcan't\b/gi, 'can not')
     .replace(/\bisn't\b/gi, 'is not')

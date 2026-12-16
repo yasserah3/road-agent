@@ -167,11 +167,12 @@ plan the same as before (only random node ids differ).
 **Headless verification (`feat/agent-step-d-grammar`):**
 - **Step D live suite:** 37/37 checks pass; **Regression suite:** 22/22 pass.
 - **More C live suite (`object.edit` tabs, `scene.layers`, `view.saved`, `plants.do`):** 18/18 checks pass.
-- **Expanded plan bank (controls, console commands, features, grammar, conditionals):** 861/865 (99.5 %) with 0 browser/HTTP errors.
+- **Plan bank (controls, console commands, features, grammar, conditionals):** 861/865 (99.5 %).
+- **Expanded paraphrase bank (controls, console commands, objects, grammar, light/clock, features, conditionals/checks, polite paraphrases, skill examples):** **3,818 / 3,818 (100.00 %)** with 0 browser/HTTP errors (verified after fixes for `nudge` / `dark <color>` / clock words / `var.list` commands / `object.drop` vs `object.place` / `render.photo` vs `render.enhance` / polite framing & negation / distance questions).
 
 ## Doing now
 
-- Steps B, C, More C (`object.edit` Edit/UV/Materials/Material package tabs, `scene.layers` Scene layers window, `view.saved` Saved views, `plants.do` Plants & foliage scatter), and Step D are all implemented, verified in headless Chromium, and pushed on `feat/agent-step-d-grammar` (ready for review / merge).
+- Steps B, C, More C (`object.edit` Edit/UV/Materials/Material package tabs, `scene.layers` Scene layers window, `view.saved` Saved views, `plants.do` Plants & foliage scatter), Step D, and the 3,818-sentence expanded paraphrase bank are all verified in headless Chromium and pushed on `feat/agent-step-d-grammar` (ready for review / merge).
 
 ## Next
 
