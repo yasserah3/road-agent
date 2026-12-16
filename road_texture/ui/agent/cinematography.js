@@ -712,3 +712,200 @@ export function rollAtProgress(u, moveSpec = {}) {
   const e = easeValue(u, 'easeInOutSine');
   return dutchStartDeg + (dutchEndDeg - dutchStartDeg) * e + Math.sin(Math.PI * 2 * u) * bankDeg;
 }
+
+// Smooth speed-ramp time remapping (maps linear normalized progress u in [0,1] -> warped source progress in [0,1])
+export function speedRampProgress(u, curve = 'constant') {
+  const x = clamp(u, 0, 1);
+  if (curve === 'heroSlowMo') {
+    // Fast approach (0..0.28), dreamy half-speed middle showcase (0.28..0.72), crisp exit (0.72..1)
+    if (x < 0.28) return 0.38 * (x / 0.28);
+    if (x < 0.72) return 0.38 + 0.24 * ((x - 0.28) / 0.44);
+    return 0.62 + 0.38 * ((x - 0.72) / 0.28);
+  }
+  if (curve === 'easeApproach') {
+    return 0.55 * x + 0.45 * easeValue(x, 'easeInOutCubic');
+  }
+  return x;
+}
+
+function defaultThreeRaycaster(THREE, world, heroIds = []) {
+  if (!THREE || !world) return null;
+  const heroSet = new Set((heroIds || []).map(String));
+  const candidates = [];
+  const belongsToHero = (obj) => {
+    let cur = obj;
+    while (cur) {
+      const cid = cur.userData?.road_object?.copy_id ?? cur.userData?.layerId;
+      if (cid != null && heroSet.has(String(cid))) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+  world.traverse(n => {
+    if (!n.isMesh || !n.visible) return;
+    if (heroSet.size && belongsToHero(n)) return;
+    if (n.userData?.isCameraRig || n.userData?.isHelper || n.userData?.isGround) return;
+    candidates.push(n);
+  });
+  if (!candidates.length) return null;
+  const rc = new THREE.Raycaster();
+  return (origin, dir, maxDist) => {
+    rc.set(new THREE.Vector3(...origin), new THREE.Vector3(...dir));
+    rc.near = 0.2;
+    rc.far = Math.max(1, maxDist);
+    const hits = rc.intersectObjects(candidates, false);
+    if (!hits.length) return null;
+    return { distance: hits[0].distance, point: hits[0].point.toArray() };
+  };
+}
+
+// Ray-traced occlusion avoidance: ensures no non-hero building blocks the camera's sightline to the hero target,
+// then smooths adjusted interior waypoints so motion stays silky-smooth.
+export function resolveOccludedWaypoints(shots, {
+  THREE = null,
+  world = null,
+  heroIds = [],
+  raycastFn = null,
+  minGroundY = 1.0,
+  clearanceMargin = 1.8,
+} = {}) {
+  if (!Array.isArray(shots) || !shots.length) return { shots, adjustedCount: 0 };
+  const cast = raycastFn || defaultThreeRaycaster(THREE, world, heroIds);
+  if (!cast) return { shots, adjustedCount: 0 };
+
+  const out = shots.map(s => ({ ...s, position: [...s.position], target: [...s.target] }));
+  let adjustedCount = 0;
+
+  for (let i = 0; i < out.length; i++) {
+    const s = out[i];
+    const toTgt = vSub(s.target, s.position);
+    const dist = vLen(toTgt);
+    if (dist < 1.5) continue;
+    const dir = vScale(toTgt, 1 / dist);
+    const hit = cast(s.position, dir, dist - clearanceMargin);
+    if (!hit) continue;
+
+    // Candidate escape offsets: prefer gentle lift first, then lateral tangent arcs around obstruction
+    const up = [0, 1, 0];
+    const rightRaw = [dir[2], 0, -dir[0]];
+    const right = vLen(rightRaw) > 0.05 ? vNorm(rightRaw) : [1, 0, 0];
+    const probes = [
+      [0, 4, 0], [0, 8, 0], [0, 14, 0], [0, 22, 0],
+      vAdd(vScale(right, 5), [0, 3, 0]),
+      vAdd(vScale(right, -5), [0, 3, 0]),
+      vAdd(vScale(right, 10), [0, 6, 0]),
+      vAdd(vScale(right, -10), [0, 6, 0]),
+      vScale(up, 30),
+    ];
+
+    let chosen = null;
+    for (const off of probes) {
+      const cand = [s.position[0] + off[0], Math.max(minGroundY, s.position[1] + off[1]), s.position[2] + off[2]];
+      const cVec = vSub(s.target, cand);
+      const cDist = vLen(cVec);
+      if (cDist < 1.5) continue;
+      const cHit = cast(cand, vScale(cVec, 1 / cDist), cDist - clearanceMargin);
+      if (!cHit) {
+        chosen = cand;
+        break;
+      }
+    }
+    if (chosen) {
+      s.position = chosen.map(n => Number(n.toFixed(3)));
+      adjustedCount++;
+    }
+  }
+
+  // Smooth perturbed trajectories over 2 passes to avoid sharp kinks while preserving unobstructed sightlines
+  if (adjustedCount > 0 && out.length >= 3) {
+    for (let pass = 0; pass < 2; pass++) {
+      const copy = out.map(s => [...s.position]);
+      for (let i = 1; i < out.length - 1; i++) {
+        const sm = [0, 1, 2].map(k => 0.25 * copy[i - 1][k] + 0.5 * copy[i][k] + 0.25 * copy[i + 1][k]);
+        const dVec = vSub(out[i].target, sm);
+        const dLen = vLen(dVec);
+        if (dLen > 1.5 && !cast(sm, vScale(dVec, 1 / dLen), dLen - clearanceMargin)) {
+          out[i].position = sm.map(n => Number(n.toFixed(3)));
+        }
+      }
+    }
+  }
+  return { shots: out, adjustedCount };
+}
+
+// Extracts approximate road centerline waypoints near center from Three.js road meshes when available
+export function extractRoadSamplePoints(THREE, world, center = [0, 0, 0], maxRadius = 120) {
+  if (!THREE || !world) return [];
+  const pts = [];
+  const cx = center[0], cz = center[2];
+  world.traverse(n => {
+    if (!n.isMesh || !n.visible) return;
+    const role = n.userData?.road_object?.role || n.userData?.role || '';
+    const name = String(n.name || '').toLowerCase();
+    if (role !== 'road' && !/\b(road|street|asphalt|lane|boulevard|highway)\b/.test(name)) return;
+    const b = new THREE.Box3().setFromObject(n);
+    if (b.isEmpty()) return;
+    const c = b.getCenter(new THREE.Vector3());
+    if (Math.hypot(c.x - cx, c.z - cz) <= maxRadius) {
+      pts.push({ p: c.toArray(), min: b.min.toArray(), max: b.max.toArray() });
+    }
+  });
+  return pts.slice(0, 16);
+}
+
+// Smooth street-level drive-by / road chase path keeping camera aimed at the hero building
+export function planStreetDrivePath({
+  roadPoints = [],
+  center = [0, 3, 0],
+  size = [20, 10, 20],
+  radius = 18,
+  minY = 0,
+  azimuthDeg = 15,
+  eyeHeight = 1.9,
+  fov = 38,
+  duration = 8,
+  samples = 22,
+  obstacles = [],
+} = {}) {
+  const heroTarget = [center[0], minY + Math.max(1.5, size[1] * 0.36), center[2]];
+  const n = Math.max(6, samples);
+  const shots = [];
+
+  if (roadPoints.length >= 2) {
+    // Sort closest road points along primary road tangent around hero
+    const sorted = [...roadPoints]
+      .sort((a, b) => a.p[0] - b.p[0] || a.p[2] - b.p[2]);
+    const pA = sorted[0].p;
+    const pB = sorted[sorted.length - 1].p;
+    const roadY = Math.max(minY + eyeHeight, sorted[0].max?.[1] ? sorted[0].max[1] + eyeHeight : minY + eyeHeight);
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1);
+      const e = easeValue(u, 'easeInOutSine');
+      const rawPos = [pA[0] + (pB[0] - pA[0]) * e, roadY, pA[2] + (pB[2] - pA[2]) * e];
+      const pos = enforceSightlineSafety(rawPos, heroTarget, obstacles, { minGroundY: minY + 1.2 });
+      shots.push({ position: pos, target: heroTarget, fov, rollDeg: 0, t: Number((u * duration).toFixed(3)) });
+    }
+    return { kind: 'streetDrive', duration, fov, shots };
+  }
+
+  // Fallback synthetic boulevard glide past the hero facade
+  const az = (azimuthDeg * Math.PI) / 180;
+  const along = [Math.cos(az), 0, -Math.sin(az)];
+  const offset = [Math.sin(az), 0, Math.cos(az)];
+  const standOff = Math.max(8, radius * 1.45);
+  const runSpan = Math.max(14, radius * 2.2);
+  const y = minY + eyeHeight;
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    const e = easeValue(u, 'easeInOutSine');
+    const s = -1 + 2 * e;
+    const rawPos = [
+      heroTarget[0] + offset[0] * standOff + along[0] * runSpan * s,
+      y,
+      heroTarget[2] + offset[2] * standOff + along[2] * runSpan * s,
+    ];
+    const pos = enforceSightlineSafety(rawPos, heroTarget, obstacles, { minGroundY: minY + 1.2 });
+    shots.push({ position: pos, target: heroTarget, fov, rollDeg: 0, t: Number((u * duration).toFixed(3)) });
+  }
+  return { kind: 'streetDrive', duration, fov, shots };
+}

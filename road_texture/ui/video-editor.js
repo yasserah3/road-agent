@@ -1198,7 +1198,14 @@ function initVideoEditor() {
       if (trk?.muted) continue;
       const asset = mediaAssets.find(m => m.id === clip.mediaId);
       const spd = clip.speed || 1;
-      const localT = Math.max(0, (t - clip.start) * spd + (clip.trimIn || 0));
+      const rel = Math.max(0, t - clip.start);
+      let warpedRel = rel * spd;
+      if (clip.speedCurve === 'heroSlowMo' && clip.duration > 0.5) {
+        const u = Math.max(0, Math.min(1, rel / clip.duration));
+        const wu = u < 0.28 ? 0.38 * (u / 0.28) : u < 0.72 ? 0.38 + 0.24 * ((u - 0.28) / 0.44) : 0.62 + 0.38 * ((u - 0.72) / 0.28);
+        warpedRel = wu * clip.duration * spd;
+      }
+      const localT = Math.max(0, warpedRel + (clip.trimIn || 0));
 
       let alpha = clip.opacity ?? 1;
       if (clip.transitionIn === 'fx_dissolve' && (t - clip.start) < 0.8) alpha *= Math.max(0, (t - clip.start) / 0.8);
@@ -1276,17 +1283,40 @@ function initVideoEditor() {
         ctx.fillRect(0, 0, w, h);
       }
 
-      // Title overlay effect
+      // Animated Architectural Lower-Third / Title Overlay
       const titleFx = (clip.effects || []).find(e => e.cat === 'title');
       if (titleFx) {
-        ctx.save();
-        ctx.fillStyle = 'rgba(11,17,32,0.68)';
-        ctx.fillRect(w * 0.12, h * 0.78, w * 0.76, 56);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '650 24px "IBM Plex Sans", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(titleFx.text || 'Title Overlay', w / 2, h * 0.78 + 36);
-        ctx.restore();
+        const relT = Math.max(0, t - clip.start);
+        const inAlpha = Math.min(1, relT / 0.45);
+        const outAlpha = Math.min(1, Math.max(0, (clip.duration - relT) / 0.4));
+        const tAlpha = Math.max(0, Math.min(1, Math.min(inAlpha, outAlpha)));
+        if (tAlpha > 0.01) {
+          const slideX = (1 - inAlpha) * -28;
+          const scRatio = Math.max(0.65, Math.min(1.6, w / 1280));
+          const boxH = Math.round(58 * scRatio);
+          const padX = Math.round(32 * scRatio);
+          const yPos = Math.round(h - boxH - 36 * scRatio);
+          const titleText = String(titleFx.text || 'Architectural Showcase');
+          const subText = titleFx.subtitle ? String(titleFx.subtitle) : '';
+          ctx.save();
+          ctx.globalAlpha = tAlpha;
+          ctx.font = `700 ${Math.round(23 * scRatio)}px "IBM Plex Sans", sans-serif`;
+          const textW = Math.max(200 * scRatio, ctx.measureText(titleText).width + 44 * scRatio);
+          const boxW = Math.min(w - padX * 2, textW);
+          ctx.fillStyle = 'rgba(8, 13, 26, 0.78)';
+          ctx.fillRect(padX + slideX, yPos, boxW, boxH);
+          ctx.fillStyle = '#22d3ee';
+          ctx.fillRect(padX + slideX, yPos, Math.round(4 * scRatio), boxH);
+          ctx.fillStyle = '#f8fafc';
+          ctx.textAlign = 'left';
+          ctx.fillText(titleText, padX + slideX + 16 * scRatio, yPos + (subText ? 26 * scRatio : 36 * scRatio));
+          if (subText) {
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = `500 ${Math.round(13 * scRatio)}px "IBM Plex Sans", sans-serif`;
+            ctx.fillText(subText, padX + slideX + 16 * scRatio, yPos + 45 * scRatio);
+          }
+          ctx.restore();
+        }
       }
     }
     ctx.restore();
@@ -3304,13 +3334,14 @@ function initVideoEditor() {
       renderPreviewFrame();
       return clip;
     },
-    setClipSpeed: (idOrNameOrIdx, speed = 1) => {
+    setClipSpeed: (idOrNameOrIdx, speed = 1, curve = null) => {
       const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
       if (!tl || !clip) return null;
       pushTimelineUndo(tl);
       const sp = Math.max(0.2, Math.min(8, Number(speed) || 1));
       const ratio = (clip.speed || 1) / sp;
       clip.speed = Number(sp.toFixed(2));
+      if (curve != null) clip.speedCurve = curve;
       clip.duration = Math.max(0.25, Number((clip.duration * ratio).toFixed(2)));
       renderAllPanels();
       renderPreviewFrame();

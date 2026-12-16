@@ -430,3 +430,67 @@ test('cinematic hero video targets a specific named or selected building across 
   assert.deepEqual(lastTargetIds, ['layer_villa']);
   assert.match(resVilla.results[0].video.label, /Villa 2/);
 });
+
+test('ray-traced occlusion avoidance clears blocked sightlines smoothly', () => {
+  const shots = [
+    { position: [0, 3, 20], target: [0, 3, 0], fov: 40 },
+    { position: [5, 3, 20], target: [0, 3, 0], fov: 40 },
+    { position: [10, 3, 20], target: [0, 3, 0], fov: 40 },
+  ];
+  // Simulate an obstructing building blocking low-altitude rays (y < 9) around x in [3..7]
+  const mockRaycast = (origin, dir, maxDist) => {
+    if (origin[1] < 9 && origin[0] >= 3 && origin[0] <= 7) {
+      return { distance: Math.min(maxDist, 6), point: [origin[0], origin[1], 14] };
+    }
+    return null;
+  };
+  const res = Cine.resolveOccludedWaypoints(shots, { raycastFn: mockRaycast, minGroundY: 1 });
+  assert.equal(res.adjustedCount, 1);
+  assert.ok(res.shots[1].position[1] >= 9, 'Blocked middle waypoint should lift cleanly above obstruction');
+});
+
+test('one-shot Director+Editor pipeline, road drive-by, and conversational re-shoot work seamlessly', async () => {
+  getDraftMap().clear();
+  const h = createHarness();
+  h.ctx.mockMetrics = (targetIds) => ({
+    empty: false,
+    center: targetIds?.includes('layer_tower') ? [42, 18, -15] : [0, 4, 0],
+    size: [14, 36, 14],
+    radius: 22,
+    minY: 0,
+    maxY: 36,
+    obstacles: [],
+  });
+
+  // One-shot prompt: hero focus + LUT grade + vignette + slow motion curve + animated lower-third title
+  const rPro = await h.brain.respond(
+    'take a golden hour cinematic hero video of Sky Tower with teal and orange grade, vignette, slow motion, and title',
+    h.ctx,
+  );
+  assert.equal(rPro.steps[0].skill.id, 'video.shoot.hero');
+  assert.ok(h.editorCalls.some(c => c.fn === 'setClipGrade' && c.patch?.lut === 'tealOrange'));
+  assert.ok(h.editorCalls.some(c => c.fn === 'setClipSpeed' && c.sp === 1));
+  assert.ok(h.editorCalls.some(c => c.fn === 'addClipEffect' && c.fx?.id === 'fx_vignette'));
+  assert.ok(h.editorCalls.some(c => c.fn === 'addClipEffect' && c.fx?.id === 'fx_title' && c.fx?.text === 'Sky Tower'));
+  assert.ok(h.editorCalls.some(c => c.fn === 'renderTimelineBlob'));
+  assert.equal(h.saves.length, 0, 'Auto-polish pipeline must NOT save until user approves');
+
+  // Conversational re-shoot preserving Sky Tower while altering angle, distance, and resolution
+  const rReshoot = await h.brain.respond('re-shoot from the east closer in 4k', h.ctx);
+  assert.equal(rReshoot.steps[0].skill.id, 'video.shoot.reshoot');
+  assert.equal(h.ctx.memory.own.pendingVideo.shootSpec.heroLabel, 'Sky Tower');
+  assert.equal(h.ctx.memory.own.pendingVideo.shootSpec.azimuthDeg, 90);
+  assert.equal(h.ctx.memory.own.pendingVideo.shootSpec.resolution, '4k');
+  assert.ok(h.ctx.memory.own.pendingVideo.shootSpec.distMul < 1);
+  assert.equal(h.saves.length, 0);
+
+  // Road-aware boulevard drive-by tracking Sky Tower
+  h.ctx.mockRoadPoints = [
+    { p: [20, 0, 5], max: [25, 0.2, 8] },
+    { p: [65, 0, 5], max: [70, 0.2, 8] },
+  ];
+  const rStreet = await h.brain.respond('shoot a street drive-by video of Sky Tower', h.ctx);
+  assert.equal(rStreet.steps[0].skill.id, 'video.shoot.street');
+  assert.match(rStreet.results[0].video.label, /Sky Tower/);
+  assert.equal(h.saves.length, 0);
+});
