@@ -7,7 +7,7 @@
 
 import * as L from './lexicon.js';
 import { tokenize, lemma, phraseAt } from './language.js';
-import { PARAM_WORDS, RENDER_NOUNS, NODE_NOUNS, LOOK_NOUNS, COMPLEMENT_ADJ, redoOf, npWords } from './domain.js';
+import { PARAM_WORDS, RENDER_NOUNS, NODE_NOUNS, LOOK_NOUNS, COMPLEMENT_ADJ, redoOf, npWords, looksNamed } from './domain.js';
 
 const PHRASAL = new Map(Object.entries(L.PHRASAL));
 const RELATIONS = new Map(Object.entries(L.RELATIONS));
@@ -52,6 +52,23 @@ export function plainEnglish(text) {
   });
   // “enhance node change to airy”, “look node set to golden”: the node named first, then the verb
   sub(/^\s*(?:the\s+)?([a-z]+(?:\s+[a-z]+)?)\s+(node|nodes)\s+(change|set|make|switch|turn)\s+(?:it\s+|its\s+\w+\s+)?(to|into)\s+/i, (m, n, nd, v, to) => `${v} the ${n} ${nd} ${to} `);
+  // a clock time “14:30”, “7:45 pm” → hours (“14.5 h”) when it is said as a time (not a ratio “1:10”)
+  sub(/(^|\b(?:time|at|to|around|about|until|till|by|it'?s|clock)\s+)([01]?\d|2[0-3]):([0-5]\d)\s*(am|pm|a\.m\.|p\.m\.)?(?![\d:])/gi, (m, lead, hh, mm, ap, off, all) => {
+    const timeSaid = /\b(time|hour|clock|sun|sunlight|light|lighting|morning|afternoon|evening|night|day)\b/i.test(all) || ap || /^(?:\s*(?:at|time)\s+)?$/i.test(all.slice(0, off) + lead) || !lead.trim();
+    if (!timeSaid) return m;
+    let h = +hh + (+mm) / 60;
+    if (ap && /^p/i.test(ap) && +hh < 12) h += 12;
+    if (ap && /^a/i.test(ap) && +hh === 12) h -= 12;
+    return `${lead}${+h.toFixed(3)} h`;
+  });
+  // “i want a render of the view”, “i'd like a screenshot”: give me one
+  sub(/^\s*(?:i\s+(?:want|need|would\s+like)|i'?d\s+like|can\s+i\s+(?:get|have)|could\s+i\s+(?:get|have)|may\s+i\s+have)\s+(a|an|another|one|some)\s+(?=(?:new\s+|fresh\s+|quick\s+)?(?:render|screenshot|picture|photo|image|snapshot|shot)\b)/i, (m, det) => `give me ${det} `);
+  // “show only the tower”, “show me only the trees”, “only show the house” → “isolate …” (the others hidden)
+  sub(/(^|[.;!?]\s*|\b(?:then|and|also|please)\s+)(?:show|display|keep|leave)\s+(?:me\s+)?only\s+(?!(?:the\s+)?(?:selected|selection)\b)(?=[a-z])/gi, (m, lead) => `${lead}isolate `);
+  sub(/(^|[.;!?]\s*|\b(?:then|and|also|please)\s+)only\s+show\s+(?:me\s+)?(?!(?:the\s+)?(?:selected|selection)\b)(?=[a-z])/gi, (m, lead) => `${lead}isolate `);
+  // “the garage should not cast shadows” → “turn off the garage's shadow” (a wish about an object: its switch)
+  sub(/^\s*((?:the|this|that|these|those|my|all(?:\s+the)?)\s+[a-z0-9 ]+?)\s+(?:should|must|shall|will|can|do(?:es)?)\s*(n[o']?t\s+|never\s+)?cast\s+(?:any\s+|a\s+|their\s+|its\s+)?shadows?\s*[.!]?\s*$/i,
+    (m, np, not) => `turn ${not ? 'off' : 'on'} ${np.trim()} shadow`);
   // “widen the view”, “narrow it a bit” → “make the view wider”, “make it narrower a bit” (as a verb at the
   // start of a part only: “a narrow road” stays)
   sub(/(^|[.;!?,]\s*|\b(?:then|and|also|please)\s+)(widen|broaden|narrow)\s+((?:the|this|that|a|an|my)\s+[a-z0-9 ]*?[a-z0-9]|it|them|this|that)(?=\s*(?:$|[.;!?,]|\b(?:then|and|to|by|a\s+bit|a\s+little|slightly|please)\b))/gi,
@@ -68,8 +85,8 @@ export function parse(text, ctx = {}) {
     if (!vocab || vocab.has(w) || L.VERBS[w] || L.IRREGULAR[w] || L.UNITS[w] || L.STOP.has(w) || ctx.isName?.(w)) return null;
     const lem0 = lemma(w, known);
     if (vocab.has(lem0) || L.VERBS[lem0]) return null;
-    let f = vocab.correct(w);
-    if (!f && lem0 !== w) f = vocab.correct(lem0);      // "chiars" -> "chiar" -> "chair"
+    let f = vocab.correct(w, { names: ctx.names });
+    if (!f && lem0 !== w) f = vocab.correct(lem0, { names: ctx.names });      // "chiars" -> "chiar" -> "chair"
     if (f) corrections.push({ from: w, to: f });
     return f;
   };
@@ -193,6 +210,17 @@ function shareTargets(frames) {
 }
 
 // ------------------------------------------------------------------ one clause
+// a clause that is only a look's name with “look” / “style” … (“moody look”, “a black and white look”)
+// (“photoreal with the server”: a look's own name, and how to make it)
+function lookOnly(text) {
+  let t = ' ' + String(text || '').toLowerCase().replace(/[^a-z& ]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  const hits = looksNamed(t);
+  const noun = / (looks?|style|grade|filter|vibe|mood|feel|tone|effect) $/.test(t);
+  if (!noun && !hits.some(h => h.specific)) return false;
+  for (const h of hits.sort((a, b) => (b.end - b.at) - (a.end - a.at))) t = t.replace(' ' + h.word + ' ', ' ');
+  return t.split(' ').filter(w => w && !['a', 'an', 'the', 'some', 'more', 'very', 'really', 'nice', 'little', 'bit', 'of', 'with', 'using', 'server', 'neural', 'ai', 'please'].includes(w) && !LOOK_NOUNS.has(w)).length === 0;
+}
+
 function readClause(toks, ctx) {
   const f = {
     kind: 'command', act: null, verb: null, negated: false, qword: null, question: false,
@@ -210,7 +238,7 @@ function readClause(toks, ctx) {
   if (redo) { f.kind = 'redo'; f.change = redo.change; f.instead = !!redo.instead; f.changes = []; f.trace.push(`Do the last request again${redo.change ? `, changed: “${redo.change}”` : ''}.`); return f; }
 
   // short replies first
-  const bare = whole.replace(/[!.]+$/, '').replace(/\b(please|thanks?|thank you)\b/g, '').trim();
+  const bare = whole.replace(/[!.]+$/, '').replace(/\b(please|thanks?|thank you)\b/g, '').replace(/[\s,]+(there|again|agent|friend|buddy|mate|everyone|all|you)$/, '').trim();
   if (L.GREETINGS.has(whole) || L.GREETINGS.has(bare)) { f.kind = 'greeting'; f.trace.push('A greeting.'); return f; }
   if (L.THANKS.has(whole) || /^(thanks|thank you|thx|cheers)\b/.test(whole) && toks.length <= 5) { f.kind = 'thanks'; f.trace.push('A thank-you.'); return f; }
   if (L.YES.has(whole) || L.YES.has(bare)) { f.kind = 'yes'; f.trace.push('A yes.'); return f; }
@@ -285,9 +313,13 @@ function readClause(toks, ctx) {
   refineAct(f);
   if (!f.act && f.kind === 'command') {
     if (f.comparatives.length) { f.act = f.comparatives[0].act; f.trace.push(`No verb; “${f.comparatives[0].word}” asks to ${f.act}.`); }
-    else if (f.time) { f.act = 'time'; f.trace.push('No verb; a time of day names the light.'); }
+    else if (f.time || f.hour != null) { f.act = 'time'; f.trace.push('No verb; a time of day names the light.'); }
     else if (f.onoff != null) { f.act = f.onoff ? 'enable' : 'disable'; f.trace.push(`No verb; “${f.onoff ? 'on' : 'off'}” switches it.`); }
-    else if (f.value || f.color) { f.act = 'set'; f.trace.push('No verb; a value to set.'); }
+    else if (f.value || f.color || (f.kelvin && f.target)) { f.act = 'set'; f.trace.push('No verb; a value to set.'); }
+    else if (/^(?:the\s+|a\s+)?(?:top|front|back|rear|left|right|side|bird'?s?[- ]?eye|plan|iso(?:metric)?|three[- ]quarter|ortho(?:graphic)?|perspective)\s+(?:view|camera|projection)$/i.test(String(f.text || '').trim().replace(/[.!?]+$/, ''))) { f.act = 'look'; f.trace.push('No verb; a view by its name (“top view”): look that way.'); }
+    else if (/\bsun(light)?\b/i.test(f.text || '') && /\b(from|in|at|to(wards?)?)\s+the\s+(north|south|east|west)|\b(higher|lower|overhead)\b/i.test(f.text || '')) { f.act = 'set'; f.trace.push('No verb; where the sun is: set it so.'); }
+    else if (f.target && /\b(glows?|glowing)\b/i.test(f.text || '')) { f.act = 'make'; f.trace.push('No verb; it should glow: make it so.'); }
+    else if (lookOnly(f.text)) { f.act = 'make'; f.trace.push('No verb; a look by its name (“moody look”): make it look so.'); }
     else if (f.target || f.words.length) { f.act = 'find'; f.trace.push('No verb; I look for what it names.'); }
   }
   if (f.kind === 'command' && f.negated && f.act && !['disable', 'stop'].includes(f.act)) f.trace.push('Said with “not”: I will not do this, only note it.');
@@ -316,7 +348,7 @@ function readSlots(toks, start, f, ctx) {
     const w = t.w, lem = t.lem;
 
     // "called X" / "named X": the rest is the name
-    if (NAMING.has(w) || (w === 'as' && ['rename', 'save', 'store'].includes(f.act))) {
+    if (NAMING.has(w) || (w === 'as' && ['rename', 'save', 'store'].includes(f.act)) || ((w === 'to' || w === 'into') && f.act === 'rename' && np.words.length + (np.pronoun ? 1 : 0) + npList.length > 0)) {
       const rest = toks.slice(i + 1).filter(x => x.kind === 'word' || x.kind === 'num' || x.kind === 'quote').map(x => x.kind === 'quote' ? x.v : x.t);
       if (rest.length) { f.name = rest.join(' '); f.trace.push(`The name: “${f.name}”.`); break; }
     }
@@ -402,7 +434,10 @@ function readSlots(toks, start, f, ctx) {
     }
     if (w === 'axis') continue;
     // on / off
-    if ((L.ON_WORDS.has(w) || L.OFF_WORDS.has(w)) && ['on', 'off', 'enabled', 'disabled', 'true', 'false', 'yes', 'no', 'visible', 'hidden', 'none'].includes(w) && !(w === 'no' && toks[i + 1]?.kind === 'word' && !L.STOP.has(toks[i + 1].w) && f.act)) {
+    // (“skip hidden objects”, “turn on hidden line view”: “hidden” / “visible” inside a name, or after “turn on / off”
+    // has said the switch, describes the next word; it is no switch of its own)
+    const describes = (w === 'hidden' || w === 'visible') && (f.onoff != null || np.words.length > 0 && toks[i + 1]?.kind === 'word' && !L.STOP.has(toks[i + 1].w));
+    if (!describes && (L.ON_WORDS.has(w) || L.OFF_WORDS.has(w)) && ['on', 'off', 'enabled', 'disabled', 'true', 'false', 'yes', 'no', 'visible', 'hidden', 'none'].includes(w) && !(w === 'no' && toks[i + 1]?.kind === 'word' && !L.STOP.has(toks[i + 1].w) && f.act)) {
       if (w === 'no' && toks[i + 1]) { f.onoff = false; f.trace.push('“no …”: off.'); continue; }
       f.onoff = L.ON_WORDS.has(w); f.trace.push(`Switch: ${f.onoff ? 'on' : 'off'}.`); continue;
     }
@@ -556,7 +591,7 @@ function readNumber(toks, i, f, { afterTo, afterBy, np }) {
     f.values.push(val); f.mode = f.mode || val.mode; f.trace.push(`A percentage: ${v} % (${val.mode}).`); return j - 1;
   }
   if (kind === 'kelvin' && v >= 1000) { f.kelvin = v; f.trace.push(`A light colour of ${v} K.`); return j - 1; }
-  if (kind === 'hour' || (unit && /^(am|pm|o'clock|oclock)$/.test(unit))) { f.hour = v; f.trace.push(`The hour: ${v}:00.`); return j - 1; }
+  if (kind === 'hour' || (unit && /^(am|pm|o'clock|oclock)$/.test(unit))) { f.hour = v; f.trace.push(`The hour: ${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}.`); return j - 1; }
   // a bare count before a noun: "delete 2 chairs", "select the first 3"
   if (!unit && next && next.kind === 'word' && !L.STOP.has(next.w) && !L.UNITS[next.w] && !L.DIRECTIONS[next.w] && Number.isInteger(v) && v > 0 && v < 1000 && !afterTo && !afterBy) {
     np.count = v; np.raw.push(String(v)); f.trace.push(`How many of them: ${v}.`); return i;
@@ -638,6 +673,23 @@ function refineAct(f) {
     && (f.color || f.complement || f.time || /\b(black and white|b ?& ?w|monochrome|gr[ae]yscale|sepia)\b/.test(f.text || ''))) {
     f.act = 'make'; f.trace.push('… “turn it …” with no angle: make it so.');
   }
+  // “select nothing” / “select none”: clear the selection
+  if (f.act === 'select' && f.target && !f.target.words.filter(w => !/^(noth|nothing|none|no)$/.test(w)).length && (f.target.raw || []).some(w => /^(nothing|none)$/i.test(w))) { f.act = 'deselect'; f.target = null; f.trace.push('… nothing to select: clear the selection.'); return; }
+  // “drop the garage to the ground” / “drop it down”: let it fall, not delete it
+  if (f.act === 'delete' && f.verb === 'drop' && /\b(ground|floor|terrain|down|land|fall)\b/.test(f.text || '')) { f.act = 'drop'; f.trace.push('… “drop” onto the ground: let it fall.'); return; }
+  // “focus on the house”, “zoom to the tower”: the thing after “on” / “to” is what to look at
+  if (['frame', 'zoom', 'zoomin'].includes(f.act) && !f.target && f.object2) { f.target = f.object2; f.object2 = null; f.relation = null; }
+  // “make the garage invisible” / “make it visible again”: hide or show it
+  if (['make', 'set', 'turn', 'get'].includes(f.act) && f.target) {
+    // (the word after the thing, not before it: “make the hidden garage red” paints)
+    const np = f.target, vm = /\s(invisible|visible|hidden|unseen)(\s+again)?\s*[.!]?\s*$/i.exec(' ' + String(f.text || ''));
+    if (vm && !f.color && !f.values.length && (np.visible != null || f.onoff != null || (f.complement || []).includes(vm[1].toLowerCase()))) {
+      const vis = vm[1].toLowerCase();
+      if (new RegExp('\\b' + vis + '\\b', 'i').test(String(np.text || ''))) np.visible = null;
+      f.onoff = null; np.text = String(np.text || '').replace(/\s*\b(invisible|visible|hidden|unseen)(\s+again)?\s*$/i, '');
+      f.act = vis === 'visible' ? 'show' : 'hide'; f.trace.push(`… “${vis}”: ${f.act} it.`); return;
+    }
+  }
   const a = f.act;
   if (a === 'make' || a === 'change' || a === 'set' || a === 'apply' || a === 'turn' || a === 'switch') {
     if (f.time && namesNotLight(f)) { f.trace.push(`“${f.time.word}” is the value for ${describeNP(f.target)}, not the time of day.`); }
@@ -676,6 +728,8 @@ function refineAct(f) {
   if (a === 'lower') { f.act = 'decrease'; return; }
   if (a === 'turnaround') { f.act = 'rotate'; f.values.push({ num: 180, unit: 'angle', raw: 'around', mode: 'by' }); f.value = f.values[0]; return; }
   if (a === 'take' && f.words.some(w => ['screenshot', 'picture', 'photo', 'shot', 'snapshot', 'render', 'image', 'capture'].includes(w))) { f.act = 'capture'; return; }
+  // “give me a render”, “get me a screenshot of the view”: a new picture (not “give the render a warm look”)
+  if (['give', 'get'].includes(f.verb) && f.target && ['a', 'an', 'another', 'one', 'some'].includes(f.target.det) && f.target.words.length && f.target.words.every(w => ['screenshot', 'picture', 'photo', 'shot', 'snapshot', 'render', 'image', 'capture', 'new', 'fresh', 'quick'].includes(w))) { f.act = 'capture'; f.trace.push('… a new picture: take it.'); return; }
   if (a === 'place' && !f.object2 && !f.coords && f.dir) { f.act = 'move'; return; }
   if (a === 'brighten' || a === 'darken' || a === 'warm' || a === 'cool' || a === 'soften' || a === 'sharpen' || a === 'blur') {
     const map = { brighten: ['brightness', 1], darken: ['brightness', -1], warm: ['warmth', 1], cool: ['warmth', -1], soften: ['sharpness', -1], sharpen: ['sharpness', 1], blur: ['sharpness', -1] };

@@ -12,6 +12,7 @@ import { renderSkills } from './skills/render.js';
 import { materialSkills } from './skills/materials.js';
 import { trainingSkills } from './skills/training.js';
 import { templateSkills } from './skills/template.js';
+import { featureSkills } from './skills/features.js';
 import { Brain } from './brain.js';
 import { mountAgent } from './ui.js';
 
@@ -21,7 +22,7 @@ document.head.append(link);
 
 const K = new Knowledge();
 K.THREE = THREE;
-const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...templateSkills, ...systemSkills);
+const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...templateSkills, ...featureSkills, ...systemSkills);
 const brain = new Brain({ K, skills });
 let ui = null, starting = null;
 

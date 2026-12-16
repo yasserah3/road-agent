@@ -337,7 +337,8 @@ export const trainingSkills = [
       const t = whole(frame, ctx);
       if (/\b(sign|log)\s*(in|into|on)\b|\bconnect\b.*\b(google|drive)\b|\bgoogle drive\b/.test(t) && frame.kind === 'command') return { score: 1.6, args: { pane: 'drive' }, sure: true };
       if (!/\btraining\b|\btrain view\b/.test(t)) return null;
-      if (['open', 'show', 'show_me', 'go'].includes(frame.act) && !/\bsets?\b/.test(t)) return { score: 1.6, args: { pane: /\bknow|learned|knowledge\b/.test(t) ? 'knowledge' : /\blogs?\b|\bdays?\b/.test(t) ? 'days' : '' }, sure: true };
+      // (“open training”: the Training view, not the Train tab — unless “tab” is said)
+      if (['open', 'show', 'show_me', 'go'].includes(frame.act) && !/\bsets?\b/.test(t)) return { score: /\btab\b/.test(t) ? 1.6 : 1.85, args: { pane: /\bknow|learned|knowledge\b/.test(t) ? 'knowledge' : /\blogs?\b|\bdays?\b/.test(t) ? 'days' : '' }, sure: true };
       return null;
     },
     async run(args, ctx) {

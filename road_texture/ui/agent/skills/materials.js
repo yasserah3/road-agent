@@ -4,7 +4,7 @@
 // only the named ones change) and has an undo step. To keep it with the scene, the Object editor's
 // Materials page saves material slots (“open the material editor”).
 
-import { fmt, plural } from './registry.js';
+import { fmt, plural, thingNamed, kelvinHex } from './registry.js';
 import { wordFit } from '../brain.js';
 import { senseOf } from '../senses.js';
 
@@ -91,6 +91,10 @@ export const materialSkills = [
       // a picture the agent made or a Template node is not painted (“make it black and white” after a render)
       const sn = senseOf(frame, ctx).sense;
       if (sn === 'render' || sn === 'node') return null;
+      // (“make the sign glow red”: the colour of a glow — the glow skill's)
+      if (/\b(glow|glows|glowing|emissive|emission|emit|neon)\b/i.test(frame.text)) return null;
+      // (“paint the walls warm white”: a light colour said by its name is a colour too)
+      if (!frame.color && frame.kelvin && frame.target && /\b(white|warm|cool|neutral|daylight|candle\w*)\b/i.test(frame.text)) frame = { ...frame, color: kelvinHex(frame.kelvin), colorWord: (/\b(warm|cool|neutral|daylight)\s+white\b/i.exec(frame.text) || [''])[0] || `${frame.kelvin} K`, act: ['set', 'find'].includes(frame.act) ? 'paint' : frame.act };
       // “golden” of objects is their colour, not the time of day
       if (!frame.color && frame.time && TIME_COLOURS[String(frame.time.word || '').toLowerCase()] && frame.target && senseOf(frame, ctx).sense === 'objects') {
         const w = String(frame.time.word).toLowerCase();
@@ -100,11 +104,13 @@ export const materialSkills = [
       if (!['paint', 'color', 'colour'].includes(frame.act) && !frame.target) return null;
       const { t, ask } = needTargets(frame, ctx);
       if (ask) return { score: 1.6, args: { color: frame.color, colorWord: frame.colorWord }, ask: { ...ask, slot: 'ids' } };
-      if (!t.ids.length) return { score: 0.45, args: { color: frame.color, ids: [] }, why: 'No object named or selected.' };
+      // (“set the shortest green to 20”: the colour word is part of a control's name, and no object is meant)
+      if (!t.ids.length && frame.colorWord && ctx.K.labelsSaidIn?.(frame.text).some(x => x.n >= 2 && x.phrase.split(' ').includes(String(frame.colorWord).toLowerCase()))) return null;
+      if (!t.ids.length) { const th = thingNamed(frame); return { score: th ? 1.15 : 0.45, args: { color: frame.color, ids: [], missing: th ? frame.target.text : undefined }, why: th ? `No object matches “${frame.target.text}”.` : 'No object named or selected.' }; }
       return { score: (frame.act === 'paint' ? 1.7 : 1.35) + (t.how === 'name' ? 0.15 : 0), args: { ids: t.ids, targetLabel: t.label, color: frame.color, colorWord: frame.colorWord }, why: `Paint ${t.label} ${frame.colorWord || frame.color}.` };
     },
     async run(args, ctx) {
-      if (!args.ids?.length) return { ok: false, text: 'Which objects? Select them or name them.' };
+      if (!args.ids?.length) return { ok: false, text: args.missing ? `No object in this scene matches “${args.missing}”.` : 'Which objects? Select them or name them.' };
       let from = null;
       const r = changeMaterials(args.ids, ctx, m => { if (!from && m.color) from = hexOf(m.color); m.color?.set(args.color); });
       if (!r.count) return { ok: false, text: 'Those objects have no material I can paint.' };
@@ -126,11 +132,11 @@ export const materialSkills = [
       const args = { finish: words[0] || null, prop, value: null, more, ids: tg.ids, targetLabel: tg.label };
       if (prop) { const v = frame.values[0]; args.value = v.unit === '%' || v.num > 1 ? v.num / 100 : v.num; if (prop === 'opacity' && /\btranspar/.test(t) && !/\bopacity\b/.test(t)) args.value = 1 - args.value; }
       if (ask) return { score: 1.5, args, ask: { ...ask, slot: 'ids' } };
-      if (!tg.ids.length || !frame.target) return { score: frame.target ? 0.4 : 0.35, args, why: 'No object named.' };
+      if (!tg.ids.length || !frame.target) { const th = frame.target && !tg.ids.length ? thingNamed(frame) : null; if (th) args.missing = String(frame.target.text).replace(new RegExp(`\\s*\\b(${Object.keys(FINISH).join('|')})\\b`, 'gi'), '').trim(); return { score: th ? 1.15 : frame.target ? 0.4 : 0.35, args, why: th ? `No object matches “${frame.target.text}”.` : 'No object named.' }; }
       return { score: 1.45 + (words.length ? 0.15 : 0), args, why: `${args.finish ? 'Finish ' + args.finish : prop ? prop + ' ' + args.value : more < 0 ? 'glossier' : 'rougher'} on ${tg.label}.` };
     },
     async run(args, ctx) {
-      if (!args.ids?.length) return { ok: false, text: 'Which objects? Select them or name them.' };
+      if (!args.ids?.length) return { ok: false, text: args.missing ? `No object in this scene matches “${args.missing}”.` : 'Which objects? Select them or name them.' };
       const f = args.finish ? FINISH[args.finish] : null;
       let from = null, to = null;
       const r = changeMaterials(args.ids, ctx, m => {
@@ -154,7 +160,7 @@ export const materialSkills = [
     },
   },
   {
-    id: 'material.glow', name: 'Make objects glow', cat: 'materials', acts: ['make', 'set', 'turn', 'enable', 'disable', 'glow', 'light', 'add', 'remove'],
+    id: 'material.glow', name: 'Make objects glow', cat: 'materials', acts: ['make', 'set', 'turn', 'enable', 'disable', 'glow', 'light', 'add', 'remove', 'stop', 'paint', 'color', 'colour'],
     summary: 'Makes objects give off light (emission) in a colour and strength, or stop glowing (“make the sign glow red”, “the lamp shades glow warm 3×”, “stop the screen glowing”).',
     params: [{ name: 'ids', type: 'objects', label: 'Objects' }, { name: 'color', type: 'color', label: 'Colour', def: '#ffd9a0' }, { name: 'intensity', type: 'number', label: 'Strength', def: 2, min: 0, max: 50 }],
     match(frame, ctx) {
@@ -164,10 +170,11 @@ export const materialSkills = [
       const off = frame.onoff === false || /\b(stop|no|without|remove|off)\b/.test(t);
       const args = { ids: tg.ids, targetLabel: tg.label, color: frame.color || (frame.kelvin ? null : '#ffd9a0'), kelvin: frame.kelvin, intensity: off ? 0 : (frame.factor || frame.values.find(v => !v.unit || v.unit === 'times')?.num || 2), off };
       if (ask) return { score: 1.6, args, ask: { ...ask, slot: 'ids' } };
+      if (!tg.ids.length && thingNamed(frame)) { args.missing = String(frame.target.text).replace(/\s*\b(glow|glows|glowing|emissive|emission|neon)\b/gi, '').trim(); return { score: 1.15, args, why: `No object matches “${frame.target.text}”.` }; }
       return tg.ids.length ? { score: 1.65, args, why: `${off ? 'No glow' : 'Glow'} on ${tg.label}.` } : { score: 0.4, args };
     },
     async run(args, ctx) {
-      if (!args.ids?.length) return { ok: false, text: 'Which objects should glow? Select them or name them.' };
+      if (!args.ids?.length) return { ok: false, text: args.missing ? `No object in this scene matches “${args.missing}”.` : 'Which objects should glow? Select them or name them.' };
       const THREE = ctx.THREE;
       const col = args.color ? new THREE.Color(args.color) : args.kelvin ? kelvinColor(THREE, args.kelvin) : new THREE.Color('#ffd9a0');
       const r = changeMaterials(args.ids, ctx, m => { if (!m.emissive) return; if (args.off) { m.emissiveIntensity = 0; } else { m.emissive.copy(col); m.emissiveIntensity = args.intensity; } });

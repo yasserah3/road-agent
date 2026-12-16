@@ -93,6 +93,7 @@ export const COMPLEMENT_ADJ = new Set([
   'strong', 'stronger', 'weak', 'weaker', 'intense', 'subtle', 'mild', 'heavy', 'harsh', 'gentle', 'softer', 'sharper', 'crisper',
   'airy', 'cinematic', 'filmic', 'moody', 'dramatic', 'foggy', 'misty', 'hazy', 'vintage', 'retro', 'sepia', 'dreamy', 'crisp', 'photoreal', 'photorealistic', 'realistic',
   'cozy', 'cosy', 'icy', 'gloomy', 'punchy', 'contrasty', 'monochrome', 'grayscale', 'greyscale', 'noir', 'nicer', 'better', 'prettier', 'pop',
+  'warm', 'cool', 'cold', 'colder', 'soft', 'sharp', 'bright', 'dark', 'vivid', 'vibrant', 'colorful', 'colourful', 'muted', 'faded', 'dull', 'flat', 'clearer',
 ]);
 
 // ------------------------------------------------------------------ parameter words
@@ -172,4 +173,10 @@ export const DOMAIN_VOCAB = [
   ...RENDER_NOUNS, ...NODE_NOUNS, ...LIGHT_NOUNS, ...LOOK_NOUNS, ...Object.keys(PARAM_WORDS),
   ...Object.values(LOOK_NAMES).flatMap(l => [...l.specific, ...l.generic]),
   'viewport', 'airy', 'enhance', 'enhanced', 'grade', 'regrade', 'retouch', 'redo', 'again', 'instead', 'same', 'starter', 'tidy', 'albedo', 'normal', 'depth', 'ao', 'clay', 'wireframe', 'ids', 'mask', 'lighting',
+  // the program's features (skills/features.js), so spelling keeps them (“publish” is no “polish”, “bindings” no “buildings”)
+  'publish', 'published', 'binding', 'bindings', 'keybinding', 'keybindings', 'keybind', 'hotkey', 'hotkeys', 'shortcut', 'shortcuts', 'info', 'information', 'meshlet', 'meshlets', 'nanite',
+  'cluster', 'clusters', 'decal', 'decals', 'fbx', 'glb', 'gltf', 'stl', 'obj', 'wavefront', 'tracer', 'tracing', 'traced', 'trace', 'probe', 'stats', 'statistics', 'occlusion', 'culling', 'cull',
+  'batching', 'lod', 'lods', 'manual', 'documentation', 'docs', 'updates', 'upgrade', 'cleanup', 'trash', 'purge', 'interior', 'movable', 'movables', 'spawn', 'palms', 'bushes', 'shrubs',
+  'hedges', 'vegetation', 'greenery', 'foliage', 'webpage', 'website', 'html', 'mobile', 'smartphone', 'zip', 'portable', 'fps', 'framerate', 'heatmap', 'palette', 'ctrl', 'version', 'blender',
+  'simplify', 'decimate', 'decimation', 'bake', 'baked', 'baking', 'lightmap', 'lightmaps', 'export', 'exports', 'exported', 'exporting', 'printing', 'printer', 'sidewalks', 'pavement', 'paving', 'vehicles',
 ];
