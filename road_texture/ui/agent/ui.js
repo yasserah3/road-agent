@@ -78,7 +78,10 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   // undo ids are kept with the chat (“… instead” undoes the last request): unique per page load, so an id saved
   // before a reload never names a newer step
   const undoPage = Date.now().toString(36);
-  const blob = createBlob($('.ag-blob-host'), { onClick: () => {} });
+  const blob = createBlob($('.ag-blob-host'), {
+    onClick: () => {},
+    onSuggest: t => { if (input && t) { input.value = t; grow(); input.focus(); } },
+  });
   window.rtaAgentBlob = blob;
 
   // ---------------------------------------------------------------- state
