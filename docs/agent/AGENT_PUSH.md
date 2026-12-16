@@ -164,14 +164,15 @@ plan the same as before (only random node ids differ).
   - `Brain.plan` inserts `chat.when` gate steps and tags `then`/`else` branches (`Brain.runSteps` skips mismatched branches); unreadable conditions abort cleanly and list what can be checked.
   - `info.check` (`skills/system.js`) answers yes/no checks (`"Yes — …"` / `"No — …"`, yielding plain switch checks to `info.state` and meshlets to `view.meshlets`) plus measurements (`how tall/wide/deep/big is X`, `how far is X from Y`, `what colour is X`, `which object is next to X`, `which is the tallest`).
 
-**Headless verification (`feat/agent-step-d-grammar`):** 37/37 Step D checks and 22/22 regression checks passed against the live 5-box scene (`House`, `Garage`, `Tower`, `Bench`, `Ground slab`) in Chromium with 0 console/HTTP errors.
+**Headless verification (`feat/agent-step-d-grammar`):**
+- **Step D live suite:** 37/37 checks pass; **Regression suite:** 22/22 pass.
+- **More C live suite (`object.edit` tabs, `scene.layers`, `view.saved`, `plants.do`):** 18/18 checks pass.
+- **Expanded plan bank (controls, console commands, features, grammar, conditionals):** 861/865 (99.5 %) with 0 browser/HTTP errors.
 
 ## Doing now
 
-- D is implemented, verified in headless Chromium, and ready for review on `feat/agent-step-d-grammar`.
+- Steps B, C, More C (`object.edit` Edit/UV/Materials/Material package tabs, `scene.layers` Scene layers window, `view.saved` Saved views, `plants.do` Plants & foliage scatter), and Step D are all implemented, verified in headless Chromium, and pushed on `feat/agent-step-d-grammar` (ready for review / merge).
 
 ## Next
 
-- More C: the object editor (open at Edit / UV / Materials), Scene layers window, plants (place / remove),
-  views (save / go to a saved view), each with sentences.
-- Then grow the bank toward 3,000–5,000 sentences (more ways to say each thing) and fix what it finds.
+- Optional Phase 3 skills (dataset-driven materials, relighting, render grading, six-view placeholder models, dataset export/compare from [AGENT_PHASES.md](AGENT_PHASES.md)), plus continuing to expand paraphrased sentences in the offline test bank as new features are added.
