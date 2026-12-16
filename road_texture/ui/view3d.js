@@ -4353,12 +4353,16 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     });
     return Array.from(byId.values());
   };
+  const cacheEl = $('#webExportCache');
   const exportOpts = await openHtmlExportModal({
     defaultFileName: suggestedFile,
     modeLabel: forMobile ? 'Export Mobile Scene' : 'Export Web Scene',
     materials: collectExportMaterials(world || scene),
+    defaultCacheEnabled: cacheEl ? !!cacheEl.checked : true,
   });
   if (!exportOpts) { status.textContent = 'Export cancelled.'; return; }
+  const cacheEnabled = exportOpts.cacheEnabled !== false;
+  if (cacheEl) cacheEl.checked = cacheEnabled;
   const saveHandle = exportOpts.fileHandle || null;
   const chosenFileName = exportOpts.fileName || suggestedFile;
   busy = true; webExporting = true; $('#btnExportWeb').disabled = $('#btnExportMobile').disabled = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
@@ -4476,6 +4480,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.shadowQuality = ($('#webShadowQuality')?.dataset.userChosen ? $('#webShadowQuality').value : (SHADOW_QUALITY[LIGHT.shadowQ] ? LIGHT.shadowQ : ($('#webShadowQuality')?.value || 'medium')));
     state.lumen = normalizeLumenSettings(LUMEN);
     state.stillRender = forMobile ? stillPhone : stillDesktop;
+    state.htmlCache = cacheEnabled;
     state.look = captureLook(look.settings, look.lut);
     state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
     state.weather = { ...WEATHER };
@@ -4573,7 +4578,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     }
     const folder=$('#webExportMode').value==='folder';
     const mobile=withMobile;
-    let html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName,customizeHtml:h=>applyHtmlExportCustomizations(h,exportOpts)}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
+    let html = folder?await buildWebPackage(state,libraries,message=>{status.textContent=message;},{mobile,name:projectName,cache:cacheEnabled,customizeHtml:h=>applyHtmlExportCustomizations(h,exportOpts)}):await buildWebHTMLBlob(state, libraries,bytes=>{status.textContent=`Packaging HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;});
     if (!folder) {
       const rep = html.exportReport;
       html = new Blob([await applyHtmlExportCustomizations(await html.text(), exportOpts)], { type: 'text/html;charset=utf-8' });

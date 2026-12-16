@@ -226,7 +226,7 @@ async function fetchPresetsFromServer(presetName = 'Main Preset') {
   };
 }
 
-export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene', materials = [] } = {}) {
+export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene', materials = [], defaultCacheEnabled = true } = {}) {
   injectExportModalStyles();
   const [loadingVids, contentVids, initialPresetData] = await Promise.all([
     listMediaItems('loading_videos').catch(() => []),
@@ -293,6 +293,9 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
                 ? loadingVids.map(v => `<option value="${v.id}">${v.name.replace(/</g, '&lt;')} (${v.width}×${v.height})</option>`).join('')
                 : '<option value="">No loading videos saved yet (use Video Edit → Render & Save → Save as Loading Screen)</option>'}
             </select>
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;margin-top:4px" title="Caches loaded scene data once so every subsequent open loads fast without waiting, and packs a pre-built cache file inside the Folder ZIP for upload.">
+              <input type="checkbox" data-cache-on ${defaultCacheEnabled ? 'checked' : ''} style="accent-color:var(--blue)"> Enable HTML cache (cache loading once &amp; include in ZIP)
+            </label>
           </div>
 
           <!-- Section 4: Content Video Button -->
@@ -391,6 +394,7 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
     const themeSel = back.querySelector('[data-theme]');
     const uiPrev = back.querySelector('[data-ui-preview]');
     const loadVidSel = back.querySelector('[data-load-vid]');
+    const cacheChk = back.querySelector('[data-cache-on]');
     const contentChk = back.querySelector('[data-content-on]');
     const contentBox = back.querySelector('[data-content-fields]');
     const contentVidSel = back.querySelector('[data-content-vid]');
@@ -688,6 +692,7 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
         themeKey: themeSel.value,
         loadingMode: loadMode,
         loadingVideoId: loadMode === 'video' ? loadVidSel.value : '',
+        cacheEnabled: cacheChk ? !!cacheChk.checked : true,
         contentEnabled: contentChk.checked,
         contentVideoId: contentChk.checked ? contentVidSel.value : '',
         buttonLabel: btnLabelInp.value.trim() || '▶ Watch Video',

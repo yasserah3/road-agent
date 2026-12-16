@@ -82,10 +82,14 @@ export function createHTMLFileCache(options={}){
 export async function readCachedWebState(doc,decode,options={}){
  const env=options.env||globalThis,cache=options.cache||CREATE_HTML_FILE_CACHE({env}),identity=(env.location?.origin||'')+(env.location?.pathname||'');
  const text=id=>doc.getElementById(id)?.textContent||'';
- // The progressive folder loader owns its resource cache and permission button.
- try{if(JSON.parse(text('road-scene')).progressivePackage)return decode(doc);}catch{}
+ // The progressive folder loader owns its resource cache and permission button; also honor explicit htmlCache === false opt-out.
+ let headerMeta={};
+ try{headerMeta=JSON.parse(text('road-scene'))||{};if(headerMeta.progressivePackage||headerMeta.htmlCache===false)return decode(doc);}catch{}
  let folder=null,key=null,result=null,hit=false,cacheMessage='Enable HTML cache';try{folder=await cache.restore(identity);}catch{}
  const status=message=>{const el=doc.getElementById('status');if(el)el.textContent=message;};
+ const idbOpen=()=>{if(!env.indexedDB)return Promise.resolve(null);return new Promise(resolve=>{try{const r=env.indexedDB.open('road-agent-html-auto-cache',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('scenes'))r.result.createObjectStore('scenes');};r.onsuccess=()=>resolve(r.result);r.onerror=r.onblocked=()=>resolve(null);}catch{resolve(null);}});};
+ const idbGet=async k=>{const db=await idbOpen();if(!db)return null;return new Promise(resolve=>{try{const tx=db.transaction('scenes','readonly'),req=tx.objectStore('scenes').get(k);let out=null;req.onsuccess=()=>out=req.result||null;req.onerror=()=>resolve(null);tx.oncomplete=()=>{db.close();resolve(out);};tx.onabort=()=>{db.close();resolve(null);};}catch{try{db.close();}catch{}resolve(null);}});};
+ const idbPut=async(k,v)=>{const db=await idbOpen();if(!db)return false;return new Promise(resolve=>{try{const tx=db.transaction('scenes','readwrite');tx.objectStore('scenes').put(v,k);tx.oncomplete=()=>{db.close();resolve(true);};tx.onabort=tx.onerror=()=>{db.close();resolve(false);};}catch{try{db.close();}catch{}resolve(false);}});};
  async function fingerprint(){
   const header=JSON.parse(text('road-scene')),config=(()=>{try{return JSON.parse(text('road-project-data'));}catch{return {};}})();
   // Hash bounded script chunks individually so changes invalidate even a same-name file.
@@ -96,11 +100,23 @@ export async function readCachedWebState(doc,decode,options={}){
   const seed=new TextEncoder().encode('rta-html-cache-v2-decoded-state-v1|'+(config.scene_revision||0)+'|'+hashes.join('|'));
   return Array.from(new Uint8Array(await env.crypto.subtle.digest('SHA-256',seed)),b=>b.toString(16).padStart(2,'0')).join('');
  }
- // The fingerprint hashes the whole file: only worth it when there is a cache folder to use.
- try{if(folder){key=await fingerprint();status('Reading HTML cache…');result=await cache.read(folder,key);hit=!!result;}
+ const needFingerprint=!!folder||!!env.indexedDB;
+ try{
+  if(needFingerprint){
+   key=await fingerprint();
+   if(folder){status('Reading HTML cache…');result=await cache.read(folder,key);hit=!!result;}
+   if(!result&&env.indexedDB&&typeof cache.unpack==='function'){
+    const entry=await idbGet(identity);
+    if(entry?.key===key&&entry.blob){status('Reading browser cache…');try{result=await cache.unpack(entry.blob,key);hit=!!result;}catch{result=null;}}
+   }
+  }
  }catch{key=null;cacheMessage='HTML cache unavailable · scene opened normally';}
  if(hit)cacheMessage='HTML cache loaded';
- if(!result){status('Opening scene…');result=await decode(doc);if(folder&&key){status('Saving HTML cache…');try{const saved=await cache.write(folder,key,result);cacheMessage=saved?.saved?'HTML cache saved · two files maximum':'Cache not saved: '+(saved?.reason||'Storage unavailable.');}catch(e){cacheMessage='Cache not saved: '+e.message;}}}
+ if(!result){
+  status('Opening scene…');result=await decode(doc);
+  if(folder&&key){status('Saving HTML cache…');try{const saved=await cache.write(folder,key,result);cacheMessage=saved?.saved?'HTML cache saved · two files maximum':'Cache not saved: '+(saved?.reason||'Storage unavailable.');}catch(e){cacheMessage='Cache not saved: '+e.message;}}
+  if(env.indexedDB&&key&&typeof cache.pack==='function'){try{const blob=await cache.pack(result,key);if(await idbPut(identity,{key,blob,savedAt:Date.now()})&&!folder)cacheMessage='HTML cache active';}catch{}}
+ }
  // Loading always succeeds without cache permission; the folder choice needs a click.
  if(env.showDirectoryPicker){
   const button=doc.createElement('button');button.type='button';button.dataset.roadInternal='';button.textContent=cacheMessage;button.title='Choose the folder containing this HTML. Only two Road Agent cache files are retained, with a bounded total size; baked light files (Baked ERT) go in a folder of their own beside them.';

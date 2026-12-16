@@ -102,20 +102,42 @@ export async function zipWebFiles(files,progress=()=>{},{utf8=false}={}){
  return new Blob([...parts,...central,end],{type:'application/zip'});
 }
 
-// options.mobile: <name>-mobile.html beside <name>.html, on the same files; options.name: the project name
+// options.mobile: <name>-mobile.html beside <name>.html, on the same files; options.name: the project name; options.cache: embed HTML cache support + pre-built .road-agent-cache-0.bin in ZIP
 export async function buildWebPackage(state,libraries,progress=()=>{},options={}){
  const name=options.name||'road-scene';
+ const cacheEnabled=options.cache!==false;
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
- const resource=async value=>{const path='objects/resource-'+serial+++'.js';const {header,blocks}=await encodeWebState({format:'road-resource',value});files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',"':'"'),block.slice(block.indexOf('>')+1,block.indexOf('</script>')),'"']),']};'],{type:'text/javascript'}));return path;};
- const manifest={cacheKey:crypto.randomUUID(),sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
- for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh]);manifest.resources[entry.id]=record;}
- for(const patch of plan.patches)manifest.patches.push(await resource(patch));
- for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value})});}
- manifest.initial=await resource(plan.initial);
+ const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=24*1048576;
+ const resource=async (value,cacheable=true)=>{
+  const path='objects/resource-'+serial+++'.js';
+  const {header,blocks}=await encodeWebState({format:'road-resource',value});
+  files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',"':'"'),block.slice(block.indexOf('>')+1,block.indexOf('</script>')),'"']),']};'],{type:'text/javascript'}));
+  if(cacheEnabled&&cacheable){
+   try{
+    const text=JSON.stringify({format:'road-resource',value}),size=text.length*2;
+    if(size<=8*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
+   }catch{}
+  }
+  return path;
+ };
+ const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:16*1048576,cacheMaxTotalBytes:192*1048576,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
+ for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value,entry.kind!=='images')};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],true);manifest.resources[entry.id]=record;}
+ for(const patch of plan.patches)manifest.patches.push(await resource(patch,true));
+ for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},true)});}
+ manifest.initial=await resource(plan.initial,false);
  for(const [path,blob] of files)manifest.sizes[path]=blob.size;
- let html=buildWebHTML({format:state.format,scene:{object:{children:[]}}},{});
+ let preCacheBlob=null;
+ if(cacheEnabled&&Object.keys(preCacheRecords).length){
+  try{
+   progress('Building HTML cache bundle…');
+   preCacheBlob=await createHTMLFileCache().pack({records:preCacheRecords,bytes:preCacheBytes},'folder-records-v1:'+manifest.cacheKey);
+   files.set('.road-agent-cache-0.bin',preCacheBlob);
+   manifest.preCache='.road-agent-cache-0.bin';
+  }catch{}
+ }
+ let html=buildWebHTML({format:state.format,htmlCache:cacheEnabled,scene:{object:{children:[]}}},{});
  html=html.replace(/<script id="road-libraries"[^>]*>[\s\S]*?<\/script>/,'<script id="road-libraries" type="application/json"></script>');
  const start=html.lastIndexOf('<script>'),end=html.indexOf('</script>',start);
  let runtime=html.slice(start+8,end);
@@ -128,8 +150,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
  if(typeof options.customizeHtml==='function')html=await options.customizeHtml(html);
  put(name+'.html',html);if(options.mobile)put(name+'-mobile.html',mobileWebHTML(html));
- put('README.txt','Extract the entire ZIP into one folder, then open '+name+'.html in a current Chrome or Edge. Keep ui and objects beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.'+(options.mobile?mobileReadme(name):''));
- progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects};return zip;
+ put('README.txt','Extract the entire ZIP into one folder, then open '+name+'.html in a current Chrome or Edge. Keep ui and objects'+(preCacheBlob?', plus .road-agent-cache-0.bin,':'')+' beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.'+(cacheEnabled?' HTML cache is enabled so reloading reuses cached scene assets automatically.':'')+(options.mobile?mobileReadme(name):''));
+ progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects,cacheEnabled,preCacheBytes:preCacheBlob?preCacheBlob.size:0,preCacheRecords:Object.keys(preCacheRecords).length};return zip;
 }
 
 // Split a large static mesh into bounded triangle patches before compression.
