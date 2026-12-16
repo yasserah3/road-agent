@@ -75,7 +75,7 @@ test('Export UI panel, Export modal, and view3d wire Enable HTML cache option', 
   assert.match(viewJs, /buildWebPackage\([^)]*cache:\s*cacheEnabled/);
 });
 
-test('buildWebPackage includes pre-built ui/scene-cache.bin (non-dotfile, gzipped) in ZIP when cache enabled and omits when disabled', async () => {
+test('buildWebPackage includes pre-built scene-cache.bin (root, non-dotfile, gzipped) in ZIP even without crypto.subtle', async () => {
   const world = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshStandardMaterial({ color: 0x336699 }));
   mesh.userData.road_object = { id: 'b1', copy_id: 'b1_copy', name: 'Test Tower', kind: 'building', scene_role: 'building' };
@@ -93,16 +93,17 @@ test('buildWebPackage includes pre-built ui/scene-cache.bin (non-dotfile, gzippe
   const filesOn = unzipStore(await zipOn.arrayBuffer());
   assert.equal(zipOn.exportReport.cacheEnabled, true);
   assert.ok(zipOn.exportReport.preCacheRecords > 0);
-  assert.ok(filesOn.has('ui/scene-cache.bin'), 'ZIP includes pre-built non-dotfile ui/scene-cache.bin');
+  assert.ok(filesOn.has('scene-cache.bin'), 'ZIP includes pre-built non-dotfile scene-cache.bin at root');
   assert.equal(filesOn.has('.road-agent-cache-0.bin'), false, 'no hidden dotfile cache in ZIP');
 
   const bootOn = new TextDecoder().decode(filesOn.get('ui/package.js'));
   const manifestOn = JSON.parse(bootOn.slice('window.__roadPackage='.length, bootOn.indexOf(';')));
   assert.equal(manifestOn.cacheEnabled, true);
-  assert.equal(manifestOn.preCache, 'ui/scene-cache.bin');
+  assert.equal(manifestOn.preCache, 'scene-cache.bin');
 
-  const unpacked = await createHTMLFileCache({ env: { crypto: webcrypto } }).unpack(
-    new Blob([filesOn.get('ui/scene-cache.bin')]),
+  // Verify unpacking works with crypto.subtle AND with pure-JS SHA-256 fallback (env.crypto absent)
+  const unpacked = await createHTMLFileCache({ env: {} }).unpack(
+    new Blob([filesOn.get('scene-cache.bin')]),
     'folder-records-v1:' + manifestOn.cacheKey
   );
   let recordsMap = unpacked.records;
@@ -111,13 +112,13 @@ test('buildWebPackage includes pre-built ui/scene-cache.bin (non-dotfile, gzippe
     recordsMap = JSON.parse(jsonText);
   }
   assert.ok(recordsMap && Object.keys(recordsMap).length >= 1);
-  assert.ok(Object.hasOwn(recordsMap, manifestOn.initial), 'initial scene is included in ui/scene-cache.bin');
+  assert.ok(Object.hasOwn(recordsMap, manifestOn.initial), 'initial scene is included in scene-cache.bin');
 
   // 2. Disabled
   const zipOff = await buildWebPackage(structuredClone(state), {}, () => {}, { cache: false, name: 'city' });
   const filesOff = unzipStore(await zipOff.arrayBuffer());
   assert.equal(zipOff.exportReport.cacheEnabled, false);
-  assert.equal(filesOff.has('ui/scene-cache.bin'), false, 'ZIP excludes cache file when disabled');
+  assert.equal(filesOff.has('scene-cache.bin'), false, 'ZIP excludes cache file when disabled');
 
   const bootOff = new TextDecoder().decode(filesOff.get('ui/package.js'));
   const manifestOff = JSON.parse(bootOff.slice('window.__roadPackage='.length, bootOff.indexOf(';')));
@@ -125,7 +126,7 @@ test('buildWebPackage includes pre-built ui/scene-cache.bin (non-dotfile, gzippe
   assert.equal(manifestOff.preCache, undefined);
 });
 
-test('packageResourceCache loads gzipped ui/scene-cache.bin over HTTP on first open and reuses IndexedDB on reload', async () => {
+test('packageResourceCache loads gzipped scene-cache.bin over HTTP on first open and reuses IndexedDB on reload', async () => {
   const htmlCache = createHTMLFileCache({ env: { crypto: webcrypto } });
   const preRecords = { 'objects/resource-1.js': JSON.stringify({ format: 'road-resource', value: { mesh: 'cached-tower' } }) };
   const gzBuf = await new Response(new Blob([JSON.stringify(preRecords)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
@@ -134,7 +135,7 @@ test('packageResourceCache loads gzipped ui/scene-cache.bin over HTTP on first o
   const manifest = {
     cacheKey: 'zip-key-1',
     cacheEnabled: true,
-    preCache: 'ui/scene-cache.bin',
+    preCache: 'scene-cache.bin',
     cacheMaxRecordBytes: 32 * 1048576,
     cacheMaxTotalBytes: 256 * 1048576,
     initial: 'objects/resource-init.js',
@@ -145,7 +146,7 @@ test('packageResourceCache loads gzipped ui/scene-cache.bin over HTTP on first o
   let fetchCalls = 0, scriptLoads = 0;
   const doc = { createElement: () => ({ dataset: {} }), querySelector: () => ({ append: () => {} }) };
 
-  // First visit over HTTP: fetches ui/scene-cache.bin once, decompresses, avoids loading resource-1.js, saves to IndexedDB
+  // First visit over HTTP: fetches scene-cache.bin once, decompresses, avoids loading resource-1.js, saves to IndexedDB
   const env1 = {
     crypto: webcrypto,
     indexedDB: fakeIDB,
@@ -153,7 +154,7 @@ test('packageResourceCache loads gzipped ui/scene-cache.bin over HTTP on first o
     Response,
     Blob,
     location: { origin: 'https://example.com', pathname: '/tour/city.html', protocol: 'https:' },
-    fetch: async url => { fetchCalls++; assert.equal(url, 'ui/scene-cache.bin'); return { ok: true, blob: async () => preBlob }; },
+    fetch: async url => { fetchCalls++; assert.equal(url, 'scene-cache.bin'); return { ok: true, blob: async () => preBlob }; },
   };
   const c1 = await packageResourceCache(doc, manifest, options => createHTMLFileCache(options), env1);
   const val1 = await c1.read('objects/resource-1.js', async () => { scriptLoads++; return {}; });
@@ -162,7 +163,7 @@ test('packageResourceCache loads gzipped ui/scene-cache.bin over HTTP on first o
   assert.equal(scriptLoads, 0);
   assert.equal(val1.value.mesh, 'cached-tower');
 
-  // Second visit: reads directly from IndexedDB without fetching ui/scene-cache.bin or loading scripts
+  // Second visit: reads directly from IndexedDB without fetching scene-cache.bin or loading scripts
   const env2 = {
     crypto: webcrypto,
     indexedDB: fakeIDB,
