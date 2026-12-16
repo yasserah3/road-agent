@@ -1,0 +1,1487 @@
+// Cinema Camera, Cinematography Trajectory, Video Recording, DaVinci Video Editor & Permission-Gated Approval Skills.
+// Workflow contract for every generated/edited video:
+//   1. Shoot or edit headlessly -> stage as a playable in-chat <video> draft (ctx.memory.own.pendingVideo).
+//   2. Present preview + inline Save approval buttons + ask for edits or explicit destination confirmation.
+//   3. ONLY save to PC, System Clips, HTML Content, or Loading Screen when user explicitly approves & chooses target.
+
+import {
+  CINEMA_SENSORS, CINEMA_ASPECTS, CINEMA_RES, COLOR_GRADE_RECIPES, SHOT_ARCHETYPES, MONTAGE_TEMPLATES,
+  focalToFovDeg, fovToFocalMm, resolutionFor, computeDofMetrics,
+  extractSceneMetrics, computeFramingPose,
+  planOrbitPath, planDollyPath, planCranePath, planSpiralRevealPath,
+  planVertigoPath, planFlyoverPath, planWalkthroughPath, planStoryboardRigs, rollAtProgress,
+  vAdd, vSub, vScale, vNorm, vLen,
+} from '../cinematography.js';
+import { saveMediaItem, saveBlobToPc } from '../../media-store.js';
+
+// Session draft store shared with agent/ui.js renderVideoCard
+const DRAFT_MAP = (typeof window !== 'undefined'
+  ? (window.rtaVideoDrafts = window.rtaVideoDrafts || new Map())
+  : new Map());
+
+export function getDraftMap() {
+  return DRAFT_MAP;
+}
+
+const hasRx = (text, rx) => rx.test(String(text || ''));
+const lower = s => String(s || '').toLowerCase();
+const cleanNum = (m, def = null) => (m ? Number(m) : def);
+
+const studioOf = ctx => ctx?.mockStudio || (typeof window !== 'undefined' ? window.rtaRenderStudio : null);
+const view3dOf = ctx => ctx?.mockView || (typeof window !== 'undefined' ? window.rta3DView : null);
+const editorOf = ctx => ctx?.mockEditor || (typeof window !== 'undefined' ? window.rtaVideoEditor : null);
+
+function ensure3DTab() {
+  if (typeof document !== 'undefined' && !window.rta3DView?.renderer) {
+    document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
+  }
+}
+function ensureVideoEditorTab() {
+  if (typeof document !== 'undefined') {
+    document.querySelector('.tabs .tab[data-tab="videoedit"]')?.click();
+  }
+}
+
+// Parse common cinematography specifiers from natural language
+function parseSpecifiers(raw) {
+  const t = lower(raw);
+  const res =
+    /\b(4k|uhd|2160p?)\b/.test(t) ? '4k'
+      : /\b(2k|1440p?|qhd)\b/.test(t) ? '1440p'
+        : /\b(1080p?|fhd|full ?hd)\b/.test(t) ? '1080p'
+          : /\b(720p?|hd)\b/.test(t) ? '720p'
+            : null;
+  const aspect =
+    /\b(21\s*[:x]\s*9|cinemascope|ultrawide|ultra ?wide|anamorphic)\b/.test(t) ? '21:9'
+      : /\b(9\s*[:x]\s*16|vertical|reel|tiktok|shorts|portrait video)\b/.test(t) ? '9:16'
+        : /\b(1\s*[:x]\s*1|square)\b/.test(t) ? '1:1'
+          : /\b(4\s*[:x]\s*3|academy|classic)\b/.test(t) ? '4:3'
+            : /\b(16\s*[:x]\s*9|widescreen)\b/.test(t) ? '16:9'
+              : null;
+
+  const durM = /\b(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b/.exec(t)
+    || /\bfor\s+(\d+(?:\.\d+)?)\s*(?:s|sec|second)/i.exec(t);
+  const duration = durM ? Math.max(1, Math.min(60, Number(durM[1]))) : null;
+
+  const fpsM = /\b(\d{2})\s*fps\b/.exec(t);
+  const fps = fpsM ? Math.max(12, Math.min(60, Number(fpsM[1]))) : null;
+
+  const focalM = /\b(\d+(?:\.\d+)?)\s*mm\b/.exec(t);
+  const focal = focalM ? Math.max(8, Math.min(300, Number(focalM[1]))) : null;
+
+  const fovM = /\b(?:fov|field of view|pov)\s*(?:of|to|=|:)?\s*(\d+(?:\.\d+)?)\b/.exec(t)
+    || /\b(\d+(?:\.\d+)?)\s*(?:deg|degrees)\s*(?:fov|field of view)\b/.exec(t);
+  const fov = fovM ? Math.max(10, Math.min(130, Number(fovM[1]))) : null;
+
+  const fstopM = /\bf\s*\/?\s*(\d+(?:\.\d+)?)\b/.exec(t)
+    || /\baperture\s*(?:of|to|=|:)?\s*(\d+(?:\.\d+)?)\b/.exec(t);
+  const fstop = fstopM ? Math.max(1.0, Math.min(22, Number(fstopM[1]))) : null;
+
+  const sensor =
+    /\b(super\s*35|s35)\b/.test(t) ? 'super35'
+      : /\b(aps[- ]?c)\b/.test(t) ? 'apsc'
+        : /\b(mft|micro\s*4\/3|micro\s*four\s*thirds)\b/.test(t) ? 'mft'
+          : /\b(medium format)\b/.test(t) ? 'medium'
+            : /\b(imax|65mm)\b/.test(t) ? 'imax'
+              : /\b(35mm|full ?frame)\b/.test(t) ? '35mm'
+                : null;
+
+  const quoted = /["“”'‘’]([^"“”'‘’]+)["“”'‘’]/.exec(String(raw || ''));
+  const named = quoted ? quoted[1].trim() : null;
+
+  const camRefM = /\b(?:camera|cam)\s*(?:#|no\.?|number)?\s*(\d+|[a-z0-9_-]{2,24})\b/i.exec(String(raw || ''));
+  const camRef = camRefM ? ( /^\d+$/.test(camRefM[1]) ? `Camera ${camRefM[1]}` : camRefM[1] ) : null;
+
+  return { res, aspect, duration, fps, focal, fov, fstop, sensor, named, camRef };
+}
+
+function parseArchetype(raw) {
+  const t = lower(raw);
+  if (/\b(establish|wide master|overview|master shot)\b/.test(t)) return 'establishing';
+  if (/\b(worm'?s?[- ]?eye|looking up|ground up|monumental)\b/.test(t)) return 'wormEye';
+  if (/\b(low[- ]?angle|hero low|dramatic low)\b/.test(t)) return 'lowAngle';
+  if (/\b(bird'?s?[- ]?eye|top[- ]?down aerial|overhead)\b/.test(t)) return 'birdEye';
+  if (/\b(high[- ]?angle|elevated|aerial)\b/.test(t)) return 'highAngle';
+  if (/\b(street[- ]?level|eye[- ]?level|pedestrian|human height)\b/.test(t)) return 'streetLevel';
+  if (/\b(detail|close[- ]?up|closeup|portrait|telephoto|bokeh shot)\b/.test(t)) return 'detail';
+  if (/\b(symmetric|two[- ]?point|2[- ]?point|straight[- ]?on|frontal)\b/.test(t)) return 'symmetricFront';
+  if (/\b(profile|side shot)\b/.test(t)) return 'profile';
+  if (/\b(rim[- ]?lit|backlight|silhouette)\b/.test(t)) return 'sunsetSilhouette';
+  return 'hero';
+}
+
+function parseColorLook(raw) {
+  const t = lower(raw);
+  if (/\b(teal\s*(?:&|and)?\s*orange|orange\s*(?:&|and)?\s*teal|blockbuster|hollywood)\b/.test(t)) return 'tealOrange';
+  if (/\b(golden\s*hour|sunset|warm\s*glow)\b/.test(t)) return 'goldenHour';
+  if (/\b(noir|black\s*(?:&|and)?\s*white|b&w|monochrome|greyscale|grayscale)\b/.test(t)) return 'noir';
+  if (/\b(kodak|2383|print film|film emulation)\b/.test(t)) return 'kodak2383';
+  if (/\b(moody\s*night|blue\s*hour|night\s*look|night\s*grade)\b/.test(t)) return 'moodyNight';
+  if (/\b(cinema\s*cold|nordic|icy|thriller|cold\s*look|cool\s*grade)\b/.test(t)) return 'cinemaCold';
+  if (/\b(airy|pastel|bright\s*and\s*airy|soft\s*editorial)\b/.test(t)) return 'pastelAiry';
+  if (/\b(vintage|70s|retro|faded)\b/.test(t)) return 'vintage70s';
+  if (/\b(archviz|architectural|crisp daylight)\b/.test(t)) return 'archviz';
+  if (/\b(neutral|rec\.?709|reset grade|reset color|natural)\b/.test(t)) return 'neutral';
+  return null;
+}
+
+function metricsForTargets(ctx, targetIds = []) {
+  const v3 = view3dOf(ctx);
+  if (ctx?.mockMetrics) return ctx.mockMetrics;
+  if (!ctx?.THREE || !v3?.world) {
+    return { empty: false, center: [0, 3, 0], size: [24, 10, 24], radius: 18, minY: 0, maxY: 10, obstacles: [] };
+  }
+  const nodes = [];
+  if (targetIds?.length && ctx?.K?.nodesOf) {
+    for (const id of targetIds) nodes.push(...(ctx.K.nodesOf(id) || []));
+  }
+  return extractSceneMetrics(ctx.THREE, v3.world, nodes);
+}
+
+// Stages a generated/edited video blob in memory + imports into Video Editor Media Pool WITHOUT saving to PC/System/Content
+export async function stageDraftVideo(ctx, {
+  blob,
+  label = 'Cinema Draft',
+  width = 1280,
+  height = 720,
+  fps = 30,
+  duration = 5,
+  mime = 'video/webm',
+  source = 'shoot',
+  status = 'Awaiting Approval',
+  note = '',
+  changes = [],
+} = {}) {
+  const draftId = `vd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const sizeBytes = blob?.size || 0;
+  let url = '';
+  try {
+    if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      url = URL.createObjectURL(blob);
+    }
+  } catch {}
+
+  let editorMediaId = null;
+  const ve = editorOf(ctx);
+  if (ve?.importBlob && blob) {
+    try {
+      const asset = await ve.importBlob({ name: label, kind: 'video', mime, width, height, fps, duration, blob, url, source });
+      editorMediaId = asset?.id || null;
+      // Ensure Video Editor has this draft loaded in an editable timeline when shooting fresh
+      if (source !== 'editor' && ve.createTimelineFromMedia && asset) {
+        const curTl = ve.getActiveTimeline?.();
+        if (!curTl || !curTl.clips?.length) {
+          ve.createTimelineFromMedia(asset);
+        } else if (source === 'shoot-replace') {
+          ve.createTimelineFromMedia(asset);
+        }
+      }
+    } catch {}
+  }
+
+  const entry = { draftId, blob, url, label, width, height, fps, duration, mime, sizeBytes, source, status, editorMediaId, savedTargets: [] };
+  DRAFT_MAP.set(draftId, entry);
+  if (ctx?.memory?.own) {
+    ctx.memory.own.pendingVideo = { draftId, label, width, height, fps, duration, mime, sizeBytes, source, status, editorMediaId };
+    ctx.memory.subject = { kind: 'video', label, draftId };
+  }
+
+  const mb = sizeBytes ? `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB` : 'preview ready';
+  const msg = `${note ? note + '\n\n' : ''}Review the video above (${width}×${height} @ ${fps}fps, ${Number(duration).toFixed(1)}s, ${mb}).\nNothing has been saved yet — ask for any edits (color grade, speed, trim, effects, title) OR approve to save to PC, System, Content, or Loading Screen.`;
+
+  return {
+    text: msg,
+    video: { draftId, url, label, width, height, fps, duration, mime, sizeBytes, source, status },
+    changes,
+    value: { draftId, label, width, height, fps, duration, sizeBytes },
+    actions: [
+      { label: '✓ Save to PC', chatLabel: 'Approve & save video to PC', skill: 'video.approve.save', args: { destination: 'pc', draftId }, primary: true, title: 'Download approved video to your PC' },
+      { label: '✓ Save to System', chatLabel: 'Approve & save video to System Clips', skill: 'video.approve.save', args: { destination: 'system', draftId }, title: 'Save approved video into System Media Pool' },
+      { label: '✓ Save as Content', chatLabel: 'Approve & save video as HTML Content', skill: 'video.approve.save', args: { destination: 'content', draftId }, title: 'Save approved video for HTML Export Content' },
+      { label: '✓ Save as Loading', chatLabel: 'Approve & save video as Loading Screen', skill: 'video.approve.save', args: { destination: 'loading', draftId }, title: 'Save approved video for HTML Export Loading Screen' },
+      { label: '✎ Open in Video Editor', chatLabel: 'Open draft in Video Editor', skill: 'video.editor.open', args: { draftId }, title: 'Switch to Video Editor with this clip loaded' },
+    ],
+  };
+}
+
+// Helper to ensure Video Editor has a timeline & clip for the pending draft
+async function ensureEditorLoaded(ctx) {
+  const ve = editorOf(ctx);
+  if (!ve) throw new Error('Video Editor is not initialized.');
+  const pending = ctx?.memory?.own?.pendingVideo;
+  const draft = pending?.draftId ? DRAFT_MAP.get(pending.draftId) : null;
+  let tl = ve.getActiveTimeline?.();
+  if ((!tl || !tl.clips?.length) && draft) {
+    let media = draft.editorMediaId ? ve.findMedia?.(draft.editorMediaId) : null;
+    if (!media && draft.blob && ve.importBlob) {
+      media = await ve.importBlob({ name: draft.label, kind: 'video', mime: draft.mime, width: draft.width, height: draft.height, fps: draft.fps, duration: draft.duration, blob: draft.blob, url: draft.url, source: 'agent' });
+      draft.editorMediaId = media?.id || null;
+    }
+    if (media && ve.createTimelineFromMedia) {
+      tl = ve.createTimelineFromMedia(media);
+    }
+  }
+  return { ve, tl, draft };
+}
+
+async function renderEditorAndStage(ctx, ve, label, note, changes = []) {
+  const res = await ve.renderTimelineBlob?.();
+  if (!res?.blob) {
+    const tl = ve.getActiveTimeline?.();
+    return {
+      text: `${note} (Updated timeline "${tl?.name || 'Timeline'}" in Video Editor.)`,
+      changes,
+    };
+  }
+  return stageDraftVideo(ctx, {
+    blob: res.blob,
+    label: label || res.timelineName || 'Edited Video',
+    width: res.width,
+    height: res.height,
+    fps: res.fps,
+    duration: res.duration,
+    mime: res.mime,
+    source: 'editor',
+    status: 'Edited Draft · Awaiting Approval',
+    note,
+    changes,
+  });
+}
+
+// Record a trajectory cleanly through Studio Camera or Viewport without saving until approved
+async function shootTrajectory(ctx, {
+  label = 'Cinema Shot',
+  pathPlan,
+  resolution = '720p',
+  aspect = '16:9',
+  fps = 30,
+  camName = null,
+  dutchStartDeg = 0,
+  dutchEndDeg = 0,
+  bankDeg = 0,
+  note = '',
+} = {}) {
+  const rs = studioOf(ctx);
+  const v3 = view3dOf(ctx);
+  const { width, height } = resolutionFor(resolution, aspect);
+  const effFps = Math.max(12, Math.min(60, Number(fps) || 30));
+
+  ctx?.progress?.(`Shooting ${label} (${width}×${height} @ ${effFps}fps)…`, 0.08);
+  let out = null;
+
+  if (camName && rs?.recordCameraSequence && rs.getCamera?.(camName)) {
+    const cam = rs.getCamera(camName);
+    out = await rs.recordCameraSequence({
+      camId: cam.id,
+      duration: pathPlan.duration,
+      fps: effFps,
+      resolution,
+      aspect,
+      width,
+      height,
+      progress: p => ctx?.progress?.(`Shooting ${label}… ${Math.round(p * 100)}%`, p),
+      onFrame: ({ u, camData }) => {
+        const idxFloat = u * Math.max(1, pathPlan.shots.length - 1);
+        const i0 = Math.floor(idxFloat), i1 = Math.min(pathPlan.shots.length - 1, i0 + 1);
+        const f = idxFloat - i0;
+        const s0 = pathPlan.shots[i0], s1 = pathPlan.shots[i1];
+        const pos = [0, 1, 2].map(k => s0.position[k] + (s1.position[k] - s0.position[k]) * f);
+        const tgt = [0, 1, 2].map(k => s0.target[k] + (s1.target[k] - s0.target[k]) * f);
+        const fov = s0.fov + (s1.fov - s0.fov) * f;
+        const roll = (s0.rollDeg || 0) + ((s1.rollDeg || 0) - (s0.rollDeg || 0)) * f + rollAtProgress(u, { dutchStartDeg, dutchEndDeg, bankDeg });
+        rs.setCameraPose(camData.id, { pos, target: tgt, fov, rollDeg: roll });
+      },
+    });
+  } else if (v3?.recordPathBlob) {
+    out = await v3.recordPathBlob({
+      shots: pathPlan.shots.map(s => ({ position: s.position, target: s.target, fov: s.fov })),
+      seconds: pathPlan.duration,
+      width,
+      height,
+      fps: effFps,
+      rollFn: (u) => rollAtProgress(u, { dutchStartDeg, dutchEndDeg, bankDeg }),
+      progress: p => ctx?.progress?.(`Shooting ${label}… ${Math.round(p * 100)}%`, p),
+    });
+  } else {
+    throw new Error('Open a 3D scene first so the camera can record the shot.');
+  }
+
+  return stageDraftVideo(ctx, {
+    blob: out.blob,
+    label,
+    width: out.width || width,
+    height: out.height || height,
+    fps: out.fps || effFps,
+    duration: out.duration || pathPlan.duration,
+    mime: out.mime || 'video/webm',
+    source: 'shoot',
+    status: 'Draft Preview · Awaiting Approval',
+    note: note || `Shot "${label}" (${pathPlan.shots.length} keyframes).`,
+    changes: [{ what: 'Shot', from: '—', to: `${label} (${out.width || width}×${out.height || height}, ${(out.duration || pathPlan.duration).toFixed(1)}s)` }],
+  });
+}
+
+const CAM_WORDS_RX = /\b(camera|cameras|cam|cams|rig|rigs|lens|lenses|focal|mm|aperture|fstop|f\/\d|bokeh|dof|depth of field|sensor|super35|full ?frame|imax|anamorphic|frustum|passepartout|tilt[- ]shift|storyboard)\b/i;
+const VID_WORDS_RX = /\b(video|videos|clip|clips|footage|movie|film|montage|reel|timelapse|time[- ]lapse|slow[- ]?mo|slow motion|timeline|timelines|editor|lut|teal\s*(?:&|and)?\s*orange|crossfade|cross[- ]?dissolve|dissolve|dip to black|fairlight|vertigo|dolly zoom|corkscrew|flythrough|fly[- ]?through|flyover|walkthrough|orbit video|crane shot|dolly shot)\b/i;
+
+export const cinemaVideoSkills = [
+  // =========================================================================
+  // 1. CAMERA CREATION, FRAMING, LENS, OPTICS & STORYBOARD DIRECTING
+  // =========================================================================
+  {
+    id: 'camera.create', name: 'Create physical cinema camera', cat: 'camera', anyAct: true,
+    acts: ['create', 'add', 'place', 'set', 'make', 'generate'],
+    summary: 'Creates a physical Render Studio camera with cinematic lens (14mm–200mm), sensor preset, aspect ratio, aperture/DoF, and intelligent framing around the scene or selection.',
+    params: [
+      { name: 'name', type: 'text', label: 'Camera name' },
+      { name: 'archetype', type: 'choice', options: Object.keys(SHOT_ARCHETYPES), def: 'hero', label: 'Shot style' },
+      { name: 'focal', type: 'number', label: 'Focal length (mm)' },
+      { name: 'aspect', type: 'choice', options: Object.keys(CINEMA_ASPECTS), def: '16:9', label: 'Aspect ratio' },
+      { name: 'sensor', type: 'choice', options: Object.keys(CINEMA_SENSORS), def: '35mm', label: 'Sensor preset' },
+      { name: 'fstop', type: 'number', label: 'Aperture f-stop' },
+    ],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(camera|cam|rig)\b/.test(t)) return null;
+      if (/\b(storyboard|multi[- ]?cam|multiple cameras|all cameras|camera set|cameras around)\b/.test(t)) return null;
+      if (/\b(shoot|record|film|video|orbit video|take a video)\b/.test(t)) return null;
+      const explicitCreate = ['create', 'add', 'generate'].includes(frame.act) || /\b(create|new|spawn|add)\s+(?:a\s+|an\s+)?(?:\w+\s+)*(?:camera|rig)\b/.test(t);
+      if (!explicitCreate) return null;
+      if (/\b(lens|focal|sensor|dof|aperture|iso|shutter|kelvin)\b/.test(t) && /\b(?:camera|cam)\s*\d+\b/.test(t) && !/\b(create|new|spawn|add)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const archetype = parseArchetype(frame.text);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return {
+        score: 2.05,
+        args: { name: sp.named, archetype, focal: sp.focal, fov: sp.fov, aspect: sp.aspect || '16:9', sensor: sp.sensor || '35mm', fstop: sp.fstop, dof: sp.fstop != null && sp.fstop <= 3.5, targetIds: targets },
+        sure: true,
+        why: `Create a physical ${sp.focal ? sp.focal + 'mm ' : ''}studio camera (${SHOT_ARCHETYPES[archetype]?.label || archetype}).`,
+      };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const rs = studioOf(ctx);
+      if (!rs?.createCamera) return { ok: false, text: 'Render Studio is not ready yet (open the 3D tab once).' };
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const sensor = CINEMA_SENSORS[args.sensor || '35mm'] || CINEMA_SENSORS['35mm'];
+      const asp = (CINEMA_ASPECTS[args.aspect || '16:9'] || CINEMA_ASPECTS['16:9']).ratio;
+      const pose = computeFramingPose({
+        ...metrics,
+        archetype: args.archetype || 'hero',
+        focal: args.focal || null,
+        fov: args.fov || null,
+        aspect: asp,
+        sensorWidth: sensor.width,
+      });
+      const cam = rs.createCamera({
+        name: args.name || `${pose.label} ${Math.round(pose.focal)}mm`,
+        pos: pose.pos,
+        target: pose.target,
+        focal: pose.focal,
+        fov: pose.fov,
+        sensorPreset: args.sensor || '35mm',
+        aspect: args.aspect || '16:9',
+        fstop: args.fstop || pose.fstop,
+        dof: args.dof != null ? !!args.dof : pose.dof,
+        focusDist: pose.focusDist,
+        autoVerticalTilt: pose.autoVerticalTilt,
+      });
+      if (ctx?.memory?.own) ctx.memory.own.activeStudioCameraId = cam.id;
+      return {
+        text: `Created studio camera "${cam.name}" (${cam.focal}mm, FOV ${cam.fov}°, ${cam.aspect}, focus ${cam.focusDist}m${cam.dof ? `, DoF f/${cam.fstop}` : ''}).`,
+        changes: [{ what: 'Studio Camera', from: '—', to: `${cam.name} (${cam.focal}mm)` }],
+        value: cam,
+        undo: () => rs.deleteCamera?.(cam.id),
+      };
+    },
+  },
+
+  {
+    id: 'camera.storyboard', name: 'Create multi-camera storyboard rig set', cat: 'camera', anyAct: true,
+    acts: ['create', 'generate', 'set', 'make', 'build', 'add'],
+    summary: 'Generates a coordinated set of 3–5 physical studio cameras (Establishing, Hero, Low Angle, Detail 85mm Bokeh, Aerial) framed around the scene or selection.',
+    params: [{ name: 'style', type: 'choice', options: ['architectural', 'commercial', 'social'], def: 'architectural', label: 'Storyboard style' }],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (/\b(video|shoot|record|film|tour|reel|montage|sequence)\b/.test(t)) return null;
+      if (!/\b(storyboard|multi[- ]?cam|multiple cameras|camera set|shot list|camera setup|cameras around|coverage cameras)\b/.test(t)) return null;
+      const style = /\b(social|vertical|reel|9:16)\b/.test(t) ? 'social' : /\b(commercial|ad|promo)\b/.test(t) ? 'commercial' : 'architectural';
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.15, args: { style, targetIds: targets }, sure: true, why: `Generate a ${style} multi-camera storyboard around the scene.` };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const rs = studioOf(ctx);
+      if (!rs?.createCamera) return { ok: false, text: 'Render Studio is not ready yet (open the 3D tab once).' };
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const specs = planStoryboardRigs(metrics, args.style || 'architectural');
+      const created = [];
+      for (const sp of specs) {
+        const cam = rs.createCamera(sp);
+        if (cam) created.push(cam);
+      }
+      return {
+        text: `Set up ${created.length} ${args.style || 'architectural'} storyboard cameras:\n` + created.map(c => `• ${c.name} (${c.focal}mm, ${c.aspect}${c.dof ? `, f/${c.fstop}` : ''})`).join('\n'),
+        changes: [{ what: 'Storyboard Rigs', from: '—', to: `${created.length} studio cameras` }],
+        value: created.map(c => c.id),
+        undo: () => { for (const c of created) rs.deleteCamera?.(c.id); },
+      };
+    },
+  },
+
+  {
+    id: 'camera.duplicate', name: 'Duplicate studio camera', cat: 'camera', anyAct: true,
+    acts: ['duplicate', 'create', 'make'],
+    summary: 'Duplicates an existing Render Studio camera rig so you can build alternate angles cleanly.',
+    params: [{ name: 'camera', type: 'text', label: 'Camera' }],
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(camera|cam)\b/.test(t) || !['duplicate', 'copy', 'clone'].includes(frame.act) && !/\b(duplicate|clone|copy)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      return { score: 1.95, args: { camera: sp.camRef || sp.named }, sure: true };
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx);
+      if (!rs?.duplicateCamera) return { ok: false, text: 'Render Studio is not ready yet.' };
+      const cam = rs.duplicateCamera(args.camera);
+      if (!cam) return { ok: false, text: 'No studio camera found to duplicate. Create one first.' };
+      return {
+        text: `Duplicated camera as "${cam.name}".`,
+        changes: [{ what: 'Camera Copy', from: args.camera || 'Active camera', to: cam.name }],
+        undo: () => rs.deleteCamera?.(cam.id),
+      };
+    },
+  },
+
+  {
+    id: 'camera.aim', name: 'Aim / target camera', cat: 'camera', anyAct: true,
+    acts: ['aim', 'look', 'rotate', 'frame', 'set'],
+    summary: 'Aims a studio camera or the active 3D viewport camera directly at a named object, selection, or world point.',
+    params: [{ name: 'camera', type: 'text', label: 'Camera' }],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(aim|point|target|look)\b/.test(t) || !/\b(camera|cam)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 1.9, args: { camera: sp.camRef, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx), v3 = view3dOf(ctx);
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const targetPt = metrics.center;
+      const cam = rs?.getCamera?.(args.camera);
+      if (cam && rs?.setCameraPose) {
+        const prevQuat = [...cam.quat];
+        rs.setCameraPose(cam.id, { target: targetPt });
+        return {
+          text: `Aimed "${cam.name}" at [${targetPt.map(n => n.toFixed(1)).join(', ')}].`,
+          changes: [{ what: `${cam.name} target`, from: 'previous', to: `[${targetPt.map(n => n.toFixed(1)).join(', ')}]` }],
+          undo: () => rs.setCameraPose(cam.id, { quat: prevQuat }),
+        };
+      }
+      if (v3?.setPose && v3?.camera && v3?.controls) {
+        const p0 = v3.camera.position.toArray(), t0 = v3.controls.target.toArray();
+        v3.setPose(p0, targetPt);
+        return { text: `Aimed viewport camera at [${targetPt.map(n => n.toFixed(1)).join(', ')}].`, undo: () => v3.setPose(p0, t0) };
+      }
+      return { ok: false, text: 'No active camera available to aim.' };
+    },
+  },
+
+  {
+    id: 'camera.move', name: 'Cinematic camera rig move (dolly/truck/pedestal/pan/tilt/roll)', cat: 'camera', anyAct: true,
+    acts: ['move', 'dolly', 'crane', 'rotate', 'turn', 'raise', 'lower', 'adjust', 'change'],
+    summary: 'Moves a studio or viewport camera with real cinema rig axes: dolly push/pull, lateral truck left/right, vertical pedestal/boom up/down, pan, tilt, or Dutch roll.',
+    params: [
+      { name: 'move', type: 'choice', options: ['dollyIn', 'dollyOut', 'truckLeft', 'truckRight', 'pedestalUp', 'pedestalDown', 'panLeft', 'panRight', 'tiltUp', 'tiltDown', 'roll'], label: 'Rig move' },
+      { name: 'amount', type: 'number', label: 'Distance (m) or Angle (°)', def: 4 },
+      { name: 'camera', type: 'text', label: 'Camera' },
+    ],
+    match(frame) {
+      const t = lower(frame.text);
+      if (/\b(video|shoot|record|film|clip|footage)\b/.test(t)) return null;
+      const hasMoveWord = /\b(dolly|push in|pull out|truck|pedestal|boom|crane|pan|tilt|dutch roll|roll camera)\b/.test(t);
+      if (!hasMoveWord) return null;
+      if (!/\b(camera|cam|view|shot|lens)\b/.test(t) && !/\b(dolly|truck|pedestal|pan|dutch roll)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const val = frame.values?.find(v => !v.unit || v.unit === 'm' || v.unit === 'angle')?.num ?? 4;
+      let move = 'dollyIn';
+      if (/\b(pull out|dolly out|back)\b/.test(t)) move = 'dollyOut';
+      else if (/\btruck\b.*\bleft\b|\bleft\b.*\btruck\b/.test(t)) move = 'truckLeft';
+      else if (/\btruck\b/.test(t)) move = 'truckRight';
+      else if (/\b(pedestal|boom|crane)\b.*\bdown\b/.test(t)) move = 'pedestalDown';
+      else if (/\b(pedestal|boom|crane)\b/.test(t)) move = 'pedestalUp';
+      else if (/\bpan\b.*\bleft\b/.test(t)) move = 'panLeft';
+      else if (/\bpan\b/.test(t)) move = 'panRight';
+      else if (/\btilt\b.*\bdown\b/.test(t)) move = 'tiltDown';
+      else if (/\btilt\b/.test(t)) move = 'tiltUp';
+      else if (/\b(dutch|roll)\b/.test(t)) move = 'roll';
+      return { score: 1.9, args: { move, amount: val, camera: sp.camRef }, sure: true };
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx), v3 = view3dOf(ctx), THREE = ctx?.THREE;
+      const camData = args.camera ? rs?.getCamera?.(args.camera) : null;
+      const amt = Number(args.amount) || 4;
+
+      if (camData && rs?.setCameraPose && THREE) {
+        const prevPos = [...camData.pos], prevQuat = [...camData.quat];
+        const q = new THREE.Quaternion(...camData.quat).normalize();
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+        const up = new THREE.Vector3(0, 1, 0);
+        const pos = new THREE.Vector3(...camData.pos);
+        if (args.move === 'dollyIn') pos.addScaledVector(fwd, amt);
+        else if (args.move === 'dollyOut') pos.addScaledVector(fwd, -amt);
+        else if (args.move === 'truckRight') pos.addScaledVector(right, amt);
+        else if (args.move === 'truckLeft') pos.addScaledVector(right, -amt);
+        else if (args.move === 'pedestalUp') pos.addScaledVector(up, amt);
+        else if (args.move === 'pedestalDown') pos.addScaledVector(up, -amt);
+        else if (args.move === 'panLeft' || args.move === 'panRight') {
+          const deg = (args.move === 'panLeft' ? 1 : -1) * amt;
+          q.premultiply(new THREE.Quaternion().setFromAxisAngle(up, THREE.MathUtils.degToRad(deg)));
+        } else if (args.move === 'tiltUp' || args.move === 'tiltDown') {
+          const deg = (args.move === 'tiltUp' ? 1 : -1) * amt;
+          q.premultiply(new THREE.Quaternion().setFromAxisAngle(right, THREE.MathUtils.degToRad(deg)));
+        } else if (args.move === 'roll') {
+          q.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd, THREE.MathUtils.degToRad(amt)));
+        }
+        rs.setCameraPose(camData.id, { pos: pos.toArray(), quat: q.toArray() });
+        return {
+          text: `Executed ${args.move} (${amt}) on "${camData.name}".`,
+          changes: [{ what: camData.name, from: prevPos.map(n => n.toFixed(1)).join(','), to: pos.toArray().map(n => n.toFixed(1)).join(',') }],
+          undo: () => rs.setCameraPose(camData.id, { pos: prevPos, quat: prevQuat }),
+        };
+      }
+
+      if (v3?.camera && v3?.controls && THREE) {
+        const p0 = v3.camera.position.toArray(), t0 = v3.controls.target.toArray();
+        const pos = new THREE.Vector3(...p0), tgt = new THREE.Vector3(...t0);
+        const fwd = tgt.clone().sub(pos).normalize();
+        const right = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+        if (args.move === 'dollyIn') pos.addScaledVector(fwd, amt);
+        else if (args.move === 'dollyOut') pos.addScaledVector(fwd, -amt);
+        else if (args.move === 'truckRight') { pos.addScaledVector(right, amt); tgt.addScaledVector(right, amt); }
+        else if (args.move === 'truckLeft') { pos.addScaledVector(right, -amt); tgt.addScaledVector(right, -amt); }
+        else if (args.move === 'pedestalUp') { pos.y += amt; tgt.y += amt; }
+        else if (args.move === 'pedestalDown') { pos.y -= amt; tgt.y -= amt; }
+        else if (args.move === 'panLeft' || args.move === 'panRight') {
+          const deg = (args.move === 'panLeft' ? 1 : -1) * amt;
+          const rel = tgt.clone().sub(pos).applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(deg));
+          tgt.copy(pos).add(rel);
+        } else if (args.move === 'tiltUp' || args.move === 'tiltDown') {
+          const deg = (args.move === 'tiltUp' ? 1 : -1) * amt;
+          const rel = tgt.clone().sub(pos).applyAxisAngle(right, THREE.MathUtils.degToRad(deg));
+          tgt.copy(pos).add(rel);
+        }
+        v3.setPose?.(pos.toArray(), tgt.toArray(), v3.camera.fov, args.move === 'roll' ? amt : 0);
+        return { text: `Moved camera (${args.move}, ${amt}).`, undo: () => v3.setPose?.(p0, t0) };
+      }
+      return { ok: false, text: 'Open the 3D view first to move the camera.' };
+    },
+  },
+
+  {
+    id: 'camera.lens', name: 'Set cinema lens, sensor & aspect', cat: 'camera', anyAct: true,
+    acts: ['set', 'change', 'make', 'adjust', 'switch', 'use', 'enable', 'disable'],
+    summary: 'Configures focal length (mm), FOV, cinema sensor (35mm/Super35/IMAX), aspect ratio (16:9, 21:9, 9:16), 2-point vertical tilt shift, or orthographic mode on a studio camera.',
+    params: [
+      { name: 'camera', type: 'text', label: 'Camera' },
+      { name: 'focal', type: 'number', label: 'Focal (mm)' },
+      { name: 'sensor', type: 'choice', options: Object.keys(CINEMA_SENSORS), label: 'Sensor' },
+      { name: 'aspect', type: 'choice', options: Object.keys(CINEMA_ASPECTS), label: 'Aspect' },
+      { name: 'shiftY', type: 'number', label: 'Vertical lens shift (%)' },
+    ],
+    match(frame) {
+      const t = lower(frame.text);
+      if (/\b(video|clip|timeline|render|shoot|record)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const hasVertical = /\b(vertical tilt|tilt[- ]?shift|2[- ]?point|lens shift)\b/.test(t);
+      if (!sp.focal && !sp.sensor && !hasVertical && !(sp.aspect && /\bcamera\b/.test(t))) return null;
+      return {
+        score: 1.95,
+        args: {
+          camera: sp.camRef,
+          focal: sp.focal,
+          fov: sp.fov,
+          sensor: sp.sensor,
+          aspect: sp.aspect,
+          autoVerticalTilt: /\b(vertical tilt|2[- ]?point)\b/.test(t) ? !(frame.act === 'disable' || frame.onoff === false) : undefined,
+        },
+        sure: true,
+      };
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx);
+      if (!rs?.getCamera) {
+        const v3 = view3dOf(ctx);
+        if (v3?.camera && args.focal) {
+          const prevFov = v3.camera.fov;
+          const nextFov = focalToFovDeg(args.focal, 36, v3.camera.aspect || 16 / 9);
+          v3.camera.fov = nextFov; v3.camera.updateProjectionMatrix(); v3.invalidate?.();
+          return { text: `Set viewport lens to ${args.focal}mm (${nextFov.toFixed(1)}° FOV).`, undo: () => { v3.camera.fov = prevFov; v3.camera.updateProjectionMatrix(); } };
+        }
+        return { ok: false, text: 'No studio camera found.' };
+      }
+      let cam = rs.getCamera(args.camera)
+        || (ctx?.memory?.own?.activeStudioCameraId ? rs.getCamera(ctx.memory.own.activeStudioCameraId) : null)
+        || rs.getCameras?.()[0]
+        || rs.createCamera({});
+      const prev = { focal: cam.focal, fov: cam.fov, sensorPreset: cam.sensorPreset, aspect: cam.aspect, autoVerticalTilt: cam.autoVerticalTilt };
+      const patch = {};
+      if (args.focal != null) patch.focal = args.focal;
+      if (args.fov != null) patch.fov = args.fov;
+      if (args.sensor) patch.sensorPreset = args.sensor;
+      if (args.aspect) patch.aspect = args.aspect;
+      if (args.autoVerticalTilt !== undefined) patch.autoVerticalTilt = args.autoVerticalTilt;
+      const updated = rs.updateCamera(cam.id, patch);
+      return {
+        text: `Updated "${updated.name}": ${updated.focal}mm (${updated.fov}° FOV), sensor ${updated.sensorPreset}, aspect ${updated.aspect}${updated.autoVerticalTilt ? ', 2-point tilt lock ON' : ''}.`,
+        changes: [{ what: updated.name, from: `${prev.focal}mm · ${prev.aspect}`, to: `${updated.focal}mm · ${updated.aspect}` }],
+        undo: () => rs.updateCamera(cam.id, prev),
+      };
+    },
+  },
+
+  {
+    id: 'camera.dof', name: 'Depth of Field & Bokeh control', cat: 'camera', anyAct: true,
+    acts: ['set', 'change', 'make', 'enable', 'disable', 'adjust'],
+    summary: 'Sets cinema aperture f-stop (f/1.4–f/16), focus distance (or focuses on selected objects), bokeh blade count, and computes hyperfocal/near/far focus bounds.',
+    params: [{ name: 'camera', type: 'text', label: 'Camera' }, { name: 'fstop', type: 'number', label: 'f-stop' }, { name: 'focusDist', type: 'number', label: 'Focus distance (m)' }, { name: 'dof', type: 'bool', label: 'Enable DoF', def: true }],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(dof|depth of field|bokeh|aperture|f\/?\d|shallow focus|deep focus|rack focus|focus distance|blades)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const distM = /\b(?:at|distance|focus)\s*(\d+(?:\.\d+)?)\s*m\b/.exec(t);
+      const fstop = sp.fstop || (/\bshallow\b/.test(t) ? 1.8 : /\bdeep\b/.test(t) ? 11 : 2.8);
+      const off = frame.act === 'disable' || frame.onoff === false || /\boff\b/.test(t);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.0, args: { camera: sp.camRef, fstop, focusDist: distM ? Number(distM[1]) : null, dof: !off, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx);
+      if (!rs?.getCamera) return { ok: false, text: 'Open the 3D tab first to configure camera Depth of Field.' };
+      let cam = rs.getCamera(args.camera);
+      if (!cam) cam = rs.createCamera({});
+      let focusDist = args.focusDist;
+      if (!focusDist && args.targetIds?.length) {
+        const m = metricsForTargets(ctx, args.targetIds);
+        focusDist = Number(vLen(vSub(cam.pos, m.center)).toFixed(2));
+      }
+      const prev = { dof: cam.dof, fstop: cam.fstop, focusDist: cam.focusDist };
+      const updated = rs.updateCamera(cam.id, { dof: args.dof !== false, fstop: args.fstop || cam.fstop, ...(focusDist ? { focusDist } : {}) });
+      const metrics = computeDofMetrics({ focalMm: updated.focal, fstop: updated.fstop, focusDistM: updated.focusDist, sensorKey: updated.sensorPreset });
+      return {
+        text: updated.dof
+          ? `DoF enabled on "${updated.name}": f/${updated.fstop} focused at ${updated.focusDist}m (sharp zone ${metrics.nearM}m – ${metrics.farM === Infinity ? '∞' : metrics.farM + 'm'}, hyperfocal ${metrics.hyperfocalM}m).`
+          : `Depth of Field turned off on "${updated.name}".`,
+        changes: [{ what: `${updated.name} DoF`, from: prev.dof ? `f/${prev.fstop}` : 'off', to: updated.dof ? `f/${updated.fstop} @ ${updated.focusDist}m` : 'off' }],
+        undo: () => rs.updateCamera(cam.id, prev),
+      };
+    },
+  },
+
+  {
+    id: 'camera.exposure', name: 'Camera exposure, ISO, white balance & shutter', cat: 'camera', anyAct: true,
+    acts: ['set', 'change', 'increase', 'decrease', 'adjust', 'enable', 'disable'],
+    summary: 'Tunes physical exposure (EV), ISO, Kelvin white balance (2500K–10000K), shutter angle/speed, and optical vignetting on a studio camera.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (/\b(video|clip|timeline|render)\b/.test(t) || !/\b(camera|cam|iso|shutter|kelvin|ev)\b/.test(t)) return null;
+      if (!/\b(exposure|iso|white balance|kelvin|shutter|vignette)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const isoM = /\biso\s*(\d{2,5})\b/.exec(t);
+      const wbM = /\b(\d{4,5})\s*k\b/.exec(t);
+      const evM = /\b([+-]?\d+(?:\.\d+)?)\s*ev\b/.exec(t);
+      const shM = /\b(1\/\d+)\b/.exec(t);
+      return {
+        score: 1.85,
+        args: { camera: sp.camRef, iso: isoM ? Number(isoM[1]) : null, whiteBalance: wbM ? Number(wbM[1]) : null, exposure: evM ? Number(evM[1]) : null, shutter: shM ? shM[1] : null },
+        sure: true,
+      };
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx);
+      if (!rs?.getCamera) return { ok: false, text: 'Open the 3D tab first.' };
+      const cam = rs.getCamera(args.camera) || rs.createCamera({});
+      const prev = { exposure: cam.exposure, iso: cam.iso, whiteBalance: cam.whiteBalance, shutter: cam.shutter };
+      const patch = {};
+      if (args.iso != null) patch.iso = args.iso;
+      if (args.whiteBalance != null) patch.whiteBalance = args.whiteBalance;
+      if (args.exposure != null) patch.exposure = args.exposure;
+      if (args.shutter != null) patch.shutter = args.shutter;
+      const updated = rs.updateCamera(cam.id, patch);
+      return {
+        text: `Updated "${updated.name}" exposure: ${updated.exposure} EV, ISO ${updated.iso}, ${updated.whiteBalance}K, shutter ${updated.shutter}.`,
+        undo: () => rs.updateCamera(cam.id, prev),
+      };
+    },
+  },
+
+  {
+    id: 'camera.lookthrough', name: 'Look through / exit studio camera', cat: 'camera', anyAct: true,
+    acts: ['enter', 'switch', 'look', 'go', 'view', 'open', 'stop', 'close', 'exit'],
+    summary: 'Switches the 3D viewport to look through any named Render Studio camera, or exits back to free viewport navigation.',
+    params: [{ name: 'camera', type: 'text', label: 'Camera name or exit' }],
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(camera|cam)\b/.test(t)) return null;
+      if (!['enter', 'switch', 'stop', 'close', 'exit'].includes(frame.act) && !/\b(look through|switch to|enter|view through|exit)\b/.test(t)) return null;
+      const exit = /\b(exit|leave|free camera|viewport)\b/.test(t) || frame.act === 'stop' || frame.act === 'exit';
+      const sp = parseSpecifiers(frame.text);
+      return { score: 2.0, args: { camera: exit ? 'exit' : sp.camRef || sp.named }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const rs = studioOf(ctx);
+      if (!rs?.enterCameraView) return { ok: false, text: 'Render Studio is not active.' };
+      if (args.camera === 'exit') {
+        rs.exitCameraView?.();
+        return { text: 'Exited studio camera view — back to free viewport.' };
+      }
+      const cam = rs.enterCameraView(args.camera);
+      if (!cam) return { ok: false, text: 'Could not find that studio camera. Say "list cameras" to see available cameras.' };
+      return { text: `Now looking through "${cam.name}" (${cam.focal}mm, ${cam.aspect}).`, undo: () => rs.exitCameraView?.() };
+    },
+  },
+
+  {
+    id: 'camera.rig.presets', name: 'Frame shot with cinematic camera preset', cat: 'camera', anyAct: true,
+    acts: ['frame', 'set', 'make', 'look', 'go', 'create'],
+    summary: 'Frames the current camera or studio camera using classic film shot archetypes: establishing wide, hero 3/4, low-angle, worm\'s-eye, street-level, telephoto detail, or symmetric 2-point architectural front.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (/\b(video|shoot|record|clip)\b/.test(t)) return null;
+      if (!/\b(establish|worm'?s?[- ]?eye|low[- ]?angle|street[- ]?level|eye[- ]?level|detail shot|hero angle|symmetric|two[- ]?point)\b/.test(t)) return null;
+      const archetype = parseArchetype(frame.text);
+      const sp = parseSpecifiers(frame.text);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 1.85, args: { archetype, focal: sp.focal, camera: sp.camRef, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const rs = studioOf(ctx), v3 = view3dOf(ctx);
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const pose = computeFramingPose({ ...metrics, archetype: args.archetype, focal: args.focal });
+      const cam = args.camera && rs?.getCamera?.(args.camera);
+      if (cam && rs?.updateCamera) {
+        const prev = { pos: [...cam.pos], quat: [...cam.quat], focal: cam.focal, fov: cam.fov };
+        rs.updateCamera(cam.id, { pos: pose.pos, target: pose.target, focal: pose.focal, fstop: pose.fstop, dof: pose.dof, autoVerticalTilt: pose.autoVerticalTilt });
+        return { text: `Framed "${cam.name}" as ${pose.label} (${pose.focal}mm).`, undo: () => rs.updateCamera(cam.id, prev) };
+      }
+      if (v3?.setPose && v3?.camera && v3?.controls) {
+        const p0 = v3.camera.position.toArray(), t0 = v3.controls.target.toArray(), f0 = v3.camera.fov;
+        v3.setPose(pose.pos, pose.target, pose.fov);
+        return { text: `Framed viewport as ${pose.label} (${pose.focal}mm, ${pose.fov}° FOV).`, undo: () => v3.setPose(p0, t0, f0) };
+      }
+      return { ok: false, text: 'Open the 3D view first.' };
+    },
+  },
+
+  {
+    id: 'camera.view.save', name: 'Save or list studio cameras & views', cat: 'camera', anyAct: true,
+    acts: ['save', 'store', 'create', 'list', 'show'],
+    summary: 'Saves the current camera angle as a named Camera View preset or lists all studio cameras and saved views.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(camera|cameras|views?|shot)\b/.test(t) || /\b(video|render|scene|project|content|pc)\b/.test(t)) return null;
+      if (['list', 'show'].includes(frame.act) && /\b(cameras|views)\b/.test(t)) return { score: 1.9, args: { mode: 'list' }, sure: true };
+      if (/\b(save|store)\b.*\b(camera view|view|shot|angle)\b/.test(t)) {
+        const sp = parseSpecifiers(frame.text);
+        return { score: 1.85, args: { mode: 'save', name: sp.named }, sure: true };
+      }
+      return null;
+    },
+    async run(args, ctx) {
+      const rs = studioOf(ctx), v3 = view3dOf(ctx), sp = v3?.shotsPanel;
+      if (args.mode === 'list') {
+        const cams = rs?.getCameras?.() || [];
+        const views = sp?.list?.() || [];
+        const lines = [];
+        if (cams.length) lines.push(`Studio Cameras (${cams.length}):\n` + cams.map(c => `• ${c.name} — ${c.focal}mm (${c.aspect}${c.dof ? `, f/${c.fstop}` : ''})`).join('\n'));
+        if (views.length) lines.push(`Saved Views (${views.length}):\n` + views.map((v, i) => `• ${v.name || `View ${i + 1}`} (${Math.round(v.fov || 45)}°)`).join('\n'));
+        return { text: lines.join('\n\n') || 'No studio cameras or saved views yet. Say "create a 35mm camera" or "create storyboard cameras".', answer: true };
+      }
+      if (sp?.addCurrentView) {
+        const view = sp.addCurrentView(args.name || undefined);
+        return { text: `Saved current camera angle as "${view?.name || args.name || 'Saved View'}".` };
+      }
+      return { ok: false, text: 'Open the 3D tab first to save camera views.' };
+    },
+  },
+
+  // =========================================================================
+  // 2. CHOREOGRAPHED VIDEO SHOOTING (STAGES IN CHAT FOR REVIEW -> APPROVAL)
+  // =========================================================================
+  {
+    id: 'video.shoot.orbit', name: 'Shoot 360° / arc orbit video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'orbit', 'run', 'take'],
+    summary: 'Shoots a smooth orbital video (360°, 180°, or arc) around the scene or selection and presents it in chat for review before saving.',
+    params: [
+      { name: 'sweepDeg', type: 'number', label: 'Orbit angle (°)', def: 360 },
+      { name: 'duration', type: 'number', label: 'Duration (sec)', def: 8 },
+      { name: 'elevationDeg', type: 'number', label: 'Elevation (°)', def: 18 },
+      { name: 'resolution', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
+    ],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const wantsVideo = /\b(video|clip|footage|film|record|shoot|movie|reel)\b/.test(t) || ['record', 'capture'].includes(frame.act);
+      if (!wantsVideo || !/\b(orbit|turntable|around|360|180|circle|arc)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const sweep = /\b180\b/.test(t) ? 180 : /\b90\b/.test(t) ? 90 : /\barc\b/.test(t) ? 120 : 360;
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return {
+        score: 2.15,
+        args: { sweepDeg: sweep, duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: targets },
+        sure: true,
+        why: `Shoot a ${sweep}° cinematic orbit video (${sp.res || '720p'}) for chat review.`,
+      };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const fov = args.focal ? focalToFovDeg(args.focal, 36, 16 / 9) : 40;
+      const pathPlan = planOrbitPath({
+        center: metrics.center,
+        radius: Math.max(8, metrics.radius * 1.45),
+        minY: metrics.minY,
+        sweepDeg: Number(args.sweepDeg) || 360,
+        elevationDeg: Number(args.elevationDeg) || 18,
+        fov,
+        tiltRise: metrics.size[1] * 0.25,
+        duration: Number(args.duration) || 8,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, {
+        label: `Orbit ${args.sweepDeg || 360}°`,
+        pathPlan,
+        resolution: args.resolution || '720p',
+        aspect: args.aspect || '16:9',
+        fps: args.fps || 30,
+        camName: args.camera,
+      });
+    },
+  },
+
+  {
+    id: 'video.shoot.dolly', name: 'Shoot dolly / truck / pedestal video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'dolly', 'create', 'make', 'take'],
+    summary: 'Shoots a stabilized dolly push-in, pull-out, lateral truck pass, or pedestal rise/descent video and stages it in chat for approval.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const wantsVideo = /\b(video|clip|footage|shot|film|record|shoot|movie)\b/.test(t) || ['record', 'dolly'].includes(frame.act);
+      if (!wantsVideo) return null;
+      if (/\b(dolly zoom|vertigo)\b/.test(t)) return null;
+      if (!/\b(dolly|push[- ]?in|pull[- ]?out|truck|pedestal|tracking shot|slider)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      let move = 'pushIn';
+      if (/\bpull[- ]?out\b|\bback\b/.test(t)) move = 'pullOut';
+      else if (/\btruck\b.*\bleft\b/.test(t)) move = 'truckLeft';
+      else if (/\btruck\b|\bslider\b|\btracking\b/.test(t)) move = 'truckRight';
+      else if (/\bpedestal\b.*\bdown\b/.test(t)) move = 'pedestalDown';
+      else if (/\bpedestal\b/.test(t)) move = 'pedestalUp';
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.1, args: { move, duration: sp.duration || 6, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, focal: sp.focal, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const fov = args.focal ? focalToFovDeg(args.focal, 36, 16 / 9) : 38;
+      const pathPlan = planDollyPath({
+        center: metrics.center,
+        radius: Math.max(8, metrics.radius),
+        minY: metrics.minY,
+        move: args.move || 'pushIn',
+        fov,
+        duration: Number(args.duration) || 6,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, { label: `Dolly (${args.move || 'pushIn'})`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, camName: args.camera });
+    },
+  },
+
+  {
+    id: 'video.shoot.crane', name: 'Shoot crane / jib reveal video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'crane', 'create', 'make', 'take'],
+    summary: 'Shoots a dramatic cinema crane / jib boom reveal rising from street-level up to an elevated architectural vista.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(crane|jib|boom)\b/.test(t)) return null;
+      if (!/\b(video|clip|shot|film|record|shoot|reveal|sweep)\b/.test(t) && frame.act !== 'crane') return null;
+      const sp = parseSpecifiers(frame.text);
+      const direction = /\bdown|descend|drop\b/.test(t) ? 'down' : 'up';
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.1, args: { direction, duration: sp.duration || 7, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, camera: sp.camRef, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const pathPlan = planCranePath({
+        center: metrics.center,
+        radius: Math.max(8, metrics.radius),
+        minY: metrics.minY,
+        direction: args.direction || 'up',
+        duration: Number(args.duration) || 7,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, { label: `Crane ${args.direction === 'down' ? 'Descent' : 'Reveal'}`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, camName: args.camera });
+    },
+  },
+
+  {
+    id: 'video.shoot.spiral', name: 'Shoot spiral / corkscrew reveal video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'take'],
+    summary: 'Shoots a rising helical corkscrew reveal orbiting while ascending around the scene or hero structure.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(spiral|corkscrew|helix|helical)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const pathPlan = planSpiralRevealPath({
+        center: metrics.center,
+        radius: Math.max(8, metrics.radius),
+        minY: metrics.minY,
+        duration: Number(args.duration) || 8,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, { label: 'Spiral Reveal', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+    },
+  },
+
+  {
+    id: 'video.shoot.vertigo', name: 'Shoot Hitchcock Dolly Zoom (Vertigo) video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'take'],
+    summary: 'Shoots a mathematical Hitchcock Dolly Zoom (Vertigo effect) keeping subject height locked in frame while compressing or expanding the background.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(vertigo|dolly[- ]?zoom|hitchcock|zolly)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const direction = /\bpush|wide\b/.test(t) ? 'pushInFocalWide' : 'pullOutFocalZoom';
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.25, args: { direction, duration: sp.duration || 5, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const pathPlan = planVertigoPath({
+        center: metrics.center,
+        radius: Math.max(8, metrics.radius),
+        minY: metrics.minY,
+        direction: args.direction || 'pullOutFocalZoom',
+        duration: Number(args.duration) || 5,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, { label: 'Hitchcock Dolly Zoom', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, note: `Focal shift ${pathPlan.fovStart}° → ${pathPlan.fovEnd}° synchronized with inverse dolly distance.` });
+    },
+  },
+
+  {
+    id: 'video.shoot.flyover', name: 'Shoot drone aerial flyover video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'go', 'take'],
+    summary: 'Shoots an aerial drone flyover / flythrough pass with gentle banking across the project.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const wantsVideo = /\b(video|clip|footage|shot|film|record|shoot|movie|flyover|flythrough)\b/.test(t) || ['record', 'capture'].includes(frame.act);
+      if (!wantsVideo) return null;
+      if (!/\b(flyover|fly[- ]?over|flythrough|fly[- ]?through|drone|aerial|showcase video|take a video|shoot a video|record a video|make a video)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.0, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, bankDeg: /\bdrone|bank\b/.test(t) ? 5 : 0, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const pathPlan = planFlyoverPath({
+        center: metrics.center,
+        radius: Math.max(10, metrics.radius),
+        minY: metrics.minY,
+        maxY: metrics.maxY,
+        bankDeg: args.bankDeg || 3,
+        duration: Number(args.duration) || 8,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, { label: 'Aerial Drone Flyover', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30, bankDeg: args.bankDeg || 3 });
+    },
+  },
+
+  {
+    id: 'video.shoot.walkthrough', name: 'Shoot Steadicam street/interior walkthrough video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'walk', 'create', 'make', 'take'],
+    summary: 'Shoots an eye-level stabilized Steadicam walkthrough moving along street level through the scene.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(video|clip|shoot|record|film|steadicam)\b/.test(t)) return null;
+      if (!/\b(walkthrough|walk[- ]?through|street level|steadicam)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const targets = ctx?.targets ? ctx.targets(frame).ids : [];
+      return { score: 2.1, args: { duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30, targetIds: targets }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const metrics = metricsForTargets(ctx, args.targetIds);
+      const pathPlan = planWalkthroughPath({
+        center: metrics.center,
+        radius: Math.max(8, metrics.radius),
+        minY: metrics.minY,
+        duration: Number(args.duration) || 8,
+        obstacles: metrics.obstacles,
+      });
+      return shootTrajectory(ctx, { label: 'Steadicam Walkthrough', pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+    },
+  },
+
+  {
+    id: 'video.shoot.multicam', name: 'Shoot saved Views or multi-camera sequence', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'assemble', 'take'],
+    summary: 'Shoots a continuous cinematic tour through saved Camera Views or records from all Studio Cameras and stitches them with transitions in the Video Editor.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(views|cameras|multicam|multi[- ]?cam|storyboard)\b/.test(t)) return null;
+      if (!/\b(video|shoot|record|film|tour|reel|montage|sequence)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const useCams = /\b(cameras|multicam|multi[- ]?cam|storyboard)\b/.test(t);
+      return { score: 2.15, args: { source: useCams ? 'cameras' : 'views', duration: sp.duration || 8, resolution: sp.res || '720p', aspect: sp.aspect || '16:9', fps: sp.fps || 30 }, sure: true };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const rs = studioOf(ctx), v3 = view3dOf(ctx), ve = editorOf(ctx);
+      if (args.source === 'views' && v3?.shotsPanel?.list?.().length >= 2 && v3?.recordPathBlob) {
+        const shots = v3.shotsPanel.list().map(s => ({ position: s.position, target: s.target, fov: s.fov || 45 }));
+        const pathPlan = { duration: Number(args.duration) || Math.max(4, shots.length * 2.5), shots };
+        return shootTrajectory(ctx, { label: `Views Tour (${shots.length} stops)`, pathPlan, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+      }
+      const cams = rs?.getCameras?.() || [];
+      if (cams.length && rs?.recordCameraSequence && ve?.assembleSequence) {
+        const perCamDur = Math.max(2, Number((args.duration || 9) / Math.min(4, cams.length)));
+        const recorded = [];
+        for (const c of cams.slice(0, 4)) {
+          ctx?.progress?.(`Recording "${c.name}"…`, recorded.length / Math.min(4, cams.length));
+          const r = await rs.recordCameraSequence({
+            camId: c.id, duration: perCamDur, fps: args.fps || 30, resolution: args.resolution || '720p', aspect: args.aspect || c.aspect || '16:9',
+          });
+          const asset = await ve.importBlob({ name: c.name, kind: 'video', mime: r.mime, width: r.width, height: r.height, fps: r.fps, duration: r.duration, blob: r.blob, source: 'multicam' });
+          recorded.push({ mediaId: asset.id, name: c.name, duration: r.duration });
+        }
+        const { width, height } = resolutionFor(args.resolution || '720p', args.aspect || '16:9');
+        ve.assembleSequence({ name: 'Multi-Cam Cut', clips: recorded, transition: 'fx_dissolve', width, height, fps: args.fps || 30, lut: 'archviz' });
+        return renderEditorAndStage(ctx, ve, `Multi-Cam Edit (${recorded.length} cameras)`, `Recorded ${recorded.length} studio cameras and assembled them with Cross Dissolve transitions in Video Editor.`);
+      }
+      // Fallback: generate storyboard waypoints automatically and shoot smooth continuous sequence
+      const metrics = metricsForTargets(ctx, []);
+      const rigs = planStoryboardRigs(metrics, 'architectural');
+      const shots = rigs.map(r => ({ position: r.pos, target: r.target, fov: r.fov }));
+      return shootTrajectory(ctx, { label: 'Multi-Angle Showcase', pathPlan: { duration: Number(args.duration) || 10, shots }, resolution: args.resolution || '720p', aspect: args.aspect || '16:9', fps: args.fps || 30 });
+    },
+  },
+
+  // =========================================================================
+  // 3. VIDEO EDITOR NLE, CUTTING, SPEED, COLOR GRADING, VFX & AUDIO
+  // =========================================================================
+  {
+    id: 'video.editor.open', name: 'Open Video Editor with draft', cat: 'video', anyAct: true,
+    acts: ['open', 'show', 'go', 'switch'],
+    summary: 'Opens the DaVinci-style Video Editor tab and ensures the current draft video is loaded onto an active timeline.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\bvideo editor\b/.test(t) && !(/\beditor\b/.test(t) && /\b(draft|clip|timeline|video)\b/.test(t))) return null;
+      return { score: 2.05, args: {}, sure: true };
+    },
+    async run(args, ctx) {
+      ensureVideoEditorTab();
+      const ve = editorOf(ctx);
+      if (ve) {
+        try { await ensureEditorLoaded(ctx); } catch {}
+      }
+      const tl = ve?.getActiveTimeline?.();
+      return { text: `Opened the Video Editor${tl ? ` with timeline "${tl.name}" (${tl.width}×${tl.height} @ ${tl.fps}fps, ${tl.clips?.length || 0} clips)` : ''}.` };
+    },
+  },
+
+  {
+    id: 'video.editor.assemble', name: 'Assemble multi-clip showcase in Video Editor', cat: 'video', anyAct: true,
+    acts: ['assemble', 'create', 'make', 'compile', 'stitch', 'edit'],
+    summary: 'Auto-assembles clips from the Video Editor Media Pool into a polished timeline with transitions, LUT grade, optional title overlay, and renders a chat preview.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(assemble|compile|stitch|combine|montage|reel|showcase edit)\b/.test(t) || !/\b(video|clip|clips|timeline|edit|reel|montage|footage)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const tplKey = /\bvertical|9:16|reel\b/.test(t) ? 'reelVertical' : /\btrailer|fast|dynamic\b/.test(t) ? 'dynamicTrailer' : /\bmoody\b/.test(t) ? 'moodyCinema' : /\bslow|21:9|cinemascope\b/.test(t) ? 'architecturalSlow' : 'commercial15';
+      const lut = parseColorLook(frame.text) || MONTAGE_TEMPLATES[tplKey].lut;
+      return { score: 2.1, args: { template: tplKey, aspect: sp.aspect || MONTAGE_TEMPLATES[tplKey].aspect, res: sp.res || '720p', fps: sp.fps || MONTAGE_TEMPLATES[tplKey].fps, lut, titleText: sp.named }, sure: true };
+    },
+    async run(args, ctx) {
+      const ve = editorOf(ctx);
+      if (!ve?.assembleSequence) return { ok: false, text: 'Video Editor is not initialized.' };
+      const tpl = MONTAGE_TEMPLATES[args.template] || MONTAGE_TEMPLATES.commercial15;
+      const { width, height } = resolutionFor(args.res || '720p', args.aspect || tpl.aspect);
+      const tl = ve.assembleSequence({
+        name: tpl.label,
+        transition: tpl.transition,
+        width,
+        height,
+        fps: args.fps || tpl.fps,
+        lut: args.lut || tpl.lut,
+        titleText: args.titleText || null,
+      });
+      if (!tl?.clips?.length) return { ok: false, text: 'There are no video clips in the Video Editor Media Pool yet. Shoot a video first!' };
+      return renderEditorAndStage(ctx, ve, tl.name, `Assembled ${tl.clips.length} clip(s) into "${tl.name}" (${width}×${height} @ ${tl.fps}fps, ${tpl.transition}).`, [{ what: 'Timeline', from: '—', to: `${tl.clips.length} clips · ${tpl.label}` }]);
+    },
+  },
+
+  {
+    id: 'video.editor.cut_trim', name: 'Trim, split, delete or duplicate timeline clip', cat: 'video', anyAct: true,
+    acts: ['trim', 'split', 'delete', 'duplicate', 'decrease', 'edit', 'cut'],
+    summary: 'Trims clip in/out points, splits a clip at a timestamp, ripple-deletes a clip, or duplicates a clip on the Video Editor timeline and re-renders preview.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (/\bcamera\b/.test(t)) return null;
+      const hasEditWord = /\b(trim|split|splice|cut|shorten|ripple delete|duplicate clip|delete clip|remove clip|first \d|last \d)\b/.test(t);
+      const hasVideoWord = /\b(clip|clips|video|timeline|footage|second|seconds|half|intro|outro)\b/.test(t);
+      if (!hasEditWord || !hasVideoWord) return null;
+      const nums = [...t.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)?\b/g)].map(m => Number(m[1]));
+      let op = 'trim';
+      if (/\b(split|splice|cut in half)\b/.test(t)) op = 'split';
+      else if (/\b(delete|remove)\b/.test(t) && !/\b(first|start|beginning|end|outro|effect)\b/.test(t)) op = 'delete';
+      else if (/\b(duplicate|clone|copy)\b/.test(t)) op = 'duplicate';
+      const secM = /\b(?:at|to|by)\s+(\d+(?:\.\d+)?)\s*(?:s|sec|seconds?)?\b/.exec(t);
+      const trimStart = /\b(start|beginning|first|intro)\b/.test(t);
+      const clipIdx = /\bfirst\b/.test(t) ? 'first' : /\b(?:last|latest)\b/.test(t) ? 'last' : /\b(?:second|2nd)\b/.test(t) ? 1 : null;
+      return { score: 2.05, args: { op, seconds: secM ? Number(secM[1]) : nums[0] || 2, trimStart, clipIdx }, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      let note = '';
+      if (args.op === 'split') {
+        const res = ve.splitClip(args.clipIdx, args.seconds || null);
+        if (!res) return { ok: false, text: 'Could not split the clip at that timestamp.' };
+        note = `Split clip at ${res.start}s.`;
+      } else if (args.op === 'delete') {
+        const ok = ve.deleteClip(args.clipIdx, true);
+        if (!ok) return { ok: false, text: 'No matching clip found on timeline to delete.' };
+        note = `Deleted clip and closed timeline gap.`;
+      } else if (args.op === 'duplicate') {
+        const res = ve.duplicateClip(args.clipIdx);
+        if (!res) return { ok: false, text: 'No clip to duplicate on the timeline.' };
+        note = `Duplicated "${res.name}" onto timeline.`;
+      } else {
+        const clip = ve.selectClip(args.clipIdx);
+        if (!clip) return { ok: false, text: 'No clip on the timeline to trim.' };
+        const sec = Math.max(0.5, Number(args.seconds) || 1);
+        const patch = args.trimStart
+          ? { trimIn: (clip.trimIn || 0) + sec, duration: Math.max(0.5, clip.duration - sec) }
+          : (/\bto\s+\d/.test(lower(ctx?.lastUserText || '')) || sec >= 2 && clip.duration > sec ? { duration: sec } : { trimEndDelta: -sec });
+        const updated = ve.trimClip(clip.id, patch);
+        note = `Trimmed "${updated.name}" (in=${updated.trimIn}s, duration=${updated.duration}s).`;
+      }
+      return renderEditorAndStage(ctx, ve, `Edited Clip`, note, [{ what: 'Timeline Cut', from: 'previous', to: note }]);
+    },
+  },
+
+  {
+    id: 'video.editor.speed', name: 'Change video playback speed / slow-mo / timelapse', cat: 'video', anyAct: true,
+    acts: ['speed', 'increase', 'decrease', 'change', 'make', 'set'],
+    summary: 'Speeds up (timelapse 1.5x–4x) or slows down (slow motion 0.25x–0.75x) the video clip in the Video Editor and returns a fresh preview.',
+    params: [{ name: 'speed', type: 'number', label: 'Speed multiplier', def: 1.5 }],
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(speed|slow[- ]?mo|slow motion|timelapse|time[- ]?lapse|faster|slower|playback rate)\b/.test(t)) return null;
+      if (/\b(viewport|walk|fps|3d view)\b/.test(t) && !/\b(video|clip|timeline|playback|it)\b/.test(t)) return null;
+      const multM = /\b(\d+(?:\.\d+)?)\s*x\b/.exec(t) || /\bto\s+(\d+(?:\.\d+)?)\b/.exec(t);
+      let speed = multM ? Number(multM[1]) : null;
+      if (!speed) speed = /\b(slow[- ]?mo|slow motion|slower|half)\b/.test(t) ? 0.5 : /\b(timelapse|2x)\b/.test(t) ? 2.0 : 1.5;
+      return { score: 2.05, args: { speed: Math.max(0.2, Math.min(8, speed)) }, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      const clip = ve.setClipSpeed(null, args.speed || 1.5);
+      if (!clip) return { ok: false, text: 'No clip on the timeline to adjust speed.' };
+      return renderEditorAndStage(ctx, ve, `Speed ${clip.speed}×`, `Adjusted "${clip.name}" playback speed to ${clip.speed}× (new duration ${clip.duration}s).`, [{ what: 'Clip Speed', from: '1.0×', to: `${clip.speed}×` }]);
+    },
+  },
+
+  {
+    id: 'video.editor.grade', name: 'DaVinci color grade & LUTs in Video Editor', cat: 'color', anyAct: true,
+    acts: ['grade', 'apply', 'set', 'change', 'make', 'warm', 'cool', 'brighten', 'darken', 'increase', 'decrease', 'reset'],
+    summary: 'Applies DaVinci Resolve LUT looks (Teal & Orange, Golden Hour, ArchViz Warm, Kodak 2383, Film Noir, Moody Night, Cinema Cold) or exposure/contrast/saturation/temp/lift-gamma-gain adjustments to Video Editor clips.',
+    params: [
+      { name: 'lut', type: 'choice', options: Object.keys(COLOR_GRADE_RECIPES), label: 'Color LUT' },
+      { name: 'exposure', type: 'number', label: 'Exposure' },
+      { name: 'contrast', type: 'number', label: 'Contrast' },
+      { name: 'saturation', type: 'number', label: 'Saturation' },
+      { name: 'temp', type: 'number', label: 'Temperature' },
+    ],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (/\b(render|photo|screenshot|still|image)\b/.test(t)) return null;
+      const hasPendingVideo = !!ctx?.memory?.own?.pendingVideo || ctx?.memory?.subject?.kind === 'video';
+      const mentionsVideoOrGrade = /\b(video|clip|timeline|footage|lut|grade|grading|lift|gamma|gain|teal\s*(?:&|and)?\s*orange|kodak)\b/.test(t);
+      if (!mentionsVideoOrGrade && !hasPendingVideo) return null;
+      const lut = parseColorLook(frame.text);
+      const delta = {};
+      if (/\b(warmer|warm up)\b/.test(t) && !lut) delta.temp = 12;
+      if (/\b(cooler|cool down)\b/.test(t) && !lut) delta.temp = -12;
+      if (/\b(brighter|brighten)\b/.test(t)) delta.exposure = 0.14;
+      if (/\b(darker|darken)\b/.test(t)) delta.exposure = -0.14;
+      if (/\b(more contrast|contrasty)\b/.test(t)) delta.contrast = 0.18;
+      if (/\b(less contrast|softer contrast)\b/.test(t)) delta.contrast = -0.15;
+      if (/\b(more saturation|more vivid|vibrant)\b/.test(t)) delta.saturation = 0.25;
+      if (/\b(desaturate|less saturation|muted)\b/.test(t)) delta.saturation = -0.25;
+      if (!lut && !Object.keys(delta).length) return null;
+      return { score: mentionsVideoOrGrade ? 2.1 : 1.75, args: { lut, delta, all: /\ball\b/.test(t) }, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      const patch = { all: !!args.all };
+      if (args.lut && COLOR_GRADE_RECIPES[args.lut]) {
+        Object.assign(patch, COLOR_GRADE_RECIPES[args.lut]);
+      }
+      if (args.delta && Object.keys(args.delta).length) patch.delta = args.delta;
+      const grade = ve.setClipGrade(null, patch);
+      if (!grade) return { ok: false, text: 'No clip on the timeline to color grade.' };
+      const label = args.lut ? COLOR_GRADE_RECIPES[args.lut]?.label : 'Custom Grade';
+      return renderEditorAndStage(ctx, ve, label, `Applied DaVinci Color Grade (${label}).`, [{ what: 'Color Grade', from: 'previous', to: label }]);
+    },
+  },
+
+  {
+    id: 'video.editor.effects', name: 'Add video VFX, titles & transitions', cat: 'video', anyAct: true,
+    acts: ['add', 'apply', 'enable', 'set', 'remove', 'clear'],
+    summary: 'Adds or removes Video Editor VFX (vignette, film grain, soft glow, sharpen, blur, title overlay) or transitions (Cross Dissolve, Dip to Black, Slide Wipe, Zoom Cut).',
+    match(frame) {
+      const t = lower(frame.text);
+      if (/\b(render|photo|screenshot|still|image)\b/.test(t)) return null;
+      const fxHits = [];
+      if (/\bvignette\b/.test(t)) fxHits.push({ id: 'fx_vignette', name: 'Cinema Vignette' });
+      if (/\bgrain\b/.test(t)) fxHits.push({ id: 'fx_grain', name: 'Film Grain' });
+      if (/\bglow\b/.test(t)) fxHits.push({ id: 'fx_glow', name: 'Soft Glow' });
+      if (/\bsharpen\b/.test(t)) fxHits.push({ id: 'fx_sharpen', name: 'Sharpen' });
+      if (/\bblur\b/.test(t)) fxHits.push({ id: 'fx_blur', name: 'Gaussian Blur' });
+      const sp = parseSpecifiers(frame.text);
+      if (/\btitle\b/.test(t)) fxHits.push({ id: 'fx_title', name: 'Title Overlay', cat: 'title', text: sp.named || 'Road Agent Showcase' });
+      const trans = /\b(cross[- ]?dissolve|dissolve|crossfade)\b/.test(t) ? 'fx_dissolve'
+        : /\bdip to black|fade to black\b/.test(t) ? 'fx_dipblack'
+          : /\bslide wipe|wipe\b/.test(t) ? 'fx_slide'
+            : /\bzoom cut\b/.test(t) ? 'fx_zoom'
+              : null;
+      const remove = ['remove', 'clear', 'delete', 'disable'].includes(frame.act) || /\bremove|clear|no\b/.test(t);
+      if (!fxHits.length && !trans && !(remove && /\b(effects?|fx|title|vignette|grain)\b/.test(t))) return null;
+      return { score: 2.0, args: { effects: fxHits, transition: trans, remove }, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      if (args.remove) {
+        const res = ve.clearClipEffects(null, args.effects?.[0]?.id || null);
+        if (!res) return { ok: false, text: 'No active clip found.' };
+        return renderEditorAndStage(ctx, ve, 'Cleaned Effects', 'Removed video effects from clip.');
+      }
+      const names = [];
+      for (const fx of (args.effects || [])) {
+        ve.addClipEffect(null, fx);
+        names.push(fx.text ? `Title "${fx.text}"` : fx.name);
+      }
+      if (args.transition) {
+        ve.setClipTransition(null, { transitionIn: args.transition, transitionOut: args.transition });
+        names.push(`Transition ${args.transition}`);
+      }
+      return renderEditorAndStage(ctx, ve, names.join(' + ') || 'VFX Edit', `Applied ${names.join(', ')} in Video Editor.`, [{ what: 'Effects', from: '—', to: names.join(', ') }]);
+    },
+  },
+
+  {
+    id: 'video.editor.transform', name: 'Transform video aspect, resolution, crop & zoom', cat: 'video', anyAct: true,
+    acts: ['set', 'change', 'make', 'scale', 'rotate', 'crop', 'adjust'],
+    summary: 'Updates timeline aspect/resolution (16:9, 9:16 vertical, 21:9, 4K, 1080p) or clip transform (scale/zoom, rotation, X/Y offset, opacity) in Video Editor.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (/\bcamera\b/.test(t)) return null;
+      if (!/\b(video|clip|timeline|reel|aspect|21:9|9:16|crop|scale video|opacity)\b/.test(t)) return null;
+      const sp = parseSpecifiers(frame.text);
+      const scaleM = /\b(?:scale|zoom)\s*(?:to|by)?\s*(\d+(?:\.\d+)?)\b/.exec(t);
+      const rotM = /\b(?:rotate|tilt)\s*(?:by|to)?\s*([+-]?\d+(?:\.\d+)?)\b/.exec(t);
+      if (!sp.aspect && !sp.res && !scaleM && !rotM) return null;
+      return { score: 1.9, args: { aspect: sp.aspect, res: sp.res, scale: scaleM ? Number(scaleM[1]) : null, rot: rotM ? Number(rotM[1]) : null }, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      if (args.res || args.aspect) {
+        const { width, height } = resolutionFor(args.res || '1080p', args.aspect || '16:9');
+        ve.updateTimeline({ width, height });
+      }
+      if (args.scale != null || args.rot != null) {
+        ve.setClipTransform(null, { ...(args.scale != null ? { scale: args.scale } : {}), ...(args.rot != null ? { rot: args.rot } : {}) });
+      }
+      return renderEditorAndStage(ctx, ve, 'Transformed Video', `Updated timeline format/transform in Video Editor.`);
+    },
+  },
+
+  {
+    id: 'video.editor.audio', name: 'Fairlight audio mix, fade, EQ & mute', cat: 'video', anyAct: true,
+    acts: ['mute', 'unmute', 'set', 'adjust', 'fade', 'increase', 'decrease', 'apply'],
+    summary: 'Adjusts Fairlight clip audio volume, mute/unmute, audio fade-in/fade-out, broadcast EQ, or hall reverb in the Video Editor.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(audio|sound|volume|mute|unmute|eq|reverb|fade in|fade out|fairlight)\b/.test(t)) return null;
+      const volM = /\b(\d{1,3})\s*%?\b/.exec(t);
+      const muted = /\bunmute\b/.test(t) || frame.act === 'unmute' ? false : (/\bmute\b/.test(t) || frame.act === 'mute' ? true : undefined);
+      const fade = /\bfade\b/.test(t) ? 0.8 : undefined;
+      return { score: 1.95, args: { volume: volM ? Math.min(200, Number(volM[1])) : undefined, muted, fadeIn: fade, fadeOut: fade, eq: /\beq|broadcast\b/.test(t), reverb: /\breverb\b/.test(t) }, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      const patch = {};
+      if (args.volume != null) patch.volume = args.volume;
+      if (args.muted !== undefined) patch.muted = args.muted;
+      if (args.fadeIn != null) { patch.fadeIn = args.fadeIn; patch.fadeOut = args.fadeOut; }
+      if (args.eq) { patch.eq60 = 3; patch.eq12k = 2; }
+      if (args.reverb) patch.reverb = 0.25;
+      const res = ve.setClipAudio(null, patch);
+      if (!res) return { ok: false, text: 'No clip on the timeline to adjust audio.' };
+      return { text: `Updated Fairlight audio (${res.muted ? 'MUTED' : `volume ${res.volume}%`}${res.fadeIn ? `, fade ${res.fadeIn}s` : ''}).` };
+    },
+  },
+
+  {
+    id: 'video.editor.render_preview', name: 'Render timeline preview for chat review', cat: 'video', anyAct: true,
+    acts: ['render', 'export', 'preview', 'play', 'show'],
+    summary: 'Renders the current Video Editor timeline directly into the chat for your review before saving.',
+    match(frame) {
+      const t = lower(frame.text);
+      if (!/\b(timeline|video editor|edit)\b/.test(t) || !/\b(render|export|preview|show)\b/.test(t)) return null;
+      return { score: 2.0, args: {}, sure: true };
+    },
+    async run(args, ctx) {
+      const { ve } = await ensureEditorLoaded(ctx);
+      return renderEditorAndStage(ctx, ve, 'Timeline Preview', 'Rendered your current Video Editor timeline.');
+    },
+  },
+
+  // =========================================================================
+  // 4. PERMISSION-GATED APPROVAL & DESTINATION SAVE
+  // =========================================================================
+  {
+    id: 'video.approve.save', name: 'Approve and save video to PC, System, Content, or Loading', cat: 'video', anyAct: true,
+    acts: ['save', 'export', 'download', 'approve', 'store', 'yes', 'confirm'],
+    summary: 'Permission-gated video saver: saves the previewed chat video ONLY after you approve and choose PC, System Clips, HTML Content, Loading Screen, or All.',
+    params: [
+      { name: 'destination', type: 'choice', options: ['pc', 'system', 'content', 'loading', 'all'], label: 'Save destination' },
+      { name: 'draftId', type: 'text', label: 'Draft ID' },
+    ],
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const hasPending = !!(ctx?.memory?.own?.pendingVideo?.draftId || DRAFT_MAP.size);
+      const mentionsVideo = /\b(video|clip|edit|recording|footage|draft)\b/.test(t) || ctx?.memory?.subject?.kind === 'video';
+      const hasDest = /\b(to\s+(?:my\s+)?pc|to\s+computer|download|to\s+system|system clips?|as\s+content|to\s+content|content videos?|loading screen|loading video|everywhere)\b/.test(t);
+      const wantsSaveOrApprove = ['save', 'export', 'download', 'approve', 'store'].includes(frame.act)
+        || /\b(save|export|download|approve|confirm|looks good|ok|yes|great|perfect|fine)\b/.test(t);
+      if (!hasPending) return null;
+      if (!wantsSaveOrApprove) return null;
+      if (!mentionsVideo && !hasDest && !/\b(yes|ok|approved?|looks good|save it|keep it|export it)\b/.test(t)) return null;
+
+      const dests = [];
+      if (/\b(pc|computer|disk|file|download|local)\b/.test(t)) dests.push('pc');
+      if (/\b(system)\b/.test(t)) dests.push('system');
+      if (/\b(content|html content)\b/.test(t)) dests.push('content');
+      if (/\b(loading|loading screen)\b/.test(t)) dests.push('loading');
+      if (/\b(all|everywhere|both)\b/.test(t) && dests.length <= 1) {
+        if (dests.length === 0) dests.push('pc', 'system', 'content');
+      }
+
+      if (!dests.length) {
+        const laterHasDest = Array.isArray(ctx?.clauses) && ctx.clauses.slice((ctx.frameIndex ?? 0) + 1)
+          .some(c => /\b(pc|computer|disk|file|download|system|content|loading|everywhere|all)\b/i.test(c.text));
+        if (laterHasDest) {
+          return { score: 2.15, args: { acknowledgeOnly: true }, sure: true, why: 'Approval preamble followed by destination clause.' };
+        }
+        return {
+          score: 2.15,
+          args: { draftId: ctx?.memory?.own?.pendingVideo?.draftId },
+          ask: {
+            question: 'The video draft is ready. Where would you like me to save it?',
+            options: [
+              { label: 'Save to PC (.webm)', value: 'pc' },
+              { label: 'Save to System Clips', value: 'system' },
+              { label: 'Save as HTML Content', value: 'content' },
+              { label: 'Save as Loading Screen', value: 'loading' },
+              { label: 'Save to System + Content + PC', value: 'all' },
+            ],
+            slot: 'destination',
+          },
+          why: 'Waiting for your chosen save destination before saving.',
+        };
+      }
+      return {
+        score: 2.3,
+        args: { destination: dests[0], destinations: dests, draftId: ctx?.memory?.own?.pendingVideo?.draftId },
+        sure: true,
+        why: `User approved saving video draft to ${dests.join(' + ')}.`,
+      };
+    },
+    async run(args, ctx) {
+      if (args.acknowledgeOnly) return { text: 'Approved — saving to your chosen destination.' };
+      const targetId = args.draftId || ctx?.memory?.own?.pendingVideo?.draftId;
+      let draft = targetId ? DRAFT_MAP.get(targetId) : null;
+      if (!draft && DRAFT_MAP.size) {
+        const all = [...DRAFT_MAP.values()];
+        draft = all[all.length - 1];
+      }
+      if (!draft?.blob && !ctx?.mockSave) {
+        return { ok: false, text: 'There is no video draft waiting for approval right now. Ask me to shoot or edit a video first.' };
+      }
+
+      let dests = Array.isArray(args.destinations) && args.destinations.length
+        ? args.destinations
+        : (args.destination === 'all' ? ['system', 'content', 'pc'] : [args.destination || 'pc']);
+      dests = [...new Set(dests)];
+
+      const ve = editorOf(ctx);
+      const savedLabels = [];
+      for (const dest of dests) {
+        if (ctx?.mockSave) {
+          await ctx.mockSave(dest, draft);
+          savedLabels.push(dest.toUpperCase());
+          continue;
+        }
+        if (ve?.saveRenderedBlob) {
+          await ve.saveRenderedBlob(dest, draft.blob, {
+            name: draft.label,
+            mime: draft.mime,
+            width: draft.width,
+            height: draft.height,
+            fps: draft.fps,
+            duration: draft.duration,
+          });
+        } else if (dest === 'pc') {
+          const safe = (draft.label || 'video').replace(/[^a-z0-9_-]+/gi, '_');
+          await saveBlobToPc(draft.blob, `${safe}_${Date.now()}.webm`, { 'video/webm': ['.webm'] });
+        } else {
+          const bucket = dest === 'loading' ? 'loading_videos' : dest === 'content' ? 'content_videos' : 'system_clips';
+          await saveMediaItem({
+            bucket,
+            name: draft.label,
+            mime: draft.mime || 'video/webm',
+            width: draft.width || 1280,
+            height: draft.height || 720,
+            fps: draft.fps || 30,
+            duration: draft.duration || 5,
+            blob: draft.blob,
+          });
+        }
+        if (!draft.savedTargets.includes(dest)) draft.savedTargets.push(dest);
+        savedLabels.push(dest === 'pc' ? 'My PC' : dest === 'system' ? 'System Clips' : dest === 'content' ? 'HTML Content' : 'Loading Screen');
+      }
+
+      draft.status = `Saved (${savedLabels.join(', ')})`;
+      if (ctx?.memory?.own?.pendingVideo) ctx.memory.own.pendingVideo.status = draft.status;
+
+      return {
+        text: `Approved & saved "${draft.label}" to: ${savedLabels.join(' + ')}.`,
+        changes: [{ what: 'Saved Video', from: 'Awaiting Approval', to: savedLabels.join(' + ') }],
+        value: { draftId: draft.draftId, savedTo: dests },
+      };
+    },
+  },
+];

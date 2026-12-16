@@ -35,6 +35,7 @@ export const CATEGORIES = [
   { id: 'objects', name: 'Objects', color: '#38bdf8', icon: '▣' },
   { id: 'light', name: 'Light & sky', color: '#fbbf24', icon: '☀' },
   { id: 'camera', name: 'Camera & view', color: '#a78bfa', icon: '◎' },
+  { id: 'video', name: 'Video & editing', color: '#22d3ee', icon: '▶' },
   { id: 'render', name: 'Render', color: '#f472b6', icon: '▦' },
   { id: 'export', name: 'Export', color: '#f59e0b', icon: '⇪' },
   { id: 'color', name: 'Color & image', color: '#fb7185', icon: '◑' },

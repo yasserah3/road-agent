@@ -366,13 +366,14 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     const c = document.createElement('div'); c.className = 'ag-card' + (r.ok === false ? ' bad' : '') + (r.state === 'running' ? ' running' : '');
     const sk = skills.get(r.skill), cat = catOf(sk?.cat);
     c.style.setProperty('--cat', cat.color);
-    if (r.answer && !r.changes?.length && !r.image && !r.offer) { c.classList.add('plain'); }
+    if (r.answer && !r.changes?.length && !r.image && !r.video && !r.offer && !r.actions?.length) { c.classList.add('plain'); }
     c.innerHTML = `<div class="ag-card-h"><span class="ag-card-ic">${esc(cat.icon)}</span><b>${esc(r.name || sk?.name || 'Step')}</b><span class="ag-card-st">${r.state === 'running' ? '…' : r.ok === false ? '✗' : '✓'}</span>${r.ms != null ? `<small>${r.ms} ms</small>` : ''}</div>
       ${r.state === 'running' ? `<div class="ag-prog"><i style="width:${Math.round((r.p || 0.08) * 100)}%"></i></div><p class="ag-muted">${esc(r.msg || 'Working…')}</p>` : ''}
       ${r.text ? `<p class="ag-card-t">${esc(r.text)}</p>` : ''}
       ${(r.changes || []).length ? `<table class="ag-chg"><tr><th>Changed</th><th>From</th><th></th><th>To</th></tr>${r.changes.map(x => `<tr><td>${esc(x.what)}</td><td>${esc(x.from)}</td><td>→</td><td><b>${esc(x.to)}</b></td></tr>`).join('')}</table>` : ''}
       ${(r.swatches || []).length ? `<div class="ag-sw">${r.swatches.map(h => `<i style="background:${esc(h)}" title="${esc(h)}"></i>`).join('')}</div>` : ''}`;
     if (r.image) c.append(renderThumb(r.image));
+    if (r.video) c.append(renderVideoCard(r.video));
     const acts = document.createElement('div'); acts.className = 'ag-card-a';
     if (r.undoId && !faded) {
       const u = document.createElement('button'); u.type = 'button'; u.className = 'ag-btn small'; u.textContent = r.undone ? 'Undone' : 'Undo'; u.disabled = !!r.undone || !undoMap.has(r.undoId);
@@ -381,9 +382,48 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       acts.append(u);
     }
     if (r.offer && !faded) { const o = document.createElement('button'); o.type = 'button'; o.className = 'ag-btn small primary'; o.textContent = r.offer.label; o.onclick = () => runDirect(r.offer.skill, r.offer.args, r.offer.label); acts.append(o); }
+    if (!faded && Array.isArray(r.actions)) {
+      for (const act of r.actions) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'ag-btn small' + (act.primary ? ' primary' : '');
+        b.textContent = act.label;
+        if (act.title) b.title = act.title;
+        b.onclick = () => {
+          if (typeof act.onClick === 'function') return act.onClick();
+          runDirect(act.skill, act.args || {}, act.chatLabel || act.label);
+        };
+        acts.append(b);
+      }
+    }
     if (r.focus?.length && !faded) { const f = document.createElement('button'); f.type = 'button'; f.className = 'ag-btn small'; f.textContent = 'Show in 3D'; f.title = 'Select them and frame them in the 3D tab'; f.onclick = () => { window.rtaSceneAPI?.selectIds?.(r.focus); document.querySelector('.tabs .tab[data-tab="view3d"]')?.click(); setTimeout(() => window.rta3DView?.focusLayers?.(r.focus), 120); }; acts.append(f); }
     if (acts.children.length) c.append(acts);
     return c;
+  }
+  function renderVideoCard(vid) {
+    const box = document.createElement('div'); box.className = 'ag-vid-card';
+    const live = vid.draftId && window.rtaVideoDrafts?.get?.(vid.draftId);
+    const srcUrl = live?.url || vid.url || '';
+    const dur = vid.duration ? `${Number(vid.duration).toFixed(1)}s` : '';
+    const mb = vid.sizeBytes ? `${(vid.sizeBytes / (1024 * 1024)).toFixed(2)} MB` : '';
+    const dims = (vid.width && vid.height) ? `${vid.width}×${vid.height}` : '';
+    const fps = vid.fps ? `${vid.fps}fps` : '';
+    const specs = [dims, fps, dur, mb].filter(Boolean).join(' · ');
+    if (live?.url || (srcUrl && !srcUrl.startsWith('blob:')) || (srcUrl && live)) {
+      const v = document.createElement('video');
+      v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.src = srcUrl;
+      v.onloadeddata = () => { if (S.stick) scrollDown(); };
+      box.append(v);
+    } else if (srcUrl) {
+      const v = document.createElement('video');
+      v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.src = srcUrl;
+      v.onerror = () => { v.replaceWith(Object.assign(document.createElement('div'), { className: 'ag-vid-expired', textContent: 'Video preview expired after page reload — shoot or render again to regenerate.' })); };
+      box.append(v);
+    }
+    const meta = document.createElement('div'); meta.className = 'ag-vid-meta';
+    meta.innerHTML = `<span class="ag-vid-badge">${esc(vid.status || 'Draft Preview')}</span><b>${esc(vid.label || 'Video')}</b>${specs ? `<small>${esc(specs)}</small>` : ''}`;
+    box.append(meta);
+    return box;
   }
   function renderThumb(img) {
     const f = document.createElement('button'); f.type = 'button'; f.className = 'ag-render'; f.title = 'Open with its passes';
@@ -484,9 +524,11 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     const o = { skill: r.skill, name: r.name, ok: r.ok !== false, text: r.text || '', ms: r.ms, answer: !!r.answer };
     if (r.changes?.length) o.changes = r.changes.map(c => ({ what: String(c.what), from: String(c.from ?? '—'), to: String(c.to ?? '—') }));
     if (r.image?.rid) o.image = { rid: r.image.rid, label: r.image.label, w: r.image.w, h: r.image.h, passes: r.image.passes, meta: { steps: r.image.meta?.steps || [] } };
+    if (r.video) o.video = { draftId: r.video.draftId, url: r.video.url, label: r.video.label, width: r.video.width, height: r.video.height, fps: r.video.fps, duration: r.video.duration, mime: r.video.mime, sizeBytes: r.video.sizeBytes, source: r.video.source, status: r.video.status };
     if (r.swatches?.length) o.swatches = r.swatches.slice(0, 12);
     if (r.focus?.length) o.focus = r.focus.slice(0, 400);
     if (r.offer) o.offer = { label: r.offer.label, skill: r.offer.skill, args: clean(r.offer.args) };
+    if (Array.isArray(r.actions) && r.actions.length) o.actions = r.actions.map(a => ({ label: a.label, chatLabel: a.chatLabel, skill: a.skill, primary: !!a.primary, title: a.title, args: clean(a.args) }));
     if (undoId) o.undoId = undoId;
     return o;
   }
@@ -576,11 +618,13 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   }
   function suggestions() {
     const last = S.memory?.last?.skill || '';
+    if (last.startsWith('video.')) return ['Save it to PC', 'Save as Content', 'Save to System', 'Apply Teal & Orange grade', 'Speed up 1.5x', 'Add vignette & title'];
+    if (last.startsWith('camera.')) return ['Shoot an orbit video', 'Set 85mm shallow DoF', 'Look through camera', 'Dolly push-in shot'];
     if (last.startsWith('render.')) return ['Make it cinematic', 'Warmer', 'Photoreal with the server', 'Analyze the render', 'Download the render'];
     if (last.startsWith('object.')) return ['Undo', 'Do it again', 'Frame them', 'Render with passes'];
     if (last.startsWith('light.')) return ['A bit brighter', 'Night', 'Render with passes', 'Undo'];
     if (last.startsWith('training.')) return ['What did you learn today?', 'Training status', 'What does golden do?', 'Open training'];
-    return ['What can you do?', 'Render with passes', 'Why is it slow?'];
+    return ['What can you do?', 'Create a 35mm cinema camera', 'Shoot a 360 orbit video', 'Render with passes'];
   }
 
   // ---------------------------------------------------------------- views and sub-tabs

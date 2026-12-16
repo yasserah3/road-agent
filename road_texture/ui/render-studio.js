@@ -4,6 +4,7 @@
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { saveMediaItem, saveMediaItemWithOverwritePrompt, saveBlobToPc } from './media-store.js';
 import { transformSettings, createTransformModeWidget } from './transform-settings.js';
+import { recordVideo } from './web-video.js';
 
 const STORAGE_PREFIX = 'rta-render-studio:';
 
@@ -3095,19 +3096,287 @@ export function createRenderStudio(THREE, {
     syncViewportHudOptions();
   }
 
+  function findCamera(idOrName) {
+    if (!idOrName) return state.cameras.find(c => c.id === selectedCamId) || state.cameras[0] || null;
+    const s = String(idOrName).trim().toLowerCase();
+    const direct = state.cameras.find(c => c.id === idOrName)
+      || state.cameras.find(c => c.name.toLowerCase() === s)
+      || state.cameras.find(c => c.name.toLowerCase().includes(s));
+    if (direct) return direct;
+    const ord = /^cam(?:era)?\s*(\d+)$/i.exec(s);
+    if (ord) {
+      const idx = Number(ord[1]) - 1;
+      if (idx >= 0 && idx < state.cameras.length) return state.cameras[idx];
+    }
+    return null;
+  }
+
+  function applyPoseToCameraData(camData, { pos, target, quat, rollDeg = 0 } = {}) {
+    if (!camData) return camData;
+    if (Array.isArray(pos) && pos.length >= 3) {
+      camData.pos = [Number(pos[0]), Number(pos[1]), Number(pos[2])];
+    }
+    if (Array.isArray(quat) && quat.length >= 4) {
+      const q = new THREE.Quaternion(Number(quat[0]), Number(quat[1]), Number(quat[2]), Number(quat[3])).normalize();
+      camData.quat = [q.x, q.y, q.z, q.w].map(n => Number(n.toFixed(6)));
+    } else if (Array.isArray(target) && target.length >= 3) {
+      const eye = new THREE.Vector3(...(camData.pos || [12, 5, 16]));
+      const tgt = new THREE.Vector3(Number(target[0]), Number(target[1]), Number(target[2]));
+      const m = new THREE.Matrix4().lookAt(eye, tgt, new THREE.Vector3(0, 1, 0));
+      const q = new THREE.Quaternion().setFromRotationMatrix(m);
+      if (Number(rollDeg)) {
+        const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+        q.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd, THREE.MathUtils.degToRad(Number(rollDeg))));
+      }
+      camData.quat = [q.x, q.y, q.z, q.w].map(n => Number(n.toFixed(6)));
+      camData.focusDist = Number(Math.max(0.5, eye.distanceTo(tgt)).toFixed(2));
+    } else if (Number(rollDeg)) {
+      const q = new THREE.Quaternion(...(camData.quat || [0, 0, 0, 1])).normalize();
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+      q.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd, THREE.MathUtils.degToRad(Number(rollDeg))));
+      camData.quat = [q.x, q.y, q.z, q.w].map(n => Number(n.toFixed(6)));
+    }
+    const rig = rigById.get(camData.id);
+    if (rig) {
+      rig.position.set(...camData.pos);
+      rig.quaternion.set(...camData.quat).normalize();
+      updateCameraFrustum(THREE, rig, camData);
+    }
+    if (activeCamViewId === camData.id) applyCamDataToViewport(camData);
+    return camData;
+  }
+
+  function createCameraWithOptions(opts = {}) {
+    createCamera();
+    const camData = state.cameras[state.cameras.length - 1];
+    if (!camData) return null;
+    return updateCameraData(camData.id, opts);
+  }
+
+  function updateCameraData(idOrName, patch = {}) {
+    const camData = typeof idOrName === 'object' ? idOrName : findCamera(idOrName);
+    if (!camData) return null;
+    const oldAsp = ASPECT_MAP[camData.aspect] || (16 / 9);
+    if (patch.name != null) camData.name = String(patch.name).trim() || camData.name;
+    if (patch.visible != null) camData.visible = !!patch.visible;
+    if (patch.sensorPreset && SENSOR_PRESETS[patch.sensorPreset]) {
+      camData.sensorPreset = patch.sensorPreset;
+      if (patch.sensorPreset !== 'custom') camData.sensorWidth = SENSOR_PRESETS[patch.sensorPreset].width;
+    }
+    if (patch.sensorWidth != null) camData.sensorWidth = Math.max(8, Math.min(70, Number(patch.sensorWidth) || 36));
+    if (patch.sensorFit) camData.sensorFit = patch.sensorFit;
+    if (patch.aspect && ASPECT_MAP[patch.aspect]) camData.aspect = patch.aspect;
+    if (patch.camType === 'orthographic' || patch.camType === 'perspective') camData.camType = patch.camType;
+    if (patch.zoom != null) camData.zoom = Math.max(0.2, Math.min(8, Number(patch.zoom) || 1));
+    const curAsp = ASPECT_MAP[camData.aspect] || oldAsp;
+    if (patch.focal != null) {
+      camData.focal = Math.max(8, Math.min(300, Number(patch.focal) || 35));
+      camData.fov = focalToFov(camData.focal, camData.sensorWidth || 36, curAsp);
+    } else if (patch.fov != null) {
+      camData.fov = Math.max(8, Math.min(130, Number(patch.fov) || 45));
+      camData.focal = fovToFocal(camData.fov, camData.sensorWidth || 36, curAsp);
+    } else if (patch.sensorWidth != null || patch.sensorPreset != null || patch.aspect != null) {
+      camData.fov = focalToFov(camData.focal || 35, camData.sensorWidth || 36, curAsp);
+    }
+    for (const k of ['shiftX', 'shiftY', 'tiltX', 'tiltY', 'distortionAmt', 'fstop', 'focusDist', 'blades', 'bladeRotation', 'anisotropy', 'opticalVignetting', 'exposure', 'iso', 'whiteBalance', 'vignetteAmt', 'near', 'far', 'passepartout']) {
+      if (patch[k] != null && Number.isFinite(Number(patch[k]))) camData[k] = Number(patch[k]);
+    }
+    for (const k of ['autoVerticalTilt', 'dof', 'motionBlur', 'vignetting', 'showFrustum', 'showSafeAreas']) {
+      if (patch[k] != null) camData[k] = !!patch[k];
+    }
+    if (patch.distortionType) camData.distortionType = patch.distortionType;
+    if (patch.apertureShape) camData.apertureShape = patch.apertureShape;
+    if (patch.shutter) camData.shutter = String(patch.shutter);
+    if (patch.pos || patch.target || patch.lookAt || patch.quat || patch.rollDeg != null) {
+      applyPoseToCameraData(camData, {
+        pos: patch.pos,
+        target: patch.target || patch.lookAt,
+        quat: patch.quat,
+        rollDeg: patch.rollDeg,
+      });
+    } else {
+      const rig = rigById.get(camData.id);
+      if (rig) updateCameraFrustum(THREE, rig, camData);
+      if (activeCamViewId === camData.id) applyCamDataToViewport(camData);
+    }
+    persist();
+    renderCameraList();
+    syncCameraDropdowns();
+    renderVideoList();
+    return camData;
+  }
+
+  function deleteCameraById(idOrName) {
+    const camData = findCamera(idOrName);
+    if (!camData) return null;
+    if (activeCamViewId === camData.id) exitCameraView();
+    if (selectedCamId === camData.id) selectedCamId = null;
+    state.cameras = state.cameras.filter(c => c.id !== camData.id);
+    persist();
+    rebuildCameraRigs();
+    renderCameraList();
+    syncCameraDropdowns();
+    renderVideoList();
+    return camData;
+  }
+
+  function enterCameraViewById(idOrName) {
+    if (!idOrName || String(idOrName).toLowerCase() === 'viewport' || String(idOrName).toLowerCase() === 'exit') {
+      exitCameraView();
+      return null;
+    }
+    const camData = findCamera(idOrName);
+    if (!camData) return null;
+    enterCameraView(camData);
+    return camData;
+  }
+
+  function renderCameraFrameOnce(camDataOrViewport, width, height) {
+    if (!curRenderer || !curScene) return;
+    const restoreHelpers = hideHelpersForRender();
+    const prevExp = curRenderer.toneMappingExposure;
+    const savedPassCams = [];
+    const camData = (camDataOrViewport && camDataOrViewport !== 'viewport') ? camDataOrViewport : null;
+    try {
+      if (camData?.exposure) curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
+      const renderCam = camData ? buildPerspectiveFromData(camData, width, height) : (() => {
+        const c = curCamera;
+        if (c && Math.abs((c.aspect || 1) - width / height) > 0.001) {
+          c.aspect = width / height;
+          c.updateProjectionMatrix();
+        }
+        return c;
+      })();
+      if (curComposer && curComposer.passes?.length) {
+        for (const pass of curComposer.passes) {
+          if (pass && 'camera' in pass && pass.camera && renderCam) {
+            savedPassCams.push([pass, pass.camera]);
+            pass.camera = renderCam;
+          }
+        }
+        curComposer.renderToScreen = true;
+        curComposer.render();
+      } else if (renderCam) {
+        curRenderer.render(curScene, renderCam);
+      }
+    } finally {
+      for (const [pass, origCam] of savedPassCams) pass.camera = origCam;
+      curRenderer.toneMappingExposure = prevExp;
+      restoreHelpers();
+    }
+  }
+
+  async function recordCameraSequence({
+    camId = null,
+    duration = 6,
+    fps = 30,
+    resolution = '1080p',
+    aspect = '16:9',
+    width = null,
+    height = null,
+    bitrate = 12_000_000,
+    onFrame = null,
+    progress = null,
+    stopped = null,
+  } = {}) {
+    if (!curRenderer || !curScene) throw new Error('3D renderer is not active.');
+    const camData = camId && camId !== 'viewport' ? findCamera(camId) : null;
+    const effAspect = aspect || camData?.aspect || '16:9';
+    const [rw, rh] = RES_MAP[resolution] || RES_MAP['1080p'];
+    const aspRatio = ASPECT_MAP[effAspect] || (16 / 9);
+    const outW = Math.max(320, Math.round((width || (aspRatio >= 1 ? rw : Math.round(rh * aspRatio))) / 2) * 2);
+    const outH = Math.max(240, Math.round((height || (aspRatio >= 1 ? Math.round(outW / aspRatio) : rh)) / 2) * 2);
+    const effFps = Math.max(12, Math.min(60, Number(fps) || 30));
+    const totalDur = Math.max(0.5, Number(duration) || 6);
+    const frames = Math.max(2, Math.round(totalDur * effFps));
+
+    const prevPR = curRenderer.getPixelRatio();
+    const prevSize = curRenderer.getSize(new THREE.Vector2());
+    const prevAspect = curCamera ? curCamera.aspect : (16 / 9);
+    const savedPos = camData ? [...camData.pos] : curCamera?.position.toArray();
+    const savedQuat = camData ? [...camData.quat] : curCamera?.quaternion.toArray();
+    const savedFov = camData ? camData.fov : curCamera?.fov;
+
+    try {
+      curRenderer.setPixelRatio(1);
+      curRenderer.setSize(outW, outH, false);
+      if (curComposer) { curComposer.setPixelRatio(1); curComposer.setSize(outW, outH); }
+      const blob = await recordVideo({
+        canvas: curRenderer.domElement,
+        width: outW,
+        height: outH,
+        fps: effFps,
+        frames,
+        bitrate,
+        progress,
+        stopped,
+        draw: i => {
+          const u = frames > 1 ? i / (frames - 1) : 0;
+          const elapsedSec = i / effFps;
+          if (typeof onFrame === 'function') {
+            onFrame({ index: i, frames, u, elapsedSec, duration: totalDur, camData, camera: curCamera, controls: curControls });
+          }
+          renderCameraFrameOnce(camData || 'viewport', outW, outH);
+        },
+      });
+      return { blob, mime: 'video/webm', width: outW, height: outH, fps: effFps, duration: totalDur, frames, cameraName: camData?.name || 'Viewport' };
+    } finally {
+      if (camData && savedPos && savedQuat) {
+        camData.pos = savedPos;
+        camData.quat = savedQuat;
+        camData.fov = savedFov;
+        applyPoseToCameraData(camData, {});
+      } else if (curCamera && savedPos && savedQuat) {
+        curCamera.position.set(...savedPos);
+        curCamera.quaternion.set(...savedQuat);
+        if (savedFov) curCamera.fov = savedFov;
+        curCamera.aspect = prevAspect;
+        curCamera.updateProjectionMatrix();
+      }
+      curRenderer.setPixelRatio(prevPR);
+      curRenderer.setSize(prevSize.x, prevSize.y, false);
+      if (curComposer) { curComposer.setPixelRatio(prevPR); curComposer.setSize(prevSize.x, prevSize.y); }
+      if (curCamera) { curCamera.aspect = prevAspect; curCamera.updateProjectionMatrix(); }
+      if (curCamera && curScene) {
+        if (curComposer?.passes?.length) curComposer.render();
+        else curRenderer.render(curScene, curCamera);
+      }
+    }
+  }
+
   attachScene({ scene, camera, renderer, composer, controls });
   reload();
 
-  return {
+  const api = {
     camGroup,
     attachScene,
     reload,
-    createCamera,
-    selectCamera,
-    enterCameraView,
+    createCamera: createCameraWithOptions,
+    duplicateCamera: (idOrName) => {
+      const src = findCamera(idOrName);
+      if (!src) return null;
+      duplicateCamera(src.id);
+      return state.cameras[state.cameras.length - 1] || null;
+    },
+    deleteCamera: deleteCameraById,
+    selectCamera: (idOrName) => {
+      const c = findCamera(idOrName);
+      selectCamera(c ? c.id : null);
+      return c;
+    },
+    getCamera: findCamera,
+    updateCamera: updateCameraData,
+    setCameraPose: (idOrName, pose) => updateCameraData(idOrName, pose),
+    enterCameraView: (camOrId) => enterCameraViewById(typeof camOrId === 'object' ? camOrId?.id : camOrId),
     exitCameraView,
     setSplitView,
     flyRecordingCameras,
     getCameras: () => state.cameras,
+    getActiveCameraId: () => activeCamViewId,
+    getSelectedCameraId: () => selectedCamId,
+    renderCameraFrameOnce,
+    recordCameraSequence,
   };
+  if (typeof window !== 'undefined') window.rtaRenderStudio = api;
+  return api;
 }

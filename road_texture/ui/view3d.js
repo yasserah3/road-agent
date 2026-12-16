@@ -6387,7 +6387,38 @@ function releaseObjectsForDecals(){
  window.syncSceneTransformGizmo?.();
 }
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
-window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get controls(){return controls;},invalidate(){accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
+window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get composer(){return composer;},get controls(){return controls;},get renderStudio(){return renderStudio;},get shotsPanel(){return shotsPanel;},cameraPath,recordVideo,flyCamera,
+ invalidate(){accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
+ setPose(pos,target,fov,rollDeg=0){
+   if(!camera||!controls)return false;
+   if(Array.isArray(pos)&&pos.length>=3)camera.position.set(+pos[0],+pos[1],+pos[2]);
+   if(Array.isArray(target)&&target.length>=3)controls.target.set(+target[0],+target[1],+target[2]);
+   if(Number.isFinite(+fov)&&+fov>0){camera.fov=+fov;camera.updateProjectionMatrix();}
+   camera.lookAt(controls.target);
+   if(Number(rollDeg)){const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd,THREE.MathUtils.degToRad(Number(rollDeg))));}
+   controls.update();camera.updateMatrixWorld();accDirty=true;draw();return true;
+ },
+ async recordPathBlob({shots,seconds=6,width=1280,height=720,fps=30,bitrate=10_000_000,rollFn=null,progress=null,stopped=null}={}){
+   if(!renderer||!world)throw new Error('Open a 3D scene first.');
+   if(CAPTURE.busy)throw new Error('A still or a video is currently capturing.');
+   if(photo?.on)stopPhoto();if(floorView)closeFloorView(false);
+   const path=cameraPath(THREE,shots,{seconds}),effFps=Math.max(12,Math.min(60,Number(fps)||30)),frames=Math.max(2,Math.round(path.duration*effFps));
+   const p0=camera.position.toArray(),t0=controls.target.toArray(),fov0=camera.fov,asp0=camera.aspect;
+   try{
+     const blob=await withRenderSize(width,height,()=>recordVideo({canvas:renderer.domElement,width,height,fps:effFps,frames,bitrate,progress,stopped,
+       draw:i=>{
+         const sec=i/effFps,u=frames>1?i/(frames-1):0;
+         const p=path.at(sec);
+         camera.position.copy(p.position);controls.target.copy(p.target);camera.fov=p.fov;camera.updateProjectionMatrix();camera.lookAt(p.target);
+         const roll=typeof rollFn==='function'?Number(rollFn(u,sec)||0):0;
+         if(roll){const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd,THREE.MathUtils.degToRad(roll)));}
+         camera.updateMatrixWorld();plants?.update(camera);draw();
+       }}));
+     return {blob,mime:'video/webm',width,height,fps:effFps,duration:path.duration,frames};
+   }finally{
+     camera.position.set(...p0);controls.target.set(...t0);camera.fov=fov0;camera.aspect=asp0;camera.updateProjectionMatrix();controls.update();camera.updateMatrixWorld();draw();
+   }
+ },
  // after an import (imported-scene-editor.js): the camera goes to the new objects, not a view of the whole scene
  frameSelection,
  focusLayers(ids){const set=new Set((ids||[]).map(String)),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world,box=new THREE.Box3();root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});if(!box.isEmpty())focusBox(box,900);return !box.isEmpty();},

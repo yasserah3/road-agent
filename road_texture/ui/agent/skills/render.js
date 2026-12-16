@@ -180,6 +180,7 @@ export const renderSkills = [
     params: [{ name: 'passes', type: 'list', label: 'Passes', def: DEFAULT_PASSES.join(', '), options: PASS_ORDER.filter(p => p !== 'mask') }, { name: 'size', type: 'number', label: 'Longest side (px)', def: 1600, min: 256, max: 4096 }],
     match(frame, ctx) {
       const t = frame.text;
+      if (/\b(video|footage|reel|timelapse|slow[- ]?mo|vertigo|dolly zoom|corkscrew|flyover|flythrough|walkthrough|multicam|timeline|video editor)\b/i.test(t)) return null;
       const named = passesNamed(t);
       const renderish = frame.act === 'capture' || frame.verb === 'render' || mentionsRender(t) || named.length && /\bpass(es)?\b/.test(t);
       if (!renderish) return null;

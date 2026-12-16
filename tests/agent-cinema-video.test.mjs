@@ -1,0 +1,401 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import * as Cine from '../road_texture/ui/agent/cinematography.js';
+import { Brain, Memory } from '../road_texture/ui/agent/brain.js';
+import { Skills } from '../road_texture/ui/agent/skills/registry.js';
+import { cinemaVideoSkills, getDraftMap } from '../road_texture/ui/agent/skills/cinema_video.js';
+import { systemSkills } from '../road_texture/ui/agent/skills/system.js';
+import { conversationSkills } from '../road_texture/ui/agent/skills/conversation.js';
+import { baseVocabulary } from '../road_texture/ui/agent/vocab.js';
+
+function createMockKnowledge() {
+  const vocab = baseVocabulary();
+  vocab.addText('tower building plaza camera video clip timeline grade lut teal orange vignette', 3, 'domain');
+  return {
+    known: w => vocab.has(w),
+    vocab,
+    vocabulary: vocab,
+    sceneWords: new Set(['tower', 'plaza', 'building']),
+    layers: () => [],
+    nodesOf: () => [],
+    isName: w => ['tower', 'plaza', 'building'].includes(String(w || '').toLowerCase()),
+    controlsFor: () => [],
+    commandsFor: () => [],
+    labelsSaidIn: () => [],
+    scanControls: () => [],
+    scanObjects: () => [],
+    displayValue: () => '',
+    where: () => '',
+    skillsFor: () => [],
+    manualFor: () => [],
+    explain: () => null,
+    describeScene: () => '',
+  };
+}
+
+function createHarness() {
+  const K = createMockKnowledge();
+  const skills = new Skills().add(...cinemaVideoSkills, ...conversationSkills, ...systemSkills);
+  const brain = new Brain({ K, skills });
+
+  const studioCameras = [];
+  let camSeq = 1;
+  const mockStudio = {
+    createCamera(opts = {}) {
+      const c = {
+        id: `cam_${camSeq}`,
+        name: opts.name || `Camera ${camSeq}`,
+        pos: opts.pos || [10, 5, 16],
+        quat: opts.quat || [0, 0, 0, 1],
+        focal: opts.focal || 35,
+        fov: opts.fov || 40,
+        sensorPreset: opts.sensorPreset || '35mm',
+        aspect: opts.aspect || '16:9',
+        dof: !!opts.dof,
+        fstop: opts.fstop || 4.0,
+        focusDist: opts.focusDist || 15,
+        exposure: opts.exposure || 0,
+        iso: opts.iso || 100,
+        whiteBalance: opts.whiteBalance || 6500,
+        shutter: opts.shutter || '1/125',
+      };
+      camSeq++;
+      studioCameras.push(c);
+      return c;
+    },
+    duplicateCamera(idOrName) {
+      const src = mockStudio.getCamera(idOrName) || studioCameras[0];
+      if (!src) return null;
+      return mockStudio.createCamera({ ...src, name: `${src.name} copy` });
+    },
+    deleteCamera(id) {
+      const idx = studioCameras.findIndex(c => c.id === id);
+      if (idx >= 0) studioCameras.splice(idx, 1);
+    },
+    getCamera(idOrName) {
+      if (!idOrName) return studioCameras[0] || null;
+      const s = String(idOrName).toLowerCase();
+      const hit = studioCameras.find(c => c.id === idOrName || c.name.toLowerCase() === s || c.name.toLowerCase().includes(s));
+      if (hit) return hit;
+      const ord = /^cam(?:era)?\s*(\d+)$/i.exec(s);
+      if (ord) return studioCameras[Number(ord[1]) - 1] || null;
+      return null;
+    },
+    getCameras: () => studioCameras,
+    updateCamera(idOrName, patch = {}) {
+      const c = mockStudio.getCamera(idOrName);
+      if (!c) return null;
+      Object.assign(c, patch);
+      return c;
+    },
+    setCameraPose(idOrName, patch = {}) {
+      return mockStudio.updateCamera(idOrName, patch);
+    },
+    enterCameraView(idOrName) {
+      return mockStudio.getCamera(idOrName);
+    },
+    exitCameraView() {},
+    async recordCameraSequence({ duration = 4, fps = 30, width = 1280, height = 720, onFrame }) {
+      const c = studioCameras[0] || mockStudio.createCamera();
+      if (onFrame) onFrame({ index: 0, frames: 2, u: 0.5, elapsedSec: 1, duration, camData: c });
+      return { blob: new Blob(['mock-cam-webm'], { type: 'video/webm' }), mime: 'video/webm', width, height, fps, duration };
+    },
+  };
+
+  const savedViews = [{ name: 'Front Hero', position: [0, 6, 22], target: [0, 3, 0], fov: 45 }];
+  const mockView = {
+    camera: { position: { toArray: () => [0, 6, 22] }, fov: 45, aspect: 16 / 9, updateProjectionMatrix() {} },
+    controls: { target: { toArray: () => [0, 2, 0] } },
+    shotsPanel: {
+      list: () => savedViews,
+      addCurrentView: (name) => {
+        const v = { name: name || `View ${savedViews.length + 1}`, position: [0, 6, 22], target: [0, 2, 0], fov: 45 };
+        savedViews.push(v);
+        return v;
+      },
+    },
+    setPose(pos, target, fov) {
+      mockView.lastPose = { pos, target, fov };
+      return true;
+    },
+    async recordPathBlob({ shots, seconds = 6, width = 1280, height = 720, fps = 30 }) {
+      mockView.lastRecordedPath = { shots, seconds, width, height, fps };
+      return { blob: new Blob([`mock-path-${shots.length}`], { type: 'video/webm' }), mime: 'video/webm', width, height, fps, duration: seconds };
+    },
+  };
+
+  const editorCalls = [];
+  const editorMedia = [];
+  let editorTl = null;
+  const mockEditor = {
+    async importBlob(spec) {
+      const asset = { id: `med_${editorMedia.length + 1}`, ...spec };
+      editorMedia.unshift(asset);
+      editorCalls.push({ fn: 'importBlob', asset });
+      return asset;
+    },
+    findMedia: (id) => editorMedia.find(m => m.id === id) || editorMedia[0] || null,
+    getActiveTimeline: () => editorTl,
+    createTimelineFromMedia(asset) {
+      editorTl = {
+        id: 'tl_1', name: `${asset.name} Timeline`, width: asset.width, height: asset.height, fps: asset.fps,
+        clips: [{
+          id: 'cl_1', mediaId: asset.id, name: asset.name, kind: 'video', trackId: 'V1',
+          start: 0, duration: asset.duration || 6, trimIn: 0, speed: 1, opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
+          grade: { ...Cine.COLOR_GRADE_RECIPES.neutral }, audio: { volume: 100, muted: false }, effects: [],
+          transitionIn: '', transitionOut: '',
+        }],
+      };
+      editorCalls.push({ fn: 'createTimelineFromMedia', tl: editorTl });
+      return editorTl;
+    },
+    assembleSequence(opts) {
+      editorTl = {
+        id: `tl_${Date.now()}`, name: opts.name, width: opts.width, height: opts.height, fps: opts.fps,
+        clips: (editorMedia.length ? editorMedia : [{ id: 'med_fallback', name: 'Clip 1', duration: 4 }]).map((m, i) => ({
+          id: `cl_${i + 1}`, mediaId: m.id, name: m.name, kind: 'video', trackId: 'V1',
+          start: i * 4, duration: 4, trimIn: 0, speed: 1, scale: 1, rot: 0, opacity: 1,
+          grade: { ...Cine.COLOR_GRADE_RECIPES[opts.lut || 'neutral'] }, audio: { volume: 100, muted: false }, effects: [],
+        })),
+      };
+      editorCalls.push({ fn: 'assembleSequence', opts });
+      return editorTl;
+    },
+    selectClip: () => editorTl?.clips[0] || null,
+    trimClip(id, patch) {
+      const c = editorTl?.clips[0];
+      if (!c) return null;
+      if (patch.trimIn != null) c.trimIn = patch.trimIn;
+      if (patch.duration != null) c.duration = patch.duration;
+      if (patch.trimEndDelta != null) c.duration = Math.max(0.5, c.duration + patch.trimEndDelta);
+      editorCalls.push({ fn: 'trimClip', patch });
+      return c;
+    },
+    splitClip(id, atTime) {
+      const c = editorTl?.clips[0];
+      if (!c) return null;
+      const right = { ...c, id: `cl_split_${editorTl.clips.length + 1}`, start: atTime || c.duration / 2, duration: c.duration / 2 };
+      c.duration = right.start - c.start;
+      editorTl.clips.push(right);
+      editorCalls.push({ fn: 'splitClip', atTime });
+      return right;
+    },
+    deleteClip() { editorCalls.push({ fn: 'deleteClip' }); return true; },
+    duplicateClip() { editorCalls.push({ fn: 'duplicateClip' }); return editorTl?.clips[0]; },
+    setClipSpeed(id, sp) {
+      const c = editorTl?.clips[0];
+      if (!c) return null;
+      c.speed = sp;
+      c.duration = Number((c.duration / sp).toFixed(2));
+      editorCalls.push({ fn: 'setClipSpeed', sp });
+      return c;
+    },
+    setClipGrade(id, patch) {
+      const c = editorTl?.clips[0];
+      if (!c) return null;
+      Object.assign(c.grade, patch);
+      editorCalls.push({ fn: 'setClipGrade', patch });
+      return c.grade;
+    },
+    addClipEffect(id, fx) {
+      const c = editorTl?.clips[0];
+      if (!c) return null;
+      c.effects.push(fx);
+      editorCalls.push({ fn: 'addClipEffect', fx });
+      return c.effects;
+    },
+    clearClipEffects() { editorCalls.push({ fn: 'clearClipEffects' }); return []; },
+    setClipTransition(id, tr) { editorCalls.push({ fn: 'setClipTransition', tr }); return tr; },
+    updateTimeline(patch) { Object.assign(editorTl, patch); editorCalls.push({ fn: 'updateTimeline', patch }); return editorTl; },
+    setClipTransform(id, patch) { Object.assign(editorTl.clips[0], patch); editorCalls.push({ fn: 'setClipTransform', patch }); return editorTl.clips[0]; },
+    setClipAudio(id, patch) { Object.assign(editorTl.clips[0].audio, patch); editorCalls.push({ fn: 'setClipAudio', patch }); return editorTl.clips[0].audio; },
+    async renderTimelineBlob() {
+      editorCalls.push({ fn: 'renderTimelineBlob', tl: editorTl?.name });
+      return {
+        blob: new Blob([`edited-${editorCalls.length}`], { type: 'video/webm' }),
+        mime: 'video/webm',
+        width: editorTl?.width || 1280,
+        height: editorTl?.height || 720,
+        fps: editorTl?.fps || 30,
+        duration: editorTl?.clips?.[0]?.duration || 5,
+        timelineName: editorTl?.name || 'Edited Timeline',
+      };
+    },
+  };
+
+  const saves = [];
+  const memory = new Memory();
+  const ctx = {
+    K,
+    skills,
+    memory,
+    mockStudio,
+    mockView,
+    mockEditor,
+    mockMetrics: { empty: false, center: [0, 4, 0], size: [26, 12, 22], radius: 18, minY: 0, maxY: 12, obstacles: [] },
+    async mockSave(dest, draft) {
+      saves.push({ dest, draftId: draft.draftId, label: draft.label });
+    },
+    pushUndo: (fn, name) => `undo_${name || 'step'}`,
+    say: () => {},
+  };
+
+  return { K, skills, brain, memory, ctx, studioCameras, editorCalls, saves };
+}
+
+test('cinematography optical math & DoF solver are exact', () => {
+  const fov35 = Cine.focalToFovDeg(35, 36, 16 / 9);
+  const backMm = Cine.fovToFocalMm(fov35, 36, 16 / 9);
+  assert.ok(Math.abs(backMm - 35) < 0.1, `Expected 35mm roundtrip, got ${backMm}`);
+
+  const shallow = Cine.computeDofMetrics({ focalMm: 85, fstop: 1.4, focusDistM: 12 });
+  const deep = Cine.computeDofMetrics({ focalMm: 85, fstop: 16, focusDistM: 12 });
+  assert.ok(shallow.farM < deep.farM, 'f/1.4 must have shallower DoF than f/16');
+  assert.ok(shallow.nearM > 11 && shallow.farM < 13);
+
+  const r916 = Cine.resolutionFor('1080p', '9:16');
+  assert.ok(r916.height > r916.width && r916.height === 1920);
+});
+
+test('cinematography obstacle avoidance & Hitchcock Vertigo math invariant', () => {
+  const box = { min: [-2, 0, 8], max: [2, 10, 12] };
+  const safe = Cine.enforceSightlineSafety([0, 3, 10], [0, 3, 0], [box], { minGroundY: 1, clearance: 1.5 });
+  const inside = safe[0] >= box.min[0] && safe[0] <= box.max[0] && safe[1] <= box.max[1] && safe[2] >= box.min[2] && safe[2] <= box.max[2];
+  assert.equal(inside, false, 'Safe camera position must steer out of obstacle box');
+
+  const v = Cine.planVertigoPath({ center: [0, 4, 0], radius: 15, referenceFov: 45, duration: 5, samples: 16 });
+  const products = v.shots.map(s => {
+    const d = Cine.vLen(Cine.vSub(s.position, [0, 4, 0]));
+    return d * Math.tan((s.fov * Math.PI / 180) * 0.5);
+  });
+  for (let i = 1; i < products.length; i++) {
+    assert.ok(Math.abs(products[i] - products[0]) < 0.05, `Vertigo apparent height invariant broken at step ${i}`);
+  }
+});
+
+test('camera creation, storyboard rigs, lens, DoF & rig moves work via natural English', async () => {
+  const h = createHarness();
+
+  const rCreate = await h.brain.respond('create an 85mm f/1.8 portrait detail camera in 21:9', h.ctx);
+  assert.equal(rCreate.steps[0].skill.id, 'camera.create');
+  assert.equal(h.studioCameras.length, 1);
+  assert.equal(h.studioCameras[0].focal, 85);
+  assert.equal(h.studioCameras[0].aspect, '21:9');
+  assert.equal(h.studioCameras[0].dof, true);
+
+  const rLens = await h.brain.respond('set Camera 1 lens to 50mm super35', h.ctx);
+  assert.equal(rLens.steps[0].skill.id, 'camera.lens');
+  assert.equal(h.studioCameras[0].focal, 50);
+  assert.equal(h.studioCameras[0].sensorPreset, 'super35');
+
+  const rDof = await h.brain.respond('enable shallow depth of field f/1.4 at 14m', h.ctx);
+  assert.equal(rDof.steps[0].skill.id, 'camera.dof');
+  assert.equal(h.studioCameras[0].fstop, 1.4);
+  assert.equal(h.studioCameras[0].focusDist, 14);
+
+  const rStory = await h.brain.respond('create architectural storyboard cameras around the scene', h.ctx);
+  assert.equal(rStory.steps[0].skill.id, 'camera.storyboard');
+  assert.equal(h.studioCameras.length, 6); // 1 original + 5 storyboard rigs
+});
+
+test('shooting video stages draft in chat for review and NEVER saves without user permission', async () => {
+  getDraftMap().clear();
+  const h = createHarness();
+
+  const shootPrompts = [
+    ['shoot a 360 orbit video 1080p for 6s', 'video.shoot.orbit'],
+    ['record a dolly push-in shot video', 'video.shoot.dolly'],
+    ['shoot a crane reveal video', 'video.shoot.crane'],
+    ['shoot a corkscrew spiral reveal video', 'video.shoot.spiral'],
+    ['shoot a vertigo dolly zoom video', 'video.shoot.vertigo'],
+    ['shoot an aerial drone flyover video', 'video.shoot.flyover'],
+    ['shoot a steadicam walkthrough video', 'video.shoot.walkthrough'],
+  ];
+
+  for (const [prompt, expectedSkill] of shootPrompts) {
+    const res = await h.brain.respond(prompt, h.ctx);
+    assert.equal(res.steps[0].skill.id, expectedSkill, `Expected ${expectedSkill} for "${prompt}"`);
+    const out = res.results[0];
+    assert.ok(out.video && out.video.draftId, `Expected playable video card for "${prompt}"`);
+    assert.equal(out.video.status, 'Draft Preview · Awaiting Approval');
+    assert.equal(out.actions.length, 5, 'Should show Save PC, System, Content, Loading, and Open Video Editor actions');
+  }
+
+  // Strictly zero saves have happened before explicit user permission!
+  assert.equal(h.saves.length, 0);
+  assert.ok(h.ctx.memory.own.pendingVideo?.draftId);
+});
+
+test('Video Editor editing workflow re-renders preview into chat and waits for approval', async () => {
+  getDraftMap().clear();
+  const h = createHarness();
+
+  await h.brain.respond('shoot a 360 orbit video', h.ctx);
+  assert.equal(h.saves.length, 0);
+
+  const rGrade = await h.brain.respond('apply teal and orange color grade to the video', h.ctx);
+  assert.equal(rGrade.steps[0].skill.id, 'video.editor.grade');
+  assert.ok(rGrade.results[0].video.draftId);
+  assert.match(rGrade.results[0].video.status, /Edited Draft/);
+
+  const rSpeed = await h.brain.respond('speed up the video 1.5x', h.ctx);
+  assert.equal(rSpeed.steps[0].skill.id, 'video.editor.speed');
+
+  const rTrim = await h.brain.respond('trim first 1.5 seconds of the clip', h.ctx);
+  assert.equal(rTrim.steps[0].skill.id, 'video.editor.cut_trim');
+
+  const rFx = await h.brain.respond('add cinema vignette and title "Grand Plaza" with cross dissolve', h.ctx);
+  assert.equal(rFx.steps[0].skill.id, 'video.editor.effects');
+
+  const rAud = await h.brain.respond('mute video audio', h.ctx);
+  assert.equal(rAud.steps[0].skill.id, 'video.editor.audio');
+
+  // Still zero auto-saves before user grants approval!
+  assert.equal(h.saves.length, 0);
+
+  // Vague approval without destination must ask the user where to save
+  const rAsk = await h.brain.respond('yes looks good save it', h.ctx);
+  assert.ok(rAsk.ask, 'Vague approval must ask destination (PC / System / Content / Loading)');
+  assert.equal(h.saves.length, 0);
+
+  // Explicit approval to Content + PC saves cleanly!
+  const rSaveContent = await h.brain.respond('ok save it as content and to my pc', h.ctx);
+  assert.equal(rSaveContent.steps[0].skill.id, 'video.approve.save');
+  assert.deepEqual(h.saves.map(s => s.dest).sort(), ['content', 'pc']);
+  assert.match(h.ctx.memory.own.pendingVideo.status, /Saved/);
+});
+
+test('multi-camera assembly, camera navigation, aspect/slow-mo edits, and system/loading saves work end to end', async () => {
+  getDraftMap().clear();
+  const h = createHarness();
+
+  await h.brain.respond('create storyboard cameras', h.ctx);
+  assert.ok(h.studioCameras.length >= 4);
+
+  const rList = await h.brain.respond('list studio cameras', h.ctx);
+  assert.equal(rList.steps[0].skill.id, 'camera.view.save');
+  assert.match(rList.results[0].text, /Studio Cameras/);
+
+  const rLook = await h.brain.respond('look through Camera 1', h.ctx);
+  assert.equal(rLook.steps[0].skill.id, 'camera.lookthrough');
+
+  const rMulti = await h.brain.respond('shoot a multi-cam showcase video', h.ctx);
+  assert.equal(rMulti.steps[0].skill.id, 'video.shoot.multicam');
+  assert.ok(rMulti.results[0].video.draftId);
+  assert.equal(h.saves.length, 0);
+
+  const rTrans = await h.brain.respond('change video aspect to 21:9 4k', h.ctx);
+  assert.equal(rTrans.steps[0].skill.id, 'video.editor.transform');
+
+  const rSlow = await h.brain.respond('make the video slow motion 0.5x', h.ctx);
+  assert.equal(rSlow.steps[0].skill.id, 'video.editor.speed');
+
+  const rSys = await h.brain.respond('approve and save video to system', h.ctx);
+  assert.equal(rSys.steps[0].skill.id, 'video.approve.save');
+  assert.equal(h.saves[0].dest, 'system');
+
+  const rLoad = await h.brain.respond('save video as loading screen', h.ctx);
+  assert.equal(rLoad.steps[0].skill.id, 'video.approve.save');
+  assert.equal(h.saves[1].dest, 'loading');
+});

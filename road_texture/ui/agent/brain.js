@@ -530,7 +530,7 @@ export class Brain {
       }
       lastBranch = f.branch || lastBranch;
       const gate = f.branch && gateInserted ? { id: 'gate0', branch: f.branch } : null;
-      ctx.frame = f; ctx.frameIndex = i; ctx._targets = new Map();
+      ctx.frame = f; ctx.frameIndex = i; ctx.clauses = parsed.clauses; ctx._targets = new Map();
       if (f.kind === 'redo') {
         const r = this.planRedo(f, ctx, i);
         for (const s of r.steps) if (gate) s.gate = gate;

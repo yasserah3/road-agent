@@ -2911,6 +2911,486 @@ function initVideoEditor() {
     }
   });
 
+  // ---------- Programmatic Headless Video Editor API (driven by Agent Skills & Workflows)
+  function findMediaAsset(idOrName) {
+    if (!idOrName) return mediaAssets[0] || null;
+    const s = String(idOrName).trim().toLowerCase();
+    return mediaAssets.find(m => m.id === idOrName)
+      || mediaAssets.find(m => (m.name || '').toLowerCase() === s)
+      || mediaAssets.find(m => (m.name || '').toLowerCase().includes(s))
+      || null;
+  }
+
+  function findClipInTL(idOrNameOrIdx = null, tl = getTL()) {
+    if (!tl || !tl.clips.length) return null;
+    if (idOrNameOrIdx == null) {
+      return getSelClip() || tl.clips.find(c => c.kind === 'video') || tl.clips[0];
+    }
+    if (typeof idOrNameOrIdx === 'number' && Number.isInteger(idOrNameOrIdx)) {
+      const vids = tl.clips.filter(c => c.kind === 'video');
+      return vids[idOrNameOrIdx] || tl.clips[idOrNameOrIdx] || null;
+    }
+    const s = String(idOrNameOrIdx).trim().toLowerCase();
+    if (s === 'last' || s === 'latest') {
+      const vids = tl.clips.filter(c => c.kind === 'video');
+      return vids[vids.length - 1] || tl.clips[tl.clips.length - 1];
+    }
+    if (s === 'first') {
+      const vids = tl.clips.filter(c => c.kind === 'video');
+      return vids[0] || tl.clips[0];
+    }
+    return tl.clips.find(c => c.id === idOrNameOrIdx)
+      || tl.clips.find(c => (c.name || '').toLowerCase() === s)
+      || tl.clips.find(c => (c.name || '').toLowerCase().includes(s))
+      || null;
+  }
+
+  async function importMediaBlob({ name = 'Agent Shot', kind = 'video', mime = 'video/webm', width = 1280, height = 720, fps = 30, duration = 5, blob, url = null, source = 'agent' } = {}) {
+    if (!blob && !url) throw new Error('importMediaBlob requires a blob or url.');
+    const objUrl = url || URL.createObjectURL(blob);
+    const asset = {
+      id: uid('agm'),
+      source,
+      name,
+      kind,
+      mime,
+      width: width || 1280,
+      height: height || 720,
+      fps: fps || 30,
+      duration: Math.max(0.5, Number(duration) || 5),
+      url: objUrl,
+      blob: blob || null,
+      videoEl: null,
+      audioEl: null,
+    };
+    attachMediaElement(asset);
+    if (asset.videoEl) {
+      await new Promise(resolve => {
+        const done = () => resolve();
+        if (asset.videoEl.readyState >= 1) return done();
+        const t = setTimeout(done, 1500);
+        asset.videoEl.addEventListener('loadedmetadata', () => { clearTimeout(t); done(); }, { once: true });
+        asset.videoEl.addEventListener('error', () => { clearTimeout(t); done(); }, { once: true });
+      });
+    }
+    mediaAssets.unshift(asset);
+    renderPanel('media');
+    return asset;
+  }
+
+  function applyGradePatchToClip(clip, patch = {}) {
+    if (!clip) return null;
+    clip.grade = clip.grade || defaultGrade();
+    const g = clip.grade;
+    if (patch.reset) {
+      Object.assign(g, defaultGrade());
+    }
+    if (patch.lut && LUT_PRESETS[patch.lut]) {
+      const p = LUT_PRESETS[patch.lut];
+      g.lut = patch.lut;
+      g.exposure = p.exposure;
+      g.contrast = p.contrast;
+      g.saturation = p.saturation;
+      g.temp = p.temp;
+      g.tint = p.tint;
+      g.vignette = p.vignette;
+    }
+    const keys = [
+      'exposure', 'contrast', 'pivot', 'saturation', 'colorBoost', 'temp', 'tint',
+      'highlights', 'shadows', 'midtone', 'sharpen', 'vignette', 'grain',
+      'liftX', 'liftY', 'liftL', 'gammaX', 'gammaY', 'gammaL', 'gainX', 'gainY', 'gainL',
+      'offsetX', 'offsetY', 'offsetL',
+    ];
+    for (const k of keys) {
+      if (patch[k] != null && Number.isFinite(Number(patch[k]))) g[k] = Number(patch[k]);
+    }
+    if (patch.delta && typeof patch.delta === 'object') {
+      for (const [k, dv] of Object.entries(patch.delta)) {
+        if (k in g && Number.isFinite(Number(dv))) g[k] = Number((Number(g[k] || 0) + Number(dv)).toFixed(3));
+      }
+    }
+    return g;
+  }
+
+  async function renderTimelineToBlob({ timelineId = null, width = null, height = null, fps = null, bitrate = 14_000_000, onProgress = null } = {}) {
+    const tl = (timelineId ? timelines.find(t => t.id === timelineId || t.name === timelineId) : getTL()) || getTL();
+    if (!tl) throw new Error('No active timeline.');
+    if (playing) togglePlay();
+    const totalDur = Math.max(0.5, getTimelineDuration(tl));
+    const outFps = Math.max(12, Math.min(60, Number(fps || tl.fps || 30)));
+    const outW = Math.min(3840, Math.max(320, Number(width || tl.width || 1280)));
+    const outH = Math.min(2160, Math.max(240, Number(height || tl.height || 720)));
+
+    setStatus(`Preparing timeline "${tl.name}" (${outW}×${outH} @ ${outFps}fps, ${totalDur.toFixed(1)}s)…`);
+    const vidClips = tl.clips.filter(c => c.kind === 'video' && !c.muted);
+    const prepPromises = [];
+    for (const c of vidClips) {
+      const asset = mediaAssets.find(m => m.id === c.mediaId);
+      const v = asset?.videoEl;
+      if (!v) continue;
+      v.muted = true;
+      v.pause();
+      const initT = Math.max(0, c.trimIn || 0);
+      prepPromises.push(new Promise(res => {
+        const timer = setTimeout(res, 1200);
+        const onReady = () => { clearTimeout(timer); res(); };
+        if (Math.abs((v.currentTime || 0) - initT) < 0.04 && v.readyState >= 2) { clearTimeout(timer); res(); }
+        else {
+          v.addEventListener('seeked', onReady, { once: true });
+          try { v.currentTime = initT; } catch { clearTimeout(timer); res(); }
+        }
+      }));
+    }
+    await Promise.all(prepPromises);
+
+    const recCanvas = document.createElement('canvas');
+    recCanvas.width = outW;
+    recCanvas.height = outH;
+    const rctx = recCanvas.getContext('2d');
+    drawCompositeAtTime(rctx, outW, outH, tl, 0, true);
+
+    const stream = recCanvas.captureStream(outFps);
+    const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1.42E01E'];
+    const mime = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || 'video/webm';
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate });
+    const chunks = [];
+    recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+    const donePromise = new Promise(resolve => { recorder.onstop = () => resolve(new Blob(chunks, { type: mime })); });
+    recorder.start(250);
+
+    const activePlayingVids = new Set();
+    await new Promise(resolve => {
+      const startMs = performance.now();
+      let lastPct = -1;
+      const tick = now => {
+        const elapsedSec = (now - startMs) / 1000;
+        const t = Math.min(totalDur, elapsedSec);
+        const curActive = new Set();
+        for (const c of vidClips) {
+          const asset = mediaAssets.find(m => m.id === c.mediaId);
+          const v = asset?.videoEl;
+          if (!v) continue;
+          if (t >= c.start && t < c.start + c.duration) {
+            curActive.add(v);
+            const expectedT = Math.max(0, (c.trimIn || 0) + (t - c.start) * (c.speed || 1));
+            v.playbackRate = Math.max(0.25, Math.min(4, c.speed || 1));
+            if (!activePlayingVids.has(v)) {
+              try {
+                if (Math.abs((v.currentTime || 0) - expectedT) > 0.15) v.currentTime = expectedT;
+                v.play().catch(() => {});
+              } catch {}
+              activePlayingVids.add(v);
+            }
+          }
+        }
+        for (const v of [...activePlayingVids]) {
+          if (!curActive.has(v)) { try { v.pause(); } catch {} activePlayingVids.delete(v); }
+        }
+        drawCompositeAtTime(rctx, outW, outH, tl, t, true);
+        const pct = Math.min(100, Math.round((t / totalDur) * 100));
+        if (pct !== lastPct) {
+          lastPct = pct;
+          onProgress?.(pct / 100, t, totalDur);
+          if (pct % 5 === 0) setStatus(`Rendering "${tl.name}"… ${pct}%`);
+        }
+        if (elapsedSec < totalDur) requestAnimationFrame(tick);
+        else {
+          for (const v of activePlayingVids) { try { v.pause(); } catch {} }
+          activePlayingVids.clear();
+          resolve();
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+
+    recorder.stop();
+    const blob = await donePromise;
+    setStatus(`Rendered "${tl.name}" (${outW}×${outH} @ ${outFps}fps, ${totalDur.toFixed(1)}s) — awaiting user approval to save.`);
+    return { blob, mime, width: outW, height: outH, fps: outFps, duration: totalDur, timelineId: tl.id, timelineName: tl.name };
+  }
+
+  async function saveRenderedBlob(mode, blob, meta = {}) {
+    if (!blob) throw new Error('No video blob to save.');
+    const label = (meta.name || getTL()?.name || 'Edited Video').trim();
+    const mime = meta.mime || blob.type || 'video/webm';
+    const width = meta.width || 1920;
+    const height = meta.height || 1080;
+    const fps = meta.fps || 30;
+    const duration = meta.duration || 5;
+    if (mode === 'loading') {
+      const item = await saveMediaItem({ bucket: 'loading_videos', name: label, mime, width, height, fps, duration, blob });
+      return { ok: true, mode: 'loading', bucket: 'loading_videos', item };
+    }
+    if (mode === 'content') {
+      const item = await saveMediaItem({ bucket: 'content_videos', name: label, mime, width, height, fps, duration, blob });
+      return { ok: true, mode: 'content', bucket: 'content_videos', item };
+    }
+    if (mode === 'system') {
+      const item = await saveMediaItem({ bucket: 'system_clips', name: label, mime, width, height, fps, duration, blob });
+      await syncSystemClips();
+      return { ok: true, mode: 'system', bucket: 'system_clips', item };
+    }
+    const safe = label.replace(/[^a-z0-9_-]+/gi, '_') || 'video';
+    const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+    const saved = await saveBlobToPc(blob, `${safe}_${Date.now()}.${ext}`, { [mime.split(';')[0] || 'video/webm']: [`.${ext}`] });
+    return { ok: !!saved, mode: 'pc', filename: saved || `${safe}.${ext}` };
+  }
+
+  window.rtaVideoEditor = {
+    LUT_PRESETS,
+    EFFECTS_CATALOG,
+    listMedia: () => mediaAssets.map(m => ({ id: m.id, name: m.name, kind: m.kind, source: m.source, duration: m.duration, width: m.width, height: m.height, fps: m.fps })),
+    findMedia: findMediaAsset,
+    importBlob: importMediaBlob,
+    syncSystemClips,
+    listTimelines: () => timelines.map(t => ({ id: t.id, name: t.name, width: t.width, height: t.height, fps: t.fps, duration: getTimelineDuration(t), clipCount: t.clips.length })),
+    getActiveTimeline: () => getTL(),
+    createTimeline: ({ name, width = 1920, height = 1080, fps = 30, bgColor = '#000000', scaleMode = 'fit' } = {}) => {
+      const tl = defaultTimeline(name || `Timeline ${timelines.length + 1}`, { width, height, fps, bgColor, scaleMode });
+      timelines.push(tl);
+      activeTimelineId = tl.id;
+      selectedClipId = null;
+      playhead = 0;
+      renderAllPanels();
+      renderPreviewFrame();
+      return tl;
+    },
+    selectTimeline: (idOrName) => {
+      const s = String(idOrName || '').toLowerCase();
+      const tl = timelines.find(t => t.id === idOrName || t.name.toLowerCase() === s || t.name.toLowerCase().includes(s));
+      if (!tl) return null;
+      activeTimelineId = tl.id;
+      selectedClipId = tl.clips[0]?.id || null;
+      renderAllPanels();
+      renderPreviewFrame();
+      return tl;
+    },
+    updateTimeline: (patch = {}) => {
+      const tl = getTL();
+      if (!tl) return null;
+      if (patch.name != null) tl.name = String(patch.name).trim() || tl.name;
+      if (patch.width != null) tl.width = Math.max(320, Number(patch.width) || tl.width);
+      if (patch.height != null) tl.height = Math.max(240, Number(patch.height) || tl.height);
+      if (patch.fps != null) tl.fps = Math.max(12, Math.min(60, Number(patch.fps) || tl.fps));
+      if (patch.scaleMode) tl.scaleMode = patch.scaleMode;
+      if (patch.bgColor) tl.bgColor = patch.bgColor;
+      if ('customDuration' in patch) tl.customDuration = patch.customDuration;
+      renderAllPanels();
+      renderPreviewFrame();
+      return tl;
+    },
+    listClips: (tlId = null) => {
+      const tl = tlId ? timelines.find(t => t.id === tlId) : getTL();
+      return (tl?.clips || []).map(c => ({ ...c }));
+    },
+    selectClip: (idOrNameOrIdx) => {
+      const clip = findClipInTL(idOrNameOrIdx);
+      if (!clip) return null;
+      selectedClipId = clip.id;
+      selectedClipIds = new Set([clip.id]);
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip;
+    },
+    addClip: ({ mediaId = null, mediaName = null, asset = null, trackId = null, start = null } = {}) => {
+      const a = asset || findMediaAsset(mediaId || mediaName);
+      if (!a) return null;
+      const tl = getTL();
+      if (tl) pushTimelineUndo(tl);
+      addClipToTimeline(a, trackId, start);
+      return getSelClip();
+    },
+    createTimelineFromMedia: (mediaIdOrName) => {
+      const a = typeof mediaIdOrName === 'object' ? mediaIdOrName : findMediaAsset(mediaIdOrName);
+      if (!a) return null;
+      createTimelineFromClip(a);
+      return getTL();
+    },
+    assembleSequence: ({ name = 'Architectural Showcase', clips = [], transition = 'fx_dissolve', width = 1280, height = 720, fps = 30, lut = null, titleText = null } = {}) => {
+      const tl = defaultTimeline(name, { width, height, fps });
+      timelines.push(tl);
+      activeTimelineId = tl.id;
+      let cursor = 0;
+      const items = clips.length ? clips : mediaAssets.filter(m => m.kind === 'video').slice(0, 4).map(m => ({ mediaId: m.id }));
+      items.forEach((item, idx) => {
+        const asset = item.asset || findMediaAsset(item.mediaId || item.mediaName);
+        if (!asset) return;
+        const speed = Math.max(0.25, Math.min(4, Number(item.speed) || 1));
+        const trimIn = Math.max(0, Number(item.trimIn) || 0);
+        const rawDur = Number(item.duration || asset.duration || 5);
+        const dur = Math.max(0.5, Number((rawDur / speed).toFixed(2)));
+        const cl = {
+          id: uid('cl'), mediaId: asset.id, name: item.name || asset.name,
+          kind: 'video', trackId: item.trackId || 'V1',
+          start: Number(cursor.toFixed(2)), duration: dur, trimIn, speed,
+          opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
+          grade: defaultGrade(), audio: defaultAudioSettings(),
+          effects: [],
+          transitionIn: idx > 0 ? (item.transitionIn || transition || '') : (item.transitionIn || ''),
+          transitionOut: item.transitionOut || '',
+        };
+        if (lut && LUT_PRESETS[lut]) applyGradePatchToClip(cl, { lut });
+        if (item.grade) applyGradePatchToClip(cl, item.grade);
+        if (idx === 0 && titleText) cl.effects.push({ id: 'fx_title', name: 'Title Overlay', cat: 'title', text: titleText });
+        tl.clips.push(cl);
+        cursor += dur;
+      });
+      selectedClipId = tl.clips[0]?.id || null;
+      selectedClipIds = selectedClipId ? new Set([selectedClipId]) : new Set();
+      playhead = 0;
+      renderAllPanels();
+      renderPreviewFrame();
+      return tl;
+    },
+    trimClip: (idOrNameOrIdx, { trimIn = null, duration = null, start = null, trimEndDelta = null } = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      if (trimIn != null) clip.trimIn = Math.max(0, Number(trimIn));
+      if (start != null) clip.start = Math.max(0, Number(start));
+      if (duration != null) clip.duration = Math.max(0.25, Number(duration));
+      if (trimEndDelta != null) clip.duration = Math.max(0.25, Number((clip.duration + Number(trimEndDelta)).toFixed(2)));
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip;
+    },
+    splitClip: (idOrNameOrIdx, atTimeSec = null) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      const t = atTimeSec != null ? Number(atTimeSec) : Number((clip.start + clip.duration * 0.5).toFixed(2));
+      splitSpecificClip(clip, t);
+      return getSelClip();
+    },
+    deleteClip: (idOrNameOrIdx, ripple = true) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return false;
+      pushTimelineUndo(tl);
+      const removedEnd = clip.start + clip.duration;
+      const gap = clip.duration;
+      const track = clip.trackId;
+      tl.clips = tl.clips.filter(c => c.id !== clip.id && c.linkedTo !== clip.id);
+      if (ripple) {
+        for (const c of tl.clips) {
+          if (c.trackId === track && c.start >= removedEnd - 0.05) c.start = Math.max(0, Number((c.start - gap).toFixed(2)));
+        }
+      }
+      selectedClipId = tl.clips[0]?.id || null;
+      renderAllPanels();
+      renderPreviewFrame();
+      return true;
+    },
+    duplicateClip: (idOrNameOrIdx, atStart = null) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      const copy = structuredClone(clip);
+      copy.id = uid('cl');
+      copy.name = `${clip.name} copy`;
+      copy.start = atStart != null ? Math.max(0, Number(atStart)) : Number((clip.start + clip.duration).toFixed(2));
+      tl.clips.push(copy);
+      selectedClipId = copy.id;
+      renderAllPanels();
+      renderPreviewFrame();
+      return copy;
+    },
+    moveClip: (idOrNameOrIdx, { start = null, trackId = null } = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      if (start != null) clip.start = Math.max(0, Number(start));
+      if (trackId) clip.trackId = trackId;
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip;
+    },
+    setClipSpeed: (idOrNameOrIdx, speed = 1) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      const sp = Math.max(0.2, Math.min(8, Number(speed) || 1));
+      const ratio = (clip.speed || 1) / sp;
+      clip.speed = Number(sp.toFixed(2));
+      clip.duration = Math.max(0.25, Number((clip.duration * ratio).toFixed(2)));
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip;
+    },
+    setClipTransform: (idOrNameOrIdx, patch = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      for (const k of ['posX', 'posY', 'scale', 'rot', 'opacity']) {
+        if (patch[k] != null && Number.isFinite(Number(patch[k]))) clip[k] = Number(patch[k]);
+      }
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip;
+    },
+    setClipGrade: (idOrNameOrIdx, patch = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      const targets = patch.all ? tl.clips.filter(c => c.kind === 'video') : [clip];
+      for (const c of targets) applyGradePatchToClip(c, patch);
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip.grade;
+    },
+    addClipEffect: (idOrNameOrIdx, fxSpec = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      clip.effects = clip.effects || [];
+      const catItem = EFFECTS_CATALOG.video.find(f => f.id === fxSpec.id || f.name.toLowerCase() === String(fxSpec.name || '').toLowerCase());
+      const fx = { ...(catItem || { id: fxSpec.id || 'fx_vignette', name: fxSpec.name || 'Effect', cat: 'video' }), ...fxSpec };
+      const existing = clip.effects.findIndex(e => e.id === fx.id);
+      if (existing >= 0) clip.effects[existing] = fx;
+      else clip.effects.push(fx);
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip.effects;
+    },
+    clearClipEffects: (idOrNameOrIdx, fxId = null) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      clip.effects = fxId ? (clip.effects || []).filter(e => e.id !== fxId) : [];
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip.effects;
+    },
+    setClipTransition: (idOrNameOrIdx, { transitionIn = null, transitionOut = null } = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      if (transitionIn !== null) clip.transitionIn = transitionIn;
+      if (transitionOut !== null) clip.transitionOut = transitionOut;
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip;
+    },
+    setClipAudio: (idOrNameOrIdx, patch = {}) => {
+      const tl = getTL(), clip = findClipInTL(idOrNameOrIdx, tl);
+      if (!tl || !clip) return null;
+      pushTimelineUndo(tl);
+      clip.audio = clip.audio || defaultAudioSettings();
+      Object.assign(clip.audio, patch);
+      if (patch.muted != null) clip.muted = !!patch.muted;
+      renderAllPanels();
+      renderPreviewFrame();
+      return clip.audio;
+    },
+    setPlayhead: (sec) => {
+      playhead = Math.max(0, Number(sec) || 0);
+      renderPreviewFrame();
+      return playhead;
+    },
+    undo: undoTimelineAction,
+    renderTimelineBlob: renderTimelineToBlob,
+    saveRenderedBlob,
+  };
+
   mountWorkspace();
   syncSystemClips();
   renderPreviewFrame();

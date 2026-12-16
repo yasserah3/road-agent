@@ -103,6 +103,13 @@
 .ag-render img { display: block; width: 100%; height: auto; }
 .ag-render span { position: absolute; left: 8px; bottom: 8px; background: #000a; padding: 3px 8px; border-radius: 6px; font-size: 11px; backdrop-filter: blur(4px); }
 .ag-render:hover { border-color: var(--accent, #22d3ee); }
+.ag-vid-card { margin-top: 8px; border: 1px solid var(--line, #243049); border-radius: 10px; overflow: hidden; background: #04070f; max-width: 560px; width: 100%; }
+.ag-vid-card video { display: block; width: 100%; max-height: 320px; background: #000; outline: none; }
+.ag-vid-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; background: #0b1120; border-top: 1px solid var(--line, #243049); font-size: 11.5px; }
+.ag-vid-meta b { color: var(--ink, #e2e8f0); font-weight: 600; }
+.ag-vid-meta small { margin-left: auto; color: var(--muted, #94a3b8); font-variant-numeric: tabular-nums; }
+.ag-vid-badge { background: rgba(34,211,238,.14); color: #22d3ee; border: 1px solid rgba(34,211,238,.35); border-radius: 999px; padding: 1px 7px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.ag-vid-expired { padding: 18px 12px; text-align: center; color: var(--muted, #94a3b8); font-size: 12px; }
 .ag-ask { border: 1px dashed #4f5f8a; border-radius: 10px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ag-ask p { margin: 0 0 4px; width: 100%; }
 .ag-think { font-size: 12px; color: var(--muted, #94a3b8); }
