@@ -19,39 +19,192 @@ import { readStatement, checkStatement, CHECKABLE } from './conditions.js';
 const newPronounNP = () => ({ words: [], raw: ['it'], det: null, all: false, everything: false, selected: false, pronoun: 'one', count: null, ordinal: null, superlative: null, visible: null, color: null, head: null, scene: false });
 
 // the scene editor saves layer edits a moment later; a step waits for the earlier ones, so two saves never race
-const scenesSaved = () => Promise.resolve(window.rtaSceneAPI?.whenSaved?.()).catch(() => {});
+const scenesSaved = () => Promise.resolve(typeof window !== 'undefined' ? window.rtaSceneAPI?.whenSaved?.() : null).catch(() => {});
 
 const pluralWord = w => /(s|x|z|ch|sh)$/.test(w) ? w + 'es' : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + 'ies' : w + 's';
 
 // ================================================================== memory
+export const HISTORY_WINDOW = 50;
+export const FOCUS_WINDOW = 12;
+
 export class Memory {
-  constructor(own = {}, inherited = []) {
-    this.own = Object.assign({ focus: [], focusLabel: '', last: null, variables: {}, aliases: {}, facts: [], renders: [], pending: null, turns: 0, subject: null, lastPlan: null }, own || {});
+  constructor(own = {}, inherited = [], longMemory = null) {
+    this.own = Object.assign({
+      focus: [], focusLabel: '', focusStack: [],
+      last: null, variables: {}, aliases: {}, facts: [], renders: [],
+      pending: null, turns: 0, subject: null, lastPlan: null, history: [],
+    }, own || {});
+    if (!Array.isArray(this.own.focusStack)) this.own.focusStack = [];
+    if (!Array.isArray(this.own.history)) this.own.history = [];
     this.inherited = inherited || [];   // parents' memories, nearest first
+    this.long = longMemory || null;     // { system, projects, getProject(), recordEvent(ev) }
   }
+  setLong(longMemory) { this.long = longMemory || null; }
+  _project() { return this.long?.getProject?.() || null; }
+  _projMem(pid) {
+    if (!this.long?.projects) return null;
+    const id = pid || this._project()?.id;
+    return id ? (this.long.projects[id] || null) : null;
+  }
+  _emit(ev) { try { this.long?.recordEvent?.(ev); } catch {} }
+
+  get userName() {
+    return this.own.userName
+      || this.inherited.find(m => m.userName)?.userName
+      || this.long?.system?.userName
+      || null;
+  }
+  set userName(v) {
+    const clean = String(v || '').trim() || null;
+    this.own.userName = clean;
+    if (this.long?.system) this.long.system.userName = clean;
+    this._emit({ kind: 'userName', value: clean });
+  }
+
   // what “it” is now: {kind: render|node|objects|light|view|setting, label, turn, rid?, nodeId?}
   get subject() { return this.own.subject || this.inherited.find(m => m.subject)?.subject || null; }
   set subject(v) { this.own.subject = v; }
   // the last request that did something, step by step ({skill, args, act}), for “do the same but …”
   get lastPlan() { return this.own.lastPlan?.length ? this.own.lastPlan : (this.inherited.find(m => m.lastPlan?.length)?.lastPlan || null); }
   get focus() { return this.own.focus?.length ? this.own.focus : (this.inherited.find(m => m.focus?.length)?.focus || []); }
-  set focus(ids) { this.own.focus = [...new Set(ids || [])]; }
+  set focus(ids) {
+    const uniq = [...new Set(ids || [])];
+    this.own.focus = uniq;
+    if (uniq.length) {
+      const top = this.own.focusStack[this.own.focusStack.length - 1];
+      if (!top || top.ids.join(',') !== uniq.join(',')) {
+        this.own.focusStack.push({ ids: uniq, label: this.own.focusLabel || '', turn: this.own.turns || 0 });
+        if (this.own.focusStack.length > FOCUS_WINDOW) this.own.focusStack = this.own.focusStack.slice(-FOCUS_WINDOW);
+      }
+    }
+  }
   get last() { return this.own.last || this.inherited.find(m => m.last)?.last || null; }
   set last(v) { this.own.last = v; }
+
   variable(name) {
     const k = String(name).toLowerCase();
     if (k in this.own.variables) return this.own.variables[k];
     for (const m of this.inherited) if (m.variables && k in m.variables) return m.variables[k];
+    const pm = this._projMem();
+    if (pm?.variables && k in pm.variables) return pm.variables[k];
+    if (this.long?.system?.variables && k in this.long.system.variables) return this.long.system.variables[k];
     return undefined;
   }
-  allVariables() { const out = {}; for (const m of [...this.inherited].reverse()) Object.assign(out, m.variables || {}); return Object.assign(out, this.own.variables); }
-  setVariable(name, v) { this.own.variables[String(name).toLowerCase()] = v; }
+  allVariables() {
+    const out = {};
+    Object.assign(out, this.long?.system?.variables || {});
+    Object.assign(out, this._projMem()?.variables || {});
+    for (const m of [...this.inherited].reverse()) Object.assign(out, m.variables || {});
+    return Object.assign(out, this.own.variables);
+  }
+  setVariable(name, v, { scope = null } = {}) {
+    const k = String(name).toLowerCase();
+    this.own.variables[k] = v;
+    const p = this._project();
+    const useScope = scope || (p ? 'project' : 'system');
+    if (useScope === 'system' && this.long?.system) {
+      this.long.system.variables = this.long.system.variables || {};
+      this.long.system.variables[k] = v;
+      this._emit({ kind: 'variable', scope: 'system', name: k, value: v });
+    } else if (useScope === 'project' && p) {
+      this._emit({ kind: 'variable', scope: 'project', projectId: p.id, projectName: p.name, name: k, value: v });
+    }
+  }
+
   alias(name) {
     const k = String(name).toLowerCase();
-    return this.own.aliases[k] || this.inherited.find(m => m.aliases?.[k])?.aliases[k] || null;
+    return this.own.aliases[k]
+      || this.inherited.find(m => m.aliases?.[k])?.aliases[k]
+      || this._projMem()?.aliases?.[k]
+      || null;
   }
-  allAliases() { const out = {}; for (const m of [...this.inherited].reverse()) Object.assign(out, m.aliases || {}); return Object.assign(out, this.own.aliases); }
-  facts() { return [...this.inherited.flatMap(m => m.facts || []), ...this.own.facts]; }
+  allAliases() {
+    const out = {};
+    Object.assign(out, this._projMem()?.aliases || {});
+    for (const m of [...this.inherited].reverse()) Object.assign(out, m.aliases || {});
+    return Object.assign(out, this.own.aliases);
+  }
+  setAlias(name, ids) {
+    const k = String(name).toLowerCase();
+    const list = [...(ids || [])];
+    this.own.aliases[k] = list;
+    const p = this._project();
+    if (p) this._emit({ kind: 'alias', projectId: p.id, projectName: p.name, name: k, ids: list });
+  }
+
+  systemFacts() { return (this.long?.system?.facts || []).map(f => typeof f === 'string' ? f : f?.text).filter(Boolean); }
+  projectFacts(pid = null) { return (this._projMem(pid)?.facts || []).map(f => typeof f === 'string' ? f : f?.text).filter(Boolean); }
+  facts() {
+    const seen = new Set(), out = [];
+    for (const s of [...this.systemFacts(), ...this.projectFacts(), ...this.inherited.flatMap(m => m.facts || []), ...this.own.facts]) {
+      if (!seen.has(s)) { seen.add(s); out.push(s); }
+    }
+    return out;
+  }
+  addFact(text, { scope = null } = {}) {
+    const t = String(text || '').trim();
+    if (!t) return;
+    if (!this.own.facts.includes(t)) this.own.facts.push(t);
+    const p = this._project();
+    const targetScope = scope || (p ? 'project' : 'system');
+    this._emit({ kind: 'fact', scope: targetScope, projectId: p?.id, projectName: p?.name, text: t });
+  }
+
+  recentActions(pid = null) {
+    if (pid) return this._projMem(pid)?.recentActions || [];
+    const p = this._project();
+    const projActs = p ? (this._projMem(p.id)?.recentActions || []) : [];
+    const sysActs = this.long?.system?.recentActions || [];
+    return projActs.length ? projActs : sysActs;
+  }
+  recentTopics() { return this.long?.system?.topics || []; }
+  allProjects() { return Object.values(this.long?.projects || {}); }
+  findProject(q) {
+    const list = this.allProjects();
+    if (!q) return this._projMem();
+    const low = String(q).toLowerCase().trim();
+    return list.find(p => String(p.id).toLowerCase() === low || String(p.name).toLowerCase() === low)
+      || list.find(p => String(p.name).toLowerCase().includes(low))
+      || null;
+  }
+
+  recordTurn({ user = '', results = [], steps = [] } = {}) {
+    const summary = results.map(r => r.text).filter(Boolean).join(' ').slice(0, 260);
+    const skillIds = steps.filter(s => s.skill?.id).map(s => s.skill.id);
+    const p = this._project();
+    const entry = { turn: this.own.turns || 0, user: String(user || '').slice(0, 240), reply: summary, skills: skillIds, projectId: p?.id || null, ts: Date.now() / 1000 };
+    if (entry.user) {
+      this.own.history.push(entry);
+      if (this.own.history.length > HISTORY_WINDOW) this.own.history = this.own.history.slice(-HISTORY_WINDOW);
+      this._emit({ kind: 'topic', user: entry.user, reply: summary, projectId: p?.id, projectName: p?.name });
+    }
+    const mutated = results.some(r => r.ok !== false && r.skill && !/^(chat|help|info|var\.list|memory\.recall|memory\.forget)\b/.test(r.skill) && (!r.answer || r.changes?.length));
+    if (mutated && summary) {
+      this._emit({ kind: 'action', skill: skillIds[0] || '', summary: `${entry.user} → ${summary}`, projectId: p?.id, projectName: p?.name });
+    }
+  }
+
+  contextStats() {
+    const p = this._project();
+    const pm = this._projMem();
+    return {
+      chatTurns: this.own.turns || 0,
+      historyWindow: HISTORY_WINDOW,
+      recentTurnsStored: (this.own.history || []).length,
+      focusWindow: FOCUS_WINDOW,
+      maxLineageDepth: 64,
+      maxChatMB: 24,
+      lineageChats: (this.inherited?.length || 0) + 1,
+      systemFacts: this.systemFacts().length,
+      systemActions: (this.long?.system?.recentActions || []).length,
+      systemTopics: (this.long?.system?.topics || []).length,
+      projectsRemembered: this.allProjects().length,
+      activeProjectName: p?.name || null,
+      projectFacts: pm ? (pm.facts || []).length : 0,
+      projectAliases: pm ? Object.keys(pm.aliases || {}).length : 0,
+      projectActions: pm ? (pm.recentActions || []).length : 0,
+    };
+  }
   toJSON() { return this.own; }
 }
 
@@ -605,7 +758,7 @@ export class Brain {
     });
     if (!parsed.clauses.length) understanding.push('There was nothing to read.');
     const { steps, thoughts } = this.plan(parsed, ctx);
-    return this.runSteps(steps, ctx, hooks, { understanding, brain: thoughts, t0, parsed });
+    return this.runSteps(steps, ctx, hooks, { understanding, brain: thoughts, t0, parsed, userText: text });
   }
 
   answerPending(text, ctx) {
@@ -702,6 +855,7 @@ export class Brain {
     }
     // the request as done, for “do the same thing but …” (questions and plain replies leave the last one)
     if (ran.length) { mem.own.lastPlan = ran.map(({ rid, ...x }) => x); processing.push(`Kept as the last request: ${ran.map(x => this.skills.get(x.skill)?.name || x.skill).join(' → ')}.`); }
+    mem.recordTurn?.({ user: info.userText || '', results, steps });
     const ms = Math.round(performance.now() - (info.t0 || performance.now()));
     processing.push(`All in ${ms} ms.`);
     return { results, ask: asked, thoughts: { understanding: info.understanding || [], brain: info.brain || [], processing }, ms, parsed: info.parsed || null, steps };

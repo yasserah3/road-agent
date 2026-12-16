@@ -19,5 +19,6 @@ export function baseVocabulary() {
   for (const ws of Object.values(L.TYPE_WORDS)) ws.forEach(w => V.addText(w, 3, 'types'));
   L.FRAMING.forEach(w => V.addText(w, 1, 'lexicon'));
   DOMAIN_VOCAB.forEach(w => V.addText(w, 3, 'domain'));
+  ['context', 'memory', 'memories', 'remember', 'remembered', 'recall', 'forget', 'globally', 'everywhere', 'system', 'project', 'projects', 'snapshot', 'snapshots', 'history', 'topic', 'topics', 'limit', 'capacity', 'token', 'tokens', 'actions', 'recent', 'recently'].forEach(w => V.add(w, 3, 'domain'));
   return V;
 }

@@ -73,7 +73,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     <div class="ag-viewer" hidden role="dialog" aria-modal="true" aria-label="Render passes"></div>
   </div>`;
   const $ = s => pane.querySelector(s), $$ = s => [...pane.querySelectorAll(s)];
-  const S = { tabs: [], active: null, chats: [], chat: null, lineage: [], memory: null, editor: null, busy: false, saveT: 0, view: 'chats', sub: 'chat', showParents: false, stick: true, training: null };
+  const S = { tabs: [], active: null, chats: [], chat: null, lineage: [], memory: null, long: null, editor: null, busy: false, saveT: 0, view: 'chats', sub: 'chat', showParents: false, stick: true, training: null };
   const undoMap = new Map(); let undoSeq = 0;
   // undo ids are kept with the chat (“… instead” undoes the last request): unique per page load, so an id saved
   // before a reload never names a newer step
@@ -84,14 +84,117 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   });
   window.rtaAgentBlob = blob;
 
+  function activeProject() {
+    const t = S.tabs.find(x => x.id === S.active);
+    if (t?.project?.id) return t.project;
+    if (K.scene?.id) return { id: K.scene.id, name: K.scene.name || K.scene.id, kind: 'scene' };
+    return null;
+  }
+  function emptyLong() {
+    return { system: { userName: null, facts: [], preferences: {}, variables: {}, recentActions: [], topics: [] }, projects: {}, getProject: activeProject, recordEvent: recordLongEvent, clear: clearLongMemory };
+  }
+  function applyLocalLongEvent(L, ev) {
+    if (!L || !ev) return;
+    const now = ev.ts || Date.now() / 1000;
+    const pid = ev.projectId || activeProject()?.id || null;
+    const pname = ev.projectName || activeProject()?.name || pid || '';
+    const ensureProj = () => {
+      if (!pid) return null;
+      L.projects[pid] = L.projects[pid] || { id: pid, name: pname, lastOpened: now, facts: [], aliases: {}, variables: {}, preferences: {}, recentActions: [], snapshot: null };
+      if (pname) L.projects[pid].name = pname;
+      L.projects[pid].lastOpened = now;
+      return L.projects[pid];
+    };
+    if (ev.kind === 'userName') L.system.userName = ev.value || null;
+    else if (ev.kind === 'fact' && ev.text) {
+      const isProj = ev.scope === 'project' && pid;
+      const arr = isProj ? ensureProj().facts : L.system.facts;
+      const cap = isProj ? 200 : 300;
+      if (!arr.some(f => String(f?.text || f).toLowerCase() === ev.text.toLowerCase())) {
+        arr.push({ text: ev.text, ts: now });
+        if (arr.length > cap) arr.splice(0, arr.length - cap);
+      }
+    } else if (ev.kind === 'alias' && ev.name && pid) {
+      ensureProj().aliases[ev.name.toLowerCase()] = [...(ev.ids || [])];
+    } else if (ev.kind === 'variable' && ev.name) {
+      const holder = ev.scope === 'project' && pid ? ensureProj().variables : L.system.variables;
+      holder[ev.name.toLowerCase()] = ev.value;
+    } else if (ev.kind === 'preference' && ev.key) {
+      const holder = ev.scope === 'project' && pid ? ensureProj().preferences : L.system.preferences;
+      holder[ev.key] = ev.value;
+    } else if (ev.kind === 'action' && ev.summary) {
+      const e = { ts: now, skill: ev.skill || '', summary: ev.summary, projectId: pid, projectName: pname };
+      L.system.recentActions.push(e);
+      if (L.system.recentActions.length > 120) L.system.recentActions.splice(0, L.system.recentActions.length - 120);
+      if (pid) {
+        const pa = ensureProj().recentActions;
+        pa.push(e);
+        if (pa.length > 80) pa.splice(0, pa.length - 80);
+      }
+    } else if (ev.kind === 'topic' && ev.user) {
+      L.system.topics.push({ ts: now, user: ev.user, reply: ev.reply || '', projectId: pid, projectName: pname });
+      if (L.system.topics.length > 80) L.system.topics.splice(0, L.system.topics.length - 80);
+    } else if (ev.kind === 'snapshot' && pid && ev.snapshot) {
+      ensureProj().snapshot = { ...ev.snapshot, updated: now };
+    }
+  }
+  function recordLongEvent(ev) {
+    if (!S.long) S.long = emptyLong();
+    applyLocalLongEvent(S.long, ev);
+    api('/api/agent/memory/event', { method: 'POST', body: ev }).catch(() => {});
+  }
+  async function clearLongMemory({ scope = 'all', projectId = null, match = null } = {}) {
+    const q = new URLSearchParams({ scope });
+    if (projectId) q.set('projectId', projectId);
+    if (match) q.set('match', match);
+    const updated = await api('/api/agent/memory?' + q.toString(), { method: 'DELETE' }).catch(() => null);
+    if (updated && S.long) {
+      S.long.system = updated.system;
+      S.long.projects = updated.projects;
+    }
+    return S.long;
+  }
+  let lastSnapKey = '';
+  function captureProjectSnapshot(force = false) {
+    const p = K.scene?.id ? { id: K.scene.id, name: K.scene.name || K.scene.id } : activeProject();
+    if (!p?.id) return;
+    const layers = K.layers() || [];
+    const groups = {};
+    const buildings = [];
+    for (const l of layers) {
+      const r = l.role || l.object_group || 'object';
+      groups[r] = (groups[r] || 0) + 1;
+      if ((l.role === 'building' || l.object_group === 'main_building') && buildings.length < 30 && l.name) buildings.push(l.name);
+    }
+    const timeBtn = document.querySelector('[data-time3d][aria-pressed="true"]')?.textContent?.trim() || null;
+    const shadowQ = document.getElementById('shadowQuality')?.value || null;
+    const key = `${p.id}|${layers.length}|${buildings.slice(0, 6).join(',')}|${timeBtn}|${shadowQ}`;
+    if (!force && key === lastSnapKey) return;
+    lastSnapKey = key;
+    recordLongEvent({
+      kind: 'snapshot',
+      projectId: p.id,
+      projectName: p.name,
+      snapshot: { objectCount: layers.length, buildings, groups, lighting: { time: timeBtn, shadowQuality: shadowQ } },
+    });
+  }
+
   // ---------------------------------------------------------------- state
   async function load() {
-    const st = await api('/api/agent/state');
+    const [st, lm] = await Promise.all([
+      api('/api/agent/state'),
+      api('/api/agent/memory').catch(() => null),
+    ]);
+    S.long = Object.assign(emptyLong(), lm || {});
+    S.long.getProject = activeProject;
+    S.long.recordEvent = recordLongEvent;
+    S.long.clear = clearLongMemory;
     S.tabs = st.tabs; S.active = st.active || st.tabs[0]?.id; S.chats = st.chats;
     drawTabs();
     const inTab = S.chats.filter(c => c.tab === S.active);
     const last = localGet('chat.' + S.active);
     await openChat((inTab.find(c => c.id === last) || inTab[inTab.length - 1])?.id);
+    captureProjectSnapshot();
   }
   function localGet(k) { try { return localStorage.getItem('rta.agent.' + k); } catch (e) { return null; } }
   function localSet(k, v) { try { localStorage.setItem('rta.agent.' + k, v); } catch (e) { /* private window */ } }
@@ -182,7 +285,8 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     if (!cid) { await newChat(null); return; }
     const lin = (await api('/api/agent/chats/' + cid + '/lineage')).chats;
     S.lineage = lin; S.chat = lin[lin.length - 1];
-    S.memory = new Memory(S.chat.memory || {}, lin.slice(0, -1).reverse().map(c => c.memory || {}));
+    S.memory = new Memory(S.chat.memory || {}, lin.slice(0, -1).reverse().map(c => c.memory || {}), S.long);
+    captureProjectSnapshot();
     localSet('chat.' + S.active, cid);
     $('.ag-root').classList.remove('tree-open'); $('.ag-tree-tog').setAttribute('aria-expanded', 'false');
     $('.ag-title-in').value = S.chat.title;
@@ -560,7 +664,13 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     const box = $('.ag-v-brain');
     if (!K.code) await K.loadCode().catch(() => {});
     if (!K.training) await K.loadTraining?.().catch(() => {});
+    captureProjectSnapshot();
     const k = K.summary(), code = k.code;
+    const ms = S.memory?.contextStats?.() || {
+      chatTurns: 0, historyWindow: 50, focusWindow: 12, maxLineageDepth: 64, maxChatMB: 24,
+      systemFacts: 0, systemActions: 0, projectsRemembered: 0, activeProjectName: null, projectFacts: 0, projectAliases: 0, projectActions: 0,
+    };
+    const memFacts = S.memory?.facts?.() || [];
     box.innerHTML = `<div class="ag-br">
       <div class="ag-br-cards">
         <div class="ag-br-c"><b>${k.vocabulary.toLocaleString('en-US')}</b><span>words known</span></div>
@@ -571,11 +681,22 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         <div class="ag-br-c"><b>${code ? code.symbols.toLocaleString('en-US') : '…'}</b><span>functions &amp; classes, ${k.routes} server routes</span></div>
         <div class="ag-br-c"><b>${skills.list().length}</b><span>skills in ${[...skills.byCategory()].filter(([, l]) => l.length).length} categories</span></div>
         <div class="ag-br-c"><b>${k.layers}</b><span>objects in the open scene · ${k.projects} projects</span></div>
+        <div class="ag-br-c"><b>${ms.systemFacts + ms.projectFacts}</b><span>long-term facts (${ms.projectsRemembered} projects)</span></div>
         <div class="ag-br-c tr"><b>${k.trainingSets.toLocaleString('en-US')}</b><span>dataset sets learned · ${k.trainingWords.toLocaleString('en-US')} words, ${k.trainingEffects} word effects</span></div>
       </div>
       <div class="ag-br-two">
         <section><h4>Try my understanding</h4><p class="ag-muted">Type a sentence: I show how I read it and which skill I would choose, without doing anything.</p>
-          <div class="ag-br-try"><input type="text" placeholder="e.g. make the two biggest chairs 20% smaller" aria-label="A sentence to read" data-no-undo><button type="button" class="ag-btn primary small">Read it</button></div><div class="ag-br-out"></div></section>
+          <div class="ag-br-try"><input type="text" placeholder="e.g. make the two biggest chairs 20% smaller" aria-label="A sentence to read" data-no-undo><button type="button" class="ag-btn primary small">Read it</button></div><div class="ag-br-out"></div>
+          <h4>Memory &amp; Context Window</h4>
+          <p><b>Context window:</b> ${ms.historyWindow} recent chat turns + ${ms.focusWindow} recent object groups per chat, child inheritance up to ${ms.maxLineageDepth} parent chats (${ms.maxChatMB} MB/chat on disk).</p>
+          <p><b>Long-term system memory:</b> ${S.long?.system?.userName ? `user “${esc(S.long.system.userName)}” · ` : ''}${ms.systemFacts} facts · ${ms.systemActions} actions · ${ms.systemTopics || 0} chat topics (saved in <code>agent/long_memory.json</code>).</p>
+          <p><b>Project memory (${esc(ms.activeProjectName || 'none active')}):</b> ${ms.projectFacts} facts · ${ms.projectAliases} named groups · ${ms.projectActions} actions · ${ms.projectsRemembered} total project snapshots stored.</p>
+          ${memFacts.length ? `<p class="ag-muted"><b>Recent notes:</b> ${memFacts.slice(-4).map(esc).join(' · ')}</p>` : ''}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+            ${ms.activeProjectName ? `<button type="button" class="ag-btn small" data-clr-proj>Clear project memory</button>` : ''}
+            <button type="button" class="ag-btn small" data-clr-sys>Clear system memory</button>
+          </div>
+        </section>
         <section><h4>What I read</h4>
           <p><b>Controls by kind:</b> ${Object.entries(k.controlKinds).map(([a, b]) => `${esc(a)} ${b}`).join(' · ')}</p>
           <p><b>Tabs:</b> ${k.tabs.map(esc).join(', ')}</p>
@@ -608,7 +729,9 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     };
     box.querySelector('.ag-br-try button').onclick = read;
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') read(); };
-    box.querySelector('[data-reread]').onclick = async () => { K.scanControls(true); K.readCommands(); await Promise.allSettled([K.loadManual(), K.loadCode(), K.loadProjects(true)]); drawBrain(); };
+    box.querySelector('[data-reread]').onclick = async () => { K.scanControls(true); K.readCommands(); await Promise.allSettled([K.loadManual(), K.loadCode(), K.loadProjects(true)]); captureProjectSnapshot(true); drawBrain(); };
+    box.querySelector('[data-clr-proj]')?.addEventListener('click', async () => { const p = activeProject(); if (p?.id) await clearLongMemory({ scope: 'project', projectId: p.id }); drawBrain(); });
+    box.querySelector('[data-clr-sys]')?.addEventListener('click', async () => { await clearLongMemory({ scope: 'system' }); drawBrain(); });
   }
 
   // what a sentence would do in this chat, without doing it: the parts, the steps and the thinking
@@ -626,7 +749,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
 
   const visible = on => {
     blob.setActive(on && S.view === 'chats' && S.sub === 'chat');
-    if (on) { K.scanControls(); if (S.view === 'brain') drawBrain(); if (S.view === 'training') S.training?.show(); } else S.training?.hide();
+    if (on) { K.scanControls(); captureProjectSnapshot(); if (S.view === 'brain') drawBrain(); if (S.view === 'training') S.training?.show(); } else S.training?.hide();
   };
   return { plan: planOnly, load, visible, send, openViewer, get state() { return S; }, flushSave, blob };
 }

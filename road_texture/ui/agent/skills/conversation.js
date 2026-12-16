@@ -5,7 +5,7 @@
 
 const DOMAIN_GUARD_RE = /\b(scene|project|workspace|object|objects|mesh|meshes|model|models|box|cube|sphere|cylinder|cone|plane|torus|pyramid|building|buildings|tower|house|garage|slab|wall|floor|roof|road|street|highway|lane|bridge|sidewalk|curb|lamp|tree|trees|car|cars|bench|decal|decals|layer|layers|group|groups|array|arrays|template|templates|parallax|material|materials|texture|textures|albedo|roughness|metallic|normal|exposure|brightness|contrast|saturation|fog|bloom|vignette|grain|shadow|shadows|sun|sky|clouds|dawn|dusk|twilight|sunset|noon|midnight|lumen|ssgi|gtao|ssr|meshlet|lod|fps|performance|camera|viewport|orbit|pan|zoom|ortho|orthographic|perspective|wireframe|grid|axis|axes|gizmo|transform|position|rotation|scale|duplicate|clone|instance|delete|remove|hide|show|isolate|unisolate|select|deselect|undo|redo|export|import|save|load|render|screenshot|video|dataset|train|training|feature|features|node|nodes|console|tab|panel|slider|toggle|checkbox|button|dropdown|var|variable|osm|tile|tiles|blosm|fast|radius|height|width|length|depth|angle|degree|degrees|meter|meters|cm|mm)\b/i;
 
-const PERSONAL_OVERRIDE_RE = /\b(your name|my name|who are you|what are you|how are you|are you clever|are you smart|are you intelligent|are you a robot|are you an ai|are you human|are you real|are you alive|are you okay|are you ok|are you good|are you tired|are you busy|are you happy|are you sad|are you bored|do you have feelings|do you feel|do you dream|do you sleep|do you think|do you like|who made you|who created you|who built you|how old are you|about yourself|tell me a joke|make me laugh|fun fact|flip a coin|roll a die|roll a dice|rock paper scissors|do a flip|do a trick|do a barrel roll)\b/i;
+const PERSONAL_OVERRIDE_RE = /\b(your name|my name|who are you|what are you|how are you|are you clever|are you smart|are you intelligent|are you a robot|are you an ai|are you human|are you real|are you alive|are you okay|are you ok|are you good|are you tired|are you busy|are you happy|are you sad|are you bored|do you have feelings|do you feel|do you dream|do you sleep|do you think|do you like|who made you|who created you|who built you|how old are you|about yourself|tell me a joke|make me laugh|fun fact|flip a coin|roll a die|roll a dice|rock paper scissors|do a flip|do a trick|do a barrel roll|context\s+window|memory\s+limit|memory\s+capacity|how\s+much\s+can\s+you\s+remember)\b/i;
 
 const JOKES = [
   'Why did the 3D mesh go to therapy? Too many unresolved edges.',
@@ -77,6 +77,9 @@ export function matchConversationIntent(raw) {
   }
   if (/^what(?:'s| is)\s+my\s+name$/i.test(lower)) {
     return { intent: 'user_name_ask', score: 1.95, sure: true };
+  }
+  if (/\b(?:context\s+window|memory\s+(?:limit|capacity|size|stats?)|how\s+(?:much|many|long)\s+(?:can|do)\s+you\s+remember|token\s+limit)\b/i.test(lower)) {
+    return { intent: 'context_window', score: 2.05, sure: true };
   }
 
   // 3. Clever / Smart / AI / Robot / Human / Feelings / Creator / Age
@@ -176,24 +179,56 @@ export function replyToConversation(intentObjOrText, ctx = {}) {
   const m = typeof intentObjOrText === 'string'
     ? (matchConversationIntent(intentObjOrText) || { intent: 'casual_fallback', arg: intentObjOrText })
     : intentObjOrText;
-  const userName = ctx?.memory?.own?.userName;
+  const userName = ctx?.memory?.userName || ctx?.memory?.own?.userName;
   const turn = ctx?.memory?.own?.turns || 0;
 
   switch (m.intent) {
     case 'user_intro': {
       const rawName = m.arg.replace(/\b\w/g, c => c.toUpperCase());
-      if (ctx?.memory?.own) ctx.memory.own.userName = rawName;
+      if (ctx?.memory) {
+        if ('userName' in ctx.memory) ctx.memory.userName = rawName;
+        else if (ctx.memory.own) ctx.memory.own.userName = rawName;
+      }
       ctx.mood?.('happy');
-      return { text: `Nice to meet you, ${rawName}! I’m Road Agent — we can chat anytime or build anything you want in the scene.`, answer: true };
+      return { text: `Nice to meet you, ${rawName}! I’m Road Agent — I’ll remember your name across chats and projects.`, answer: true };
     }
     case 'user_name_ask':
       ctx.mood?.('happy');
       return {
         text: userName
-          ? `You told me your name is ${userName}!`
-          : 'I don’t know your name yet — tell me “my name is …” if you want me to remember it!',
+          ? `Your name is ${userName}!`
+          : 'I don’t know your name yet — tell me “my name is …” if you want me to remember it everywhere!',
         answer: true,
       };
+    case 'context_window': {
+      ctx.mood?.('smart');
+      const stats = ctx?.memory?.contextStats?.() || {
+        recentTurnsStored: ctx?.memory?.own?.history?.length || 0,
+        historyWindow: 50,
+        focusWindow: 12,
+        lineageChats: 1,
+        maxLineageDepth: 64,
+        maxChatMB: 24,
+        systemFacts: 0,
+        projectFacts: 0,
+        projectAliases: 0,
+        projectsRemembered: 0,
+        systemActions: 0,
+        projectActions: 0,
+        systemTopics: 0,
+        activeProjectName: null,
+      };
+      const projLabel = stats.activeProjectName ? `“${stats.activeProjectName}”` : 'active project';
+      return {
+        text:
+          `I don’t use a fixed LLM token cutoff — I run on a local Rule + Knowledge + Persistent Memory engine:\n` +
+          `• Short-term chat window: ${stats.recentTurnsStored}/${stats.historyWindow} recent turns & up to ${stats.focusWindow} recent object groups (“them”/“those”)\n` +
+          `• Parent chat inheritance: ${stats.lineageChats}/${stats.maxLineageDepth} chats in chain (max ${stats.maxChatMB} MB per chat JSON)\n` +
+          `• Long-term System memory: ${stats.systemFacts} facts (cap 300), ${stats.systemActions} recent actions (cap 120), ${stats.systemTopics} topics (cap 80)\n` +
+          `• Long-term Project memory (${projLabel}): ${stats.projectFacts} facts (cap 200), ${stats.projectAliases} aliases, ${stats.projectActions} actions (cap 80), across ${stats.projectsRemembered} remembered projects + live full 3D scene inspection on demand.`,
+        answer: true,
+      };
+    }
     case 'identity':
       ctx.mood?.('wave');
       return {

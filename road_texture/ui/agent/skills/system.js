@@ -227,7 +227,7 @@ export const systemSkills = [
     match(frame, ctx) {
       const raw = commandText(frame.text);
       const first = raw.split(/\s+/)[0]?.toLowerCase();
-      const cmds = window.RTA_CONSOLE_COMMANDS || [];
+      const cmds = (typeof window !== 'undefined' ? window.RTA_CONSOLE_COMMANDS : null) || [];
       const exact = cmds.find(c => c.cmd && (raw.toLowerCase() === c.cmd.toLowerCase() || raw.toLowerCase().startsWith(c.cmd.toLowerCase() + ' ')));
       // "clear the console" is the command "clear": words that only name the console are not its arguments
       const cmdText = exact && /^\S+\s+(the\s+)?(console|console'?s? output|log|output|command (line|tab))\s*[.!]?$/i.test(raw) ? exact.cmd : raw;
@@ -607,14 +607,29 @@ export const systemSkills = [
   // ---------------------------------------------------------------- variables and memory
   {
     id: 'var.set', name: 'Store a value', cat: 'variables', kinds: ['assign'], acts: ['store'],
-    summary: 'Keeps a value under a name (“let width = 3”, “width = 2 * 1.5”); the name can be used later in sentences and nodes. A child chat sees its parents’ values.',
+    summary: 'Keeps a value under a name (“let width = 3”, “width = 2 * 1.5”, “let speed = 5 globally”); remembered across chats in the project or system.',
     params: [{ name: 'name', type: 'text', label: 'Name' }, { name: 'value', type: 'any', label: 'Value' }],
-    match(frame) { return frame.kind === 'assign' ? { score: 2, args: { name: frame.name, expr: frame.expr }, sure: true } : null; },
+    match(frame) {
+      if (frame.kind !== 'assign') return null;
+      const glob = /\b(?:globally|on\s+system|across\s+projects|everywhere)\b/i.test(frame.raw || frame.text || '');
+      const cleanExpr = String(frame.expr || '').replace(/\b(?:globally|on\s+system|across\s+projects|everywhere)\b/ig, '').trim();
+      return { score: 2, args: { name: frame.name, expr: cleanExpr || frame.expr, scope: glob ? 'system' : null }, sure: true };
+    },
     async run(args, ctx) {
       const v = args.value !== undefined ? args.value : evaluate(args.expr, ctx.memory.allVariables());
       const before = ctx.memory.variable(args.name);
-      ctx.memory.setVariable(args.name, v);
-      return { text: `${args.name} = ${typeof v === 'object' ? JSON.stringify(v) : v}`, value: v, changes: [{ what: 'Variable ' + args.name, from: before === undefined ? '—' : String(before), to: String(v) }], undo: () => { if (before === undefined) delete ctx.memory.own.variables[args.name.toLowerCase()]; else ctx.memory.setVariable(args.name, before); } };
+      if (ctx.memory.setVariable) ctx.memory.setVariable(args.name, v, { scope: args.scope || null });
+      else if (ctx.memory.own?.variables) ctx.memory.own.variables[String(args.name).toLowerCase()] = v;
+      const scopeNote = args.scope === 'system' ? ' (saved to system memory)' : '';
+      return {
+        text: `${args.name} = ${typeof v === 'object' ? JSON.stringify(v) : v}${scopeNote}`,
+        value: v,
+        changes: [{ what: 'Variable ' + args.name, from: before === undefined ? '—' : String(before), to: String(v) }],
+        undo: () => {
+          if (before === undefined) delete ctx.memory.own.variables[String(args.name).toLowerCase()];
+          else if (ctx.memory.setVariable) ctx.memory.setVariable(args.name, before, { scope: args.scope || null });
+        },
+      };
     },
   },
   {
@@ -633,46 +648,196 @@ export const systemSkills = [
   },
   {
     id: 'var.list', name: 'Show stored values', cat: 'variables', kinds: ['question', 'command'], acts: ['list', 'show'],
-    summary: 'Lists the values stored in this chat (and its parents), and the names given to groups of objects.',
+    summary: 'Lists the values, named object groups, and facts stored across this chat, the active project, and system memory.',
     match(frame, ctx) {
-      if (/\b(variables?|values?|stored|remember(ed)?|memory)\b/.test(frame.text)) return { score: 1.8, args: {} };
+      const raw = frame.raw || frame.text || '';
+      if (/\b(?:what\s+do\s+you\s+remember|what\s+did\s+we\s+do|recent(?:ly)?\s+actions?|remembered\s+projects?|context\s+window|memory\s+limit)\b/i.test(raw)) return null;
+      if (/\b(variables?|values?|stored)\b/i.test(frame.text)) return { score: 1.85, args: {} };
       const name = frame.target?.words?.join('_');
       if (frame.kind === 'question' && name && ctx.memory.variable(name) !== undefined) return { score: 1.7, args: { name } };
       return null;
     },
     async run(args, ctx) {
       if (args.name) return { text: `${args.name} = ${JSON.stringify(ctx.memory.variable(args.name))}`, answer: true };
-      const vars = ctx.memory.allVariables(), al = ctx.memory.allAliases(), facts = ctx.memory.facts();
+      const vars = ctx.memory.allVariables();
+      const al = ctx.memory.allAliases ? ctx.memory.allAliases() : {};
+      const sysFacts = ctx.memory.systemFacts ? ctx.memory.systemFacts() : [];
+      const projFacts = ctx.memory.projectFacts ? ctx.memory.projectFacts() : [];
+      const chatFacts = ctx.memory.facts ? ctx.memory.facts() : [];
       const lines = [];
+      if (ctx.memory.userName) lines.push(`User: ${ctx.memory.userName}`);
       if (Object.keys(vars).length) lines.push('Values: ' + Object.entries(vars).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(', '));
       if (Object.keys(al).length) lines.push('Names: ' + Object.entries(al).map(([k, v]) => `“${k}” (${v.length} objects)`).join(', '));
-      if (facts.length) lines.push('Facts: ' + facts.slice(-8).join(' · '));
-      return { text: lines.join('\n') || 'Nothing is stored in this chat yet. Try “let width = 3” or “remember these as the lobby chairs”.', answer: true };
+      if (sysFacts.length) lines.push('System facts: ' + sysFacts.slice(-6).join(' · '));
+      if (projFacts.length) lines.push('Project facts: ' + projFacts.slice(-6).join(' · '));
+      else if (chatFacts.length && !sysFacts.length) lines.push('Facts: ' + chatFacts.slice(-8).join(' · '));
+      const projs = ctx.memory.allProjects ? ctx.memory.allProjects() : [];
+      if (projs.length) lines.push(`Remembered projects: ${projs.map(p => p.name || p.id).slice(0, 8).join(', ')}`);
+      return { text: lines.join('\n') || 'Nothing is stored yet. Try “let width = 3”, “remember that the lobby uses warm lights”, or “remember these as the lobby chairs”.', answer: true };
     },
   },
   {
     id: 'memory.name', name: 'Name a group of objects', cat: 'variables', acts: ['rename', 'store', 'remember'],
-    summary: 'Remembers objects under a name for this chat (“call these the lobby chairs”, “remember them as the old lamps”), without renaming them.',
+    summary: 'Remembers objects under a name for this chat and project (“call these the lobby chairs”, “remember them as the old lamps”), without renaming them.',
     params: [{ name: 'name', type: 'text', label: 'Name' }, { name: 'ids', type: 'objects', label: 'Objects' }],
     match(frame, ctx) {
       if (!/\b(these|those|them|they|this group)\b/.test(frame.text) || frame.quote) return null;
       const m = /\b(?:call|name|remember)\s+(?:these|those|them|this group)\s+(?:as\s+)?(?:the\s+)?(.+)$/i.exec(frame.text);
       if (!m) return null;
       const t = ctx.targets(frame);
-      return { score: 1.5, args: { name: m[1].trim().toLowerCase().replace(/[.!]$/, ''), ids: t.ids } };
+      return { score: 1.55, args: { name: m[1].trim().toLowerCase().replace(/[.!]$/, ''), ids: t.ids } };
     },
     async run(args, ctx) {
       if (!args.ids?.length) return { ok: false, text: 'Select or name the objects first, then say what to call them.' };
-      ctx.memory.own.aliases[args.name] = [...args.ids];
-      return { text: `I’ll remember these ${args.ids.length} objects as “${args.name}” in this chat.`, focus: args.ids, focusLabel: args.name };
+      if (ctx.memory.setAlias) ctx.memory.setAlias(args.name, args.ids);
+      else if (ctx.memory.own?.aliases) ctx.memory.own.aliases[args.name] = [...args.ids];
+      return { text: `I’ll remember these ${args.ids.length} objects as “${args.name}” across chats in this project.`, focus: args.ids, focusLabel: args.name };
     },
   },
   {
-    id: 'memory.fact', name: 'Remember a fact', cat: 'variables', acts: ['remember', 'store', 'know'],
-    summary: 'Keeps a sentence as a fact of this chat (“remember that the lobby is on floor 2”); child chats know it too.',
+    id: 'memory.fact', name: 'Remember a fact', cat: 'variables', anyAct: true,
+    summary: 'Saves a fact to the active project or globally to system memory (“remember that …”, “remember globally that …”).',
     params: [{ name: 'fact', type: 'text', label: 'Fact' }],
-    match(frame) { const m = /^(?:please\s+)?(?:remember|note|keep in mind)\s+(?:that\s+)?(.{3,})$/i.exec(frame.text); return m && !/\b(these|those|them)\b/.test(frame.text) ? { score: 1.4, args: { fact: m[1] } } : null; },
-    async run(args, ctx) { ctx.memory.own.facts.push(args.fact); return { text: `Noted: “${args.fact}”.` }; },
+    match(frame) {
+      const raw = String(frame.raw || frame.text || '').trim();
+      const m = /^(?:please\s+)?(?:remember|note|keep in mind)(?:\s+(globally|on\s+(?:the\s+)?system|across\s+projects|everywhere|always|in\s+this\s+project|for\s+this\s+project))?\s*(?:that\s+)?(.{3,})$/i.exec(raw);
+      if (!m || /\b(?:these|those|them)\b/i.test(m[2])) return null;
+      let scopeMod = (m[1] || '').toLowerCase();
+      let fact = m[2].replace(/[.!]+$/, '').trim();
+      if (/^(?:what|which|who|where|when|why|how|anything|everything)\b/i.test(fact) || /\?$/.test(raw)) return null;
+      if (!scopeMod && /\b(globally|on\s+(?:the\s+)?system|across\s+projects|everywhere|always)\s*$/i.test(fact)) {
+        scopeMod = RegExp.$1.toLowerCase();
+        fact = fact.replace(/\s*(?:globally|on\s+(?:the\s+)?system|across\s+projects|everywhere|always)\s*$/i, '').trim();
+      }
+      if (fact.length < 3) return null;
+      const scope = /global|system|across|everywhere|always/.test(scopeMod) ? 'system' : (/project/.test(scopeMod) ? 'project' : null);
+      return { score: 1.9, args: { fact, scope }, sure: true };
+    },
+    async run(args, ctx) {
+      if (ctx.memory.addFact) ctx.memory.addFact(args.fact, { scope: args.scope || null });
+      else if (ctx.memory.own?.facts) ctx.memory.own.facts.push(args.fact);
+      const active = ctx.memory._project?.();
+      const where = (args.scope === 'system' || !active) ? 'system memory (all projects)' : `project “${active.name || active.id}”`;
+      return { text: `Saved to ${where}: “${args.fact}”.` };
+    },
+  },
+  {
+    id: 'memory.recall', name: 'Recall memory', cat: 'variables', anyAct: true,
+    summary: 'Recalls saved facts, recent actions, recent conversation topics, and saved project snapshots (“what do you remember?”, “what do you remember about City?”, “what did we do recently?”).',
+    match(frame) {
+      const raw = String(frame.raw || frame.text || '').trim();
+      if (/what(?:'s| is)\s+my\s+name|\b(?:context\s+window|memory\s+(?:limit|capacity))\b/i.test(raw)) return null;
+      const projQ = /(?:what\s+do\s+you\s+remember\s+about|what\s+do\s+you\s+know\s+about|recall\s+(?:project|about)|show\s+memory\s+(?:of|for))\s+(?:the\s+)?(?:project\s+)?(.+?)[?!.]*$/i.exec(raw);
+      if (projQ) return { score: 2.0, args: { mode: 'project', query: projQ[1].trim() }, sure: true };
+      if (/\b(?:what\s+did\s+we\s+do(?:\s+recently)?|recent(?:ly)?\s+(?:actions?|work|changes?|topics?)|history\s+of\s+actions?)\b/i.test(raw)) {
+        return { score: 1.95, args: { mode: 'actions' }, sure: true };
+      }
+      if (/\b(?:what\s+do\s+you\s+remember|what\s+do\s+you\s+know(?:\s+about\s+(?:me|system|the\s+system|projects?))?|show\s+(?:all\s+)?(?:memory|remembered\s+projects?)|list\s+remembered\s+projects?)\b/i.test(raw)) {
+        return { score: 1.95, args: { mode: 'all' }, sure: true };
+      }
+      return null;
+    },
+    async run(args, ctx) {
+      const mem = ctx.memory;
+      if (args.mode === 'project') {
+        const q = args.query;
+        if (/^(?:the\s+)?system$/i.test(q)) {
+          const sf = mem.systemFacts ? mem.systemFacts() : [];
+          const sa = mem.long?.system?.recentActions || [];
+          const out = [`System memory:`];
+          if (mem.userName) out.push(`• User name: ${mem.userName}`);
+          out.push(`• Global facts (${sf.length}): ${sf.length ? sf.slice(-10).join(' · ') : 'none yet'}`);
+          out.push(`• Recent actions (${sa.length}): ${sa.slice(-5).map(a => a.summary).join(' | ') || 'none yet'}`);
+          out.push(`• Remembered projects: ${(mem.allProjects?.() || []).map(p => p.name || p.id).join(', ') || 'none yet'}`);
+          return { text: out.join('\n'), answer: true };
+        }
+        const pm = mem.findProject?.(q);
+        if (!pm) {
+          const known = (mem.allProjects?.() || []).map(p => p.name || p.id);
+          return {
+            text: known.length
+              ? `I don’t have a project matching “${q}” in memory yet. Projects I remember: ${known.join(', ')}.`
+              : `I haven’t stored any project named “${q}” yet — open it once or save facts there so I remember it.`,
+            answer: true,
+          };
+        }
+        const out = [`Project “${pm.name || pm.id}”:`];
+        if (pm.snapshot) {
+          const g = Object.entries(pm.snapshot.groups || {}).map(([k, v]) => `${v} ${k}`).join(', ');
+          out.push(`• Scene snapshot: ${pm.snapshot.objectCount ?? 0} objects${g ? ` (${g})` : ''}`);
+          if (pm.snapshot.buildings?.length) out.push(`• Buildings: ${pm.snapshot.buildings.slice(0, 12).join(', ')}`);
+          if (pm.snapshot.lighting?.time || pm.snapshot.lighting?.shadowQuality) {
+            out.push(`• Lighting: ${[pm.snapshot.lighting.time, pm.snapshot.lighting.shadowQuality && `shadows=${pm.snapshot.lighting.shadowQuality}`].filter(Boolean).join(', ')}`);
+          }
+        }
+        const pf = (pm.facts || []).map(f => typeof f === 'string' ? f : f.text).filter(Boolean);
+        if (pf.length) out.push(`• Facts (${pf.length}): ${pf.slice(-8).join(' · ')}`);
+        const pa = pm.recentActions || [];
+        if (pa.length) out.push(`• Recent actions (${pa.length}): ${pa.slice(-5).map(a => a.summary).join(' | ')}`);
+        return { text: out.join('\n'), answer: true };
+      }
+      if (args.mode === 'actions') {
+        const acts = mem.recentActions?.() || [];
+        const topics = mem.recentTopics?.() || [];
+        const lines = [];
+        if (acts.length) lines.push('Recent actions:\n' + acts.slice(-8).map(a => `• ${a.projectName ? `[${a.projectName}] ` : ''}${a.summary}`).join('\n'));
+        if (topics.length) lines.push('Recent topics:\n' + topics.slice(-5).map(t => `• “${t.user}”`).join('\n'));
+        return { text: lines.join('\n') || 'I haven’t logged any recent actions yet.', answer: true };
+      }
+      const out = [];
+      if (mem.userName) out.push(`User: ${mem.userName}`);
+      const sf = mem.systemFacts ? mem.systemFacts() : [];
+      if (sf.length) out.push(`System facts (${sf.length}): ${sf.slice(-8).join(' · ')}`);
+      const pf = mem.projectFacts ? mem.projectFacts() : [];
+      const active = mem._project?.();
+      if (pf.length) out.push(`Active project “${active?.name || active?.id || 'current'}” facts (${pf.length}): ${pf.slice(-8).join(' · ')}`);
+      const pm = mem.findProject?.();
+      if (pm?.snapshot) out.push(`Active snapshot: ${pm.snapshot.objectCount ?? 0} objects${pm.snapshot.buildings?.length ? ` · buildings: ${pm.snapshot.buildings.slice(0, 6).join(', ')}` : ''}`);
+      const projs = mem.allProjects ? mem.allProjects() : [];
+      if (projs.length) {
+        out.push(`Remembered projects (${projs.length}): ` + projs.map(p => `${p.name || p.id} (${p.snapshot?.objectCount ?? '?'} objs, ${(p.facts || []).length} facts)`).join(' · '));
+      }
+      const sa = mem.recentActions?.() || [];
+      if (sa.length) out.push(`Recent actions (${sa.length}): ${sa.slice(-4).map(a => a.summary).join(' | ')}`);
+      return { text: out.join('\n') || 'My long-term memory is empty so far — say “remember that …” or work in any project and I’ll keep track!', answer: true };
+    },
+  },
+  {
+    id: 'memory.forget', name: 'Forget memory', cat: 'variables', anyAct: true,
+    summary: 'Removes a saved fact or clears system/project long-term memory (“forget that …”, “clear project memory”, “clear system memory”).',
+    match(frame) {
+      const raw = String(frame.raw || frame.text || '').trim();
+      if (/^(?:please\s+)?(?:clear|wipe|reset|erase)\s+(?:all\s+)?(?:my\s+|the\s+)?(system|global|project|all)?\s*memory\b/i.test(raw)
+          || /^(?:please\s+)?forget\s+(everything|all)(?:\s+in\s+(?:this\s+)?(project|system))?[.!]*$/i.test(raw)) {
+        const low = raw.toLowerCase();
+        const scope = /system|global/.test(low) ? 'system' : (/project/.test(low) ? 'project' : 'all');
+        return { score: 2.0, args: { mode: 'clear', scope }, sure: true };
+      }
+      const m = /^(?:please\s+)?forget\s+(?:that\s+)?(.{3,})$/i.exec(raw);
+      if (m) return { score: 1.9, args: { mode: 'fact', match: m[1].replace(/[.!]+$/, '').trim() }, sure: true };
+      return null;
+    },
+    async run(args, ctx) {
+      const mem = ctx.memory;
+      if (args.mode === 'clear') {
+        const pid = mem._project?.()?.id || null;
+        if (args.scope === 'all' && mem.own) {
+          mem.own.facts = [];
+          mem.own.variables = {};
+          mem.own.aliases = {};
+        }
+        await mem.long?.clear?.({ scope: args.scope, projectId: pid });
+        return {
+          text: args.scope === 'project'
+            ? 'Cleared remembered data for the active project.'
+            : (args.scope === 'system' ? 'Cleared global system memory.' : 'Cleared all long-term system and project memory.'),
+        };
+      }
+      const q = args.match.toLowerCase();
+      if (mem.own?.facts) mem.own.facts = mem.own.facts.filter(f => !String(f).toLowerCase().includes(q));
+      await mem.long?.clear?.({ scope: 'fact', match: args.match });
+      return { text: `Forgot any facts matching “${args.match}”.` };
+    },
   },
   {
     id: 'chat.undo', name: 'Undo', cat: 'chat', acts: ['undo', 'revert', 'go', 'take', 'back'],

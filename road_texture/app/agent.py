@@ -80,6 +80,203 @@ class AgentStore:
         self.root = Path(work) / "agent"
         self.chats_dir = self.root / "chats"
         self.renders_dir = self.root / "renders"
+        self.long_memory_path = self.root / "long_memory.json"
+
+    @staticmethod
+    def _empty_long_memory():
+        return {
+            "version": 1,
+            "system": {
+                "userName": None,
+                "facts": [],
+                "preferences": {},
+                "variables": {},
+                "recentActions": [],
+                "topics": [],
+            },
+            "projects": {},
+        }
+
+    def get_memory(self):
+        with _LOCK:
+            d = _read_json(self.long_memory_path, None)
+            base = self._empty_long_memory()
+            if not isinstance(d, dict):
+                return base
+            sys_in = d.get("system") if isinstance(d.get("system"), dict) else {}
+            base["system"]["userName"] = sys_in.get("userName") or None
+            base["system"]["facts"] = list(sys_in.get("facts") or [])[-300:]
+            base["system"]["preferences"] = dict(sys_in.get("preferences") or {})
+            base["system"]["variables"] = dict(sys_in.get("variables") or {})
+            base["system"]["recentActions"] = list(sys_in.get("recentActions") or [])[-120:]
+            base["system"]["topics"] = list(sys_in.get("topics") or [])[-80:]
+            projs_in = d.get("projects") if isinstance(d.get("projects"), dict) else {}
+            for pid, p in projs_in.items():
+                if not isinstance(p, dict):
+                    continue
+                base["projects"][str(pid)] = {
+                    "id": str(p.get("id") or pid),
+                    "name": _clean_text(p.get("name"), 160, str(pid)),
+                    "lastOpened": float(p.get("lastOpened") or 0),
+                    "facts": list(p.get("facts") or [])[-200:],
+                    "aliases": dict(p.get("aliases") or {}),
+                    "variables": dict(p.get("variables") or {}),
+                    "preferences": dict(p.get("preferences") or {}),
+                    "recentActions": list(p.get("recentActions") or [])[-80:],
+                    "snapshot": p.get("snapshot") if isinstance(p.get("snapshot"), dict) else None,
+                }
+            return base
+
+    def save_memory(self, payload: dict):
+        with _LOCK:
+            cur = self.get_memory()
+            if isinstance(payload.get("system"), dict):
+                s = payload["system"]
+                if "userName" in s:
+                    cur["system"]["userName"] = _clean_text(s["userName"], 80, "") or None
+                if isinstance(s.get("facts"), list):
+                    cur["system"]["facts"] = s["facts"][-300:]
+                if isinstance(s.get("preferences"), dict):
+                    cur["system"]["preferences"].update(s["preferences"])
+                if isinstance(s.get("variables"), dict):
+                    cur["system"]["variables"].update(s["variables"])
+                if isinstance(s.get("recentActions"), list):
+                    cur["system"]["recentActions"] = s["recentActions"][-120:]
+                if isinstance(s.get("topics"), list):
+                    cur["system"]["topics"] = s["topics"][-80:]
+            if isinstance(payload.get("projects"), dict):
+                for pid, p in payload["projects"].items():
+                    if not isinstance(p, dict):
+                        continue
+                    slot = cur["projects"].setdefault(str(pid), {
+                        "id": str(pid), "name": _clean_text(p.get("name"), 160, str(pid)),
+                        "lastOpened": time.time(), "facts": [], "aliases": {},
+                        "variables": {}, "preferences": {}, "recentActions": [], "snapshot": None,
+                    })
+                    if p.get("name"):
+                        slot["name"] = _clean_text(p["name"], 160, slot["name"])
+                    if "lastOpened" in p:
+                        slot["lastOpened"] = float(p.get("lastOpened") or time.time())
+                    if isinstance(p.get("facts"), list):
+                        slot["facts"] = p["facts"][-200:]
+                    if isinstance(p.get("aliases"), dict):
+                        slot["aliases"].update(p["aliases"])
+                    if isinstance(p.get("variables"), dict):
+                        slot["variables"].update(p["variables"])
+                    if isinstance(p.get("preferences"), dict):
+                        slot["preferences"].update(p["preferences"])
+                    if isinstance(p.get("recentActions"), list):
+                        slot["recentActions"] = p["recentActions"][-80:]
+                    if isinstance(p.get("snapshot"), dict):
+                        slot["snapshot"] = p["snapshot"]
+            _write_json(self.long_memory_path, cur)
+            return cur
+
+    def record_memory_event(self, ev: dict):
+        with _LOCK:
+            cur = self.get_memory()
+            now = float(ev.get("ts") or time.time())
+            kind = str(ev.get("kind") or "")
+            pid = str(ev.get("projectId") or "").strip() or None
+            pname = _clean_text(ev.get("projectName"), 160, pid or "")
+
+            def ensure_proj():
+                if not pid:
+                    return None
+                slot = cur["projects"].setdefault(pid, {
+                    "id": pid, "name": pname or pid, "lastOpened": now,
+                    "facts": [], "aliases": {}, "variables": {}, "preferences": {},
+                    "recentActions": [], "snapshot": None,
+                })
+                if pname:
+                    slot["name"] = pname
+                slot["lastOpened"] = now
+                return slot
+
+            if kind == "userName":
+                cur["system"]["userName"] = _clean_text(ev.get("value"), 80, "") or None
+            elif kind == "fact":
+                text = _clean_text(ev.get("text"), 400, "")
+                if text:
+                    scope = str(ev.get("scope") or ("project" if pid else "system"))
+                    cap = 200 if (scope == "project" and pid) else 300
+                    target = (ensure_proj()["facts"] if (scope == "project" and pid) else cur["system"]["facts"])
+                    if not any(isinstance(f, dict) and str(f.get("text", "")).lower() == text.lower() for f in target):
+                        target.append({"id": _new_id("f"), "text": text, "ts": now})
+                        del target[:-cap]
+            elif kind == "alias":
+                name = _clean_text(ev.get("name"), 100, "").lower()
+                ids = ev.get("ids")
+                if name and isinstance(ids, list) and pid:
+                    ensure_proj()["aliases"][name] = list(ids)[:400]
+            elif kind == "variable":
+                name = _clean_text(ev.get("name"), 80, "").lower()
+                if name:
+                    scope = str(ev.get("scope") or ("project" if pid else "system"))
+                    if scope == "project" and pid:
+                        ensure_proj()["variables"][name] = ev.get("value")
+                    else:
+                        cur["system"]["variables"][name] = ev.get("value")
+            elif kind == "preference":
+                key = _clean_text(ev.get("key"), 80, "")
+                if key:
+                    scope = str(ev.get("scope") or "system")
+                    if scope == "project" and pid:
+                        ensure_proj()["preferences"][key] = ev.get("value")
+                    else:
+                        cur["system"]["preferences"][key] = ev.get("value")
+            elif kind == "action":
+                entry = {
+                    "ts": now,
+                    "skill": _clean_text(ev.get("skill"), 80, ""),
+                    "summary": _clean_text(ev.get("summary"), 240, ""),
+                    "projectId": pid,
+                    "projectName": pname or None,
+                }
+                if entry["summary"]:
+                    cur["system"]["recentActions"].append(entry)
+                    cur["system"]["recentActions"] = cur["system"]["recentActions"][-120:]
+                    if pid:
+                        proj = ensure_proj()
+                        proj["recentActions"].append(entry)
+                        proj["recentActions"] = proj["recentActions"][-80:]
+            elif kind == "topic":
+                topic = {
+                    "ts": now,
+                    "user": _clean_text(ev.get("user"), 240, ""),
+                    "reply": _clean_text(ev.get("reply"), 280, ""),
+                    "projectId": pid,
+                    "projectName": pname or None,
+                }
+                if topic["user"]:
+                    cur["system"]["topics"].append(topic)
+                    cur["system"]["topics"] = cur["system"]["topics"][-80:]
+            elif kind == "snapshot" and pid and isinstance(ev.get("snapshot"), dict):
+                proj = ensure_proj()
+                proj["snapshot"] = {**ev["snapshot"], "updated": now}
+            _write_json(self.long_memory_path, cur)
+            return cur
+
+    def clear_memory(self, scope="all", project_id=None, match=None):
+        with _LOCK:
+            cur = self.get_memory()
+            m_low = str(match or "").strip().lower()
+            if m_low:
+                cur["system"]["facts"] = [f for f in cur["system"]["facts"] if m_low not in str(f.get("text", "")).lower()]
+                if project_id and project_id in cur["projects"]:
+                    p = cur["projects"][project_id]
+                    p["facts"] = [f for f in p["facts"] if m_low not in str(f.get("text", "")).lower()]
+                else:
+                    for p in cur["projects"].values():
+                        p["facts"] = [f for f in p["facts"] if m_low not in str(f.get("text", "")).lower()]
+            elif scope == "system":
+                cur["system"] = self._empty_long_memory()["system"]
+            elif scope == "project" and project_id and project_id in cur["projects"]:
+                del cur["projects"][project_id]
+            else:
+                cur = self._empty_long_memory()
+            _write_json(self.long_memory_path, cur)
+            return cur
 
     # ---------------------------------------------------------------- tabs
     def _state(self):
@@ -599,6 +796,24 @@ def register(app, root: Path, work: Path):
     @app.get("/api/agent/code-index")
     def agent_code_index():
         return JSONResponse(code.build())
+
+    @app.get("/api/agent/memory")
+    def agent_get_memory():
+        return store.get_memory()
+
+    @app.put("/api/agent/memory")
+    async def agent_put_memory(req: Request):
+        body = await req.json()
+        return store.save_memory(body if isinstance(body, dict) else {})
+
+    @app.post("/api/agent/memory/event")
+    async def agent_memory_event(req: Request):
+        body = await req.json()
+        return store.record_memory_event(body if isinstance(body, dict) else {})
+
+    @app.delete("/api/agent/memory")
+    def agent_delete_memory(scope: str = "all", projectId: str | None = None, match: str | None = None):
+        return store.clear_memory(scope=scope, project_id=projectId, match=match)
 
     app.state.agent_store = store
     # phase 2: the daily training from the dataset (Google Drive or a folder)
