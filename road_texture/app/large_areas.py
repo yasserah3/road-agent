@@ -256,7 +256,7 @@ class Service:
     def download(self,pid,patch,doc,stop):
         if patch.get('mask') and self.mask_get(patch['mask']['id']):return patch
         if doc['kind']=='coords':
-            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
+            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
             next(j for k,j in self.jobs.items() if k.startswith(pid+':') and j['stop'] is stop)['child']=jid
             while not stop.wait(.25):
                 state=CO.job_state(jid)
@@ -344,7 +344,7 @@ class Service:
                     file=folder/f'chunk_{token}_{number}.png';image.crop(sample).save(file)
                     record=self.register(file,scale,pid,patch['id']);texture,model=chunk_settings(payload,patch,[m[0]+sample[0]*sx,m[1]+sample[1]*sy],scale)
                     texture.update(mask=record['id'],scale=scale,output_scale=min(2,float(texture.get('output_scale',1))))
-                    generation=self.generate(dict(texture,_area_layers=payload.get('layers'),_area_decal_mode=model.get('decals','separate')));model.update(generation=generation['id'],mesh='tiled')
+                    generation=self.generate(dict(texture,_area_layers=payload.get('layers'),_area_decal_mode=model.get('decals','separate'),_skip_surface_cache=True,_fast_png=True));model.update(generation=generation['id'],mesh='tiled')
                     result=self.model(model);source=self.artifact(result['url']);out=folder/f'{token}_{number}.glb';number+=1
                     position=[m[0]+(sample[0]+sample[2])/2*sx-map_size[0]/2,0,m[1]+(sample[1]+sample[3])/2*sy-map_size[1]/2]
                     clipped=folder/f'clip_{token}_{number}.glb';cx=(sample[0]+sample[2])/2;cy=(sample[1]+sample[3])/2

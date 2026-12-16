@@ -1300,8 +1300,8 @@ def generate(mask_path, libraries, params, out_paths, map_path=None):
             lo, hi = np.percentile(wl[road], [5, 95]) if road.any() else (0, 1)
             wear_map = np.clip((wl - lo) / max(hi - lo, 1e-6), 0, 1)
     
-    if cached_surface:
-        np.savez_compressed(cached_surface, material=raw_material, wear=wear_map)
+    if cached_surface and not params.get("skip_surface_cache"):
+        np.savez(cached_surface, material=raw_material, wear=wear_map)
 
     worn = material * (1.0 - 0.45 * wear_strength * wear_map[:, :, None])
 
@@ -1405,7 +1405,8 @@ def _finish_whole(out_paths, params, material, wear_map, worn, road, coverage, s
     cov = coverage if soft_edges else road.astype(np.float32)
 
     def save(arr, path, mask=None, soft=True):
-        Image.fromarray(finish(arr, road, cov, soft_edges, nearest, mask, soft)).save(path)
+        kw = {"compress_level": 1} if params.get("fast_png") else {}
+        Image.fromarray(finish(arr, road, cov, soft_edges, nearest, mask, soft)).save(path, **kw)
 
     save(result, out_paths["result"])
     save(material, out_paths["material"])

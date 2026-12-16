@@ -2288,6 +2288,8 @@ def generate(payload: dict):
     }
     gen_params["_geometry_cache"] = str(ARTIFACTS / f"gen_{gid}_geometry.cache")
     gen_params["_surface_cache"] = str(ARTIFACTS / f"gen_{gid}_surface.npz")
+    gen_params["skip_surface_cache"] = bool(payload.get("_skip_surface_cache"))
+    gen_params["fast_png"] = bool(payload.get("_fast_png"))
     res = G.generate(rec["path"], libraries, gen_params, dict(outs, streets=streets_path, lanes=lanes_path), map_path)
     _write_json(ARTIFACTS / f"gen_{gid}_inputs.json", {"libraries": libraries,
                 "params": {k: v for k, v in gen_params.items() if k not in ("street_material", "nomark")}})
