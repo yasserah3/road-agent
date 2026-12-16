@@ -3231,12 +3231,14 @@ export function createRenderStudio(THREE, {
     return camData;
   }
 
-  function renderCameraFrameOnce(camDataOrViewport, width, height) {
+  function renderCameraFrameOnce(camDataOrViewport, width, height, { samplesPerFrame = 1, dof: dofOpt = null } = {}) {
     if (!curRenderer || !curScene) return;
     const restoreHelpers = hideHelpersForRender();
     const prevExp = curRenderer.toneMappingExposure;
     const savedPassCams = [];
     const camData = (camDataOrViewport && camDataOrViewport !== 'viewport') ? camDataOrViewport : null;
+    const view3d = typeof window !== 'undefined' ? window.rta3DView : null;
+    let appliedDof = false;
     try {
       if (camData?.exposure) curRenderer.toneMappingExposure = prevExp * Math.pow(2, camData.exposure);
       const renderCam = camData ? buildPerspectiveFromData(camData, width, height) : (() => {
@@ -3247,7 +3249,20 @@ export function createRenderStudio(THREE, {
         }
         return c;
       })();
-      if (curComposer && curComposer.passes?.length) {
+      const useDof = dofOpt ? !!dofOpt.enabled : !!camData?.dof;
+      if (useDof && view3d?.setDofOverride && renderCam) {
+        view3d.setDofOverride({
+          enabled: true,
+          fstop: dofOpt?.fstop ?? camData?.fstop ?? 2.8,
+          focusDist: dofOpt?.focusDist ?? camData?.focusDist ?? 25,
+          camera: renderCam,
+        });
+        appliedDof = true;
+      }
+      const nSamples = Math.max(1, Math.min(16, Math.round(Number(samplesPerFrame) || 1)));
+      if (nSamples > 1 && view3d?.renderAccumulatedFrame && renderCam) {
+        view3d.renderAccumulatedFrame(nSamples, renderCam);
+      } else if (curComposer && curComposer.passes?.length) {
         for (const pass of curComposer.passes) {
           if (pass && 'camera' in pass && pass.camera && renderCam) {
             savedPassCams.push([pass, pass.camera]);
@@ -3260,6 +3275,7 @@ export function createRenderStudio(THREE, {
         curRenderer.render(curScene, renderCam);
       }
     } finally {
+      if (appliedDof) view3d?.clearDofOverride?.();
       for (const [pass, origCam] of savedPassCams) pass.camera = origCam;
       curRenderer.toneMappingExposure = prevExp;
       restoreHelpers();
@@ -3275,6 +3291,9 @@ export function createRenderStudio(THREE, {
     width = null,
     height = null,
     bitrate = 12_000_000,
+    samplesPerFrame = 1,
+    quality = 'standard',
+    dof = null,
     onFrame = null,
     progress = null,
     stopped = null,
@@ -3289,6 +3308,7 @@ export function createRenderStudio(THREE, {
     const effFps = Math.max(12, Math.min(60, Number(fps) || 30));
     const totalDur = Math.max(0.5, Number(duration) || 6);
     const frames = Math.max(2, Math.round(totalDur * effFps));
+    const nSamples = Math.max(1, Math.min(16, Math.round(Number(samplesPerFrame) || (quality === 'photoreal' ? 4 : 1))));
 
     const prevPR = curRenderer.getPixelRatio();
     const prevSize = curRenderer.getSize(new THREE.Vector2());
@@ -3296,6 +3316,7 @@ export function createRenderStudio(THREE, {
     const savedPos = camData ? [...camData.pos] : curCamera?.position.toArray();
     const savedQuat = camData ? [...camData.quat] : curCamera?.quaternion.toArray();
     const savedFov = camData ? camData.fov : curCamera?.fov;
+    const savedDof = camData ? { dof: camData.dof, fstop: camData.fstop, focusDist: camData.focusDist } : null;
 
     try {
       curRenderer.setPixelRatio(1);
@@ -3316,15 +3337,27 @@ export function createRenderStudio(THREE, {
           if (typeof onFrame === 'function') {
             onFrame({ index: i, frames, u, elapsedSec, duration: totalDur, camData, camera: curCamera, controls: curControls });
           }
-          renderCameraFrameOnce(camData || 'viewport', outW, outH);
+          let frameDof = null;
+          if (dof?.enabled || camData?.dof) {
+            const fStart = Number(dof?.focusDistStart ?? dof?.focusDist ?? camData?.focusDist ?? 25);
+            const fEnd = Number(dof?.focusDistEnd ?? fStart);
+            const curFocus = Math.max(0.3, fStart + (fEnd - fStart) * u);
+            frameDof = {
+              enabled: true,
+              fstop: Number(dof?.fstop ?? camData?.fstop ?? 2.8),
+              focusDist: curFocus,
+            };
+          }
+          renderCameraFrameOnce(camData || 'viewport', outW, outH, { samplesPerFrame: nSamples, dof: frameDof });
         },
       });
-      return { blob, mime: 'video/webm', width: outW, height: outH, fps: effFps, duration: totalDur, frames, cameraName: camData?.name || 'Viewport' };
+      return { blob, mime: 'video/webm', width: outW, height: outH, fps: effFps, duration: totalDur, frames, samplesPerFrame: nSamples, cameraName: camData?.name || 'Viewport' };
     } finally {
       if (camData && savedPos && savedQuat) {
         camData.pos = savedPos;
         camData.quat = savedQuat;
         camData.fov = savedFov;
+        if (savedDof) { camData.dof = savedDof.dof; camData.fstop = savedDof.fstop; camData.focusDist = savedDof.focusDist; }
         applyPoseToCameraData(camData, {});
       } else if (curCamera && savedPos && savedQuat) {
         curCamera.position.set(...savedPos);

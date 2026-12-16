@@ -33,7 +33,7 @@ function notifyMedia(bucket) {
   window.dispatchEvent(new CustomEvent('rta-media-changed', { detail: { bucket } }));
 }
 
-export async function saveMediaItem({ id = null, bucket = 'system_clips', name = 'Untitled', mime = 'video/webm', width = 1920, height = 1080, fps = 30, duration = 0, blob }) {
+export async function saveMediaItem({ id = null, bucket = 'system_clips', name = 'Untitled', mime = 'video/webm', width = 1920, height = 1080, fps = 30, duration = 0, heroTargetIds = null, heroLabel = '', blob }) {
   const db = await openDb();
   const item = {
     id: id || ('med_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7)),
@@ -45,6 +45,8 @@ export async function saveMediaItem({ id = null, bucket = 'system_clips', name =
     fps,
     duration,
     size: blob?.size || 0,
+    ...(Array.isArray(heroTargetIds) && heroTargetIds.length ? { heroTargetIds: [...heroTargetIds] } : {}),
+    ...(heroLabel ? { heroLabel: String(heroLabel) } : {}),
     createdAt: Date.now(),
     blob,
   };
@@ -91,6 +93,21 @@ export async function deleteMediaItem(id, bucket = null) {
     tx.onerror = () => reject(tx.error);
   });
   notifyMedia(bucket);
+}
+
+export async function updateMediaMetadata(id, patch = {}) {
+  const existing = await getMediaItem(id);
+  if (!existing) return null;
+  const updated = { ...existing, ...patch };
+  const db = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_MEDIA, 'readwrite');
+    tx.objectStore(STORE_MEDIA).put(updated);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  notifyMedia(updated.bucket);
+  return updated;
 }
 
 const BUCKET_LABELS = {

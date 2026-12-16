@@ -9,12 +9,12 @@ import {
   focalToFovDeg, fovToFocalMm, resolutionFor, computeDofMetrics,
   extractSceneMetrics, computeFramingPose,
   planOrbitPath, planDollyPath, planCranePath, planSpiralRevealPath,
-  planVertigoPath, planFlyoverPath, planWalkthroughPath, planHeroShowcasePath, planStreetDrivePath,
+  planVertigoPath, planFlyoverPath, planWalkthroughPath, planHeroShowcasePath, planStreetDrivePath, planTrailerShots,
   planStoryboardRigs, resolveOccludedWaypoints, extractRoadSamplePoints, rollAtProgress,
   vAdd, vSub, vScale, vNorm, vLen,
 } from '../cinematography.js';
 import { resolveTargets, matchLayer } from '../brain.js';
-import { saveMediaItem, saveBlobToPc } from '../../media-store.js';
+import { saveMediaItem, listMediaItems, updateMediaMetadata, saveBlobToPc } from '../../media-store.js';
 
 // Session draft store shared with agent/ui.js renderVideoCard
 const DRAFT_MAP = (typeof window !== 'undefined'
@@ -79,6 +79,19 @@ function parseSpecifiers(raw) {
     || /\baperture\s*(?:of|to|=|:)?\s*(\d+(?:\.\d+)?)\b/.exec(t);
   const fstop = fstopM ? Math.max(1.0, Math.min(22, Number(fstopM[1]))) : null;
 
+  const samplesM = /\b(\d+)\s*samples?\b/.exec(t);
+  const isPhotoreal = /\b(photoreal|path[- ]?traced|supersampl\w*|ultra\s+quality)\b/.test(t);
+  const isHighQual = /\b(high\s+quality)\b/.test(t);
+  const quality = isPhotoreal ? 'photoreal' : isHighQual ? 'high' : 'standard';
+  const samplesPerFrame = samplesM
+    ? Math.max(1, Math.min(16, Number(samplesM[1])))
+    : (isPhotoreal ? 4 : isHighQual ? 2 : 1);
+
+  const rackM = /\bfrom\s+(\d+(?:\.\d+)?)\s*(?:m|meters?)?\s+to\s+(\d+(?:\.\d+)?)\s*(?:m|meters?)?\b/.exec(t);
+  const focusDistStart = rackM ? Math.max(0.5, Number(rackM[1])) : null;
+  const focusDistEnd = rackM ? Math.max(0.5, Number(rackM[2])) : null;
+  const dof = !!(fstop || focusDistStart != null || /\b(bokeh|dof|depth of field|rack[- ]?focus|shallow focus|blurry background)\b/.test(t));
+
   const sensor =
     /\b(super\s*35|s35)\b/.test(t) ? 'super35'
       : /\b(aps[- ]?c)\b/.test(t) ? 'apsc'
@@ -94,7 +107,10 @@ function parseSpecifiers(raw) {
   const camRefM = /\b(?:camera|cam)\s*(?:#|no\.?|number)?\s*(\d+|[a-z0-9_-]{2,24})\b/i.exec(String(raw || ''));
   const camRef = camRefM ? ( /^\d+$/.test(camRefM[1]) ? `Camera ${camRefM[1]}` : camRefM[1] ) : null;
 
-  return { res, aspect, duration, fps, focal, fov, fstop, sensor, named, camRef };
+  return {
+    res, aspect, duration, fps, focal, fov, fstop, sensor, named, camRef,
+    quality, samplesPerFrame, dof, focusDistStart, focusDistEnd,
+  };
 }
 
 function parseArchetype(raw) {
@@ -332,8 +348,8 @@ function applyAtmosphereBeforeShoot(timeOfDay) {
   }
 }
 
-// Record a trajectory cleanly through Studio Camera or Viewport with ray-traced occlusion avoidance & optional auto-polish
-async function shootTrajectory(ctx, {
+// Low-level occlusion-avoidant recorder shared by single shoots and multi-cut trailer beats
+async function recordTrajectoryRaw(ctx, {
   label = 'Cinema Shot',
   pathPlan,
   resolution = '720p',
@@ -343,22 +359,28 @@ async function shootTrajectory(ctx, {
   dutchStartDeg = 0,
   dutchEndDeg = 0,
   bankDeg = 0,
+  dof = false,
+  fstop = 2.8,
   focusDistStart = null,
   focusDistEnd = null,
+  samplesPerFrame = 1,
+  quality = 'standard',
   heroIds = [],
-  timeOfDay = null,
-  postPipeline = null,
-  shootSpec = null,
-  note = '',
+  progressPrefix = null,
 } = {}) {
   const rs = studioOf(ctx);
   const v3 = view3dOf(ctx);
   const { width, height } = resolutionFor(resolution, aspect);
   const effFps = Math.max(12, Math.min(60, Number(fps) || 30));
+  const nSamples = Math.max(1, Math.min(16, Math.round(Number(samplesPerFrame) || (quality === 'photoreal' ? 4 : 1))));
+  const useDof = !!(dof || (focusDistStart != null && focusDistEnd != null));
+  const dofPayload = useDof ? {
+    enabled: true,
+    fstop: Number(fstop) || 2.8,
+    focusDistStart: focusDistStart != null ? Number(focusDistStart) : null,
+    focusDistEnd: focusDistEnd != null ? Number(focusDistEnd) : (focusDistStart != null ? Number(focusDistStart) : null),
+  } : null;
 
-  if (timeOfDay) applyAtmosphereBeforeShoot(timeOfDay);
-
-  // Ray-traced sightline occlusion avoidance against neighboring scene geometry
   const occ = resolveOccludedWaypoints(pathPlan.shots, {
     THREE: ctx?.THREE || null,
     world: v3?.world || null,
@@ -367,10 +389,10 @@ async function shootTrajectory(ctx, {
     minGroundY: 1.0,
   });
   const activeShots = occ.shots;
+  const pLabel = progressPrefix || `Shooting ${label}`;
+  ctx?.progress?.(`${pLabel} (${width}×${height} @ ${effFps}fps)…`, 0.08);
 
-  ctx?.progress?.(`Shooting ${label} (${width}×${height} @ ${effFps}fps)…`, 0.08);
   let out = null;
-
   if (camName && rs?.recordCameraSequence && rs.getCamera?.(camName)) {
     const cam = rs.getCamera(camName);
     out = await rs.recordCameraSequence({
@@ -381,7 +403,10 @@ async function shootTrajectory(ctx, {
       aspect,
       width,
       height,
-      progress: p => ctx?.progress?.(`Shooting ${label}… ${Math.round(p * 100)}%`, p),
+      samplesPerFrame: nSamples,
+      quality,
+      dof: dofPayload,
+      progress: p => ctx?.progress?.(`${pLabel}… ${Math.round(p * 100)}%`, p),
       onFrame: ({ u, camData }) => {
         const idxFloat = u * Math.max(1, activeShots.length - 1);
         const i0 = Math.floor(idxFloat), i1 = Math.min(activeShots.length - 1, i0 + 1);
@@ -391,8 +416,14 @@ async function shootTrajectory(ctx, {
         const tgt = [0, 1, 2].map(k => s0.target[k] + (s1.target[k] - s0.target[k]) * f);
         const fov = s0.fov + (s1.fov - s0.fov) * f;
         const roll = (s0.rollDeg || 0) + ((s1.rollDeg || 0) - (s0.rollDeg || 0)) * f + rollAtProgress(u, { dutchStartDeg, dutchEndDeg, bankDeg });
-        const focusPatch = (focusDistStart != null && focusDistEnd != null)
-          ? { dof: true, focusDist: Number((focusDistStart + (focusDistEnd - focusDistStart) * u).toFixed(2)) }
+        const focusPatch = useDof
+          ? {
+            dof: true,
+            fstop: Number(fstop) || 2.8,
+            ...(focusDistStart != null && focusDistEnd != null
+              ? { focusDist: Number((focusDistStart + (focusDistEnd - focusDistStart) * u).toFixed(2)) }
+              : {}),
+          }
           : {};
         rs.setCameraPose(camData.id, { pos, target: tgt, fov, rollDeg: roll, ...focusPatch });
       },
@@ -404,23 +435,66 @@ async function shootTrajectory(ctx, {
       width,
       height,
       fps: effFps,
+      samplesPerFrame: nSamples,
+      dof: dofPayload,
       rollFn: (u) => rollAtProgress(u, { dutchStartDeg, dutchEndDeg, bankDeg }),
-      progress: p => ctx?.progress?.(`Shooting ${label}… ${Math.round(p * 100)}%`, p),
+      progress: p => ctx?.progress?.(`${pLabel}… ${Math.round(p * 100)}%`, p),
     });
   } else {
     throw new Error('Open a 3D scene first so the camera can record the shot.');
   }
 
+  return { out, occ, width, height, effFps, nSamples, useDof, dofPayload };
+}
+
+// Record a trajectory cleanly through Studio Camera or Viewport with ray-traced occlusion avoidance & optional auto-polish
+async function shootTrajectory(ctx, {
+  label = 'Cinema Shot',
+  pathPlan,
+  resolution = '720p',
+  aspect = '16:9',
+  fps = 30,
+  camName = null,
+  dutchStartDeg = 0,
+  dutchEndDeg = 0,
+  bankDeg = 0,
+  dof = false,
+  fstop = 2.8,
+  focusDistStart = null,
+  focusDistEnd = null,
+  samplesPerFrame = 1,
+  quality = 'standard',
+  heroIds = [],
+  timeOfDay = null,
+  postPipeline = null,
+  shootSpec = null,
+  note = '',
+} = {}) {
+  if (timeOfDay) applyAtmosphereBeforeShoot(timeOfDay);
+
+  const { out, occ, width, height, effFps, nSamples, useDof } = await recordTrajectoryRaw(ctx, {
+    label, pathPlan, resolution, aspect, fps, camName,
+    dutchStartDeg, dutchEndDeg, bankDeg,
+    dof, fstop, focusDistStart, focusDistEnd,
+    samplesPerFrame, quality, heroIds,
+  });
+
   const occNote = occ.adjustedCount > 0 ? ` Steered ${occ.adjustedCount} blocked waypoint(s) clear of surrounding buildings.` : '';
   const timeNote = timeOfDay ? ` Lighting set to ${timeOfDay}.` : '';
-  const baseNote = (note || `Shot "${label}" (${activeShots.length} keyframes).`) + occNote + timeNote;
+  const dofNote = useDof
+    ? (focusDistStart != null && focusDistEnd != null
+      ? ` Optical DoF f/${fstop || 2.8} rack focus (${focusDistStart}m → ${focusDistEnd}m).`
+      : ` Optical DoF bokeh f/${fstop || 2.8}.`)
+    : '';
+  const qualNote = nSamples > 1 ? ` Photoreal ${nSamples}× temporal supersampling.` : '';
+  const baseNote = (note || `Shot "${label}" (${occ.shots.length} keyframes).`) + occNote + timeNote + dofNote + qualNote;
 
   // One-shot Auto-Polish Pipeline: if finishing color/FX/title/speed ramp was requested, grade & re-render automatically in Video Editor
   const ve = editorOf(ctx);
   const hasPost = postPipeline && (postPipeline.lut || postPipeline.effects?.length || postPipeline.speed || postPipeline.speedCurve || postPipeline.titleText);
   if (hasPost && ve?.importBlob && ve?.createTimelineFromMedia && ve?.renderTimelineBlob) {
     ctx?.progress?.('Grading & polishing in Video Editor…', 0.88);
-    const rawStage = await stageDraftVideo(ctx, {
+    await stageDraftVideo(ctx, {
       blob: out.blob,
       label: `${label} (Raw)`,
       width: out.width || width,
@@ -468,7 +542,7 @@ async function shootTrajectory(ctx, {
     status: 'Draft Preview · Awaiting Approval',
     note: baseNote,
     shootSpec,
-    changes: [{ what: 'Shot', from: '—', to: `${label} (${out.width || width}×${out.height || height}, ${(out.duration || pathPlan.duration).toFixed(1)}s)` }],
+    changes: [{ what: 'Shot', from: '—', to: `${label} (${out.width || width}×${out.height || height}, ${(out.duration || pathPlan.duration).toFixed(1)}s${nSamples > 1 ? `, ${nSamples}× photoreal` : ''})` }],
   });
 }
 
@@ -490,6 +564,12 @@ async function executeShootSpec(ctx, spec = {}) {
     heroLabel: '',
     timeOfDay: null,
     postPipeline: null,
+    dof: false,
+    fstop: 2.8,
+    focusDistStart: null,
+    focusDistEnd: null,
+    samplesPerFrame: 1,
+    quality: 'standard',
     ...spec,
   };
   const metrics = metricsForTargets(ctx, s.targetIds);
@@ -517,6 +597,28 @@ async function executeShootSpec(ctx, spec = {}) {
     });
     label = s.heroLabel ? `Street Drive-By · ${s.heroLabel}` : 'Street Drive-By Shot';
     note = `Shot smooth road-level tracking pass${roadPts.length >= 2 ? ` (${roadPts.length} road waypoints)` : ''}${s.heroLabel ? ` past "${s.heroLabel}"` : ''}.`;
+  } else if (s.kind === 'rackFocus') {
+    const dist = Math.max(6, effRadius * 1.45);
+    const fStart = s.focusDistStart ?? Number((dist * 0.42).toFixed(2));
+    const fEnd = s.focusDistEnd ?? Number(dist.toFixed(2));
+    s.dof = true;
+    s.fstop = s.fstop || 1.8;
+    s.focusDistStart = fStart;
+    s.focusDistEnd = fEnd;
+    pathPlan = planDollyPath({
+      center: [metrics.center[0], metrics.minY + Math.max(2, metrics.size[1] * 0.45), metrics.center[2]],
+      radius: dist / 1.35,
+      minY: metrics.minY,
+      move: 'truckRight',
+      azimuthDeg: s.azimuthDeg,
+      elevationDeg: 10,
+      lateralSpanMul: 0.45,
+      fov: s.focal ? fov : focalToFovDeg(85, 36, aspRatio),
+      duration: Number(s.duration) || 6,
+      obstacles: metrics.obstacles,
+    });
+    label = s.heroLabel ? `Rack Focus ${fStart}m→${fEnd}m · ${s.heroLabel}` : `Rack Focus (${fStart}m → ${fEnd}m)`;
+    note = `Shot shallow-depth-of-field f/${s.fstop} optical rack focus sweeping ${fStart}m → ${fEnd}m${s.heroLabel ? ` onto "${s.heroLabel}"` : ''}.`;
   } else if (s.kind === 'orbit') {
     pathPlan = planOrbitPath({
       center: metrics.center,
@@ -553,6 +655,12 @@ async function executeShootSpec(ctx, spec = {}) {
     aspect: s.aspect,
     fps: s.fps,
     camName: s.camName,
+    dof: s.dof,
+    fstop: s.fstop,
+    focusDistStart: s.focusDistStart,
+    focusDistEnd: s.focusDistEnd,
+    samplesPerFrame: s.samplesPerFrame,
+    quality: s.quality,
     heroIds: s.targetIds,
     timeOfDay: s.timeOfDay,
     postPipeline: s.postPipeline,
@@ -1222,7 +1330,7 @@ export const cinemaVideoSkills = [
   {
     id: 'video.shoot.hero', name: 'Shoot cinematic hero video focused on a building/object', cat: 'video', anyAct: true,
     acts: ['record', 'capture', 'create', 'make', 'take', 'shoot'],
-    summary: 'Full Director + Colorist + Editor hero showcase: shoots a 3-beat cinematic sequence (low push-in → sculpted 115° arc → crane reveal) focused on a building with optional lighting, raycast sightline avoidance, color LUT, speed ramp, and lower-third title.',
+    summary: 'Full Director + Colorist + Editor hero showcase: shoots a 3-beat cinematic sequence (low push-in → sculpted 115° arc → crane reveal) focused on a building with optional lighting, raycast sightline avoidance, DoF bokeh, photoreal supersampling, color LUT, speed ramp, and lower-third title.',
     params: [
       { name: 'duration', type: 'number', label: 'Duration (sec)', def: 9 },
       { name: 'resolution', type: 'choice', options: ['720p', '1080p', '1440p', '4k'], def: '720p', label: 'Resolution' },
@@ -1233,7 +1341,7 @@ export const cinemaVideoSkills = [
       const wantsVideo = /\b(video|clip|footage|film|record|shoot|movie|reel|showcase)\b/.test(t)
         || ['record', 'capture'].includes(frame.act) && /\b(video|cinema|cinematic|hero|showcase)\b/.test(t);
       if (!wantsVideo) return null;
-      if (/\b(reshoot|re-shoot|orbit|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|street drive|road chase|drive[- ]?by|multicam|views|storyboard)\b/.test(t)) return null;
+      if (/\b(reshoot|re-shoot|orbit|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|street drive|road chase|drive[- ]?by|multicam|views|storyboard|trailer|commercial|promo|hero montage|rack[- ]?focus|focus pull)\b/.test(t)) return null;
       const isCinemaOrHero = /\b(cinematic|hero|showcase|feature|featuring|focus on|focusing on|about|highlight|main building|star of)\b/.test(whole)
         || /\b(?:take|shoot|record|make|create)\s+(?:a|an)\s+(?:\w+\s+)*video\b/.test(t);
       if (!isCinemaOrHero) return null;
@@ -1274,14 +1382,20 @@ export const cinemaVideoSkills = [
           titleText,
           speedCurve,
           autoPolish: wantsAutoPolish,
+          dof: sp.dof,
+          fstop: sp.fstop || 2.8,
+          focusDistStart: sp.focusDistStart,
+          focusDistEnd: sp.focusDistEnd,
+          samplesPerFrame: sp.samplesPerFrame || 1,
+          quality: sp.quality || 'standard',
         },
         sure: true,
-        why: `Shoot a 3-beat cinematic hero video${hero.label ? ` starring ${hero.label}` : ''}${wantsAutoPolish ? ' + Video Editor polish' : ''}.`,
+        why: `Shoot a 3-beat cinematic hero video${hero.label ? ` starring ${hero.label}` : ''}${sp.samplesPerFrame > 1 ? ` (${sp.samplesPerFrame}× photoreal)` : ''}${wantsAutoPolish ? ' + Video Editor polish' : ''}.`,
       };
     },
     absorb(frame, args, ctx) {
       const t = lower(frame.text);
-      if (!/\b(hero|star|subject|focus|focused|focusing|feature|building|tower|house|villa|plaza|vignette|grain|glow|title|grade|lut|teal|golden|night|slow|speed)\b/.test(t)) return null;
+      if (!/\b(hero|star|subject|focus|focused|focusing|feature|building|tower|house|villa|plaza|vignette|grain|glow|title|grade|lut|teal|golden|night|slow|speed|photoreal|samples|bokeh|dof)\b/.test(t)) return null;
       const hero = resolveHeroTargets(frame, ctx);
       const sp = parseSpecifiers(frame.text);
       const lut = parseColorLook(frame.text) || args.lut;
@@ -1293,7 +1407,13 @@ export const cinemaVideoSkills = [
       const speedCurve = /\b(speed ramp|slow[- ]?mo(?:tion)?)\b/.test(t) ? 'heroSlowMo' : args.speedCurve;
       const autoPolish = !!(args.autoPolish || lut || effects.length || titleText || speedCurve);
       return {
-        args: { ...args, ...(hero.ids.length ? { targetIds: hero.ids, heroLabel: hero.label } : {}), lut, effects, titleText, speedCurve, autoPolish },
+        args: {
+          ...args,
+          ...(hero.ids.length ? { targetIds: hero.ids, heroLabel: hero.label } : {}),
+          lut, effects, titleText, speedCurve, autoPolish,
+          ...(sp.samplesPerFrame > 1 ? { samplesPerFrame: sp.samplesPerFrame, quality: sp.quality } : {}),
+          ...(sp.dof ? { dof: true, fstop: sp.fstop || args.fstop || 2.8 } : {}),
+        },
         why: hero.label ? `Hero focus: ${hero.label}` : 'Updated hero polish spec.',
       };
     },
@@ -1312,6 +1432,12 @@ export const cinemaVideoSkills = [
         targetIds: args.targetIds || [],
         heroLabel: args.heroLabel || '',
         timeOfDay: args.timeOfDay || null,
+        dof: !!args.dof,
+        fstop: args.fstop || 2.8,
+        focusDistStart: args.focusDistStart ?? null,
+        focusDistEnd: args.focusDistEnd ?? null,
+        samplesPerFrame: args.samplesPerFrame || 1,
+        quality: args.quality || 'standard',
         postPipeline: args.autoPolish ? {
           lut: args.lut,
           effects: args.effects || [],
@@ -1320,6 +1446,254 @@ export const cinemaVideoSkills = [
           speedCurve: args.speedCurve || null,
         } : null,
       });
+    },
+  },
+
+  {
+    id: 'video.shoot.trailer', name: 'Shoot & edit multi-cut commercial trailer', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'take', 'shoot', 'edit', 'produce'],
+    summary: 'Full Director + Cinematographer + Editor pipeline: shoots 4 contrasting camera cuts around the hero building (Wide Aerial 24mm, Low Push-In 35mm, Telephoto 85mm Bokeh f/1.8 Rack Focus, Ascending Crane 28mm), assembles them in Video Editor with dissolves, color LUT, vignette & lower-third title, renders deterministically, and stages ONE finished trailer in chat for approval.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const whole = Array.isArray(ctx?.clauses) && ctx.clauses.length ? lower(ctx.clauses.map(c => c.text).join(' ')) : t;
+      if (!/\b(trailer|commercial|promo|promotional|hero montage|multi[- ]?cut|reel)\b/.test(t)) return null;
+      if (/\b(video|clip|reel|trailer|commercial|promo|montage|shoot|make|create|record|produce|cut)\b/.test(whole) === false) return null;
+      const sp = parseSpecifiers(whole);
+      const hero = resolveHeroTargets(frame, ctx);
+      const lut = parseColorLook(whole) || 'tealOrange';
+      const azim = /\bnorth\b/.test(whole) ? 0 : /\beast\b/.test(whole) ? 90 : /\bsouth\b/.test(whole) ? 180 : /\bwest\b/.test(whole) ? 270 : 20;
+      const timeOfDay = /\b(golden\s*hour|sunset|dusk)\b/.test(whole) ? 'golden'
+        : /\b(night|midnight)\b/.test(whole) ? 'night'
+          : /\b(dawn|sunrise)\b/.test(whole) ? 'dawn'
+            : /\bday\b/.test(whole) ? 'day'
+              : null;
+      return {
+        score: 2.34,
+        args: {
+          duration: sp.duration || 12,
+          resolution: sp.res || '720p',
+          aspect: sp.aspect || '16:9',
+          fps: sp.fps || 30,
+          fstop: sp.fstop || 1.8,
+          azimuthDeg: azim,
+          targetIds: hero.ids,
+          heroLabel: hero.label,
+          lut,
+          timeOfDay,
+          titleText: sp.named || hero.label || 'Architectural Showcase',
+          samplesPerFrame: sp.samplesPerFrame || 1,
+          quality: sp.quality || 'standard',
+        },
+        sure: true,
+        why: `Shoot & edit 4-cut commercial trailer${hero.label ? ` for ${hero.label}` : ''}.`,
+      };
+    },
+    async run(args, ctx) {
+      ensure3DTab();
+      const ve = editorOf(ctx);
+      if (!ve?.assembleSequence || !ve?.renderTimelineBlob || !ve?.importBlob) {
+        return { ok: false, text: 'Video Editor is not ready for multi-cut trailer assembly.' };
+      }
+      if (args.timeOfDay) applyAtmosphereBeforeShoot(args.timeOfDay);
+      const metrics = metricsForTargets(ctx, args.targetIds || []);
+      const aspRatio = (CINEMA_ASPECTS[args.aspect || '16:9'] || CINEMA_ASPECTS['16:9']).ratio;
+      const beats = planTrailerShots(metrics, {
+        totalDuration: Number(args.duration) || 12,
+        azimuthDeg: args.azimuthDeg ?? 20,
+        aspect: aspRatio,
+        fstop: args.fstop || 1.8,
+        heroLabel: args.heroLabel || '',
+      });
+
+      const recordedAssets = [];
+      let totalAdjusted = 0;
+      const { width, height } = resolutionFor(args.resolution || '720p', args.aspect || '16:9');
+      const effFps = Math.max(12, Math.min(60, Number(args.fps) || 30));
+
+      for (let i = 0; i < beats.length; i++) {
+        const beat = beats[i];
+        const { out, occ } = await recordTrajectoryRaw(ctx, {
+          label: beat.name,
+          pathPlan: beat.pathPlan,
+          resolution: args.resolution || '720p',
+          aspect: args.aspect || '16:9',
+          fps: effFps,
+          dof: !!beat.dof,
+          fstop: beat.fstop || 1.8,
+          focusDistStart: beat.focusDistStart ?? null,
+          focusDistEnd: beat.focusDistEnd ?? null,
+          samplesPerFrame: args.samplesPerFrame || 1,
+          quality: args.quality || 'standard',
+          heroIds: args.targetIds || [],
+          progressPrefix: `Cut ${i + 1}/${beats.length}: ${beat.name}`,
+        });
+        totalAdjusted += occ.adjustedCount || 0;
+        const asset = await ve.importBlob({
+          name: `${args.heroLabel ? args.heroLabel + ' · ' : ''}${beat.name}`,
+          kind: 'video',
+          mime: out.mime || 'video/webm',
+          width: out.width || width,
+          height: out.height || height,
+          fps: out.fps || effFps,
+          duration: out.duration || beat.duration,
+          blob: out.blob,
+          source: 'trailer-cut',
+        });
+        recordedAssets.push({
+          asset,
+          beat,
+          duration: out.duration || beat.duration,
+        });
+      }
+
+      const tlName = args.heroLabel ? `${args.heroLabel} Trailer` : 'Commercial Trailer';
+      ve.assembleSequence({
+        name: tlName,
+        width,
+        height,
+        fps: effFps,
+        lut: args.lut || 'tealOrange',
+        titleText: args.titleText || args.heroLabel || 'Architectural Showcase',
+        titleSubtitle: '4-Cut Commercial Showcase',
+        clips: recordedAssets.map((r, idx) => ({
+          mediaId: r.asset?.id,
+          asset: r.asset,
+          name: r.beat.name,
+          duration: r.duration,
+          transitionIn: r.beat.transitionIn,
+          transitionOut: r.beat.transitionOut,
+          effects: idx === recordedAssets.length - 1 ? [{ id: 'fx_vignette', name: 'Cinema Vignette' }] : [],
+        })),
+      });
+
+      const shootSpec = {
+        kind: 'trailer',
+        duration: Number(args.duration) || 12,
+        resolution: args.resolution || '720p',
+        aspect: args.aspect || '16:9',
+        fps: effFps,
+        targetIds: args.targetIds || [],
+        heroLabel: args.heroLabel || '',
+        lut: args.lut || 'tealOrange',
+        timeOfDay: args.timeOfDay || null,
+        samplesPerFrame: args.samplesPerFrame || 1,
+        quality: args.quality || 'standard',
+      };
+
+      const gradeLabel = COLOR_GRADE_RECIPES[args.lut]?.label || args.lut || 'Teal & Orange';
+      const changes = [
+        ...beats.map((b, idx) => ({ what: `Cut ${idx + 1}`, from: '—', to: `${b.name} (${b.duration.toFixed(1)}s)` })),
+        { what: 'Edit & Grade', from: '4 raw cuts', to: `${gradeLabel} LUT · Cross Dissolve & Dip-to-Black · Title "${shootSpec.heroLabel || 'Showcase'}"` },
+      ];
+      const note = `Assembled 4-cut commercial trailer${args.heroLabel ? ` starring "${args.heroLabel}"` : ''}${totalAdjusted > 0 ? ` (${totalAdjusted} occluded waypoints steered clear)` : ''}.`;
+      return renderEditorAndStage(ctx, ve, tlName, note, changes, shootSpec);
+    },
+  },
+
+  {
+    id: 'video.shoot.rackfocus', name: 'Shoot optical depth-of-field rack focus video', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'take', 'shoot'],
+    summary: 'Shoots a telephoto shallow-depth-of-field (bokeh) video with smooth frame-by-frame rack focus pull from foreground to hero building.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      const whole = Array.isArray(ctx?.clauses) && ctx.clauses.length ? lower(ctx.clauses.map(c => c.text).join(' ')) : t;
+      if (!/\b(rack[- ]?focus|focus pull|pull focus|bokeh video|bokeh shot|shallow focus|shallow dof)\b/.test(t)) return null;
+      const sp = parseSpecifiers(whole);
+      const hero = resolveHeroTargets(frame, ctx);
+      const azim = /\bnorth\b/.test(whole) ? 0 : /\beast\b/.test(whole) ? 90 : /\bsouth\b/.test(whole) ? 180 : /\bwest\b/.test(whole) ? 270 : 18;
+      return {
+        score: 2.32,
+        args: {
+          duration: sp.duration || 6,
+          resolution: sp.res || '720p',
+          aspect: sp.aspect || '16:9',
+          fps: sp.fps || 30,
+          focal: sp.focal || 85,
+          fstop: sp.fstop || 1.8,
+          focusDistStart: sp.focusDistStart,
+          focusDistEnd: sp.focusDistEnd,
+          azimuthDeg: azim,
+          camera: sp.camRef,
+          targetIds: hero.ids,
+          heroLabel: hero.label,
+          samplesPerFrame: sp.samplesPerFrame || 1,
+          quality: sp.quality || 'standard',
+        },
+        sure: true,
+        why: `Shoot shallow DoF f/${sp.fstop || 1.8} rack focus${sp.focusDistStart != null ? ` (${sp.focusDistStart}m → ${sp.focusDistEnd}m)` : ''}.`,
+      };
+    },
+    async run(args, ctx) {
+      return executeShootSpec(ctx, {
+        kind: 'rackFocus',
+        duration: Number(args.duration) || 6,
+        resolution: args.resolution || '720p',
+        aspect: args.aspect || '16:9',
+        fps: args.fps || 30,
+        focal: args.focal || 85,
+        dof: true,
+        fstop: args.fstop || 1.8,
+        focusDistStart: args.focusDistStart ?? null,
+        focusDistEnd: args.focusDistEnd ?? null,
+        azimuthDeg: args.azimuthDeg ?? 18,
+        camName: args.camera || null,
+        targetIds: args.targetIds || [],
+        heroLabel: args.heroLabel || '',
+        samplesPerFrame: args.samplesPerFrame || 1,
+        quality: args.quality || 'standard',
+      });
+    },
+  },
+
+  {
+    id: 'video.bind.building', name: 'Bind showcase video to a building for HTML Export', cat: 'video', anyAct: true,
+    acts: ['bind', 'attach', 'link', 'assign', 'connect', 'set'],
+    summary: 'Binds a saved Content Video (or current draft video) to a specific 3D building so clicking that building in exported HTML reveals its Watch Video button.',
+    match(frame, ctx) {
+      const t = lower(frame.text);
+      if (!/\b(bind|attach|link|connect|assign)\b/.test(t)) return null;
+      if (!/\b(video|clip|trailer|showcase|reel)\b/.test(t)) return null;
+      const hero = resolveHeroTargets(frame, ctx);
+      if (!hero.ids.length && !hero.label) return null;
+      const sp = parseSpecifiers(frame.text);
+      return {
+        score: 2.26,
+        args: { targetIds: hero.ids, heroLabel: hero.label, videoName: sp.named || null },
+        sure: true,
+        why: `Bind video to "${hero.label || hero.ids[0]}" for interactive HTML export.`,
+      };
+    },
+    async run(args, ctx) {
+      const items = ctx?.mockListMedia ? await ctx.mockListMedia('content_videos') : await listMediaItems('content_videos').catch(() => []);
+      const nameNeedle = lower(args.videoName || '');
+      const matched = (nameNeedle && items.find(i => lower(i.name).includes(nameNeedle)))
+        || items[0]
+        || null;
+
+      const pending = ctx?.memory?.own?.pendingVideo;
+      if (pending?.draftId && DRAFT_MAP.has(pending.draftId)) {
+        const d = DRAFT_MAP.get(pending.draftId);
+        d.shootSpec = { ...(d.shootSpec || {}), targetIds: args.targetIds, heroLabel: args.heroLabel };
+        pending.shootSpec = d.shootSpec;
+      }
+
+      if (matched) {
+        const updater = ctx?.mockUpdateMediaMetadata || updateMediaMetadata;
+        await updater(matched.id, { heroTargetIds: args.targetIds, heroLabel: args.heroLabel });
+        return {
+          text: `Bound Content Video "${matched.name}" to building "${args.heroLabel || args.targetIds[0]}". Clicking that building in HTML Export will now show "▶ Watch ${args.heroLabel || matched.name} Video".`,
+          changes: [{ what: 'HTML Video Binding', from: matched.heroLabel || 'Unbound', to: `${matched.name} → ${args.heroLabel || args.targetIds[0]}` }],
+          value: { mediaId: matched.id, heroTargetIds: args.targetIds, heroLabel: args.heroLabel },
+        };
+      }
+
+      if (pending?.draftId) {
+        return {
+          text: `Tagged your current draft "${pending.label}" for "${args.heroLabel || args.targetIds[0]}". Approve it as Content ("save as content") to store it permanently with this building binding for HTML Export.`,
+          changes: [{ what: 'Draft Binding', from: '—', to: `${pending.label} → ${args.heroLabel || args.targetIds[0]}` }],
+        };
+      }
+      return { ok: false, text: 'No saved Content Video or active draft video found yet. Shoot or save a video as Content first, then bind it to a building.' };
     },
   },
 
@@ -1361,14 +1735,14 @@ export const cinemaVideoSkills = [
       if (!spec) return null;
       const t = lower(frame.text);
       const explicitReshoot = /\b(re-?shoot|shoot again|take again|try again|redo shot)\b/.test(t);
-      if (!explicitReshoot && /\b(orbit|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|street drive|drive[- ]?by|multicam|views|storyboard)\b/.test(t)) return null;
+      if (!explicitReshoot && /\b(orbit|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|street drive|drive[- ]?by|multicam|views|storyboard|trailer|commercial|promo|rack[- ]?focus|focus pull|bind|attach)\b/.test(t)) return null;
       if (!explicitReshoot) {
         const nextHero = resolveHeroTargets(frame, ctx);
         if (nextHero.ids.length && spec.targetIds?.length && nextHero.ids[0] !== spec.targetIds[0]) return null;
       }
-      if (/\b(save|export|download|approve|content|loading|system clips?|grade|lut|teal|vignette|grain|trim|split|speed up|slow[- ]?mo)\b/.test(t) && !/\b(re-?shoot|shoot again|try again|from the|angle|closer|farther|further|opposite|east|west|north|south|4k|1080p|sunset|golden|night|dawn|lower|higher)\b/.test(t)) return null;
+      if (/\b(save|export|download|approve|content|loading|system clips?|grade|lut|teal|vignette|grain|trim|split|speed up|slow[- ]?mo)\b/.test(t) && !/\b(re-?shoot|shoot again|try again|from the|angle|closer|farther|further|opposite|east|west|north|south|4k|1080p|photoreal|samples|sunset|golden|night|dawn|lower|higher)\b/.test(t)) return null;
       const wantsReshoot = explicitReshoot
-        || (/\b(shoot|camera|angle|side|closer|farther|further|lower|higher|opposite|east|west|north|south|wider|tighter)\b/.test(t) && !/\b(create|storyboard|list|delete)\b/.test(t));
+        || (/\b(shoot|camera|angle|side|closer|farther|further|lower|higher|opposite|east|west|north|south|wider|tighter|photoreal|samples)\b/.test(t) && !/\b(create|storyboard|list|delete)\b/.test(t));
       if (!wantsReshoot) return null;
 
       const sp = parseSpecifiers(frame.text);
@@ -1392,6 +1766,9 @@ export const cinemaVideoSkills = [
       if (sp.res) patch.resolution = sp.res;
       if (sp.aspect) patch.aspect = sp.aspect;
       if (sp.fps) patch.fps = sp.fps;
+      if (sp.samplesPerFrame > 1) { patch.samplesPerFrame = sp.samplesPerFrame; patch.quality = sp.quality; }
+      if (sp.dof) { patch.dof = true; if (sp.fstop) patch.fstop = sp.fstop; }
+      if (sp.focusDistStart != null && sp.focusDistEnd != null) { patch.focusDistStart = sp.focusDistStart; patch.focusDistEnd = sp.focusDistEnd; }
       if (/\b(golden|sunset)\b/.test(t)) patch.timeOfDay = 'golden';
       else if (/\bnight\b/.test(t)) patch.timeOfDay = 'night';
       else if (/\bdawn|sunrise\b/.test(t)) patch.timeOfDay = 'dawn';
@@ -1869,9 +2246,11 @@ export const cinemaVideoSkills = [
 
       const ve = editorOf(ctx);
       const savedLabels = [];
+      const heroTargetIds = Array.isArray(draft.shootSpec?.targetIds) ? draft.shootSpec.targetIds.map(String).filter(Boolean) : [];
+      const heroLabel = typeof draft.shootSpec?.heroLabel === 'string' ? draft.shootSpec.heroLabel.trim() : '';
       for (const dest of dests) {
         if (ctx?.mockSave) {
-          await ctx.mockSave(dest, draft);
+          await ctx.mockSave(dest, draft, { heroTargetIds, heroLabel });
           savedLabels.push(dest.toUpperCase());
           continue;
         }
@@ -1883,6 +2262,8 @@ export const cinemaVideoSkills = [
             height: draft.height,
             fps: draft.fps,
             duration: draft.duration,
+            heroTargetIds,
+            heroLabel,
           });
         } else if (dest === 'pc') {
           const safe = (draft.label || 'video').replace(/[^a-z0-9_-]+/gi, '_');
@@ -1898,6 +2279,8 @@ export const cinemaVideoSkills = [
             fps: draft.fps || 30,
             duration: draft.duration || 5,
             blob: draft.blob,
+            heroTargetIds,
+            heroLabel,
           });
         }
         if (!draft.savedTargets.includes(dest)) draft.savedTargets.push(dest);
@@ -1906,11 +2289,14 @@ export const cinemaVideoSkills = [
 
       draft.status = `Saved (${savedLabels.join(', ')})`;
       if (ctx?.memory?.own?.pendingVideo) ctx.memory.own.pendingVideo.status = draft.status;
+      const bindNote = dests.includes('content') && (heroTargetIds.length || heroLabel)
+        ? ` Bound to building "${heroLabel || heroTargetIds[0]}" for HTML Export.`
+        : '';
 
       return {
-        text: `Approved & saved "${draft.label}" to: ${savedLabels.join(' + ')}.`,
+        text: `Approved & saved "${draft.label}" to: ${savedLabels.join(' + ')}.${bindNote}`,
         changes: [{ what: 'Saved Video', from: 'Awaiting Approval', to: savedLabels.join(' + ') }],
-        value: { draftId: draft.draftId, savedTo: dests },
+        value: { draftId: draft.draftId, savedTo: dests, heroTargetIds, heroLabel },
       };
     },
   },

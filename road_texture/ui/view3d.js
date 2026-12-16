@@ -2501,7 +2501,15 @@ function draw(){
   fitShadow();
   assignPool();
   if(stars) stars.position.copy(camera.position);                      // as far away as the sky
-  if(dof.enabled){ dof.fStop = DOF.fstop; dof.focus = focusDistance(); }
+  if(dofOverride){
+    dof.enabled=!!dofOverride.enabled;
+    if(gtao) gtao.enabled=!!(dofOverride.enabled||DOF.on);
+    if(dof.enabled){
+      dof.fStop=Math.max(0.7,Number(dofOverride.fstop)||DOF.fstop||2.8);
+      dof.focus=Math.max(0.3,Number(dofOverride.focusDist)||25);
+      if(dofOverride.camera) dof.camera=dofOverride.camera;
+    }
+  }else if(dof.enabled){ dof.fStop = DOF.fstop; dof.focus = focusDistance(); }
   // Simplify far detail (View): heavy meshes drawn as simpler copies while under a pixel apart (heavy-lod.js)
   // Skip objects hidden behind walls (View): heavy meshes the last frames found wholly hidden are left out of this
   // moving frame's view, their shadows kept (occlusion-cull.js); at rest, in captures, exports and photos all is drawn
@@ -6386,9 +6394,77 @@ function releaseObjectsForDecals(){
  hideInfoCard();
  window.syncSceneTransformGizmo?.();
 }
+let dofOverride=null,dofPrevState=null;
+function setDofOverride({enabled=true,fstop=2.8,focusDist=25,camera:cam=null}={}){
+  if(!dof)return false;
+  if(!dofPrevState){
+    dofPrevState={enabled:dof.enabled,gtaoEnabled:gtao?.enabled,fStop:dof.fStop,focus:dof.focus,camera:dof.camera};
+  }
+  dofOverride={enabled:!!enabled,fstop:Math.max(0.7,Number(fstop)||2.8),focusDist:Math.max(0.3,Number(focusDist)||25),camera:cam||camera};
+  dof.enabled=!!enabled;
+  if(gtao)gtao.enabled=!!(enabled||DOF.on);
+  if(dof.enabled){
+    dof.fStop=dofOverride.fstop;
+    dof.focus=dofOverride.focusDist;
+    dof.camera=dofOverride.camera||camera;
+  }
+  accDirty=true;
+  return true;
+}
+function clearDofOverride(){
+  dofOverride=null;
+  if(dofPrevState&&dof){
+    dof.enabled=dofPrevState.enabled;
+    if(gtao&&dofPrevState.gtaoEnabled!==undefined)gtao.enabled=dofPrevState.gtaoEnabled;
+    dof.fStop=dofPrevState.fStop;
+    dof.focus=dofPrevState.focus;
+    dof.camera=dofPrevState.camera||camera;
+  }
+  dofPrevState=null;
+  accDirty=true;
+}
+function renderAccumulatedFrame(samples=4,overrideCam=null){
+  if(!renderer||!composer)return false;
+  const nSamples=Math.max(1,Math.min(16,Math.round(Number(samples)||1)));
+  const cam=overrideCam||camera;
+  if(!cam)return false;
+  const savedPassCams=[];
+  for(const p of (composer.passes||[])){
+    if(p&&'camera' in p&&p.camera&&overrideCam){savedPassCams.push([p,p.camera]);p.camera=cam;}
+  }
+  if(nSamples<=1){
+    try{look?.setSun?.(sun,cam);composer.renderToScreen=true;composer.render();}
+    finally{for(const [p,orig] of savedPassCams)p.camera=orig;}
+    return true;
+  }
+  const size=renderer.getDrawingBufferSize(new THREE.Vector2());
+  const prevSeed=look?.uniforms?.seed?.value;
+  ACC.check(cam,size,true);
+  try{
+    look?.setSun?.(sun,cam);
+    syncLumenPasses?.(false);
+    for(let s=0;s<nSamples;s++){
+      ACC.jitter(cam,size);
+      composer.renderToScreen=false;
+      if(look?.uniforms?.seed)look.uniforms.seed.value=s+1;
+      try{composer.render();}
+      finally{ACC.unjitter(cam);}
+      ACC.add(renderer,composer.readBuffer.texture,size);
+    }
+    composer.renderToScreen=true;
+    ACC.present(renderer);
+  }finally{
+    if(look?.uniforms?.seed&&prevSeed!==undefined)look.uniforms.seed.value=prevSeed;
+    composer.renderToScreen=true;
+    for(const [p,orig] of savedPassCams)p.camera=orig;
+    accDirty=true;
+  }
+  return true;
+}
 // for the interior editor (ui/interior-editor.js): the 3D view's scene, camera and canvas
 window.rta3DView={get scene(){return scene;},get world(){return world;},get camera(){return camera;},get renderer(){return renderer;},get composer(){return composer;},get controls(){return controls;},get renderStudio(){return renderStudio;},get shotsPanel(){return shotsPanel;},cameraPath,recordVideo,flyCamera,
  invalidate(){accDirty=true;occlusion?.sunReset();sunCascades?.redrawAll();},setInterior(cfg){interiorRT?.setConfig(cfg);},
+ setDofOverride,clearDofOverride,renderAccumulatedFrame,
  setPose(pos,target,fov,rollDeg=0){
    if(!camera||!controls)return false;
    if(Array.isArray(pos)&&pos.length>=3)camera.position.set(+pos[0],+pos[1],+pos[2]);
@@ -6398,12 +6474,13 @@ window.rta3DView={get scene(){return scene;},get world(){return world;},get came
    if(Number(rollDeg)){const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd,THREE.MathUtils.degToRad(Number(rollDeg))));}
    controls.update();camera.updateMatrixWorld();accDirty=true;draw();return true;
  },
- async recordPathBlob({shots,seconds=6,width=1280,height=720,fps=30,bitrate=10_000_000,rollFn=null,progress=null,stopped=null}={}){
+ async recordPathBlob({shots,seconds=6,width=1280,height=720,fps=30,bitrate=10_000_000,rollFn=null,progress=null,stopped=null,samplesPerFrame=1,dof:dofOpts=null}={}){
    if(!renderer||!world)throw new Error('Open a 3D scene first.');
    if(CAPTURE.busy)throw new Error('A still or a video is currently capturing.');
    if(photo?.on)stopPhoto();if(floorView)closeFloorView(false);
    const path=cameraPath(THREE,shots,{seconds}),effFps=Math.max(12,Math.min(60,Number(fps)||30)),frames=Math.max(2,Math.round(path.duration*effFps));
    const p0=camera.position.toArray(),t0=controls.target.toArray(),fov0=camera.fov,asp0=camera.aspect;
+   const nSamples=Math.max(1,Math.min(16,Math.round(Number(samplesPerFrame)||1)));
    try{
      const blob=await withRenderSize(width,height,()=>recordVideo({canvas:renderer.domElement,width,height,fps:effFps,frames,bitrate,progress,stopped,
        draw:i=>{
@@ -6412,10 +6489,24 @@ window.rta3DView={get scene(){return scene;},get world(){return world;},get came
          camera.position.copy(p.position);controls.target.copy(p.target);camera.fov=p.fov;camera.updateProjectionMatrix();camera.lookAt(p.target);
          const roll=typeof rollFn==='function'?Number(rollFn(u,sec)||0):0;
          if(roll){const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd,THREE.MathUtils.degToRad(roll)));}
-         camera.updateMatrixWorld();plants?.update(camera);draw();
+         camera.updateMatrixWorld();plants?.update(camera);
+         if(dofOpts&&dofOpts.enabled){
+           const fStart=Number(dofOpts.focusDistStart??dofOpts.focusDist??camera.position.distanceTo(controls.target));
+           const fEnd=Number(dofOpts.focusDistEnd??fStart);
+           const curFocus=Math.max(0.3,fStart+(fEnd-fStart)*u);
+           setDofOverride({enabled:true,fstop:dofOpts.fstop||2.8,focusDist:curFocus,camera});
+         }
+         if(nSamples>1){
+           fitShadow();assignPool();
+           if(stars)stars.position.copy(camera.position);
+           renderAccumulatedFrame(nSamples,camera);
+         }else{
+           draw();
+         }
        }}));
-     return {blob,mime:'video/webm',width,height,fps:effFps,duration:path.duration,frames};
+     return {blob,mime:'video/webm',width,height,fps:effFps,duration:path.duration,frames,samplesPerFrame:nSamples};
    }finally{
+     clearDofOverride();
      camera.position.set(...p0);controls.target.set(...t0);camera.fov=fov0;camera.aspect=asp0;camera.updateProjectionMatrix();controls.update();camera.updateMatrixWorld();draw();
    }
  },

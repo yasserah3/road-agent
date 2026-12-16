@@ -11,6 +11,7 @@ import {
   saveWorkspaceLayout, listWorkspaceLayouts, deleteWorkspaceLayout,
   saveBlobToPc,
 } from './media-store.js';
+import { recordVideo } from './web-video.js';
 
 const LUT_PRESETS = {
   neutral:     { label: 'Neutral',       exposure: 0,    contrast: 1,    saturation: 1,    temp: 0,   tint: 0,  vignette: 0 },
@@ -1193,10 +1194,7 @@ function initVideoEditor() {
     ctx.fillStyle = '#050810';
     ctx.fillRect(0, 0, w, h);
 
-    for (const clip of activeClips) {
-      const trk = tl.videoTracks.find(x => x.id === clip.trackId);
-      if (trk?.muted) continue;
-      const asset = mediaAssets.find(m => m.id === clip.mediaId);
+    function computeClipSourceTime(clip, t) {
       const spd = clip.speed || 1;
       const rel = Math.max(0, t - clip.start);
       let warpedRel = rel * spd;
@@ -1205,11 +1203,21 @@ function initVideoEditor() {
         const wu = u < 0.28 ? 0.38 * (u / 0.28) : u < 0.72 ? 0.38 + 0.24 * ((u - 0.28) / 0.44) : 0.62 + 0.38 * ((u - 0.72) / 0.28);
         warpedRel = wu * clip.duration * spd;
       }
-      const localT = Math.max(0, warpedRel + (clip.trimIn || 0));
+      return Math.max(0, warpedRel + (clip.trimIn || 0));
+    }
+
+    for (const clip of activeClips) {
+      const trk = tl.videoTracks.find(x => x.id === clip.trackId);
+      if (trk?.muted) continue;
+      const asset = mediaAssets.find(m => m.id === clip.mediaId);
+      const spd = clip.speed || 1;
+      const localT = computeClipSourceTime(clip, t);
 
       let alpha = clip.opacity ?? 1;
       if (clip.transitionIn === 'fx_dissolve' && (t - clip.start) < 0.8) alpha *= Math.max(0, (t - clip.start) / 0.8);
       if (clip.transitionOut === 'fx_dissolve' && (clip.start + clip.duration - t) < 0.8) alpha *= Math.max(0, (clip.start + clip.duration - t) / 0.8);
+      if (clip.transitionIn === 'fx_dipblack' && (t - clip.start) < 0.6) alpha *= Math.max(0, (t - clip.start) / 0.6);
+      if (clip.transitionOut === 'fx_dipblack' && (clip.start + clip.duration - t) < 0.6) alpha *= Math.max(0, (clip.start + clip.duration - t) / 0.6);
 
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -3042,7 +3050,117 @@ function initVideoEditor() {
     return g;
   }
 
-  async function renderTimelineToBlob({ timelineId = null, width = null, height = null, fps = null, bitrate = 14_000_000, onProgress = null } = {}) {
+  function computeWarpedClipTime(clip, t) {
+    const spd = clip.speed || 1;
+    const rel = Math.max(0, t - clip.start);
+    let warpedRel = rel * spd;
+    if (clip.speedCurve === 'heroSlowMo' && clip.duration > 0.5) {
+      const u = Math.max(0, Math.min(1, rel / clip.duration));
+      const wu = u < 0.28 ? 0.38 * (u / 0.28) : u < 0.72 ? 0.38 + 0.24 * ((u - 0.28) / 0.44) : 0.62 + 0.38 * ((u - 0.72) / 0.28);
+      warpedRel = wu * clip.duration * spd;
+    }
+    return Math.max(0, warpedRel + (clip.trimIn || 0));
+  }
+
+  async function seekVideoToExact(v, targetSec, timeoutMs = 450) {
+    if (!v) return;
+    const maxT = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, v.duration - 0.03) : targetSec;
+    const clamped = Math.max(0, Math.min(maxT, targetSec));
+    if (Math.abs((v.currentTime || 0) - clamped) < 0.015 && v.readyState >= 2) return;
+    await new Promise(resolve => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; clearTimeout(timer); resolve(); } };
+      const timer = setTimeout(finish, timeoutMs);
+      v.addEventListener('seeked', finish, { once: true });
+      try {
+        if (!v.paused) v.pause();
+        v.currentTime = clamped;
+      } catch {
+        finish();
+      }
+    });
+  }
+
+  async function buildFairlightAudioStream(tl, totalDur) {
+    const mutedAudioTracks = new Set((tl.audioTracks || []).filter(tr => tr.muted).map(tr => tr.id));
+    const audioClips = tl.clips.filter(c => c.kind === 'audio' && !c.muted && !mutedAudioTracks.has(c.trackId));
+    if (!audioClips.length || typeof AudioContext !== 'function') return null;
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const actx = new AudioCtx();
+    const dest = actx.createMediaStreamDestination();
+    const sources = [];
+    const baseTime = actx.currentTime + 0.05;
+
+    for (const c of audioClips) {
+      const asset = mediaAssets.find(m => m.id === c.mediaId);
+      const rawUrl = asset?.blob ? null : asset?.url;
+      if (!asset?.blob && !rawUrl) continue;
+      try {
+        const ab = asset.blob ? await asset.blob.arrayBuffer() : await fetch(rawUrl).then(r => r.arrayBuffer());
+        const decoded = await actx.decodeAudioData(ab.slice(0));
+        const src = actx.createBufferSource();
+        src.buffer = decoded;
+        src.playbackRate.value = Math.max(0.25, Math.min(4, c.speed || 1));
+
+        const a = c.audio || defaultAudio();
+        const trk = (tl.audioTracks || []).find(tr => tr.id === c.trackId);
+        const vol = Math.max(0, Math.min(2, ((a.volume ?? 100) / 100) * ((trk?.volume ?? 100) / 100)));
+
+        const gainNode = actx.createGain();
+        const t0 = baseTime + Math.max(0, c.start || 0);
+        const dur = Math.max(0.05, Math.min(totalDur - (c.start || 0), c.duration || decoded.duration));
+        const fadeIn = Math.min(dur * 0.45, Math.max(0, Number(a.fadeIn) || 0));
+        const fadeOut = Math.min(dur * 0.45, Math.max(0, Number(a.fadeOut) || 0));
+        if (fadeIn > 0.01) {
+          gainNode.gain.setValueAtTime(0.0001, t0);
+          gainNode.gain.linearRampToValueAtTime(vol, t0 + fadeIn);
+        } else {
+          gainNode.gain.setValueAtTime(vol, t0);
+        }
+        if (fadeOut > 0.01) {
+          gainNode.gain.setValueAtTime(vol, Math.max(t0 + fadeIn, t0 + dur - fadeOut));
+          gainNode.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+        }
+
+        const lowEq = actx.createBiquadFilter();
+        lowEq.type = 'lowshelf'; lowEq.frequency.value = 180; lowEq.gain.value = Number(a.eqLow) || 0;
+        const midEq = actx.createBiquadFilter();
+        midEq.type = 'peaking'; midEq.frequency.value = 1000; midEq.gain.value = Number(a.eqMid) || 0;
+        const highEq = actx.createBiquadFilter();
+        highEq.type = 'highshelf'; highEq.frequency.value = 4800; highEq.gain.value = Number(a.eqHigh) || 0;
+
+        let tail = src;
+        tail.connect(lowEq); lowEq.connect(midEq); midEq.connect(highEq);
+        if (typeof actx.createStereoPanner === 'function') {
+          const pan = actx.createStereoPanner();
+          pan.pan.value = Math.max(-1, Math.min(1, (Number(a.pan) || 0) / 100));
+          highEq.connect(pan);
+          pan.connect(gainNode);
+        } else {
+          highEq.connect(gainNode);
+        }
+        gainNode.connect(dest);
+        const trimIn = Math.max(0, c.trimIn || 0);
+        src.start(t0, trimIn, dur * (c.speed || 1));
+        sources.push(src);
+      } catch {}
+    }
+
+    if (!sources.length) {
+      try { await actx.close(); } catch {}
+      return null;
+    }
+    return {
+      stream: dest.stream,
+      cleanup: () => {
+        for (const s of sources) { try { s.stop(); } catch {} }
+        try { actx.close(); } catch {}
+      },
+    };
+  }
+
+  async function renderTimelineToBlob({ timelineId = null, width = null, height = null, fps = null, bitrate = 14_000_000, onProgress = null, deterministic = true } = {}) {
     const tl = (timelineId ? timelines.find(t => t.id === timelineId || t.name === timelineId) : getTL()) || getTL();
     if (!tl) throw new Error('No active timeline.');
     if (playing) togglePlay();
@@ -3050,9 +3168,11 @@ function initVideoEditor() {
     const outFps = Math.max(12, Math.min(60, Number(fps || tl.fps || 30)));
     const outW = Math.min(3840, Math.max(320, Number(width || tl.width || 1280)));
     const outH = Math.min(2160, Math.max(240, Number(height || tl.height || 720)));
+    const totalFrames = Math.max(2, Math.round(totalDur * outFps));
 
     setStatus(`Preparing timeline "${tl.name}" (${outW}×${outH} @ ${outFps}fps, ${totalDur.toFixed(1)}s)…`);
-    const vidClips = tl.clips.filter(c => c.kind === 'video' && !c.muted);
+    const mutedVideoTracks = new Set((tl.videoTracks || []).filter(tr => tr.muted).map(tr => tr.id));
+    const vidClips = tl.clips.filter(c => c.kind === 'video' && !c.muted && !mutedVideoTracks.has(c.trackId));
     const prepPromises = [];
     for (const c of vidClips) {
       const asset = mediaAssets.find(m => m.id === c.mediaId);
@@ -3060,16 +3180,7 @@ function initVideoEditor() {
       if (!v) continue;
       v.muted = true;
       v.pause();
-      const initT = Math.max(0, c.trimIn || 0);
-      prepPromises.push(new Promise(res => {
-        const timer = setTimeout(res, 1200);
-        const onReady = () => { clearTimeout(timer); res(); };
-        if (Math.abs((v.currentTime || 0) - initT) < 0.04 && v.readyState >= 2) { clearTimeout(timer); res(); }
-        else {
-          v.addEventListener('seeked', onReady, { once: true });
-          try { v.currentTime = initT; } catch { clearTimeout(timer); res(); }
-        }
-      }));
+      prepPromises.push(seekVideoToExact(v, Math.max(0, c.trimIn || 0), 1200));
     }
     await Promise.all(prepPromises);
 
@@ -3077,66 +3188,112 @@ function initVideoEditor() {
     recCanvas.width = outW;
     recCanvas.height = outH;
     const rctx = recCanvas.getContext('2d');
-    drawCompositeAtTime(rctx, outW, outH, tl, 0, true);
+    drawCompositeAtTime(rctx, outW, outH, tl, 0, false);
 
-    const stream = recCanvas.captureStream(outFps);
-    const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1.42E01E'];
-    const mime = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate });
-    const chunks = [];
-    recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
-    const donePromise = new Promise(resolve => { recorder.onstop = () => resolve(new Blob(chunks, { type: mime })); });
-    recorder.start(250);
+    const audioMix = await buildFairlightAudioStream(tl, totalDur);
+    const canDeterministic = deterministic && !audioMix && typeof VideoEncoder === 'function' && typeof VideoFrame === 'function';
 
-    const activePlayingVids = new Set();
-    await new Promise(resolve => {
-      const startMs = performance.now();
+    let blob = null;
+    let mime = 'video/webm';
+
+    if (canDeterministic) {
       let lastPct = -1;
-      const tick = now => {
-        const elapsedSec = (now - startMs) / 1000;
-        const t = Math.min(totalDur, elapsedSec);
-        const curActive = new Set();
-        for (const c of vidClips) {
-          const asset = mediaAssets.find(m => m.id === c.mediaId);
-          const v = asset?.videoEl;
-          if (!v) continue;
-          if (t >= c.start && t < c.start + c.duration) {
-            curActive.add(v);
-            const expectedT = Math.max(0, (c.trimIn || 0) + (t - c.start) * (c.speed || 1));
-            v.playbackRate = Math.max(0.25, Math.min(4, c.speed || 1));
-            if (!activePlayingVids.has(v)) {
-              try {
-                if (Math.abs((v.currentTime || 0) - expectedT) > 0.15) v.currentTime = expectedT;
-                v.play().catch(() => {});
-              } catch {}
-              activePlayingVids.add(v);
-            }
+      blob = await recordVideo({
+        canvas: recCanvas,
+        width: outW,
+        height: outH,
+        fps: outFps,
+        frames: totalFrames,
+        bitrate,
+        draw: async i => {
+          const t = totalFrames > 1 ? (i / outFps) : 0;
+          const activeAtT = vidClips.filter(c => t >= c.start && t < c.start + c.duration);
+          if (activeAtT.length) {
+            await Promise.all(activeAtT.map(c => {
+              const asset = mediaAssets.find(m => m.id === c.mediaId);
+              return asset?.videoEl ? seekVideoToExact(asset.videoEl, computeWarpedClipTime(c, t), 350) : null;
+            }));
           }
-        }
-        for (const v of [...activePlayingVids]) {
-          if (!curActive.has(v)) { try { v.pause(); } catch {} activePlayingVids.delete(v); }
-        }
-        drawCompositeAtTime(rctx, outW, outH, tl, t, true);
-        const pct = Math.min(100, Math.round((t / totalDur) * 100));
-        if (pct !== lastPct) {
-          lastPct = pct;
-          onProgress?.(pct / 100, t, totalDur);
-          if (pct % 5 === 0) setStatus(`Rendering "${tl.name}"… ${pct}%`);
-        }
-        if (elapsedSec < totalDur) requestAnimationFrame(tick);
-        else {
-          for (const v of activePlayingVids) { try { v.pause(); } catch {} }
-          activePlayingVids.clear();
-          resolve();
-        }
-      };
-      requestAnimationFrame(tick);
-    });
+          drawCompositeAtTime(rctx, outW, outH, tl, t, false);
+        },
+        progress: (done, total) => {
+          const pct = Math.min(100, Math.round((done / Math.max(1, total)) * 100));
+          if (pct !== lastPct) {
+            lastPct = pct;
+            onProgress?.(pct / 100, (done / outFps), totalDur);
+            if (pct % 5 === 0) setStatus(`Rendering "${tl.name}" (Frame-Exact WebCodecs)… ${pct}%`);
+          }
+        },
+      });
+    } else {
+      const videoStream = recCanvas.captureStream(outFps);
+      const tracks = [...videoStream.getVideoTracks()];
+      if (audioMix?.stream) tracks.push(...audioMix.stream.getAudioTracks());
+      const combinedStream = new MediaStream(tracks);
+      const mimeCandidates = audioMix
+        ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+        : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1.42E01E'];
+      mime = mimeCandidates.find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || 'video/webm';
+      const recorder = new MediaRecorder(combinedStream, { mimeType: mime, videoBitsPerSecond: bitrate });
+      const chunks = [];
+      recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+      const donePromise = new Promise(resolve => { recorder.onstop = () => resolve(new Blob(chunks, { type: mime })); });
+      recorder.start(250);
 
-    recorder.stop();
-    const blob = await donePromise;
-    setStatus(`Rendered "${tl.name}" (${outW}×${outH} @ ${outFps}fps, ${totalDur.toFixed(1)}s) — awaiting user approval to save.`);
-    return { blob, mime, width: outW, height: outH, fps: outFps, duration: totalDur, timelineId: tl.id, timelineName: tl.name };
+      const activePlayingVids = new Set();
+      try {
+        await new Promise(resolve => {
+          const startMs = performance.now();
+          let lastPct = -1;
+          const tick = now => {
+            const elapsedSec = (now - startMs) / 1000;
+            const t = Math.min(totalDur, elapsedSec);
+            const curActive = new Set();
+            for (const c of vidClips) {
+              const asset = mediaAssets.find(m => m.id === c.mediaId);
+              const v = asset?.videoEl;
+              if (!v) continue;
+              if (t >= c.start && t < c.start + c.duration) {
+                curActive.add(v);
+                const expectedT = computeWarpedClipTime(c, t);
+                v.playbackRate = Math.max(0.25, Math.min(4, c.speed || 1));
+                if (!activePlayingVids.has(v)) {
+                  try {
+                    if (Math.abs((v.currentTime || 0) - expectedT) > 0.15) v.currentTime = expectedT;
+                    v.play().catch(() => {});
+                  } catch {}
+                  activePlayingVids.add(v);
+                }
+              }
+            }
+            for (const v of [...activePlayingVids]) {
+              if (!curActive.has(v)) { try { v.pause(); } catch {} activePlayingVids.delete(v); }
+            }
+            drawCompositeAtTime(rctx, outW, outH, tl, t, true);
+            const pct = Math.min(100, Math.round((t / totalDur) * 100));
+            if (pct !== lastPct) {
+              lastPct = pct;
+              onProgress?.(pct / 100, t, totalDur);
+              if (pct % 5 === 0) setStatus(`Rendering "${tl.name}"${audioMix ? ' (+Audio Mix)' : ''}… ${pct}%`);
+            }
+            if (elapsedSec < totalDur) requestAnimationFrame(tick);
+            else {
+              for (const v of activePlayingVids) { try { v.pause(); } catch {} }
+              activePlayingVids.clear();
+              resolve();
+            }
+          };
+          requestAnimationFrame(tick);
+        });
+      } finally {
+        audioMix?.cleanup?.();
+      }
+      recorder.stop();
+      blob = await donePromise;
+    }
+
+    setStatus(`Rendered "${tl.name}" (${outW}×${outH} @ ${outFps}fps, ${totalDur.toFixed(1)}s${canDeterministic ? ' · WebCodecs' : audioMix ? ' · Fairlight Audio' : ''}) — awaiting user approval to save.`);
+    return { blob, mime, width: outW, height: outH, fps: outFps, duration: totalDur, timelineId: tl.id, timelineName: tl.name, deterministic: canDeterministic, hasAudio: !!audioMix };
   }
 
   async function saveRenderedBlob(mode, blob, meta = {}) {
@@ -3147,16 +3304,18 @@ function initVideoEditor() {
     const height = meta.height || 1080;
     const fps = meta.fps || 30;
     const duration = meta.duration || 5;
+    const heroTargetIds = Array.isArray(meta.heroTargetIds) ? meta.heroTargetIds.map(String).filter(Boolean) : [];
+    const heroLabel = typeof meta.heroLabel === 'string' ? meta.heroLabel.trim() : '';
     if (mode === 'loading') {
       const item = await saveMediaItem({ bucket: 'loading_videos', name: label, mime, width, height, fps, duration, blob });
       return { ok: true, mode: 'loading', bucket: 'loading_videos', item };
     }
     if (mode === 'content') {
-      const item = await saveMediaItem({ bucket: 'content_videos', name: label, mime, width, height, fps, duration, blob });
+      const item = await saveMediaItem({ bucket: 'content_videos', name: label, mime, width, height, fps, duration, blob, heroTargetIds, heroLabel });
       return { ok: true, mode: 'content', bucket: 'content_videos', item };
     }
     if (mode === 'system') {
-      const item = await saveMediaItem({ bucket: 'system_clips', name: label, mime, width, height, fps, duration, blob });
+      const item = await saveMediaItem({ bucket: 'system_clips', name: label, mime, width, height, fps, duration, blob, heroTargetIds, heroLabel });
       await syncSystemClips();
       return { ok: true, mode: 'system', bucket: 'system_clips', item };
     }
@@ -3236,7 +3395,7 @@ function initVideoEditor() {
       createTimelineFromClip(a);
       return getTL();
     },
-    assembleSequence: ({ name = 'Architectural Showcase', clips = [], transition = 'fx_dissolve', width = 1280, height = 720, fps = 30, lut = null, titleText = null } = {}) => {
+    assembleSequence: ({ name = 'Architectural Showcase', clips = [], transition = 'fx_dissolve', width = 1280, height = 720, fps = 30, lut = null, titleText = null, titleSubtitle = '' } = {}) => {
       const tl = defaultTimeline(name, { width, height, fps });
       timelines.push(tl);
       activeTimelineId = tl.id;
@@ -3255,13 +3414,13 @@ function initVideoEditor() {
           start: Number(cursor.toFixed(2)), duration: dur, trimIn, speed,
           opacity: 1, posX: 0, posY: 0, scale: 1, rot: 0,
           grade: defaultGrade(), audio: defaultAudioSettings(),
-          effects: [],
+          effects: Array.isArray(item.effects) ? [...item.effects] : [],
           transitionIn: idx > 0 ? (item.transitionIn || transition || '') : (item.transitionIn || ''),
           transitionOut: item.transitionOut || '',
         };
         if (lut && LUT_PRESETS[lut]) applyGradePatchToClip(cl, { lut });
         if (item.grade) applyGradePatchToClip(cl, item.grade);
-        if (idx === 0 && titleText) cl.effects.push({ id: 'fx_title', name: 'Title Overlay', cat: 'title', text: titleText });
+        if (idx === 0 && titleText) cl.effects.push({ id: 'fx_title', name: 'Title Overlay', cat: 'title', text: titleText, subtitle: titleSubtitle });
         tl.clips.push(cl);
         cursor += dur;
       });

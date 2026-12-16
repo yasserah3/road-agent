@@ -8,10 +8,11 @@ import { cinemaVideoSkills, getDraftMap } from '../road_texture/ui/agent/skills/
 import { systemSkills } from '../road_texture/ui/agent/skills/system.js';
 import { conversationSkills } from '../road_texture/ui/agent/skills/conversation.js';
 import { baseVocabulary } from '../road_texture/ui/agent/vocab.js';
+import { applyHtmlExportCustomizations } from '../road_texture/ui/html-export-modal.js';
 
 function createMockKnowledge() {
   const vocab = baseVocabulary();
-  vocab.addText('tower building plaza sky villa camera video clip timeline grade lut teal orange vignette', 3, 'domain');
+  vocab.addText('tower building plaza sky villa camera video clip timeline grade lut teal orange vignette trailer commercial rack focus photoreal samples bind', 3, 'domain');
   const layers = [
     { id: 'layer_tower', name: 'Sky Tower', role: 'building', _agWords: ['sky', 'tower', 'building'] },
     { id: 'layer_villa', name: 'Villa 2', role: 'building', _agWords: ['villa', '2', 'house', 'building'] },
@@ -100,8 +101,9 @@ function createHarness() {
       return mockStudio.getCamera(idOrName);
     },
     exitCameraView() {},
-    async recordCameraSequence({ duration = 4, fps = 30, width = 1280, height = 720, onFrame }) {
+    async recordCameraSequence({ duration = 4, fps = 30, width = 1280, height = 720, samplesPerFrame = 1, dof = null, onFrame }) {
       const c = studioCameras[0] || mockStudio.createCamera();
+      mockStudio.lastRecordedCamSeq = { duration, fps, width, height, samplesPerFrame, dof };
       if (onFrame) onFrame({ index: 0, frames: 2, u: 0.5, elapsedSec: 1, duration, camData: c });
       return { blob: new Blob(['mock-cam-webm'], { type: 'video/webm' }), mime: 'video/webm', width, height, fps, duration };
     },
@@ -111,6 +113,7 @@ function createHarness() {
   const mockView = {
     camera: { position: { toArray: () => [0, 6, 22] }, fov: 45, aspect: 16 / 9, updateProjectionMatrix() {} },
     controls: { target: { toArray: () => [0, 2, 0] } },
+    recordedPaths: [],
     shotsPanel: {
       list: () => savedViews,
       addCurrentView: (name) => {
@@ -123,8 +126,9 @@ function createHarness() {
       mockView.lastPose = { pos, target, fov };
       return true;
     },
-    async recordPathBlob({ shots, seconds = 6, width = 1280, height = 720, fps = 30 }) {
-      mockView.lastRecordedPath = { shots, seconds, width, height, fps };
+    async recordPathBlob({ shots, seconds = 6, width = 1280, height = 720, fps = 30, samplesPerFrame = 1, dof = null }) {
+      mockView.lastRecordedPath = { shots, seconds, width, height, fps, samplesPerFrame, dof };
+      mockView.recordedPaths.push(mockView.lastRecordedPath);
       return { blob: new Blob([`mock-path-${shots.length}`], { type: 'video/webm' }), mime: 'video/webm', width, height, fps, duration: seconds };
     },
   };
@@ -238,8 +242,14 @@ function createHarness() {
     mockView,
     mockEditor,
     mockMetrics: { empty: false, center: [0, 4, 0], size: [26, 12, 22], radius: 18, minY: 0, maxY: 12, obstacles: [] },
-    async mockSave(dest, draft) {
-      saves.push({ dest, draftId: draft.draftId, label: draft.label });
+    async mockSave(dest, draft, extra = {}) {
+      saves.push({
+        dest,
+        draftId: draft.draftId,
+        label: draft.label,
+        heroTargetIds: extra.heroTargetIds || draft.shootSpec?.targetIds || [],
+        heroLabel: extra.heroLabel || draft.shootSpec?.heroLabel || '',
+      });
     },
     pushUndo: (fn, name) => `undo_${name || 'step'}`,
     say: () => {},
@@ -493,4 +503,91 @@ test('one-shot Director+Editor pipeline, road drive-by, and conversational re-sh
   assert.equal(rStreet.steps[0].skill.id, 'video.shoot.street');
   assert.match(rStreet.results[0].video.label, /Sky Tower/);
   assert.equal(h.saves.length, 0);
+});
+
+test('planTrailerShots builds 4 contrasting cinematic cuts with rack focus DoF', () => {
+  const beats = Cine.planTrailerShots({ center: [0, 5, 0], size: [22, 14, 22], radius: 20, minY: 0 }, { totalDuration: 12, heroLabel: 'Sky Tower' });
+  assert.equal(beats.length, 4);
+  assert.equal(beats[0].focal, 24);
+  assert.equal(beats[1].focal, 35);
+  assert.equal(beats[2].focal, 85);
+  assert.equal(beats[2].dof, true);
+  assert.equal(beats[2].fstop, 1.8);
+  assert.ok(beats[2].focusDistEnd > beats[2].focusDistStart, 'Rack focus should sweep near-to-hero');
+  assert.equal(beats[3].focal, 28);
+});
+
+test('video.shoot.trailer assembles 4 cuts into ONE edited video in chat without saving until approved', async () => {
+  const h = createHarness();
+  const r = await h.brain.respond('make a cinematic commercial trailer of Sky Tower', h.ctx);
+  assert.equal(r.steps[0].skill.id, 'video.shoot.trailer');
+  assert.equal(h.ctx.mockView.recordedPaths.length, 4, 'Should shoot 4 separate camera cuts');
+  assert.ok(h.ctx.mockView.recordedPaths[2].dof?.enabled, 'Cut 3 should enable real-time DoF bokeh');
+  const asm = h.editorCalls.find(c => c.fn === 'assembleSequence');
+  assert.ok(asm, 'Should assemble all 4 cuts in Video Editor');
+  assert.equal(asm.opts.clips.length, 4);
+  assert.equal(asm.opts.lut, 'tealOrange');
+  assert.equal(asm.opts.titleText, 'Sky Tower');
+  assert.ok(h.editorCalls.some(c => c.fn === 'renderTimelineBlob'));
+  assert.ok(r.results[0].video?.draftId);
+  assert.equal(h.saves.length, 0, 'Trailer must wait for explicit approval before saving');
+});
+
+test('video.shoot.rackfocus + photoreal mode passes DoF focus sweep and samplesPerFrame', async () => {
+  const h = createHarness();
+  const r = await h.brain.respond('shoot a rack focus video of Sky Tower from 6m to 28m in photoreal quality', h.ctx);
+  assert.equal(r.steps[0].skill.id, 'video.shoot.rackfocus');
+  const rec = h.ctx.mockView.lastRecordedPath;
+  assert.equal(rec.samplesPerFrame, 4);
+  assert.equal(rec.dof.enabled, true);
+  assert.equal(rec.dof.fstop, 1.8);
+  assert.equal(rec.dof.focusDistStart, 6);
+  assert.equal(rec.dof.focusDistEnd, 28);
+  assert.equal(h.saves.length, 0);
+});
+
+test('video.approve.save + video.bind.building + HTML export inject interactive building-bound video player', async () => {
+  const h = createHarness();
+  const metadataUpdates = [];
+  const storedItems = [{ id: 'med_sky_1', name: 'Sky Tower Showcase', bucket: 'content_videos' }];
+  h.ctx.mockListMedia = async () => storedItems;
+  h.ctx.mockUpdateMediaMetadata = async (id, patch) => {
+    metadataUpdates.push({ id, patch });
+    const row = storedItems.find(x => x.id === id);
+    if (row) Object.assign(row, patch);
+    return row;
+  };
+
+  // 1. Shoot hero showcase -> approve for HTML content -> verify heroTargetIds propagated
+  await h.brain.respond('take a cinematic hero video of Sky Tower', h.ctx);
+  const rSave = await h.brain.respond('ok approve and save it as content', h.ctx);
+  assert.equal(rSave.steps[0].skill.id, 'video.approve.save');
+  assert.equal(h.saves.length, 1);
+  assert.equal(h.saves[0].dest, 'content');
+  assert.deepEqual(h.saves[0].heroTargetIds, ['layer_tower']);
+  assert.equal(h.saves[0].heroLabel, 'Sky Tower');
+
+  // 2. Conversational re-binding skill updates media-store metadata
+  const rBind = await h.brain.respond('bind this video to Sky Tower', h.ctx);
+  assert.equal(rBind.steps[0].skill.id, 'video.bind.building');
+  assert.equal(metadataUpdates.length, 1);
+  assert.deepEqual(metadataUpdates[0].patch.heroTargetIds, ['layer_tower']);
+  assert.equal(metadataUpdates[0].patch.heroLabel, 'Sky Tower');
+
+  // 3. Exported HTML injects building selection listener & watch button
+  const exported = await applyHtmlExportCustomizations('<html><head></head><body><div>Scene</div></body></html>', {
+    themeKey: 'glassDark',
+    includeHeroVideos: true,
+    heroVideos: [{
+      id: 'med_sky_1',
+      name: 'Sky Tower Commercial',
+      heroTargetIds: ['layer_tower'],
+      heroLabel: 'Sky Tower',
+      dataUrl: 'data:video/webm;base64,AAAA',
+    }],
+  });
+  assert.ok(exported.includes('window.__RTA_HERO_VIDEOS__='), 'Should pack hero videos into HTML');
+  assert.ok(exported.includes('road-building-selected'), 'Should bind building click/selection event');
+  assert.ok(exported.includes('rtaHeroVidBtn'), 'Should inject floating building Watch Video button');
+  assert.ok(exported.includes('rtaHeroVidModal'), 'Should inject fullscreen hero video player modal');
 });

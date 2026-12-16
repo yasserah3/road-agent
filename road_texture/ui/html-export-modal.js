@@ -333,6 +333,19 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
               </div>
               <div class="hem-preview-btn-box" data-btn-preview></div>
             </div>
+            ${(() => {
+              const linkedHeroVids = contentVids.filter(v => (Array.isArray(v.heroTargetIds) && v.heroTargetIds.length) || v.heroLabel);
+              const countLbl = linkedHeroVids.length
+                ? `${linkedHeroVids.length} building-linked video(s): ${linkedHeroVids.map(v => v.heroLabel || v.name).slice(0, 3).join(', ')}`
+                : 'No building-linked hero videos yet (approve a hero shoot for Content or use agent: "bind video to <building>")';
+              return `<label style="display:flex;align-items:flex-start;gap:9px;cursor:pointer;font-size:12px;padding:7px 10px;border-radius:8px;background:rgba(15,23,42,.68);border:1px solid rgba(148,163,184,.2);margin-top:4px">
+                <input type="checkbox" data-hero-vids-on ${linkedHeroVids.length ? 'checked' : ''} style="accent-color:var(--blue);margin-top:2px;flex-shrink:0">
+                <span>
+                  <span style="display:block;font-weight:600;color:var(--ink,#e2e8f0)">Bind Building Hero Videos to Interactive Selection</span>
+                  <span style="display:block;font-size:11px;color:var(--muted,#94a3b8);margin-top:1px">${countLbl.replace(/</g, '&lt;')}</span>
+                </span>
+              </label>`;
+            })()}
           </div>
 
           <!-- Section 5: Exported Materials (Hierarchical Preset Tree synced with disk folders) -->
@@ -406,6 +419,7 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
     const btnStyleSel = back.querySelector('[data-btn-style]');
     const btnPosSel = back.querySelector('[data-btn-pos]');
     const btnPrev = back.querySelector('[data-btn-preview]');
+    const heroVidsChk = back.querySelector('[data-hero-vids-on]');
 
     const matTreeEl = back.querySelector('[data-mat-tree]');
     const matCountEl = back.querySelector('[data-mat-count]');
@@ -702,6 +716,11 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
         buttonLabel: btnLabelInp.value.trim() || '▶ Watch Video',
         buttonStyle: btnStyleSel.value,
         buttonPosition: btnPosSel.value,
+        includeHeroVideos: heroVidsChk ? !!heroVidsChk.checked : true,
+        heroVideos: (heroVidsChk?.checked !== false)
+          ? contentVids.filter(v => (Array.isArray(v.heroTargetIds) && v.heroTargetIds.length) || v.heroLabel)
+              .map(v => ({ id: v.id, name: v.name, heroTargetIds: v.heroTargetIds || [], heroLabel: v.heroLabel || '' }))
+          : [],
         exportedMaterialsPreset: activePreset,
         exportedMaterials: cloneTree(workingTree),
         objectMaterials: objectMatList,
@@ -862,6 +881,82 @@ export async function applyHtmlExportCustomizations(html, opts) {
   if(btn) btn.onclick=function(){ if(mod) mod.style.display='flex'; if(vid) vid.play().catch(function(){}); };
   if(cls) cls.onclick=hide;
   if(vid) vid.onended=hide;
+})();
+</script>`;
+    }
+  }
+
+  // 5. Building-Linked Hero Videos (clicking a building reveals its bound showcase/trailer video button)
+  if (opts.includeHeroVideos !== false && Array.isArray(opts.heroVideos) && opts.heroVideos.length) {
+    const packedHeroes = [];
+    for (const hv of opts.heroVideos) {
+      let dataUrl = hv.dataUrl || '';
+      if (!dataUrl && hv.id) {
+        const item = await getMediaItem(hv.id).catch(() => null);
+        if (item?.blob) dataUrl = await blobToDataUrl(item.blob);
+      }
+      if (!dataUrl) continue;
+      packedHeroes.push({
+        id: hv.id || '',
+        name: hv.name || hv.heroLabel || 'Building Showcase',
+        heroTargetIds: Array.isArray(hv.heroTargetIds) ? hv.heroTargetIds.map(String) : [],
+        heroLabel: hv.heroLabel || '',
+        dataUrl,
+      });
+    }
+    if (packedHeroes.length) {
+      const bStyle = (BUTTON_STYLES[opts.buttonStyle] || BUTTON_STYLES.glassPill).css;
+      extraBody += `
+<button id="rtaHeroVidBtn" type="button" style="display:none;position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:8810;cursor:pointer;font-family:system-ui,sans-serif;${bStyle}"></button>
+<div id="rtaHeroVidModal" style="position:fixed;inset:0;z-index:99998;background:#000;display:none;align-items:center;justify-content:center">
+  <video id="rtaHeroVidEl" controls playsinline style="width:100%;height:100%;object-fit:contain"></video>
+  <button id="rtaHeroVidClose" type="button" style="position:absolute;top:18px;right:20px;padding:8px 16px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(15,23,42,.82);color:#fff;font:600 13px system-ui,sans-serif;cursor:pointer">✕ Return to Scene</button>
+</div>
+<script>
+(function(){
+  var heroes=${JSON.stringify(packedHeroes)};
+  window.__RTA_HERO_VIDEOS__=heroes;
+  var btn=document.getElementById('rtaHeroVidBtn'), mod=document.getElementById('rtaHeroVidModal'), vid=document.getElementById('rtaHeroVidEl'), cls=document.getElementById('rtaHeroVidClose');
+  var activeUrl=null, currentHero=null;
+  var norm=function(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); };
+  var matchHero=function(detail){
+    if(!detail) return null;
+    var ids=[detail.copy_id,detail.object_id,detail.placement_id,detail.id].filter(Boolean).map(String);
+    var dName=norm((detail.properties&&detail.properties.name)||detail.name||detail.building||'');
+    for(var i=0;i<heroes.length;i++){
+      var h=heroes[i];
+      if(h.heroTargetIds && h.heroTargetIds.some(function(tid){ return ids.indexOf(String(tid))!==-1; })) return h;
+      var hl=norm(h.heroLabel);
+      if(hl && dName && (dName.indexOf(hl)!==-1 || hl.indexOf(dName)!==-1)) return h;
+    }
+    return null;
+  };
+  var hideModal=function(){ if(vid){ vid.pause(); vid.currentTime=0; } if(mod) mod.style.display='none'; };
+  window.addEventListener('road-building-selected',function(e){
+    var h=matchHero(e&&e.detail);
+    currentHero=h;
+    if(!btn) return;
+    if(!h){ btn.style.display='none'; return; }
+    var lbl=h.heroLabel||h.name||'Building';
+    btn.textContent='▶ Watch '+lbl+' Video';
+    btn.style.display='inline-flex';
+  });
+  window.addEventListener('road-building-cleared',function(){ currentHero=null; if(btn) btn.style.display='none'; });
+  if(btn) btn.onclick=function(){
+    if(!currentHero||!vid) return;
+    if(activeUrl){ try{ URL.revokeObjectURL(activeUrl); }catch(_e){} activeUrl=null; }
+    try{
+      var parts=currentHero.dataUrl.split(','), mime=(parts[0].match(/:(.*?);/)||[])[1]||'video/webm';
+      var bin=atob(parts[1]), arr=new Uint8Array(bin.length);
+      for(var i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i);
+      activeUrl=URL.createObjectURL(new Blob([arr],{type:mime}));
+      vid.src=activeUrl;
+    }catch(_e){ vid.src=currentHero.dataUrl; }
+    if(mod) mod.style.display='flex';
+    vid.play().catch(function(){});
+  };
+  if(cls) cls.onclick=hideModal;
+  if(vid) vid.onended=hideModal;
 })();
 </script>`;
     }

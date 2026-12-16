@@ -909,3 +909,120 @@ export function planStreetDrivePath({
   }
   return { kind: 'streetDrive', duration, fov, shots };
 }
+
+// Multi-cut 4-beat commercial trailer blueprint around a hero building:
+//   1. Wide 24mm Establishing Aerial Orbit + Lower-Third Title
+//   2. Low-Angle 35mm Dramatic Push-In
+//   3. Telephoto 85mm Shallow DoF Bokeh & Rack Focus Pull
+//   4. Ascending 28mm Crane Finale Reveal
+export function planTrailerShots(metrics = {}, {
+  totalDuration = 12,
+  azimuthDeg = 20,
+  aspect = 16 / 9,
+  sensorWidth = 36,
+  fstop = 1.8,
+  heroLabel = '',
+} = {}) {
+  const center = metrics.center || [0, 3, 0];
+  const size = metrics.size || [20, 10, 20];
+  const radius = Math.max(6, metrics.radius || 18);
+  const minY = metrics.minY ?? 0;
+  const obstacles = metrics.obstacles || [];
+  const beatDur = Math.max(2.0, Number(totalDuration) / 4);
+  const teleDist = Math.max(8, radius * 1.55);
+
+  return [
+    {
+      name: 'Establishing Wide Aerial (24mm)',
+      focal: 24,
+      duration: beatDur,
+      dof: false,
+      transitionIn: 'fx_dipblack',
+      transitionOut: 'fx_dissolve',
+      titleText: heroLabel || 'Architectural Showcase',
+      subtitle: 'Cinematic Commercial Trailer',
+      pathPlan: planOrbitPath({
+        center,
+        radius: radius * 1.95,
+        minY,
+        startAzimDeg: azimuthDeg - 38,
+        sweepDeg: 52,
+        elevationDeg: 26,
+        fov: focalToFovDeg(24, sensorWidth, aspect),
+        duration: beatDur,
+        samples: 14,
+        obstacles,
+      }),
+    },
+    {
+      name: 'Low Hero Push-In (35mm)',
+      focal: 35,
+      duration: beatDur,
+      dof: false,
+      transitionIn: 'fx_dissolve',
+      transitionOut: 'fx_dissolve',
+      pathPlan: planDollyPath({
+        center: [center[0], minY + Math.max(2, size[1] * 0.42), center[2]],
+        radius,
+        minY,
+        move: 'pushIn',
+        azimuthDeg: azimuthDeg + 12,
+        elevationDeg: 8,
+        startDistMul: 1.55,
+        endDistMul: 0.92,
+        fov: focalToFovDeg(35, sensorWidth, aspect),
+        duration: beatDur,
+        samples: 14,
+        obstacles,
+      }),
+    },
+    {
+      name: 'Telephoto Bokeh Rack Focus (85mm f/1.8)',
+      focal: 85,
+      duration: beatDur,
+      dof: true,
+      fstop,
+      focusDistStart: Number((teleDist * 0.48).toFixed(2)),
+      focusDistEnd: Number(teleDist.toFixed(2)),
+      transitionIn: 'fx_dissolve',
+      transitionOut: 'fx_dipblack',
+      pathPlan: planDollyPath({
+        center: [center[0], minY + Math.max(2.5, size[1] * 0.55), center[2]],
+        radius: teleDist / 1.35,
+        minY,
+        move: 'truckRight',
+        azimuthDeg: azimuthDeg - 18,
+        elevationDeg: 11,
+        lateralSpanMul: 0.42,
+        fov: focalToFovDeg(85, sensorWidth, aspect),
+        duration: beatDur,
+        samples: 14,
+        obstacles,
+      }),
+    },
+    {
+      name: 'Ascending Crane Finale (28mm)',
+      focal: 28,
+      duration: beatDur,
+      dof: false,
+      transitionIn: 'fx_dipblack',
+      transitionOut: 'fx_dipblack',
+      pathPlan: planCranePath({
+        center,
+        radius,
+        minY,
+        azimuthDeg: azimuthDeg + 35,
+        direction: 'up',
+        startDistMul: 1.15,
+        endDistMul: 2.15,
+        startHeight: minY + Math.max(2.2, size[1] * 0.25),
+        endHeightMul: 0.92,
+        sweepDeg: 32,
+        fov: focalToFovDeg(28, sensorWidth, aspect),
+        duration: beatDur,
+        samples: 14,
+        obstacles,
+      }),
+    },
+  ];
+}
