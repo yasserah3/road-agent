@@ -190,6 +190,7 @@ class Service:
     def __init__(self,root,mask_get,register,coords_root,coord_register,generate,model,artifact):
         self.root=Path(root);self.mask_get=mask_get;self.register=register;self.coords_root=Path(coords_root);self.coord_register=coord_register;self.generate=generate;self.model=model;self.artifact=artifact
         self.lock=threading.RLock();self.jobs={};self.model_lock=threading.Lock();self.stats={}
+        self.reconcile_all()
 
     @staticmethod
     def _fmt_secs(secs):
@@ -214,13 +215,41 @@ class Service:
     def save(self,doc):
         folder=self.path(doc['id']);folder.mkdir(parents=True,exist_ok=True);tmp=folder/('project.'+uuid.uuid4().hex+'.tmp');tmp.write_text(json.dumps(doc),encoding='utf-8');os.replace(tmp,folder/'project.json')
 
+    @staticmethod
+    def _reconcile_interrupted(doc):
+        dirty=False
+        for p in doc.get('patches') or []:
+            if p.get('state')=='downloading':
+                p['state']='ready' if p.get('mask') else 'pending';dirty=True
+            if p.get('model_state')=='building':
+                p['model_state']='ready' if p.get('model') else 'pending';dirty=True
+        was_running=bool(doc.get('running') or doc.get('download_running') or doc.get('model_running'))
+        if was_running or dirty:
+            doc.update(running=False,download_running=False,model_running=False,eta_s=None)
+            if was_running:doc['stage']='Interrupted. Resume selected patches.'
+            return True
+        return False
+
+    def reconcile_all(self):
+        if not self.root.is_dir():return 0
+        count=0
+        with self.lock:
+            for pfile in self.root.glob('*/project.json'):
+                pid=pfile.parent.name
+                if any(k.startswith(pid+':') for k in self.jobs):continue
+                try:
+                    doc=json.loads(pfile.read_text(encoding='utf-8'))
+                    if self._reconcile_interrupted(doc):self.save(doc);count+=1
+                except (OSError,ValueError):pass
+        return count
+
     def get(self,pid):
         with self.lock:
             path=self.path(pid)/'project.json'
             if not path.exists():raise ValueError('Unknown area project')
             doc=json.loads(path.read_text(encoding='utf-8'))
             job=any(k.startswith(pid+':') for k in self.jobs)
-            if doc.get('running') and not job:doc.update(running=False,download_running=False,model_running=False,stage='Interrupted. Resume selected patches.');self.save(doc)
+            if not job and self._reconcile_interrupted(doc):self.save(doc)
             return doc
 
     def create(self,payload):
@@ -262,11 +291,35 @@ class Service:
 
     def stop(self,pid):
         with self.lock:
+            stopped_any=False
             for key,job in list(self.jobs.items()):
                 if not key.startswith(pid+':'):continue
+                stopped_any=True
+                job['queue'].clear()
                 job['stop'].set()
                 if job.get('child'):CO.cancel(job['child'])
+            if stopped_any:
+                doc=self.get(pid)
+                doc.update(stage='Stopping…',eta_s=None)
+                self.save(doc)
+                return doc
         return self.get(pid)
+
+    def stop_all(self):
+        with self.lock:
+            pids={k.split(':',1)[0] for k in self.jobs}
+            for job in self.jobs.values():
+                job['queue'].clear()
+                job['stop'].set()
+                if job.get('child'):CO.cancel(job['child'])
+            CO.cancel_all()
+            for pid in pids:
+                try:
+                    doc=self.get(pid)
+                    if doc.get('running'):
+                        doc.update(stage='Stopping…',eta_s=None);self.save(doc)
+                except ValueError:pass
+            return len(pids)
 
     def _log(self,pid,message,stage=None,**extra):
         line=str(message or '').strip()
@@ -288,9 +341,10 @@ class Service:
 
     def download(self,pid,patch,doc,stop):
         if patch.get('mask') and self.mask_get(patch['mask']['id']):return patch
+        if stop.is_set():raise InterruptedError('Stopped')
         t_patch=time.perf_counter()
         if doc['kind']=='coords':
-            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True,'method':doc.get('method','original')};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
+            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True,'method':doc.get('method','original')};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register,cancel_event=stop)
             next(j for k,j in self.jobs.items() if k.startswith(pid+':') and j['stop'] is stop)['child']=jid
             seen_log=0;last_stage=None;last_eta_push=0.0
             while not stop.wait(.25):
@@ -488,6 +542,9 @@ def mount(app,service):
 
     @app.post('/api/large-areas/plan')
     def create(payload:dict):return call(service.create,payload)
+
+    @app.post('/api/large-areas/stop-active')
+    def stop_active():return {'stopped':call(service.stop_all)}
 
     @app.get('/api/large-areas/{pid}')
     def state(pid:str):return call(service.get,pid)

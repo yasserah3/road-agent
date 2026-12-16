@@ -243,5 +243,77 @@ class FastModeIntegrationTests(unittest.TestCase):
                 self.assertEqual(captured["method"], "original")
 
 
+class ReloadAndStopTests(unittest.TestCase):
+    def test_interrupted_osm_or_download_state_is_reconciled_on_startup_and_get(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            proj_dir = root / "large" / "abcdef123456"
+            proj_dir.mkdir(parents=True)
+            stale_doc = {
+                "id": "abcdef123456",
+                "kind": "coords",
+                "running": True,
+                "download_running": True,
+                "model_running": False,
+                "stage": "P001-001: loading and rendering OSM road ways from PBF",
+                "eta_s": 42.0,
+                "patches": [
+                    {"id": "P001-001", "state": "downloading", "model_state": "building"},
+                    {"id": "P001-002", "state": "downloading", "mask": {"id": "m1"}, "model_state": "building", "model": "/x.glb"},
+                ],
+            }
+            (proj_dir / "project.json").write_text(json.dumps(stale_doc), encoding="utf-8")
+
+            svc = LA.Service(
+                root / "large",
+                lambda mid: None,
+                lambda *a: {},
+                root / "coords",
+                lambda *a: {},
+                lambda *a: {},
+                lambda *a: {},
+                lambda u: Path(u),
+            )
+            doc = svc.get("abcdef123456")
+            self.assertFalse(doc["running"])
+            self.assertFalse(doc["download_running"])
+            self.assertIsNone(doc["eta_s"])
+            self.assertEqual(doc["stage"], "Interrupted. Resume selected patches.")
+            self.assertEqual(doc["patches"][0]["state"], "pending")
+            self.assertEqual(doc["patches"][0]["model_state"], "pending")
+            self.assertEqual(doc["patches"][1]["state"], "ready")
+            self.assertEqual(doc["patches"][1]["model_state"], "ready")
+
+    def test_stop_all_and_coords_cancel_all(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            svc = LA.Service(
+                root / "large",
+                lambda mid: None,
+                lambda *a: {},
+                root / "coords",
+                lambda *a: {},
+                lambda *a: {},
+                lambda *a: {},
+                lambda u: Path(u),
+            )
+            stop_ev = threading.Event()
+            svc.jobs["abcdef123456:work"] = {"stop": stop_ev, "child": "cjob1", "queue": [{"ids": ["P001-001"]}]}
+            CO._jobs["cjob1"] = {"id": "cjob1", "state": "running", "cancel": False}
+            try:
+                stopped = svc.stop_all()
+                self.assertEqual(stopped, 1)
+                self.assertTrue(stop_ev.is_set())
+                self.assertTrue(CO._jobs["cjob1"]["cancel"])
+                self.assertEqual(svc.jobs["abcdef123456:work"]["queue"], [])
+            finally:
+                CO._jobs.pop("cjob1", None)
+
+            client = TestClient(server.app)
+            r = client.post("/api/large-areas/stop-active")
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("stopped", r.json())
+
+
 if __name__ == "__main__":
     unittest.main()
