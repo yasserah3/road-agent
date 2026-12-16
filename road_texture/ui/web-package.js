@@ -52,24 +52,46 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
   const viewer=window.roadViewer;THREE=viewer.THREE;loader=new THREE.ObjectLoader();
   const scene=viewer.scene;
   for(const key of ['background','environment']){const uuid=environment[key];if(typeof uuid==='string'&&records['textures/'+uuid]){await ensure('textures/'+uuid);scene[key]=textures[uuid];}}
-  let loaded=0;
+  let loaded=0,refreshDirty=false;
+  const hasCached=typeof cached.has==='function';
+  const allCached=hasCached&&manifest.patches.length>0&&manifest.patches.every(p=>cached.has(p));
+  if(allCached){
+   loading.textContent=`Restoring cached scene (${manifest.patches.length} parts)…`;
+   onScreen(loading.textContent,0.1);
+  }
   for(const path of manifest.patches){
-   await visible();
-   loading.textContent=`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;onScreen(loading.textContent,loaded/(manifest.patches.length+manifest.details.length));
+   const isCached=hasCached&&cached.has(path);
+   if(!allCached&&(!isCached||loaded%24===0)){
+    await visible();
+    loading.textContent=isCached?`Restoring cached scene ${loaded+1} / ${manifest.patches.length}…`:`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;
+    onScreen(loading.textContent,loaded/(manifest.patches.length+manifest.details.length));
+   }
    const patch=(await read(path)).value;
    for(const item of patch){
     const visit=async node=>{if(node.geometry)await ensure('geometries/'+node.geometry);for(const uuid of [].concat(node.material||[]))await ensure('materials/'+uuid);for(const child of node.children||[])await visit(child);};await visit(item.object);
     const parent=scene.getObjectByProperty('uuid',item.parent);if(!parent)throw new Error('Missing patch parent '+item.parent);
     parent.add(loader.parseObject(item.object,geometries,materials,textures,loader.parseAnimations(initial.scene.animations||[])));
    }
-   const hasVidLoader=!!document.getElementById('rtaVideoLoader');
-   if(!hasVidLoader)await viewer.refreshObjects();
    loaded++;
-   window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
-   await new Promise(resolve=>setTimeout(resolve,hasVidLoader?28:16));
+   refreshDirty=true;
+   const hasVidLoader=!!document.getElementById('rtaVideoLoader');
+   if(!isCached&&!hasVidLoader&&(loaded%24===0||loaded===manifest.patches.length)){
+    await viewer.refreshObjects();
+    refreshDirty=false;
+   }
+   if(isCached){
+    if(loaded%64===0){
+     onScreen(`Restoring cached scene (${loaded} / ${manifest.patches.length})…`,loaded/(manifest.patches.length+manifest.details.length));
+     await new Promise(resolve=>setTimeout(resolve,0));
+    }
+   }else{
+    window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
+    await new Promise(resolve=>setTimeout(resolve,hasVidLoader?28:4));
+   }
   }
-  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;onScreen(loading.textContent,(manifest.patches.length+i)/(manifest.patches.length+manifest.details.length));await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);if(document.getElementById('rtaVideoLoader'))await new Promise(r=>setTimeout(r,12));}
-  if(manifest.details.length||document.getElementById('rtaVideoLoader'))await viewer.refreshObjects();
+  if(allCached)window.dispatchEvent(new CustomEvent('road-package-progress',{detail:{loaded,total:manifest.patches.length}}));
+  for(let i=0;i<manifest.details.length;i++){const detail=manifest.details[i];loading.textContent=`Loading building details ${i+1} / ${manifest.details.length}…`;onScreen(loading.textContent,(manifest.patches.length+i)/(manifest.patches.length+manifest.details.length));await viewer.mergeDetails(detail.kind,(await read(detail.path)).value);refreshDirty=true;if(document.getElementById('rtaVideoLoader'))await new Promise(r=>setTimeout(r,12));}
+  if(refreshDirty||manifest.details.length||document.getElementById('rtaVideoLoader'))await viewer.refreshObjects();
   const actual=viewer.selection.list().length,expected=manifest.selectableObjects;
   if(expected!=null&&actual!==expected)throw new Error(`Expected ${expected} selectable objects; loaded ${actual}.`);
   const copies=new Set(viewer.selection.list().map(info=>info.copy_id));if(manifest.expectedBuildingCopies.some(id=>!copies.has(id)))throw new Error('Some building copies were not loaded.');
@@ -109,7 +131,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
- const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=24*1048576;
+ const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=96*1048576;
  const resource=async (value,cacheable=true)=>{
   const path='objects/resource-'+serial+++'.js';
   const {header,blocks}=await encodeWebState({format:'road-resource',value});
@@ -117,7 +139,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
   if(cacheEnabled&&cacheable){
    try{
     const text=JSON.stringify({format:'road-resource',value}),size=text.length*2;
-    if(size<=8*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
+    if(size<=16*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
    }catch{}
   }
   return path;

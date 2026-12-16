@@ -194,3 +194,31 @@ test('Single HTML readCachedWebState respects htmlCache: false and auto-caches i
   assert.equal(r1.scene.name, 'Cached Tower');
   assert.equal(r2.scene.name, 'Cached Tower');
 });
+
+test('packageResourceCache exposes has() and web-package fast-batches cached patches into a single refreshObjects', async () => {
+  const manifest = {
+    cacheKey: 'batch-1',
+    cacheEnabled: true,
+    initial: 'objects/init.js',
+    resources: { g1: { kind: 'geometries', path: 'objects/g1.js' } },
+    sizes: { 'objects/p1.js': 40, 'objects/p2.js': 40 },
+  };
+  const fakeIDB = createFakeIndexedDB();
+  const env = { crypto: webcrypto, indexedDB: fakeIDB, location: { origin: 'https://example.com', pathname: '/b.html', protocol: 'https:' } };
+  const doc = { createElement: () => ({ dataset: {} }), querySelector: () => ({ append: () => {} }) };
+
+  const c1 = await packageResourceCache(doc, manifest, options => createHTMLFileCache(options), env);
+  assert.equal(c1.has('objects/p1.js'), false);
+  await c1.read('objects/p1.js', async () => ({ value: [] }));
+  await c1.read('objects/p2.js', async () => ({ value: [] }));
+  await c1.finish();
+
+  const c2 = await packageResourceCache(doc, manifest, options => createHTMLFileCache(options), env);
+  assert.equal(c2.has('objects/p1.js'), true);
+  assert.equal(c2.has('objects/p2.js'), true);
+
+  const webPkg = await readFile(new URL('../road_texture/ui/web-package.js', import.meta.url), 'utf8');
+  assert.match(webPkg, /allCached\s*=\s*hasCached\s*&&\s*manifest\.patches\.length\s*>\s*0\s*&&\s*manifest\.patches\.every/);
+  assert.match(webPkg, /if\(!isCached&&!hasVidLoader&&\(loaded%24===0\|\|loaded===manifest\.patches\.length\)\)/);
+  assert.match(webPkg, /if\(allCached\)\{\s*\n?\s*loading\.textContent=`Restoring cached scene/);
+});

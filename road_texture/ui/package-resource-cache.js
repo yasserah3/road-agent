@@ -38,6 +38,7 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
    else if(idbSaved)label('HTML cache active · '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)');
    else label('Enable folder cache ('+Object.keys(records).length+' records ready)');
   },
-  stats:()=>({hits,records:Object.keys(records).length,bytes,skipped,complete})
+  stats:()=>({hits,records:Object.keys(records).length,bytes,skipped,complete}),
+  has:path=>Object.hasOwn(records,path)
  };
 }
