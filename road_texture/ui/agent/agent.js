@@ -15,6 +15,7 @@ import { templateSkills } from './skills/template.js';
 import { featureSkills } from './skills/features.js';
 import { datasetSkills } from './skills/dataset.js';
 import { spatialSkills } from './skills/spatial.js';
+import { conversationSkills } from './skills/conversation.js';
 import { Brain } from './brain.js';
 import { mountAgent } from './ui.js';
 
@@ -24,7 +25,7 @@ document.head.append(link);
 
 const K = new Knowledge();
 K.THREE = THREE;
-const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...datasetSkills, ...spatialSkills, ...templateSkills, ...featureSkills, ...systemSkills);
+const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...datasetSkills, ...spatialSkills, ...templateSkills, ...featureSkills, ...conversationSkills, ...systemSkills);
 const brain = new Brain({ K, skills });
 let ui = null, starting = null;
 

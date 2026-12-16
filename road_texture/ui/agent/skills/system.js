@@ -13,6 +13,7 @@ import { fmt, plural, thingNamed, controlHas, kelvinHex } from './registry.js';
 import { senseOf } from '../senses.js';
 import { phraseOf } from '../knowledge.js';
 import { readStatement, checkStatement, findLayers, layerSize, colorFamily, toHex, boxGap } from '../conditions.js';
+import { isPersonalChatText } from './conversation.js';
 
 // controls the agent never presses by itself
 const NO_PRESS = '#cleanupBtn, [data-up-go], [data-up-yes]';
@@ -411,6 +412,7 @@ export const systemSkills = [
     summary: 'Answers “is X on?”, “what is the exposure?”, “what time is it?” from the program’s current values.',
     match(frame, ctx) {
       if (frame.kind !== 'question') return null;
+      if (isPersonalChatText(frame.raw || frame.text)) return null;
       if (/\btime\b/.test(frame.text) && /\b(what|which)\b/.test(frame.text)) return { score: 1.4, args: { time: true } };
       // "what does X do?" / "what is X for?" asks for an explanation (help.explain), not the value
       if (/\b(do|does|did|mean|means|meant|purpose|works?)\b|\bfor\s*\??\s*$/.test(frame.text)) return null;
