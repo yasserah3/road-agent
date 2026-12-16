@@ -1057,8 +1057,9 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
         if(st.state === 'queued' || st.state === 'running'){
           if(st.stage && st.stage !== lastStage){
             lastStage = st.stage;
-            log(st.stage, 'proc', 'Coordinates');
-            console.info('[Coordinates stage]', st.stage);
+            const eta = st.left != null ? ` · about ${fmtTime(st.left)} left` : '';
+            log(`${st.stage}${eta}`, 'proc', 'Coordinates');
+            console.info('[Coordinates stage]', `${st.stage}${eta}`);
           }
           coBar(st.done, `${st.stage || 'waiting for the downloader'}${st.done != null ? ` · ${Math.floor(st.done * 100)}%` : ''}${st.left != null ? ` · about ${fmtTime(st.left)} left` : ''}`);
           continue;
@@ -1116,11 +1117,16 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   }
   /* ---- the texture made in the same tiles (app/tiled.py): while Generate texture works, the tiles done
      framed white and the others dimmed; afterwards each tile tells where its asphalt's tone came from */
-  const TEX = { live: null, tiles: null, gid: null, info: null };
+  const TEX = { live: null, tiles: null, gid: null, info: null, lastLog: '' };
   const texHere = () => !!(SAT.key && satAreaKey() === SAT.key);
   window.onJobDetail = d => {
     if(!d || d.kind !== 'texture_tiles') return;
     TEX.live = { phase: d.phase, done: new Set(d.done || []), total: d.total };
+    if(d.last_log && d.last_log !== TEX.lastLog){
+      TEX.lastLog = d.last_log;
+      log(d.last_log, undefined, 'Tiles');
+      console.info('[Tiles]', d.last_log);
+    }
     texCardState(); satDraw();
   };
   function texTilesLog(t){

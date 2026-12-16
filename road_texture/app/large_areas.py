@@ -189,7 +189,23 @@ def write_context(path,image,rect,map_size):
 class Service:
     def __init__(self,root,mask_get,register,coords_root,coord_register,generate,model,artifact):
         self.root=Path(root);self.mask_get=mask_get;self.register=register;self.coords_root=Path(coords_root);self.coord_register=coord_register;self.generate=generate;self.model=model;self.artifact=artifact
-        self.lock=threading.RLock();self.jobs={};self.model_lock=threading.Lock()
+        self.lock=threading.RLock();self.jobs={};self.model_lock=threading.Lock();self.stats={}
+
+    @staticmethod
+    def _fmt_secs(secs):
+        s=max(0,round(float(secs)))
+        if s<60:return f'{s} s'
+        m,sec=divmod(s,60)
+        if m<60:return f'{m} min {sec:02d} s'
+        h,m=divmod(m,60)
+        return f'{h} h {m:02d} min'
+
+    def _progress(self,pid,**fields):
+        with self.lock:
+            doc=self.get(pid)
+            for k,v in fields.items():
+                if v is not None:doc[k]=v
+            self.save(doc)
 
     def path(self,pid):
         if len(pid)!=12 or any(c not in '0123456789abcdef' for c in pid):raise ValueError('Unknown area project')
@@ -234,7 +250,8 @@ class Service:
             task={'ids':ids,'mode':mode,'payload':copy.deepcopy(payload)}
             job=self.jobs.get(key)
             if doc.get(mode+'_running'):raise ValueError('This operation is already queued or running')
-            doc.update(running=True,stage='Queued',error=None,selected=ids,log=[]);doc[mode+'_running']=True
+            doc.update(running=True,stage='Queued',error=None,selected=ids,log=[],done_count=0,total_count=len(ids),done_frac=0.0,avg_s=None,eta_s=None,last_tile_s=None);doc[mode+'_running']=True
+            self.stats[pid]={'total':len(ids),'done':0,'durations':[]}
             if job:
                 # One worker only: a model request runs between map downloads, never alongside one.
                 job['queue'].insert(0,task);self.save(doc);return doc
@@ -249,12 +266,13 @@ class Service:
                 if job.get('child'):CO.cancel(job['child'])
         return self.get(pid)
 
-    def _log(self,pid,message,stage=None):
+    def _log(self,pid,message,stage=None,**extra):
         line=str(message or '').strip()
         if line:print(f'[large-area {pid}] {line}',flush=True)
         with self.lock:
             doc=self.get(pid)
             if stage:doc['stage']=stage
+            for k,v in extra.items():doc[k]=v
             if line:
                 log=doc.setdefault('log',[])
                 if not log or log[-1]!=line:
@@ -268,10 +286,11 @@ class Service:
 
     def download(self,pid,patch,doc,stop):
         if patch.get('mask') and self.mask_get(patch['mask']['id']):return patch
+        t_patch=time.perf_counter()
         if doc['kind']=='coords':
             settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
             next(j for k,j in self.jobs.items() if k.startswith(pid+':') and j['stop'] is stop)['child']=jid
-            seen_log=0;last_stage=None
+            seen_log=0;last_stage=None;last_eta_push=0.0
             while not stop.wait(.25):
                 state=CO.job_state(jid)
                 logs=state.get('log') or []
@@ -279,9 +298,23 @@ class Service:
                     for entry in logs[seen_log:]:self._log(pid,f"{patch['id']}: {entry}")
                     seen_log=len(logs)
                 st_stage=state.get('stage')
-                if st_stage and st_stage!=last_stage:
-                    last_stage=st_stage
-                    self._log(pid,f"{patch['id']}: {st_stage}",stage=f"{patch['id']}: {st_stage}")
+                st_done=float(state.get('done') or 0.0)
+                st_left=state.get('left')
+                now=time.perf_counter()
+                if (st_stage and st_stage!=last_stage) or (now-last_eta_push>=1.5):
+                    st_stats=self.stats.get(pid) or {}
+                    total=max(1,st_stats.get('total',1));done_c=st_stats.get('done',0);durs=st_stats.get('durations') or []
+                    avg_s=sum(durs)/len(durs) if durs else None
+                    rem_after=max(0,total-done_c-1)
+                    eta_s=(st_left or 0.0)+(avg_s*rem_after if avg_s is not None else ((st_left or 0.0)/max(0.05,1.0-st_done)*rem_after if st_left is not None else 0.0)) if (st_left is not None or avg_s is not None) else None
+                    done_frac=round(min(0.999,(done_c+st_done)/total),4)
+                    if st_stage and st_stage!=last_stage:
+                        last_stage=st_stage
+                        eta_txt=f" (~{self._fmt_secs(eta_s)} left)" if eta_s is not None else ""
+                        self._log(pid,f"{patch['id']}: {st_stage}{eta_txt}",stage=f"{patch['id']}: {st_stage}",done_frac=done_frac,eta_s=round(eta_s,1) if eta_s is not None else None)
+                    else:
+                        self._progress(pid,done_frac=done_frac,eta_s=round(eta_s,1) if eta_s is not None else None)
+                    last_eta_push=now
                 if state['state'] in ('queued','running'):continue
                 if state['state']!='done':raise ValueError(state.get('error') or state['state'])
                 result=state['result'];patch.update(mask=result['mask'],area=result['area'],state='ready',preview=f"/api/coords/area/{result['area']['key']}/street")
@@ -298,7 +331,8 @@ class Service:
             im.thumbnail((side,side));im.convert('RGB').save(thumb,quality=80)
         patch['preview']=f'/api/large-areas/{pid}/preview/{patch["id"]}'
         self.patch_update(pid,patch['id'],**{k:patch[k] for k in ('mask','area','state','preview') if k in patch})
-        self._log(pid,f"{patch['id']}: map ready")
+        dt=time.perf_counter()-t_patch
+        self._log(pid,f"{patch['id']}: map ready ({dt:.1f} s)")
         return patch
 
     def run(self,pid,stop):
@@ -308,12 +342,13 @@ class Service:
                 with self.lock:
                     job=self.jobs[key]
                     if not job['queue']:
-                        result=self.get(pid);failed=[p['id'] for p in result['patches'] if p.get('error')];result.update(running=False,download_running=False,model_running=False,stage='Finished with failed patches' if failed else 'Finished',error=', '.join(failed) or None);self.save(result)
+                        result=self.get(pid);failed=[p['id'] for p in result['patches'] if p.get('error')];result.update(running=False,download_running=False,model_running=False,done_frac=1.0,eta_s=0.0,stage='Finished with failed patches' if failed else 'Finished',error=', '.join(failed) or None);self.save(result)
                         self._log(pid,result['stage'])
                         self.jobs.pop(key,None);return
                     task=job['queue'].pop(0);identity=task['ids'].pop(0)
                 if stop.is_set():raise InterruptedError('Stopped')
                 doc=self.get(pid);patch=next(p for p in doc['patches'] if p['id']==identity);mode=task['mode']
+                t_item=time.perf_counter()
                 self._log(pid,f"{identity}: {'building model' if mode=='model' else 'downloading map'}",stage=f"{identity}: {'building model' if mode=='model' else 'downloading map'}")
                 self.patch_update(pid,identity,state='downloading' if not patch.get('mask') else patch.get('state','ready'),error=None)
                 try:
@@ -322,6 +357,14 @@ class Service:
                         with self.model_lock:
                             if stop.is_set():raise InterruptedError('Stopped')
                             self.build(pid,patch,doc,task['payload'],stop)
+                    dt=time.perf_counter()-t_item
+                    st_stats=self.stats.setdefault(pid,{'total':len(doc.get('selected') or [identity]),'done':0,'durations':[]})
+                    st_stats['done']+=1;st_stats['durations'].append(dt)
+                    done_c=st_stats['done'];total_c=max(done_c,st_stats['total']);rem=total_c-done_c
+                    avg_s=sum(st_stats['durations'])/len(st_stats['durations']);eta_s=round(avg_s*rem,1)
+                    done_frac=round(done_c/total_c,4)
+                    rem_txt=f"about {self._fmt_secs(eta_s)} left" if rem else "all selected tiles done"
+                    self._log(pid,f"{identity}: tile {done_c}/{total_c} finished in {dt:.1f} s · avg {avg_s:.1f} s/tile · {rem_txt}",done_count=done_c,total_count=total_c,done_frac=done_frac,avg_s=round(avg_s,2),eta_s=eta_s,last_tile_s=round(dt,2))
                 except InterruptedError:raise
                 except Exception as error:
                     self._log(pid,f"{identity}: failed — {getattr(error,'detail',error)}")
