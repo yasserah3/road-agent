@@ -1355,7 +1355,17 @@ def cancel(jid):
     return False
 
 
-def start(bounds, zoom, settings, root, register, jid=None):
+def cancel_all():
+    """Cancel every queued or running coords job so no orphan OSM/downloader work continues."""
+    n = 0
+    for j in list(_jobs.values()):
+        if j.get("state") in ("queued", "running") and not j.get("cancel"):
+            j["cancel"] = True
+            n += 1
+    return n
+
+
+def start(bounds, zoom, settings, root, register, jid=None, cancel_event=None):
     """
     Starts an area's job in a thread: download (or reuse), crop, alpha, OSM roads,
     previews; register(alpha_path, info) makes the alpha a street mask and returns its
@@ -1368,14 +1378,25 @@ def start(bounds, zoom, settings, root, register, jid=None):
         raise ValueError("set the path of Universal Maps Downloader's downloader.exe first")
     jid = jid or uuid.uuid4().hex[:12]
     job = {"id": jid, "key": area_key(bounds, zoom), "state": "queued", "error": None, "result": None,
-           "log": [], "cancel": False}
+           "log": [], "cancel": False, "cancel_event": cancel_event}
     _jobs[jid] = job
     threading.Thread(target=_run, args=(job, est, dict(settings), Path(root), register), daemon=True).start()
     return jid
 
 
+def _is_cancelled(job):
+    ev = job.get("cancel_event") if job else None
+    return bool(job and (job.get("cancel") or (ev is not None and ev.is_set())))
+
+
 def _run(job, est, settings, root, register):
+    if _is_cancelled(job):
+        job["state"], job["error"] = "cancelled", "stopped"
+        return
     with _lock, prog.job(job["id"], "Coordinates", COORDS_PLAN):
+        if _is_cancelled(job):
+            job["state"], job["error"] = "cancelled", "stopped"
+            return
         job["state"] = "running"
         try:
             job["result"] = build_area(est, settings, root, register, job)
@@ -1402,8 +1423,10 @@ def build_area(est, settings, root, register, job=None):
     bounds, zoom = est["bounds"], est["zoom"]
     key = area_key(bounds, zoom)
     say = lambda s: (job["log"].append(s), prog.note(s), print(f"[coords {key}] {s}", flush=True))
-    cancelled = lambda: bool(job.get("cancel"))
+    cancelled = lambda: _is_cancelled(job)
     def step(stage_key, label):
+        if cancelled():
+            raise Cancelled("stopped")
         prog.stage(stage_key, label)
         say(label)
         return time.perf_counter()
@@ -1524,14 +1547,21 @@ def build_area(est, settings, root, register, job=None):
     roads = []
     t_osm = prog.stage("osm", "the OSM roads of the PBF") or time.perf_counter()
     if index is not None:
+        if cancelled():
+            raise Cancelled("stopped")
         say("loading and rendering OSM road ways from PBF")
         t_osm = time.perf_counter()
         from app.osm import core
         roads = core.query_roads(index, tuple(bounds), include_minor=True)
-        lines = core.render(roads, tuple(bounds), size[0], size[1], line_width=1, transparent=True)
-        osm_lines = np.asarray(lines)[..., 3] > 0
-        over = core.render(roads, tuple(bounds), size[0], size[1], line_width=max(2, int(round(1.0 / mpp))), transparent=True)
-        _write(over, folder / "overlay.png", compress_level=1)
+        if cancelled():
+            raise Cancelled("stopped")
+        if not fast:
+            lines = core.render(roads, tuple(bounds), size[0], size[1], line_width=1, transparent=True)
+            osm_lines = np.asarray(lines)[..., 3] > 0
+            if cancelled():
+                raise Cancelled("stopped")
+            over = core.render(roads, tuple(bounds), size[0], size[1], line_width=max(2, int(round(1.0 / mpp))), transparent=True)
+            _write(over, folder / "overlay.png", compress_level=1)
         _geojson(roads, folder / "roads.geojson")
         area["osm_roads"] = len(roads)
         say(f"{len(roads)} OSM road ways in the area ({time.perf_counter() - t_osm:.2f} s)")

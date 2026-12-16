@@ -5116,8 +5116,16 @@ def _sweep_stale_session_trash_on_start():
         print("session_trash startup sweep:", e)
 
 
+def _stop_background_jobs_on_exit():
+    try:
+        _large_service.stop_all()
+    except Exception as e:
+        print("large_areas shutdown:", e)
+
+
 app.router.add_event_handler("startup", _sweep_stale_session_trash_on_start)
 app.router.add_event_handler("shutdown", _purge_session_trash_on_exit)
+app.router.add_event_handler("shutdown", _stop_background_jobs_on_exit)
 atexit.register(_purge_session_trash_on_exit)
 
 

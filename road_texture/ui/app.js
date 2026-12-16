@@ -1493,6 +1493,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   });
   $('#btnCoords').addEventListener('click', coStart);
   $('#btnCoordsStop').addEventListener('click', () => { if(CO.job) api('/api/coords/cancel/' + CO.job, { method:'POST' }).catch(() => {}); });
+  addEventListener('pagehide', () => { if(CO.job) try{ navigator.sendBeacon?.(API + '/api/coords/cancel/' + CO.job, '{}'); }catch(_){} });
   try{
     const saved = JSON.parse(localStorage.getItem('rta.coords') || '{}');
     CO_FIELDS.forEach(k => { if(saved[k] != null) $('#' + k).value = saved[k]; });
