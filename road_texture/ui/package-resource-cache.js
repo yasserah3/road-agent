@@ -29,6 +29,20 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
   if(!Object.keys(records).length&&manifest.preCache&&typeof env.fetch==='function'&&env.location?.protocol!=='file:'&&typeof cache.unpack==='function'){
    try{setLoadText('Downloading scene bundle…');const resp=await env.fetch(manifest.preCache);if(resp?.ok){setLoadText('Unpacking scene bundle…');const bundle=await readBundle(await cache.unpack(await resp.blob(),key));if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Scene cache loaded ('+Object.keys(records).length+' records)');}}}catch{}
   }
+  if(!Object.keys(records).length&&manifest.preCacheScript&&env.location?.protocol==='file:'&&typeof doc.createElement==='function'&&doc.head?.append&&typeof cache.unpack==='function'){
+   try{
+    setLoadText('Loading local scene cache…');
+    await new Promise((resolve,reject)=>{const s=doc.createElement('script');s.src=manifest.preCacheScript;s.onload=()=>{s.remove?.();resolve();};s.onerror=()=>{s.remove?.();reject(new Error('Missing local cache script'));};doc.head.append(s);});
+    const chunks=env.__roadSceneCache;delete env.__roadSceneCache;
+    if(Array.isArray(chunks)&&chunks.length){
+     setLoadText('Unpacking local scene cache…');
+     const parts=chunks.map(c=>{const bin=(env.atob||atob)(c),arr=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);return arr;});
+     const B=env.Blob||Blob;
+     const bundle=await readBundle(await cache.unpack(new B(parts,{type:'application/octet-stream'}),key));
+     if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Local cache loaded ('+Object.keys(records).length+' records)');}
+    }
+   }catch{}
+  }
  }catch{}
  async function save(){if(!folder||!manifest.cacheKey)return;label('Saving folder cache...');const result=await cache.write(folder,key,{records,bytes});label(result.saved?'Folder cache saved: '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)':'Cache not saved: '+result.reason);}
  async function saveIDB(){

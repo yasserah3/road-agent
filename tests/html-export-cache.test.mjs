@@ -94,12 +94,14 @@ test('buildWebPackage includes pre-built scene-cache.bin (root, non-dotfile, gzi
   assert.equal(zipOn.exportReport.cacheEnabled, true);
   assert.ok(zipOn.exportReport.preCacheRecords > 0);
   assert.ok(filesOn.has('scene-cache.bin'), 'ZIP includes pre-built non-dotfile scene-cache.bin at root');
+  assert.ok(filesOn.has('scene-cache.js'), 'ZIP includes scene-cache.js for local file:// first-open loading');
   assert.equal(filesOn.has('.road-agent-cache-0.bin'), false, 'no hidden dotfile cache in ZIP');
 
   const bootOn = new TextDecoder().decode(filesOn.get('ui/package.js'));
   const manifestOn = JSON.parse(bootOn.slice('window.__roadPackage='.length, bootOn.indexOf(';')));
   assert.equal(manifestOn.cacheEnabled, true);
   assert.equal(manifestOn.preCache, 'scene-cache.bin');
+  assert.equal(manifestOn.preCacheScript, 'scene-cache.js');
 
   // Verify unpacking works with crypto.subtle AND with pure-JS SHA-256 fallback (env.crypto absent)
   const unpacked = await createHTMLFileCache({ env: {} }).unpack(
@@ -119,11 +121,13 @@ test('buildWebPackage includes pre-built scene-cache.bin (root, non-dotfile, gzi
   const filesOff = unzipStore(await zipOff.arrayBuffer());
   assert.equal(zipOff.exportReport.cacheEnabled, false);
   assert.equal(filesOff.has('scene-cache.bin'), false, 'ZIP excludes cache file when disabled');
+  assert.equal(filesOff.has('scene-cache.js'), false, 'ZIP excludes scene-cache.js when disabled');
 
   const bootOff = new TextDecoder().decode(filesOff.get('ui/package.js'));
   const manifestOff = JSON.parse(bootOff.slice('window.__roadPackage='.length, bootOff.indexOf(';')));
   assert.equal(manifestOff.cacheEnabled, false);
   assert.equal(manifestOff.preCache, undefined);
+  assert.equal(manifestOff.preCacheScript, undefined);
 });
 
 test('packageResourceCache loads gzipped scene-cache.bin over HTTP on first open and reuses IndexedDB on reload', async () => {
@@ -236,4 +240,40 @@ test('packageResourceCache exposes has() and web-package fast-batches cached pat
   assert.match(webPkg, /allCached\s*=\s*hasCached\s*&&\s*manifest\.patches\.length\s*>\s*0\s*&&\s*manifest\.patches\.every/);
   assert.match(webPkg, /if\(!isCached&&!hasVidLoader&&\(loaded%24===0\|\|loaded===manifest\.patches\.length\)\)/);
   assert.match(webPkg, /if\(allCached\)\{\s*\n?\s*loading\.textContent=`Restoring cached scene/);
+});
+
+test('packageResourceCache loads scene-cache.js via <script> on first file:// open without fetch()', async () => {
+  const vm = await import('node:vm');
+  const world = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+  world.add(mesh);
+  const state = captureWebScene(THREE, { world, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), controls: { target: new THREE.Vector3() }, renderer: { toneMappingExposure: 1 } });
+  const zip = await buildWebPackage(state, {}, () => {}, { cache: true, name: 'localtest' });
+  const files = unzipStore(await zip.arrayBuffer());
+  const boot = new TextDecoder().decode(files.get('ui/package.js'));
+  const manifest = JSON.parse(boot.slice('window.__roadPackage='.length, boot.indexOf(';')));
+  const scriptSrc = new TextDecoder().decode(files.get('scene-cache.js'));
+
+  const fakeIDB = createFakeIndexedDB();
+  const env = { crypto: webcrypto, indexedDB: fakeIDB, DecompressionStream, Response, Blob, atob, location: { origin: 'null', pathname: '/C:/Downloads/localtest.html', protocol: 'file:' } };
+  const doc = {
+    createElement: () => ({ dataset: {}, remove: () => {} }),
+    querySelector: () => ({ append: () => {} }),
+    head: {
+      append(s) {
+        assert.equal(s.src, 'scene-cache.js');
+        const ctx = { window: env };
+        vm.runInNewContext(scriptSrc, ctx);
+        s.onload();
+      },
+    },
+  };
+
+  let scriptFallbacks = 0;
+  const cache = await packageResourceCache(doc, manifest, options => createHTMLFileCache(options), env);
+  assert.equal(cache.has(manifest.patches[0]), true, 'patch pre-loaded from scene-cache.js on first file:// open');
+  const patchData = await cache.read(manifest.patches[0], async () => { scriptFallbacks++; return {}; });
+  assert.equal(scriptFallbacks, 0);
+  assert.ok(Array.isArray(patchData.value));
+  assert.equal(env.__roadSceneCache, undefined, 'temporary global cleaned up');
 });

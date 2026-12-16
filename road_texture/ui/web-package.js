@@ -163,7 +163,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  manifest.initial=await resource(plan.initial,'high');
  for(const item of [...tierHigh,...tierGeom,...tierImg])tryStageCache(item.path,item.value);
  for(const [path,blob] of files)manifest.sizes[path]=blob.size;
- let preCacheBlob=null,cacheError=null;
+ let preCacheBlob=null,preCacheScriptBlob=null,cacheError=null;
  if(cacheEnabled&&Object.keys(preCacheRecords).length){
   try{
    progress('Compressing scene cache bundle…');
@@ -178,6 +178,20 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
    preCacheBlob=await createHTMLFileCache().pack(payload,'folder-records-v1:'+manifest.cacheKey);
    files.set('scene-cache.bin',preCacheBlob);
    manifest.preCache='scene-cache.bin';
+   if(preCacheBlob.size<=48*1048576){
+    const rawBytes=new Uint8Array(await preCacheBlob.arrayBuffer()),b64Parts=['window.__roadSceneCache=['],chunk=196608;
+    for(let at=0;at<rawBytes.length;at+=chunk){
+     const slice=rawBytes.subarray(at,Math.min(at+chunk,rawBytes.length));
+     let b64;
+     if(typeof slice.toBase64==='function')b64=slice.toBase64();
+     else{let bin='';for(let k=0;k<slice.length;k+=8192)bin+=String.fromCharCode.apply(null,slice.subarray(k,k+8192));b64=btoa(bin);}
+     b64Parts.push((at?',':'')+JSON.stringify(b64));
+    }
+    b64Parts.push('];');
+    preCacheScriptBlob=new Blob(b64Parts,{type:'text/javascript'});
+    files.set('scene-cache.js',preCacheScriptBlob);
+    manifest.preCacheScript='scene-cache.js';
+   }
   }catch(e){
    cacheError=e?.message||String(e);
    console.warn('Scene cache bundle failed:',e);
@@ -196,8 +210,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
  if(typeof options.customizeHtml==='function')html=await options.customizeHtml(html);
  put(name+'.html',html);if(options.mobile)put(name+'-mobile.html',mobileWebHTML(html));
- put('README.txt','Extract the entire ZIP into one folder, then upload all files (including scene-cache.bin, ui/, and objects/) or open '+name+'.html in Chrome or Edge. When hosted over HTTP/HTTPS, visitors download scene-cache.bin in one request on their first visit and reload from browser cache thereafter.'+(options.mobile?mobileReadme(name):''));
- progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects,cacheEnabled,preCacheBytes:preCacheBlob?preCacheBlob.size:0,preCacheRecords:Object.keys(preCacheRecords).length,cacheError};return zip;
+ put('README.txt','Extract the entire ZIP into one folder, then upload all files (including scene-cache.bin, scene-cache.js, ui/, and objects/) or open '+name+'.html in Chrome or Edge. When hosted over HTTP/HTTPS, visitors download scene-cache.bin in one request on their first visit; on local file://, Chrome reads scene-cache.js on first open and reloads from browser cache thereafter.'+(options.mobile?mobileReadme(name):''));
+ progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects,cacheEnabled,preCacheBytes:preCacheBlob?preCacheBlob.size:0,preCacheScriptBytes:preCacheScriptBlob?preCacheScriptBlob.size:0,preCacheRecords:Object.keys(preCacheRecords).length,cacheError};return zip;
 }
 
 // Split a large static mesh into bounded triangle patches before compression.
