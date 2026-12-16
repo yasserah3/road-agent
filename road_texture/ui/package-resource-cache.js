@@ -10,15 +10,24 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
  const button=doc.createElement('button');button.type='button';button.dataset.roadInternal='';button.textContent='Enable folder cache';button.title='Choose this export folder or use automatic browser cache so reloading skips decoding every file.';
  (doc.querySelector('footer')||doc.body).append(button);
  const label=message=>button.textContent=message;
+ const setLoadText=message=>{const t=doc.getElementById?.('loadText');if(t)t.textContent=message;};
+ const readBundle=async data=>{
+  if(data?.records)return {records:data.records,bytes:data.bytes||0};
+  if(data?.recordsGzip&&typeof env.DecompressionStream==='function'&&typeof env.Response==='function'&&typeof env.Blob==='function'){
+   const text=await new env.Response(new env.Blob([data.recordsGzip]).stream().pipeThrough(new env.DecompressionStream('gzip'))).text();
+   return {records:JSON.parse(text),bytes:data.bytes||text.length*2};
+  }
+  return null;
+ };
  const idbOpen=()=>{if(!env.indexedDB)return Promise.resolve(null);return new Promise(resolve=>{try{const r=env.indexedDB.open('road-agent-package-cache-v1',1);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains('packages'))r.result.createObjectStore('packages');};r.onsuccess=()=>resolve(r.result);r.onerror=r.onblocked=()=>resolve(null);}catch{resolve(null);}});};
  const idbGet=async k=>{const db=await idbOpen();if(!db)return null;return new Promise(resolve=>{try{const tx=db.transaction('packages','readonly'),req=tx.objectStore('packages').get(k);let out=null;req.onsuccess=()=>out=req.result||null;req.onerror=()=>resolve(null);tx.oncomplete=()=>{db.close();resolve(out);};tx.onabort=()=>{db.close();resolve(null);};}catch{try{db.close();}catch{}resolve(null);}});};
  const idbPut=async(k,v)=>{const db=await idbOpen();if(!db)return false;return new Promise(resolve=>{try{const tx=db.transaction('packages','readwrite');tx.objectStore('packages').put(v,k);tx.oncomplete=()=>{db.close();resolve(true);};tx.onabort=tx.onerror=()=>{db.close();resolve(false);};}catch{try{db.close();}catch{}resolve(false);}});};
  try{
   folder=await cache.restore(identity);
-  if(folder&&manifest.cacheKey){const saved=await cache.read(folder,key);if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;label('Folder cache loaded');}}
+  if(folder&&manifest.cacheKey){const saved=await readBundle(await cache.read(folder,key));if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;label('Folder cache loaded');}}
   if(!Object.keys(records).length&&env.indexedDB&&manifest.cacheKey){const saved=await idbGet(key);if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;idbLoaded=true;label('HTML cache loaded ('+Object.keys(records).length+' records)');}}
   if(!Object.keys(records).length&&manifest.preCache&&typeof env.fetch==='function'&&env.location?.protocol!=='file:'&&typeof cache.unpack==='function'){
-   try{const resp=await env.fetch(manifest.preCache);if(resp?.ok){const unpacked=await cache.unpack(await resp.blob(),key);if(unpacked?.records){records=Object.assign(Object.create(null),unpacked.records);bytes=unpacked.bytes||0;dirty=true;label('Pre-built cache loaded ('+Object.keys(records).length+' records)');}}}catch{}
+   try{setLoadText('Downloading scene bundle…');const resp=await env.fetch(manifest.preCache);if(resp?.ok){setLoadText('Unpacking scene bundle…');const bundle=await readBundle(await cache.unpack(await resp.blob(),key));if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Scene cache loaded ('+Object.keys(records).length+' records)');}}}catch{}
   }
  }catch{}
  async function save(){if(!folder||!manifest.cacheKey)return;label('Saving folder cache...');const result=await cache.write(folder,key,{records,bytes});label(result.saved?'Folder cache saved: '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)':'Cache not saved: '+result.reason);}

@@ -13,7 +13,7 @@ export function planWebPackage(state){
  const patches=[];let batch=[],triangles=0;
  const flush=()=>{if(batch.length){patches.push(batch);batch=[];triangles=0;}};
  const skeleton=node=>{if(node.type==='SkinnedMesh')throw new Error('Use Single portable HTML for scenes containing skinned animation.');const copy={...node};copy.children=[];for(const child of node.children||[]){
-  if(child.geometry){const g=state.scene.geometries?.find(g=>g.uuid===child.geometry),packed=state.scene.rtaMeshes?.[g?.userData?.rtaMesh],n=(packed?.indices||g?.data?.index?.array?.length||g?.data?.attributes?.position?.array?.length/3||0)/3;if(triangles+n>120000)flush();triangles+=n;batch.push({parent:node.uuid,object:child});if(batch.length>=16)flush();}
+  if(child.geometry){const g=state.scene.geometries?.find(g=>g.uuid===child.geometry),packed=state.scene.rtaMeshes?.[g?.userData?.rtaMesh],n=(packed?.indices||g?.data?.index?.array?.length||g?.data?.attributes?.position?.array?.length/3||0)/3;if(triangles+n>120000)flush();triangles+=n;batch.push({parent:node.uuid,object:child});if(batch.length>=64)flush();}
   else copy.children.push(skeleton(child));
  }return copy;};
  const object=skeleton(state.scene.object);flush();
@@ -124,39 +124,52 @@ export async function zipWebFiles(files,progress=()=>{},{utf8=false}={}){
  return new Blob([...parts,...central,end],{type:'application/zip'});
 }
 
-// options.mobile: <name>-mobile.html beside <name>.html, on the same files; options.name: the project name; options.cache: embed HTML cache support + pre-built .road-agent-cache-0.bin in ZIP
+// options.mobile: <name>-mobile.html beside <name>.html, on the same files; options.name: the project name; options.cache: embed HTML cache support + pre-built ui/scene-cache.bin in ZIP
 export async function buildWebPackage(state,libraries,progress=()=>{},options={}){
  const name=options.name||'road-scene';
  const cacheEnabled=options.cache!==false;
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
- const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=96*1048576;
- const resource=async (value,cacheable=true)=>{
+ const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=128*1048576;
+ const deferredImageCache=[];
+ const tryStageCache=(path,value)=>{
+  if(!cacheEnabled)return;
+  try{
+   const text=JSON.stringify({format:'road-resource',value}),size=text.length*2;
+   if(size<=32*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
+  }catch{}
+ };
+ const resource=async (value,cacheMode='now')=>{
   const path='objects/resource-'+serial+++'.js';
   const {header,blocks}=await encodeWebState({format:'road-resource',value});
   files.set(path,new Blob(['window.__roadResource={header:',JSON.stringify(header),',parts:[',...blocks.flatMap((block,i)=>[(i?',"':'"'),block.slice(block.indexOf('>')+1,block.indexOf('</script>')),'"']),']};'],{type:'text/javascript'}));
-  if(cacheEnabled&&cacheable){
-   try{
-    const text=JSON.stringify({format:'road-resource',value}),size=text.length*2;
-    if(size<=16*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
-   }catch{}
+  if(cacheEnabled){
+   if(cacheMode==='now')tryStageCache(path,value);
+   else if(cacheMode==='defer')deferredImageCache.push({path,value});
   }
   return path;
  };
- const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:16*1048576,cacheMaxTotalBytes:192*1048576,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
- for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value,entry.kind!=='images')};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],true);manifest.resources[entry.id]=record;}
- for(const patch of plan.patches)manifest.patches.push(await resource(patch,true));
- for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},true)});}
- manifest.initial=await resource(plan.initial,false);
+ const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:32*1048576,cacheMaxTotalBytes:256*1048576,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
+ for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const record={kind:entry.kind,path:await resource(entry.value,entry.kind==='images'?'defer':'now')};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],'now');manifest.resources[entry.id]=record;}
+ for(const patch of plan.patches)manifest.patches.push(await resource(patch,'now'));
+ for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},'now')});}
+ manifest.initial=await resource(plan.initial,'now');
+ for(const item of deferredImageCache)tryStageCache(item.path,item.value);
  for(const [path,blob] of files)manifest.sizes[path]=blob.size;
  let preCacheBlob=null;
  if(cacheEnabled&&Object.keys(preCacheRecords).length){
   try{
-   progress('Building HTML cache bundle…');
-   preCacheBlob=await createHTMLFileCache().pack({records:preCacheRecords,bytes:preCacheBytes},'folder-records-v1:'+manifest.cacheKey);
-   files.set('.road-agent-cache-0.bin',preCacheBlob);
-   manifest.preCache='.road-agent-cache-0.bin';
+   progress('Compressing scene cache bundle…');
+   let payload={records:preCacheRecords,bytes:preCacheBytes};
+   if(typeof CompressionStream==='function'&&typeof Response==='function'){
+    const rawJson=JSON.stringify(preCacheRecords);
+    const gzBuf=await new Response(new Blob([rawJson]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    payload={recordsGzip:new Uint8Array(gzBuf),bytes:preCacheBytes};
+   }
+   preCacheBlob=await createHTMLFileCache().pack(payload,'folder-records-v1:'+manifest.cacheKey);
+   files.set('ui/scene-cache.bin',preCacheBlob);
+   manifest.preCache='ui/scene-cache.bin';
   }catch{}
  }
  let html=buildWebHTML({format:state.format,htmlCache:cacheEnabled,scene:{object:{children:[]}}},{});
@@ -172,7 +185,7 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
  if(typeof options.customizeHtml==='function')html=await options.customizeHtml(html);
  put(name+'.html',html);if(options.mobile)put(name+'-mobile.html',mobileWebHTML(html));
- put('README.txt','Extract the entire ZIP into one folder, then open '+name+'.html in a current Chrome or Edge. Keep ui and objects'+(preCacheBlob?', plus .road-agent-cache-0.bin,':'')+' beside the HTML. No server or internet connection is required. Objects load progressively; wait for the loaded patch count before checking the building list.'+(cacheEnabled?' HTML cache is enabled so reloading reuses cached scene assets automatically.':'')+(options.mobile?mobileReadme(name):''));
+ put('README.txt','Extract the entire ZIP into one folder, then upload all files (including ui/scene-cache.bin, ui/, and objects/) or open '+name+'.html in Chrome or Edge. When hosted over HTTP/HTTPS, visitors download ui/scene-cache.bin in one request on their first visit and reload from browser cache thereafter.'+(options.mobile?mobileReadme(name):''));
  progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects,cacheEnabled,preCacheBytes:preCacheBlob?preCacheBlob.size:0,preCacheRecords:Object.keys(preCacheRecords).length};return zip;
 }
 

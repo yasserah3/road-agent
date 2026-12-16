@@ -75,7 +75,7 @@ test('Export UI panel, Export modal, and view3d wire Enable HTML cache option', 
   assert.match(viewJs, /buildWebPackage\([^)]*cache:\s*cacheEnabled/);
 });
 
-test('buildWebPackage includes pre-built .road-agent-cache-0.bin in ZIP when cache enabled and omits when disabled', async () => {
+test('buildWebPackage includes pre-built ui/scene-cache.bin (non-dotfile, gzipped) in ZIP when cache enabled and omits when disabled', async () => {
   const world = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.MeshStandardMaterial({ color: 0x336699 }));
   mesh.userData.road_object = { id: 'b1', copy_id: 'b1_copy', name: 'Test Tower', kind: 'building', scene_role: 'building' };
@@ -93,24 +93,31 @@ test('buildWebPackage includes pre-built .road-agent-cache-0.bin in ZIP when cac
   const filesOn = unzipStore(await zipOn.arrayBuffer());
   assert.equal(zipOn.exportReport.cacheEnabled, true);
   assert.ok(zipOn.exportReport.preCacheRecords > 0);
-  assert.ok(filesOn.has('.road-agent-cache-0.bin'), 'ZIP includes pre-built cache file');
+  assert.ok(filesOn.has('ui/scene-cache.bin'), 'ZIP includes pre-built non-dotfile ui/scene-cache.bin');
+  assert.equal(filesOn.has('.road-agent-cache-0.bin'), false, 'no hidden dotfile cache in ZIP');
 
   const bootOn = new TextDecoder().decode(filesOn.get('ui/package.js'));
   const manifestOn = JSON.parse(bootOn.slice('window.__roadPackage='.length, bootOn.indexOf(';')));
   assert.equal(manifestOn.cacheEnabled, true);
-  assert.equal(manifestOn.preCache, '.road-agent-cache-0.bin');
+  assert.equal(manifestOn.preCache, 'ui/scene-cache.bin');
 
   const unpacked = await createHTMLFileCache({ env: { crypto: webcrypto } }).unpack(
-    new Blob([filesOn.get('.road-agent-cache-0.bin')]),
+    new Blob([filesOn.get('ui/scene-cache.bin')]),
     'folder-records-v1:' + manifestOn.cacheKey
   );
-  assert.ok(Object.keys(unpacked.records).length >= 1);
+  let recordsMap = unpacked.records;
+  if (!recordsMap && unpacked.recordsGzip) {
+    const jsonText = await new Response(new Blob([unpacked.recordsGzip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    recordsMap = JSON.parse(jsonText);
+  }
+  assert.ok(recordsMap && Object.keys(recordsMap).length >= 1);
+  assert.ok(Object.hasOwn(recordsMap, manifestOn.initial), 'initial scene is included in ui/scene-cache.bin');
 
   // 2. Disabled
   const zipOff = await buildWebPackage(structuredClone(state), {}, () => {}, { cache: false, name: 'city' });
   const filesOff = unzipStore(await zipOff.arrayBuffer());
   assert.equal(zipOff.exportReport.cacheEnabled, false);
-  assert.equal(filesOff.has('.road-agent-cache-0.bin'), false, 'ZIP excludes cache file when disabled');
+  assert.equal(filesOff.has('ui/scene-cache.bin'), false, 'ZIP excludes cache file when disabled');
 
   const bootOff = new TextDecoder().decode(filesOff.get('ui/package.js'));
   const manifestOff = JSON.parse(bootOff.slice('window.__roadPackage='.length, bootOff.indexOf(';')));
@@ -118,17 +125,18 @@ test('buildWebPackage includes pre-built .road-agent-cache-0.bin in ZIP when cac
   assert.equal(manifestOff.preCache, undefined);
 });
 
-test('packageResourceCache loads pre-built cache over HTTP on first open and reuses IndexedDB on reload', async () => {
+test('packageResourceCache loads gzipped ui/scene-cache.bin over HTTP on first open and reuses IndexedDB on reload', async () => {
   const htmlCache = createHTMLFileCache({ env: { crypto: webcrypto } });
   const preRecords = { 'objects/resource-1.js': JSON.stringify({ format: 'road-resource', value: { mesh: 'cached-tower' } }) };
-  const preBlob = await htmlCache.pack({ records: preRecords, bytes: 120 }, 'folder-records-v1:zip-key-1');
+  const gzBuf = await new Response(new Blob([JSON.stringify(preRecords)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  const preBlob = await htmlCache.pack({ recordsGzip: new Uint8Array(gzBuf), bytes: 120 }, 'folder-records-v1:zip-key-1');
 
   const manifest = {
     cacheKey: 'zip-key-1',
     cacheEnabled: true,
-    preCache: '.road-agent-cache-0.bin',
-    cacheMaxRecordBytes: 16 * 1048576,
-    cacheMaxTotalBytes: 192 * 1048576,
+    preCache: 'ui/scene-cache.bin',
+    cacheMaxRecordBytes: 32 * 1048576,
+    cacheMaxTotalBytes: 256 * 1048576,
     initial: 'objects/resource-init.js',
     resources: { geom: { kind: 'geometries', path: 'objects/resource-1.js' } },
     sizes: { 'objects/resource-1.js': 120 },
@@ -137,12 +145,15 @@ test('packageResourceCache loads pre-built cache over HTTP on first open and reu
   let fetchCalls = 0, scriptLoads = 0;
   const doc = { createElement: () => ({ dataset: {} }), querySelector: () => ({ append: () => {} }) };
 
-  // First visit over HTTP: fetches .road-agent-cache-0.bin once, avoids loading resource-1.js, saves to IndexedDB
+  // First visit over HTTP: fetches ui/scene-cache.bin once, decompresses, avoids loading resource-1.js, saves to IndexedDB
   const env1 = {
     crypto: webcrypto,
     indexedDB: fakeIDB,
+    DecompressionStream,
+    Response,
+    Blob,
     location: { origin: 'https://example.com', pathname: '/tour/city.html', protocol: 'https:' },
-    fetch: async url => { fetchCalls++; assert.equal(url, '.road-agent-cache-0.bin'); return { ok: true, blob: async () => preBlob }; },
+    fetch: async url => { fetchCalls++; assert.equal(url, 'ui/scene-cache.bin'); return { ok: true, blob: async () => preBlob }; },
   };
   const c1 = await packageResourceCache(doc, manifest, options => createHTMLFileCache(options), env1);
   const val1 = await c1.read('objects/resource-1.js', async () => { scriptLoads++; return {}; });
@@ -151,10 +162,13 @@ test('packageResourceCache loads pre-built cache over HTTP on first open and reu
   assert.equal(scriptLoads, 0);
   assert.equal(val1.value.mesh, 'cached-tower');
 
-  // Second visit: reads directly from IndexedDB without fetching .road-agent-cache-0.bin or loading scripts
+  // Second visit: reads directly from IndexedDB without fetching ui/scene-cache.bin or loading scripts
   const env2 = {
     crypto: webcrypto,
     indexedDB: fakeIDB,
+    DecompressionStream,
+    Response,
+    Blob,
     location: { origin: 'https://example.com', pathname: '/tour/city.html', protocol: 'https:' },
     fetch: async () => { throw new Error('Should not refetch preCache when IndexedDB hit'); },
   };
