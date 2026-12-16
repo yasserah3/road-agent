@@ -387,6 +387,28 @@ body.rta-working #status::before{ content:""; position:absolute; left:0; top:50%
 /* ---------- the Export panel: its own title replaces the old "Web export" heading */
 #rtaExportPanel .web-export-head{ display:none !important; }
 #rtaExportPanel .web-export-section.rta-sub-h:first-of-type{ margin-top:2px !important; }
+#rtaExportPanel .panel-b{ display:flex; flex-direction:column; gap:6px; }
+#rtaExportPanel label:not(.note){ display:block; margin:6px 0 2px; font-size:11.5px; font-weight:600; color:#cbd5e1; }
+#rtaExportPanel details{ padding:6px 9px; border-radius:8px; border:1px solid var(--line); background:rgba(15,23,42,.38); }
+#rtaExportPanel .rta-export-toggles{ display:flex; flex-direction:column; gap:6px; margin:6px 0 4px; }
+#rtaExportPanel .rta-export-toggles label.note{ margin-top:0 !important; }
+#rtaExportPanel #btnExportWeb,#rtaExportPanel #btnExportMobile{ width:100%; }
+#rtaExportPanel .btn-row:has(#btnExportWeb){ margin-top:4px !important; }
+#rtaExportPanel .btn-row:empty{ display:none; }
+/* ---------- checkbox labels inside panels: always full-width stacked toggle rows (never inline) */
+.panel label.note:has(input[type="checkbox"]){
+  display:flex; align-items:flex-start; gap:9px; width:100%; box-sizing:border-box;
+  margin:6px 0 0; padding:7px 9px; border-radius:8px;
+  background:rgba(15,23,42,.5); border:1px solid rgba(148,163,184,.16);
+  color:var(--ink,#e2e8f0); font-size:12px; line-height:1.38; cursor:pointer;
+  transition:background var(--t) var(--ease),border-color var(--t) var(--ease);
+}
+.panel label.note:has(input[type="checkbox"]):hover{
+  background:rgba(30,41,59,.68); border-color:rgba(129,140,248,.45);
+}
+.panel label.note:has(input[type="checkbox"]) input[type="checkbox"]{
+  flex:0 0 auto; margin:1px 0 0; cursor:pointer;
+}
 /* ---------- long lists (objects, plants): folded, only the selected row shows */
 .rta-list-h{ display:flex; align-items:center; gap:8px; width:100%; min-height:28px; margin:8px 0 2px; padding:4px 24px 4px 0; position:relative;
   background:none; border:none; cursor:pointer; color:var(--ink); font:600 13px/1.2 'IBM Plex Sans',Inter,system-ui,sans-serif; text-align:left; border-radius:6px;

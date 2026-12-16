@@ -293,8 +293,12 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
                 ? loadingVids.map(v => `<option value="${v.id}">${v.name.replace(/</g, '&lt;')} (${v.width}×${v.height})</option>`).join('')
                 : '<option value="">No loading videos saved yet (use Video Edit → Render & Save → Save as Loading Screen)</option>'}
             </select>
-            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;margin-top:4px" title="Caches loaded scene data once so every subsequent open loads fast without waiting, and packs a pre-built cache file inside the Folder ZIP for upload.">
-              <input type="checkbox" data-cache-on ${defaultCacheEnabled ? 'checked' : ''} style="accent-color:var(--blue)"> Enable HTML cache (cache loading once &amp; include in ZIP)
+            <label style="display:flex;align-items:flex-start;gap:9px;cursor:pointer;font-size:12.5px;padding:8px 10px;border-radius:8px;background:rgba(15,23,42,.72);border:1px solid rgba(148,163,184,.2);margin-top:2px" title="Caches loaded scene data once so every subsequent open loads fast without waiting, and packs a pre-built cache file inside the Folder ZIP for upload.">
+              <input type="checkbox" data-cache-on ${defaultCacheEnabled ? 'checked' : ''} style="accent-color:var(--blue);margin-top:2px;flex-shrink:0">
+              <span>
+                <span style="display:block;font-weight:600;color:var(--ink,#e2e8f0)">Enable HTML cache</span>
+                <span style="display:block;font-size:11px;color:var(--muted,#94a3b8);margin-top:1px">Caches scene loading once for fast reopening &amp; bundles cache in the HTML ZIP.</span>
+              </span>
             </label>
           </div>
 
