@@ -663,6 +663,11 @@
               <label>Bottom latitude<input type="number" id="coBottom" step="0.0001" placeholder="24.7178"></label>
             </div>
             <div class="field"><label for="coZoom">Zoom</label><input type="number" id="coZoom" min="15" max="22" step="1" value="20"></div>
+            <div class="field"><label for="coMethod">Method</label>
+              <select id="coMethod">
+                <option value="original">Original method (full pixel detail)</option>
+                <option value="fast">Fast method (Blosm-style vector, seconds per tile)</option>
+              </select></div>
             <div class="field"><label for="coStreets">Streets from</label>
               <select id="coStreets">
                 <option value="16">the street map at zoom 16 (no buildings over them)</option>
@@ -993,6 +998,7 @@
           <div class="field"><label for="meshMode">Mesh</label>
             <select id="meshMode" style="background:var(--field);border:1px solid var(--line);border-radius:4px;padding:5px 8px;width:100%">
               <option value="tiled">Tiled material, sharp up close</option>
+              <option value="vector">Fast vector (Blosm-style roads)</option>
               <option value="quads">Quads, generated image baked on</option>
               <option value="traced">Traced outline, triangles</option>
             </select></div>

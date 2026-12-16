@@ -230,7 +230,7 @@ class Service:
             if not mask:raise ValueError('Load a street mask first')
             doc=plan_alpha(mask,float(payload.get('mpp',.25)))
         doc['active_enabled']=doc['forced'] or bool(payload.get('active_enabled',doc['active_enabled']))
-        doc.update(id=uuid.uuid4().hex[:12],name=str(payload.get('name') or 'Road area')[:100],running=False,stage='Choose patches',created=time.time(),revision=1)
+        doc.update(id=uuid.uuid4().hex[:12],name=str(payload.get('name') or 'Road area')[:100],method='fast' if payload.get('method')=='fast' else 'original',running=False,stage='Choose patches',created=time.time(),revision=1)
         self.save(doc);return doc
 
     def update(self,pid,payload):
@@ -239,6 +239,7 @@ class Service:
             if doc.get('running'):raise ValueError('Stop generation before editing Active Areas')
             if 'active_areas' in payload:doc['active_areas']=clean_active(payload['active_areas'],doc['width_m'],doc['height_m'])
             if 'active_enabled' in payload:doc['active_enabled']=bool(payload['active_enabled']) or doc['forced']
+            if payload.get('method') in ('original','fast'):doc['method']=payload['method']
             doc['revision']+=1;self.save(doc);return doc
 
     def start(self,pid,payload):
@@ -250,6 +251,7 @@ class Service:
             task={'ids':ids,'mode':mode,'payload':copy.deepcopy(payload)}
             job=self.jobs.get(key)
             if doc.get(mode+'_running'):raise ValueError('This operation is already queued or running')
+            if payload.get('method') in ('original','fast'):doc['method']=payload['method']
             doc.update(running=True,stage='Queued',error=None,selected=ids,log=[],done_count=0,total_count=len(ids),done_frac=0.0,avg_s=None,eta_s=None,last_tile_s=None);doc[mode+'_running']=True
             self.stats[pid]={'total':len(ids),'done':0,'durations':[]}
             if job:
@@ -288,7 +290,7 @@ class Service:
         if patch.get('mask') and self.mask_get(patch['mask']['id']):return patch
         t_patch=time.perf_counter()
         if doc['kind']=='coords':
-            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
+            settings={**CO.load_settings(self.coords_root),'allow_empty':True,'defer_analysis':True,'defer_buildings':True,'method':doc.get('method','original')};jid=CO.start(patch['bounds'],doc['zoom'],settings,self.coords_root,self.coord_register)
             next(j for k,j in self.jobs.items() if k.startswith(pid+':') and j['stop'] is stop)['child']=jid
             seen_log=0;last_stage=None;last_eta_push=0.0
             while not stop.wait(.25):
@@ -397,12 +399,28 @@ class Service:
         mask=self.mask_get(patch['mask']['id']);image=Image.open(mask['path']).convert('L');w,h=image.size;m=patch['m'];sx=(m[2]-m[0])/w;sy=(m[3]-m[1])/h
         # Resolution is square in projected space, so metre scaling is uniform within each tile.
         scale=(sx+sy)/2;map_size=(doc['width_m'],doc['height_m'])
+        method=payload.get('method') or doc.get('method') or 'original'
         picture=None
         if patch.get('area'):
-            candidate=self.coords_root/patch['area']['key']/'street.png'
-            if candidate.exists():picture=Image.open(candidate).convert('RGB');picture=picture.resize(image.size)
+            area_dir=self.coords_root/patch['area']['key']
+            candidate=area_dir/('street_preview.png' if (method=='fast' and (area_dir/'street_preview.png').exists()) else 'street.png')
+            if candidate.exists():
+                picture=Image.open(candidate).convert('RGB')
+                if method!='fast':picture=picture.resize(image.size)
         if picture is None:
             a=np.asarray(image);rgb=np.empty((h,w,3),np.uint8);rgb[:]=[131,128,108];rgb[a>127]=[64,68,72];picture=Image.fromarray(rgb)
+        if method=='fast':
+            from app import vector_roads as VR
+            out=folder/f'model_{token}.glb'
+            self._log(pid,f"{patch['id']}: building fast vector 3D model",stage=f"{patch['id']}: fast vector 3D")
+            area_info=patch.get('area') or {}
+            geojson=(self.coords_root/area_info['key']/'roads.geojson') if area_info.get('key') else None
+            VR.build_vector_glb(out,doc['width_m'],doc['height_m'],extent=area_info.get('extent'),roads_geojson=geojson,mask_path=mask['path'],ground_image=picture,patch_rect_m=m)
+            report={'lamps':[],'method':'fast','active_revision':doc['revision'],'context':'fast vector roads (Blosm-style)','bytes':out.stat().st_size}
+            out.with_suffix('.json').write_text(json.dumps(report),encoding='utf-8')
+            self.patch_update(pid,patch['id'],model_state='ready',model=f'/api/large-areas/{pid}/model/{patch["id"]}/{out.name}',model_revision=doc['revision'],model_bytes=out.stat().st_size)
+            self._log(pid,f"{patch['id']}: fast vector 3D ready ({time.perf_counter()-t_build:.2f} s, {out.stat().st_size/1024:.0f} KB)")
+            return
         number=0;detail_idx=0
         for section in sections(m,doc['active_areas'],doc['active_enabled']):
             x0,y0,x1,y1=section['rect'];px=[max(0,round((x0-m[0])/sx)),max(0,round((y0-m[1])/sy)),min(w,round((x1-m[0])/sx)),min(h,round((y1-m[1])/sy))]
