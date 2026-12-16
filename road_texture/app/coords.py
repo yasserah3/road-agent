@@ -150,11 +150,13 @@ def osm_tool_dir():
 
 def load_settings(root):
     """The downloader's path, the PBF's path and the zoom (saved once; the OSM tool's downloader path as a start)."""
-    s = {"downloader": "", "pbf": "", "zoom": 20, "buildings_map": 0, "streets_zoom": STREETS_ZOOM}
+    s = {"downloader": "", "pbf": "", "zoom": 20, "buildings_map": 0, "streets_zoom": STREETS_ZOOM, "method": "original"}
     try:
         s.update(json.loads((Path(root) / "settings.json").read_text()))
     except (OSError, ValueError):
         pass
+    if s.get("method") not in ("original", "fast"):
+        s["method"] = "original"
     if not s.get("downloader"):
         try:
             saved = json.loads((osm_tool_dir() / "satellite_settings.json").read_text())
@@ -174,7 +176,7 @@ def load_settings(root):
 
 
 def save_settings(root, s):
-    keep = {k: s[k] for k in ("downloader", "pbf", "zoom", "buildings_map", "streets_zoom") if k in s}
+    keep = {k: s[k] for k in ("downloader", "pbf", "zoom", "buildings_map", "streets_zoom", "method") if k in s}
     Path(root).mkdir(parents=True, exist_ok=True)
     tmp = Path(root) / f".settings.{uuid.uuid4().hex[:6]}.tmp"
     tmp.write_text(json.dumps(keep, indent=2))
@@ -1451,10 +1453,11 @@ def build_area(est, settings, root, register, job=None):
 
     sat_path = download("satellite", SATELLITE_ID, "sat", "satellite map")
     street_path = download("street", STREET_ID, "street", "street map")
+    fast = settings.get("method") == "fast"
     # the streets from the street map at a low zoom (no buildings drawn over them); 0: from the area's own
     sz = int(settings.get("streets_zoom", STREETS_ZOOM) or 0)
     low_path = None
-    if 0 < sz < zoom:
+    if not fast and 0 < sz < zoom:
         if area.get("street_low_zoom") != sz:
             area.pop("street_low", None)               # another zoom than the one downloaded before
         try:
@@ -1465,7 +1468,7 @@ def build_area(est, settings, root, register, job=None):
         except Exception as e:                         # noqa: BLE001 - the streets then come from the area's own map
             say(f"the street map at zoom {sz} could not be downloaded ({e}): the streets from zoom {zoom}'s")
     # the buildings: read from the street map, or from another map type set for them
-    bmap = int(settings.get("buildings_map") or 0)
+    bmap = 0 if fast else int(settings.get("buildings_map") or 0)
     if area.get("buildings_map_type") != bmap:
         area.pop("buildings_map", None)              # another map type than the one downloaded before
     bmap_path = download("buildings_map", bmap, f"bld{bmap}", f"buildings map (type {bmap})") if bmap > 0 else None
@@ -1533,13 +1536,25 @@ def build_area(est, settings, root, register, job=None):
         area["osm_roads"] = len(roads)
         say(f"{len(roads)} OSM road ways in the area ({time.perf_counter() - t_osm:.2f} s)")
 
-    t_alpha = step("alpha", "building road alpha mask (thin lines, tidy, under buildings, edges)")
+    t_alpha = step("alpha", "building fast vector road mask" if fast else "building road alpha mask (thin lines, tidy, under buildings, edges)")
     street_arr = np.asarray(street)
     pal = palette(root)
     alpha_cache = {}
-    road, notes = street_alpha(street_arr, mpp, pal, osm_lines, _cache=alpha_cache)
+    if fast and roads:
+        from app import vector_roads as VR
+        road = VR.build_vector_mask(roads, tuple(bounds), size)
+        notes = {"style": "vector", "coloured_px": int(road.sum()), "road_px": int(road.sum()),
+                 "fast_vector": True, "osm_roads": len(roads)}
+    elif fast:
+        style = street_style(street_arr, pal)
+        road = _new_colour(street_arr, pal) if style == "new" else _classic_road(street_arr, pal)
+        notes = {"style": style, "coloured_px": int(road.sum()), "fast_vector": True}
+        road = _tidy(road, mpp, pal, osm_lines, notes)
+        notes["road_px"] = int(road.sum())
+    else:
+        road, notes = street_alpha(street_arr, mpp, pal, osm_lines, _cache=alpha_cache)
     road_area = road                                   # the area's own map's streets: its buildings are read off them
-    notes["streets_from"] = zoom
+    notes["streets_from"] = "osm" if (fast and roads) else zoom
     if low_path is not None:
         t_low = time.perf_counter()
         say(f"refining streets from zoom {sz} map")
@@ -1577,9 +1592,9 @@ def build_area(est, settings, root, register, job=None):
         raise ValueError("no road found on the street map: is it the street map without labels (id 66)? "
                          "Its colours may differ from the ones expected (workspace/coords/palette.json)")
 
-    if settings.get("defer_buildings"):
-        area["buildings"] = {"deferred": True, "source": "buildings_map.png" if bmap_path is not None else "street.png"}
-        say("buildings deferred until Layout is opened")
+    if settings.get("defer_buildings") or fast:
+        area["buildings"] = {"deferred": True, "fast_vector": fast, "source": "buildings_map.png" if bmap_path is not None else "street.png"}
+        say("buildings deferred until Layout is opened" + (" (fast method)" if fast else ""))
     else:
         t_bld = step("buildings", "detecting building footprints on the street map")
         from app import footprints as FP
@@ -1603,10 +1618,12 @@ def build_area(est, settings, root, register, job=None):
     t_prev = step("previews", "rendering preview thumbnails")
     _previews(folder, sat, street, road, osm_lines, gaps)
     say(f"previews done in {time.perf_counter() - t_prev:.2f} s")
+    area["method"] = "fast" if fast else "original"
     save()
     info = {"key": key, "bounds": bounds, "zoom": zoom, "mpp": mpp, "extent": list(ext),
             "width": size[0], "height": size[1], "missing_tiles": len(gaps), "osm_roads": area.get("osm_roads"),
-            "osm_on_road": area.get("osm_on_road"), "alpha": notes, "buildings": area.get("buildings")}
+            "osm_on_road": area.get("osm_on_road"), "alpha": notes, "buildings": area.get("buildings"),
+            "method": area["method"]}
     rec = register(alpha_path, info)
     area["mask_id"] = rec.get("id")
     save()

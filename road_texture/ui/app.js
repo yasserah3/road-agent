@@ -979,10 +979,12 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       const s = save ? await api('/api/coords/settings', { method:'POST', headers:{'Content-Type':'application/json'},
                          body: JSON.stringify({ downloader: $('#coDownloader').value, pbf: $('#coPbf').value, zoom: +$('#coZoom').value,
                                                 buildings_map: Math.max(0, Math.round(+$('#coBldMap').value || 0)),
-                                                streets_zoom: +$('#coStreets').value }) })
+                                                streets_zoom: +$('#coStreets').value,
+                                                method: $('#coMethod') ? $('#coMethod').value : 'original' }) })
                      : await api('/api/coords/settings');
       $('#coDownloader').value = s.downloader || ''; $('#coPbf').value = s.pbf || ''; $('#coBldMap').value = s.buildings_map || 0;
       $('#coStreets').value = String(s.streets_zoom == null ? 16 : s.streets_zoom);
+      if($('#coMethod')){ $('#coMethod').value = s.method === 'fast' ? 'fast' : 'original'; window.dispatchEvent(new CustomEvent('rta-method-changed', { detail: $('#coMethod').value })); }
       if(!save) $('#coZoom').value = s.zoom || 20;
       const from = [s.downloader_from && `downloader from ${s.downloader_from}`, s.pbf_from && `PBF from ${s.pbf_from}`].filter(Boolean);
       $('#coFilesState').textContent = s.downloader ? (s.pbf ? '· set' : '· no PBF') : '· not set';
@@ -992,7 +994,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
       return s;
     }catch(e){ $('#coFilesNote').textContent = e.message; return null; }
   }
-  ['coDownloader', 'coPbf', 'coBldMap', 'coStreets'].forEach(k => $('#' + k).addEventListener('change', () => coSettings(true)));
+  ['coDownloader', 'coPbf', 'coBldMap', 'coStreets', 'coMethod'].forEach(k => $('#' + k)?.addEventListener('change', () => coSettings(true)));
   function coBar(frac, text){
     const b = $('#coBar'); b.hidden = false;
     $('i', b).style.width = `${Math.round(Math.max(0, Math.min(1, frac || 0)) * 100)}%`;
@@ -1029,8 +1031,9 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   async function coStart(){
     if(CO.running) return;
     const s = await coSettings(true);
+    const method = $('#coMethod') ? $('#coMethod').value : (s?.method || 'original');
     const estimate=await api('/api/coords/estimate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bounds:coBounds(),zoom:+$('#coZoom').value})});
-    if(window.LargeRoadAreas && (!estimate.ok||window.LargeRoadAreas.activeRequested()))return window.LargeRoadAreas.coordinates(coBounds(),+$('#coZoom').value);
+    if(window.LargeRoadAreas && (!estimate.ok||window.LargeRoadAreas.activeRequested()))return window.LargeRoadAreas.coordinates(coBounds(),+$('#coZoom').value,method);
     if(!s || !s.downloader){ log('Coordinates: set the path of Universal Maps Downloader\'s downloader.exe first (Downloader and PBF).', 'bad'); $('#coFiles').open = true; return; }
     const job = trackJob('Coordinates: downloading the maps and making the alpha');
     CO.running = true; $('#btnCoords').disabled = true; $('#btnCoordsStop').hidden = false;
@@ -1038,7 +1041,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const end = (ok, extra) => { job.done(ok, extra); CO.running = false; CO.job = null; $('#btnCoordsStop').hidden = true; coEstimate(); };
     try{
       const r = await api('/api/coords/start', { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, progress: job.id }) });
+        body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, method, progress: job.id }) });
       CO.job = r.job;
       let seenLog = 0, lastStage = '';
       const flushLogs = st => {
@@ -6843,7 +6846,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
   $('#scale').addEventListener('input', renderInfo);
 
   window.roadAreaBridge={mask:()=>S.gen.mask,source:()=>{
-    if($('#coordsBox').hidden===false && coFilled())return {kind:'coords',bounds:coBounds(),zoom:+$('#coZoom').value};
+    if($('#coordsBox').hidden===false && coFilled())return {kind:'coords',bounds:coBounds(),zoom:+$('#coZoom').value,method:$('#coMethod')?$('#coMethod').value:'original'};
     return S.gen.mask?{kind:'alpha',mask:S.gen.mask.id,mpp:+$('#scale').value}:null;
   },snapshot:()=>S.gen.mask?textureSnapshot():{texture:{seed:+$('#seed').value,quality:+$('#quality').value,output_scale:+$('#outScale').value,marks:marksPayload(),materials:{street:$('#matStreet').value}},model:exportSettings(),layers:DEC.layers},
   scope:project=>{const mask=S.gen.mask;if(!mask)return null;const p=project.patches.find(p=>p.id===mask.large_area?.patch);if(mask.large_area?.project===project.id&&p)return {patch:p.id,origin_m:p.m.slice(0,2),mpp:+$('#scale').value};if(mask.id===project.source_mask)return {origin_m:[0,0],mpp:+$('#scale').value};return null;},

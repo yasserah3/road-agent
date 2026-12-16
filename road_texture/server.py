@@ -3961,6 +3961,28 @@ def _export3d(payload):
             info["repeat_check"] = {k: float(v) for k, v in check.items()} if check else None
             if rkey:
                 _keep_model(rkey, part_keys, rebuild, info, tileset)
+        elif mode == "vector":
+            from app import vector_roads as VR
+            scale = float(art["meta"]["scale"])
+            with Image.open(rec["path"]) as mim:
+                mw, mh = mim.size
+            cinfo = (rec.get("coords") or {}) if isinstance(rec, dict) else {}
+            ckey = cinfo.get("key")
+            geojson = (COORDS / ckey / "roads.geojson") if ckey else None
+            ground_img = None
+            if ckey and (COORDS / ckey / "street_preview.png").is_file():
+                with Image.open(COORDS / ckey / "street_preview.png") as gi:
+                    ground_img = gi.convert("RGB")
+            info = VR.build_vector_glb(
+                out,
+                mw * scale,
+                mh * scale,
+                extent=cinfo.get("extent"),
+                roads_geojson=geojson,
+                mask_path=rec["path"],
+                ground_image=ground_img,
+            )
+            info["lamps"] = []
         elif mode == "traced":
             info = M3.export_road_glb(rec["path"], result["path"], float(art["meta"]["scale"]),
                                       int(art["meta"].get("output_scale", 1)), out)
@@ -4638,6 +4660,8 @@ def coords_settings_save(payload: dict):
             s["buildings_map"] = max(0, min(10000, int(payload["buildings_map"] or 0)))
         except (TypeError, ValueError):
             raise HTTPException(400, "buildings map: a map type number (0: the street map)")
+    if "method" in payload:
+        s["method"] = "fast" if payload.get("method") == "fast" else "original"
     return CO.save_settings(COORDS, s)
 
 
@@ -4671,6 +4695,8 @@ def _coords_register(alpha_path, info):
 def coords_start(payload: dict):
     from app import coords as CO
     s = CO.load_settings(COORDS)
+    if payload.get("method") in ("original", "fast"):
+        s["method"] = payload["method"]
     try:
         jid = CO.start(payload.get("bounds") or {}, payload.get("zoom", s.get("zoom", 20)), s, COORDS,
                        _coords_register, jid=str(payload["progress"])[:64] if payload.get("progress") else None)
