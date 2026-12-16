@@ -369,16 +369,18 @@ export const featureSkills = [
     async run(args, ctx) {
       ensure3D();
       const K = ctx.K;
+      const ids = Array.isArray(args.ids) ? args.ids : typeof args.ids === 'string' && args.ids ? args.ids.split(',').map(s => s.trim()).filter(Boolean) : SAME_PICTURE;
+      const on = args.on ?? true;
       if (args.ask) {
-        const lines = args.ids.map(id => K.scanControls(true).find(c => c.id === id)).filter(Boolean).map(c => `“${c.label}” is ${K.valueOf(c) ? 'on' : 'off'} (${K.where(c)}).`);
+        const lines = ids.map(id => K.scanControls(true).find(c => c.id === id)).filter(Boolean).map(c => `“${c.label}” is ${K.valueOf(c) ? 'on' : 'off'} (${K.where(c)}).`);
         return { text: lines.join('\n') || 'I could not find that switch.' };
       }
       const undos = [], changes = [], same = [];
-      for (const id of args.ids) {
+      for (const id of ids) {
         const ctl = K.scanControls(true).find(c => c.id === id);
         if (ctl?.el?.disabled) { same.push(`${ctl.label} is paused (${ctl.el.closest('.field')?.textContent?.includes('meshlets') ? 'meshlets are on' : 'not available now'})`); continue; }
-        const r = await setControl(ctx, id, !!args.on);
-        if (r.undo) undos.push(r.undo); if (r.change) changes.push(r.change); if (r.same && r.ctl) same.push(`${r.ctl.label} was already ${args.on ? 'on' : 'off'}`);
+        const r = await setControl(ctx, id, !!on);
+        if (r.undo) undos.push(r.undo); if (r.change) changes.push(r.change); if (r.same && r.ctl) same.push(`${r.ctl.label} was already ${on ? 'on' : 'off'}`);
       }
       const note = args.faster ? '\n“Faster while moving” is left as it is: it lowers the resolution while the view moves.' : '';
       return { text: (changes.length ? changes.map(c => `${c.what}: ${c.from} → ${c.to}`).join('\n') : 'Nothing to change.') + (same.length ? '\n' + same.join('; ') + '.' : '') + note, changes, undo: allUndo(undos) };

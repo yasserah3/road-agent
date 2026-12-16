@@ -87,27 +87,44 @@ def fill_mask(rgb, fills, tol, backgrounds=()):
     A building must be within the per-channel tolerance and strictly closer in
     RGB space than any competing background. Ties stay unclassified. This keeps
     tolerance for rendered building colours without swallowing similar land.
-    Work one colour/channel at a time, rather than allocating H x W x colours.
+    Work one colour/channel at a time on candidate pixels only.
     """
     out = np.zeros(rgb.shape[:2], np.uint8)
-    best = np.full(out.shape, 3 * 255 ** 2 + 1, np.int32)
-    def distance(c):
-        d = np.zeros(out.shape, np.int32)
-        for ch in range(3):
-            delta = rgb[..., ch].astype(np.int32) - c[ch]
-            d += delta * delta
-        return d
-
+    if not fills:
+        return out
+    r0, g0, b0 = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    rl = min(max(0, c[0] - tol) for c in fills)
+    rh = max(min(255, c[0] + tol) for c in fills)
+    gl = min(max(0, c[1] - tol) for c in fills)
+    gh = max(min(255, c[1] + tol) for c in fills)
+    bl = min(max(0, c[2] - tol) for c in fills)
+    bh = max(min(255, c[2] + tol) for c in fills)
+    cand = (r0 >= rl) & (r0 <= rh) & (g0 >= gl) & (g0 <= gh) & (b0 >= bl) & (b0 <= bh)
     for c in backgrounds:
-        np.minimum(best, distance(c), out=best)
+        # Exact background pixels have distance 0 so no fill can satisfy d < best.
+        if rl <= c[0] <= rh and gl <= c[1] <= gh and bl <= c[2] <= bh:
+            cand &= ~((r0 == c[0]) & (g0 == c[1]) & (b0 == c[2]))
+    idx = np.flatnonzero(cand)
+    if not len(idx):
+        return out
+    sub = rgb.reshape(-1, 3)[idx].astype(np.int32)
+    best = np.full(len(sub), 3 * 255 ** 2 + 1, np.int32)
+    for c in backgrounds:
+        dr = sub[:, 0] - c[0]
+        dg = sub[:, 1] - c[1]
+        db = sub[:, 2] - c[2]
+        d = dr * dr + dg * dg + db * db
+        np.minimum(best, d, out=best)
+    out_sub = np.zeros(len(sub), np.uint8)
     for i, c in enumerate(fills, start=1):
-        d = distance(c)
-        hit = d < best
-        for ch in range(3):                           # |v - c| <= tol, a channel at a time
-            v = rgb[..., ch]
-            hit &= (v >= max(0, c[ch] - tol)) & (v <= min(255, c[ch] + tol))
-        out[hit] = i
+        dr = sub[:, 0] - c[0]
+        dg = sub[:, 1] - c[1]
+        db = sub[:, 2] - c[2]
+        d = dr * dr + dg * dg + db * db
+        hit = (d < best) & (np.abs(dr) <= tol) & (np.abs(dg) <= tol) & (np.abs(db) <= tol)
+        out_sub[hit] = i
         best[hit] = d[hit]
+    out.ravel()[idx] = out_sub
     return out
 
 
@@ -116,17 +133,26 @@ def pieces(kind, n_fills):
     Each building's pixels numbered (int32, 0 none): each fill's pieces on their own, a pixel
     eroded so thin joins come off, then each grown back over the rim of its own fill.
     """
-    core = np.zeros(kind.shape, bool)
+    lab = np.zeros(kind.shape, np.int32)
+    ys = np.flatnonzero(kind.any(axis=1))
+    if not len(ys):
+        return lab, 0
+    xs = np.flatnonzero(kind[ys[0]:ys[-1] + 1].any(axis=0))
+    y0, y1 = max(0, int(ys[0]) - 1), min(kind.shape[0], int(ys[-1]) + 2)
+    x0, x1 = max(0, int(xs[0]) - 1), min(kind.shape[1], int(xs[-1]) + 2)
+    sub_kind = kind[y0:y1, x0:x1]
+    core = np.zeros(sub_kind.shape, bool)
     for k in range(1, n_fills + 1):
-        core |= ndi.binary_erosion(kind == k, iterations=1)
-    lab, n = ndi.label(core)
+        core |= ndi.binary_erosion(sub_kind == k, iterations=1)
+    sub_lab, n = ndi.label(core)
     if n:
         own = np.zeros(n + 1, np.uint8)
-        own[lab[core]] = kind[core]
-        grown = ndi.grey_dilation(lab, size=(3, 3))
-        rim = (kind > 0) & ~core & (grown > 0)
-        rim &= kind == own[grown]
-        lab[rim] = grown[rim]
+        own[sub_lab[core]] = sub_kind[core]
+        grown = ndi.grey_dilation(sub_lab, size=(3, 3))
+        rim = (sub_kind > 0) & ~core & (grown > 0)
+        rim &= sub_kind == own[grown]
+        sub_lab[rim] = grown[rim]
+    lab[y0:y1, x0:x1] = sub_lab
     return lab, n
 
 
@@ -141,7 +167,7 @@ def _nearest_road(road, step):
 REACH_M = 60.0                                # a street looked for this far straight out from a side
 
 
-def _front(rect, dist, step, mpp):
+def _front(rect, dist, step, mpp, ts=None):
     """
     Which side of a building's rectangle is its front, and how far its street is (pixels):
     the side that reaches a street soonest looking straight out from it (from its middle and
@@ -151,26 +177,31 @@ def _front(rect, dist, step, mpp):
         return 0, 0.0
     c = rect.mean(axis=0)
     hs, ws = dist.shape
-    at = lambda pts: dist[np.clip(np.round(pts[:, 1] / step).astype(int), 0, hs - 1),
-                          np.clip(np.round(pts[:, 0] / step).astype(int), 0, ws - 1)]
-    ts = np.arange(0.0, REACH_M / mpp, max(1.0, 0.5 / mpp))
-    straight, near = [], []
-    for k in range(4):
-        p, q = rect[k], rect[(k + 1) % 4]
-        mid = (p + q) / 2
-        n = mid - c
-        n = n / max(1e-9, float(np.hypot(*n)))
-        hits = []
-        for s in (0.25, 0.5, 0.75):
-            start = p + (q - p) * s
-            d = at(start[None, :] + n[None, :] * ts[:, None])
-            on = np.flatnonzero(d <= step)
-            if len(on):
-                hits.append(ts[on[0]])
-        straight.append(min(hits) if hits else np.inf)
-        near.append(float(at(mid[None, :])[0]))
-    k = int(np.argmin(straight)) if np.isfinite(min(straight)) else int(np.argmin(near))
-    return k, float(straight[k] if np.isfinite(straight[k]) else near[k])
+    if ts is None:
+        ts = np.arange(0.0, REACH_M / mpp, max(1.0, 0.5 / mpp))
+    p = rect
+    q = np.roll(rect, -1, axis=0)
+    mids = (p + q) * 0.5
+    n = mids - c
+    n = n / np.maximum(1e-9, np.hypot(n[:, 0], n[:, 1]))[:, None]
+    # 4 sides x 3 sample points = 12 rays evaluated in a single vectorized lookup.
+    starts = p[:, None, :] + (q - p)[:, None, :] * np.array([0.25, 0.5, 0.75])[None, :, None]
+    pts = starts[:, :, None, :] + n[:, None, None, :] * ts[None, None, :, None]
+    xs = np.clip(np.round(pts[..., 0] / step).astype(int), 0, ws - 1)
+    ys = np.clip(np.round(pts[..., 1] / step).astype(int), 0, hs - 1)
+    hits_mask = dist[ys, xs] <= step
+    any_hit = hits_mask.any(axis=2)
+    first_idx = np.argmax(hits_mask, axis=2)
+    ray_dists = np.where(any_hit, ts[first_idx], np.inf)
+    straight = ray_dists.min(axis=1)
+    best_k = int(np.argmin(straight))
+    if np.isfinite(straight[best_k]):
+        return best_k, float(straight[best_k])
+    mxs = np.clip(np.round(mids[:, 0] / step).astype(int), 0, ws - 1)
+    mys = np.clip(np.round(mids[:, 1] / step).astype(int), 0, hs - 1)
+    near = dist[mys, mxs]
+    best_k = int(np.argmin(near))
+    return best_k, float(near[best_k])
 
 
 def _area(rect):
@@ -193,7 +224,10 @@ def _covers(lab, rect, i):
     x1, y1 = min(W, int(math.ceil(rect[:, 0].max())) + 1), min(H, int(math.ceil(rect[:, 1].max())) + 1)
     if x1 <= x0 or y1 <= y0:
         return 0
-    v = lab[y0:y1, x0:x1][_raster(rect, (y1 - y0, x1 - x0), (x0, y0))]
+    sub = lab[y0:y1, x0:x1]
+    if not np.any((sub > 0) & (sub != i)):
+        return 0
+    v = sub[_raster(rect, (y1 - y0, x1 - x0), (x0, y0))]
     return int(((v > 0) & (v != i)).sum())
 
 
@@ -281,7 +315,7 @@ def _outline(piece, x0, y0, tol_px):
     return poly
 
 
-def find(rgb, road, mpp, style, pal=None):
+def find(rgb, road, mpp, style, pal=None, precomputed_kind=None):
     """
     The buildings of a street map (H x W x 3 uint8), its road (bool H x W, the alpha), at mpp
     metres a pixel, drawn in style ("classic" or "new"). Returns (buildings, notes); each
@@ -293,7 +327,7 @@ def find(rgb, road, mpp, style, pal=None):
     """
     fills, names, tol, min_m2 = palette(pal, style)
     land = backgrounds(pal, style)
-    kind = fill_mask(rgb, fills, tol, land)
+    kind = precomputed_kind.copy() if precomputed_kind is not None else fill_mask(rgb, fills, tol, land)
     road = np.asarray(road, bool)
     kind[ndi.binary_dilation(road, iterations=1)] = 0
     H, W = kind.shape
@@ -301,6 +335,7 @@ def find(rgb, road, mpp, style, pal=None):
     px_m2 = mpp * mpp
     step = max(1, int(round(0.5 / mpp)))
     dist = _nearest_road(road, step)
+    ts = np.arange(0.0, REACH_M / mpp, max(1.0, 0.5 / mpp))
     tol_px = max(0.75, 0.3 / mpp)
     reach = OUTLINE_M / mpp
     pad = int(math.ceil(2 * reach)) + 2
@@ -342,7 +377,7 @@ def find(rgb, road, mpp, style, pal=None):
         cut = sl[0].start == 0 or sl[1].start == 0 or sl[0].stop >= H or sl[1].stop >= W
         outline = np.round(np.asarray(pg.exterior.coords)[:-1], 1).tolist()
         for r in parts:
-            front, best = _front(r, dist, step, mpp)
+            front, best = _front(r, dist, step, mpp, ts)
             p, q = r[front], r[(front + 1) % 4]
             c = r.mean(axis=0)
             w = float(np.hypot(*(q - p)))
@@ -401,10 +436,10 @@ def preview(street, buildings, path, max_px=PREVIEW_PX):
         fr = [(rx - cx) * f[0] + (ry - cy) * f[1] for rx, ry in r]
         tip = max(fr)
         dr.line([(cx, cy), (cx + f[0] * tip, cy + f[1] * tip)], fill=(200, 40, 40), width=2)
-    im.save(path)
+    im.save(path, compress_level=1)
 
 
-def read_area(folder, area, street_rgb=None, road=None, pal=None, style=None):
+def read_area(folder, area, street_rgb=None, road=None, pal=None, style=None, precomputed_kind=None):
     """
     An area's buildings, read from its street map (or the buildings map it names) and saved
     in its folder (buildings.json, buildings_preview.png). Returns the saved document.
@@ -419,7 +454,7 @@ def read_area(folder, area, street_rgb=None, road=None, pal=None, style=None):
     pal = pal if pal is not None else CO.palette(folder.parent)
     style = style or CO.street_style(street_rgb, pal)
     mpp = float(area["mpp"])
-    buildings, notes = find(street_rgb, road, mpp, style, pal)
+    buildings, notes = find(street_rgb, road, mpp, style, pal, precomputed_kind=precomputed_kind)
     if area.get("extent"):
         georef(buildings, area["extent"], (street_rgb.shape[1], street_rgb.shape[0]))
     doc = {"version": VERSION, "palette": (pal or {}).get("buildings") or {},

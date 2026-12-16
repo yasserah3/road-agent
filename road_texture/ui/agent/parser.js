@@ -111,11 +111,22 @@ export function plainEnglish(text) {
   return { text: t, notes };
 }
 
+// Stage 1: strip outer polite framing before conditional splitting while keeping "tell me / see if|whether ..." intact
+export function stripPoliteLead(text) {
+  let s = String(text || '').trim();
+  s = s.replace(/^\s*(?:(?:please|kindly|just|ok|okay|so|now)\s*,?\s*)+(?=\S)/i, '');
+  s = s.replace(/^\s*(?:(?:please|(?:can|could|would)\s+you)\s+(?:please\s+)?)?go\s+ahead\s+(?:and\s+)?/i, '');
+  s = s.replace(/^\s*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?!(?:tell\s+me|see)\s+(?:if|whether)\b)/i, '');
+  return s.trim() || String(text || '').trim();
+}
+
 export function parse(text, ctx = {}) {
   const vocab = ctx.vocab, known = w => !!vocab?.has(w) || !!L.VERBS[w];
   const corrections = [];
   const said = text;
+  // Stage 1–2: strip leading politeness framing once at top depth, then split conditionals ("if / when / unless ... otherwise ...")
   if (!ctx.depth) {
+    text = stripPoliteLead(text);
     const condSplit = splitCondition(text);
     if (condSplit?.rewriteQuestion) {
       text = condSplit.rewriteQuestion;
@@ -136,6 +147,7 @@ export function parse(text, ctx = {}) {
       };
     }
   }
+  // Stage 3: plain English normalizations (clock words, comparatives, "show only", "widen/narrow")
   { const pe = plainEnglish(text); if (pe.notes.length) { text = pe.text; for (const n of pe.notes) corrections.push(n); } }
   const fix = w => {
     if (!vocab || vocab.has(w) || L.VERBS[w] || L.IRREGULAR[w] || L.UNITS[w] || L.STOP.has(w) || ctx.isName?.(w)) return null;

@@ -9,9 +9,9 @@ The work comes in three phases. Each phase is tested, pushed and merged only aft
 | Phase | What | State |
 |---|---|---|
 | 1 | The Agent tab, its brain and its skills | **Done**: merged into main ([yasserah3/road-agent#390](https://github.com/yasserah3/road-agent/pull/390)) |
-| 2 | Daily training from the Google Drive dataset | **Built and tested**, pushed to `claude/zen-goldberg-t04ax6`. Waits for your OK to merge |
-| 2b | Deeper understanding and brain (your request after phase 2) | **Built and tested**, pushed to the same branch. Waits for your OK to merge |
-| 3 | Skills that use the dataset | Not started. Comes after phase 2 |
+| 2 | Daily training from the Google Drive dataset | **Done**: merged into main ([yasserah3/road-agent#391](https://github.com/yasserah3/road-agent/pull/391)) |
+| 2b | Deeper understanding and brain (your request after phase 2) | **Done**: merged into main ([yasserah3/road-agent#391](https://github.com/yasserah3/road-agent/pull/391)) |
+| 3 | Skills that use the dataset | **Built & verified**: `dataset.material`, `dataset.relight`, `dataset.enhance`, `dataset.model`, `dataset.export`, `dataset.compare` (`feat/agent-phase-3-dataset-skills`) |
 
 ---
 

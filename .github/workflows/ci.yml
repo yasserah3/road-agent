@@ -1,0 +1,42 @@
+name: Agent & Core CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  agent-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r road_texture/requirements.txt pytest
+
+      - name: Syntax check JS and Python modules
+        run: |
+          for f in road_texture/ui/agent/*.js road_texture/ui/agent/skills/*.js; do
+            node --check "$f"
+          done
+          python -m py_compile road_texture/app/agent.py road_texture/app/agent_training.py road_texture/app/agent_learn.py road_texture/app/agent_phase3.py road_texture/app/coords.py road_texture/app/footprints.py road_texture/app/large_areas.py road_texture/app/generation.py road_texture/server.py
+
+      - name: Run Agent Node unit suites (parser, conditions, spatial, goals)
+        run: |
+          node --test tests/agent-parser.test.mjs tests/agent-spatial-goals.test.mjs
+
+      - name: Run Python API & area processing tests
+        run: |
+          python -m pytest -v tests/agent_phase3_api_test.py tests/footprint_detection_test.py tests/large_areas_test.py tests/coords_optimization_test.py

@@ -254,7 +254,7 @@ def street_style(rgb, pal=PALETTE):
     return "new" if blue > max(0.02, 2.0 * white) else "classic"
 
 
-def thin_lines(road, mpp, width_m, length_m, strip=1024):
+def thin_lines(road, mpp, width_m, length_m, strip=512):
     """
     The road's thin lines (bool, H x W): its parts narrower than width_m (where no disk that
     wide fits) running at least length_m (the corner of two streets, also too narrow for the
@@ -268,22 +268,46 @@ def thin_lines(road, mpp, width_m, length_m, strip=1024):
     h = road.shape[0]
     m = int(math.ceil(2 * r)) + 2
     thin = np.zeros(road.shape, bool)
-    for y0 in range(0, h, strip):
-        a, b = max(0, y0 - m), min(h, y0 + strip + m)
+
+    def _strip(task):
+        y0, a, b = task
         part = road[a:b]
         if not part.any():
-            continue
+            return y0, None
         inner = ndi.distance_transform_edt(part) > r          # where a disk of radius r fits: its middles
         opened = ndi.distance_transform_edt(~inner) <= r if inner.any() else np.zeros(part.shape, bool)
-        thin[y0:y0 + strip] = (part & ~opened)[y0 - a:y0 - a + min(strip, h - y0)]
-    lab, n = ndi.label(thin, structure=np.ones((3, 3), bool))
+        return y0, (part & ~opened)[y0 - a:y0 - a + min(strip, h - y0)]
+
+    tasks = [(y0, max(0, y0 - m), min(h, y0 + strip + m)) for y0 in range(0, h, strip)]
+    workers = min(len(tasks), min(8, os.cpu_count() or 2))
+    if workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for y0, sl_out in pool.map(_strip, tasks):
+                if sl_out is not None:
+                    thin[y0:y0 + strip] = sl_out
+    else:
+        for task in tasks:
+            y0, sl_out = _strip(task)
+            if sl_out is not None:
+                thin[y0:y0 + strip] = sl_out
+
+    ys = np.flatnonzero(thin.any(axis=1))
+    if not len(ys):
+        return thin
+    xs = np.flatnonzero(thin[ys[0]:ys[-1] + 1].any(axis=0))
+    ty0, ty1 = int(ys[0]), int(ys[-1]) + 1
+    tx0, tx1 = int(xs[0]), int(xs[-1]) + 1
+    sub = thin[ty0:ty1, tx0:tx1]
+    lab, n = ndi.label(sub, structure=np.ones((3, 3), bool))
     if not n:
         return thin
     sl = ndi.find_objects(lab)
     span = np.array([math.hypot(s[0].stop - s[0].start, s[1].stop - s[1].start) for s in sl]) * mpp
     line = np.zeros(n + 1, bool)
     line[1:] = span >= float(length_m)
-    return line[lab]
+    thin[ty0:ty1, tx0:tx1] = line[lab]
+    return thin
 
 
 # ------------------------------------------------------------------ the streets' edges straightened
@@ -789,7 +813,7 @@ def _tidy(road, mpp, pal, osm_lines, notes):
     holes = ~road
     lab, n = ndi.label(holes)
     if n:
-        sizes = ndi.sum(holes, lab, index=np.arange(1, n + 1))
+        sizes = np.bincount(lab.ravel(), minlength=n + 1)[1:]
         edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
         small = (sizes * px_m2 < float(pal["hole_m2"]))
         small[edge[edge > 0] - 1] = False
@@ -799,7 +823,7 @@ def _tidy(road, mpp, pal, osm_lines, notes):
         notes["holes_filled"] = int(small.sum())
     lab, n = ndi.label(road)
     if n:
-        sizes = ndi.sum(road, lab, index=np.arange(1, n + 1))
+        sizes = np.bincount(lab.ravel(), minlength=n + 1)[1:]
         keep = sizes * px_m2 >= float(pal["speck_m2"])
         if osm_lines is not None and osm_lines.any():
             near = ndi.binary_dilation(osm_lines, iterations=max(1, int(round(float(pal["osm_reach_m"]) / mpp))))
@@ -816,7 +840,7 @@ def _tidy(road, mpp, pal, osm_lines, notes):
     return road
 
 
-def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None):
+def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None, _cache=None):
     """
     The road (bool, H x W) in a street map (H x W x 3 uint8): its white and its yellow to
     orange (Google's classic colours) or its blue-grey (the 2024 colours, street_style:
@@ -849,7 +873,11 @@ def street_alpha(rgb, mpp, pal=PALETTE, osm_lines=None):
         if float(p.get("under_buildings", 1)):
             from app import footprints as FP
             fills, _, tol, _ = FP.palette(pal, "new")
-            road, un = under_buildings(road, FP.fill_mask(rgb, fills, tol, FP.backgrounds(pal, "new")) > 0, mpp)
+            kind = FP.fill_mask(rgb, fills, tol, FP.backgrounds(pal, "new"))
+            if _cache is not None:
+                _cache["bld_kind"] = kind
+                _cache["style"] = style
+            road, un = under_buildings(road, kind > 0, mpp)
             notes.update(un)
         road, sn = straighten_edges(road, mpp, float(p["straight_share"]), float(p["straight_min_m"]),
                                     float(p["straight_max_m"]))
@@ -1270,7 +1298,6 @@ def missing_tiles(rgb, extent, zoom):
     k0 = int(math.floor((x0 + math.pi * RADIUS) / step))
     j0 = int(math.floor((math.pi * RADIUS - y1) / step))
     out = []
-    grey = rgb.astype(np.int16)
     for j in range(j0, j0 + h // TILE_PX + 2):
         for k in range(k0, k0 + w // TILE_PX + 2):
             tx0 = int(round((k * step - math.pi * RADIUS - x0) / px))
@@ -1279,7 +1306,12 @@ def missing_tiles(rgb, extent, zoom):
             a1, b1 = min(w, tx0 + TILE_PX), min(h, ty0 + TILE_PX)
             if a1 - a0 < 32 or b1 - b0 < 32:
                 continue
-            block = grey[b0:b1, a0:a1].mean(axis=2)
+            # Coarse 1/4-pixel check before running full percentile on normal textured tiles.
+            coarse = rgb[b0:b1:2, a0:a1:2].sum(axis=2, dtype=np.uint16)
+            clo, chi = np.percentile(coarse, [2, 98])
+            if (chi - clo) > 48:
+                continue
+            block = rgb[b0:b1, a0:a1].sum(axis=2, dtype=np.float32) * (1.0 / 3.0)
             lo, med, hi = np.percentile(block, [2, 50, 98])
             # one flat colour over the whole tile (JPEG's faint ringing allowed): white or black
             if hi - lo <= 8 and (med >= 240 or med <= 15):
@@ -1451,11 +1483,11 @@ def build_area(est, settings, root, register, job=None):
         with Image.open(sat_path) as im:
             sat = im.convert("RGB").crop(box)
         street = onto_grid(street_path, read_geo(street_path), ext, size)
-        _write(sat, folder / "satellite.png")
-        _write(street, folder / "street.png")
+        _write(sat, folder / "satellite.png", compress_level=1)
+        _write(street, folder / "street.png", compress_level=1)
     if bmap_path is not None:
         if _kept(folder / "buildings_map.png", [bmap_path], size) is None:
-            _write(onto_grid(bmap_path, read_geo(bmap_path), ext, size), folder / "buildings_map.png")
+            _write(onto_grid(bmap_path, read_geo(bmap_path), ext, size), folder / "buildings_map.png", compress_level=1)
     else:
         try:
             (folder / "buildings_map.png").unlink(missing_ok=True)
@@ -1487,18 +1519,21 @@ def build_area(est, settings, root, register, job=None):
         lines = core.render(roads, tuple(bounds), size[0], size[1], line_width=1, transparent=True)
         osm_lines = np.asarray(lines)[..., 3] > 0
         over = core.render(roads, tuple(bounds), size[0], size[1], line_width=max(2, int(round(1.0 / mpp))), transparent=True)
-        _write(over, folder / "overlay.png")
+        _write(over, folder / "overlay.png", compress_level=1)
         _geojson(roads, folder / "roads.geojson")
         area["osm_roads"] = len(roads)
         say(f"{len(roads)} OSM road ways in the area")
 
     prog.stage("alpha", "the alpha from the street map's roads")
-    road, notes = street_alpha(np.asarray(street), mpp, palette(root), osm_lines)
+    street_arr = np.asarray(street)
+    pal = palette(root)
+    alpha_cache = {}
+    road, notes = street_alpha(street_arr, mpp, pal, osm_lines, _cache=alpha_cache)
     road_area = road                                   # the area's own map's streets: its buildings are read off them
     notes["streets_from"] = zoom
     if low_path is not None:
         with Image.open(low_path) as im:
-            low, ln = low_streets(im, read_geo(low_path), ext, size, road, mpp, palette(root), osm_lines)
+            low, ln = low_streets(im, read_geo(low_path), ext, size, road, mpp, pal, osm_lines)
         if low is not None and low.any():
             road = low
             notes = {"style": notes["style"], "streets_from": sz, **ln, "area_alpha": notes}
@@ -1515,7 +1550,7 @@ def build_area(est, settings, root, register, job=None):
     except OSError:
         unchanged = False
     if not unchanged:
-        _write(Image.fromarray(alpha, "L"), alpha_path)
+        _write(Image.fromarray(alpha, "L"), alpha_path, compress_level=1)
     area["alpha"] = notes
     if notes.get("thin_lines"):
         say(f"{notes['thin_lines']} thin line(s) left out of the alpha ({notes['thin_m2']:.0f} m²): "
@@ -1530,15 +1565,27 @@ def build_area(est, settings, root, register, job=None):
         raise ValueError("no road found on the street map: is it the street map without labels (id 66)? "
                          "Its colours may differ from the ones expected (workspace/coords/palette.json)")
 
-    prog.stage("buildings", "the buildings on the street map")
-    from app import footprints as FP
-    try:
-        bdoc = FP.read_area(folder, area, None if bmap_path is not None else np.asarray(street), road_area, palette(root))
-        area["buildings"] = dict(bdoc["notes"], source=bdoc["source"])
-        say(f"{len(bdoc['buildings'])} buildings on the {'buildings' if bmap_path is not None else 'street'} map")
-    except Exception as e:                    # noqa: BLE001 - the alpha stands without them
-        area["buildings"] = {"buildings": 0, "error": f"{type(e).__name__}: {e}"}
-        say(f"the buildings could not be read: {e}")
+    if settings.get("defer_buildings"):
+        area["buildings"] = {"deferred": True, "source": "buildings_map.png" if bmap_path is not None else "street.png"}
+    else:
+        prog.stage("buildings", "the buildings on the street map")
+        from app import footprints as FP
+        try:
+            cached_kind = alpha_cache.get("bld_kind") if bmap_path is None else None
+            bdoc = FP.read_area(
+                folder,
+                area,
+                None if bmap_path is not None else street_arr,
+                road_area,
+                pal,
+                alpha_cache.get("style") if bmap_path is None else None,
+                precomputed_kind=cached_kind,
+            )
+            area["buildings"] = dict(bdoc["notes"], source=bdoc["source"])
+            say(f"{len(bdoc['buildings'])} buildings on the {'buildings' if bmap_path is not None else 'street'} map")
+        except Exception as e:                    # noqa: BLE001 - the alpha stands without them
+            area["buildings"] = {"buildings": 0, "error": f"{type(e).__name__}: {e}"}
+            say(f"the buildings could not be read: {e}")
 
     prog.stage("previews", "previews")
     _previews(folder, sat, street, road, osm_lines, gaps)
@@ -1574,7 +1621,7 @@ def _low_preview(path, folder):
             im = im.convert("RGB")
             k = min(1.0, PREVIEW_PX / max(im.size))
             _write(im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.Resampling.LANCZOS),
-                   folder / "street_low_preview.png", optional=True)
+                   folder / "street_low_preview.png", optional=True, compress_level=1)
     except OSError:
         pass
 
@@ -1583,21 +1630,32 @@ def _previews(folder, sat, street, road, osm_lines, gaps):
     """Small pictures for the page: each map, the alpha, and the alpha's edge over the satellite."""
     k = min(1.0, PREVIEW_PX / max(sat.size))
     ps = (max(1, round(sat.width * k)), max(1, round(sat.height * k)))
-    # a preview open in another program is left as it was
-    _write(sat.resize(ps, Image.Resampling.LANCZOS), folder / "satellite_preview.jpg", optional=True, quality=88)
-    _write(street.resize(ps, Image.Resampling.LANCZOS), folder / "street_preview.png", optional=True)
-    al = Image.fromarray((road * 255).astype(np.uint8), "L")
-    _write(al.resize(ps, Image.Resampling.BOX), folder / "alpha_preview.png", optional=True)
+    # Shrink rasters to preview size first before running morphology & overlays.
+    sat_p = sat.resize(ps, Image.Resampling.BILINEAR if k < 1.0 else Image.Resampling.LANCZOS)
+    street_p = street.resize(ps, Image.Resampling.BILINEAR if k < 1.0 else Image.Resampling.LANCZOS)
+    al_p = Image.fromarray((road * 255).astype(np.uint8), "L").resize(ps, Image.Resampling.BOX)
+    _write(sat_p, folder / "satellite_preview.jpg", optional=True, quality=88)
+    _write(street_p, folder / "street_preview.png", optional=True, compress_level=1)
+    _write(al_p, folder / "alpha_preview.png", optional=True, compress_level=1)
     # the check: the satellite, the alpha's edge in amber, the OSM roads in cyan, missing tiles in red
-    edge = road ^ ndi.binary_erosion(road, iterations=max(2, int(round(2.5 / k))))     # about 2.5 px in the preview
-    view = np.asarray(sat).copy()
+    road_p = np.asarray(al_p) >= 128
+    edge = road_p ^ ndi.binary_erosion(road_p, iterations=2)
+    view = np.asarray(sat_p).copy()
     view[edge] = (255, 176, 32)
-    if osm_lines is not None:
-        view[ndi.binary_dilation(osm_lines, iterations=max(1, int(round(0.6 / k))))] = (0, 220, 240)
+    if osm_lines is not None and osm_lines.any():
+        osm_p = np.asarray(Image.fromarray((osm_lines * 255).astype(np.uint8), "L").resize(ps, Image.Resampling.BOX)) > 0
+        view[ndi.binary_dilation(osm_p, iterations=1)] = (0, 220, 240)
+    pw, ph = ps
     for x0, y0, x1, y1 in gaps:
-        view[y0:y1, x0:x0 + 3] = view[y0:y1, x1 - 3:x1] = (230, 40, 40)
-        view[y0:y0 + 3, x0:x1] = view[y1 - 3:y1, x0:x1] = (230, 40, 40)
-    _write(Image.fromarray(view).resize(ps, Image.Resampling.LANCZOS), folder / "check_preview.jpg", optional=True, quality=88)
+        sx0 = max(0, min(pw - 1, int(round(x0 * k))))
+        sy0 = max(0, min(ph - 1, int(round(y0 * k))))
+        sx1 = max(sx0 + 1, min(pw, int(round(x1 * k))))
+        sy1 = max(sy0 + 1, min(ph, int(round(y1 * k))))
+        bx1, by1 = min(pw, sx0 + 3), min(ph, sy0 + 3)
+        bx0, by0 = max(0, sx1 - 3), max(0, sy1 - 3)
+        view[sy0:sy1, sx0:bx1] = view[sy0:sy1, bx0:sx1] = (230, 40, 40)
+        view[sy0:by1, sx0:sx1] = view[by0:sy1, sx0:sx1] = (230, 40, 40)
+    _write(Image.fromarray(view), folder / "check_preview.jpg", optional=True, quality=88)
 
 
 def forget(root, key):
