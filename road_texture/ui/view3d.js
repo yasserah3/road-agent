@@ -4619,7 +4619,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     reportButton.onclick=()=>{const blob=new Blob([JSON.stringify(html.exportReport,null,2)],{type:'application/json'});downloadWebHTML(blob,projectName+'-export-report.json');};
     status.after(reportButton);
     const cacheSummary = folder && cacheEnabled
-      ? (html.exportReport?.preCacheBytes ? ` Cache: scene-cache.bin (${(html.exportReport.preCacheBytes / 1048576).toFixed(1)} MB, ${html.exportReport.preCacheRecords} assets).` : (html.exportReport?.cacheError ? ` Cache skipped: ${html.exportReport.cacheError}.` : ''))
+      ? (html.exportReport?.preCacheBytes ? ` Cache: ${html.exportReport.preCacheFiles > 1 ? `${html.exportReport.preCacheFiles} scene-cache .bin files` : 'scene-cache.bin'} (${(html.exportReport.preCacheBytes / 1048576).toFixed(1)} MB, ${html.exportReport.preCacheRecords} assets).` : (html.exportReport?.cacheError ? ` Cache skipped: ${html.exportReport.cacheError}.` : ''))
       : '';
     status.textContent = `${textureNote}Web scene exported (${(html.size / 1048576).toFixed(1)} MB, ${state.exportStats.selectableObjects} selectable buildings / objects).${cacheSummary} ${folder?`Extract ${projectName}.zip, then open ${desktopFile} or upload the folder.`:`Open ${desktopFile} in your browser.`}${mobile?(folder?` Mobile: ${mobileFile} in the same ZIP (it needs the ui and objects folders: open it from a web address, or use the Mobile version section for one file).`:` Mobile: ${mobileFile}, a second download.${phoneNote}`):''}${chainPhone?` Mobile: ${mobileFile} comes next, with its own light choice (see Mobile version below).`:''}${useBake?' Baked light: used (the sun stays live).':''} Free camera: drag to look, WASD to move, Q/E down/up.`;
   } catch (error) {
