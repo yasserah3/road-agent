@@ -3329,8 +3329,8 @@ export function createRenderStudio(THREE, {
         fps: effFps,
         frames,
         bitrate,
-        progress,
-        stopped,
+        progress: typeof progress === 'function' ? progress : () => {},
+        stopped: typeof stopped === 'function' ? stopped : () => false,
         draw: i => {
           const u = frames > 1 ? i / (frames - 1) : 0;
           const elapsedSec = i / effFps;

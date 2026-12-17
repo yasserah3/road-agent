@@ -703,3 +703,40 @@ test('Agent template.cinemaWorkflow & template.groupByProcess view grouped cinem
   assert.equal(r2.steps[0].skill.id, 'template.groupByProcess');
   assert.ok(currentGraph.groups.length >= 6);
 });
+
+test('14. Regression: recordVideo with null stopped/progress callbacks does not throw "stopped is not a function"', async () => {
+  const { recordVideo } = await import('../road_texture/ui/web-video.js');
+  const prevEnc = globalThis.VideoEncoder;
+  const prevFrame = globalThis.VideoFrame;
+  try {
+    globalThis.VideoFrame = class FakeVideoFrame {
+      close() {}
+    };
+    globalThis.VideoEncoder = class FakeVideoEncoder {
+      static async isConfigSupported() { return { supported: true }; }
+      constructor({ output }) { this._out = output; this.encodeQueueSize = 0; }
+      configure() {}
+      encode(_frame, { keyFrame }) {
+        const buf = new Uint8Array([1, 2, 3, 4]);
+        this._out({ byteLength: buf.length, timestamp: 0, type: keyFrame ? 'key' : 'delta', copyTo: dst => dst.set(buf) });
+      }
+      async flush() {}
+      close() {}
+    };
+    const blob = await recordVideo({
+      canvas: {},
+      width: 320,
+      height: 180,
+      fps: 30,
+      frames: 3,
+      draw: () => {},
+      progress: null,
+      stopped: null,
+    });
+    assert.ok(blob instanceof Blob);
+    assert.ok(blob.size > 0);
+  } finally {
+    globalThis.VideoEncoder = prevEnc;
+    globalThis.VideoFrame = prevFrame;
+  }
+});

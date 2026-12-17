@@ -393,6 +393,11 @@ async function recordTrajectoryRaw(ctx, {
   ctx?.progress?.(`${pLabel} (${width}×${height} @ ${effFps}fps)…`, 0.08);
 
   let out = null;
+  const onProg = (done, total) => {
+    const frac = Math.min(1, Math.max(0, Number(done) / Math.max(1, Number(total) || 1)));
+    ctx?.progress?.(`${pLabel}… ${Math.round(frac * 100)}%`, frac);
+  };
+  const onStop = () => Boolean(ctx?.signal?.aborted || (typeof ctx?.stopped === 'function' && ctx.stopped()));
   if (camName && rs?.recordCameraSequence && rs.getCamera?.(camName)) {
     const cam = rs.getCamera(camName);
     out = await rs.recordCameraSequence({
@@ -406,7 +411,8 @@ async function recordTrajectoryRaw(ctx, {
       samplesPerFrame: nSamples,
       quality,
       dof: dofPayload,
-      progress: p => ctx?.progress?.(`${pLabel}… ${Math.round(p * 100)}%`, p),
+      progress: onProg,
+      stopped: onStop,
       onFrame: ({ u, camData }) => {
         const idxFloat = u * Math.max(1, activeShots.length - 1);
         const i0 = Math.floor(idxFloat), i1 = Math.min(activeShots.length - 1, i0 + 1);
@@ -438,7 +444,8 @@ async function recordTrajectoryRaw(ctx, {
       samplesPerFrame: nSamples,
       dof: dofPayload,
       rollFn: (u) => rollAtProgress(u, { dutchStartDeg, dutchEndDeg, bankDeg }),
-      progress: p => ctx?.progress?.(`${pLabel}… ${Math.round(p * 100)}%`, p),
+      progress: onProg,
+      stopped: onStop,
     });
   } else {
     throw new Error('Open a 3D scene first so the camera can record the shot.');

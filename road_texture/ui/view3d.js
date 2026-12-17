@@ -6523,7 +6523,7 @@ window.rta3DView={get scene(){return scene;},get world(){return world;},get came
    const p0=camera.position.toArray(),t0=controls.target.toArray(),fov0=camera.fov,asp0=camera.aspect;
    const nSamples=Math.max(1,Math.min(16,Math.round(Number(samplesPerFrame)||1)));
    try{
-     const blob=await withRenderSize(width,height,()=>recordVideo({canvas:renderer.domElement,width,height,fps:effFps,frames,bitrate,progress,stopped,
+     const blob=await withRenderSize(width,height,()=>recordVideo({canvas:renderer.domElement,width,height,fps:effFps,frames,bitrate,progress:typeof progress==='function'?progress:()=>{},stopped:typeof stopped==='function'?stopped:()=>false,
        draw:i=>{
          const sec=i/effFps,u=frames>1?i/(frames-1):0;
          const p=path.at(sec);

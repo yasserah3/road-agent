@@ -81,6 +81,8 @@ export function webmElements(bytes, from = 0, to = bytes.length) {
 // -> a Blob (video/webm). Uses the browser's VP9 encoder (Chrome, Edge), VP8 when VP9 is missing.
 export async function recordVideo({canvas, width, height, fps = 30, frames, draw, progress = () => {}, stopped = () => false, bitrate = null}) {
   if (typeof VideoEncoder !== 'function') throw new Error('Video needs Chrome or Edge (the browser\'s video encoder).');
+  const onProgress = typeof progress === 'function' ? progress : () => {};
+  const isStopped = typeof stopped === 'function' ? stopped : () => false;
   const rate = bitrate || Math.round(width * height * fps * .2);
   let config = {codec: 'vp09.00.40.08', width, height, bitrate: rate, framerate: fps}, codec = 'V_VP9';
   if (!(await VideoEncoder.isConfigSupported(config)).supported) { config = {codec: 'vp8', width, height, bitrate: rate, framerate: fps}; codec = 'V_VP8'; }
@@ -89,13 +91,13 @@ export async function recordVideo({canvas, width, height, fps = 30, frames, draw
   const encoder = new VideoEncoder({output: chunk => { const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data); chunks.push({data, timestamp: chunk.timestamp, key: chunk.type === 'key'}); }, error: e => { failure = e; }});
   encoder.configure(config);
   for (let i = 0; i < frames; i++) {
-    if (stopped()) break;
+    if (isStopped()) break;
     if (failure) throw failure;
     await draw(i);
     const frame = new VideoFrame(canvas, {timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps)});
     encoder.encode(frame, {keyFrame: i % (fps * 2) === 0});
     frame.close();
-    progress(i + 1, frames);
+    onProgress(i + 1, frames);
     if (encoder.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 0));
   }
   await encoder.flush(); encoder.close();
