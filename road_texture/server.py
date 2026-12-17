@@ -1218,6 +1218,17 @@ def list_objects():
     return {"objects": out}
 
 
+@app.get("/api/objects/{oid}")
+def get_object(oid: str):
+    # one object with its meta (properties such as its collider): the Object editor opened from a
+    # plant / array card reads it, so it shows what was saved
+    oid = _safe_id(oid)
+    m = _object_meta(oid)
+    if not m:
+        raise HTTPException(404, "unknown object")
+    return {"id": oid, **m}
+
+
 @app.post("/api/objects/{oid}")
 def update_object(oid: str, payload: dict):
     """Change an object's scale, for files whose units were written inconsistently."""

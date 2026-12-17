@@ -89,7 +89,10 @@ export function propagateColliderToArrays(root, objectId, collider, { sourceCopy
     const matchCopy = sourceCopyId && ro && (ro.copy_id === sourceCopyId || ro.instance_of === sourceCopyId);
     const matchArray = (arrayId && (node.userData?.arrayId === arrayId || node.userData?.scatterLayerId === arrayId || ro?.array_id === arrayId))
       || (objectId && node.userData?.rta_array_object_id === objectId);
-    if (matchObject || matchCopy || matchArray) {
+    // a plant / array field of this object (its template node; the copies are drawn instanced)
+    const fol = objectId && node.userData?.rta_foliage?.object_id === objectId ? node.userData.rta_foliage : null;
+    if (fol) fol.collider = { ...cleanCol };
+    if (matchObject || matchCopy || matchArray || fol) {
       if (ro) {
         ro.properties = ro.properties || {};
         ro.properties.collider = { ...cleanCol };
@@ -309,41 +312,129 @@ export function buildColliderPreviewGroup(THREE, root, collider) {
   return grp;
 }
 
+// ---- convex colliders: a 26-sided hull (k-DOP) around the mesh's points in world space
+const HULL_DIRS = [];
+for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+  if (!x && !y && !z) continue;
+  const l = Math.hypot(x, y, z); HULL_DIRS.push([x / l, y / l, z / l]);
+}
+const hullPoints = new WeakMap();     // geometry -> sampled local points (at most ~2000)
+const hulls = new WeakMap();          // mesh -> {at: matrixWorld elements, max: Float64Array(26)}
+function sampledPoints(geometry) {
+  const pos = geometry.attributes.position;
+  let pts = hullPoints.get(geometry);
+  if (pts && pts.count === pos.count && pts.version === pos.version) return pts.xyz;
+  const stride = Math.max(1, Math.floor(pos.count / 2000)), xyz = [];
+  for (let i = 0; i < pos.count; i += stride) xyz.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+  pts = { count: pos.count, version: pos.version, xyz: Float64Array.from(xyz) };
+  hullPoints.set(geometry, pts);
+  return pts.xyz;
+}
+// the hull of a mesh in world space (null for an instanced mesh or a mesh without points)
+export function convexHullOf(mesh) {
+  if (!mesh?.isMesh || mesh.isInstancedMesh || !mesh.geometry?.attributes?.position) return null;
+  const e = mesh.matrixWorld.elements;
+  let h = hulls.get(mesh);
+  if (h && h.geometry === mesh.geometry && h.version === mesh.geometry.attributes.position.version && h.at.every((v, i) => v === e[i])) return h;
+  const xyz = sampledPoints(mesh.geometry), max = new Float64Array(HULL_DIRS.length).fill(-Infinity);
+  for (let i = 0; i < xyz.length; i += 3) {
+    const x = xyz[i], y = xyz[i + 1], z = xyz[i + 2];
+    const wx = e[0] * x + e[4] * y + e[8] * z + e[12], wy = e[1] * x + e[5] * y + e[9] * z + e[13], wz = e[2] * x + e[6] * y + e[10] * z + e[14];
+    for (let d = 0; d < HULL_DIRS.length; d++) { const p = wx * HULL_DIRS[d][0] + wy * HULL_DIRS[d][1] + wz * HULL_DIRS[d][2]; if (p > max[d]) max[d] = p; }
+  }
+  if (!xyz.length) return null;
+  // its narrowest width across, level with the ground (a trunk, a post: well under a metre)
+  let thin = Infinity;
+  for (let d = 0; d < HULL_DIRS.length; d++) {
+    const [x, y, z] = HULL_DIRS[d];
+    if (y) continue;
+    const back = HULL_DIRS.findIndex(v => v[0] === -x && v[1] === 0 && v[2] === -z);
+    thin = Math.min(thin, max[d] + max[back]);
+  }
+  h = { at: Array.from(e), geometry: mesh.geometry, version: mesh.geometry.attributes.position.version, max, thin };
+  hulls.set(mesh, h);
+  return h;
+}
+// how far a point is outside the hull (negative inside), measured on its 26 sides
+export function hullDepth(hull, x, y, z) {
+  let out = -Infinity;
+  for (let d = 0; d < HULL_DIRS.length; d++) {
+    const v = x * HULL_DIRS[d][0] + y * HULL_DIRS[d][1] + z * HULL_DIRS[d][2] - hull.max[d];
+    if (v > out) out = v;
+  }
+  return out;
+}
+
+let doubleSided = null, proxyMesh = null;
+// a ray against a collider's triangles from both sides (a collider that is on blocks from inside
+// and outside alike), through a stand-in mesh that shares the geometry and the transform
+function hitsBothSides(THREE, raycaster, mesh, out) {
+  if (mesh.isInstancedMesh || !mesh.isMesh) { raycaster.intersectObject(mesh, false, out); return; }
+  if (!doubleSided) { doubleSided = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }); proxyMesh = new THREE.Mesh(undefined, doubleSided); proxyMesh.matrixAutoUpdate = false; }
+  proxyMesh.geometry = mesh.geometry;
+  proxyMesh.matrixWorld.copy(mesh.matrixWorld);
+  const from = out.length;
+  proxyMesh.raycast(raycaster, out);
+  for (let i = from; i < out.length; i++) out[i].object = mesh;
+  proxyMesh.geometry = undefined;
+}
+const blocksWall = (THREE, h, limit) => {
+  if (!h.face) return true;
+  const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+  return Math.abs(n.y) < limit;
+};
+
 /**
  * Checks whether a horizontal ray of length `len` is blocked by scene colliders, respecting
  * per-object `collider` settings (`enabled`, `isTrigger`, `type`, `doubleSided`, `margin`, `stepClimb`).
  * Objects with NO explicit `collider` retain default solid behavior for buildings/walls.
+ * A collider that is on: `convex` is its 26-sided hull (entered from outside it blocks; from inside
+ * its triangles do), `concave` / `mesh` its triangles from both sides; with `opts.radius` the
+ * walker's width counts too (two more rays at its sides, the hull grown by it).
  */
-export function checkColliderWall(THREE, raycaster, from, dir, len, candidateMeshes) {
+export function checkColliderWall(THREE, raycaster, from, dir, len, candidateMeshes, opts = {}) {
   if (!candidateMeshes || !candidateMeshes.length) return false;
-  raycaster.set(from, dir);
+  const radius = Math.max(0, Number(opts.radius) || 0);
+  const legacy = [], solid = [];
+  for (const m of candidateMeshes) {
+    const col = resolveNodeCollider(m);
+    if (!col) { legacy.push(m); continue; }
+    if (!col.enabled || col.isTrigger) continue;
+    const hull = convexHullOf(m);
+    if (hull) {
+      // len holds the walker's reach ahead (its radius among it): the hull grows by the radius at the sides
+      const grow = col.margin + radius, ahead = Math.max(0, len - radius);
+      const now = hullDepth(hull, from.x, from.y, from.z);
+      const next = hullDepth(hull, from.x + dir.x * ahead, from.y + dir.y * ahead, from.z + dir.z * ahead);
+      const shallow = now > -(radius + 0.1), thin = hull.thin < 2 * radius + 0.8;
+      // a little inside a thin one (a convex one: or touching it from outside) and stepping out:
+      // free, so the walker is never stuck in a trunk; inside a room its walls still block, and the
+      // triangles of a concave / mesh one still count from outside
+      if (shallow && now < (col.type === 'convex' ? grow : 0) && next >= now - 1e-4 && (thin || now >= 0)) continue;
+      if (col.type === 'convex' && shallow) { if (next < grow) return true; continue; }
+    }
+    solid.push({ m, col });
+  }
   raycaster.near = 0;
-  const maxMargin = 0.5;
-  raycaster.far = len + maxMargin;
-  const hits = raycaster.intersectObjects(candidateMeshes, false);
-  for (const h of hits) {
-    const col = resolveNodeCollider(h.object);
-    if (col) {
-      if (!col.enabled || col.isTrigger) continue;
-      const effLen = len + col.margin;
-      if (h.distance > effLen) continue;
-      if (col.type === 'convex') {
-        // Convex proxy check against tight bounding box + margin
-        const normY = h.face ? Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y) : 0;
-        if (normY < (col.stepClimb ? 0.55 : 0.72)) return true;
-        continue;
-      }
-      if (col.type === 'concave' || col.type === 'mesh') {
-        const normY = h.face ? Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y) : 0;
-        if (normY < (col.stepClimb ? 0.55 : 0.72)) return true;
-        continue;
-      }
-    } else {
-      // Legacy default (no explicit collider configured yet)
-      if (h.distance <= len) {
-        const normY = h.face ? Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y) : 0;
-        if (normY < 0.7) return true;
-      }
+  // the old rule for objects without a collider: unchanged
+  if (legacy.length) {
+    raycaster.set(from, dir); raycaster.far = len;
+    for (const h of raycaster.intersectObjects(legacy, false)) if (h.distance <= len && blocksWall(THREE, h, 0.7)) return true;
+  }
+  if (!solid.length) return false;
+  const side = radius ? new THREE.Vector3(-dir.z, 0, dir.x) : null;
+  if (side && side.lengthSq() > 1e-9) side.normalize().multiplyScalar(radius);
+  const starts = side && side.lengthSq() ? [from, from.clone().add(side), from.clone().sub(side)] : [from];
+  const maxMargin = solid.reduce((a, s) => Math.max(a, s.col.margin), 0);
+  const cols = new Map(solid.map(s => [s.m, s.col]));
+  for (const start of starts) {
+    raycaster.set(start, dir); raycaster.far = len + maxMargin;
+    const hits = [];
+    for (const { m } of solid) hitsBothSides(THREE, raycaster, m, hits);
+    for (const h of hits) {
+      const col = cols.get(h.object) || resolveNodeCollider(h.object);
+      if (h.distance > len + col.margin) continue;
+      if (blocksWall(THREE, h, col.stepClimb ? 0.55 : 0.72)) return true;
     }
   }
   return false;

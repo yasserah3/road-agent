@@ -25,6 +25,23 @@ const scenesSaved = () => Promise.resolve(typeof window !== 'undefined' ? window
 const pluralWord = w => /(s|x|z|ch|sh)$/.test(w) ? w + 'es' : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + 'ies' : w + 's';
 
 // ================================================================== memory
+// the video skills that plan one camera path each: several of them asked in one request make one
+// video of several shots (joinShots → video.shoot.sequence in skills/cinema_video.js)
+export const SHOT_SKILLS = new Set(['video.shoot.orbit', 'video.shoot.dolly', 'video.shoot.crane', 'video.shoot.spiral', 'video.shoot.vertigo', 'video.shoot.hero', 'video.shoot.street', 'video.shoot.flyover', 'video.shoot.walkthrough']);
+const MANY_VIDEOS = /\b(?:two|2|three|3|four|4|five|5|several|multiple|separate|different|many)\s+(?:\w+\s+){0,2}videos\b|\bvideos\b|\banother video\b|\bseparate(?:ly)?\b|\beach (?:as|in) (?:a|its own) video\b/i;
+const FROM_ABOVE = /\b(?:from (?:up|above|the top|overhead|the sky)|looking down|top[- ]?down|top view|overhead|straight down)\b/i;
+const RES_ORDER = ['720p', '1080p', '1440p', '4k'];
+// the shot kinds a part can name (“an orbit, a crane shot and an aerial shot”), each its skill
+const SHOT_KINDS = [
+  [/\b(?:vertigo|dolly[- ]zoom)\b/i, 'video.shoot.vertigo'],
+  [/\b(?:orbit(?:s|ing|ed)?|turntable|360)\b/i, 'video.shoot.orbit'],
+  [/\b(?:crane|jib)\b/i, 'video.shoot.crane'],
+  [/\b(?:aerial|arial|flyover|fly[- ]over|flythrough|fly[- ]through|drone|bird'?s?[- ]?eye)\b/i, 'video.shoot.flyover'],
+  [/\b(?:dolly(?![- ]zoom)|push[- ]in|pull[- ]out|truck(?:ing)? shot)\b/i, 'video.shoot.dolly'],
+  [/\b(?:spiral|corkscrew)\b/i, 'video.shoot.spiral'],
+  [/\b(?:walk[- ]?through|steadicam)\b/i, 'video.shoot.walkthrough'],
+];
+
 export const HISTORY_WINDOW = 50;
 export const FOCUS_WINDOW = 12;
 
@@ -673,7 +690,73 @@ export class Brain {
       this.notePlanned(steps, ctx);
     }
     if (cond && !gateInserted) insertGate();
+    this.joinShots(steps, parsed, thoughts, ctx);
     return { steps, thoughts };
+  }
+
+  // One request asking for one video with several shots (“a video orbiting the house and some aerial
+  // shots”) gets one video: the shot steps next to each other become one video.shoot.sequence step.
+  // Asked for several videos (“two videos”, “separate”, “another video”) each stays its own.
+  joinShots(steps, parsed, thoughts, ctx) {
+    const seq = this.skills.get('video.shoot.sequence');
+    const text = String(parsed?.text || '');
+    if (!seq) return;
+    // a shot step whose part names several shot kinds becomes one step per kind, in the order said
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      if (!SHOT_SKILLS.has(st.skill?.id) || st.ask) continue;
+      const said = String(st.frame?.text || '');
+      const kinds = SHOT_KINDS.map(([rx, id]) => ({ id, at: said.search(rx) })).filter(k => k.at >= 0);
+      // a dolly zoom is not also a dolly; one kind each
+      const ids = [...new Map(kinds.sort((a, b) => a.at - b.at).map(k => [k.id, k])).values()].filter(k => !(k.id === 'video.shoot.dolly' && kinds.some(x => x.id === 'video.shoot.vertigo')));
+      if (ids.length < 2) continue;
+      const base = { targetIds: st.args?.targetIds || [], heroLabel: st.args?.heroLabel || '', resolution: st.args?.resolution || '720p', aspect: st.args?.aspect || '16:9', fps: st.args?.fps || 30 };
+      const made = ids.map(({ id }) => {
+        const sk = this.skills.get(id);
+        if (!sk) return null;
+        if (sk.id === st.skill.id) return { ...st };
+        let m = null;
+        try { m = sk.match(st.frame, { ...ctx, frame: st.frame }); } catch (e) { m = null; }
+        return { skill: sk, args: { ...base, ...(m?.args || {}) }, frame: st.frame, score: st.score, confidence: st.confidence, gate: st.gate, why: m?.why || sk.name };
+      }).filter(Boolean);
+      if (made.length < 2) continue;
+      steps.splice(i, 1, ...made);
+      thoughts.push(`The part “${said}” names ${made.length} shots: ${made.map(x => x.skill.name).join(', ')}.`);
+      i += made.length - 1;
+    }
+    if (MANY_VIDEOS.test(text)) return;
+    for (let i = 0; i < steps.length; i++) {
+      const isShot = st => st && SHOT_SKILLS.has(st.skill?.id) && !st.ask;
+      if (!isShot(steps[i])) continue;
+      let j = i;
+      while (isShot(steps[j + 1]) && (steps[j + 1].gate?.branch || '') === (steps[i].gate?.branch || '')) j++;
+      if (j === i) continue;
+      const run = steps.slice(i, j + 1), first = run[0];
+      const withTargets = run.find(st => st.args?.targetIds?.length);
+      const shots = run.map(st => {
+        const args = { ...(st.args || {}) };
+        // a cut of a longer video: half a turn unless a full one was asked for
+        if (st.skill.id === 'video.shoot.orbit' && !/\b360\b|full (?:turn|circle|orbit)/i.test(st.frame?.text || '')) args.sweepDeg = Math.min(args.sweepDeg || 180, 180);
+        return { skill: st.skill.id, name: st.skill.name, args };
+      });
+      const res = run.map(st => st.args?.resolution).filter(r => RES_ORDER.includes(r)).sort((a, b) => RES_ORDER.indexOf(b) - RES_ORDER.indexOf(a))[0] || '720p';
+      const args = {
+        shots,
+        fromAbove: FROM_ABOVE.test(text) && !run.some(st => st.skill.id === 'video.shoot.crane'),
+        targetIds: withTargets?.args.targetIds || [],
+        heroLabel: withTargets?.args.heroLabel || '',
+        resolution: res,
+        aspect: first.args?.aspect || '16:9',
+        fps: Math.max(...run.map(st => Number(st.args?.fps) || 30)),
+      };
+      const names = shots.map(x => x.name).concat(args.fromAbove ? ['a shot from above'] : []);
+      // a length said for the video (“a 12 second video”) is shared among its shots
+      const sec = /\b(\d+(?:\.\d+)?)\s*(?:s|secs?|seconds?)\b/i.exec(text), min = /\b(\d+(?:\.\d+)?)\s*(?:mins?|minutes?)\b/i.exec(text);
+      const total = sec ? parseFloat(sec[1]) : min ? 60 * parseFloat(min[1]) : 0;
+      if (total > 0) args.duration = Math.max(1.5, total / names.length);
+      steps.splice(i, run.length, { skill: seq, args, frame: first.frame, score: first.score, confidence: first.confidence, gate: first.gate, why: `One video of ${names.length} shots: ${names.join(' → ')}.` });
+      thoughts.push(`One video asked for: its ${names.length} shots are recorded as one video (${names.join(', ')}).`);
+    }
   }
 
   // the subject the steps planned so far leave behind, for the parts after them

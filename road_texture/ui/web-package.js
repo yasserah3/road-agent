@@ -150,14 +150,32 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  if(state.pendingMeshes?.size)throw new Error('Pack the large meshes before creating the folder export.');
  const plan=planWebPackage(state),files=new Map();let serial=0;
  const put=(path,value)=>files.set(path,new Blob([value],{type:path.endsWith('.js')?'text/javascript':'text/plain'}));
- const preCacheRecords=Object.create(null);let preCacheBytes=0;const preCacheBudget=192*1048576;
+ // The scene cache holds the whole scene, in files of at most PART_CHARS letters of records each
+ // (≤ 40 MB on disk, under the 50 MB / 100 MB file limits of GitHub and most hosts); the first is
+ // scene-cache.bin, the others scene-cache-2.bin, scene-cache-3.bin… (manifest.preCacheParts).
+ const PART_CHARS=40*1048576,RECORD_CHARS=96*1048576;
+ const cacheParts=[];let partRecords=[],partChars=0,preCacheBytes=0,preCacheCount=0,preCacheBlob=null,preCacheScriptBlob=null,cacheError=null;
  const tierHigh=[],tierGeom=[],tierImg=[];
- const tryStageCache=(path,value)=>{
+ const flushCachePart=async()=>{
+  if(!partRecords.length)return;
+  const index=cacheParts.length,records=partRecords,chars=partChars;partRecords=[];partChars=0;
+  progress('Compressing scene cache bundle '+(index+1)+'…');
+  let payload;
+  if(typeof CompressionStream==='function'&&typeof Response==='function'){
+   const jsonParts=['{'];records.forEach(([k,v],i)=>jsonParts.push((i?',':'')+JSON.stringify(k)+':'+JSON.stringify(v)));jsonParts.push('}');
+   payload={recordsGzip:new Uint8Array(await new Response(new Blob(jsonParts).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()),bytes:chars};
+  }else payload={records:Object.fromEntries(records),bytes:chars};
+  const blob=await createHTMLFileCache().pack(payload,'folder-records-v1:'+manifest.cacheKey+(index?'#'+index:''));
+  const path=index?'scene-cache-'+(index+1)+'.bin':'scene-cache.bin';
+  files.set(path,blob);cacheParts.push({path,size:blob.size,paths:records.map(r=>r[0])});
+  preCacheBytes+=blob.size;preCacheCount+=records.length;if(!index)preCacheBlob=blob;
+ };
+ const tryStageCache=async(path,value)=>{
   if(!cacheEnabled)return;
-  try{
-   const text=JSON.stringify({format:'road-resource',value}),size=text.length*2;
-   if(size<=32*1048576&&preCacheBytes+size<=preCacheBudget){preCacheRecords[path]=text;preCacheBytes+=size;}
-  }catch{}
+  let text;try{text=JSON.stringify({format:'road-resource',value});}catch{return;}
+  if(text.length>RECORD_CHARS)return;
+  if(partChars&&partChars+text.length>PART_CHARS)await flushCachePart();
+  partRecords.push([path,text]);partChars+=text.length;
  };
  const resource=async (value,tier='high')=>{
   const path='objects/resource-'+serial+++'.js';
@@ -170,45 +188,38 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
   }
   return path;
  };
- const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:32*1048576,cacheMaxTotalBytes:256*1048576,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
+ const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:32*1048576,cacheMaxTotalBytes:256*1048576,cacheMaxRecordChars:RECORD_CHARS,cacheMaxTotalChars:2048*1048576,cacheImages:true,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
  for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const tier=entry.kind==='images'?'img':entry.kind==='geometries'?'geom':'high';const record={kind:entry.kind,path:await resource(entry.value,tier)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],'geom');manifest.resources[entry.id]=record;}
  for(const patch of plan.patches)manifest.patches.push(await resource(patch,'high'));
  for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},'high')});}
  manifest.initial=await resource(plan.initial,'high');
- for(const item of [...tierHigh,...tierGeom,...tierImg])tryStageCache(item.path,item.value);
  for(const [path,blob] of files)manifest.sizes[path]=blob.size;
- let preCacheBlob=null,preCacheScriptBlob=null,cacheError=null;
- if(cacheEnabled&&Object.keys(preCacheRecords).length){
+ if(cacheEnabled){
   try{
-   progress('Compressing scene cache bundle…');
-   let payload={records:preCacheRecords,bytes:preCacheBytes};
-   if(typeof CompressionStream==='function'&&typeof Response==='function'){
-    const jsonParts=['{'];let first=true;
-    for(const [k,v] of Object.entries(preCacheRecords)){jsonParts.push((first?'':',')+JSON.stringify(k)+':'+JSON.stringify(v));first=false;}
-    jsonParts.push('}');
-    const gzBuf=await new Response(new Blob(jsonParts).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
-    payload={recordsGzip:new Uint8Array(gzBuf),bytes:preCacheBytes};
-   }
-   preCacheBlob=await createHTMLFileCache().pack(payload,'folder-records-v1:'+manifest.cacheKey);
-   files.set('scene-cache.bin',preCacheBlob);
-   manifest.preCache='scene-cache.bin';
-   if(preCacheBlob.size<=48*1048576){
-    const rawBytes=new Uint8Array(await preCacheBlob.arrayBuffer()),b64Parts=['window.__roadSceneCache=['],chunk=196608;
-    for(let at=0;at<rawBytes.length;at+=chunk){
-     const slice=rawBytes.subarray(at,Math.min(at+chunk,rawBytes.length));
-     let b64;
-     if(typeof slice.toBase64==='function')b64=slice.toBase64();
-     else{let bin='';for(let k=0;k<slice.length;k+=8192)bin+=String.fromCharCode.apply(null,slice.subarray(k,k+8192));b64=btoa(bin);}
-     b64Parts.push((at?',':'')+JSON.stringify(b64));
+   for(const tier of [tierHigh,tierGeom,tierImg]){for(const item of tier)await tryStageCache(item.path,item.value);tier.length=0;}
+   await flushCachePart();
+   if(cacheParts.length){
+    manifest.preCache='scene-cache.bin';manifest.preCacheParts=cacheParts;
+    // file:// cannot fetch the .bin files: a small single-file cache is also written as a script
+    if(cacheParts.length===1&&preCacheBlob.size<=48*1048576){
+     const rawBytes=new Uint8Array(await preCacheBlob.arrayBuffer()),b64Parts=['window.__roadSceneCache=['],chunk=196608;
+     for(let at=0;at<rawBytes.length;at+=chunk){
+      const slice=rawBytes.subarray(at,Math.min(at+chunk,rawBytes.length));
+      let b64;
+      if(typeof slice.toBase64==='function')b64=slice.toBase64();
+      else{let bin='';for(let k=0;k<slice.length;k+=8192)bin+=String.fromCharCode.apply(null,slice.subarray(k,k+8192));b64=btoa(bin);}
+      b64Parts.push((at?',':'')+JSON.stringify(b64));
+     }
+     b64Parts.push('];');
+     preCacheScriptBlob=new Blob(b64Parts,{type:'text/javascript'});
+     files.set('scene-cache.js',preCacheScriptBlob);
+     manifest.preCacheScript='scene-cache.js';
     }
-    b64Parts.push('];');
-    preCacheScriptBlob=new Blob(b64Parts,{type:'text/javascript'});
-    files.set('scene-cache.js',preCacheScriptBlob);
-    manifest.preCacheScript='scene-cache.js';
    }
   }catch(e){
    cacheError=e?.message||String(e);
    console.warn('Scene cache bundle failed:',e);
+   for(const part of cacheParts)files.delete(part.path);files.delete('scene-cache.js');cacheParts.length=0;preCacheBlob=null;preCacheScriptBlob=null;preCacheBytes=0;preCacheCount=0;delete manifest.preCache;delete manifest.preCacheParts;delete manifest.preCacheScript;
   }
  }
  let html=buildWebHTML({format:state.format,htmlCache:cacheEnabled,scene:{object:{children:[]}}},{});
@@ -224,8 +235,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
  html=html.slice(0,html.lastIndexOf('<script>'))+'<script src="ui/libraries.js"></script><script src="ui/package.js"></script></body></html>';
  if(typeof options.customizeHtml==='function')html=await options.customizeHtml(html);
  put(name+'.html',html);if(options.mobile)put(name+'-mobile.html',mobileWebHTML(html));
- put('README.txt','Extract the entire ZIP into one folder, then upload all files (including scene-cache.bin, scene-cache.js, ui/, and objects/) or open '+name+'.html in Chrome or Edge. When hosted over HTTP/HTTPS, visitors download scene-cache.bin in one request on their first visit; on local file://, Chrome reads scene-cache.js on first open and reloads from browser cache thereafter.'+(options.mobile?mobileReadme(name):''));
- progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects,cacheEnabled,preCacheBytes:preCacheBlob?preCacheBlob.size:0,preCacheScriptBytes:preCacheScriptBlob?preCacheScriptBlob.size:0,preCacheRecords:Object.keys(preCacheRecords).length,cacheError};return zip;
+ put('README.txt','Extract the entire ZIP into one folder, then upload all files (including scene-cache.bin and any scene-cache-2.bin, scene-cache-3.bin…, scene-cache.js, ui/, and objects/) or open '+name+'.html in Chrome or Edge. When hosted over HTTP/HTTPS, visitors download the scene-cache .bin files (a few at a time) on their first visit; on local file://, Chrome reads scene-cache.js on first open and reloads from browser cache thereafter.'+(options.mobile?mobileReadme(name):''));
+ progress('Creating folder download…');const zip=await zipWebFiles(files,progress);zip.exportReport={textureCompression:state.textureCompression||null,packageBytes:zip.size,files:files.size,patches:manifest.patches.length,selectableObjects:manifest.selectableObjects,cacheEnabled,preCacheBytes,preCacheFiles:cacheParts.length,preCacheScriptBytes:preCacheScriptBlob?preCacheScriptBlob.size:0,preCacheRecords:preCacheCount,cacheError};return zip;
 }
 
 // Split a large static mesh into bounded triangle patches before compression.

@@ -708,8 +708,8 @@ async function viewerRuntime() {
               const dist = Math.abs(move[axis]);
               if (dist < 1e-6) continue;
               colDir.set(axis === 'x' ? Math.sign(move.x) : 0, 0, axis === 'z' ? Math.sign(move.z) : 0);
-              const blocked = colliderApi.checkColliderWall(THREE, colRay, camera.position, colDir, dist + 0.32, colMeshes)
-                || colliderApi.checkColliderWall(THREE, colRay, colAxisMove.copy(camera.position).add(new THREE.Vector3(0, -0.75, 0)), colDir, dist + 0.32, colMeshes);
+              const blocked = colliderApi.checkColliderWall(THREE, colRay, camera.position, colDir, dist + 0.32, colMeshes, { radius: 0.25 })
+                || colliderApi.checkColliderWall(THREE, colRay, colAxisMove.copy(camera.position).add(new THREE.Vector3(0, -0.75, 0)), colDir, dist + 0.32, colMeshes, { radius: 0.25 });
               if (!blocked) safeMove[axis] = move[axis];
             }
             if (safeMove.lengthSq()) navigation.translate(safeMove);

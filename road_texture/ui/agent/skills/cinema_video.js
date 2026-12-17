@@ -13,7 +13,7 @@ import {
   planStoryboardRigs, resolveOccludedWaypoints, extractRoadSamplePoints, rollAtProgress,
   vAdd, vSub, vScale, vNorm, vLen,
 } from '../cinematography.js';
-import { resolveTargets, matchLayer } from '../brain.js';
+import { resolveTargets, matchLayer, SHOT_SKILLS } from '../brain.js';
 import { saveMediaItem, listMediaItems, updateMediaMetadata, saveBlobToPc } from '../../media-store.js';
 
 // Session draft store shared with agent/ui.js renderVideoCard
@@ -381,13 +381,18 @@ async function recordTrajectoryRaw(ctx, {
     focusDistEnd: focusDistEnd != null ? Number(focusDistEnd) : (focusDistStart != null ? Number(focusDistStart) : null),
   } : null;
 
-  const occ = resolveOccludedWaypoints(pathPlan.shots, {
+  const steer = shots => resolveOccludedWaypoints(shots, {
     THREE: ctx?.THREE || null,
     world: v3?.world || null,
     heroIds,
     raycastFn: ctx?.mockRaycast || null,
     minGroundY: 1.0,
   });
+  // several shots of one request (video.shoot.sequence): each steered on its own, recorded as one video
+  const segs = Array.isArray(pathPlan.segments) && pathPlan.segments.length ? pathPlan.segments.map(sg => ({ ...sg, occ: steer(sg.shots) })) : null;
+  const occ = segs
+    ? { shots: segs.flatMap(sg => sg.occ.shots), adjustedCount: segs.reduce((n, sg) => n + (sg.occ.adjustedCount || 0), 0) }
+    : steer(pathPlan.shots);
   const activeShots = occ.shots;
   const pLabel = progressPrefix || `Shooting ${label}`;
   ctx?.progress?.(`${pLabel} (${width}×${height} @ ${effFps}fps)…`, 0.08);
@@ -398,7 +403,23 @@ async function recordTrajectoryRaw(ctx, {
     ctx?.progress?.(`${pLabel}… ${Math.round(frac * 100)}%`, frac);
   };
   const onStop = () => Boolean(ctx?.signal?.aborted || (typeof ctx?.stopped === 'function' && ctx.stopped()));
-  if (camName && rs?.recordCameraSequence && rs.getCamera?.(camName)) {
+  if (segs && v3?.recordPathBlob) {
+    out = await v3.recordPathBlob({
+      segments: segs.map(sg => ({
+        shots: sg.occ.shots.map(sh => ({ position: sh.position, target: sh.target, fov: sh.fov })),
+        seconds: sg.duration,
+        rollFn: (u) => rollAtProgress(u, { dutchStartDeg: sg.dutchStartDeg || 0, dutchEndDeg: sg.dutchEndDeg || 0, bankDeg: sg.bankDeg || 0 }),
+      })),
+      total: true,
+      width,
+      height,
+      fps: effFps,
+      samplesPerFrame: nSamples,
+      dof: dofPayload,
+      progress: onProg,
+      stopped: onStop,
+    });
+  } else if (camName && rs?.recordCameraSequence && rs.getCamera?.(camName)) {
     const cam = rs.getCamera(camName);
     out = await rs.recordCameraSequence({
       camId: cam.id,
@@ -438,6 +459,7 @@ async function recordTrajectoryRaw(ctx, {
     out = await v3.recordPathBlob({
       shots: activeShots.map(s => ({ position: s.position, target: s.target, fov: s.fov })),
       seconds: pathPlan.duration,
+      total: true,                 // the planned length is the whole video's, not each keyframe leg's
       width,
       height,
       fps: effFps,
@@ -477,6 +499,11 @@ async function shootTrajectory(ctx, {
   shootSpec = null,
   note = '',
 } = {}) {
+  // planning a shot for one video of several (video.shoot.sequence): hand the shot over, record nothing
+  if (typeof ctx?.collectShot === 'function') {
+    ctx.collectShot({ label, pathPlan, dutchStartDeg, dutchEndDeg, bankDeg, dof, fstop, samplesPerFrame, quality, heroIds, timeOfDay, postPipeline, resolution, aspect, fps });
+    return { ok: true, text: label, collected: true };
+  }
   if (timeOfDay) applyAtmosphereBeforeShoot(timeOfDay);
 
   const { out, occ, width, height, effFps, nSamples, useDof } = await recordTrajectoryRaw(ctx, {
@@ -1189,7 +1216,7 @@ export const cinemaVideoSkills = [
     match(frame, ctx) {
       const t = lower(frame.text);
       const wantsVideo = /\b(video|clip|footage|film|record|shoot|movie|reel)\b/.test(t) || ['record', 'capture'].includes(frame.act);
-      if (!wantsVideo || !/\b(orbit|turntable|around|360|180|circle|arc)\b/.test(t)) return null;
+      if (!wantsVideo || !/\b(orbit(?:s|ing|ed)?|turntable|around|360|180|circle|arc)\b/.test(t)) return null;
       const sp = parseSpecifiers(frame.text);
       const sweep = /\b180\b/.test(t) ? 180 : /\b90\b/.test(t) ? 90 : /\barc\b/.test(t) ? 120 : 360;
       const hero = resolveHeroTargets(frame, ctx);
@@ -1364,7 +1391,7 @@ export const cinemaVideoSkills = [
       const wantsVideo = /\b(video|clip|footage|film|record|shoot|movie|reel|showcase)\b/.test(t)
         || ['record', 'capture'].includes(frame.act) && /\b(video|cinema|cinematic|hero|showcase)\b/.test(t);
       if (!wantsVideo) return null;
-      if (/\b(reshoot|re-shoot|orbit|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|street drive|road chase|drive[- ]?by|multicam|views|storyboard|trailer|commercial|promo|hero montage|rack[- ]?focus|focus pull)\b/.test(t)) return null;
+      if (/\b(reshoot|re-shoot|orbit(?:s|ing|ed)?|360|180|dolly|vertigo|crane|spiral|corkscrew|flyover|drone|walkthrough|steadicam|street drive|road chase|drive[- ]?by|multicam|views|storyboard|trailer|commercial|promo|hero montage|rack[- ]?focus|focus pull)\b/.test(t)) return null;
       const isCinemaOrHero = /\b(cinematic|hero|showcase|feature|featuring|focus on|focusing on|about|highlight|main building|star of)\b/.test(whole)
         || /\b(?:take|shoot|record|make|create)\s+(?:a|an)\s+(?:\w+\s+)*video\b/.test(t);
       if (!isCinemaOrHero) return null;
@@ -1845,6 +1872,63 @@ export const cinemaVideoSkills = [
       const prev = ctx?.memory?.own?.pendingVideo?.shootSpec;
       if (!prev) return { ok: false, text: 'No previous shot recipe found to re-shoot. Shoot a video first!' };
       return executeShootSpec(ctx, { ...prev, ...args.patch });
+    },
+  },
+
+  {
+    // made by the brain (joinShots in brain.js) when one request asks for one video with several
+    // shots (“a video orbiting the tower and some aerial shots”): each shot is planned by its own
+    // skill (collectShot, nothing recorded), then all are recorded in one pass with a cut between them
+    id: 'video.shoot.sequence', name: 'Shoot one video of several shots', cat: 'video', anyAct: true,
+    acts: ['record', 'capture', 'create', 'make', 'take', 'shoot'],
+    summary: 'One video from the several shots asked in one request (an orbit, shots from above, an aerial pass …), recorded in one pass with a cut between each shot.',
+    params: [
+      { name: 'duration', type: 'number', label: 'Each shot (sec)', def: 5, min: 2, max: 30 },
+    ],
+    match() { return null; },
+    async run(args, ctx) {
+      ensure3DTab();
+      const parts = (args.shots || []).filter(p => SHOT_SKILLS.has(p.skill));
+      const found = [];
+      for (const p of parts) {
+        const sk = cinemaVideoSkills.find(x => x.id === p.skill);
+        if (!sk) continue;
+        const sub = Object.create(ctx || null);
+        sub.collectShot = shot => found.push({ ...shot, from: p.skill });
+        await sk.run({ ...(p.args || {}) }, sub);
+      }
+      if (args.fromAbove) {
+        const metrics = metricsForTargets(ctx, args.targetIds || []);
+        found.push({
+          from: 'above',
+          label: args.heroLabel ? `From above · ${args.heroLabel}` : 'From above',
+          pathPlan: planOrbitPath({ center: metrics.center, radius: Math.max(8, metrics.radius * 1.6), minY: metrics.minY, sweepDeg: 70, elevationDeg: 68, fov: 42, duration: 5, obstacles: metrics.obstacles }),
+          heroIds: args.targetIds || [],
+        });
+      }
+      if (!found.length) return { ok: false, text: 'I could not plan those shots.' };
+      const each = Number(args.duration) > 0 ? Number(args.duration) : null;
+      const segments = found.map(f => ({
+        shots: f.pathPlan.shots,
+        duration: each || Math.min(Number(f.pathPlan.duration) || 5, 6),
+        bankDeg: f.bankDeg || 0, dutchStartDeg: f.dutchStartDeg || 0, dutchEndDeg: f.dutchEndDeg || 0,
+      }));
+      const first = found[0];
+      const label = (args.heroLabel ? args.heroLabel + ' · ' : '') + found.map(f => f.label.replace(/\s*·.*$/, '')).join(' + ');
+      return shootTrajectory(ctx, {
+        label,
+        pathPlan: { duration: segments.reduce((n, sg) => n + sg.duration, 0), shots: segments.flatMap(sg => sg.shots), segments },
+        resolution: args.resolution || first.resolution || '720p',
+        aspect: args.aspect || first.aspect || '16:9',
+        fps: args.fps || first.fps || 30,
+        samplesPerFrame: Math.max(1, ...found.map(f => Number(f.samplesPerFrame) || 1)),
+        quality: found.some(f => f.quality === 'photoreal') ? 'photoreal' : 'standard',
+        heroIds: args.targetIds || first.heroIds || [],
+        timeOfDay: found.find(f => f.timeOfDay)?.timeOfDay || null,
+        postPipeline: found.find(f => f.postPipeline)?.postPipeline || null,
+        shootSpec: { kind: 'sequence', targetIds: args.targetIds || [], heroLabel: args.heroLabel || '', resolution: args.resolution || '720p' },
+        note: `One video of ${segments.length} shots (${found.map(f => f.label).join(' → ')}), ${segments.reduce((n, sg) => n + sg.duration, 0).toFixed(0)} s, recorded in one pass.`,
+      });
     },
   },
 

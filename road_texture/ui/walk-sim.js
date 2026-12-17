@@ -7,6 +7,7 @@
 // (interior-runtime.js: lights, doors, objects to carry, seats) works as in the HTML. Esc stops and
 // the camera goes back where it was.
 import { checkColliderWall, resolveNodeCollider } from './collider-utils.js';
+import { decodeInstances, STRIDE } from './foliage-field.js';
 import { normalizeCharacterConfig, buildParametricCharacter, CharacterRuntimeController } from './character-anim-engine.js';
 
 const EYE = 1.65, RADIUS = 0.28, STEP = 0.45, WALK = 1.6, RUN = 4.0, LOOK = 0.0022;
@@ -242,12 +243,58 @@ export function createWalkSim(THREE, o) {
     st.nearTime = now; st.nearAt.copy(p);
     const reach = new THREE.Box3(new V(p.x - 8, p.y - 30, p.z - 8), new V(p.x + 8, p.y + 6, p.z + 8)), box = new THREE.Box3(), list = [];
     for (const root of o.colliders()) root.traverse(n => {
+      if (n.userData?.rta_foliage && !n.userData.rta_runtime) { plantCopies(n, reach, list); return; }
       if (!n.isMesh || !n.geometry || runtime(n) || !shown(n)) return;
       if (n.isInstancedMesh) { n.boundingBox || n.computeBoundingBox?.(); if (n.boundingBox) box.copy(n.boundingBox).applyMatrix4(n.matrixWorld); else return; }
       else { n.geometry.boundingBox || n.geometry.computeBoundingBox(); box.copy(n.geometry.boundingBox).applyMatrix4(n.matrixWorld); }
       if (box.intersectsBox(reach)) list.push(n);
     });
     return st.near = list;
+  };
+  // A plant / array field is drawn instanced (its meshes are never hit by a ray): when its object's
+  // collider is on, each copy near the walker gets stand-in meshes of its first level, in its place.
+  const plants = new WeakMap(), m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), s4 = new V(), p4 = new V(), UP = new V(0, 1, 0);
+  const plantCopies = (tpl, reach, list) => {
+    const col = resolveNodeCollider(tpl), meta = tpl.userData.rta_foliage;
+    if (!col || !col.enabled || col.isTrigger || !meta.instances || !shown(tpl)) return;
+    tpl.updateWorldMatrix(true, true);
+    let c = plants.get(tpl);
+    const at = tpl.matrixWorld.elements.join(',');
+    if (!c || c.src !== meta.instances || c.at !== at) {
+      const level = tpl.children.find(ch => /^LOD0$/.test(ch.name)) || tpl.children.find(ch => /^LOD\d+$/.test(ch.name));
+      const inv = tpl.matrixWorld.clone().invert(), parts = [];
+      level?.traverse(n => { if (n.isMesh && n.geometry?.attributes?.position) parts.push({ geometry: n.geometry, material: n.material, rel: inv.clone().multiply(n.matrixWorld) }); });
+      parts.forEach(pt => { pt.geometry.boundingBox || pt.geometry.computeBoundingBox(); });
+      c = { src: meta.instances, at, inst: decodeInstances(meta.instances), parts, made: new Map() };
+      plants.set(tpl, c);
+    }
+    if (!c.parts.length) return;
+    const n = Math.floor(c.inst.length / STRIDE);
+    for (let i = 0; i < n; i++) {
+      const k = i * STRIDE;
+      let made = c.made.get(i);
+      if (!made) {
+        // only copies within reach are made (a field can hold thousands)
+        const r = (meta.radius || meta.height || 2) * Math.abs(c.inst[k + 4] || 1) + 1;
+        p4.set(c.inst[k], c.inst[k + 1], c.inst[k + 2]).applyMatrix4(tpl.matrixWorld);
+        if (p4.x < reach.min.x - r || p4.x > reach.max.x + r || p4.z < reach.min.z - r || p4.z > reach.max.z + r) continue;
+        p4.set(c.inst[k], c.inst[k + 1], c.inst[k + 2]); q4.setFromAxisAngle(UP, c.inst[k + 3]); s4.setScalar(c.inst[k + 4] || 1);
+        m4.multiplyMatrices(tpl.matrixWorld, m4.compose(p4, q4, s4));
+        made = c.parts.map(pt => {
+          const mesh = new THREE.Mesh(pt.geometry, pt.material);
+          mesh.name = (meta.name || 'Plant') + ' (copy ' + (i + 1) + ')';
+          mesh.matrixAutoUpdate = false; mesh.matrixWorld.multiplyMatrices(m4, pt.rel); mesh.matrix.copy(mesh.matrixWorld);
+          mesh.userData.walkBox = pt.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+          return mesh;
+        });
+        c.made.set(i, made);
+      }
+      for (const mesh of made) {
+        if (!mesh.userData.walkBox.intersectsBox(reach)) continue;
+        mesh.userData.rta_collider = col;          // the field's collider as it is now
+        list.push(mesh);
+      }
+    }
   };
   // the interior's own objects are left to its blocks() (it knows which one is carried)
   const skipped = n => { for (let c = n; c; c = c.parent) if (st.skip.has(c)) return true; return false; };
@@ -265,7 +312,7 @@ export function createWalkSim(THREE, o) {
   };
   const wall = (from, dir, len) => {
     const candidates = nearby().filter(m => shown(m) && !skipped(m));
-    if (checkColliderWall(THREE, ray, from, dir, len, candidates)) return true;
+    if (checkColliderWall(THREE, ray, from, dir, len, candidates, { radius: RADIUS })) return true;
     return !!(st.rt?.walking && st.rt.blocks(from, dir, len));
   };
   const tryStep = d => {
