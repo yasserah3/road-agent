@@ -4515,6 +4515,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages},bakedErt:{...htmlAssets.bakedErt}});
     state.interiorSetup = window.rtaSceneAPI?.current?.interior || importedScene?.interior || null;   // lights, doors, movable objects and seats in the unit walk
     state.character = window.rtaSceneAPI?.current?.character || importedScene?.character || null;
+    state.walkStart = walkSim?.start_point || window.rtaSceneAPI?.current?.walk_start || importedScene?.walk_start || null;   // where the HTML's walk simulation starts
     state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
     state.activeLevel = importedScene?.active_level || 'main';
     state.levels = Array.isArray(importedScene?.levels) && importedScene.levels.length ? importedScene.levels.map(lv => ({

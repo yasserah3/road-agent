@@ -5,7 +5,8 @@
 // the browser does not lock), Shift runs, the steps bob the camera. The walker keeps to the ground
 // (steps up to 45 cm, falls further, never under 0), walls stop it, and the scene's interior
 // (interior-runtime.js: lights, doors, objects to carry, seats) works as in the HTML. Esc stops and
-// the camera goes back where it was.
+// the camera goes back where it was. The exported HTML runs the same walk (o.viewer: no figure, no
+// Play pill, nothing saved; started from the Client Editor's Walk section or Alt+P).
 import { checkColliderWall, resolveNodeCollider } from './collider-utils.js';
 import { decodeInstances, STRIDE } from './foliage-field.js';
 import { normalizeCharacterConfig, buildParametricCharacter, CharacterRuntimeController } from './character-anim-engine.js';
@@ -102,9 +103,9 @@ export function createWalkSim(THREE, o) {
       if (doc?.character) { charCfg = normalizeCharacterConfig(doc.character); attachCharRig(); }
       if (world) put(doc?.walk_start?.position ? doc.walk_start : (st.start = fallback(world)));
     }
-    mark.visible = !!world && !st.on && !o.hidden();
+    mark.visible = !o.viewer && !!world && !st.on && !o.hidden();
     if (!mark.visible && st.selected) deselect();
-    playButton(!!world && !st.on && !o.hidden() && !o.floorView());
+    if (!o.viewer) playButton(!!world && !st.on && !o.hidden() && !o.floorView());
   };
 
   // ---- drawn over the view (view3d.js calls it after the picture and the selection outline)
@@ -168,7 +169,7 @@ export function createWalkSim(THREE, o) {
   };
   // a click on the figure selects it (before the view's own picking and orbiting); a click elsewhere lets it go
   addEventListener('pointerdown', e => {
-    const r = o.renderer(); if (!r || e.target !== r.domElement || e.button !== 0 || st.on) return;
+    const r = o.renderer(); if (o.viewer || !r || e.target !== r.domElement || e.button !== 0 || st.on) return;
     if (markTC?.dragging || (markTC && markTC.axis !== null) || o.otherGizmo()) return;
     if (hitMark(e)) { e.stopPropagation(); e.preventDefault(); select(); return; }
     if (st.selected) st.down = [e.clientX, e.clientY];
@@ -388,7 +389,7 @@ export function createWalkSim(THREE, o) {
     if (!world || !c) { o.note('Open a scene first: the walk simulation walks it from its start point.', true); return; }
     if (o.floorView()) { o.note('Choose "Whole building" in the floor list first, then play the walk simulation.', true); return; }
     if (!c.isPerspectiveCamera) { o.note('Switch the view back to perspective first (Numpad 5), then play the walk simulation.', true); return; }
-    if (o.hidden()) return;
+    if (!o.viewer && o.hidden()) return;
     st.starting = true; sync();
     try {
       o.beforePlay(); deselect(); lock();
