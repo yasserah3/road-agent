@@ -5,7 +5,9 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
  }
  const cache=factory({env}),identity=(env.location?.origin||'')+(env.location?.pathname||''),key='folder-records-v1:'+manifest.cacheKey;
  const maxRec=manifest.cacheMaxRecordBytes||1048576,maxTotal=manifest.cacheMaxTotalBytes||32*1048576;
- let folder=null,records=Object.create(null),bytes=0,complete=false,hits=0,skipped=0,dirty=false,idbLoaded=false;
+ let folder=null,records=Object.create(null),bytes=0,complete=false,hits=0,skipped=0,dirty=false,idbLoaded=false,reason='';
+ // why the pre-built cache file was not used (shown on the loading screen, the button and the console)
+ const skip=(what,error)=>{reason=what+(error?': '+(error.message||error):'');try{env.console?.warn?.('Road scene cache not used: '+reason);}catch{}};
  const excluded=new Set([manifest.initial,...Object.values(manifest.resources||{}).filter(r=>r.kind==='images').map(r=>r.path)]);
  const button=doc.createElement('button');button.type='button';button.dataset.roadInternal='';button.textContent='Enable folder cache';button.title='Choose this export folder or use automatic browser cache so reloading skips decoding every file.';
  (doc.querySelector('footer')||doc.body).append(button);
@@ -27,7 +29,7 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
   if(folder&&manifest.cacheKey){const saved=await readBundle(await cache.read(folder,key));if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;label('Folder cache loaded');}}
   if(!Object.keys(records).length&&env.indexedDB&&manifest.cacheKey){const saved=await readBundle(await idbGet(key));if(saved?.records){records=Object.assign(Object.create(null),saved.records);bytes=saved.bytes||0;idbLoaded=true;label('HTML cache loaded ('+Object.keys(records).length+' records)');}}
   if(!Object.keys(records).length&&manifest.preCache&&typeof env.fetch==='function'&&env.location?.protocol!=='file:'&&typeof cache.unpack==='function'){
-   try{setLoadText('Downloading scene bundle…');const resp=await env.fetch(manifest.preCache);if(resp?.ok){setLoadText('Unpacking scene bundle…');const bundle=await readBundle(await cache.unpack(await resp.blob(),key));if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Scene cache loaded ('+Object.keys(records).length+' records)');}}}catch{}
+   try{setLoadText('Downloading scene bundle…');const resp=await env.fetch(manifest.preCache);if(resp?.ok){setLoadText('Unpacking scene bundle…');const bundle=await readBundle(await cache.unpack(await resp.blob(),key));if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Scene cache loaded ('+Object.keys(records).length+' records)');}else skip('this browser cannot unpack '+manifest.preCache);}else skip(manifest.preCache+' could not be downloaded (HTTP '+(resp?.status??'error')+')');}catch(e){skip(manifest.preCache+' could not be read',e);}
   }
   if(!Object.keys(records).length&&manifest.preCacheScript&&env.location?.protocol==='file:'&&typeof doc.createElement==='function'&&doc.head?.append&&typeof cache.unpack==='function'){
    try{
@@ -40,10 +42,13 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
      const B=env.Blob||Blob;
      const bundle=await readBundle(await cache.unpack(new B(parts,{type:'application/octet-stream'}),key));
      if(bundle?.records){records=Object.assign(Object.create(null),bundle.records);bytes=bundle.bytes||0;dirty=true;label('Local cache loaded ('+Object.keys(records).length+' records)');}
-    }
-   }catch{}
+     else skip('this browser cannot unpack '+manifest.preCacheScript);
+    }else skip(manifest.preCacheScript+' holds no cache');
+   }catch(e){skip(manifest.preCacheScript+' could not be read',e);}
   }
- }catch{}
+ }catch(e){skip('the cache could not be opened',e);}
+ const startedEmpty=!Object.keys(records).length;
+ if(startedEmpty&&reason)label('Cache not used: '+reason);
  async function save(){if(!folder||!manifest.cacheKey)return;label('Saving folder cache...');const result=await cache.write(folder,key,{records,bytes});label(result.saved?'Folder cache saved: '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)':'Cache not saved: '+result.reason);}
  async function saveIDB(){
   if(!env.indexedDB||!Object.keys(records).length)return false;
@@ -75,7 +80,8 @@ export async function packageResourceCache(doc,manifest,factory,env=globalThis){
    else if(idbSaved)label('HTML cache active · '+Object.keys(records).length+' records ('+(bytes/1048576).toFixed(1)+' MB)');
    else label('Enable folder cache ('+Object.keys(records).length+' records ready)');
   },
-  stats:()=>({hits,records:Object.keys(records).length,bytes,skipped,complete}),
+  stats:()=>({hits,records:Object.keys(records).length,bytes,skipped,complete,reason}),
+  reason:()=>startedEmpty?reason:'',
   has:path=>Object.hasOwn(records,path)
  };
 }
