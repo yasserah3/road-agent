@@ -91,7 +91,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     return null;
   }
   function emptyLong() {
-    return { system: { userName: null, facts: [], preferences: {}, variables: {}, recentActions: [], topics: [] }, projects: {}, getProject: activeProject, recordEvent: recordLongEvent, clear: clearLongMemory };
+    return { system: { userName: null, facts: [], preferences: {}, variables: {}, recentActions: [], topics: [], semanticMeanings: [] }, projects: {}, getProject: activeProject, recordEvent: recordLongEvent, clear: clearLongMemory };
   }
   function applyLocalLongEvent(L, ev) {
     if (!L || !ev) return;
@@ -136,6 +136,22 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       if (L.system.topics.length > 80) L.system.topics.splice(0, L.system.topics.length - 80);
     } else if (ev.kind === 'snapshot' && pid && ev.snapshot) {
       ensureProj().snapshot = { ...ev.snapshot, updated: now };
+    } else if (ev.kind === 'semanticMeaning' && ev.entry) {
+      L.system.semanticMeanings = L.system.semanticMeanings || [];
+      const idx = L.system.semanticMeanings.findIndex(x => x?.id === ev.entry.id);
+      if (idx >= 0) L.system.semanticMeanings[idx] = ev.entry;
+      else L.system.semanticMeanings.push(ev.entry);
+      if (L.system.semanticMeanings.length > 160) L.system.semanticMeanings.splice(0, L.system.semanticMeanings.length - 160);
+    } else if (ev.kind === 'forgetSemanticMeaning') {
+      const q = String(ev.match || '').trim().toLowerCase();
+      if (!q || q === 'all' || q === 'everything') L.system.semanticMeanings = [];
+      else {
+        L.system.semanticMeanings = (L.system.semanticMeanings || []).filter(x =>
+          !String(x?.utterance || '').toLowerCase().includes(q)
+          && !String(x?.label || '').toLowerCase().includes(q)
+          && !String(x?.skillId || '').toLowerCase().includes(q)
+        );
+      }
     }
   }
   function recordLongEvent(ev) {
@@ -730,6 +746,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         <div class="ag-br-c"><b>${skills.list().length}</b><span>skills in ${[...skills.byCategory()].filter(([, l]) => l.length).length} categories</span></div>
         <div class="ag-br-c"><b>${k.layers}</b><span>objects in the open scene · ${k.projects} projects</span></div>
         <div class="ag-br-c"><b>${ms.systemFacts + ms.projectFacts}</b><span>long-term facts (${ms.projectsRemembered} projects)</span></div>
+        <div class="ag-br-c"><b>${ms.semanticMeanings || 0}</b><span>learned phrase meanings</span></div>
         <div class="ag-br-c tr"><b>${k.trainingSets.toLocaleString('en-US')}</b><span>dataset sets learned · ${k.trainingWords.toLocaleString('en-US')} words, ${k.trainingEffects} word effects</span></div>
       </div>
       <div class="ag-br-two">
@@ -737,9 +754,10 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
           <div class="ag-br-try"><input type="text" placeholder="e.g. make the two biggest chairs 20% smaller" aria-label="A sentence to read" data-no-undo><button type="button" class="ag-btn primary small">Read it</button></div><div class="ag-br-out"></div>
           <h4>Memory &amp; Context Window</h4>
           <p><b>Context window:</b> ${ms.historyWindow} recent chat turns + ${ms.focusWindow} recent object groups per chat, child inheritance up to ${ms.maxLineageDepth} parent chats (${ms.maxChatMB} MB/chat on disk).</p>
-          <p><b>Long-term system memory:</b> ${S.long?.system?.userName ? `user “${esc(S.long.system.userName)}” · ` : ''}${ms.systemFacts} facts · ${ms.systemActions} actions · ${ms.systemTopics || 0} chat topics (saved in <code>agent/long_memory.json</code>).</p>
+          <p><b>Long-term system memory:</b> ${S.long?.system?.userName ? `user “${esc(S.long.system.userName)}” · ` : ''}${ms.systemFacts} facts · ${ms.systemActions} actions · ${ms.systemTopics || 0} chat topics · ${ms.semanticMeanings || 0} learned meanings (saved in <code>agent/long_memory.json</code>).</p>
           <p><b>Project memory (${esc(ms.activeProjectName || 'none active')}):</b> ${ms.projectFacts} facts · ${ms.projectAliases} named groups · ${ms.projectActions} actions · ${ms.projectsRemembered} total project snapshots stored.</p>
           ${memFacts.length ? `<p class="ag-muted"><b>Recent notes:</b> ${memFacts.slice(-4).map(esc).join(' · ')}</p>` : ''}
+          ${(S.memory?.learnedMeanings?.() || []).length ? `<p class="ag-muted"><b>Learned meanings:</b> ${S.memory.learnedMeanings().slice(-4).map(m => `“${esc(m.utterance)}” → ${esc(m.skillName || m.label)}`).join(' · ')}</p>` : ''}
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
             ${ms.activeProjectName ? `<button type="button" class="ag-btn small" data-clr-proj>Clear project memory</button>` : ''}
             <button type="button" class="ag-btn small" data-clr-sys>Clear system memory</button>

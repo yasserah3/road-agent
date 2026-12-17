@@ -14,6 +14,7 @@ import { lemma, editDistance, fmtNum } from './language.js';
 import { producedBy } from './domain.js';
 import { subjectNow, pointsBack, describeSubject } from './senses.js';
 import { readStatement, checkStatement, CHECKABLE } from './conditions.js';
+import { SemanticBank, computeConfidence, HypothesisReplyGenerator, CONFIDENCE_THRESHOLD } from './semantic_memory.js';
 
 // “it” as the parser writes it, for a change read about the objects a step acted on
 const newPronounNP = () => ({ words: [], raw: ['it'], det: null, all: false, everything: false, selected: false, pronoun: 'one', count: null, ordinal: null, superlative: null, visible: null, color: null, head: null, scene: false });
@@ -31,11 +32,12 @@ export class Memory {
   constructor(own = {}, inherited = [], longMemory = null) {
     this.own = Object.assign({
       focus: [], focusLabel: '', focusStack: [],
-      last: null, variables: {}, aliases: {}, facts: [], renders: [],
+      last: null, variables: {}, aliases: {}, facts: [], renders: [], semanticBank: [],
       pending: null, turns: 0, subject: null, lastPlan: null, history: [],
     }, own || {});
     if (!Array.isArray(this.own.focusStack)) this.own.focusStack = [];
     if (!Array.isArray(this.own.history)) this.own.history = [];
+    if (!Array.isArray(this.own.semanticBank)) this.own.semanticBank = [];
     this.inherited = inherited || [];   // parents' memories, nearest first
     this.long = longMemory || null;     // { system, projects, getProject(), recordEvent(ev) }
   }
@@ -47,6 +49,54 @@ export class Memory {
     return id ? (this.long.projects[id] || null) : null;
   }
   _emit(ev) { try { this.long?.recordEvent?.(ev); } catch {} }
+
+  semanticBank() {
+    const merged = [];
+    const byKey = new Map();
+    const sources = [
+      ...(this.long?.system?.semanticMeanings || []),
+      ...this.inherited.slice().reverse().flatMap(m => m.semanticBank || []),
+      ...(this.own.semanticBank || []),
+    ];
+    for (const raw of sources) {
+      if (!raw || !raw.skillId) continue;
+      const key = raw.id || `${raw.skillId}|${raw.utterance}`;
+      byKey.set(key, raw);
+    }
+    merged.push(...byKey.values());
+    return new SemanticBank(merged);
+  }
+  learnMeaning({ utterance, frame = null, skillId, skillName = '', label = '', args = {}, known = null } = {}) {
+    const bank = new SemanticBank(this.own.semanticBank || []);
+    const saved = bank.learn({ utterance, frame, skillId, skillName, label, args, known });
+    if (!saved) return null;
+    this.own.semanticBank = bank.toJSON();
+    if (this.long?.system) {
+      if (!Array.isArray(this.long.system.semanticMeanings)) this.long.system.semanticMeanings = [];
+      const arr = this.long.system.semanticMeanings;
+      const idx = arr.findIndex(x => x && (x.id === saved.id || (x.skillId === saved.skillId && x.utterance === saved.utterance)));
+      if (idx >= 0) arr[idx] = saved;
+      else arr.push(saved);
+      if (arr.length > 160) arr.splice(0, arr.length - 160);
+    }
+    const p = this._project();
+    this._emit({ kind: 'semanticMeaning', entry: saved, projectId: p?.id, projectName: p?.name });
+    return saved;
+  }
+  forgetMeaning(query = '') {
+    const bank = new SemanticBank(this.own.semanticBank || []);
+    const removedOwn = bank.forget(query);
+    this.own.semanticBank = bank.toJSON();
+    let removedSys = 0;
+    if (Array.isArray(this.long?.system?.semanticMeanings)) {
+      const sb = new SemanticBank(this.long.system.semanticMeanings);
+      removedSys = sb.forget(query);
+      this.long.system.semanticMeanings = sb.toJSON();
+    }
+    this._emit({ kind: 'forgetSemanticMeaning', match: query });
+    return Math.max(removedOwn, removedSys);
+  }
+  learnedMeanings() { return this.semanticBank().entries; }
 
   get userName() {
     return this.own.userName
@@ -198,6 +248,7 @@ export class Memory {
       systemFacts: this.systemFacts().length,
       systemActions: (this.long?.system?.recentActions || []).length,
       systemTopics: (this.long?.system?.topics || []).length,
+      semanticMeanings: this.learnedMeanings().length,
       projectsRemembered: this.allProjects().length,
       activeProjectName: p?.name || null,
       projectFacts: pm ? (pm.facts || []).length : 0,
@@ -483,6 +534,26 @@ export class Brain {
       try { m = s.match(frame, ctx); } catch (e) { m = null; console.warn('agent: match of', s.id, 'failed', e); }
       if (m && m.score > 0) res.push({ skill: s, ...m });
     }
+    const bank = typeof ctx?.memory?.semanticBank === 'function' ? ctx.memory.semanticBank() : null;
+    if (bank && bank.size()) {
+      const bankMatches = bank.recallByMeaning(frame.raw || frame.text || '', frame, ctx);
+      for (const bm of bankMatches) {
+        const sk = this.skills.get(bm.skillId);
+        if (!sk) continue;
+        const existing = res.find(r => r.skill.id === sk.id);
+        if (existing) {
+          if (bm.score > existing.score) {
+            existing.score = bm.score;
+            existing.sure = existing.sure || bm.sure;
+            existing.args = { ...bm.args, ...existing.args };
+            existing.why = bm.why;
+          }
+          existing.semanticMatch = bm;
+        } else {
+          res.push({ skill: sk, score: bm.score, sure: bm.sure, args: bm.args, why: bm.why, semanticMatch: bm });
+        }
+      }
+    }
     return res.sort((a, b) => b.score - a.score);
   }
 
@@ -549,26 +620,55 @@ export class Brain {
         if (ab) { thoughts.push(`Part ${i + 1} (“${f.text}”) adds to ${ab.step.skill.name}: ${ab.why}`); continue; }
       }
       const cands = this.candidates(f, ctx);
-      const top = cands[0], second = cands[1];
+      const top = cands[0];
+      const bankMatches = cands.filter(c => c.semanticMatch).map(c => c.semanticMatch);
+      const conf = computeConfidence({ rawCands: cands, frame: f, text: f.raw || f.text, bankMatches, ctx });
       const line = cands.slice(0, 4).map(c => `${c.skill.name} ${c.score.toFixed(2)}`).join(' · ');
-      thoughts.push(`Part ${i + 1} (${f.kind}${f.act ? ': ' + f.act : ''}): ${line || 'no skill fits'}.`);
+      thoughts.push(`Part ${i + 1} (${f.kind}${f.act ? ': ' + f.act : ''}): ${line || 'no skill fits'} · confidence ${Math.round(conf.confidence * 100)}% (${conf.reason}).`);
+      if (top?.ask) {
+        steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, confidence: Number(conf.confidence.toFixed(2)), ask: top.ask, why: top.why, gate });
+        break;
+      }
+      if (conf.needsDisambiguation) {
+        const gen = HypothesisReplyGenerator.generate({
+          text: f.raw || f.text || '',
+          frame: f,
+          rawCands: cands,
+          bankMatches,
+          ctx,
+          confidence: conf.confidence,
+        });
+        thoughts.push(`  Confidence <= ${Math.round(CONFIDENCE_THRESHOLD * 100)}%: evaluated ${gen.allEvaluated.length} meanings; top 3 guesses: ${gen.options.map(o => o.label).join(' | ')}.`);
+        const firstSkill = this.skills.get(gen.choices[0]?.skill) || top?.skill || this.skills.get('help.unknown');
+        steps.push({
+          skill: firstSkill,
+          args: gen.choices[0]?.args || top?.args || { frame: f },
+          frame: f,
+          score: top?.score || 0.35,
+          confidence: Number(conf.confidence.toFixed(2)),
+          why: conf.reason,
+          gate,
+          ask: {
+            question: gen.question,
+            options: gen.options,
+            choices: gen.choices,
+            learnMeaning: {
+              utterance: (parsed.clauses.length === 1 && parsed.text) ? parsed.text : (f.raw || f.text || ''),
+              frame: { text: f.text, raw: f.raw, act: f.act, kind: f.kind, target: f.target, colors: f.colors, values: f.values, time: f.time, direction: f.direction },
+              meaning: gen.meaning,
+              confidence: conf.confidence,
+            },
+          },
+        });
+        break;
+      }
       if (!top || top.score < 0.3) {
         steps.push({ skill: this.skills.get('help.unknown'), args: { frame: f }, frame: f, score: 0, why: 'nothing fits', gate });
         continue;
       }
-      if (top.ask) { steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, ask: top.ask, why: top.why, gate }); break; }
-      // two different skills almost equally good: ask which one was meant
-      if (second && second.skill.id !== top.skill.id && top.score - second.score < 0.08 && top.score < 1.6 && !top.sure) {
-        steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why, gate, ask: {
-          question: `Do you mean “${top.skill.name}” or “${second.skill.name}”?`,
-          options: [{ label: top.skill.name, choose: 0 }, { label: second.skill.name, choose: 1 }],
-          choices: [{ skill: top.skill.id, args: top.args }, { skill: second.skill.id, args: second.args }],
-        } });
-        break;
-      }
       if (top.why) thoughts.push('  → ' + top.why);
       for (const c of top.before || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why, gate }); thoughts.push(`  first: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
-      steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, why: top.why, gate });
+      steps.push({ skill: top.skill, args: top.args, frame: f, score: top.score, confidence: Number(conf.confidence.toFixed(2)), why: top.why, gate });
       for (const c of top.chain || []) { const sk = this.skills.get(c.skill); if (sk) { steps.push({ skill: sk, args: c.args, frame: f, score: top.score, why: c.why, gate }); thoughts.push(`  then: ${sk.name}${c.why ? ' — ' + c.why : ''}`); } }
       this.notePlanned(steps, ctx);
     }
@@ -763,7 +863,8 @@ export class Brain {
 
   answerPending(text, ctx) {
     const mem = ctx.memory, p = mem.own.pending;
-    const t = String(text).trim().toLowerCase();
+    const raw = String(text).trim();
+    const t = raw.toLowerCase();
     mem.own.pending = null;
     if (L.NO.has(t)) return { steps: [{ skill: this.skills.get('chat.say'), args: { text: 'Okay, I left it.' } }], thoughts: ['You said no: nothing done.'] };
     let opt = null;
@@ -773,15 +874,58 @@ export class Brain {
       if (Number.isFinite(n) && p.options[n - 1]) opt = p.options[n - 1];
       else if (/^(all|both|every|all of them|everything)\b/.test(t)) opt = p.options.find(o => /^all\b/i.test(o.label)) || p.options[0];
       else if (L.YES.has(t)) opt = p.options[0];
-      else if (/^(the )?first/.test(t)) opt = p.options[0];
-      else if (/^(the )?second/.test(t)) opt = p.options[1];
-      else opt = p.options.find(o => o.label.toLowerCase() === t) || p.options.find(o => o.label.toLowerCase().includes(t) && t.length > 2);
+      else if (/^(the )?first(\s+one)?$/.test(t)) opt = p.options[0];
+      else if (/^(the )?second(\s+one)?$/.test(t)) opt = p.options[1];
+      else if (/^(the )?(third|last)(\s+one)?$/.test(t)) opt = p.options[2] || p.options[p.options.length - 1];
+      else opt = p.options.find(o => (o.cleanLabel || o.label).toLowerCase() === t || o.label.toLowerCase() === t)
+        || p.options.find(o => t.length > 2 && ((o.cleanLabel || o.label).toLowerCase().includes(t) || t.includes((o.cleanLabel || o.label).toLowerCase())));
     }
-    if (!opt) return null;      // not an answer: read it as a new message
+    if (!opt) {
+      // If user answered with a direct correction ("no, make it golden hour" / "i meant ..."), train semantic bank on it!
+      if (p.learnMeaning?.utterance) {
+        const cleaned = raw.replace(/^(?:no,?\s*|nope,?\s*|actually,?\s*|i\s+meant\s+|do\s+this\s+instead:\s*)/i, '').trim();
+        if (cleaned) {
+          const clarified = this.plan(this.understand(cleaned), ctx);
+          const first = clarified.steps?.find(s => s.skill && !s.ask && s.skill.id !== 'help.unknown' && s.skill.id !== 'chat.say');
+          if (first && typeof mem.learnMeaning === 'function') {
+            const saved = mem.learnMeaning({
+              utterance: p.learnMeaning.utterance,
+              frame: p.learnMeaning.frame,
+              skillId: first.skill.id,
+              skillName: first.skill.name,
+              label: first.skill.name,
+              args: first.args,
+              known: this.K?.known,
+            });
+            const extraThought = saved
+              ? [`Learned semantic meaning: “${p.learnMeaning.utterance}” ≈ ${first.skill.name} [${saved.meaning.concepts.slice(0, 5).join(', ')}].`]
+              : [];
+            return { steps: clarified.steps, thoughts: [...clarified.thoughts, ...extraThought] };
+          }
+        }
+      }
+      return null;      // not an answer: read it as a new message
+    }
     const steps = [];
+    const thoughts = [`You chose “${opt.cleanLabel || opt.label}”.`];
     if (p.choices && opt.choose != null) {
       const ch = p.choices[opt.choose];
-      steps.push({ skill: this.skills.get(ch.skill), args: ch.args });
+      const chosenSkill = this.skills.get(ch.skill);
+      steps.push({ skill: chosenSkill, args: ch.args });
+      if (p.learnMeaning?.utterance && ch.skill && typeof mem.learnMeaning === 'function') {
+        const saved = mem.learnMeaning({
+          utterance: p.learnMeaning.utterance,
+          frame: p.learnMeaning.frame,
+          skillId: ch.skill,
+          skillName: chosenSkill?.name || ch.skillName || ch.skill,
+          label: ch.label || opt.cleanLabel || opt.label,
+          args: ch.args,
+          known: this.K?.known,
+        });
+        if (saved) {
+          thoughts.push(`Learned semantic meaning: “${p.learnMeaning.utterance}” ≈ ${chosenSkill?.name || ch.skill} (concepts: ${saved.meaning.concepts.slice(0, 5).join(', ') || 'lexical'}).`);
+        }
+      }
     } else {
       const sk = this.skills.get(p.skill);
       const args = { ...(p.args || {}) };
@@ -790,7 +934,7 @@ export class Brain {
       steps.push({ skill: sk, args });
       for (const rest of p.rest || []) steps.push({ skill: this.skills.get(rest.skill), args: rest.args });
     }
-    return { steps, thoughts: [`You chose “${opt.label}”.`] };
+    return { steps, thoughts };
   }
 
   async runSteps(steps, ctx, hooks, info) {
@@ -812,7 +956,15 @@ export class Brain {
       }
       if (st.ask) {
         asked = st.ask;
-        mem.own.pending = { skill: st.skill.id, args: st.args, options: st.ask.options, choices: st.ask.choices, slot: st.ask.slot, rest: steps.slice(i + 1).filter(x => x.skill).map(x => ({ skill: x.skill.id, args: x.args })) };
+        mem.own.pending = {
+          skill: st.skill.id,
+          args: st.args,
+          options: st.ask.options,
+          choices: st.ask.choices,
+          slot: st.ask.slot,
+          learnMeaning: st.ask.learnMeaning || null,
+          rest: steps.slice(i + 1).filter(x => x.skill).map(x => ({ skill: x.skill.id, args: x.args })),
+        };
         processing.push(`Waiting for your answer: ${st.ask.question}`);
         break;
       }

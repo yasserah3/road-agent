@@ -93,6 +93,7 @@ class AgentStore:
                 "variables": {},
                 "recentActions": [],
                 "topics": [],
+                "semanticMeanings": [],
             },
             "projects": {},
         }
@@ -110,6 +111,7 @@ class AgentStore:
             base["system"]["variables"] = dict(sys_in.get("variables") or {})
             base["system"]["recentActions"] = list(sys_in.get("recentActions") or [])[-120:]
             base["system"]["topics"] = list(sys_in.get("topics") or [])[-80:]
+            base["system"]["semanticMeanings"] = list(sys_in.get("semanticMeanings") or [])[-160:]
             projs_in = d.get("projects") if isinstance(d.get("projects"), dict) else {}
             for pid, p in projs_in.items():
                 if not isinstance(p, dict):
@@ -144,6 +146,8 @@ class AgentStore:
                     cur["system"]["recentActions"] = s["recentActions"][-120:]
                 if isinstance(s.get("topics"), list):
                     cur["system"]["topics"] = s["topics"][-80:]
+                if isinstance(s.get("semanticMeanings"), list):
+                    cur["system"]["semanticMeanings"] = s["semanticMeanings"][-160:]
             if isinstance(payload.get("projects"), dict):
                 for pid, p in payload["projects"].items():
                     if not isinstance(p, dict):
@@ -254,6 +258,28 @@ class AgentStore:
             elif kind == "snapshot" and pid and isinstance(ev.get("snapshot"), dict):
                 proj = ensure_proj()
                 proj["snapshot"] = {**ev["snapshot"], "updated": now}
+            elif kind == "semanticMeaning" and isinstance(ev.get("entry"), dict):
+                entry = dict(ev["entry"])
+                meanings = cur["system"].setdefault("semanticMeanings", [])
+                idx = next((i for i, x in enumerate(meanings) if isinstance(x, dict) and x.get("id") == entry.get("id")), None)
+                if idx is not None:
+                    meanings[idx] = entry
+                else:
+                    meanings.append(entry)
+                cur["system"]["semanticMeanings"] = meanings[-160:]
+            elif kind == "forgetSemanticMeaning":
+                q = str(ev.get("match") or "").strip().lower()
+                meanings = cur["system"].setdefault("semanticMeanings", [])
+                if not q or q in ("all", "everything"):
+                    cur["system"]["semanticMeanings"] = []
+                else:
+                    cur["system"]["semanticMeanings"] = [
+                        x for x in meanings
+                        if isinstance(x, dict)
+                        and q not in str(x.get("utterance", "")).lower()
+                        and q not in str(x.get("label", "")).lower()
+                        and q not in str(x.get("skillId", "")).lower()
+                    ]
             _write_json(self.long_memory_path, cur)
             return cur
 
@@ -263,6 +289,12 @@ class AgentStore:
             m_low = str(match or "").strip().lower()
             if m_low:
                 cur["system"]["facts"] = [f for f in cur["system"]["facts"] if m_low not in str(f.get("text", "")).lower()]
+                cur["system"]["semanticMeanings"] = [
+                    x for x in cur["system"].get("semanticMeanings", [])
+                    if isinstance(x, dict)
+                    and m_low not in str(x.get("utterance", "")).lower()
+                    and m_low not in str(x.get("label", "")).lower()
+                ]
                 if project_id and project_id in cur["projects"]:
                     p = cur["projects"][project_id]
                     p["facts"] = [f for f in p["facts"] if m_low not in str(f.get("text", "")).lower()]

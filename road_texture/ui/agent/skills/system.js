@@ -799,12 +799,79 @@ export const systemSkills = [
       }
       const sa = mem.recentActions?.() || [];
       if (sa.length) out.push(`Recent actions (${sa.length}): ${sa.slice(-4).map(a => a.summary).join(' | ')}`);
+      const lm = mem.learnedMeanings?.() || [];
+      if (lm.length) out.push(`Learned phrase meanings (${lm.length}): ${lm.slice(-4).map(m => `“${m.utterance}” → ${m.skillName || m.label}`).join(' · ')}`);
       return { text: out.join('\n') || 'My long-term memory is empty so far — say “remember that …” or work in any project and I’ll keep track!', answer: true };
     },
   },
   {
+    id: 'memory.learned_meanings', name: 'Show learned phrase meanings', cat: 'variables', anyAct: true, kinds: ['question'],
+    summary: 'Lists the phrase meanings the agent has learned from your 3-guess choices and explicit teachings.',
+    match(frame) {
+      const raw = String(frame.raw || frame.text || '').trim().toLowerCase();
+      if (/\b(?:what\s+(?:meanings?|phrases?)\s+(?:have\s+you|did\s+you)\s+learn(?:ed)?|(?:show|list)\s+(?:my\s+|all\s+|the\s+)?(?:learned\s+)?(?:meanings?|phrases?|semantic\s+(?:bank|memory)))\b/.test(raw)) {
+        return { score: 2.08, args: {}, sure: true };
+      }
+      return null;
+    },
+    async run(_args, ctx) {
+      const list = ctx.memory?.learnedMeanings?.() || [];
+      if (!list.length) return { text: 'I haven’t saved any learned phrase meanings yet. Whenever my confidence is 80% or lower and you pick one of my 3 guesses (or say “when I say X I mean Y”), I’ll store it here.', answer: true };
+      const lines = list.slice(-12).reverse().map((m, i) => `${i + 1}. “${m.utterance}” → ${m.skillName || m.label} (concepts: ${(m.meaning?.concepts || []).slice(0, 4).join(', ') || 'lexical'}, hits: ${m.hits || 1})`);
+      return { text: `I remember ${list.length} learned meaning${list.length === 1 ? '' : 's'}:\n${lines.join('\n')}`, answer: true };
+    },
+  },
+  {
+    id: 'memory.teach_meaning', name: 'Teach phrase meaning', cat: 'variables', anyAct: true,
+    summary: 'Explicitly teaches a phrase-to-meaning mapping (“when I say <phrase> I mean <action>”).',
+    match(frame) {
+      const raw = String(frame.raw || frame.text || '').trim();
+      const m = /^(?:when\s+i\s+say|whenever\s+i\s+say|teach\s+(?:meaning|phrase)?)\s+[“"']?(.+?)[”"']?\s*(?:,|=>|->|\bi\s+mean|\bmeans?)\s+[“"']?(.+?)[”"']?\s*[.!]*$/i.exec(raw);
+      if (m) return { score: 2.05, args: { phrase: m[1].trim(), targetAction: m[2].trim() }, sure: true };
+      return null;
+    },
+    async run(args, ctx) {
+      const phrase = args.phrase, targetAction = args.targetAction;
+      if (!phrase || !targetAction) return { ok: false, text: 'Tell me both what phrase you say and what action you mean.' };
+      const pFrame = ctx.K ? { raw: targetAction, text: targetAction, values: [], colors: [] } : null;
+      let chosenSkill = null, chosenArgs = {}, chosenLabel = targetAction;
+      if (ctx.skills?.list) {
+        const { parse } = await import('../parser.js');
+        const parsed = parse(targetAction, { vocab: ctx.K?.vocab, isName: w => ctx.K?.isName?.(w), names: ctx.K?.sceneWords });
+        const f = parsed.clauses?.[0] || pFrame;
+        const hits = [];
+        for (const s of ctx.skills.list()) {
+          if (!s.match || s.id === 'memory.teach_meaning' || s.id === 'chat.conversation') continue;
+          if (s.acts && !s.acts.includes(f.act) && !(f.altActs || []).some(a => s.acts.includes(a)) && !(s.kinds || []).includes(f.kind) && !s.anyAct) continue;
+          try { const hit = s.match(f, ctx); if (hit && hit.score > 0) hits.push({ skill: s, ...hit }); } catch {}
+        }
+        hits.sort((a, b) => b.score - a.score);
+        if (hits[0]) {
+          chosenSkill = hits[0].skill;
+          chosenArgs = hits[0].args || {};
+          chosenLabel = chosenSkill.name;
+        }
+      }
+      if (!chosenSkill) return { ok: false, text: `I couldn’t map “${targetAction}” to a known skill yet. Try describing the concrete action.` };
+      const saved = ctx.memory?.learnMeaning?.({
+        utterance: phrase,
+        skillId: chosenSkill.id,
+        skillName: chosenSkill.name,
+        label: chosenLabel,
+        args: chosenArgs,
+        known: ctx.K?.known,
+      });
+      return {
+        text: saved
+          ? `Got it! Saved meaning: “${phrase}” ≈ ${chosenSkill.name} (semantic concepts: ${saved.meaning.concepts.slice(0, 5).join(', ') || 'lexical'}). Future similar phrasings will match automatically.`
+          : 'Could not save that meaning.',
+        answer: true,
+      };
+    },
+  },
+  {
     id: 'memory.forget', name: 'Forget memory', cat: 'variables', anyAct: true,
-    summary: 'Removes a saved fact or clears system/project long-term memory (“forget that …”, “clear project memory”, “clear system memory”).',
+    summary: 'Removes a saved fact, learned phrase meaning, or clears system/project long-term memory.',
     match(frame) {
       const raw = String(frame.raw || frame.text || '').trim();
       if (/^(?:please\s+)?(?:clear|wipe|reset|erase)\s+(?:all\s+)?(?:my\s+|the\s+)?(system|global|project|all)?\s*memory\b/i.test(raw)
@@ -813,18 +880,27 @@ export const systemSkills = [
         const scope = /system|global/.test(low) ? 'system' : (/project/.test(low) ? 'project' : 'all');
         return { score: 2.0, args: { mode: 'clear', scope }, sure: true };
       }
+      const mMeaning = /^(?:please\s+)?(?:forget|clear|remove)\s+(?:learned\s+)?meaning(?:s)?(?:\s+(.+))?$/i.exec(raw);
+      if (mMeaning) return { score: 1.98, args: { mode: 'meaning', match: (mMeaning[1] || 'all').replace(/[.!]+$/, '').trim() }, sure: true };
       const m = /^(?:please\s+)?forget\s+(?:that\s+)?(.{3,})$/i.exec(raw);
       if (m) return { score: 1.9, args: { mode: 'fact', match: m[1].replace(/[.!]+$/, '').trim() }, sure: true };
       return null;
     },
     async run(args, ctx) {
       const mem = ctx.memory;
+      if (args.mode === 'meaning') {
+        const removed = mem.forgetMeaning?.(args.match || 'all') || 0;
+        return { text: removed ? `Forgot ${removed} learned meaning${removed === 1 ? '' : 's'} matching “${args.match || 'all'}”.` : `No learned meanings matched “${args.match || 'all'}”.` };
+      }
       if (args.mode === 'clear') {
         const pid = mem._project?.()?.id || null;
         if (args.scope === 'all' && mem.own) {
           mem.own.facts = [];
           mem.own.variables = {};
           mem.own.aliases = {};
+          mem.forgetMeaning?.('all');
+        } else if (args.scope === 'system') {
+          mem.forgetMeaning?.('all');
         }
         await mem.long?.clear?.({ scope: args.scope, projectId: pid });
         return {
@@ -835,8 +911,9 @@ export const systemSkills = [
       }
       const q = args.match.toLowerCase();
       if (mem.own?.facts) mem.own.facts = mem.own.facts.filter(f => !String(f).toLowerCase().includes(q));
+      mem.forgetMeaning?.(args.match);
       await mem.long?.clear?.({ scope: 'fact', match: args.match });
-      return { text: `Forgot any facts matching “${args.match}”.` };
+      return { text: `Forgot any facts or learned meanings matching “${args.match}”.` };
     },
   },
   {
