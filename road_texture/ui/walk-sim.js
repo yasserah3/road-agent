@@ -6,6 +6,9 @@
 // (steps up to 45 cm, falls further, never under 0), walls stop it, and the scene's interior
 // (interior-runtime.js: lights, doors, objects to carry, seats) works as in the HTML. Esc stops and
 // the camera goes back where it was.
+import { checkColliderWall, resolveNodeCollider } from './collider-utils.js';
+import { normalizeCharacterConfig, buildParametricCharacter, CharacterRuntimeController } from './character-anim-engine.js';
+
 const EYE = 1.65, RADIUS = 0.28, STEP = 0.45, WALK = 1.6, RUN = 4.0, LOOK = 0.0022;
 const MOVE = { fwd: ['KeyW', 'ArrowUp'], back: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'] };
 const GREEN = 0x34d399, GREEN_ON = 0xa7f3d0;
@@ -15,6 +18,10 @@ export function createWalkSim(THREE, o) {
   // ---- the start point: its own little scene, drawn after the view
   const over = new THREE.Scene(), mark = new THREE.Group();
   mark.name = '_walkStart'; mark.userData.rta_runtime = true; over.add(mark);
+  over.add(new THREE.HemisphereLight(0xdbeafe, 0x334155, 1.3));
+  const charSun = new THREE.DirectionalLight(0xffffff, 1.4);
+  charSun.position.set(2, 4, 3);
+  over.add(charSun);
   const mats = [];
   const mat = (opacity, order) => { const m = new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }); m.userData.order = order; mats.push(m); return m; };
   const flat = g => { g.rotateX(-Math.PI / 2); return g; };
@@ -31,6 +38,24 @@ export function createWalkSim(THREE, o) {
   parts[4].position.set(0, EYE, -0.36);
   for (const p of parts) { p.renderOrder = p.material.userData.order; p.userData.rta_runtime = true; mark.add(p); }
   const picks = [parts[0], parts[3]];
+
+  let charCfg = normalizeCharacterConfig();
+  let charRig = buildParametricCharacter(THREE, charCfg);
+  let charCtrl = new CharacterRuntimeController(charRig, charCfg);
+  const attachCharRig = () => {
+    if (charRig) {
+      charRig.traverse(n => { n.geometry?.dispose?.(); n.material?.dispose?.(); });
+      mark.remove(charRig);
+    }
+    picks.length = 2;
+    charRig = buildParametricCharacter(THREE, charCfg);
+    charRig.rotation.y = Math.PI; // face forward (-Z) along arrow direction
+    charRig.visible = charCfg.visibleInScene !== false;
+    charRig.traverse(n => { n.userData.rta_runtime = true; if (n.isMesh) picks.push(n); });
+    mark.add(charRig);
+    charCtrl = new CharacterRuntimeController(charRig, charCfg);
+  };
+  attachCharRig();
   // its gizmo: made once the view has its renderer (the 3D tab opened)
   let markTC = null;
   const tc = () => {
@@ -73,6 +98,7 @@ export function createWalkSim(THREE, o) {
     const doc = o.doc(), world = o.world(), key = (doc?.id || '-') + '|' + (world?.uuid || '-');
     if (key !== st.key) {
       st.key = key; deselect();
+      if (doc?.character) { charCfg = normalizeCharacterConfig(doc.character); attachCharRig(); }
       if (world) put(doc?.walk_start?.position ? doc.walk_start : (st.start = fallback(world)));
     }
     mark.visible = !!world && !st.on && !o.hidden();
@@ -174,7 +200,8 @@ export function createWalkSim(THREE, o) {
     if (!o.world() || o.hidden() || st.on) return [];
     return [
       { icon: '🚶', label: 'Add walk simulation here', meta: 'Start point', disabled: !!o.floorView(), action: () => placeAt(x, y) },
-      { icon: '▶', label: 'Play walk simulation', meta: 'Alt+P', disabled: !!o.floorView(), action: () => start() }
+      { icon: '▶', label: 'Play walk simulation', meta: 'Alt+P', disabled: !!o.floorView(), action: () => start() },
+      { icon: '🧬', label: 'Character & Animation Editor…', meta: 'Rig & Curves', disabled: !!o.floorView(), action: () => { placeAt(x, y); window.rtaSceneAPI?.openCharacterStudio?.('character'); } }
     ];
   };
 
@@ -229,14 +256,16 @@ export function createWalkSim(THREE, o) {
     ray.set(new V(x, top, z), new V(0, -1, 0)); ray.near = 0; ray.far = top + 60;
     for (const h of ray.intersectObjects(nearby(), false)) {
       if (!shown(h.object)) continue;
+      const col = resolveNodeCollider(h.object);
+      if (col && (!col.enabled || col.isTrigger)) continue;
       const n = h.face ? Math.abs(h.face.normal.clone().transformDirection(h.object.matrixWorld).y) : 1;
       if (n > 0.45) return Math.max(0, h.point.y);
     }
     return 0;                                                          // nothing under: the ground level
   };
   const wall = (from, dir, len) => {
-    ray.set(from, dir); ray.near = 0; ray.far = len;
-    if (ray.intersectObjects(nearby(), false).some(h => shown(h.object) && !skipped(h.object) && Math.abs(h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).y : 0) < 0.7)) return true;
+    const candidates = nearby().filter(m => shown(m) && !skipped(m));
+    if (checkColliderWall(THREE, ray, from, dir, len, candidates)) return true;
     return !!(st.rt?.walking && st.rt.blocks(from, dir, len));
   };
   const tryStep = d => {
@@ -249,11 +278,13 @@ export function createWalkSim(THREE, o) {
   };
 
   // ---- play
+  let activeEyeOffset = 0;
   const down = list => list.some(k => st.keys.has(k));
   const place = () => {
     const c = o.camera(), yaw = yawOf(c.quaternion), right = new V(Math.cos(yaw), 0, -Math.sin(yaw));
     const k = st.amp, run = st.keys.has('ShiftLeft') || st.keys.has('ShiftRight');
-    c.position.copy(st.base).add(new V(0, EYE + k * (run ? 0.05 : 0.028) * Math.sin(2 * st.phase), 0)).addScaledVector(right, k * (run ? 0.03 : 0.018) * Math.sin(st.phase));
+    const baseEye = Math.max(0.6, (charCfg?.height || 1.75) - 0.1 + activeEyeOffset);
+    c.position.copy(st.base).add(new V(0, baseEye + k * (run ? 0.05 : 0.028) * Math.sin(2 * st.phase), 0)).addScaledVector(right, k * (run ? 0.03 : 0.018) * Math.sin(st.phase));
     c.updateMatrixWorld();
     o.controls()?.target.copy(c.position).add(c.getWorldDirection(new V()));   // for the depth range and focus
   };
@@ -264,10 +295,24 @@ export function createWalkSim(THREE, o) {
     if (st.held) { st.held = false; st.base.copy(c.position).y -= EYE; st.base.y = Math.max(0, st.base.y); st.amp = 0; }
     const yaw = yawOf(c.quaternion), fwd = new V(-Math.sin(yaw), 0, -Math.cos(yaw)), right = new V(Math.cos(yaw), 0, -Math.sin(yaw)), m = new V();
     if (down(MOVE.fwd)) m.add(fwd); if (down(MOVE.back)) m.sub(fwd); if (down(MOVE.right)) m.add(right); if (down(MOVE.left)) m.sub(right);
-    const run = st.keys.has('ShiftLeft') || st.keys.has('ShiftRight');
+    const charRes = charCtrl?.update(dt, { isMoving: m.lengthSq() > 0 });
+    const actType = charRes?.activeType;
+    const targetEyeOff = actType?.eyeOffset || 0;
+    const prevEyeOff = activeEyeOffset;
+    activeEyeOffset += (targetEyeOff - activeEyeOffset) * Math.min(1, dt * 10);
+    const eyeChanged = Math.abs(activeEyeOffset - prevEyeOff) > 1e-4;
+    const actId = actType?.id || 'walk';
+    const spd = actId === 'run'
+      ? (charCfg.runSpeed || RUN)
+      : actId === 'crouch'
+        ? (charCfg.crouchSpeed || 0.95)
+        : actId === 'slow_walk'
+          ? (charCfg.slowWalkSpeed || 0.75)
+          : (charCfg.walkSpeed || WALK) * (actType?.speedMul > 0 ? actType.speedMul : 1);
+    const run = actId === 'run';
     let went = 0;
     if (m.lengthSq()) {
-      m.normalize().multiplyScalar((run ? RUN : WALK) * dt);
+      m.normalize().multiplyScalar(spd * dt);
       const n = Math.max(1, Math.ceil(m.length() / 0.1)); m.divideScalar(n);
       for (let i = 0; i < n; i++) for (const axis of ['x', 'z']) { const d = new V(); d[axis] = m[axis]; if (d[axis] && tryStep(d)) went += Math.abs(d[axis]); }
     }
@@ -279,7 +324,7 @@ export function createWalkSim(THREE, o) {
     // the steps: one up and down a step, one side to side every two (longer strides running)
     st.phase += went / (run ? 1.1 : 0.75) * Math.PI;
     st.amp += ((went > 0 ? 1 : 0) - st.amp) * Math.min(1, dt * 6);
-    if (went > 0 || st.amp > 0.002 || st.vy) place();
+    if (went > 0 || st.amp > 0.002 || st.vy || eyeChanged) place();
   };
   const look = (dx, dy) => {
     const c = o.camera(), e = new THREE.Euler().setFromQuaternion(c.quaternion, 'YXZ');
@@ -305,7 +350,7 @@ export function createWalkSim(THREE, o) {
       const ctl = o.controls();
       st.saved = { position: c.position.clone(), quaternion: c.quaternion.clone(), target: ctl?.target.clone(), near: c.near, enabled: ctl?.enabled };
       if (ctl) ctl.enabled = false;
-      st.on = true; st.keys.clear(); st.vy = 0; st.amp = 0; st.phase = 0; st.held = false; st.nearTime = 0;
+      st.on = true; st.keys.clear(); charCtrl?.pressedKeys?.clear(); charCtrl?.toggledTypes?.clear(); activeEyeOffset = 0; st.vy = 0; st.amp = 0; st.phase = 0; st.held = false; st.nearTime = 0;
       document.body.setAttribute('data-rta-play', '');
       document.activeElement?.blur?.();
       mark.updateMatrixWorld(true);
@@ -318,13 +363,13 @@ export function createWalkSim(THREE, o) {
       st.skip = new Set();
       if (st.rt?.walking) for (const root of o.colliders()) root.traverse(n => { if (n.userData?.road_object?.scene_role === 'interior' && n.userData.road_object.copy_id) st.skip.add(n); });
       st.locked = document.pointerLockElement === o.renderer().domElement; hint();
-      o.note('Walk simulation: W A S D to walk, Shift to run, the mouse to look, Esc to stop.');
+      o.note('Walk simulation: W A S D walk · Shift run · Ctrl crouch · Alt slow walk · Esc stop.');
       o.invalidate();
     } finally { st.starting = false; }
   }
   function stop() {
     if (!st.on) return;
-    st.on = false; st.keys.clear(); st.dragLook = null;
+    st.on = false; st.keys.clear(); charCtrl?.pressedKeys?.clear(); charCtrl?.toggledTypes?.clear(); activeEyeOffset = 0; st.dragLook = null;
     try { o.interior.stop(); } catch (e) {}
     st.rt = null; st.skip = new Set(); st.near = [];
     document.body.removeAttribute('data-rta-play');
@@ -340,13 +385,20 @@ export function createWalkSim(THREE, o) {
     if (!st.on || e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stop(); return; }
     e.stopImmediatePropagation();
-    if (e.ctrlKey || e.metaKey) return;
+    if (e.metaKey) return;
     if (st.rt?.walking && st.rt.key(e)) return;
     st.keys.add(e.code);
-    if (Object.values(MOVE).flat().includes(e.code) || e.code === 'Space') e.preventDefault();
+    charCtrl?.onKeyDown?.(e.code);
+    if (Object.values(MOVE).flat().includes(e.code) || e.code === 'Space' || e.code.startsWith('Control') || e.code.startsWith('Alt')) e.preventDefault();
   }, true);
-  addEventListener('keyup', e => { if (st.on) { st.keys.delete(e.code); if (e.key === 'Shift') { st.keys.delete('ShiftLeft'); st.keys.delete('ShiftRight'); } } }, true);
-  addEventListener('blur', () => st.keys.clear());
+  addEventListener('keyup', e => {
+    if (st.on) {
+      st.keys.delete(e.code);
+      charCtrl?.onKeyUp?.(e.code);
+      if (e.key === 'Shift') { st.keys.delete('ShiftLeft'); st.keys.delete('ShiftRight'); charCtrl?.onKeyUp?.('ShiftLeft'); charCtrl?.onKeyUp?.('ShiftRight'); }
+    }
+  }, true);
+  addEventListener('blur', () => { st.keys.clear(); charCtrl?.pressedKeys?.clear(); });
   document.addEventListener('mousemove', e => { if (st.on && st.locked) look(e.movementX || 0, e.movementY || 0); });
   addEventListener('pointerdown', e => {
     if (!st.on || e.target !== o.renderer()?.domElement) return;
@@ -373,6 +425,9 @@ export function createWalkSim(THREE, o) {
     // a picture saved from the view (Save image) is drawn without the start point
     quiet(on) { st.quiet = !!on; },
     toggle: () => (st.on ? stop() : start()),
+    setCharacterConfig(nextCfg) { charCfg = normalizeCharacterConfig(nextCfg); attachCharRig(); o.invalidate(); },
+    getCharacterConfig() { return charCfg; },
+    focus() { const c = o.camera(), ctl = o.controls(); if (c && ctl) { ctl.target.copy(mark.position).add(new V(0, 1.1, 0)); c.position.copy(mark.position).add(new V(2.4, 2.2, 3.2)); ctl.update?.(); o.invalidate(); } },
     get on() { return st.on; },
     get selected() { return st.selected; },
     get start_point() { return value(); },

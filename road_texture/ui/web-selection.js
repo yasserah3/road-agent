@@ -23,6 +23,23 @@ export function sanitizeProperties(raw) {
   if(typeof raw.location_url==='string'&&/^https?:\/\/[^\s<>"]+$/.test(raw.location_url.trim()))out.location_url=raw.location_url.trim().slice(0,1000);
   Object.assign(out,surveyNumber(raw,'floors_count',500,true),surveyNumber(raw,'units_count',10000,true),surveyNumber(raw,'area_m2',1e7));
   if(typeof raw.currency==='string'&&/^[A-Z]{3}$/.test(raw.currency))out.currency=raw.currency;
+  if(raw.collider && typeof raw.collider==='object'){
+    const col=raw.collider;
+    const ctype=['concave','convex','mesh'].includes(String(col.type||'').toLowerCase())?String(col.type).toLowerCase():'convex';
+    const num=(v,lo,hi,def)=>{const n=Number(v);return Number.isFinite(n)&&n>=lo&&n<=hi?n:def;};
+    out.collider={
+      enabled:!!col.enabled,
+      type:ctype,
+      isTrigger:!!col.isTrigger,
+      doubleSided:!!col.doubleSided,
+      stepClimb:!!col.stepClimb,
+      margin:num(col.margin,0,5,0.05),
+      friction:num(col.friction,0,2,0.6),
+      bounciness:num(col.bounciness,0,1,0),
+      collisionLayer:String(col.collisionLayer||'default').slice(0,40),
+    };
+  }
+  if(Array.isArray(raw.material_package))out.material_package=raw.material_package.slice(0,120).filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim().slice(0,80));
   return out;
 }
 

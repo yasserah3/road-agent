@@ -206,7 +206,13 @@ function cloneTree(tree) {
   return (tree || []).map(c => ({
     category: c.category,
     thumbnail: c.thumbnail || '',
-    variants: (c.variants || []).map(v => ({ ...v })),
+    linkedObjectIds: Array.isArray(c.linkedObjectIds) ? [...c.linkedObjectIds] : [],
+    linkedObjectNames: Array.isArray(c.linkedObjectNames) ? [...c.linkedObjectNames] : [],
+    variants: (c.variants || []).map(v => ({
+      ...v,
+      linkedObjectIds: Array.isArray(v.linkedObjectIds) ? [...v.linkedObjectIds] : [],
+      linkedObjectNames: Array.isArray(v.linkedObjectNames) ? [...v.linkedObjectNames] : [],
+    })),
   }));
 }
 
@@ -226,7 +232,7 @@ async function fetchPresetsFromServer(presetName = 'Main Preset') {
   };
 }
 
-export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene', materials = [], defaultCacheEnabled = true } = {}) {
+export async function openHtmlExportModal({ defaultFileName = 'road_scene.html', modeLabel = 'Export Web Scene', materials = [], sceneObjects = [], defaultCacheEnabled = true } = {}) {
   injectExportModalStyles();
   const [loadingVids, contentVids, initialPresetData] = await Promise.all([
     listMediaItems('loading_videos').catch(() => []),
@@ -237,6 +243,7 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
   return new Promise(resolve => {
     let pickedFileHandle = null;
     const objectMatList = Array.isArray(materials) ? materials : [];
+    const objectChoices = Array.isArray(sceneObjects) ? sceneObjects : [];
     let presets = initialPresetData.presets || ['Main Preset'];
     let activePreset = initialPresetData.active_preset || 'Main Preset';
     let baseTree = cloneTree(initialPresetData.tree);
@@ -386,6 +393,13 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
                 <label class="rs-btn" style="padding:3px 8px;font-size:11px;cursor:pointer">Texture… <input type="file" data-slot-file accept="image/png,image/jpeg,image/webp" hidden></label>
                 <span data-slot-file-lbl style="font-size:10.5px;color:var(--muted,#94a3b8)"></span>
               </div>
+              <div class="hem-row">
+                <label style="font-size:11px;color:var(--muted,#94a3b8);white-space:nowrap">Scope</label>
+                <select class="hem-sel" data-slot-link-obj style="padding:4px 7px;font-size:11px">
+                  <option value="">All Objects (Global)</option>
+                  ${objectChoices.map(o => `<option value="${(o.id || o.name).replace(/"/g, '&quot;')}" data-obj-name="${(o.name || '').replace(/"/g, '&quot;')}">Only: ${(o.name || o.id).replace(/</g, '&lt;')}</option>`).join('')}
+                </select>
+              </div>
               <div class="hem-row" style="justify-content:flex-end">
                 <button type="button" class="rs-btn" data-slot-cancel>Cancel</button>
                 <button type="button" class="rs-btn primary" data-slot-ok>Add Slot</button>
@@ -497,12 +511,30 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
             const vThumbHtml = vThumb
               ? `<img class="hem-mat-thumb" src="${vThumb}" alt="">`
               : `<div class="hem-mat-thumb" style="background:${v.color || '#475569'}"></div>`;
+            const curLink = Array.isArray(v.linkedObjectIds) && v.linkedObjectIds.length ? v.linkedObjectIds[0] : (Array.isArray(v.linkedObjectNames) && v.linkedObjectNames.length ? v.linkedObjectNames[0] : '');
+            const scopeOpts = `<option value="">Global</option>` + objectChoices.map(o => {
+              const val = o.id || o.name;
+              const sel = (v.linkedObjectIds?.includes(o.id) || v.linkedObjectNames?.includes(o.name) || curLink === val) ? 'selected' : '';
+              return `<option value="${val.replace(/"/g, '&quot;')}" data-obj-name="${(o.name || '').replace(/"/g, '&quot;')}" ${sel}>🔒 ${(o.name || o.id).replace(/</g, '&lt;')}</option>`;
+            }).join('');
             vEl.innerHTML = `
               ${vThumbHtml}
               <span class="hem-mat-name" title="${v.name.replace(/"/g, '&quot;')}">${v.name.replace(/</g, '&lt;')}</span>
               <span class="hem-mat-meta">R:${Number(v.roughness ?? 0.5).toFixed(2)} M:${Number(v.metalness ?? 0).toFixed(2)}</span>
+              ${objectChoices.length ? `<select class="hem-sel" data-var-link title="Scope material to specific object only" style="width:auto;max-width:125px;padding:2px 5px;font-size:10.5px">${scopeOpts}</select>` : ''}
               <button type="button" class="rs-icon-btn" data-var-rm title="Remove ${v.name} from this export" style="width:22px;height:22px">×</button>
             `;
+            const linkSel = vEl.querySelector('[data-var-link]');
+            if (linkSel) {
+              linkSel.onchange = () => {
+                const val = linkSel.value;
+                const opt = linkSel.selectedOptions[0];
+                const nm = opt?.dataset?.objName || '';
+                v.linkedObjectIds = val ? [val] : [];
+                v.linkedObjectNames = nm ? [nm] : [];
+                setDirty(true);
+              };
+            }
             vEl.querySelector('[data-var-rm]').onclick = () => {
               cat.variants.splice(vi, 1);
               if (!cat.variants.length) workingTree.splice(ci, 1);
@@ -626,6 +658,9 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
         cat = { category: catName, thumbnail: pendingSlotTexDataUrl, variants: [] };
         workingTree.push(cat);
       }
+      const linkSel = back.querySelector('[data-slot-link-obj]');
+      const linkVal = linkSel?.value || '';
+      const linkName = linkSel?.selectedOptions?.[0]?.dataset?.objName || '';
       cat.variants.push({
         id: `custom/${catName}/${matName}_${Date.now()}`,
         name: matName,
@@ -636,6 +671,8 @@ export async function openHtmlExportModal({ defaultFileName = 'road_scene.html',
         opacity: 1.0,
         thumbnail: pendingSlotTexDataUrl,
         textureDataUrl: pendingSlotTexDataUrl,
+        linkedObjectIds: linkVal ? [linkVal] : [],
+        linkedObjectNames: linkName ? [linkName] : [],
       });
       expandedCats.add(cat.category);
       setDirty(true);
@@ -780,9 +817,16 @@ export async function applyHtmlExportCustomizations(html, opts) {
           map: mapData,
           normalMap: normData,
           roughnessMap: roughData,
+          ...(Array.isArray(v.linkedObjectIds) && v.linkedObjectIds.length ? { linkedObjectIds: [...v.linkedObjectIds] } : {}),
+          ...(Array.isArray(v.linkedObjectNames) && v.linkedObjectNames.length ? { linkedObjectNames: [...v.linkedObjectNames] } : {}),
         });
       }
-      if (pVars.length) packed.push({ category: cat.category, variants: pVars });
+      if (pVars.length) packed.push({
+        category: cat.category,
+        ...(Array.isArray(cat.linkedObjectIds) && cat.linkedObjectIds.length ? { linkedObjectIds: [...cat.linkedObjectIds] } : {}),
+        ...(Array.isArray(cat.linkedObjectNames) && cat.linkedObjectNames.length ? { linkedObjectNames: [...cat.linkedObjectNames] } : {}),
+        variants: pVars,
+      });
     }
     const safeJson = JSON.stringify({ preset: opts.exportedMaterialsPreset || 'Main Preset', categories: packed }).replace(/</g, '\\u003c');
     out = out.replace('</head>', `<script id="rta-exported-materials">window.__RTA_EXPORTED_MATERIALS__=${safeJson};</script>\n</head>`);

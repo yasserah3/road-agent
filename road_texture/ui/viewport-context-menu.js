@@ -110,6 +110,7 @@ const TYPE_ITEMS = [
   ['asset', 'Assets'],
   ['foliage', 'Foliage'],
   ['interior', 'Interior'],
+  ['character', 'Character'],
 ];
 
 export function setupViewportContextMenu({ host, getSceneAPI, focusView, is3DActive, walkSim = null, exportItems = null }) {

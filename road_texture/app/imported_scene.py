@@ -7,7 +7,7 @@ from shapely.geometry import box,Polygon
 from shapely.ops import unary_union
 from app import objects as OB,model3d as M3,imported_building as IB,native_glb as NG
 
-ROLES={'building','street','layout','asset','foliage','interior'}
+ROLES={'building','street','layout','asset','foliage','interior','character'}
 def uid():return uuid.uuid4().hex[:12]
 def safe(value):
     if not re.fullmatch('[0-9a-f]{12}',str(value)):raise ValueError('Invalid scene identity.')
@@ -123,6 +123,7 @@ OBJECT_GROUPS = {
     'layout': ('street', 'paving'),
     'street': ('street', 'paving'),
     'interior': ('interior',),
+    'character': ('character',),
 }
 
 def clean_walk_start(value):
@@ -989,6 +990,24 @@ def register(app,work,objects,lock,meta_for,mem=None):
                 doc['walk_start']=clean_walk_start(payload.get('walk_start'))
                 doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
                 return {'id':doc['id'],'revision':doc['revision'],'walk_start':doc['walk_start']}
+        except (ValueError,TypeError,KeyError) as e:fail(e)
+
+    @app.post('/api/imported-scenes/{sid}/character')
+    def update_character(sid:str,payload:dict):
+        """Saves the scene's character & animation indicator configuration, clips, and key maps."""
+        try:
+            with lock:
+                doc=load(sid);check_revision(doc,payload)
+                ch=payload.get('character')
+                if ch is not None:
+                    if not isinstance(ch,dict):raise ValueError('Character setup must be an object.')
+                    encoded=json.dumps(ch)
+                    if len(encoded)>4_000_000:raise ValueError('Character setup exceeds maximum size.')
+                    doc['character']=json.loads(encoded)
+                else:
+                    doc.pop('character',None)
+                doc['revision']=doc['revision']+1;write(root/sid/'scene.json',doc)
+                return {'id':doc['id'],'revision':doc['revision'],'character':doc.get('character')}
         except (ValueError,TypeError,KeyError) as e:fail(e)
 
     @app.post('/api/imported-scenes/{sid}')

@@ -1,4 +1,5 @@
 """Portable, user-authored information for source objects and placed copies."""
+import json
 import re
 import math
 
@@ -34,6 +35,38 @@ def clean(raw):
             if all(math.isfinite(v) and .1<=v<=100 for v in (clean['height_m'],clean['roof_height_m'])):out['floor_slices']=clean
         except (TypeError,ValueError,OverflowError):pass
     out.update(clean_building_info(raw))
+    if isinstance(raw.get('material_package'), list):
+        out['material_package'] = list(dict.fromkeys(
+            str(m).strip()[:80] for m in raw['material_package'][:120] if isinstance(m, str) and m.strip()
+        ))
+    if isinstance(raw.get('collider'), dict):
+        col = raw['collider']
+        ctype = str(col.get('type') or 'convex').lower()
+        if ctype not in ('concave', 'convex', 'mesh'):
+            ctype = 'convex'
+        clayer = str(col.get('collisionLayer') or 'default').strip()[:40] or 'default'
+        margin = number(col.get('margin'), 0.0, 5.0)
+        friction = number(col.get('friction'), 0.0, 2.0)
+        bounce = number(col.get('bounciness'), 0.0, 1.0)
+        out['collider'] = {
+            'enabled': bool(col.get('enabled', False)),
+            'type': ctype,
+            'isTrigger': bool(col.get('isTrigger', False)),
+            'doubleSided': bool(col.get('doubleSided', False)),
+            'stepClimb': bool(col.get('stepClimb', False)),
+            'margin': 0.05 if margin is None else round(margin, 3),
+            'friction': 0.6 if friction is None else round(friction, 3),
+            'bounciness': 0.0 if bounce is None else round(bounce, 3),
+            'collisionLayer': clayer,
+            'showWireframe': bool(col.get('showWireframe', True)),
+        }
+    if isinstance(raw.get('character'), dict):
+        try:
+            encoded = json.dumps(raw['character'])
+            if len(encoded) <= 2_000_000:
+                out['character'] = json.loads(encoded)
+        except (TypeError, ValueError):
+            pass
     return out
 
 

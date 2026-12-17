@@ -27,6 +27,7 @@ import { createHeavyLod } from './heavy-lod.js';
 import { createBatchDraw } from './batch-draw.js';
 import { createPerfHeat } from './perf-heat.js';
 import { createOcclusionCull } from './occlusion-cull.js';
+import { propagateColliderToArrays, normalizeCollider } from './collider-utils.js';
 const waterTextures=new Set();
 // The 3D tab: the whole place in 3D, to look around. Generate 3D scene builds the
 // streets, inner streets, sidewalks, kerbs, blocks and objects from the last
@@ -4361,11 +4362,24 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     });
     return Array.from(byId.values());
   };
+  const collectSceneObjectChoices = root => {
+    const map = new Map();
+    root?.traverse?.(o => {
+      const ro = o.userData?.road_object;
+      const oid = ro?.object_id || ro?.id;
+      const name = (ro?.properties?.name || ro?.name || o.name || '').trim();
+      if (!oid && !name) return;
+      const key = String(oid || name);
+      if (!map.has(key)) map.set(key, { id: String(oid || ''), copyId: String(ro?.copy_id || ''), name: name || String(oid) });
+    });
+    return Array.from(map.values()).slice(0, 200);
+  };
   const cacheEl = $('#webExportCache');
   const exportOpts = await openHtmlExportModal({
     defaultFileName: suggestedFile,
     modeLabel: forMobile ? 'Export Mobile Scene' : 'Export Web Scene',
     materials: collectExportMaterials(world || scene),
+    sceneObjects: collectSceneObjectChoices(world || scene),
     defaultCacheEnabled: cacheEl ? !!cacheEl.checked : true,
   });
   if (!exportOpts) { status.textContent = 'Export cancelled.'; return; }
@@ -4500,6 +4514,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.exportStats.expectedBuildingCopies=expectedCopies;
     Object.assign(state,{floorCatalog:{...htmlAssets.floorCatalog},floorImages:{...htmlAssets.floorImages},propertyImages:{...htmlAssets.propertyImages},bakedErt:{...htmlAssets.bakedErt}});
     state.interiorSetup = window.rtaSceneAPI?.current?.interior || importedScene?.interior || null;   // lights, doors, movable objects and seats in the unit walk
+    state.character = window.rtaSceneAPI?.current?.character || importedScene?.character || null;
     state.traffic = trafficPanel?.exportState() || null;state.interiors=parallaxMaps?.exportState()||null;state.reflectionProbes=reflectionProbeEditor?.exportState()||null;state.clouds=clouds3D?.getSettings()||null;
     state.activeLevel = importedScene?.active_level || 'main';
     state.levels = Array.isArray(importedScene?.levels) && importedScene.levels.length ? importedScene.levels.map(lv => ({
@@ -5890,6 +5905,7 @@ window.applySceneLayerPatch=async(layer,basePose=null,opts={})=>{
     floor_scale:[sx,k,sz],floor_origin:[0,0,0],
     floor_pose:{position:[...(layer.position||[0,0,0])],quaternion:[q.x,q.y,q.z,q.w]}
    };
+   if(layer.object?.properties?.collider)wrapper.userData.rta_collider=normalizeCollider(layer.object.properties.collider);
    if(importedScene)markImportedSceneRoot(wrapper);
    prepare(wrapper);
    wrapper.updateMatrix();
@@ -6194,6 +6210,31 @@ window.applySceneGeometryEdits=async(oid,revision)=>{
  const changed=await applySceneEdits(world,layers);
  if(changed){accDirty=true;dropBakes();applyBake();}
  return changed;
+};
+window.__rtaActiveSceneDoc=()=>activeSceneDoc();
+window.syncSceneObjectCollider=(objectId,collider)=>{
+ const cleanCol=normalizeCollider(collider);
+ let count=0;
+ for(const root of new Set([world,roadObjects?.root].filter(Boolean))){
+  count+=propagateColliderToArrays(root,objectId,cleanCol);
+ }
+ for(const doc of [importedScene,roadObjects?.doc].filter(Boolean)){
+  for(const l of doc.layers||[]){
+   const lid=l.object_id||l.object?.id;
+   if(lid===objectId||l.instance_of===objectId){
+    l.object=l.object||{};
+    l.object.properties={...(l.object.properties||{}),collider:{...cleanCol}};
+    if(l.properties)l.properties.collider={...cleanCol};
+    count++;
+   }
+  }
+  for(const it of doc.items||[]){
+   if(it.object_id===objectId||it.id===objectId){
+    it.properties={...(it.properties||{}),collider:{...cleanCol}};
+   }
+  }
+ }
+ return count;
 };
 window.openImportedSceneById=async(id,layer)=>{document.querySelector('[data-tab="view3d"]').click();await importedSceneUI.open(id,layer);};
 window.layoutSurfacesInView=()=>[...layoutSurfaceImports].map(([id,root])=>({id,name:root.name}));
@@ -7369,12 +7410,13 @@ walkSim=createWalkSim(THREE,{
  transformMode:()=>sceneTransformMode,
  otherGizmo:()=>!!(sceneTransformControls&&(sceneTransformControls.dragging||sceneTransformControls.axis!==null)),
  clearSelection:()=>{selectedFoliageEntry=null;importedSceneUI?.clearSelection?.();if(decals3D?.hasSelection?.())decals3D.clearSelection();window.highlightSceneLayers?.([]);hideInfoCard();window.syncSceneTransformGizmo?.();},
- onSelect:()=>{},
+ onSelect:()=>{importedSceneUI?.selectCharacterLayer?.();},
  beforePlay:()=>{focusFlight++;keys.clear();hideInfoCard();selectedFoliageEntry=null;importedSceneUI?.clearSelection?.();if(decals3D?.hasSelection?.())decals3D.clearSelection();window.highlightSceneLayers?.([]);window.syncSceneTransformGizmo?.();},
  interior:{start:cam=>playInterior(cam),stop:()=>interiorRT?.end()},
  index:()=>indexScene()
 });
 window.rta3DWalkSim=walkSim;
+window.__rtaWalkSim=walkSim;
 // Export scene / Export selected (right-click): the view rests while its window is open, meshlets give back the whole meshes
 const modelExport=createModelExport(THREE,{
  roots:()=>[...new Set([world,roadShown()?roadObjects?.root:null].filter(Boolean))],

@@ -9,8 +9,10 @@ import {importSceneFile} from './model-upload.js';
 import {sceneRequest as request} from './imported-scene-api.js';
 import {assetsFolderName,isDatasmith,filesOfDirectory,resolveAssetsDirectory,resolveAssetsFileList,packDatasmith,describeSize} from './datasmith-package.js';
 import {transformSettings,createTransformModeWidget,rotateXZ,localToWorldXZ} from './transform-settings.js';
+import {openCharacterEditor} from './character-editor.js';
+import {defaultCharacterConfig,normalizeCharacterConfig} from './character-anim-engine.js';
 
-const roleNames={building:'Building',layout:'Layout',foliage:'Foliage',asset:'Assets',street:'Layout',interior:'Interior'};
+const roleNames={building:'Building',layout:'Layout',foliage:'Foliage',asset:'Assets',street:'Layout',interior:'Interior',character:'Character'};
 const OBJECT_GROUPS={
  building:[['main_building','Main Building'],['surrounding','Surrounding']],
  foliage:[['palm','Palm'],['trees','Trees'],['bushes','Bushes']],
@@ -18,6 +20,7 @@ const OBJECT_GROUPS={
  layout:[['street','Street'],['paving','Paving']],
  street:[['street','Street'],['paving','Paving']],
  interior:[['interior','Interior']],
+ character:[['character','Character']],
 };
 const groupOptions=role=>(OBJECT_GROUPS[role]||OBJECT_GROUPS.asset).map(([id,name])=>new Option(name,id));
 const groupLabel=(role,gid)=>(OBJECT_GROUPS[role]||[]).find(([id])=>id===gid)?.[1]||gid||'';
@@ -432,7 +435,63 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   const n=Math.max(1,list.length);
   return [cx/n,cy/n,cz/n];
  };
- function renderLayers(){renderPlants();levelsPanel?.render();const layers=current?.layers||[];if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;layerWindow.setFoliage(current?.foliage||[]);layerWindow.setLayers(layers);const folCount=(current?.foliage||[]).length;$('importedSceneLayerCount').textContent=layers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';}
+ let characterLayerActivated=false;
+ const makeCharacterLayer=(doc=current)=>{
+  const cfg=normalizeCharacterConfig(doc?.character);
+  const ws=doc?.walk_start||{position:[0,0,0],yaw_deg:0};
+  return {
+   id:'__character_indicator__',
+   name:cfg.name||'Character',
+   role:'character',
+   object_group:'character',
+   visible:cfg.visibleInScene!==false,
+   position:[...(ws.position||[0,0,0])],
+   rotation_x_deg:0,
+   rotation_deg:Number(ws.yaw_deg)||0,
+   rotation_z_deg:0,
+   scale:cfg.scale||1,
+   is_character_indicator:true,
+   character:cfg,
+  };
+ };
+ const saveCharacterConfig=async nextCfg=>{
+  const clean=normalizeCharacterConfig(nextCfg);
+  if(current){
+   current.character=clean;
+   window.__rtaWalkSim?.setCharacterConfig?.(clean);
+   if(current.id){
+    try{
+     const res=await post('/api/imported-scenes/'+encodeURIComponent(current.id)+'/character',{revision:current.revision,character:clean});
+     if(res?.revision!==undefined)current.revision=res.revision;
+     if(res?.character)current.character=normalizeCharacterConfig(res.character);
+    }catch(e){status('Saved character locally (server sync failed: '+e.message+')');}
+   }
+  }else{
+   window.__rtaWalkSim?.setCharacterConfig?.(clean);
+  }
+  characterLayerActivated=true;
+  renderLayers();
+ };
+ const openCharacterStudio=(tab='character')=>{
+  const initCfg=current?.character||window.__rtaWalkSim?.getCharacterConfig?.()||defaultCharacterConfig();
+  return openCharacterEditor({
+   initialConfig:initCfg,
+   initialTab:tab,
+   onChange:cfg=>window.__rtaWalkSim?.setCharacterConfig?.(cfg),
+   onSave:async cfg=>{await saveCharacterConfig(cfg);status('Saved character & animations ('+cfg.animations.length+' clip(s), '+cfg.animationTypes.length+' type(s)).');}
+  });
+ };
+ function renderLayers(){
+  renderPlants();levelsPanel?.render();
+  const baseLayers=current?.layers||[];
+  const hasChar=!!(characterLayerActivated||(current?.character&&Object.keys(current.character).length));
+  const layers=hasChar?[...baseLayers,makeCharacterLayer(current)]:baseLayers;
+  if(!layers.some(layer=>layer.id===selectedLayer))selectedLayer=null;
+  layerWindow.setFoliage(current?.foliage||[]);
+  layerWindow.setLayers(layers);
+  const folCount=(current?.foliage||[]).length;
+  $('importedSceneLayerCount').textContent=baseLayers.length+' objects'+(folCount?' · '+folCount+' foliage':'')+' · use Scene layers to select, hide or edit.';
+ }
  function renderMultiInspector(layers,list){
   const card=document.createElement('details');card.open=true;
   const summary=document.createElement('summary');summary.textContent=`${layers.length} objects selected (Shift+click to toggle)`;card.append(summary);
@@ -553,6 +612,24 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
   card.append(buttons);list.append(card);
  }
  function renderLayerInspector(layer,list){
+  if(layer.is_character_indicator){
+   const cfg=normalizeCharacterConfig(current?.character||layer.character);
+   const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;
+   const summary=document.createElement('summary');summary.textContent=`${cfg.name||'Character'} · Character · ${cfg.animations.length} anim(s)`;card.append(summary);
+   const info=document.createElement('p');info.className='note';info.style.margin='6px 0';
+   info.textContent=`Height: ${cfg.height.toFixed(2)} m · Walk ${cfg.walkSpeed.toFixed(1)} m/s · Run ${cfg.runSpeed.toFixed(1)} m/s · ${cfg.animationTypes.length} key-mapped types`;
+   card.append(info);
+   const visWrap=document.createElement('label'),vis=document.createElement('input');vis.type='checkbox';vis.checked=cfg.visibleInScene!==false;
+   vis.onchange=()=>{saveCharacterConfig({...cfg,visibleInScene:vis.checked});};
+   visWrap.append(vis,document.createTextNode(' Show 3D character on indicator'));card.append(visWrap);
+   const btns=document.createElement('div');btns.className='btn-row';
+   const mk=(lbl,fn,prim=false)=>{const b=document.createElement('button');b.className=prim?'btn primary':'btn secondary';b.textContent=lbl;b.onclick=fn;btns.append(b);return b;};
+   mk('Character Editor…',()=>openCharacterStudio('character'),true);
+   mk('Animation Editor…',()=>openCharacterStudio('animation'),true);
+   mk('Frame Indicator',()=>{window.__rtaWalkSim?.focus?.();});
+   card.append(btns);list.append(card);
+   return;
+  }
   const curRole=layer.role==='street'?'layout':layer.role;
   const curGroup=layer.object_group||defaultGroup(curRole);
   const card=document.createElement('details');card.open=true;card.dataset.layer=layer.id;const summary=document.createElement('summary');summary.textContent=layer.name+' · '+(roleNames[curRole]||curRole)+(curGroup?' · '+groupLabel(curRole,curGroup):'');card.append(summary);
@@ -1336,6 +1413,8 @@ export function setupImportedScenes({openScene,frameLayer,onError,road,getSkies,
  const api={
   open:async(id,layer)=>{if(busy)throw new Error('Wait for the imported scene operation to finish.');lock(true);try{await show(await request('/api/imported-scenes/'+id),false);if(layer){select(layer);frameLayer(layer);}}finally{lock(false);}},
   select,deselect,selectIds,clearSelection,setTransformBtn,applyLayerEdit,
+  selectCharacterLayer:()=>{characterLayerActivated=true;renderLayers();select('__character_indicator__',false);layerWindow.open?.();},
+  openCharacterStudio,
   setVisibilityFast,hideSelected,hideAll,unhideAll,setTypeVisibility,setGroupVisibility,captureVisibility,restoreVisibility,
   matchLayersByType,matchLayersByGroup,refreshLayerWindow:()=>layerWindow.refresh?.(),
   selectAll,invertSelection,selectByType,selectByGroup,

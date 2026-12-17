@@ -6,6 +6,12 @@ import { GLTFLoader } from './gltf-loader.js';
 import { mountObjectMaterials, mountObjectMaterialPackage, materialRequest } from './object-materials.js';
 import { packEdits, rememberEdits } from './geometry-edits.js';
 import {
+  defaultCollider,
+  normalizeCollider,
+  buildColliderPreviewGroup,
+  COLLISION_LAYERS,
+} from './collider-utils.js';
+import {
   extractTopology,
   moveVertices,
   mergeVertices,
@@ -91,6 +97,22 @@ function ensureStyles() {
     .oe-status{padding:6px 12px;font-size:12px;color:#b8cde0;background:var(--oe-bar);border-top:1px solid var(--oe-line);margin:0}
     .oe-mount{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
     .oe-mount .studio-body{flex:1;min-height:0}
+    .oe-col-split{flex:1;min-height:0;display:grid;grid-template-columns:340px 1fr}
+    .oe-col-panel{padding:14px;background:var(--oe-card);border-right:1px solid var(--oe-line);overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+    .oe-col-switch{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:#101a23;border:1px solid var(--oe-line);cursor:pointer;font-weight:600;font-size:13px}
+    .oe-col-switch.is-on{border-color:#22d3ee;background:rgba(34,211,238,.1)}
+    .oe-col-types{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+    .oe-col-type{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 6px;border-radius:8px;border:1px solid var(--oe-line);background:#1b2833;color:#bfd1e0;cursor:pointer;font-size:12px;font-weight:600;transition:all .15s}
+    .oe-col-type:hover{border-color:#53738f;background:#223240}
+    .oe-col-type[aria-pressed="true"]{background:#127ba5;border-color:#38bdf8;color:#fff}
+    .oe-col-type small{font-size:10px;font-weight:400;opacity:.8}
+    .oe-col-card{padding:10px 12px;border-radius:9px;background:#121b22;border:1px solid var(--oe-line);display:flex;flex-direction:column;gap:9px}
+    .oe-col-row{display:flex;flex-direction:column;gap:4px;font-size:12px}
+    .oe-col-row-h{display:flex;justify-content:space-between;color:#bfd1e0}
+    .oe-col-row input[type="range"]{width:100%;accent-color:var(--oe-accent)}
+    .oe-col-row select{background:#18242e;color:#eef4f8;border:1px solid var(--oe-line);border-radius:6px;padding:6px 8px;font-size:12px}
+    .oe-col-chk{display:flex;align-items:center;gap:8px;font-size:12px;color:#d6e4f0;cursor:pointer}
+    .oe-col-array-pill{padding:8px 10px;border-radius:8px;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.35);color:#a7f3d0;font-size:11.5px;line-height:1.4}
   `;
   document.head.appendChild(s);
 }
@@ -100,6 +122,7 @@ const ICONS = {
   uv: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 3v18"/></svg>',
   mat: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-.5-1.5 0-2 1.5-.5 2.5-.5c2 0 4.5-1.2 4.5-4.5A9 9 0 0 0 12 3z"/></svg>',
   pkg: '<svg viewBox="0 0 24 24"><path d="m16.5 9.4-9-5.19"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12"/></svg>',
+  collider: '<svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5.5 3.4 10.6 8 12 4.6-1.4 8-6.5 8-12V5l-8-3z"/><path d="m9 12 2 2 4-4"/></svg>',
   vertex: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/></svg>',
   edge: '<svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg>',
   face: '<svg viewBox="0 0 24 24"><polygon points="4 6 20 4 18 20 6 18"/></svg>',
@@ -150,6 +173,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
         <button type="button" class="oe-tab" role="tab" data-tab="uv" aria-selected="false">${ICONS.uv}<span>UV</span></button>
         <button type="button" class="oe-tab" role="tab" data-tab="materials" aria-selected="false">${ICONS.mat}<span>Materials</span></button>
         <button type="button" class="oe-tab" role="tab" data-tab="package" aria-selected="false">${ICONS.pkg}<span>Material package</span></button>
+        <button type="button" class="oe-tab" role="tab" data-tab="collider" aria-selected="false">${ICONS.collider}<span>Collider</span></button>
       </div>
       <button type="button" class="oe-close" data-close aria-label="Close object editor">×</button>
     </div>
@@ -274,6 +298,64 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
 
       <section class="oe-pane" data-pane="package" hidden>
         <div class="oe-mount" data-package-mount></div>
+      </section>
+
+      <section class="oe-pane" data-pane="collider" hidden>
+        <div class="oe-col-split">
+          <aside class="oe-col-panel" aria-label="Collider settings">
+            <label class="oe-col-switch" data-col-switch>
+              <span>Enable Colliding</span>
+              <input type="checkbox" data-col-enabled style="width:18px;height:18px;accent-color:#22d3ee">
+            </label>
+
+            <div>
+              <div class="oe-tool-group-label" style="margin-bottom:6px">Collider Type</div>
+              <div class="oe-col-types" role="group" aria-label="Collider type">
+                <button type="button" class="oe-col-type" data-col-type="convex" aria-pressed="true">Convex<small>Fast hull</small></button>
+                <button type="button" class="oe-col-type" data-col-type="concave" aria-pressed="false">Concave<small>Hollow cells</small></button>
+                <button type="button" class="oe-col-type" data-col-type="mesh" aria-pressed="false">Mesh<small>Exact tris</small></button>
+              </div>
+            </div>
+
+            <div class="oe-col-card">
+              <div class="oe-col-row">
+                <div class="oe-col-row-h"><span>Collision Margin</span><b data-col-margin-val>0.05 m</b></div>
+                <input type="range" data-col-margin min="0" max="0.5" step="0.01" value="0.05">
+              </div>
+              <div class="oe-col-row">
+                <div class="oe-col-row-h"><span>Surface Friction</span><b data-col-friction-val>0.60</b></div>
+                <input type="range" data-col-friction min="0" max="1" step="0.02" value="0.6">
+              </div>
+              <div class="oe-col-row">
+                <div class="oe-col-row-h"><span>Bounciness</span><b data-col-bounce-val>0.00</b></div>
+                <input type="range" data-col-bounce min="0" max="1" step="0.02" value="0">
+              </div>
+              <div class="oe-col-row">
+                <span>Collision Layer</span>
+                <select data-col-layer>
+                  ${COLLISION_LAYERS.map(l => `<option value="${l}">${l.replace(/_/g, ' ')}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div class="oe-col-card">
+              <label class="oe-col-chk"><input type="checkbox" data-col-trigger> Trigger Only (pass-through sensor)</label>
+              <label class="oe-col-chk"><input type="checkbox" data-col-doublesided> Double-Sided Faces</label>
+              <label class="oe-col-chk"><input type="checkbox" data-col-stepclimb> Allow Step-Up / Walkable Top</label>
+              <label class="oe-col-chk"><input type="checkbox" data-col-wireframe checked> Show Collider Wireframe</label>
+            </div>
+
+            <div class="oe-col-array-pill" data-col-array-info>Checking array &amp; instance links…</div>
+
+            <div class="oe-actions" style="margin-top:auto">
+              <button type="button" class="oe-btn" data-col-reset>Reset</button>
+              <button type="button" class="oe-btn primary" data-col-save style="flex:1">${ICONS.save}<span>Save Collider</span></button>
+            </div>
+          </aside>
+          <div class="oe-viewport" data-col-viewport>
+            <div class="oe-hint-pill" data-col-hint>Collider wireframe preview · Drag to orbit · Wheel to zoom</div>
+          </div>
+        </div>
       </section>
     </div>
     <p class="oe-status" data-status role="status">Loading object…</p>
@@ -430,8 +512,155 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     return api;
   }
 
-  let editVP = null, uvVP = null;
-  let editRoot = null, uvRoot = null;
+  let editVP = null, uvVP = null, colVP = null;
+  let editRoot = null, uvRoot = null, colRoot = null, colPreviewGroup = null;
+  let colState = normalizeCollider(object.properties?.collider);
+
+  function countLinkedArrayNodes() {
+    const doc = window.__rtaActiveSceneDoc?.() || null;
+    let instances = 0, arrays = 0;
+    if (doc?.layers) {
+      for (const l of doc.layers) {
+        const oid = l?.object_id || l?.properties?.object_id;
+        if (oid === object.id || l?.instance_of === object.id || l?.copy_id === object.id) instances++;
+        if (l?.array_id && oid === object.id) arrays++;
+      }
+    }
+    if (doc?.items) {
+      for (const it of doc.items) {
+        if (it?.object_id === object.id || it?.id === object.id) instances++;
+      }
+    }
+    return { instances, arrays };
+  }
+
+  function rebuildColliderPreview() {
+    if (!colVP || !colRoot) return;
+    if (colPreviewGroup) {
+      colPreviewGroup.traverse(ch => { ch.geometry?.dispose?.(); ch.material?.dispose?.(); });
+      colVP.scene.remove(colPreviewGroup);
+      colPreviewGroup = null;
+    }
+    if (colState.showWireframe) {
+      colPreviewGroup = buildColliderPreviewGroup(THREE, colRoot, colState);
+      colVP.scene.add(colPreviewGroup);
+    }
+    const hint = $('[data-col-hint]');
+    if (hint) {
+      hint.textContent = colState.enabled
+        ? `${colState.type.toUpperCase()} collider (${colState.collisionLayer}${colState.isTrigger ? ', Trigger' : ''}) · Drag to orbit`
+        : 'Collider OFF · Drag to orbit · Toggle Enable Colliding on left';
+    }
+  }
+
+  function syncColliderUI() {
+    const enEl = $('[data-col-enabled]');
+    const swEl = $('[data-col-switch]');
+    if (enEl) enEl.checked = !!colState.enabled;
+    if (swEl) swEl.classList.toggle('is-on', !!colState.enabled);
+    $$('[data-col-type]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.colType === colState.type)));
+    const mEl = $('[data-col-margin]'); if (mEl) mEl.value = String(colState.margin);
+    const mvEl = $('[data-col-margin-val]'); if (mvEl) mvEl.textContent = `${Number(colState.margin).toFixed(2)} m`;
+    const fEl = $('[data-col-friction]'); if (fEl) fEl.value = String(colState.friction);
+    const fvEl = $('[data-col-friction-val]'); if (fvEl) fvEl.textContent = Number(colState.friction).toFixed(2);
+    const bEl = $('[data-col-bounce]'); if (bEl) bEl.value = String(colState.bounciness);
+    const bvEl = $('[data-col-bounce-val]'); if (bvEl) bvEl.textContent = Number(colState.bounciness).toFixed(2);
+    const lEl = $('[data-col-layer]'); if (lEl) lEl.value = colState.collisionLayer;
+    const tEl = $('[data-col-trigger]'); if (tEl) tEl.checked = !!colState.isTrigger;
+    const dEl = $('[data-col-doublesided]'); if (dEl) dEl.checked = !!colState.doubleSided;
+    const sEl = $('[data-col-stepclimb]'); if (sEl) sEl.checked = !!colState.stepClimb;
+    const wEl = $('[data-col-wireframe]'); if (wEl) wEl.checked = !!colState.showWireframe;
+    const infoEl = $('[data-col-array-info]');
+    if (infoEl) {
+      const { instances } = countLinkedArrayNodes();
+      infoEl.textContent = instances > 1
+        ? `Propagates automatically to all ${instances} scene instances & array objects`
+        : 'Saved collider propagates to all future array & instance placements';
+    }
+    rebuildColliderPreview();
+  }
+
+  function wireColliderEvents() {
+    $('[data-col-enabled]')?.addEventListener('change', e => {
+      colState = normalizeCollider({ ...colState, enabled: e.target.checked });
+      syncColliderUI();
+    });
+    $$('[data-col-type]').forEach(btn => {
+      btn.onclick = () => {
+        colState = normalizeCollider({ ...colState, type: btn.dataset.colType });
+        syncColliderUI();
+      };
+    });
+    $('[data-col-margin]')?.addEventListener('input', e => {
+      colState = normalizeCollider({ ...colState, margin: parseFloat(e.target.value) });
+      syncColliderUI();
+    });
+    $('[data-col-friction]')?.addEventListener('input', e => {
+      colState = normalizeCollider({ ...colState, friction: parseFloat(e.target.value) });
+      syncColliderUI();
+    });
+    $('[data-col-bounce]')?.addEventListener('input', e => {
+      colState = normalizeCollider({ ...colState, bounciness: parseFloat(e.target.value) });
+      syncColliderUI();
+    });
+    $('[data-col-layer]')?.addEventListener('change', e => {
+      colState = normalizeCollider({ ...colState, collisionLayer: e.target.value });
+      syncColliderUI();
+    });
+    $('[data-col-trigger]')?.addEventListener('change', e => {
+      colState = normalizeCollider({ ...colState, isTrigger: e.target.checked });
+      syncColliderUI();
+    });
+    $('[data-col-doublesided]')?.addEventListener('change', e => {
+      colState = normalizeCollider({ ...colState, doubleSided: e.target.checked });
+      syncColliderUI();
+    });
+    $('[data-col-stepclimb]')?.addEventListener('change', e => {
+      colState = normalizeCollider({ ...colState, stepClimb: e.target.checked });
+      syncColliderUI();
+    });
+    $('[data-col-wireframe]')?.addEventListener('change', e => {
+      colState = normalizeCollider({ ...colState, showWireframe: e.target.checked });
+      syncColliderUI();
+    });
+    $('[data-col-reset]')?.addEventListener('click', () => {
+      colState = defaultCollider();
+      syncColliderUI();
+      status('Reset collider settings (click Save Collider to apply).');
+    });
+    $('[data-col-save]')?.addEventListener('click', async () => {
+      const btn = $('[data-col-save]');
+      if (btn) btn.disabled = true;
+      status('Saving collider and propagating to arrays…');
+      try {
+        const nextProps = { ...(object.properties || {}), collider: { ...colState } };
+        const res = await fetch('/api/objects/' + encodeURIComponent(object.id), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ properties: nextProps }),
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Failed to save collider.');
+        const saved = await res.json().catch(() => null);
+        object.properties = saved?.properties || nextProps;
+        if (object.root) {
+          object.root.userData = object.root.userData || {};
+          object.root.userData.rta_collider = { ...colState };
+        }
+        const nPropagated = window.syncSceneObjectCollider?.(object.id, colState) || 0;
+        await onSaved?.(object);
+        await onChange?.();
+        status(colState.enabled
+          ? `Saved ${colState.type} collider (synced ${nPropagated} scene/array object${nPropagated === 1 ? '' : 's'}).`
+          : `Saved collider OFF (synced ${nPropagated} scene/array object${nPropagated === 1 ? '' : 's'}).`);
+      } catch (err) {
+        status('Collider save failed: ' + err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+    syncColliderUI();
+  }
+  wireColliderEvents();
 
   function computeCameraFacingFaces(mesh, t, camera) {
     mesh.updateWorldMatrix(true, false);
@@ -1422,6 +1651,10 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     if (name === 'package' && !pkgInst) {
       pkgInst = mountObjectMaterialPackage($('[data-package-mount]'), object, { onSaved });
     }
+    if (name === 'collider') {
+      syncColliderUI();
+      if (colVP && colRoot) colVP.frame(colRoot);
+    }
     if (name === 'uv') drawUVCanvas();
     syncAllViews();
   };
@@ -1435,6 +1668,7 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
     gizmo?.dispose();
     editVP?.dispose();
     uvVP?.dispose();
+    colVP?.dispose();
     for (const mat of Object.values(overlayMats)) mat.dispose();
     matInst?.dispose?.();
     pkgInst?.dispose?.();
@@ -1509,6 +1743,12 @@ export function openObjectEditor(object, { initialTab = 'edit', onChange = () =>
       );
       uvVP.scene.add(uvRoot);
       uvVP.frame(uvRoot);
+
+      colRoot = preparePreviewRoot(objectRoot);
+      colVP = makeViewport($('[data-col-viewport]'), () => {}, null);
+      colVP.scene.add(colRoot);
+      colVP.frame(colRoot);
+      rebuildColliderPreview();
 
       setEditMode('face');
       setUVMode('face');

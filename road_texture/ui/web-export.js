@@ -101,7 +101,20 @@ export function captureWebScene(THREE, {scene, world, camera, controls, renderer
     const info=sanitizeObjectInfo(o.userData && o.userData.road_object);
     // A material UDIM remap record is kept so a later edit recovers the original UVs.
     const udim = Array.isArray(o.userData?.rta_udim) ? o.userData.rta_udim.filter(r => [r.start, r.count, r.columns, r.rows].every(Number.isFinite)).map(({start, count, columns, rows}) => ({start, count, columns, rows})) : null;
-    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {}), ...(o.userData?.rta_imported_asset === true ? {rta_imported_asset: true} : {}), ...(o.userData?.rta_material_isolated === true ? {rta_material_isolated: true} : {}), ...(Array.isArray(o.userData?.rta_rooms) && o.userData.rta_rooms.length ? {rta_rooms: o.userData.rta_rooms.filter(id => typeof id === 'string' && /^[\w.-]{1,120}$/.test(id)).slice(0, 4)} : {})};
+    const rawCol = o.userData?.rta_collider || info?.properties?.collider || null;
+    const rtaCollider = rawCol && typeof rawCol === 'object' ? {
+      enabled: !!rawCol.enabled,
+      type: ['convex', 'concave', 'mesh'].includes(rawCol.type) ? rawCol.type : 'convex',
+      isTrigger: !!rawCol.isTrigger,
+      doubleSided: !!rawCol.doubleSided,
+      stepClimb: !!rawCol.stepClimb,
+      margin: Number.isFinite(Number(rawCol.margin)) ? Number(rawCol.margin) : 0.05,
+      friction: Number.isFinite(Number(rawCol.friction)) ? Number(rawCol.friction) : 0.6,
+      bounciness: Number.isFinite(Number(rawCol.bounciness)) ? Number(rawCol.bounciness) : 0,
+      collisionLayer: String(rawCol.collisionLayer || 'default').slice(0, 32),
+      showWireframe: rawCol.showWireframe !== false,
+    } : null;
+    o.userData = {...(plant ? {rta_foliage: plant} : {}), ...(info ? {road_object:info} : {}), ...(rtaCollider ? {rta_collider: rtaCollider} : {}), ...(udim?.length ? {rta_udim: udim} : {}), ...(o.userData?.rta_system_road === true ? {rta_system_road: true} : {}), ...(o.userData?.rta_imported_asset === true ? {rta_imported_asset: true} : {}), ...(o.userData?.rta_material_isolated === true ? {rta_material_isolated: true} : {}), ...(Array.isArray(o.userData?.rta_rooms) && o.userData.rta_rooms.length ? {rta_rooms: o.userData.rta_rooms.filter(id => typeof id === 'string' && /^[\w.-]{1,120}$/.test(id)).slice(0, 4)} : {})};
     if (!o.material) return;
     const copy = m => {
       if (materials.has(m)) return materials.get(m);
@@ -224,13 +237,13 @@ export async function stillRenderLibraries() {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','lumen-pass.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','lumen-pass.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js','collider-utils.js','character-anim-engine.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],lumen:texts[16],foliage:texts[17],mobile:texts[18],culling:texts[19],baked:texts[20],clientEditor:texts[21],interior:texts[22]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],lumen:texts[16],foliage:texts[17],mobile:texts[18],culling:texts[19],baked:texts[20],clientEditor:texts[21],interior:texts[22],colliderUtils:texts[23],characterEngine:texts[24]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -474,7 +487,7 @@ async function viewerRuntime() {
       try {
         const clientCode = lookURL ? libs.clientEditor.replaceAll('./web-look.js', lookURL) : libs.clientEditor;
         const {setupClientEditor} = await import(moduleURL(clientCode));
-        clientEditor = setupClientEditor({THREE, scene, camera, controls, renderer, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer});
+        clientEditor = setupClientEditor({THREE, scene, camera, controls, renderer, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer, isFree: () => free, setFree: v => setFree(v)});
       } catch (error) { console.warn('Client editor could not start:', error); }
     }
     if (Array.isArray(data.levels) && data.levels.length) {
@@ -531,8 +544,11 @@ async function viewerRuntime() {
       document.getElementById('speed').disabled = !free;
       mode.setAttribute('aria-pressed', String(free)); mode.textContent = MOBILE ? (free ? 'Orbit' : 'Walk') : free ? 'Orbit view' : 'Free camera';
       if (MOBILE) mode.dataset.icon = free ? '🧭' : '🚶';
+      const ch = document.getElementById('simCrosshair'), lh = document.getElementById('simLookHint');
+      if (ch) ch.hidden = !free || !!window.__rtaSimMatEditing;
+      if (lh) lh.hidden = !free || !!window.__rtaSimMatEditing;
       status.textContent = MOBILE ? (free ? 'Drag to look · Joystick to walk · ▲ ▼ up and down · Tap a building' : 'Drag to orbit · Pinch to zoom · Two fingers to pan · Tap a building')
-        : free ? 'Drag to look · WASD move · Q/E down/up · Click a building for info' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
+        : free ? 'Drag to look · WASD move · Q/E down/up · Aim & press M to edit materials' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
@@ -590,6 +606,7 @@ async function viewerRuntime() {
     }
     const movementKeys = new Set(['w','a','s','d','q','e','arrowup','arrowdown','arrowleft','arrowright','shift']);
     window.addEventListener('keydown', e => {
+      if (window.__rtaSimMatEditing) return;
       if (e.key === 'Escape') { setFree(false); return; }
       if (e.target.closest('input,textarea,select,button') || !free || !movementKeys.has(e.key.toLowerCase())) return;
       e.preventDefault(); keys.add(e.key.toLowerCase());
@@ -600,7 +617,7 @@ async function viewerRuntime() {
     let dragging = false, lastX = 0, lastY = 0;
     renderer.domElement.addEventListener('pointerdown', e => {
       if(floors?.handlesCamera)return;if (e.button !== 0 || (!free && e.shiftKey)) return;
-      if(!free)navigation.beginOrbit(e.clientX,e.clientY,renderer.domElement.getBoundingClientRect());
+      if(!free||window.__rtaSimMatEditing)navigation.beginOrbit(e.clientX,e.clientY,renderer.domElement.getBoundingClientRect());
       dragging = true; lastX = e.clientX; lastY = e.clientY; renderer.domElement.setPointerCapture(e.pointerId);
     });
     renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
@@ -609,7 +626,7 @@ async function viewerRuntime() {
     const angles = new THREE.Euler(0, 0, 0, 'YXZ');
     renderer.domElement.addEventListener('pointermove', e => {
       if(floors?.handlesCamera)return;if (!dragging) return;
-      if(!free){navigation.orbit(e.clientX-lastX,e.clientY-lastY,renderer.domElement.clientHeight);lastX=e.clientX;lastY=e.clientY;return;}
+      if(!free||window.__rtaSimMatEditing){navigation.orbit(e.clientX-lastX,e.clientY-lastY,renderer.domElement.clientHeight);lastX=e.clientX;lastY=e.clientY;return;}
       angles.setFromQuaternion(camera.quaternion, 'YXZ');
       angles.y -= (e.clientX - lastX) * 0.003;
       angles.x = THREE.MathUtils.clamp(angles.x - (e.clientY - lastY) * 0.003, -Math.PI * 0.49, Math.PI * 0.49);
@@ -625,6 +642,21 @@ async function viewerRuntime() {
     let before = performance.now();
     document.addEventListener('visibilitychange',()=>{before=performance.now();clearKeys();});
     const move = new THREE.Vector3(), forward = new THREE.Vector3(), right = new THREE.Vector3();
+    const colRay = new THREE.Raycaster(), colDir = new THREE.Vector3(), colAxisMove = new THREE.Vector3();
+    let colliderApi = null;
+    if (libs.colliderUtils) {
+      try { colliderApi = await import(moduleURL(libs.colliderUtils)); } catch (e) { console.warn('Collider runtime unavailable:', e); }
+    }
+    const collectColliderMeshes = () => {
+      if (!colliderApi) return [];
+      const out = [];
+      scene.traverseVisible(n => {
+        if (!n.isMesh || n.userData?.webSelectionOverlay || n.userData?.rta_runtime) return;
+        const c = colliderApi.resolveNodeCollider(n);
+        if (c && c.enabled && !c.isTrigger) out.push(n);
+      });
+      return out;
+    };
     let mobileKit = null;
     // Render when still (web-still-render.js): path traced once the camera rests (desktop), or by
     // its button (phones); only in files exported with it
@@ -656,7 +688,7 @@ async function viewerRuntime() {
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       clouds?.update(dt, camera);
-      if (free) {
+      if (free && !window.__rtaSimMatEditing) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
         right.crossVectors(forward, camera.up).normalize(); move.set(0, 0, 0);
@@ -665,7 +697,26 @@ async function viewerRuntime() {
         if (keys.has('d') || keys.has('arrowright')) move.add(right);
         if (keys.has('a') || keys.has('arrowleft')) move.sub(right);
         if (keys.has('e')) move.y += 1; if (keys.has('q')) move.y -= 1;
-        if (move.lengthSq()) { move.normalize().multiplyScalar(Number(speed.value) * dt * (keys.has('shift') ? 4 : 1)); navigation.translate(move); }
+        const charAct = charRuntime?.update(dt, { isMoving: move.lengthSq() > 0 })?.activeType;
+        const speedMul = charAct?.speedMul > 0 ? charAct.speedMul : (keys.has('shift') ? 4 : 1);
+        if (move.lengthSq()) {
+          move.normalize().multiplyScalar(Number(speed.value) * dt * speedMul);
+          const colMeshes = colliderApi && (Math.abs(move.x) > 1e-6 || Math.abs(move.z) > 1e-6) ? collectColliderMeshes() : [];
+          if (colMeshes.length) {
+            const safeMove = new THREE.Vector3(0, move.y, 0);
+            for (const axis of ['x', 'z']) {
+              const dist = Math.abs(move[axis]);
+              if (dist < 1e-6) continue;
+              colDir.set(axis === 'x' ? Math.sign(move.x) : 0, 0, axis === 'z' ? Math.sign(move.z) : 0);
+              const blocked = colliderApi.checkColliderWall(THREE, colRay, camera.position, colDir, dist + 0.32, colMeshes)
+                || colliderApi.checkColliderWall(THREE, colRay, colAxisMove.copy(camera.position).add(new THREE.Vector3(0, -0.75, 0)), colDir, dist + 0.32, colMeshes);
+              if (!blocked) safeMove[axis] = move[axis];
+            }
+            if (safeMove.lengthSq()) navigation.translate(safeMove);
+          } else {
+            navigation.translate(move);
+          }
+        }
       } else if(controls.enabled)controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
       plantFields?.update(camera);mobileCuller?.update(now,camera);
@@ -1018,14 +1069,18 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
   <button type="button" class="ce-btn" id="ceLookReset">Reset look</button>
 </div>
 <div data-ce-pane="materials" hidden>
-  <label class="ce-edit-toggle" id="ceEditMatToggleWrap"><input type="checkbox" id="ceEditMatMode"> Edit Material</label>
-  <div class="ce-mat-status" id="ceEditMatStatus">Check <b>Edit Material</b> to select an object and pick its material slots.</div>
+  <label class="ce-edit-toggle" id="ceEditMatToggleWrap"><input type="checkbox" id="ceEditMatMode"> Edit Objects</label>
+  <div class="ce-mat-status" id="ceEditMatStatus">Check <b>Edit Objects</b> to select an object, pick its material slots, preview materials, and click <b>Apply</b> or <b>Cancel</b>.</div>
   <div class="ce-slots-box" id="ceMatSlotsBox" hidden>
     <div class="ce-slots-hdr">
       <span id="ceMatObjTitle">Selected Object</span>
       <button type="button" id="ceMatBackObj" style="padding:3px 8px;font-size:10.5px" title="Return to object selection (Esc)">← Objects (ESC)</button>
     </div>
     <div class="ce-slots-list" id="ceMatSlotsList"></div>
+  </div>
+  <div id="ceMatActionBar" class="ce-mat-actions" hidden>
+    <button type="button" class="ce-btn ce-act-cancel" id="ceMatCancelBtn">✕ Cancel</button>
+    <button type="button" class="ce-btn ce-act-apply" id="ceMatApplyBtn">✓ Apply</button>
   </div>
   <div style="font-size:11px;font-weight:600;color:var(--hud-accent);margin-bottom:5px;letter-spacing:.04em;text-transform:uppercase" id="ceMatPresetTitle">Exported Materials</div>
   <div class="ce-mat-tree" id="ceMatTree"></div>
@@ -1059,6 +1114,32 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
   <label>Field of view<span id="ceCamFovVal">50°</span><input id="ceCamFov" type="range" min="25" max="90" step="1" value="50"></label>
   <button type="button" class="ce-btn" id="ceCamReset">Reset camera view</button>
 </div>
+</aside>
+<style>
+  .ce-mat-actions{display:flex;gap:6px;margin:6px 0 8px}
+  .ce-mat-actions .ce-btn{margin:0;flex:1;font-weight:700;padding:7px 10px}
+  .ce-act-apply{background:linear-gradient(135deg,#10b981,#059669)!important;border-color:#34d399!important;color:#052e16!important}
+  .ce-act-cancel{background:rgba(239,68,68,.16)!important;border-color:rgba(248,113,113,.45)!important;color:#fecaca!important}
+  #simCrosshair{position:fixed;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid rgba(52,245,197,.95);box-shadow:0 0 10px rgba(52,245,197,.8);pointer-events:none;z-index:25}
+  #simLookHint{position:fixed;left:50%;bottom:66px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(9,16,28,.82);border:1px solid rgba(52,245,197,.4);color:#e2e8f0;font:600 11.5px system-ui,sans-serif;letter-spacing:.03em;pointer-events:none;z-index:25;backdrop-filter:blur(8px)}
+  #simMaterialPanel{position:fixed;left:18px;top:82px;width:305px;max-width:calc(100vw - 36px);max-height:calc(100vh - 110px);display:flex;flex-direction:column;gap:8px;padding:14px;z-index:35;border-radius:14px;background:rgba(10,16,28,.92);border:1px solid rgba(52,245,197,.32);box-shadow:0 22px 54px rgba(0,0,0,.62);backdrop-filter:blur(14px);color:#e2e8f0;font-family:system-ui,sans-serif;transform:translateX(-28px);opacity:0;pointer-events:none;transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .26s ease}
+  #simMaterialPanel.open{transform:translateX(0);opacity:1;pointer-events:auto}
+  #simMaterialPanel h3{margin:0;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--hud-accent,#34f5c5);display:flex;justify-content:space-between;align-items:center}
+  #simMatSlotsList{display:flex;flex-wrap:wrap;gap:5px}
+  #simMatTree{overflow:auto;max-height:46vh;display:flex;flex-direction:column;gap:5px;padding-right:2px}
+</style>
+<div id="simCrosshair" hidden></div>
+<div id="simLookHint" hidden>Aim at an object · Press <b style="color:#34f5c5">[M]</b> to Edit Materials</div>
+<aside id="simMaterialPanel" aria-label="Simulation material editor" hidden>
+  <h3><span id="simMatObjTitle">Object Materials</span><button type="button" id="simMatCloseBtn" style="background:none;border:none;color:#94a3b8;font-size:17px;cursor:pointer" aria-label="Cancel">×</button></h3>
+  <div style="font-size:11px;color:#94a3b8;line-height:1.35" id="simMatHint">Click a slot pill or click directly on any surface of this object, preview materials below, then Apply or Cancel.</div>
+  <div id="simMatSlotsList"></div>
+  <div style="font-size:10.5px;font-weight:700;color:var(--hud-accent,#34f5c5);letter-spacing:.05em;text-transform:uppercase" id="simMatTreeTitle">Materials for This Object</div>
+  <div id="simMatTree"></div>
+  <div class="ce-mat-actions" style="margin:4px 0 0">
+    <button type="button" class="ce-btn ce-act-cancel" id="simMatCancelBtn">✕ Cancel</button>
+    <button type="button" class="ce-btn ce-act-apply" id="simMatApplyBtn">✓ Apply</button>
+  </div>
 </aside>
 <style>#clipPanel{position:fixed;right:18px;top:82px;width:280px;max-width:calc(100% - 36px);padding:16px;transform:perspective(1100px) rotateY(-12deg) rotateX(1.5deg);transform-origin:right center;transition:transform .28s cubic-bezier(.22,1,.36,1)}#clipPanel:hover,#clipPanel:focus-within{transform:perspective(1100px) rotateY(-4deg) rotateX(0.5deg)}#clipPanel h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--hud-accent);display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#clipPanel label{display:block;margin:12px 0}#clipPanel select,#clipPanel input{display:block;width:100%;margin-top:6px;background:rgba(255,255,255,.06);color:white;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:8px;box-sizing:border-box}#clipPanel input:disabled{opacity:.6}#clipPanel p{font-size:12px;line-height:1.5;color:var(--hud-muted);margin:8px 0 0}@media(max-width:650px){#clipPanel{top:116px;right:8px;transform:none!important}}</style><aside id="clipPanel" class="glass" aria-label="Camera clip" hidden><h2>Camera clip<button id="clipClose" aria-label="Close camera clip">×</button></h2><label>Clip<select id="clipMode"><option value="auto">Auto (fits the scene)</option><option value="manual">Manual</option></select></label><label>Near clip (m)<input id="clipNear" type="number" min="0.001" max="1000" step="0.1"></label><label>Far clip (m)<input id="clipFar" type="number" min="1" max="10000000" step="100"></label><p id="clipNow">Now: …</p><p>Flat layers a few centimetres apart (road, pavement, ground) flicker when the near clip is too small for the far clip. Raise Near clip or lower Far clip; too large a near clip cuts off what is close to the camera.</p></aside>
 <div id="loading" class="glass" role="status">Opening your scene…</div>
