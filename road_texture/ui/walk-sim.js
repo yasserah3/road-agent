@@ -337,7 +337,7 @@ export function createWalkSim(THREE, o) {
     o.controls()?.target.copy(c.position).add(c.getWorldDirection(new V()));   // for the depth range and focus
   };
   const step = dt => {
-    if (!st.on) return;
+    if (!st.on || st.paused) return;
     const c = o.camera();
     if (st.rt?.walking) { st.rt.update(dt); if (st.rt.holdsCamera) { st.held = true; o.controls()?.target.copy(c.position).add(c.getWorldDirection(new V())); return; } }
     if (st.held) { st.held = false; st.base.copy(c.position).y -= EYE; st.base.y = Math.max(0, st.base.y); st.amp = 0; }
@@ -415,8 +415,21 @@ export function createWalkSim(THREE, o) {
       o.invalidate();
     } finally { st.starting = false; }
   }
+  // paused (the HTML's material changer, o.onKey): the walker stands still, the mouse and keys are
+  // left to the page and the camera to whoever paused; resume() locks the mouse again
+  function pause() {
+    if (!st.on || st.paused) return;
+    st.paused = true; st.keys.clear(); charCtrl?.pressedKeys?.clear(); st.dragLook = null; st.amp = 0;
+    if (document.pointerLockElement === o.renderer()?.domElement) { st.unlocking = true; document.exitPointerLock?.(); }
+    st.locked = false; bar(null);
+  }
+  function resume() {
+    if (!st.on || !st.paused) return;
+    st.paused = false; st.keys.clear(); lock(); hint(); o.invalidate();
+  }
   function stop() {
     if (!st.on) return;
+    st.paused = false;
     st.on = false; st.keys.clear(); charCtrl?.pressedKeys?.clear(); charCtrl?.toggledTypes?.clear(); activeEyeOffset = 0; st.dragLook = null;
     try { o.interior.stop(); } catch (e) {}
     st.rt = null; st.skip = new Set(); st.near = [];
@@ -430,11 +443,12 @@ export function createWalkSim(THREE, o) {
 
   // ---- keys and mouse while playing: the walk owns them (shortcuts.js leaves keys to body[data-rta-play])
   addEventListener('keydown', e => {
-    if (!st.on || e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
+    if (!st.on || st.paused || e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); stop(); return; }
     e.stopImmediatePropagation();
     if (e.metaKey) return;
     if (st.rt?.walking && st.rt.key(e)) return;
+    if (o.onKey?.(e)) { e.preventDefault(); return; }
     st.keys.add(e.code);
     charCtrl?.onKeyDown?.(e.code);
     if (Object.values(MOVE).flat().includes(e.code) || e.code === 'Space' || e.code.startsWith('Control') || e.code.startsWith('Alt')) e.preventDefault();
@@ -447,29 +461,29 @@ export function createWalkSim(THREE, o) {
     }
   }, true);
   addEventListener('blur', () => { st.keys.clear(); charCtrl?.pressedKeys?.clear(); });
-  document.addEventListener('mousemove', e => { if (st.on && st.locked) look(e.movementX || 0, e.movementY || 0); });
+  document.addEventListener('mousemove', e => { if (st.on && st.locked && !st.paused) look(e.movementX || 0, e.movementY || 0); });
   addEventListener('pointerdown', e => {
-    if (!st.on || e.target !== o.renderer()?.domElement) return;
+    if (!st.on || st.paused || e.target !== o.renderer()?.domElement) return;
     e.stopPropagation(); e.preventDefault();
     if (e.button !== 0) return;
     if (!st.locked) { lock(); st.dragLook = { x: e.clientX, y: e.clientY }; }
   }, true);
   addEventListener('pointermove', e => { if (st.on && st.dragLook && !st.locked) { look(e.clientX - st.dragLook.x, e.clientY - st.dragLook.y); st.dragLook = { x: e.clientX, y: e.clientY }; } }, true);
   addEventListener('pointerup', () => { st.dragLook = null; }, true);
-  addEventListener('wheel', e => { if (st.on && e.target === o.renderer()?.domElement) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, passive: false });
-  addEventListener('dblclick', e => { if (st.on && e.target === o.renderer()?.domElement) e.stopImmediatePropagation(); }, true);
+  addEventListener('wheel', e => { if (st.on && !st.paused && e.target === o.renderer()?.domElement) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true, passive: false });
+  addEventListener('dblclick', e => { if (st.on && !st.paused && e.target === o.renderer()?.domElement) e.stopImmediatePropagation(); }, true);
   document.addEventListener('pointerlockchange', () => {
     const el = o.renderer()?.domElement, locked = document.pointerLockElement === el && !!el;
-    if (locked) { st.locked = true; st.dragLook = null; if (st.on) hint(); return; }
+    if (locked) { st.locked = true; st.dragLook = null; if (st.on && !st.paused) hint(); return; }
     const ours = st.unlocking; st.unlocking = false; st.locked = false;
-    if (!st.on || ours) return;
+    if (!st.on || ours || st.paused) return;
     // Esc while the mouse was held by the view: the browser lets it go first; that stops the walk too,
     // unless the window lost the focus (another window came in front), then it waits for a click
-    setTimeout(() => { if (st.on && !st.locked) { if (document.hasFocus()) stop(); else hint(); } }, 80);
+    setTimeout(() => { if (st.on && !st.locked && !st.paused) { if (document.hasFocus()) stop(); else hint(); } }, 80);
   });
 
   return {
-    draw, step, start, stop, syncGizmo, deselect, menuItems, placeAt,
+    draw, step, start, stop, pause, resume, syncGizmo, deselect, menuItems, placeAt,
     // a picture saved from the view (Save image) is drawn without the start point
     quiet(on) { st.quiet = !!on; },
     toggle: () => (st.on ? stop() : start()),
@@ -477,6 +491,7 @@ export function createWalkSim(THREE, o) {
     getCharacterConfig() { return charCfg; },
     focus() { const c = o.camera(), ctl = o.controls(); if (c && ctl) { ctl.target.copy(mark.position).add(new V(0, 1.1, 0)); c.position.copy(mark.position).add(new V(2.4, 2.2, 3.2)); ctl.update?.(); o.invalidate(); } },
     get on() { return st.on; },
+    get paused() { return !!st.paused; },
     get selected() { return st.selected; },
     get start_point() { return value(); },
     get dragging() { return !!markTC?.dragging; }

@@ -234,6 +234,8 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
   };
 
   // ---- the walk's items: those standing in the unit
+  // the item a mesh belongs to, kept out of JSON (a copy of the mesh, toJSON) since the item holds the mesh
+  const tag = (m, item) => Object.defineProperty(m.userData, 'rtaInteriorItem', { value: item, writable: true, configurable: true, enumerable: false });
   const begin = ({ camera, contains = () => true, metre = 1 }) => {
     end();
     nodes = nodesById(root);
@@ -249,7 +251,7 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
       const box = own.length ? boxOf(THREE, own) : null, where = box ? box.getCenter(new THREE.Vector3()) : wall.position;
       if (!contains(where)) continue;
       const item = { kind, entry, nodes: own, box, meshes: meshesOf(own), wall };
-      for (const m of item.meshes) m.userData.rtaInteriorItem = item;
+      for (const m of item.meshes) tag(m, item);
       for (const n of own) if (!state.unitObjects.includes(n)) state.unitObjects.push(n);
       state.items.push(item); state[kind].push(item);
       if (kind !== 'lights') for (const n of own) keep(n);
@@ -303,7 +305,7 @@ export function createInterior(THREE, { root, config, overlay = null, invalidate
     }
     if (e.control === 'switch' && item.wall) {
       const model = placeSwitch(THREE, switchModel(THREE, e.switch), item.wall.position, item.wall.normal, active.metre);
-      model.userData.rtaInteriorItem = item; model.traverse(m => { if (m.isMesh) m.userData.rtaInteriorItem = item; });
+      tag(model, item); model.traverse(m => { if (m.isMesh) tag(m, item); });
       root.add(model); item.switchModel = model; active.switches.push(model);
     }
     applyLight(item);

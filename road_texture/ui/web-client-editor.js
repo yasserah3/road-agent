@@ -2920,10 +2920,520 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
   }
   if (camReset && home) camReset.onclick = () => { home(); onGradeChange?.(); };
 
+  // --- Walk material changer (the HTML's walk simulation): look at an object that has materials to
+  // choose (the exported materials linked to it, the unlinked ones, its material packages) and the
+  // M prompt shows; M (or a click on the prompt) pauses the walk, the camera flies to the object and
+  // the left panel slides in: its material slots (a click on a part of the object chooses its slot),
+  // the materials, Undo / Restore slot / Restore all; Apply or Cancel at the bottom; then the camera
+  // flies back and the walk goes on. Nothing is saved: the page keeps the change until it reloads.
+  const walkMaterials = (() => {
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    let walk = null, built = false, prompt = null, panel = null, bar = null;
+    let aimAt = 0, aimRoot = null, aimHit = null, targets = null, targetsAt = 0;
+    const choiceCache = new WeakMap();
+    const ray = new THREE.Raycaster();
+    const center = new THREE.Vector2(0, 0);
+    const S = { open: false, busy: false, root: null, info: null, slots: [], slot: null, undo: [], start: null, cam: null, anim: 0, pulse: null, down: null };
+    const css = `
+.rta-wm-prompt{position:fixed;left:50%;bottom:calc(12% + 52px);z-index:26;transform:translate(-50%,10px);opacity:0;pointer-events:none;transition:opacity .22s ease,transform .22s ease;display:flex;gap:8px;align-items:center;padding:7px 12px;border-radius:999px;border:1px solid rgba(52,245,197,.35);background:rgba(10,16,24,.78);backdrop-filter:blur(8px);color:#e2e8f0;font:13px/1.2 system-ui,sans-serif;cursor:pointer;white-space:nowrap}
+.rta-wm-prompt.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.rta-wm-prompt kbd,.rta-wm-bar kbd{display:inline-block;min-width:20px;padding:2px 6px;border-radius:6px;background:#34f5c5;color:#05201a;font:700 12px/1.2 system-ui,sans-serif;text-align:center}
+.rta-wm-prompt small{color:#94a3b8;font-size:12px;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.rta-wm-panel{position:fixed;left:16px;top:16px;bottom:16px;width:min(310px,calc(100vw - 32px));z-index:40;display:flex;flex-direction:column;border-radius:16px;border:1px solid rgba(148,163,184,.22);background:rgba(10,16,24,.86);backdrop-filter:blur(12px);color:#e2e8f0;font:13px/1.35 system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.45);transform:translateX(calc(-100% - 24px));opacity:0;transition:transform .38s cubic-bezier(.2,.8,.2,1),opacity .3s ease;overflow:hidden}
+.rta-wm-panel.open{transform:none;opacity:1}
+.rta-wm-head{display:flex;align-items:flex-start;gap:10px;padding:14px 14px 10px}
+.rta-wm-head h3{margin:0;font-size:15px;font-weight:650;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rta-wm-head p{margin:2px 0 0;color:#94a3b8;font-size:12px}
+.rta-wm-x{border:0;background:rgba(148,163,184,.14);color:#e2e8f0;width:28px;height:28px;border-radius:8px;font-size:16px;cursor:pointer;transition:background .15s}
+.rta-wm-x:hover{background:rgba(148,163,184,.28)}
+.rta-wm-sec{padding:0 14px;color:#94a3b8;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;margin:6px 0 6px}
+.rta-wm-slots{display:flex;flex-direction:column;gap:4px;padding:0 10px 8px;max-height:34%;overflow:auto}
+.rta-wm-slot{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:10px;border:1px solid transparent;background:rgba(148,163,184,.08);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+.rta-wm-slot:hover{background:rgba(148,163,184,.16)}
+.rta-wm-slot.on{border-color:#34f5c5;background:rgba(52,245,197,.12)}
+.rta-wm-slot .rta-wm-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rta-wm-slot i{width:7px;height:7px;border-radius:50%;background:#f59e0b;flex:none;opacity:0;transition:opacity .2s}
+.rta-wm-slot.changed i{opacity:1}
+.rta-wm-sw{width:26px;height:26px;border-radius:7px;flex:none;background:#475569 center/cover;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.rta-wm-tip{padding:0 14px 8px;color:#64748b;font-size:11.5px}
+.rta-wm-mats{flex:1;overflow:auto;padding:0 10px 10px}
+.rta-wm-cat{margin:4px 4px 6px;color:#cbd5e1;font-size:12px;font-weight:600}
+.rta-wm-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:10px}
+.rta-wm-mat{min-width:0;margin:0;display:flex;flex-direction:column;gap:4px;padding:5px;border-radius:10px;border:1px solid transparent;background:rgba(148,163,184,.07);color:#cbd5e1;font:11px/1.2 system-ui,sans-serif;cursor:pointer;transition:background .15s,border-color .15s,transform .15s;animation:rtaWmIn .3s ease both}
+.rta-wm-mat:hover{background:rgba(148,163,184,.18);transform:translateY(-1px)}
+.rta-wm-mat.on{border-color:#34f5c5;background:rgba(52,245,197,.12)}
+.rta-wm-mat .rta-wm-sw{width:100%;height:auto;aspect-ratio:1;display:block}
+.rta-wm-mat .rta-wm-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.rta-wm-empty{padding:10px 6px;color:#94a3b8;font-size:12px}
+.rta-wm-foot{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;padding:10px;border-top:1px solid rgba(148,163,184,.16)}
+.rta-wm-foot button,.rta-wm-bar button{border:1px solid rgba(148,163,184,.25);background:rgba(148,163,184,.1);color:#e2e8f0;border-radius:9px;padding:7px 6px;font:12px/1.2 system-ui,sans-serif;cursor:pointer;transition:background .15s,opacity .15s}
+.rta-wm-foot button:hover:not(:disabled),.rta-wm-bar button:hover{background:rgba(148,163,184,.22)}
+.rta-wm-foot button:disabled{opacity:.4;cursor:default}
+.rta-wm-bar{position:fixed;left:50%;bottom:22px;z-index:41;display:flex;align-items:center;gap:10px;padding:8px 10px 8px 16px;border-radius:14px;border:1px solid rgba(148,163,184,.22);background:rgba(10,16,24,.88);backdrop-filter:blur(10px);color:#e2e8f0;font:13px/1.2 system-ui,sans-serif;box-shadow:0 12px 34px rgba(0,0,0,.4);transform:translate(-50%,calc(100% + 40px));opacity:0;transition:transform .34s cubic-bezier(.2,.8,.2,1),opacity .25s ease}
+.rta-wm-bar.show{transform:translate(-50%,0);opacity:1}
+.rta-wm-bar button{padding:8px 16px;font-size:13px}
+.rta-wm-bar .rta-wm-apply{background:#34f5c5;border-color:#34f5c5;color:#05201a;font-weight:650}
+.rta-wm-bar .rta-wm-apply:hover{background:#5ff8d4}
+body.rta-wm-open .rta-int-hud{display:none}
+@keyframes rtaWmIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.rta-wm-prompt,.rta-wm-panel,.rta-wm-bar,.rta-wm-mat{transition:none;animation:none}}`;
+    const build = () => {
+      if (built) return;
+      built = true;
+      const st = document.createElement('style');
+      st.textContent = css;
+      document.head.append(st);
+      prompt = document.createElement('button');
+      prompt.type = 'button';
+      prompt.className = 'rta-wm-prompt';
+      prompt.onclick = () => { if (aimRoot) openFor(aimRoot, aimHit); };
+      panel = document.createElement('aside');
+      panel.className = 'rta-wm-panel';
+      panel.id = 'walkMatPanel';
+      panel.hidden = true;
+      panel.innerHTML = `<div class="rta-wm-head"><div style="flex:1;min-width:0"><h3 data-wm-title></h3><p data-wm-sub></p></div><button type="button" class="rta-wm-x" data-wm-close title="Close (Esc)" aria-label="Close">×</button></div>
+<div class="rta-wm-sec">Material slots</div><div class="rta-wm-slots" data-wm-slots></div><div class="rta-wm-tip">Click a part of the object to choose its slot.</div>
+<div class="rta-wm-sec">Materials</div><div class="rta-wm-mats" data-wm-mats></div>
+<div class="rta-wm-foot"><button type="button" data-wm-undo title="Undo (Ctrl+Z)">↶ Undo</button><button type="button" data-wm-slot-reset title="Put this slot's original material back">Restore slot</button><button type="button" data-wm-all-reset title="Put every slot's original material back">Restore all</button></div>`;
+      bar = document.createElement('div');
+      bar.className = 'rta-wm-bar';
+      bar.hidden = true;
+      bar.innerHTML = `<span data-wm-count></span><button type="button" data-wm-cancel>Cancel</button><button type="button" class="rta-wm-apply" data-wm-apply>Apply</button>`;
+      document.body.append(prompt, panel, bar);
+      panel.querySelector('[data-wm-close]').onclick = () => close(false);
+      panel.querySelector('[data-wm-undo]').onclick = undo;
+      panel.querySelector('[data-wm-slot-reset]').onclick = () => { if (S.slot && changedFromBase(S.slot)) step([S.slot], s => restoreSlot(s)); };
+      panel.querySelector('[data-wm-all-reset]').onclick = () => { const list = S.slots.filter(changedFromBase); if (list.length) step(list, s => restoreSlot(s)); };
+      bar.querySelector('[data-wm-cancel]').onclick = () => close(false);
+      bar.querySelector('[data-wm-apply]').onclick = () => close(true);
+    };
+
+    // what the object offers: its packages and the exported materials linked to it or to nothing
+    const infoOf = root => {
+      const ro = findRoadObject(root);
+      if (!ro) return null;
+      return {
+        objectId: ro.object_id || ro.id || '',
+        copyId: ro.copy_id || '',
+        name: String(ro.properties?.name || ro.name || root.name || 'Object').trim() || 'Object',
+      };
+    };
+    const choicesOf = root => {
+      if (choiceCache.has(root)) return choiceCache.get(root);
+      const info = infoOf(root);
+      let groups = [];
+      if (info) {
+        const pkgs = info.objectId ? (packagesByObject.get(info.objectId) || []) : [];
+        if (pkgs.length) groups.push({ category: 'Packages', items: pkgs.map(p => ({ pick: 'p:' + p.id, name: p.name || 'Package', color: p.mat?.color ? '#' + p.mat.color.getHexString() : '#64748b', pkg: p.id })) });
+        for (const c of filterMaterialsForObject(getExportedPreset().categories, info)) {
+          groups.push({ category: c.category || 'Materials', items: c.variants.map(v => ({ pick: 'v:' + (v.id || `${c.category}::${v.name}`), name: v.name || 'Material', color: v.color || '#64748b', thumb: v.thumbnail || '', variant: v })) });
+        }
+      }
+      const out = { info, groups, count: groups.reduce((n, g) => n + g.items.length, 0) };
+      choiceCache.set(root, out);
+      return out;
+    };
+    const rootOf = mesh => {
+      if (!mesh || !findRoadObject(mesh)) return null;
+      const root = findLogicalObject(mesh);
+      for (let p = mesh; p; p = p.parent) if (p.userData?.rta_foliage) return null;
+      return root;
+    };
+    const aimTargets = () => {
+      const now = performance.now();
+      if (targets && now - targetsAt < 2000) return targets;
+      const pkgRoot = scene.getObjectByName('__rta_material_packages__');
+      targets = [];
+      scene.traverseVisible(o => {
+        if (!o.isMesh || o.userData?.webSelectionOverlay || o.userData?.rta_runtime || o.name === 'WeatherRain') return;
+        if (pkgRoot && (o === pkgRoot || pkgRoot.contains(o))) return;
+        targets.push(o);
+      });
+      targetsAt = now;
+      return targets;
+    };
+    const showPrompt = root => {
+      if (root === aimRoot && (!root || prompt.classList.contains('show'))) return;
+      aimRoot = root;
+      if (!root) { prompt.classList.remove('show'); return; }
+      const c = choicesOf(root);
+      prompt.innerHTML = `<kbd>M</kbd><span>Change material</span><small>${esc(c.info.name)}</small>`;
+      prompt.classList.add('show');
+    };
+
+    // ---- the slots of this one copy (the meshes under it grouped by their original material)
+    const slotsOf = (root, info) => {
+      const map = new Map();
+      root.traverse(n => {
+        if (!n.isMesh || n.userData?.webSelectionOverlay || n.userData?.rta_runtime) return;
+        const arr = Array.isArray(n.material) ? n.material : [n.material];
+        arr.forEach((m, i) => {
+          if (!m) return;
+          const base = baseMeshes.get(m) || m;
+          let s = map.get(base.uuid);
+          if (!s) {
+            s = { key: `walk::${root.uuid}::${base.uuid}`, baseMat: base, m, objectId: info.objectId, label: (base.name || '').trim() || `Material ${map.size + 1}`, refs: [] };
+            map.set(base.uuid, s);
+          }
+          s.refs.push({ mesh: n, slotIdx: i, isArray: Array.isArray(n.material), originalMat: base });
+        });
+      });
+      return [...map.values()];
+    };
+    const matOf = ref => ref.isArray ? ref.mesh.material[ref.slotIdx] : ref.mesh.material;
+    const setMat = (ref, mat) => { if (ref.isArray) ref.mesh.material[ref.slotIdx] = mat; else ref.mesh.material = mat; };
+    const changedFromBase = s => s.refs.some(r => matOf(r) !== s.baseMat);
+    const snap = s => ({
+      slot: s,
+      pkg: activePackageChoice.get(s.key) || '',
+      mats: s.refs.map(matOf),
+      uvs: s.refs.map(r => {
+        const geo = r.mesh.geometry, uv = geo?.getAttribute?.('uv');
+        return uv && origUVs.has(geo) ? new Float32Array(uv.array) : null;
+      }),
+    });
+    const putBack = rec => {
+      const s = rec.slot;
+      s.refs.forEach((r, i) => {
+        setMat(r, rec.mats[i]);
+        const geo = r.mesh.geometry, uv = geo?.getAttribute?.('uv');
+        const arr = rec.uvs[i] || (uv && origUVs.get(geo));
+        if (uv && arr && arr.length === uv.array.length) { uv.array.set(arr); uv.needsUpdate = true; }
+      });
+      s.m = rec.mats[0];
+      activePackageChoice.set(s.key, rec.pkg);
+    };
+    // the slot's original material (and its UVs, if a package moved them)
+    const restoreSlot = s => {
+      for (const r of s.refs) {
+        setMat(r, s.baseMat);
+        const geo = r.mesh.geometry, uv = geo?.getAttribute?.('uv'), arr = geo && origUVs.get(geo);
+        if (uv && arr && arr.length === uv.array.length) { uv.array.set(arr); uv.needsUpdate = true; }
+      }
+      s.m = s.baseMat;
+      activePackageChoice.set(s.key, '');
+    };
+    // a mesh without UVs cannot show a picture: box-projected UVs from its points (1 unit = 2 m, the
+    // object's own scale), the side each point faces choosing the plane; materials without a map
+    // never read them, so the original look is the same
+    const ensureUV = mesh => {
+      const g = mesh.geometry;
+      if (!g || g.getAttribute?.('uv') || !g.getAttribute?.('position')) return;
+      const pos = g.getAttribute('position');
+      if (!g.getAttribute('normal')) g.computeVertexNormals();
+      const nor = g.getAttribute('normal'), sc = mesh.getWorldScale(new THREE.Vector3()), uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i) * sc.x / 2, y = pos.getY(i) * sc.y / 2, z = pos.getZ(i) * sc.z / 2;
+        const ax = Math.abs(nor.getX(i)), ay = Math.abs(nor.getY(i)), az = Math.abs(nor.getZ(i));
+        if (ay >= ax && ay >= az) { uv[i * 2] = x; uv[i * 2 + 1] = z; }
+        else if (ax >= az) { uv[i * 2] = z; uv[i * 2 + 1] = y; }
+        else { uv[i * 2] = x; uv[i * 2 + 1] = y; }
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    };
+    const pickMaterial = (s, item) => {
+      if (item.pkg) {
+        if (packagesByObject.get(s.objectId)?.find(p => p.id === item.pkg)?.mat?.map) for (const r of s.refs) ensureUV(r.mesh);
+        applyPackageToEntry(s, item.pkg);
+        if (s.m && s.m !== s.baseMat) s.m.userData.rtaWalkPick = item.pick;
+        return;
+      }
+      restoreSlot(s);
+      const mat = buildPresetThreeMat(item.variant);
+      mat.userData.rtaWalkPick = item.pick;
+      if (item.thumb) mat.userData.rtaWalkThumb = item.thumb;
+      if (mat.map || mat.normalMap || mat.roughnessMap) for (const r of s.refs) ensureUV(r.mesh);
+      baseMeshes.set(mat, s.baseMat);
+      for (const r of s.refs) setMat(r, mat);
+      s.m = mat;
+    };
+    // one undo step: what the slots were before
+    const step = (list, fn) => {
+      S.undo.push(list.map(snap));
+      for (const s of list) fn(s);
+      changed();
+    };
+    function undo() {
+      const recs = S.undo.pop();
+      if (!recs) return;
+      recs.forEach(putBack);
+      changed();
+    }
+    const dirty = () => S.start && S.start.some(rec => rec.slot.refs.some((r, i) => matOf(r) !== rec.mats[i]));
+    const changed = () => {
+      onGradeChange?.();
+      renderSlots();
+      renderMats();
+      const d = dirty();
+      const n = S.start ? S.start.filter(rec => rec.slot.refs.some((r, i) => matOf(r) !== rec.mats[i])).length : 0;
+      bar.querySelector('[data-wm-count]').textContent = n === 1 ? '1 slot changed' : `${n} slots changed`;
+      if (d) { bar.hidden = false; requestAnimationFrame(() => bar.classList.add('show')); }
+      else bar.classList.remove('show');
+    };
+
+    // ---- drawing the panel
+    const swatchOf = mat => {
+      if (mat?.userData?.rtaWalkThumb) return `background:#475569 url("${esc(mat.userData.rtaWalkThumb)}") center/cover`;
+      const img = mat?.map?.image;
+      const col = mat?.color ? '#' + mat.color.getHexString() : '#475569';
+      if (img && img.width && img.height && (img instanceof HTMLImageElement || img instanceof HTMLCanvasElement || (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap))) {
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = cv.height = 40;
+          cv.getContext('2d').drawImage(img, 0, 0, 40, 40);
+          return `background-color:${col};background-image:url(${cv.toDataURL('image/jpeg', 0.8)})`;
+        } catch {}
+      }
+      return `background:${col}`;
+    };
+    const swatchCache = new WeakMap();
+    const swatch = mat => {
+      if (!mat) return 'background:#475569';
+      if (swatchCache.has(mat)) return swatchCache.get(mat);
+      const sw = swatchOf(mat);
+      if (!mat.map || mat.userData?.rtaWalkThumb || mat.map.image?.width) swatchCache.set(mat, sw);
+      return sw;
+    };
+    const renderSlots = () => {
+      const box = panel.querySelector('[data-wm-slots]');
+      box.replaceChildren();
+      S.slots.forEach((s, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rta-wm-slot' + (s === S.slot ? ' on' : '') + (changedFromBase(s) ? ' changed' : '');
+        b.innerHTML = `<span class="rta-wm-sw" style='${swatch(s.m)}'></span><span class="rta-wm-name">${esc(s.label)}</span><i title="Changed"></i>`;
+        b.title = `Slot ${i + 1}: ${s.label}`;
+        b.onclick = () => chooseSlot(s);
+        box.append(b);
+      });
+      panel.querySelector('[data-wm-undo]').disabled = !S.undo.length;
+      panel.querySelector('[data-wm-slot-reset]').disabled = !(S.slot && changedFromBase(S.slot));
+      panel.querySelector('[data-wm-all-reset]').disabled = !S.slots.some(changedFromBase);
+    };
+    const renderMats = () => {
+      const box = panel.querySelector('[data-wm-mats]');
+      const keep = box.scrollTop;
+      box.replaceChildren();
+      const c = choicesOf(S.root);
+      if (!c.count) {
+        box.innerHTML = '<div class="rta-wm-empty">No materials for this object.</div>';
+        return;
+      }
+      const cur = S.slot?.m?.userData?.rtaWalkPick || '';
+      for (const g of c.groups) {
+        const h = document.createElement('div');
+        h.className = 'rta-wm-cat';
+        h.textContent = g.category;
+        const grid = document.createElement('div');
+        grid.className = 'rta-wm-grid';
+        g.items.forEach((it, i) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'rta-wm-mat' + (it.pick === cur && S.slot?.m !== S.slot?.baseMat ? ' on' : '');
+          b.style.animationDelay = Math.min(i, 12) * 18 + 'ms';
+          b.title = it.name;
+          const sw = it.thumb ? `background:${esc(it.color)} url("${esc(it.thumb)}") center/cover` : `background:${esc(it.color)}`;
+          b.innerHTML = `<span class="rta-wm-sw" style='${sw}'></span><span class="rta-wm-name">${esc(it.name)}</span>`;
+          b.onclick = () => { if (S.slot && !(S.slot.m?.userData?.rtaWalkPick === it.pick && S.slot.m !== S.slot.baseMat)) step([S.slot], s => pickMaterial(s, it)); };
+          grid.append(b);
+        });
+        box.append(h, grid);
+      }
+      box.scrollTop = keep;
+    };
+    // a short glow on the chosen slot's surfaces
+    const pulse = s => {
+      if (S.pulse) { disposeHighlightGroup(S.pulse.grp); S.pulse = null; }
+      if (!s || !S.root) return;
+      let grp;
+      try { grp = buildBlueHighlight(S.root, s, { name: '__rta_walk_mat_pulse__', colorHex: 0x34f5c5, opacity: 0.4, withBox: false }); } catch { return; }
+      scene.add(grp);
+      const mat = grp.children[0]?.material;
+      const p = { grp, t0: performance.now() };
+      S.pulse = p;
+      const tick = now => {
+        if (S.pulse !== p) return;
+        const t = Math.min(1, (now - p.t0) / 900);
+        if (mat) mat.opacity = 0.4 * (1 - t) * (1 - t);
+        onGradeChange?.();
+        if (t < 1) requestAnimationFrame(tick);
+        else { disposeHighlightGroup(grp); S.pulse = null; onGradeChange?.(); }
+      };
+      requestAnimationFrame(tick);
+    };
+    const chooseSlot = s => {
+      S.slot = s;
+      renderSlots();
+      renderMats();
+      pulse(s);
+    };
+
+    // ---- the camera: to the object (the panel's side left free) and back
+    const fly = (pos, quat, ms) => new Promise(resolve => {
+      cancelAnimationFrame(S.anim);
+      const p0 = camera.position.clone(), q0 = camera.quaternion.clone(), t0 = performance.now();
+      const reduce = matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      const f = now => {
+        const t = reduce ? 1 : Math.min(1, (now - t0) / ms);
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        camera.position.lerpVectors(p0, pos, e);
+        camera.quaternion.slerpQuaternions(q0, quat, e);
+        camera.updateMatrixWorld();
+        onGradeChange?.();
+        if (t < 1) S.anim = requestAnimationFrame(f);
+        else resolve();
+      };
+      S.anim = requestAnimationFrame(f);
+    });
+    const focusPose = (root, hit) => {
+      const box = new THREE.Box3().setFromObject(root);
+      const c = box.isEmpty() ? (hit?.point?.clone() || camera.position.clone()) : box.getCenter(new THREE.Vector3());
+      const radius = box.isEmpty() ? 0.6 : Math.max(0.3, box.getSize(new THREE.Vector3()).length() * 0.5);
+      const dir = camera.position.clone().sub(c);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 0.4, 1);
+      dir.normalize();
+      dir.y = Math.max(dir.y, 0.22);
+      dir.normalize();
+      const fov = THREE.MathUtils.degToRad(camera.fov || 50);
+      let dist = Math.min(Math.max(radius / Math.tan(fov * 0.5) * 1.1, 0.7), 40);
+      // stay this side of walls and ceilings between the object and the place the camera goes
+      const meshes = aimTargets().filter(m => { for (let p = m; p; p = p.parent) if (p === root) return false; return true; });
+      ray.set(c, dir);
+      ray.far = dist + 0.3;
+      const block = ray.intersectObjects(meshes, false)[0];
+      if (block) dist = Math.max(Math.min(radius * 1.05, dist), block.distance - 0.25);
+      const pos = c.clone().addScaledVector(dir, dist);
+      // look a little left of the object so it stands in the part of the view the panel leaves free
+      const look = new THREE.Object3D();
+      look.position.copy(pos);
+      look.lookAt(c);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(look.quaternion);
+      const panelShare = Math.min(0.35, (panel.getBoundingClientRect().width + 32) / Math.max(1, innerWidth));
+      const half = dist * Math.tan(fov * 0.5) * (camera.aspect || 1.6);
+      const aim = c.clone().addScaledVector(right, -half * panelShare);
+      const cam = camera.clone();
+      cam.position.copy(pos);
+      cam.lookAt(aim);
+      return { pos, quat: cam.quaternion.clone() };
+    };
+
+    async function openFor(root, hit) {
+      if (S.open || S.busy || !walk?.on || !root) return;
+      const c = choicesOf(root);
+      if (!c.count) return;
+      build();
+      S.busy = true;
+      S.open = true;
+      walk.pause?.();
+      document.body.classList.add('rta-wm-open');
+      showPrompt(null);
+      S.root = root;
+      S.info = c.info;
+      S.slots = slotsOf(root, c.info);
+      const hitSlot = hit ? S.slots.find(s => s.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === (hit.face?.materialIndex ?? 0)))) : null;
+      S.slot = hitSlot || S.slots[0] || null;
+      S.undo = [];
+      S.start = S.slots.map(snap);
+      S.cam = { pos: camera.position.clone(), quat: camera.quaternion.clone(), target: controls?.target?.clone?.() || null };
+      panel.querySelector('[data-wm-title]').textContent = c.info.name;
+      panel.querySelector('[data-wm-sub]').textContent = S.slots.length === 1 ? '1 material slot' : `${S.slots.length} material slots`;
+      renderSlots();
+      renderMats();
+      bar.classList.remove('show');
+      bar.hidden = true;
+      panel.hidden = false;
+      requestAnimationFrame(() => panel.classList.add('open'));
+      const pose = focusPose(root, hit);
+      await fly(pose.pos, pose.quat, 650);
+      S.busy = false;
+      if (S.open) pulse(S.slot);
+    }
+    async function close(apply) {
+      if (!S.open || S.busy) return;
+      S.busy = true;
+      if (!apply && S.start) S.start.forEach(putBack);
+      if (S.pulse) { disposeHighlightGroup(S.pulse.grp); S.pulse = null; }
+      panel.classList.remove('open');
+      bar.classList.remove('show');
+      onGradeChange?.();
+      const saved = S.cam;
+      if (saved && walk?.on) {
+        await fly(saved.pos, saved.quat, 520);
+        if (saved.target && controls?.target) controls.target.copy(saved.target);
+      }
+      setTimeout(() => { if (!S.open) { panel.hidden = true; bar.hidden = true; } }, 400);
+      S.open = false;
+      S.busy = false;
+      S.root = null; S.slots = []; S.slot = null; S.undo = []; S.start = null; S.cam = null;
+      document.body.classList.remove('rta-wm-open');
+      aimAt = 0;
+      if (walk?.on) walk.resume?.();
+    }
+
+    // clicks on the object while the panel is open choose its slot (and nothing else reacts to them)
+    const onDown = e => {
+      if (!S.open || e.button !== 0 || e.target !== renderer?.domElement) return;
+      S.down = [e.clientX, e.clientY];
+    };
+    const onUp = e => {
+      if (!S.open || !S.down || e.button !== 0) return;
+      const [x, y] = S.down;
+      S.down = null;
+      if (e.target !== renderer?.domElement || Math.hypot(e.clientX - x, e.clientY - y) > 6) return;
+      e.stopImmediatePropagation();
+      const hit = raycastSceneAt(e.clientX, e.clientY);
+      if (!hit) return;
+      const idx = hit.face?.materialIndex ?? 0;
+      const s = S.slots.find(sl => sl.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === idx)));
+      if (s) chooseSlot(s);
+    };
+    addEventListener('pointerdown', onDown, true);
+    addEventListener('pointerup', onUp, true);
+    addEventListener('keydown', e => {
+      if (!S.open || e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(false); }
+      else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); undo(); }
+      else if (e.key === 'Enter' && dirty()) { e.preventDefault(); e.stopImmediatePropagation(); close(true); }
+    }, true);
+
+    return {
+      attach(w) { walk = w; },
+      get open() { return S.open; },
+      // every frame of the viewer: the walk's aim, a few times a second
+      update(walking) {
+        if (!walking) {
+          if (S.open && !S.busy) close(false);
+          if (aimRoot) showPrompt(null);
+          return;
+        }
+        if (S.open || walk?.paused) return;
+        const now = performance.now();
+        if (now - aimAt < 120) return;
+        aimAt = now;
+        build();
+        if (!packagesByObject.size && scene.getObjectByName('__rta_material_packages__')) collectPackages();
+        ray.setFromCamera(center, camera);
+        ray.far = 6;
+        const hit = ray.intersectObjects(aimTargets(), false)[0];
+        const root = hit ? rootOf(hit.object) : null;
+        aimHit = root ? hit : null;
+        showPrompt(root && choicesOf(root).count ? root : null);
+      },
+      // the walk's keys: M opens the changer for the object looked at
+      key(e) {
+        if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !aimRoot || S.open) return false;
+        openFor(aimRoot, aimHit);
+        return true;
+      },
+      close: () => close(false),
+    };
+  })();
+
   return {
     open: () => setOpen(true),
     close: () => setOpen(false),
     showTab,
     refreshMaterials: () => { collectMaterials(); syncMatUI(); },
+    walkMaterials,
   };
 }

@@ -760,6 +760,7 @@ async function viewerRuntime() {
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       clouds?.update(dt, camera);
+      clientEditor?.walkMaterials?.update(!!walkSim?.on);
       if (walkSim?.on) walkSim.step(dt);
       else if (free && !window.__rtaSimMatEditing) {
         camera.getWorldDirection(forward); forward.y = 0;
@@ -877,7 +878,7 @@ async function viewerRuntime() {
     let interior=null;
     const setupInterior=async()=>{
       interior?.dispose?.();interior=null;if(!libs.interior)return;
-      try{const {createInterior}=await import(moduleURL(libs.interior));interior=createInterior(THREE,{root:scene,config:data.interiorSetup||{},overlay:document.getElementById('viewport'),invalidate:()=>{shadows?.invalidate?.();grade?.markDirty?.();},surfaces:()=>floors?.walkSurfaces?.()||[],bakedLamp:(names,on)=>baked?.lamp?.(names,on)===true});}
+      try{const {createInterior}=await import(moduleURL(libs.interior));interior=createInterior(THREE,{root:scene,config:data.interiorSetup||{},overlay:document.getElementById('viewport'),invalidate:()=>{shadows?.invalidate?.();grade?.markDirty?.();},surfaces:()=>walkSim?.on?scene.children.filter(o=>o.name!=='WeatherRain'&&o.name!=='__rta_material_packages__'&&!o.userData?.webSelectionOverlay&&!o.userData?.rta_runtime&&!o.isLight&&!o.isCamera):(floors?.walkSurfaces?.()||[]),bakedLamp:(names,on)=>baked?.lamp?.(names,on)===true});}
       catch(error){console.warn('Interior unavailable:',error);}
     };
     await setupInterior();
@@ -894,9 +895,10 @@ async function viewerRuntime() {
         const doc={walk_start:data.walkStart||null,character:data.character||null};
         walkSim=createWalkSim(THREE,{viewer:true,host:renderer.domElement,renderer:()=>renderer,camera:()=>camera,controls:()=>controls,world:()=>scene,colliders:()=>[scene],doc:()=>doc,
           note:text=>{status.textContent=text;},invalidate:()=>{},hidden:()=>false,floorView:()=>!!(floors?.isOpen||floors?.handlesCamera||floors?.isLocked||heroMoving),
-          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},
+          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},onKey:e=>clientEditor?.walkMaterials?.key(e)===true,
           beforePlay:()=>{setFree(false);clearKeys();selection?.clear?.();},
           interior:{start:cam=>{if(!interior||!data.interiorSetup)return null;interior.begin({camera:cam,metre:1,contains:()=>true});return interior;},stop:()=>{if(interior?.walking)interior.end();}}});
+        clientEditor?.walkMaterials?.attach(walkSim);
         addEventListener('keydown',e=>{if(e.altKey&&e.code==='KeyP'&&!e.ctrlKey&&!e.metaKey&&!walkSim.on&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();walkSim.start();}});
       }catch(error){walkSim=null;console.warn('Walk simulation unavailable:',error);}
     }
