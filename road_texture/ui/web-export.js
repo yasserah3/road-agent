@@ -237,13 +237,13 @@ export async function stillRenderLibraries() {
 }
 
 export async function loadWebLibraries() {
-  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','lumen-pass.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js','collider-utils.js','character-anim-engine.js'];
+  const files = ['vendor/three/three.core.min.js', 'vendor/three/three.module.min.js', 'vendor/three/addons/controls/OrbitControls.js', 'vendor/three/LICENSE', 'web-lighting.js', 'sky_blender.js', 'vendor/blender-sky/LICENSES.txt', 'web-navigation.js','web-selection.js','web-search.js','web-floors.js','traffic.js','vendor/three-mesh-bvh/index.module.js','web-picking.js','vendor/three-mesh-bvh/LICENSE','web-look.js','lumen-pass.js','foliage-field.js','web-mobile.js','mobile-culling.js','web-baked.js','web-client-editor.js','interior-runtime.js','collider-utils.js','character-anim-engine.js','walk-sim.js'];
   const texts = await Promise.all(files.map(async file => {
     const response = await fetch(new URL(file, import.meta.url));
     if (!response.ok) throw new Error('Cannot package viewer library: ' + file);
     return response.text();
   }));
-  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],lumen:texts[16],foliage:texts[17],mobile:texts[18],culling:texts[19],baked:texts[20],clientEditor:texts[21],interior:texts[22],colliderUtils:texts[23],characterEngine:texts[24]};
+  return {core: texts[0], three: texts[1].replaceAll('./three.core.min.js', 'three/core'), controls: texts[2], license: texts[3], lighting: texts[4], sky: texts[5], skyLicense: texts[6], navigation: texts[7],selection:texts[8],search:texts[9],floors:texts[10],traffic:texts[11],bvh:texts[12],picking:texts[13],bvhLicense:texts[14],look:texts[15],lumen:texts[16],foliage:texts[17],mobile:texts[18],culling:texts[19],baked:texts[20],clientEditor:texts[21],interior:texts[22],colliderUtils:texts[23],characterEngine:texts[24],walkSim:texts[25]};
 }
 
 export async function embedFloorViews(THREE,state,loadModel,fetcher=globalThis.fetch) {
@@ -411,7 +411,7 @@ async function viewerRuntime() {
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    let floors=null;
+    let floors=null,walkSim=null;
     const {createWebNavigation,createSceneDepthController,levelCamera:level} = await import(moduleURL(libs.navigation));levelCamera=level||null;
     const depth=createSceneDepthController(THREE,camera,{target:()=>controls.target,clip:data.camera.clip});depth.setScene(scene);
     // Camera clip panel: Auto fits the scene; Manual uses the typed near/far (metres).
@@ -537,6 +537,7 @@ async function viewerRuntime() {
     window.addEventListener('road-package-ready', setupPlants);
     window.addEventListener('pagehide',event=>{if(!event.persisted){mobileCuller?.dispose();lighting?.dispose();for(const url of urls)URL.revokeObjectURL(url);}});
     const keys = new Set(); let free = false,heroMoving=false,heroAbort=null;
+    const charRuntime = null;   // the free camera has no character: Shift moves 4 x faster
     const mode = document.getElementById('mode');
     const clearKeys = () => keys.clear();
     const setFree = value => {
@@ -667,7 +668,7 @@ async function viewerRuntime() {
         still = createStillRender(THREE, {renderer, scene, camera, present, mobile: MOBILE, focus: () => controls.target, grade: () => grade,
           // not while the Sun & sky panel is open: the light is being set, and tracing each pause
           // would swap the live and the traced light back and forth
-          busy: () => !!traffic?.settings?.enabled || !!floors?.isOpen || !!floors?.handlesCamera || heroMoving || keys.size > 0 || document.getElementById('clientEditorPanel')?.hidden === false || document.getElementById('lightingPanel')?.hidden === false,
+          busy: () => !!traffic?.settings?.enabled || !!floors?.isOpen || !!floors?.handlesCamera || heroMoving || keys.size > 0 || !!walkSim?.on || document.getElementById('clientEditorPanel')?.hidden === false || document.getElementById('lightingPanel')?.hidden === false,
           load: async () => {
             const [tracer, denoise] = await Promise.all([import(moduleURL(libs.pathtracer)), import(moduleURL(libs.denoise))]);
             return {WebGLPathTracer: tracer.WebGLPathTracer, Denoiser: denoise.Denoiser, weightsURL: 'data:application/octet-stream;base64,' + libs.oidn};
@@ -688,7 +689,8 @@ async function viewerRuntime() {
       const dt = Math.min((now - before) / 1000, 0.05); before = now;
       traffic?.update(dt);
       clouds?.update(dt, camera);
-      if (free && !window.__rtaSimMatEditing) {
+      if (walkSim?.on) walkSim.step(dt);
+      else if (free && !window.__rtaSimMatEditing) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
         right.crossVectors(forward, camera.up).normalize(); move.set(0, 0, 0);
@@ -809,6 +811,27 @@ async function viewerRuntime() {
     };
     await setupInterior();
     floors=setupWebFloors({THREE,OrbitControls,selection,data,baked,interior,unpackScene:json=>UNPACK_MESHES(json),city:{scene,camera,controls,renderer,isFree:()=>free,pauseRooms,offscreen:()=>!!grade,prepareFloor:root=>preparePicking(root,true,true)},onOpen:()=>setFree(false),onClose:value=>setFree(value)});
+    // The walk simulation (ui/walk-sim.js), as Play in the 3D tab: from the scene's start point at eye
+    // height, W A S D walk, the mouse looks, Shift runs, walls and colliders stop the walker, the
+    // scene's interior works; Esc stops and the camera goes back. Desktop only (keys and the mouse).
+    walkSim=null;
+    if(libs.walkSim&&libs.colliderUtils&&libs.foliage&&libs.characterEngine&&!MOBILE){
+      try{
+        const url=text=>JSON.stringify(moduleURL(text));
+        const code=libs.walkSim.replaceAll("'./collider-utils.js'",url(libs.colliderUtils)).replaceAll("'./foliage-field.js'",url(libs.foliage)).replaceAll("'./character-anim-engine.js'",url(libs.characterEngine));
+        const {createWalkSim}=await import(moduleURL(code));
+        const doc={walk_start:data.walkStart||null,character:data.character||null};
+        walkSim=createWalkSim(THREE,{viewer:true,host:renderer.domElement,renderer:()=>renderer,camera:()=>camera,controls:()=>controls,world:()=>scene,colliders:()=>[scene],doc:()=>doc,
+          note:text=>{status.textContent=text;},invalidate:()=>{},hidden:()=>false,floorView:()=>!!(floors?.isOpen||floors?.handlesCamera||floors?.isLocked||heroMoving),
+          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},
+          beforePlay:()=>{setFree(false);clearKeys();selection?.clear?.();},
+          interior:{start:cam=>{if(!interior||!data.interiorSetup)return null;interior.begin({camera:cam,metre:1,contains:()=>true});return interior;},stop:()=>{if(interior?.walking)interior.end();}}});
+        addEventListener('keydown',e=>{if(e.altKey&&e.code==='KeyP'&&!e.ctrlKey&&!e.metaKey&&!walkSim.on&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){e.preventDefault();walkSim.start();}});
+      }catch(error){walkSim=null;console.warn('Walk simulation unavailable:',error);}
+    }
+    {const play=document.getElementById('cePlayWalk'),tab=document.querySelector('[data-ce-tab="walk"]');
+      if(play&&walkSim)play.onclick=()=>{const close=document.getElementById('clientEditorClose');if(document.getElementById('clientEditorPanel')?.hidden===false)close?.click();walkSim.start();};
+      else if(tab)tab.hidden=true;}
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
       reflectionProbes.set(next.reflectionProbes?.probes||[],next.reflectionProbes?.assets||{});
@@ -1027,6 +1050,7 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
   <button type="button" data-ce-tab="materials" aria-pressed="false">Materials</button>
   <button type="button" data-ce-tab="measure" aria-pressed="false">Measure</button>
   <button type="button" data-ce-tab="camera" aria-pressed="false">Camera</button>
+  <button type="button" data-ce-tab="walk" aria-pressed="false">Walk</button>
 </div>
 <div data-ce-pane="levels" hidden>
   <div id="ceLevelsList" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -1110,6 +1134,10 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
     <button type="button" class="ce-btn" id="ceMeasureRestoreCam" style="margin-top:0;flex:1">Restore View</button>
   </div>
 </div>
+<div data-ce-pane="walk" hidden>
+  <button type="button" class="ce-btn" id="cePlayWalk" style="margin-top:0;font-weight:650;border-color:rgba(52,245,197,.45)">▶ Play walk simulation</button>
+  <div class="ce-mat-status" style="margin-top:8px">Walk the scene from its start point at eye height. <b>W A S D</b> or the arrows walk · the <b>mouse</b> looks · <b>Shift</b> runs · <b>Esc</b> stops and puts the camera back. Walls and objects with a collider stop you. Shortcut: <b>Alt+P</b>.</div>
+</div>
 <div data-ce-pane="camera" hidden>
   <label>Field of view<span id="ceCamFovVal">50°</span><input id="ceCamFov" type="range" min="25" max="90" step="1" value="50"></label>
   <button type="button" class="ce-btn" id="ceCamReset">Reset camera view</button>
@@ -1120,6 +1148,7 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
   .ce-mat-actions .ce-btn{margin:0;flex:1;font-weight:700;padding:7px 10px}
   .ce-act-apply{background:linear-gradient(135deg,#10b981,#059669)!important;border-color:#34d399!important;color:#052e16!important}
   .ce-act-cancel{background:rgba(239,68,68,.16)!important;border-color:rgba(248,113,113,.45)!important;color:#fecaca!important}
+  .rta-walksim-bar{--ink:#e2e8f0;--line:rgba(148,163,184,.35);--muted:#94a3b8;--shadow:0 12px 32px rgba(0,0,0,.5);--field:rgba(15,23,42,.9);position:fixed!important;bottom:22px!important;z-index:40!important;font:13px system-ui,sans-serif}
   #simCrosshair{position:fixed;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid rgba(52,245,197,.95);box-shadow:0 0 10px rgba(52,245,197,.8);pointer-events:none;z-index:25}
   #simLookHint{position:fixed;left:50%;bottom:66px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(9,16,28,.82);border:1px solid rgba(52,245,197,.4);color:#e2e8f0;font:600 11.5px system-ui,sans-serif;letter-spacing:.03em;pointer-events:none;z-index:25;backdrop-filter:blur(8px)}
   #simMaterialPanel{position:fixed;left:18px;top:82px;width:305px;max-width:calc(100vw - 36px);max-height:calc(100vh - 110px);display:flex;flex-direction:column;gap:8px;padding:14px;z-index:35;border-radius:14px;background:rgba(10,16,28,.92);border:1px solid rgba(52,245,197,.32);box-shadow:0 22px 54px rgba(0,0,0,.62);backdrop-filter:blur(14px);color:#e2e8f0;font-family:system-ui,sans-serif;transform:translateX(-28px);opacity:0;pointer-events:none;transition:transform .32s cubic-bezier(.22,1,.36,1),opacity .26s ease}

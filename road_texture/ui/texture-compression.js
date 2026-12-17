@@ -19,23 +19,49 @@ function encode(url,options){const task=async()=>{let bitmap;const image=options
  };const result=tail.then(task,task);tail=result.catch(()=>{});return result;}
 async function compress(url,options){const key=await hash(url,{mode:options.mode,srgb:!!options.srgb,rdo:options.rdo||0,maxSize:options.maxSize,flipY:options.flipY,normal:options.normal,...(options.mips===false?{mips:false}:{})},options.source);if(options.source&&typeof WeakRef==='function'){liveSources.set(key,new WeakRef(options.source));while(liveSources.size>512)liveSources.delete(liveSources.keys().next().value);}else options={...options,source:liveSources.get(key)?.deref()};const hit=await cached(key);if(hit)return {...hit,hit:true};if(active.has(key))return {...await active.get(key),hit:true};
  const task=(async()=>{let record;try{const result=await encode(url,options);record={bytes:result.bytes,width:result.width,height:result.height,mode:options.mode,elapsed:result.elapsed};}catch(error){record={reason:error.message,elapsed:0};}await remember(key,record);return record;})();active.set(key,task);try{return {...await task,hit:false};}finally{active.delete(key);}}
+const LIGHT_MAP_TIMEOUT=60000,LIGHT_MAP_BUDGET=600000;
+// A baked light map as WebP (quality 0.95): from its canvas when the export has it, else from the PNG.
+async function lightMapWebP(url,source){
+ try{
+  let canvas=source&&(source instanceof HTMLCanvasElement||(typeof OffscreenCanvas==='function'&&source instanceof OffscreenCanvas))?source:null;
+  if(!canvas){const image=new Image();image.src=url;await image.decode();canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;canvas.getContext('2d').drawImage(image,0,0);}
+  let out;
+  if(canvas instanceof HTMLCanvasElement)out=canvas.toDataURL('image/webp',.95);
+  else{const blob=await canvas.convertToBlob({type:'image/webp',quality:.95});out=blob.type==='image/webp'?await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(blob);}):'';}
+  if(!out.startsWith('data:image/webp;base64,'))return null;   // this browser cannot write WebP
+  return {url:out,bytes:Math.floor((out.length-out.indexOf(',')-1)*3/4)};
+ }catch{return null;}
+}
 function dataURL(bytes,type){let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return 'data:image/'+type+';base64,'+btoa(binary);}
 export async function compressStateTextures(state,{enabled=true,quality='high',maxSize=1024,budgetMs=30000,progress=()=>{},cancelled=()=>false,minSavings=1100000,sources=new Map()}={}){
  if(!enabled)return null;exporting++;const start=performance.now(),plan=textureCompressionPlan(state,{quality,maxSize}),changes=[];
  const report={encoder:VERSION,quality,maxSize,budgetMs,images:plan.length,compressed:0,cacheHits:0,skipped:0,protected:0,beforeBytes:plan.reduce((n,p)=>n+p.bytes,0),afterBytes:0,elapsedMs:0,reasons:{}};
+ // Baked light maps are made new by each bake, so they are rarely cached: their time does not count
+ // against budgetMs (the other textures keep the whole budget), each may take up to LIGHT_MAP_TIMEOUT,
+ // and all of them together up to LIGHT_MAP_BUDGET (Skip still stops them). A light map the encoder
+ // cannot take (larger than 2048 px: a ground's joined tiles) or that runs out of time is written as
+ // WebP (lightMapWebP: quality 0.95, nearer the original than the ETC1S light maps) instead of PNG.
+ let lightMs=0;report.webp=0;
  try{let index=0;for(const entry of plan){index++;if(!entry.eligible||entry.bytes<16384){report.skipped++;if(entry.protected)report.protected++;report.afterBytes+=entry.bytes;continue;}
-   if(cancelled()||performance.now()-start>budgetMs){report.skipped++;report.afterBytes+=entry.bytes;report.reasons['time budget / skipped by user']=(report.reasons['time budget / skipped by user']||0)+1;continue;}
-   progress(`Optimizing texture ${index} / ${plan.length} · ${entry.mode.toUpperCase()} · ${report.cacheHits} cached…`);
-   let deadlineTimer;const remaining=Math.max(0,budgetMs-(performance.now()-start));
-   const result=await Promise.race([compress(entry.url,{mode:entry.mode,srgb:entry.srgb,rdo:entry.rdo,maxSize:entry.maxSize||maxSize,flipY:entry.flipY,normal:entry.normal,mips:entry.mips,source:sources.get(entry.url),timeout:entry.mode==='uastc'?30000:10000}),new Promise(resolve=>{deadlineTimer=setTimeout(()=>resolve({reason:'export time budget reached; original kept'}),remaining);})]);clearTimeout(deadlineTimer);if(result.hit)report.cacheHits++;
+   const light=!!entry.lightMap,spent=performance.now()-start-lightMs;
+   if(cancelled()||(light?lightMs>LIGHT_MAP_BUDGET:spent>budgetMs)){report.skipped++;report.afterBytes+=entry.bytes;report.reasons['time budget / skipped by user']=(report.reasons['time budget / skipped by user']||0)+1;continue;}
+   progress(`Optimizing texture ${index} / ${plan.length} · ${entry.mode.toUpperCase()}${light?' light map':''} · ${report.cacheHits} cached…`);
+   let deadlineTimer;const began=performance.now(),remaining=light?Math.max(0,LIGHT_MAP_BUDGET-lightMs):Math.max(0,budgetMs-spent);
+   const result=await Promise.race([compress(entry.url,{mode:entry.mode,srgb:entry.srgb,rdo:entry.rdo,maxSize:entry.maxSize||maxSize,flipY:entry.flipY,normal:entry.normal,mips:entry.mips,source:sources.get(entry.url),timeout:light?LIGHT_MAP_TIMEOUT:entry.mode==='uastc'?30000:10000}),new Promise(resolve=>{deadlineTimer=setTimeout(()=>resolve({reason:'export time budget reached; original kept'}),remaining);})]);clearTimeout(deadlineTimer);if(result.hit)report.cacheHits++;
    // high quality: every texture compressed (GPU memory and one format), even when its JPEG is
    // smaller on disk; smallest files: only when that saves bytes
    if(result.bytes&&(quality==='high'||result.bytes.byteLength<entry.bytes*.98)){const url=dataURL(result.bytes,'ktx2');changes.push({entry,url});report.compressed++;report.afterBytes+=result.bytes.byteLength;}
-   else{report.skipped++;report.afterBytes+=entry.bytes;const reason=result.reason||'original is smaller';report.reasons[reason]=(report.reasons[reason]||0)+1;}
+   else{
+    const webp=light&&!cancelled()?await lightMapWebP(entry.url,sources.get(entry.url)):null;
+    if(webp&&webp.bytes<entry.bytes*.98){changes.push({entry,url:webp.url,sameImage:true});report.webp++;report.afterBytes+=webp.bytes;const reason=(result.reason||'original is smaller')+' · written as WebP';report.reasons[reason]=(report.reasons[reason]||0)+1;}
+    else{report.skipped++;report.afterBytes+=entry.bytes;const reason=result.reason||'original is smaller';report.reasons[reason]=(report.reasons[reason]||0)+1;}
+   }
+   if(light)lightMs+=performance.now()-began;
   }
   // The decoder costs about 1 MB. Never make a small scene larger just to use KTX2.
-  if(quality!=='high'&&report.beforeBytes-report.afterBytes<minSavings){report.reasons['decoder overhead exceeds savings']=report.compressed;report.skipped+=report.compressed;report.compressed=0;report.afterBytes=report.beforeBytes;changes.length=0;}
-  for(const {entry,url} of changes){for(const {image,floor} of entry.targets){if(floor)state.floorImages[floor]=url;else image.url=url;}for(const texture of entry.textures){texture.userData={...texture.userData,rtaOriginalFlipY:texture.flipY!==false};texture.flipY=false;}}
+  if(quality!=='high'&&report.beforeBytes-report.afterBytes<minSavings){report.reasons['decoder overhead exceeds savings']=report.compressed;report.skipped+=report.compressed;report.compressed=0;report.afterBytes=report.beforeBytes;const kept=changes.filter(c=>c.sameImage);changes.length=0;changes.push(...kept);for(const c of kept)report.afterBytes-=c.entry.bytes-Math.floor((c.url.length-c.url.indexOf(',')-1)*3/4);}
+  // a WebP light map is the same picture as the PNG (its rows in the same order): its textures keep flipY
+  for(const {entry,url,sameImage} of changes){for(const {image,floor} of entry.targets){if(floor)state.floorImages[floor]=url;else image.url=url;}if(sameImage)continue;for(const texture of entry.textures){texture.userData={...texture.userData,rtaOriginalFlipY:texture.flipY!==false};texture.flipY=false;}}
   report.elapsedMs=Math.round(performance.now()-start);state.textureCompression=report;return report;
  }finally{exporting--;const root=warmRoot?.deref();if(!exporting&&root)queueTextureWarmup(root);}
 }
