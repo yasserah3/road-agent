@@ -4588,7 +4588,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
     if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
-    const textureNote=bakeNote+(textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'');
+    const textureNote=bakeNote+(textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached${textureReport.webp?` · ${textureReport.webp} light map${textureReport.webp>1?'s':''} as WebP`:''} · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'');
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
       let phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});
