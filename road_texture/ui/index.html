@@ -1249,6 +1249,7 @@
               <button type="button" class="btn secondary" id="btnBakeNow" style="width:auto;margin:0" title="Bake the light now, without exporting, to see it in the view. Export then uses this bake at once.">Bake now</button>
               <label class="note" style="margin:0" title="Shows the baked light in the 3D view: the soft shadows, the sun's light bounced into the shade and the colours it carries. Turn it off to see the live light again."><input type="checkbox" id="bakePreview" disabled> Preview baked light in the view</label>
             </div>
+            <label class="note rta-light-settings" data-for="webExportLight" hidden style="margin-top:6px" title="Copies of one object at different sizes each get their own baked mesh. With this on, the export stores the object's mesh once and each copy keeps only its own light map coordinates: a smaller file, and the viewer rebuilds exactly the same meshes. Folder ZIP and single HTML, desktop file."><input type="checkbox" id="webExportShareBaked"> Smaller baked meshes (copies at different sizes share one mesh)</label>
             <p class="note" id="desktopBakeNote" role="status">Live light: the viewer draws sun and sky light as it goes.</p>
           </div>
           <label for="webExportMode">Web export format</label><select id="webExportMode" class="select-full web-export-select"><option value="folder">Folder ZIP · progressive</option><option value="single">Single portable HTML</option></select>

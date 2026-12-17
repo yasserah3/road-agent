@@ -53,7 +53,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
    if(entry.kind==='images'){const json={images:[record]};unpackImages(json);Object.assign(images,await loader.parseImagesAsync(json.images));}
    if(entry.kind==='textures'){await ensure('images/'+record.image);Object.assign(textures,loader.parseTextures([record],images));}
    if(entry.kind==='materials'){const texIds=[];for(const key of Object.keys(record))if(typeof record[key]==='string'&&records['textures/'+record[key]])texIds.push('textures/'+record[key]);if(texIds.length)await Promise.all(texIds.map(ensure));Object.assign(materials,loader.parseMaterials([record],textures));}
-   if(entry.kind==='geometries'){let json={geometries:[record],rtaMeshes:entry.packed?{[record.userData.rtaMesh]:(await read(entry.packed)).value}:{}};json=await unpackInWorker(json);Object.assign(geometries,loader.parseGeometries(json.geometries,loader.parseShapes(initial.scene.shapes||[])));}
+   if(entry.kind==='geometries'){let json={geometries:[record],rtaMeshes:entry.packed?{[record.userData.rtaMesh]:(await read(entry.packed)).value}:{}};const own=json.rtaMeshes[record.userData?.rtaMesh];if(own?.base&&entry.base)json.rtaMeshes[own.base]=(await read(entry.base)).value;json=await unpackInWorker(json);Object.assign(geometries,loader.parseGeometries(json.geometries,loader.parseShapes(initial.scene.shapes||[])));}
    loaderCache[id]=true;
   })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
  };
@@ -189,7 +189,8 @@ export async function buildWebPackage(state,libraries,progress=()=>{},options={}
   return path;
  };
  const manifest={cacheKey:crypto.randomUUID(),cacheEnabled,cacheMaxRecordBytes:32*1048576,cacheMaxTotalBytes:256*1048576,cacheMaxRecordChars:RECORD_CHARS,cacheMaxTotalChars:2048*1048576,cacheImages:true,sizes:{},resources:{},patches:[],details:[],selectableObjects:state.exportStats?.selectableObjects,expectedBuildingCopies:state.exportStats?.expectedBuildingCopies||[]};
- for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const tier=entry.kind==='images'?'img':entry.kind==='geometries'?'geom':'high';const record={kind:entry.kind,path:await resource(entry.value,tier)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh])record.packed=await resource(state.scene.rtaMeshes[entry.value.userData.rtaMesh],'geom');manifest.resources[entry.id]=record;}
+ const basePaths=new Map();   // a mesh shared by baked copies (packWebMeshes shareBaked): one file
+ for(const entry of plan.resources){progress('Packaging '+entry.kind+' '+(++serial)+'…');const tier=entry.kind==='images'?'img':entry.kind==='geometries'?'geom':'high';const record={kind:entry.kind,path:await resource(entry.value,tier)};if(entry.kind==='geometries'&&state.scene.rtaMeshes?.[entry.value.userData?.rtaMesh]){const own=state.scene.rtaMeshes[entry.value.userData.rtaMesh];record.packed=await resource(own,'geom');if(own.base&&state.scene.rtaMeshes[own.base]){if(!basePaths.has(own.base))basePaths.set(own.base,await resource(state.scene.rtaMeshes[own.base],'geom'));record.base=basePaths.get(own.base);}}manifest.resources[entry.id]=record;}
  for(const patch of plan.patches)manifest.patches.push(await resource(patch,'high'));
  for(const kind of ['floorCatalog','floorImages','propertyImages']){const values=plan.initial[kind]||{};plan.initial[kind]={};for(const [key,value] of Object.entries(values))manifest.details.push({kind,path:await resource({[key]:value},'high')});}
  manifest.initial=await resource(plan.initial,'high');
@@ -258,7 +259,7 @@ export function splitWebPackageMeshes(THREE,state,maxTriangles=60000){
     for(let i=0;i<vertices.length;i++)for(let c=0;c<a.itemSize;c++)array[i*a.itemSize+c]=source[vertices[i]*stride+offset+c];
     part.setAttribute(name,new THREE.BufferAttribute(array,a.itemSize,a.normalized));
    }
-   part.setIndex(indices);for(const group of geometry.groups){const lo=Math.max(start,group.start),hi=Math.min(end,group.start+group.count);if(hi>lo)part.addGroup(lo-start,hi-lo,group.materialIndex);}
+   part.setIndex(indices);if(geometry.rtaBakeSource?.orig)Object.defineProperty(part,'rtaBakeSource',{value:{geometry:geometry.rtaBakeSource.geometry,orig:Uint32Array.from(vertices,v=>geometry.rtaBakeSource.orig[v])},configurable:true});for(const group of geometry.groups){const lo=Math.max(start,group.start),hi=Math.min(end,group.start+group.count);if(hi>lo)part.addGroup(lo-start,hi-lo,group.materialIndex);}
    const placeholder=new THREE.BufferGeometry();placeholder.userData={...geometry.userData,rtaMesh:part.uuid};const json=placeholder.toJSON();state.scene.geometries.push(json);pending.set(part.uuid,{...entry,geometry:part});chunks.push(json.uuid);count++;
   }
   const oldIds=new Set(state.scene.geometries.filter(g=>g.userData?.rtaMesh===key).map(g=>g.uuid));state.scene.geometries=state.scene.geometries.filter(g=>!oldIds.has(g.uuid));pending.delete(key);

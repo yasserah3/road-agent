@@ -7,7 +7,7 @@ import {createHTMLFileCache,readCachedWebState} from './html-file-cache.js';
 import {sanitizeObjectInfo,indexSceneObjects} from './web-selection.js';
 import {applySurfaceRelief} from './surface-relief.js';
 import {replaceWebScene} from './web-scene-update.js';
-import {packable, unpackMeshes} from './mesh-pack.js';
+import {packable, packDerived, unpackMeshes} from './mesh-pack.js';
 import {packExportGeometry, PACK_WORKERS} from './mesh-pack-client.js';
 import {encodeWebState,readWebState} from './web-state.js';
 import {preserveExportTextures,restoreExportTextureTransforms} from './export-textures.js';
@@ -203,25 +203,96 @@ function prepareMeshPacking(THREE,root,scaleFactor=1) {
 
 // Packs the large meshes captureWebScene set aside (quantized, deflated binary). Run before
 // building or saving the HTML.
-export async function packWebMeshes(state, progress = () => {}) {
+// options.shareBaked: copies of one mesh baked at different sizes (phone-bake.js gives each size its
+// own light map layout, so its own geometry) share that mesh: it is packed once ('rtaBase:' key) and
+// each copy keeps only which of its vertices it uses, its light map UVs and its triangles
+// (packDerived). Only a copy whose every value is still the mesh's own is shared; the viewer
+// rebuilds the same geometry. state.sharedBake reports how many were shared.
+export async function packWebMeshes(state, progress = () => {}, options = {}) {
   const pending = state.pendingMeshes;
   if (!pending?.size) return state;
   const meshes = state.scene.rtaMeshes = state.scene.rtaMeshes || {};
   // packed a few at a time (one per worker), kept in the meshes' order: the same file
   const list = [...pending], packed = new Array(list.length);
+  const shared = options.shareBaked ? sharedBakeGroups(list) : [];
+  const jobs = [...shared.map(group => ({base: group})), ...list.map((item, i) => ({i})).filter(({i}) => !shared.some(g => g.members.has(i)))];
   let next = 0, done = 0;
+  const total = jobs.length + shared.reduce((sum, g) => sum + g.members.size, 0);
   const run = async () => {
-    while (next < list.length) {
-      const i = next++, [, {geometry, worldScale, reorder}] = list[i];
-      progress(done++, list.length, geometry.attributes.position.count);
+    while (next < jobs.length) {
+      const job = jobs[next++];
+      if (job.base) {
+        const g = job.base; progress(done++, total, g.geometry.attributes.position.count);
+        g.packed = await packExportGeometry(g.geometry, g.worldScale, {reorder: g.reorder, remap: true});
+        continue;
+      }
+      const i = job.i, [, {geometry, worldScale, reorder}] = list[i];
+      progress(done++, total, geometry.attributes.position.count);
       packed[i] = await packExportGeometry(geometry, worldScale, {reorder});
       if (!packed[i]) throw new Error('A large mesh could not be packed for the HTML file.');
     }
   };
-  await Promise.all(Array.from({length: Math.min(PACK_WORKERS, list.length)}, run));
+  await Promise.all(Array.from({length: Math.min(PACK_WORKERS, jobs.length)}, run));
+  // each shared copy: its vertices named in the base; packed on its own as before if that fails
+  let sharedCount = 0, bases = 0;
+  for (const g of shared) {
+    const remap = g.packed?.remap; let used = 0;
+    for (const i of g.members) {
+      const [, {geometry, worldScale, reorder}] = list[i];
+      progress(done++, total, geometry.attributes.position.count);
+      let derived = null;
+      if (remap) { const orig = geometry.rtaBakeSource.orig, source = new Int32Array(orig.length); for (let k = 0; k < orig.length; k++) source[k] = orig[k] < remap.length ? remap[orig[k]] : -1; derived = await packDerived(g.key, geometry, source); }
+      if (derived) { packed[i] = derived; used++; }
+      else { packed[i] = await packExportGeometry(geometry, worldScale, {reorder}); if (!packed[i]) throw new Error('A large mesh could not be packed for the HTML file.'); }
+    }
+    if (used) { const {remap: _, ...base} = g.packed; meshes[g.key] = base; bases++; sharedCount += used; }
+  }
   list.forEach(([key], i) => { meshes[key] = packed[i]; });
+  if (options.shareBaked) state.sharedBake = {meshes: sharedCount, bases};
   pending.clear();
   return state;
+}
+
+// The baked copies that can share their mesh: grouped by the mesh they were made from, two or more
+// in a group, each still exactly the mesh's values at its vertices (an object edited after the bake
+// keeps its own copy).
+function sharedBakeGroups(list) {
+  const bySource = new Map();
+  list.forEach(([, entry], i) => {
+    const bake = entry.geometry?.rtaBakeSource;
+    if (!bake?.geometry || !bake.orig || !sameAsSource(entry.geometry, bake)) return;
+    if (!bySource.has(bake.geometry)) bySource.set(bake.geometry, []);
+    bySource.get(bake.geometry).push(i);
+  });
+  const groups = [];
+  for (const [source, members] of bySource) {
+    if (members.length < 2) continue;
+    // a plain geometry (the copies' own kind: a BoxGeometry's class would build a box of its own)
+    const base = new list[members[0]][1].geometry.constructor();
+    for (const [name, a] of Object.entries(source.attributes)) if (name !== 'uv1') base.setAttribute(name, a);
+    if (source.index) base.setIndex(source.index);
+    if (!packable(base)) continue;
+    const entries = members.map(i => list[i][1]);
+    groups.push({key: 'rtaBase:' + source.uuid, geometry: base, members: new Set(members),
+      worldScale: Math.max(...entries.map(e => e.worldScale || 1)), reorder: entries.every(e => e.reorder)});
+  }
+  return groups;
+}
+function sameAsSource(geometry, bake) {
+  const source = bake.geometry, orig = bake.orig, names = Object.keys(geometry.attributes).filter(n => n !== 'uv1');
+  if (!geometry.attributes.uv1 || names.length !== Object.keys(source.attributes).filter(n => n !== 'uv1').length) return false;
+  if (Object.keys(geometry.morphAttributes || {}).length || Object.keys(source.morphAttributes || {}).length) return false;
+  const count = source.attributes.position?.count || 0;
+  if (geometry.attributes.position?.count !== orig.length) return false;
+  for (let i = 0; i < orig.length; i++) if (!(orig[i] < count)) return false;
+  for (const name of names) {
+    const a = geometry.attributes[name], b = source.attributes[name];
+    if (!b || a.itemSize !== b.itemSize || !!a.normalized !== !!b.normalized || a.count !== orig.length) return false;
+    const typeOf = x => (x.isInterleavedBufferAttribute ? x.data.array : x.array).constructor;
+    if (typeOf(a) !== typeOf(b)) return false;
+    for (let i = 0; i < orig.length; i++) for (let c = 0; c < a.itemSize; c++) if (!Object.is(a.getComponent(i, c), b.getComponent(orig[i], c))) return false;
+  }
+  return true;
 }
 
 // Render when still: the path tracer, three's Pass (which it imports), the denoiser and its weights
