@@ -4579,7 +4579,9 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const withMobile=!forMobile&&!!$('#webExportMobile')?.checked&&!chainPhone;
     const wantsPhone=forMobile||(withMobile&&$('#webExportMode').value!=='folder');
     const phoneMeshes=wantsPhone?await packPhoneMeshes(THREE,state.pendingMeshes,(i,n)=>{status.textContent=`Simplifying meshes for the phone (${i+1} of ${n})…`;}):null;
-    await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;});
+    // Smaller baked meshes (export window): copies of a mesh baked at different sizes share it (desktop file only)
+    const shareBaked=!forMobile&&useBake&&!wantsPhone&&!!$('#webExportShareBaked')?.checked;
+    await packWebMeshes(state,(i,n,vertices)=>{status.textContent=`Compressing large mesh ${i+1} of ${n} (${vertices.toLocaleString()} vertices)…`;},{shareBaked});
     status.textContent='Embedding building images…';
     await embedPropertyImages(state);
     state.floorsIncluded=$('#webExportFloors').checked;
@@ -4589,7 +4591,7 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     const needsCodec=(state.scene.images||[]).some(i=>typeof i.url==='string'&&i.url.startsWith('data:image/ktx2;'))||Object.values(state.floorImages||{}).some(url=>typeof url==='string'&&url.startsWith('data:image/ktx2;'));
     if(needsCodec)Object.assign(libraries,await compressionLibraries());
     status.textContent='Packaging the HTML download…';
-    const textureNote=bakeNote+(textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached${textureReport.webp?` · ${textureReport.webp} light map${textureReport.webp>1?'s':''} as WebP`:''} · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'');
+    const textureNote=bakeNote+(state.sharedBake?.meshes?`Baked meshes: ${state.sharedBake.meshes} copies share ${state.sharedBake.bases} mesh${state.sharedBake.bases>1?'es':''}. `:'')+(textureReport?`Textures: ${(textureReport.beforeBytes/1048576).toFixed(1)} → ${(textureReport.afterBytes/1048576).toFixed(1)} MB · ${textureReport.cacheHits} cached${textureReport.webp?` · ${textureReport.webp} light map${textureReport.webp>1?'s':''} as WebP`:''} · ${(textureReport.elapsedMs/1000).toFixed(1)} s. `:'');
     if(forMobile){
       const lite=await lightenForPhone(state,phoneMeshes,text=>{status.textContent=text;},{maxImageSize:phoneImageLimit($('#webTextureCompression').value,Number($('#webTextureSize').value))});
       let phone=await buildWebHTMLBlob(lite,libraries,bytes=>{status.textContent=`Packaging the mobile HTML (${(bytes/1048576).toFixed(1)} MB processed)…`;},{mobileOnly:true});

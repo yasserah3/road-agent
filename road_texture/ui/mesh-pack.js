@@ -85,7 +85,9 @@ function octEncode(x, y, z, bits) {
 
 // Encodes a THREE.BufferGeometry. worldScale is the largest scale of the meshes using it, so
 // half a millimetre is measured in the world.
-export async function packGeometry(geometry, worldScale = 1, {reorder=true} = {}) {
+// remap: also return remap[i], the packed vertex of the geometry's vertex i (-1 for a vertex no
+// triangle uses), for packDerived.
+export async function packGeometry(geometry, worldScale = 1, {reorder=true, remap=false} = {}) {
   if (!packable(geometry)) return null;
   const position = geometry.attributes.position, vertexCount = position.count;
   const specs = quantizers(geometry, worldScale);
@@ -175,12 +177,49 @@ export async function packGeometry(geometry, worldScale = 1, {reorder=true} = {}
   let at = 0;
   for (const s of streams) for (let b = 0; b < 4; b++) { const shift = b * 8; for (let i = 0; i < s.length; i++) bytes[at++] = (s[i] >>> shift) & 255; }
   const data = await deflate(bytes);
+  let map = null;
+  if (remap) { map = new Int32Array(vertexCount); for (let i = 0; i < vertexCount; i++) map[i] = renumber[weld[i]]; }
   return {
+    ...(map ? {remap: map} : {}),
     v: 1, vertices, indices: n, groups,
     attributes: specs.map(({name, itemSize, normalized, mode, type, bits, step, steps, min}) => ({name, itemSize, normalized, mode,
       ...(mode === 'int' ? {type} : mode === 'oct' ? {bits} : {step, ...(steps?{steps}:{}), min})})),
     data: bytesToBase64(data)
   };
+}
+
+// A geometry made of another packed geometry's vertices (a baked copy of a mesh: phone-bake.js
+// bakedGeometry) stored as that geometry's key, which of its vertices each vertex is (source),
+// its own uv1 (the light map's UVs, quantized as packGeometry does) and its triangles in their own
+// order. Copies of one mesh at different sizes then share the mesh once. Decoded, every vertex
+// takes the base's values of all its attributes, so it is the geometry packGeometry would give.
+export async function packDerived(base, geometry, source) {
+  const uv1 = geometry.attributes.uv1, m = geometry.attributes.position?.count || 0;
+  if (!uv1 || uv1.itemSize !== 2 || uv1.count !== m || source.length !== m) return null;
+  const n = geometry.index ? geometry.index.count : m;
+  if (n < 3 || n % 3) return null;
+  const {array, stride, offset} = storage(uv1), min = [Infinity, Infinity], step = 1 / 65536;
+  for (let i = 0; i < m; i++) for (let c = 0; c < 2; c++) { const v = array[i * stride + offset + c]; if (!Number.isFinite(v) || source[i] < 0) return null; if (v < min[c]) min[c] = v; }
+  // vertices numbered by first use, so most indices are "the next new vertex" or a recent one
+  const renumber = new Int32Array(m).fill(-1), sequence = [], codes = new Uint32Array(n);
+  let next = 0;
+  for (let k = 0; k < n; k++) {
+    const v = geometry.index ? geometry.index.getX(k) : k;
+    if (!(v >= 0 && v < m)) return null;
+    if (renumber[v] < 0) { renumber[v] = next++; sequence.push(v); }
+  }
+  // index codes as packGeometry writes them: 0 for the next new vertex, else how far back
+  let seen = 0;
+  for (let k = 0; k < n; k++) { const v = renumber[geometry.index ? geometry.index.getX(k) : k]; if (v === seen) { codes[k] = 0; seen++; } else codes[k] = seen - v; }
+  const vertices = next, streams = [codes];
+  const column = get => { const s = new Uint32Array(vertices); let previous = 0; for (let i = 0; i < vertices; i++) { const v = get(sequence[i]), d = v - previous; previous = v; s[i] = (d << 1) ^ (d >> 31); } streams.push(s); };
+  column(i => source[i]);
+  for (let c = 0; c < 2; c++) column(i => Math.round((array[i * stride + offset + c] - min[c]) / step));
+  const total = streams.reduce((sum, s) => sum + s.length * 4, 0), bytes = new Uint8Array(total);
+  let at = 0;
+  for (const s of streams) for (let b = 0; b < 4; b++) { const shift = b * 8; for (let i = 0; i < s.length; i++) bytes[at++] = (s[i] >>> shift) & 255; }
+  return {v: 1, base, vertices, indices: n, groups: geometry.groups.map(g => ({start: g.start, count: g.count, materialIndex: g.materialIndex})),
+    attributes: [{name: 'uv1', itemSize: 2, normalized: !!uv1.normalized, mode: 'q', step, min}], data: bytesToBase64(await deflate(bytes))};
 }
 
 // Swaps the packed geometries of an ObjectLoader JSON scene back to plain geometry data.
@@ -192,6 +231,12 @@ export async function unpackMeshes(json, progress = null, options = {}) {
   if (!packed) return json;
   const decoded = new Map();
   const decode = async p => {
+    // a geometry made of a shared mesh's vertices (packDerived): the base decoded once
+    let base = null;
+    if (p.base) {
+      if (!decoded.has(p.base)) { if (!packed[p.base]) throw new Error('A packed mesh is missing from this scene.'); decoded.set(p.base, await decode(packed[p.base])); if (options && options.release) packed[p.base] = null; }
+      base = decoded.get(p.base);
+    }
     let raw;
     if (typeof Uint8Array.fromBase64 === 'function') raw = Uint8Array.fromBase64(p.data);
     else {const binary = atob(p.data);raw = new Uint8Array(binary.length);for (let i = 0; i < binary.length; i++) raw[i] = binary.charCodeAt(i);}
@@ -211,6 +256,15 @@ export async function unpackMeshes(json, progress = null, options = {}) {
       return out;
     };
     const attributes = {};
+    if (base) {
+      const source = component(), n = p.vertices, count = base.attributes.position ? base.attributes.position.array.length / 3 : 0;
+      for (let i = 0; i < n; i++) if (!(source[i] >= 0 && source[i] < count)) throw new Error('A packed mesh does not match its shared mesh.');
+      for (const [name, a] of Object.entries(base.attributes)) {
+        const k = a.itemSize, from = a.array, out = new from.constructor(n * k);
+        for (let i = 0; i < n; i++) { const at = source[i] * k; for (let c = 0; c < k; c++) out[i * k + c] = from[at + c]; }
+        attributes[name] = {itemSize: k, type: a.type, array: out, normalized: !!a.normalized};
+      }
+    }
     for (const a of p.attributes) {
       const n = p.vertices;
       if (a.mode === 'oct') {

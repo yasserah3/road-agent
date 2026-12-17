@@ -202,6 +202,9 @@ export function bakedGeometry(THREE, geometry, layout, block) {
   out.setIndex(new THREE.BufferAttribute(m > 65535 ? layout.index : Uint16Array.from(layout.index), 1));
   for (const g of layout.groups) out.addGroup(g.start, g.count, g.materialIndex);
   out.userData = {...geometry.userData, rta_phone_ready: true};
+  // which mesh and which of its vertices it was made of: the export can then store copies of one
+  // mesh at different sizes as that mesh once (web-export.js packWebMeshes shareBaked); not saved
+  Object.defineProperty(out, 'rtaBakeSource', {value: {geometry, orig: layout.orig}, configurable: true});
   return out;
 }
 
