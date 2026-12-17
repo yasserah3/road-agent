@@ -31,6 +31,19 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
  const read=async path=>cached.read(path,async()=>{const entry=await load(path);if(!entry)throw new Error('Empty package file: '+path);return readState({getElementById:id=>id==='road-scene'?{textContent:JSON.stringify(entry.header)}:{textContent:entry.parts[Number(id.slice(13))]}});});
  const initial=(await read(manifest.initial)).value;
  const environment={background:initial.scene.object.background,environment:initial.scene.object.environment};
+ // Packed meshes are unpacked in background workers: on the page each step of the unpacking waited behind
+ // the 3D view's frames, so a large scene took minutes. Same function, same result; the page's own copy
+ // is used where a worker cannot start.
+ const meshPool=(()=>{try{
+  if(typeof Worker!=='function'||typeof Blob!=='function'||!URL?.createObjectURL)return null;
+  const source='const unpackMeshes='+unpackMeshes.toString()+';\nself.onmessage=async({data})=>{try{const json=await unpackMeshes(data.json),moved=[];for(const g of json.geometries||[]){const d=g.data;if(!d)continue;for(const a of Object.values(d.attributes||{}))if(a.array?.buffer)moved.push(a.array.buffer);if(d.index?.array?.buffer)moved.push(d.index.array.buffer);}postMessage({id:data.id,json},[...new Set(moved)]);}catch(error){postMessage({id:data.id,error:String(error&&error.message||error)});}};';
+  const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'})),size=Math.max(1,Math.min(4,(navigator.hardwareConcurrency||4)-1)),workers=[],jobs=new Map();let serial=0,turn=0,broken=false;
+  const fail=()=>{broken=true;for(const job of jobs.values())job.fallback();jobs.clear();};
+  for(let i=0;i<size;i++){const w=new Worker(url);w.onmessage=({data})=>{const job=jobs.get(data.id);if(!job)return;jobs.delete(data.id);data.error?job.fallback():job.resolve(data.json);};w.onerror=event=>{event.preventDefault?.();fail();};workers.push(w);}
+  addEventListener('pagehide',event=>{if(!event.persisted){for(const w of workers)w.terminate();URL.revokeObjectURL(url);}},{once:true});
+  return {run(json){if(broken)return null;return new Promise((resolve,reject)=>{const id=++serial;jobs.set(id,{resolve,reject,fallback:()=>unpackMeshes(json).then(resolve,reject)});try{workers[turn++%workers.length].postMessage({id,json});}catch(error){jobs.delete(id);unpackMeshes(json).then(resolve,reject);}});}};
+ }catch{return null;}})();
+ const unpackInWorker=async json=>{if(!json.rtaMeshes||!Object.keys(json.rtaMeshes).length||!meshPool)return unpackMeshes(json);return (await meshPool.run(json))||unpackMeshes(json);};
  const records=manifest.resources,loaderCache={},pending=new Map();let loader,THREE,geometries={},materials={},textures={},images={};
  const ensure=async id=>{
   await visible();
@@ -40,7 +53,7 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
    if(entry.kind==='images'){const json={images:[record]};unpackImages(json);Object.assign(images,await loader.parseImagesAsync(json.images));}
    if(entry.kind==='textures'){await ensure('images/'+record.image);Object.assign(textures,loader.parseTextures([record],images));}
    if(entry.kind==='materials'){const texIds=[];for(const key of Object.keys(record))if(typeof record[key]==='string'&&records['textures/'+record[key]])texIds.push('textures/'+record[key]);if(texIds.length)await Promise.all(texIds.map(ensure));Object.assign(materials,loader.parseMaterials([record],textures));}
-   if(entry.kind==='geometries'){const json={geometries:[record],rtaMeshes:entry.packed?{[record.userData.rtaMesh]:(await read(entry.packed)).value}:{}};await unpackMeshes(json);Object.assign(geometries,loader.parseGeometries(json.geometries,loader.parseShapes(initial.scene.shapes||[])));}
+   if(entry.kind==='geometries'){let json={geometries:[record],rtaMeshes:entry.packed?{[record.userData.rtaMesh]:(await read(entry.packed)).value}:{}};json=await unpackInWorker(json);Object.assign(geometries,loader.parseGeometries(json.geometries,loader.parseShapes(initial.scene.shapes||[])));}
    loaderCache[id]=true;
   })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
  };
@@ -64,7 +77,8 @@ export async function runWebPackage(readState,unpackImages,unpackMeshes,cacheFac
    const isCached=hasCached&&cached.has(path);
    if(!allCached&&(!isCached||loaded%24===0)){
     await visible();
-    loading.textContent=isCached?`Restoring cached scene ${loaded+1} / ${manifest.patches.length}…`:`Loading scene patches ${loaded+1} / ${manifest.patches.length}…`;
+    const why=!isCached&&typeof cached.reason==='function'?cached.reason():'';
+    loading.textContent=isCached?`Restoring cached scene ${loaded+1} / ${manifest.patches.length}…`:`Loading scene patches ${loaded+1} / ${manifest.patches.length}…${why?' (cache not used: '+why+')':''}`;
     onScreen(loading.textContent,loaded/(manifest.patches.length+manifest.details.length));
    }
    const patch=(await read(path)).value;
