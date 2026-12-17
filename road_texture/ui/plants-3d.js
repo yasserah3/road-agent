@@ -50,12 +50,15 @@ export function createScenePlants(THREE, {host, scene, onChange = () => {}}) {
     const height = o.lod?.height || (flat ? size : o.height_m || 1);
     return {object_id: o.id, name: o.name, object_group: o.object_group || '', height, radius: o.lod?.radius || (flat ? Math.hypot(o.width_m || 1, o.depth_m || 1, o.height_m || 1) / 2 : height),
             distances: o.lod?.distances || defaultDistances(height, 1, false),
-            impostor: o.lod?.impostor || null, instances: encodeInstances(instances), count: instances.length / STRIDE};
+            impostor: o.lod?.impostor || null, instances: encodeInstances(instances), count: instances.length / STRIDE,
+            ...(o.properties?.collider ? {collider: o.properties.collider} : {})};
   }
   function add(parent, template) {
     const field = createFoliageField(THREE, {template: templateFrom(template), instances: decodeInstances(template.userData.rta_foliage.instances), name: template.userData.rta_foliage.name, bias});
     field.setEnabled(enabled);
     template.userData.rtaFieldBuilt = true;
+    // the object's collider (Object editor) goes with its copies: the walk simulation reads it here
+    if (template.userData.rta_foliage.collider) template.userData.rta_collider = {...template.userData.rta_foliage.collider};
     template.add(field.group); parent.add(template);
     fields.push({field, template});
     return field;

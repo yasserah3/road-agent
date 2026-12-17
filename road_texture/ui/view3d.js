@@ -6515,20 +6515,26 @@ window.rta3DView={get scene(){return scene;},get world(){return world;},get came
    if(Number(rollDeg)){const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd,THREE.MathUtils.degToRad(Number(rollDeg))));}
    controls.update();camera.updateMatrixWorld();accDirty=true;draw();return true;
  },
- async recordPathBlob({shots,seconds=6,width=1280,height=720,fps=30,bitrate=10_000_000,rollFn=null,progress=null,stopped=null,samplesPerFrame=1,dof:dofOpts=null}={}){
+ async recordPathBlob({shots,seconds=6,total=false,segments=null,width=1280,height=720,fps=30,bitrate=10_000_000,rollFn=null,progress=null,stopped=null,samplesPerFrame=1,dof:dofOpts=null}={}){
    if(!renderer||!world)throw new Error('Open a 3D scene first.');
    if(CAPTURE.busy)throw new Error('A still or a video is currently capturing.');
    if(photo?.on)stopPhoto();if(floorView)closeFloorView(false);
-   const path=cameraPath(THREE,shots,{seconds}),effFps=Math.max(12,Math.min(60,Number(fps)||30)),frames=Math.max(2,Math.round(path.duration*effFps));
+   const effFps=Math.max(12,Math.min(60,Number(fps)||30));
+   // seconds: each leg between two views (the fly-through of saved views), or with total the whole length
+   // segments [{shots, seconds, rollFn}]: several shots in one video, a cut between each (one recording)
+   const pathOf=(sh,sec)=>{if(!total)return cameraPath(THREE,sh,{seconds:sec});const one=cameraPath(THREE,sh,{seconds:1}).duration||1;return cameraPath(THREE,sh,{seconds:Math.max(.05,Number(sec)||6)/one});};
+   const parts=(Array.isArray(segments)&&segments.length?segments:[{shots,seconds,rollFn}]).map(sg=>{const pp=pathOf(sg.shots,sg.seconds);return {path:pp,rollFn:sg.rollFn||null,frames:Math.max(2,Math.round(pp.duration*effFps))};});
+   const frames=parts.reduce((n,sg)=>n+sg.frames,0),path={duration:parts.reduce((n,sg)=>n+sg.path.duration,0)};
+   const partAt=i=>{let k=0;for(const sg of parts){if(i<k+sg.frames)return {sg,j:i-k};k+=sg.frames;}const sg=parts[parts.length-1];return {sg,j:sg.frames-1};};
    const p0=camera.position.toArray(),t0=controls.target.toArray(),fov0=camera.fov,asp0=camera.aspect;
    const nSamples=Math.max(1,Math.min(16,Math.round(Number(samplesPerFrame)||1)));
    try{
      const blob=await withRenderSize(width,height,()=>recordVideo({canvas:renderer.domElement,width,height,fps:effFps,frames,bitrate,progress:typeof progress==='function'?progress:()=>{},stopped:typeof stopped==='function'?stopped:()=>false,
        draw:i=>{
-         const sec=i/effFps,u=frames>1?i/(frames-1):0;
-         const p=path.at(sec);
+         const {sg,j}=partAt(i),sec=j/effFps,u=sg.frames>1?j/(sg.frames-1):0,segRoll=parts.length>1?sg.rollFn:rollFn;
+         const p=sg.path.at(sec);
          camera.position.copy(p.position);controls.target.copy(p.target);camera.fov=p.fov;camera.updateProjectionMatrix();camera.lookAt(p.target);
-         const roll=typeof rollFn==='function'?Number(rollFn(u,sec)||0):0;
+         const roll=typeof segRoll==='function'?Number(segRoll(u,sec)||0):0;
          if(roll){const fwd=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);camera.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(fwd,THREE.MathUtils.degToRad(roll)));}
          camera.updateMatrixWorld();plants?.update(camera);
          if(dofOpts&&dofOpts.enabled){
