@@ -34,10 +34,18 @@ Lights follow the usual real-world rules: each road gets **green**, then **yello
   - **Each road in turn:** one road has green at a time, so nobody crosses another car's path. Safest; each road waits for all the others.
   - **Opposite roads together:** facing roads share the green. Cars turning left give way to oncoming cars and turn in a gap, or at the end of the green. Wide roads (more than two lanes each way) still go one at a time.
 - **Green time:**
-  - **Smart (sensors):** green lasts at least *Minimum green*, stays while cars keep arriving, and ends after a 3 s gap or at *Maximum green*. A road with nobody waiting is skipped.
+  - **Smart (sensors):** green lasts at least *Minimum green*, stays while cars are queued at the line or reach it within 2.5 s, and ends after a 1.2 s gap in that (about a 3.5 s gap between cars) or at *Maximum green*. A road with nobody waiting is skipped.
   - **Fixed:** every road gets *Green* seconds, whether cars are waiting or not.
 - **Yellow and all red from the speed and junction size** (on by default): yellow = 1 s + speed ÷ (2 × 3 m/s²), from 3 to 6 s (the ITE formula); all red = (junction width + a car's length) ÷ speed, from 1 to 4 s. Switch it off to type your own times.
 - **Turn right on red after stopping:** cars turning right stop at the line, then go when nothing is crossing.
+
+### At the junction
+
+- **Where cars stop:** the front bumper stops about 0.8 m before the stop line. Each road's stop line stands clear of the widest road it crosses (a main road's cars stop just before a narrow side street, not as far back as the side street's own line).
+- **Into the junction only when it is free:** a car goes in only when no car is on (or has started into) a turn that crosses or joins its own, and when there is room for it on the road it turns into, so nobody stops inside the junction or drives through another car.
+- **Who gives way:** with lights, a left turn gives way to oncoming cars going straight or turning right (a gap of 4.5 s), and a car turning right on red gives way to everyone with green. Without lights (or flashing): the wider road first; on equal roads whoever stopped first goes first, and a car arriving gives way to the car on its right. After a long wait (20 s) a car from the smaller road takes a shorter gap.
+- **Yellow:** a car that can still stop, stops; one too close goes on. Once its front is past the line it drives through.
+- **Driving:** cars leave a queue about 2 s apart. Faster simulation speeds run in steps of 0.1 s, so cars still see each other in time. Long cars (buses) follow a turn with their front and rear wheels instead of swinging out of their lane.
 
 **Each junction** (choose it in the list; **Show this junction** frames it and rings it in the view):
 
