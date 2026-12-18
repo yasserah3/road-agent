@@ -26,7 +26,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const frames = (n = 2) => new Promise(r => { const go = k => k ? requestAnimationFrame(() => go(k - 1)) : r(); go(n); });
 const ctrl = () => window.view3dControl;
 const view = () => window.rta3DView;
-async function ensure3D() {
+export async function ensure3D() {
   if (view()?.renderer) return view();
   document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
   for (let i = 0; i < 100 && !view()?.renderer; i++) await sleep(50);
@@ -36,8 +36,8 @@ async function ensure3D() {
 }
 
 // ------------------------------------------------------------------ words
-const PICTURE = /\b(pictures?|images?|photos?|photographs?|renders?|renderings?|stills?|screenshots?|snapshots?|shots?|posters?|wallpapers?|banners?|prints?|covers?|thumbnails?|sheets?|grids?|collages?|panoramas?|panoramic|postcards?|flyers?|views?)\b/;
-const VIDEO = /\b(videos?|clips?|footage|movies?|films?|reels?|animations?|animated|time[- ]?lapses?|slide ?shows?|montages?|gifs?)\b/;
+export const PICTURE = /\b(pictures?|images?|photos?|photographs?|renders?|renderings?|stills?|screenshots?|snapshots?|shots?|posters?|wallpapers?|banners?|prints?|covers?|thumbnails?|sheets?|grids?|collages?|panoramas?|panoramic|postcards?|flyers?|views?)\b/;
+export const VIDEO = /\b(videos?|clips?|footage|movies?|films?|reels?|animations?|animated|time[- ]?lapses?|slide ?shows?|montages?|gifs?)\b/;
 // the times of day a sentence names, in order: [{label, hour?, preset}]
 const TIME_WORDS = [
   [/\b(sunrise|daybreak|first light)\b/, 'Sunrise', 6.3], [/\bdawn\b/, 'Dawn', 6], [/\b(early morning)\b/, 'Early morning', 7], [/\bmorning\b/, 'Morning', 9],
@@ -96,7 +96,7 @@ const NUM = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ni
 const countIn = (text, rx, def) => { const m = rx.exec(lower(text)); if (!m) return def; const v = NUM[m[1]] ?? +m[1]; return Number.isFinite(v) && v > 0 ? v : def; };
 
 // the scene objects a sentence names (whole words of their names), or “it” / “the selection” = what is selected
-function namedObjects(frame, ctx) {
+export function namedObjects(frame, ctx) {
   const t = ' ' + lower(frame.text).replace(/[^a-z0-9]+/g, ' ') + ' ';
   const layers = ctx?.K?.layers?.() || [];
   let best = [];
@@ -168,12 +168,12 @@ function clearSpot(ctx, c, pos, ids) {
   }
   return best;
 }
-function keepCamera() {
+export function keepCamera() {
   const v = view(); if (!v?.camera) return () => {};
   const p = v.camera.position.clone(), t = v.controls.target.clone(), fov = v.camera.fov;
   return () => { v.camera.position.copy(p); v.controls.target.copy(t); v.camera.fov = fov; v.camera.updateProjectionMatrix(); v.controls.update(); v.invalidate?.(); };
 }
-function setCamera(pos, tgt, fov) {
+export function setCamera(pos, tgt, fov) {
   const v = view();
   v.camera.position.set(...pos); v.controls.target.set(...tgt);
   if (fov) { v.camera.fov = fov; v.camera.updateProjectionMatrix(); }
@@ -233,7 +233,7 @@ function remember(ctx, rid) {
   ctx.memory.subject = { kind: 'render', label: 'picture', rid };
 }
 // pictures: {name: canvas | ImageData}; the first one is the main picture (saved as beauty, the thumbnail)
-async function savePictures(ctx, pictures, meta) {
+export async function savePictures(ctx, pictures, meta) {
   const passes = {}, order = [], labels = {};
   let i = 0;
   for (const [label, pic] of pictures) {
@@ -249,23 +249,23 @@ async function savePictures(ctx, pictures, meta) {
   return { saved, image: await renderImageResult(saved, meta.label) };
 }
 // the renders of this chat (and its parents), newest last
-function chatRenders(ctx) {
+export function chatRenders(ctx) {
   const own = ctx.memory.own.renders || [], inh = (ctx.memory.inherited || []).flatMap(m => m.renders || []);
   return [...new Set([...inh, ...own])];
 }
-async function renderPicture(rid, pass = 'beauty') {
+export async function renderPicture(rid, pass = 'beauty') {
   const meta = await (await fetch('/api/agent/renders/' + encodeURIComponent(rid))).json();
   const name = (meta.passes || []).includes(pass) ? pass : (meta.passes || []).includes('beauty') ? 'beauty' : meta.passes?.[0];
   if (!name) throw new Error('That render has no picture.');
   return { meta, img: await M.loadImage(passUrl(rid, name)) };
 }
 
-const videoSize = (sp, aspect) => {
+export const videoSize = (sp, aspect) => {
   const long = sp.res === '4k' ? 3840 : sp.res === '1440p' ? 2560 : sp.res === '1080p' ? 1920 : 1280;
   const r = M.ASPECTS[aspect || sp.aspect || '16:9'] || 16 / 9;
   return M.sizeFor(r, long);
 };
-const stop = ctx => () => Boolean(ctx?.signal?.aborted || (typeof ctx?.stopped === 'function' && ctx.stopped()));
+export const stop = ctx => () => Boolean(ctx?.signal?.aborted || (typeof ctx?.stopped === 'function' && ctx.stopped()));
 
 // ------------------------------------------------------------------ the skills
 export const mediaSceneSkills = [

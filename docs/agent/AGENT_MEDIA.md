@@ -1,6 +1,6 @@
 # Agent media: making pictures and videos
 
-**Last updated:** 2026-12-18 — Phase 1 built and tested (waiting for your check); Phases 2 and 3 not started.
+**Last updated:** 2026-12-18 — Phases 1 and 2 built and tested; Phase 3 being built.
 
 The Agent tab learns to make pictures and videos in three ways. Each phase is built, tested, pushed and
 checked by you before the next one starts.
@@ -8,8 +8,8 @@ checked by you before the next one starts.
 | Phase | What | State |
 |---|---|---|
 | 1 | **From the 3D scene**: every kind of picture and video of the open scene (formats with titles, times of day, weathers, all sides, before/after, 360° panoramas, time-lapses, slideshows, wipes) | Done (this file says how) |
-| 2 | **Drawn from a sentence** (no scene): pictures and animations painted by code (skies, landscapes, cities, patterns, textures, diagrams, motion graphics) | Not started |
-| 3 | **AI picture / video models**: the Agent writes the prompt and sends it to a model on your PC (Stable Diffusion / Forge / ComfyUI) or an online service (your own key), with the 3D view as a guide | Not started |
+| 2 | **Drawn from a sentence** (no scene): pictures and animations painted by code (skies, landscapes, cities, patterns, textures, diagrams, motion graphics) | Done |
+| 3 | **AI picture / video models**: the Agent writes the prompt and sends it to a model on your PC (Stable Diffusion / Forge / ComfyUI) or an online service (your own key), with the 3D view as a guide | Being built |
 
 What already existed before this work (and is kept as it is): render with passes, grade / enhance a render
 (looks), the path tracer photo, camera shots (orbit, dolly, crane, spiral, vertigo, hero, flyover,
@@ -91,21 +91,42 @@ Fixed during these runs:
 
 ---
 
-## Phase 2 · drawn from a sentence (next)
+## Phase 2 · drawn from a sentence
 
-Planned:
+Files: `road_texture/ui/agent/paint/` (`noise.js`, `colour.js`, `describe.js`, `landscape.js`, `pattern.js`,
+`cards.js`), `road_texture/ui/agent/skills/media_paint.js` (the skills), `road_texture/app/agent_paint.py`
+(a drawn texture saved as a library material). Everything is drawn in the browser by code: no scene, no
+internet, no model. The same sentence gives the same picture; “another one” gives a different one.
 
-- **A painter** (`ui/agent/paint/`): a sentence → a scene description (sky by time and weather; sun, moon,
-  stars; clouds; far mountains / hills / sea / desert / city skyline; ground: grass, sand, water, road;
-  trees, palms, buildings, people as simple shapes; rain, snow, fog), painted in layers with soft light,
-  aerial haze and grain so it looks painted, not flat. Colours from words (“warm”, “pastel”, “neon”) and
-  from what the training learned (`effectsOf(word)`).
-- **Patterns and textures**: noise, marble, wood, brick, tiles, stone, asphalt, fabric, stripes, checks,
-  gradients, seamless when asked, at any size; usable as materials.
-- **Diagrams and cards**: a plan of the scene from above with labels, a colour palette card, a title card.
-- **Animations**: the same scenes moving (clouds, water, sun going down, rain, lights coming on) and motion
-  graphics (titles flying in, counters), recorded with the same encoder.
-- Skills for each, in the bank, with real runs.
+These pictures look **painted (illustrations)**, not like photos. Realistic pictures come from the 3D scene
+(Phase 1) or from an AI model (Phase 3).
+
+| Skill | Say for example | Makes |
+|---|---|---|
+| `paint.scene` | “draw a sunset over the sea with palm trees”, “a rainy city skyline at dusk”, “a watercolour of a lake with pine trees in autumn”, “a retro synthwave city at night”, “a desert road at noon in square format”, “… with the title "Alps"” | A picture at the format said (16 : 9 1920 × 1080 by default) |
+| `paint.animate` | “make an animation of the sun setting over the mountains”, “a day to night video of a city by the sea”, “a 10 second animated video of a rainy forest”, “animate it” | A video (8 s, 1280 × 720, 30 fps): clouds, water, rain, snow, windmills, birds move; for sunset / sunrise / day to night the light changes |
+| `paint.texture` | “make a seamless red brick texture”, “a marble texture in black and gold”, “wooden planks texture 2048”, “… and put it on the garage” | Colour, tiled 2 × 2, normal (OpenGL), roughness and height maps; 23 kinds |
+| `paint.material` | “put it on the garage”, “save the texture as a material” | The texture as a library material, put on every slot of the objects (Undo puts them back); says when an object has no UV map |
+| `paint.palette` | “a sunset colour palette”, “a palette from navy to coral”, “the palette of the last render” | A palette card with hex codes |
+| `paint.title` | “a title card that says "Villa Sunset"”, “an intro animation with the title "Welcome home"” | A title card, or a video where the letters rise in |
+| `paint.countdown` | “count down from 10”, “a counter from 0 to 5000 in 4 seconds” | A countdown / counter video |
+| `paint.plan` | “draw a site plan of the scene”, “a plan of the house and the garage” | A plan from above: footprints, names, heights, north arrow, scale bar |
+
+How the painter reads a sentence (`describe.js`): the hour (dawn … night, clock times), the weather (clear,
+clouds, overcast, rain, storm, snow, fog), the land (sea, beach, lake, river, mountains, hills, desert, city,
+forest, fields, road), trees (pine, round, palm, cactus), house, lighthouse, windmill, boats, birds, moon,
+aurora, rainbow, balloons, people, stars, the season, moods (warm, cool, pastel, moody, neon, black and white,
+vintage, dreamy) and the style (painted, watercolour, flat, retro). “no / without X” leaves X out.
+
+Tests: the bank (1,739 sentences) gives the same 1,720 passes and the same 19 old failures; 34 new
+sentences plan to the right skill (and “paint the house red”, “open the command palette”, “press the
+generate texture button”, “turn on the fps counter”, “render the house at sunset”, “make a time-lapse of the
+day”, “make a poster of the house” stay where they were). Real runs: every skill above ran in the app; a
+picture takes 2–3 s, an 8 s animation 22 s, a 1024 texture with its maps 2 s.
+
+Fixed during the runs: the spelling corrector changed words it did not know (“skyline” → “spline”,
+“wooden planks” → “widen plants”, “intro” → “into”): the drawing words are now in the vocabulary;
+“the sun setting” was read as a settings word; “press the floor plans button” went to the plan drawing.
 
 ## Phase 3 · AI models (after)
 
