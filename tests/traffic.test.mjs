@@ -88,15 +88,18 @@ test('five minutes of traffic: nobody enters on red, cars keep getting through, 
     const net = buildNetwork(highwayCross), sim = createSimulation(net, {cars: 45, people: 10, seed: 4, plan, speed_kmh: 50}), j = net.junctions.find(x => x.signal);
     sim.populate();
     let entered = 0, onRed = 0, rightOnRed = 0, maxWait = 0;
-    const waits = new Map();
+    const waits = new Map(), crossedOn = new Map(), front = car => car.seg.path.length - car.s - car.length / 2;
     for (let i = 0; i < 300 * 20; i++) {
-      const before = new Map(sim.cars.map(c => [c, c.seg]));
+      const before = new Map(sim.cars.map(c => [c, {seg: c.seg, front: c.seg.kind === 'lane' ? front(c) : 0, light: c.seg.kind === 'lane' && c.seg.to === j ? sim.light(j, c.seg.approach) : null}]));
       sim.step(1 / 20);
       for (const car of sim.cars) {
-        const was = before.get(car);
+        const b = before.get(car), was = b?.seg;
+        // The light a car had when its front bumper crossed the stop line (its way into the junction).
+        if (was === car.seg && b.light && b.front > 0 && front(car) <= 0) crossedOn.set(car, b.light);
         if (was?.kind === 'lane' && car.seg.kind === 'connector' && car.seg.junction === j) {
           entered++;
-          if (sim.light(j, was.approach) === 'red') { if (car.seg.turn === 'right') rightOnRed++; else onRed++; }
+          const light = crossedOn.get(car) || b.light; crossedOn.delete(car);
+          if (light === 'red') { if (car.seg.turn === 'right') rightOnRed++; else onRed++; }
         }
         const w = car.v < .2 ? (waits.get(car) || 0) + 1 / 20 : 0; waits.set(car, w); maxWait = Math.max(maxWait, w);
       }
@@ -124,7 +127,7 @@ test('placing by hand, instanced drawing, lane arrows, and older saved options',
   traffic.setSettings({lights: 'none'}); assert.equal(traffic.stats().signals, 0); assert.match(traffic.signals()[0].now, /give way/);
   assert.ok(traffic.root.getObjectByName('Traffic lanes'));
   traffic.dispose(); assert.equal(scene.children.length, 0);
-  assert.ok(makePath([[0, 0, 0], [3, 0, 4]]).length === 5); assert.equal(DEFAULTS.plan, 'split');
+  assert.ok(makePath([[0, 0, 0], [3, 0, 4]]).length === 5); assert.equal(DEFAULTS.plan, 'paired');
 });
 
 test('short drawn roads still make a proper junction with cars on every road', () => {
