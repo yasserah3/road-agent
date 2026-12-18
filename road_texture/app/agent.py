@@ -854,4 +854,10 @@ def register(app, root: Path, work: Path):
     # phase 3: dataset skills (PBR materials, rough 6-view models, render-set export, comparison)
     from app import agent_phase3
     agent_phase3.register(app, work)
+    # media phase 2: textures the Agent draws saved as library materials
+    from app import agent_paint
+    agent_paint.register(app, work)
+
+    from app import agent_genai
+    agent_genai.register(app, work)
     return store

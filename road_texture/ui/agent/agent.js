@@ -17,6 +17,9 @@ import { datasetSkills } from './skills/dataset.js';
 import { spatialSkills } from './skills/spatial.js';
 import { cinemaVideoSkills } from './skills/cinema_video.js';
 import { conversationSkills } from './skills/conversation.js';
+import { mediaSceneSkills } from './skills/media_scene.js';
+import { mediaPaintSkills } from './skills/media_paint.js';
+import { mediaAiSkills } from './skills/media_ai.js';
 import { Brain } from './brain.js';
 import { mountAgent } from './ui.js';
 
@@ -26,7 +29,7 @@ document.head.append(link);
 
 const K = new Knowledge();
 K.THREE = THREE;
-const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...datasetSkills, ...spatialSkills, ...cinemaVideoSkills, ...templateSkills, ...featureSkills, ...conversationSkills, ...systemSkills);
+const skills = new Skills().add(...objectSkills, ...viewSkills, ...renderSkills, ...materialSkills, ...trainingSkills, ...datasetSkills, ...spatialSkills, ...cinemaVideoSkills, ...mediaSceneSkills, ...mediaPaintSkills, ...mediaAiSkills, ...templateSkills, ...featureSkills, ...conversationSkills, ...systemSkills);
 const brain = new Brain({ K, skills });
 let ui = null, starting = null;
 

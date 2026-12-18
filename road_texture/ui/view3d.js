@@ -6560,6 +6560,22 @@ window.rta3DView={get scene(){return scene;},get world(){return world;},get came
      camera.position.set(...p0);controls.target.set(...t0);camera.fov=fov0;camera.aspect=asp0;camera.updateProjectionMatrix();controls.update();camera.updateMatrixWorld();draw();
    }
  },
+ // a still at a given size (the agent's posters and picture series): the view drawn at width × height, with
+ // samples > 1 refined as a video frame is (renderAccumulatedFrame); the walk figure and overlays left out; -> PNG data URL
+ async captureAt({width=1920,height=1080,samples=1}={}){
+   if(!renderer||!world)throw new Error('Open a 3D scene first.');
+   if(CAPTURE.busy)throw new Error('A still or a video is currently capturing.');
+   if(photo?.on)stopPhoto();
+   const w=Math.max(16,Math.min(8192,Math.round(+width||1920))),h=Math.max(16,Math.min(8192,Math.round(+height||1080))),n=Math.max(1,Math.min(32,Math.round(+samples||1)));
+   walkSim?.quiet(true);
+   try{
+     return await withRenderSize(w,h,async()=>{
+       camera.updateMatrixWorld();plants?.update(camera);
+       if(n>1){fitShadow();assignPool();if(stars)stars.position.copy(camera.position);renderAccumulatedFrame(n,camera);}else draw();
+       return renderer.domElement.toDataURL('image/png');
+     });
+   }finally{walkSim?.quiet(false);accDirty=true;draw();}
+ },
  // after an import (imported-scene-editor.js): the camera goes to the new objects, not a view of the whole scene
  frameSelection,
  focusLayers(ids){const set=new Set((ids||[]).map(String)),root=(roadShown()&&roadObjects?.root)?roadObjects.root:world,box=new THREE.Box3();root?.traverse(n=>{const cid=n.userData?.road_object?.copy_id;if(cid!=null&&set.has(String(cid))&&isNodeVisibleInScene(n))box.expandByObject(n);});if(!box.isEmpty())focusBox(box,900);return !box.isEmpty();},

@@ -132,6 +132,8 @@ async function renderMeta(rid) { const r = await fetch('/api/agent/renders/' + e
 async function passList(meta) {
   const own = (meta.passes || []).map(name => ({ name, rid: meta.id }));
   if (meta.source) { try { const src = await renderMeta(meta.source); for (const p of await passList(src)) if (!own.some(o => o.name === p.name)) own.push(p); } catch (e) { /* source removed */ } }
+  // (a picture made of other pictures — a sheet, a series — keeps its own order, meta.order)
+  if (Array.isArray(meta.order)) return own.sort((a, b) => ((meta.order.indexOf(a.name) + 1 || 999) - (meta.order.indexOf(b.name) + 1 || 999)));
   return own.sort((a, b) => ((PASS_ORDER.indexOf(a.name) + 1 || 99) - (PASS_ORDER.indexOf(b.name) + 1 || 99)));
 }
 export async function renderImageResult(meta, label) {
