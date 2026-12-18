@@ -127,7 +127,7 @@ test('placing by hand, instanced drawing, lane arrows, and older saved options',
   traffic.setSettings({lights: 'none'}); assert.equal(traffic.stats().signals, 0); assert.match(traffic.signals()[0].now, /give way/);
   assert.ok(traffic.root.getObjectByName('Traffic lanes'));
   traffic.dispose(); assert.equal(scene.children.length, 0);
-  assert.ok(makePath([[0, 0, 0], [3, 0, 4]]).length === 5); assert.equal(DEFAULTS.plan, 'split');
+  assert.ok(makePath([[0, 0, 0], [3, 0, 4]]).length === 5); assert.equal(DEFAULTS.plan, 'paired');
 });
 
 test('short drawn roads still make a proper junction with cars on every road', () => {

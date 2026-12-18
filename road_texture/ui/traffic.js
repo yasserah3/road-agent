@@ -11,8 +11,8 @@
 //   Lights       Green, then yellow, then all red, then the next road's green. Yellow follows
 //                the ITE change-interval formula (1 s reaction + speed / (2 x 3.05 m/s2),
 //                3-6 s); all red is (junction width + car length) / speed, at least 1 s.
-//                Plans: each road in turn (split phasing: no crossing traffic, safest) or
-//                opposite roads together (left turns give way to oncoming traffic).
+//                Plans: opposite roads together (the default; left turns give way to oncoming
+//                traffic) or each road in turn (split phasing: no crossing traffic).
 //                Timing: smart (actuated: green for at least the minimum, kept while cars keep
 //                arriving, ended after a gap or at the maximum; roads with nobody waiting are
 //                skipped) or a fixed cycle.
@@ -30,7 +30,7 @@
 // A street: {id, pts: [[x, y, z], ...] (its centreline, metres), width_m, lanes: [along, against]}.
 
 export const DEFAULTS = {enabled: false, cars: 30, people: 24, speed_kmh: 50, sim_speed: 1, seed: 7, show_lanes: false,
-  lights: 'all', plan: 'split', timing: 'smart', min_green_s: 8, max_green_s: 40, green_s: 20, auto_clearance: true, yellow_s: 3, allred_s: 2,
+  lights: 'all', plan: 'paired', timing: 'smart', min_green_s: 8, max_green_s: 40, green_s: 20, auto_clearance: true, yellow_s: 3, allred_s: 2,
   right_on_red: true, signal_modes: {}};
 export const CAR_TYPES = [
   {id: 'sedan', name: 'Sedan', length: 4.5, width: 1.8, height: 1.45, cabin: [0.42, 0.45], colours: ['#c8ccd2', '#2b2f36', '#8a1d1d', '#1e3f73', '#f2f2f0']},
@@ -57,7 +57,7 @@ export function normaliseSettings(s = {}) {
     out[k] = Math.min(hi, Math.max(lo, Number.isFinite(+out[k]) ? +out[k] : DEFAULTS[k]));
   if (out.max_green_s < out.min_green_s) out.max_green_s = out.min_green_s;
   if (!['all', 'major', 'none'].includes(out.lights)) out.lights = 'all';
-  if (!['split', 'paired'].includes(out.plan)) out.plan = 'split';
+  if (!['split', 'paired'].includes(out.plan)) out.plan = 'paired';
   if (!['smart', 'fixed'].includes(out.timing)) out.timing = 'smart';
   return out;
 }

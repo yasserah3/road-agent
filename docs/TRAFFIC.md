@@ -32,7 +32,7 @@ Lights follow the usual real-world rules: each road gets **green**, then **yello
   - **No lights:** at every junction drivers give way, the wider road first.
 - **Who goes together:**
   - **Each road in turn:** one road has green at a time, so nobody crosses another car's path. Safest; each road waits for all the others.
-  - **Opposite roads together:** facing roads share the green. Cars turning left give way to oncoming cars and turn in a gap, or at the end of the green. Wide roads (more than two lanes each way) still go one at a time.
+  - **Opposite roads together** (the default): facing roads share the green. Cars turning left give way to oncoming cars and turn in a gap, or at the end of the green. Wide roads (more than two lanes each way) still go one at a time.
 - **Green time:**
   - **Smart (sensors):** green lasts at least *Minimum green*, stays while cars are queued at the line or reach it within 2.5 s, and ends after a 1.2 s gap in that (about a 3.5 s gap between cars) or at *Maximum green*. A road with nobody waiting is skipped.
   - **Fixed:** every road gets *Green* seconds, whether cars are waiting or not.
