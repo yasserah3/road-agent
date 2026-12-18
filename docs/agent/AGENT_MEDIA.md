@@ -1,6 +1,6 @@
 # Agent media: making pictures and videos
 
-**Last updated:** 2026-12-18 — Phases 1 and 2 built and tested; Phase 3 being built.
+**Last updated:** 2026-12-18 — Phases 1, 2 and 3 built and tested (Phase 3 against fake AI servers; it needs your own model or key to make real pictures).
 
 The Agent tab learns to make pictures and videos in three ways. Each phase is built, tested, pushed and
 checked by you before the next one starts.
@@ -9,7 +9,7 @@ checked by you before the next one starts.
 |---|---|---|
 | 1 | **From the 3D scene**: every kind of picture and video of the open scene (formats with titles, times of day, weathers, all sides, before/after, 360° panoramas, time-lapses, slideshows, wipes) | Done (this file says how) |
 | 2 | **Drawn from a sentence** (no scene): pictures and animations painted by code (skies, landscapes, cities, patterns, textures, diagrams, motion graphics) | Done |
-| 3 | **AI picture / video models**: the Agent writes the prompt and sends it to a model on your PC (Stable Diffusion / Forge / ComfyUI) or an online service (your own key), with the 3D view as a guide | Being built |
+| 3 | **AI picture / video models**: the Agent writes the prompt and sends it to a model on your PC (Stable Diffusion / Forge / ComfyUI) or an online service (your own key), with the 3D view as a guide | Done |
 
 What already existed before this work (and is kept as it is): render with passes, grade / enhance a render
 (looks), the path tracer photo, camera shots (orbit, dolly, crane, spiral, vertigo, hero, flyover,
@@ -128,18 +128,50 @@ Fixed during the runs: the spelling corrector changed words it did not know (“
 “wooden planks” → “widen plants”, “intro” → “into”): the drawing words are now in the vocabulary;
 “the sun setting” was read as a settings word; “press the floor plans button” went to the plan drawing.
 
-## Phase 3 · AI models (after)
+## Phase 3 · AI models (realistic pictures and videos)
 
-Planned:
+Files: `road_texture/app/agent_genai.py` (server: settings, keys, the four providers), `road_texture/ui/agent/genai.js`
+(prompt writer, server calls, the AI settings window), `road_texture/ui/agent/skills/media_ai.js` (the skills).
 
-- **Server** (`app/agent_genai.py`): providers you choose in a settings card — Automatic1111 / Forge
-  (`/sdapi/v1/txt2img`, `img2img`, ControlNet depth), ComfyUI (a workflow JSON with the prompt and the
-  pictures put in), and online services with your own key (saved in the workspace, never in the repo, sent
-  only to that service). Nothing is sent anywhere unless you set it up.
-- **Prompt writer**: the Agent turns the sentence (and the scene: time, weather, materials, what is in
-  view) into a prompt and a negative prompt; you can see and change it.
-- **From the scene**: the beauty, depth and normal passes as guides (img2img, ControlNet), so the AI keeps
-  the buildings where they are.
-- **Video**: a video model through ComfyUI (Stable Video Diffusion / AnimateDiff workflows), or frame by
-  frame over a camera shot with the same seed.
-- Tested against fake servers (as the Google Drive sign-in is), so it works before you connect a real one.
+**Nothing is sent anywhere until you choose a provider** in the AI settings window (say “set up AI”).
+
+| Provider | What you need | Notes |
+|---|---|---|
+| Automatic1111 / Forge | Running on this PC (or your network) with `--api` | Free. A ControlNet depth model (name it in the window) keeps the buildings in place |
+| ComfyUI | Running on this PC (or your network) | Free. A simple checkpoint graph is built for you; or paste your own workflow (Save (API)) with `{{prompt}}`, `{{negative}}`, `{{seed}}`, `{{width}}`, `{{height}}`, `{{steps}}`, `{{cfg}}`, `{{strength}}`, `{{image}}`, and a **video workflow** (AnimateDiff, Stable Video Diffusion …) with `{{frames}}`, `{{fps}}` too |
+| OpenAI images | Your own API key | `gpt-image-1` by default; picture-to-picture by the edits route |
+| Stability AI | Your own API key | Core / Ultra / SD 3.5; with the view it uses Control → Structure so the shapes stay |
+
+Keys: typed only in the window (a password field), saved in `<workspace>/agent/genai/keys.json` (only this
+user can read it), never sent back to the page, each sent only to its own service. A key pasted in the chat
+is not used (the Agent says so and tells you to make a new one). The program's console no longer writes
+what is typed in a password field (this was true for every password field of the program).
+A model on this PC or your home network is reached directly, not through an internet proxy.
+
+| Skill | Say for example | Makes |
+|---|---|---|
+| `ai.image` | “make a realistic photo of a modern villa by the sea at sunset”, “generate an AI image of a cosy living room at night”, “an AI picture of a street in Tokyo in the rain, cinematic, 16:9”, “… seed 1234” | A realistic picture; the prompt, what is avoided and the seed are shown |
+| `ai.restyle` | “make the view photorealistic”, “turn the last render into a real photo”, “make it realistic at night with rain”, “make the house look realistic”, “restyle the view as a watercolour with AI”, “… a little / completely / strength 0.6” | The view (or last render) painted over by the model, its depth picture as a guide; before / after for the Compare slider |
+| `ai.video` | “make a realistic video of the scene, 3 seconds”, “an AI video of waves on a beach” | With a ComfyUI video workflow: that model's video. Otherwise: from the scene, frames a few degrees apart each made realistic with the same seed and blended; from words, the AI picture with a slow camera move. A draft with the Save buttons |
+| `ai.settings` | “set up AI”, “connect ComfyUI”, “use Stability AI”, “add my OpenAI key” | The settings window (Test connection, Save) |
+| `ai.prompt` | “write a prompt for a villa at sunset”, “what prompt would you use for the view?”, “show me the last prompt” | The prompt and negative prompt, nothing sent |
+| `ai.status` | “is the AI connected?”, “test the AI connection” | Which provider, and a test |
+
+The prompt writer: the subject from the sentence (command words, “realistic”, “the view”, sizes and lengths
+taken out; “without X” goes to the negative prompt), a style (photo by default, architectural photography
+for buildings and rooms, or cinematic, drone, watercolour, oil painting, anime, sketch, 3D render, concept
+art, pixel art), light and weather words (golden hour, night, rain, snow, fog …); for the view: the named
+objects in view and the time of day. Words in quotes are kept as text in the picture.
+
+Kept as before: “make it photoreal” / “the photoreal look” is still the render Look (quick grade, no AI);
+“delete the second prompt” and “make the prompt say …” are still the Template's prompt nodes.
+
+Tests (a fake server in the test folder acts as Automatic1111, ComfyUI, OpenAI and Stability AI):
+every provider makes pictures from words and from a picture (with the depth guide where it can), the
+ComfyUI workflow placeholders and video frames, wrong addresses / workflows / keys answered clearly, a
+foreign page refused, keys never in the page or in a local model's requests; the settings window tested
+in the app (Test connection, Save); the skills ran in the app with each provider; 33 new plan sentences go to
+the right skill; the test bank keeps its old answers.
+
+What I could not test here: a real model (no GPU and no key in this environment). The calls follow each
+service's documented routes; if your version answers differently, the Agent shows the service's own message.

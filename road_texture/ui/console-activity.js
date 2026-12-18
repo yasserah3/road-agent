@@ -143,6 +143,8 @@
       return;
     }
 
+    // what is typed in a password field (an API key) is never written to the console
+    if (tag === 'INPUT' && el.type === 'password') return;
     const lbl = controlLabel(el);
     if (tag === 'SELECT') {
       const opt = cleanText(el.selectedOptions?.[0]?.textContent || el.value);

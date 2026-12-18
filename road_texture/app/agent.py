@@ -857,4 +857,7 @@ def register(app, root: Path, work: Path):
     # media phase 2: textures the Agent draws saved as library materials
     from app import agent_paint
     agent_paint.register(app, work)
+
+    from app import agent_genai
+    agent_genai.register(app, work)
     return store
