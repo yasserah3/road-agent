@@ -1347,7 +1347,7 @@ async function loadImportedScene(result,keep=false){closeFloorView(false);
     if(keep){centre.copy(center);radius=r;controls.maxDistance=Math.max(400,r*3);}else frame(center,r);
     $('#buildingSceneDownload').hidden=!result.objects;$('#buildingSceneDownload').href=result.id?'/api/imported-scenes/'+result.id+'/download.glb':result.url;$('#buildingSceneDownload').textContent='Download imported scene GLB';
     $('#btnPhoto').disabled=!result.objects;$('#btnSaveImg').disabled=!result.objects;$('#btnBake').disabled=!result.objects;builtFrom=buildKey();staleCheck();applyBake();
-    trafficPanel?.setScene('imported_'+result.id,[]);decals3D?.reload();parallaxSection?.reload();renderStudio?.reload();
+    trafficPanel?.setScene('imported_'+result.id,[],{},{find:true});decals3D?.reload();parallaxSection?.reload();renderStudio?.reload();
     note(result.objects?'Independent imported scene: '+result.objects+' visible objects. No generated road texture is used. Floors are set when a building is imported; choose one in Scene layers to see it from above.':'This scene is empty. Use Import objects… to add models to it.');
     // the page's look layer (polish.js) ends its "opening" state on this, empty scenes included
     window.dispatchEvent(new CustomEvent('rta-scene-shown',{detail:{id:result.id,name:result.name,objects:result.objects||0}}));

@@ -3,6 +3,7 @@
 // cars and people by hand, and draw lanes on roads that have none (imported scenes, linked
 // HTML). Settings, drawn lanes and placed cars/people are kept per scene on the server.
 import {createTraffic, DEFAULTS, DEFAULT_FLEET, CAR_TYPES, PEOPLE_TYPES, normaliseSettings} from './traffic.js';
+import {findRoads} from './road-finder.js';
 
 const FIELD = 'style="justify-self:start;accent-color:var(--blue)"';
 const html = `<div class="panel-h">Traffic <small id="trafficStats"></small></div><div class="panel-b">
@@ -41,13 +42,19 @@ const html = `<div class="panel-h">Traffic <small id="trafficStats"></small></di
   <div class="btn-row"><button class="btn secondary" id="trafficPlaceCar" aria-pressed="false">Place car</button><button class="btn secondary" id="trafficPlacePerson" aria-pressed="false">Place person</button></div>
   <button class="btn secondary" id="trafficClearPlaced">Remove placed</button>
  </details>
+ <details id="trafficFindBox" hidden><summary>Roads found in the scene</summary>
+  <div class="field"><label for="trafficFind">Use the roads found</label><input type="checkbox" id="trafficFind" ${FIELD}></div>
+  <button class="btn secondary" id="trafficFindAgain">Find roads again</button>
+  <div class="note" id="trafficFindNote" role="status"></div>
+  <div class="note">Objects named road or street (also asphalt, highway, carriageway), and Layout objects in the Street group, become lanes: their middle line, their width, and lanes each way from the width. Sidewalks, kerbs, markings, lamps and ground are left out. After moving or changing road objects, find them again.</div>
+ </details>
  <details><summary>Draw lanes</summary>
   <div class="field"><label for="trafficDrawLanes">Lanes</label><select id="trafficDrawLanes"><option value="1,1">1 each way</option><option value="2,2">2 each way</option><option value="1,0">One way, 1 lane</option><option value="2,0">One way, 2 lanes</option></select></div>
   <div class="field"><label for="trafficDrawWidth">Road width (m)</label><input type="number" id="trafficDrawWidth" min="3" max="40" step="0.5" value="7"></div>
   <div class="btn-row"><button class="btn secondary" id="trafficDraw" aria-pressed="false">Draw a road lane</button><button class="btn secondary" id="trafficDrawUndo">Remove last</button></div>
   <div class="note">Click along the middle of a road, double-click or press Enter to finish (Esc cancels). Ends within 3 m of another drawn road join it. A road that ends on, or crosses, another road makes a junction there.</div>
  </details>
- <div class="note" id="trafficNote">Generated roads get lanes, junctions and lights automatically. In imported or linked HTML scenes, draw the lanes along the roads.</div>
+ <div class="note" id="trafficNote">Generated roads get lanes, junctions and lights automatically. In imported scenes the road and street objects are found; in linked HTML scenes, draw the lanes along the roads.</div>
 </div>`;
 
 export function createTrafficPanel({THREE, scene, camera, renderer, controls, world, sceneKey, host}) {
@@ -55,14 +62,14 @@ export function createTrafficPanel({THREE, scene, camera, renderer, controls, wo
  host.append(section);
  const $ = id => section.querySelector('#' + id);
  const traffic = createTraffic(THREE, {scene, settings: {...DEFAULTS}, fleet: DEFAULT_FLEET});
- let auto = [], drawn = [], key = null, tool = null, draft = [], draftLine = null, saveTimer = null, loading = null, statusAt = 0;
+ let auto = [], found = [], finding = null, canFind = false, drawn = [], key = null, tool = null, draft = [], draftLine = null, saveTimer = null, loading = null, statusAt = 0;
  // A glowing ring marks the junction chosen under "One junction".
  const marker = new THREE.Mesh(new THREE.RingGeometry(5.2, 6, 48), new THREE.MeshBasicMaterial({color: new THREE.Color(2.6, 2, .3), toneMapped: false, fog: false, transparent: true, opacity: .9, side: THREE.DoubleSide, depthWrite: false}));
  marker.rotation.x = -Math.PI / 2; marker.visible = false; marker.renderOrder = 6; marker.userData.trafficRoot = true; scene.add(marker);
  $('trafficCarType').append(...CAR_TYPES.map(t => new Option(t.name, t.id)));
  $('trafficPersonType').append(...PEOPLE_TYPES.map(t => new Option(t.name, t.id)));
  const note = text => { $('trafficNote').textContent = text; };
- const streets = () => [...auto, ...drawn];
+ const streets = () => [...auto, ...(canFind && traffic.settings.find_roads ? found : []), ...drawn];
  function show() {
   const s = traffic.settings, st = traffic.stats();
   $('trafficOn').checked = !!s.enabled; $('trafficLanes').checked = !!s.show_lanes;
@@ -79,7 +86,7 @@ export function createTrafficPanel({THREE, scene, camera, renderer, controls, wo
   const junctions = traffic.signals(), lit = junctions.filter(j => j.lit).length;
   $('trafficLightsHelp').textContent = s.lights === 'none' ? 'No lights anywhere: at every junction drivers give way, the wider road first.' : `${lit} of ${junctions.length} junction${junctions.length === 1 ? '' : 's'} ha${lit === 1 ? 's' : 've'} lights. Without lights, drivers give way, the wider road first.`;
   $('trafficPlanHelp').textContent = s.plan === 'split' ? 'One road has green at a time, so nobody crosses another car\u2019s path. Safest; each road waits for all the others.' : 'The two roads facing each other have green together, so the wait is shorter. Cars turning left give way to oncoming cars. Roads with 3 or more lanes each way still go one at a time: a left turn across that many lanes needs its own green.';
-  $('trafficTimingHelp').textContent = s.timing === 'smart' ? `Green lasts at least ${s.min_green_s} s, stays while cars keep arriving, and ends after a 3 s gap or at ${s.max_green_s} s. A road with nobody waiting is skipped.` : `Every road gets ${s.green_s} s of green in turn, even when it is empty.`;
+  $('trafficTimingHelp').textContent = s.timing === 'smart' ? `Green lasts at least ${s.min_green_s} s, stays while cars keep arriving, and ends when no car comes for about 3.5 s or at ${s.max_green_s} s. A road with nobody waiting is skipped.` : `Every road gets ${s.green_s} s of green in turn, even when it is empty.`;
   const current = $('trafficJunction').value, chosen = junctions.find(j => j.id === current) || junctions[0];
   const clear = chosen?.clearance;
   $('trafficClearHelp').textContent = s.auto_clearance ? `From the speed limit and the junction\u2019s size${clear ? `: here yellow ${clear.yellow} s, all red ${clear.allred} s` : ''}. A faster road gets a longer yellow, a wider junction a longer all-red.` : 'After green: yellow (stop if you can), then all red (the junction empties), then the next road\u2019s green.';
@@ -95,6 +102,7 @@ export function createTrafficPanel({THREE, scene, camera, renderer, controls, wo
   for (const id of ['trafficJunction', 'trafficFrameJunction', 'trafficAllAuto']) $(id).disabled = !junctions.length;
   $('trafficMode').disabled = !chosen?.lit;
   marker.visible = !!chosen && section.querySelector('details').open && (s.enabled || s.show_lanes); if (chosen) marker.position.set(chosen.centre[0], chosen.centre[1] + .12, chosen.centre[2]);
+  $('trafficFindBox').hidden = !canFind; $('trafficFind').checked = !!s.find_roads; $('trafficFindAgain').disabled = !s.find_roads;
   $('trafficStats').textContent = st.lanes ? `${st.lanes} lanes · ${st.junctions} junctions · ${st.cars} cars · ${st.people} people` : 'no lanes yet';
   $('trafficPlaceCar').setAttribute('aria-pressed', String(tool === 'car')); $('trafficPlacePerson').setAttribute('aria-pressed', String(tool === 'person')); $('trafficDraw').setAttribute('aria-pressed', String(tool === 'draw'));
  }
@@ -169,8 +177,32 @@ export function createTrafficPanel({THREE, scene, camera, renderer, controls, wo
   if (e.key === 'Enter' && tool === 'draw') { e.preventDefault(); endDraft(true); }
  });
 
- async function setScene(nextKey, generated = [], fallback = {}) {
+ // Roads of an imported scene, found from its road and street objects (ui/road-finder.js).
+ function findInScene(again = false) {
+  clearTimeout(finding);
+  if (!canFind || !traffic.settings.find_roads) { $('trafficFindNote').textContent = canFind ? 'Off: only your drawn roads are used.' : ''; return; }
+  $('trafficFindNote').textContent = 'Looking for roads\u2026';
+  // a moment later, so the scene shows first
+  finding = setTimeout(() => {
+   const from = key; let r;
+   try { r = findRoads(THREE, world?.()); } catch (e) { r = {streets: [], reason: e.message}; }
+   if (from !== key) return;
+   found = r.streets; traffic.setNetwork(streets()); show();
+   const st = traffic.stats();
+   $('trafficFindNote').textContent = found.length ? `${found.length} road piece${found.length === 1 ? '' : 's'} found in ${r.meshes} object part${r.meshes === 1 ? '' : 's'}: ${st.lanes} lanes, ${st.junctions} junction${st.junctions === 1 ? '' : 's'}${again ? ' (found again)' : ''}.` : 'No roads found: ' + r.reason + '.';
+   noteSources();
+  }, again ? 0 : 400);
+ }
+ function noteSources() {
+  const parts = [auto.length && 'the generated roads', canFind && traffic.settings.find_roads && found.length && 'the roads found in the scene', drawn.length && 'your drawn roads'].filter(Boolean);
+  note(parts.length ? 'Lanes come from ' + parts.join(' and ') + '.' : canFind && traffic.settings.find_roads ? 'No lanes yet: no road objects were found. Draw them along the roads (Draw lanes), or name the road objects road / street.' : 'This scene has no lanes yet: draw them along the roads (Draw lanes).');
+ }
+ $('trafficFind').addEventListener('change', () => { set({find_roads: $('trafficFind').checked}); if (traffic.settings.find_roads) findInScene(true); else { traffic.setNetwork(streets()); show(); findInScene(); noteSources(); } });
+ $('trafficFindAgain').onclick = () => findInScene(true);
+ // opts.find: an imported scene, whose roads are found from its objects.
+ async function setScene(nextKey, generated = [], fallback = {}, opts = {}) {
   auto = Array.isArray(generated) ? generated : [];
+  canFind = !!opts.find; found = []; clearTimeout(finding);
   if (nextKey !== key) {
    key = nextKey; drawn = []; traffic.placed = [];
    const token = loading = Symbol();
@@ -184,13 +216,14 @@ export function createTrafficPanel({THREE, scene, camera, renderer, controls, wo
    traffic.setSettings(normaliseSettings({...DEFAULTS, ...(saved.settings || {})}));
   }
   traffic.setNetwork(streets()); traffic.setSettings({}); show();
-  note(streets().length ? (auto.length ? 'Lanes come from the generated roads' + (drawn.length ? ' and your drawn roads.' : '.') : 'Lanes come from your drawn roads.') : 'This scene has no lanes yet: draw them along the roads (Draw lanes).');
+  noteSources();
+  if (canFind) findInScene();
  }
  async function loadFleet() { try { const f = await (await fetch('/api/traffic/fleet')).json(); if (f.cars || f.people) traffic.setFleet({cars: f.cars?.length ? f.cars : DEFAULT_FLEET.cars, people: f.people?.length ? f.people : DEFAULT_FLEET.people}); } catch (_) {} show(); }
  addEventListener('traffic-fleet-changed', loadFleet); loadFleet();
  show();
  return {
-  traffic, setScene,
+  traffic, setScene, findRoads: () => findInScene(true),
   // The chosen junction's "Now:" line follows the lights twice a second.
   tick(dt) { traffic.update(dt); if (!traffic.settings.enabled) return; const now = performance.now(); if (now - statusAt < 500) return; statusAt = now; const j = traffic.signals().find(x => x.id === $('trafficJunction').value); if (j) $('trafficNow').textContent = 'Now: ' + j.now; },
   // For the HTML export: the network and options; the viewer builds the same traffic.

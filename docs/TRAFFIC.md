@@ -89,6 +89,26 @@ Imported scenes and linked HTML have no lane data, so you draw it:
 
 Settings, drawn lanes and placed cars and people are kept per scene (`workspace/traffic`).
 
+## Imported scenes: roads found in the scene
+
+An imported scene has no generated roads, so the Traffic panel looks for them in the scene's objects
+(**Roads found in the scene**, shown only for imported scenes; on by default).
+
+- **Which objects count:**
+  - objects (or parts inside them) named *road, street, asphalt, highway, carriageway* or *motorway*;
+  - Layout objects in the **Street** group.
+- **Left out:** buildings, plants, interiors and characters, the ground (*ground, terrain, site, landscape, grass, plot*),
+  and street parts that are not the driving surface (*sidewalk, pavement, kerb, markings, crossing, lamp, light, sign, pole,
+  rail, barrier, fence, island, median, parking, car, tree* …). "Street" itself is not mistaken for "tree".
+- **How:** the upward faces of these objects are drawn from above into a grid (0.5 m cells, coarser for very big scenes),
+  small cracks between pieces are closed, the shape is thinned to its middle lines, and each piece between two junctions
+  or ends becomes a street. Its width is measured from the middle line to the road's edge; the lanes each way follow the
+  width (1; from 11 m 2; from 16 m 3; from 22 m 4). Pieces narrower than 3 m or wider than 40 m, and short stubs, are dropped.
+- The found roads are used together with your drawn roads (**Draw lanes**). Untick the switch to use only the drawn ones;
+  **Find roads again** reads the scene again after you move or add road objects. The note under it says how many pieces,
+  object parts, lanes and junctions were found, or why none were.
+- They go into the HTML export like the other lanes.
+
 ## How it works
 
 - **Lanes:** each street becomes lanes offset to the right of travel. At a junction:

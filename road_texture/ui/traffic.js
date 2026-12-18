@@ -31,7 +31,7 @@
 
 export const DEFAULTS = {enabled: false, cars: 30, people: 24, speed_kmh: 50, sim_speed: 1, seed: 7, show_lanes: false,
   lights: 'all', plan: 'paired', timing: 'smart', min_green_s: 8, max_green_s: 40, green_s: 20, auto_clearance: true, yellow_s: 3, allred_s: 2,
-  right_on_red: true, signal_modes: {}};
+  right_on_red: true, signal_modes: {}, find_roads: true};
 export const CAR_TYPES = [
   {id: 'sedan', name: 'Sedan', length: 4.5, width: 1.8, height: 1.45, cabin: [0.42, 0.45], colours: ['#c8ccd2', '#2b2f36', '#8a1d1d', '#1e3f73', '#f2f2f0']},
   {id: 'hatchback', name: 'Hatchback', length: 3.9, width: 1.75, height: 1.5, cabin: [0.5, 0.42], colours: ['#d23b2a', '#f2f2f0', '#3a6ea5', '#555b63']},
@@ -219,11 +219,20 @@ export function buildNetwork(raw, {sidewalkOffset = 1.6, prepare = true} = {}) {
     j.stopFromCentre = j.real ? Math.max(...members.map(e => e.width)) / 2 + 2.5 : 0;
     j.width = j.real ? 2 * j.stopFromCentre : 0;
     // Each road stops clear of the widest road it crosses (not its own width): a main road's cars
-    // stop just before a narrow side street, not as far back as the side street's stop line.
+    // stop just before a narrow side street, not as far back as the side street's stop line. Where
+    // a road meets another at a sharp angle (less than a right angle) their edges meet further out,
+    // so its stop line moves back to there.
     for (const e of members) {
       e.junction = j;
-      const others = members.filter(o => o !== e), stop = j.real ? Math.max(...others.map(o => o.width)) / 2 + 2.5 : 0;
-      e.trim = Math.max(0, stop - flat(e.p, c));
+      let stop = 0;
+      if (j.real) for (const o of members) {
+        if (o === e) continue;
+        const cos = e.out[0] * o.out[0] + e.out[1] * o.out[1], sin = Math.abs(e.out[0] * o.out[1] - e.out[1] * o.out[0]);
+        let need = o.width / 2;
+        if (cos > -.87) need = Math.max(need, (o.width / 2 + e.width / 2 * cos) / Math.max(.34, sin));   // up to 150 degrees apart, at least 20
+        stop = Math.max(stop, need);
+      }
+      e.trim = Math.max(0, (j.real ? stop + 2.5 : 0) - flat(e.p, c));
     }
     junctions.push(j);
   }
