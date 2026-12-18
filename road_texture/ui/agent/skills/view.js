@@ -9,12 +9,12 @@ import { senseOf, viewLookNamed } from '../senses.js';
 import { lookNamed } from '../domain.js';
 
 const ctrl = () => window.view3dControl;
-const timeNow = () => document.querySelector('[data-time3d][aria-pressed="true"]')?.dataset.time3d || 'day';
+export const timeNow = () => document.querySelector('[data-time3d][aria-pressed="true"]')?.dataset.time3d || 'day';
 // the presets as view3d.js starts them (for undoing a sun move made here)
 const SUN_DEFAULT = { dawn: { elev: 4, azim: 100 }, golden: { elev: 10, azim: 255 }, day: { elev: 52, azim: 215 }, night: { elev: 38, azim: 300 } };
 const sunSet = {};      // what this agent last set per preset
-const sunOf = p => ({ ...(SUN_DEFAULT[p] || SUN_DEFAULT.day), ...(sunSet[p] || {}) });
-function tuneSun(preset, patch) { if (!ctrl()?.tune) return false; sunSet[preset] = { ...sunOf(preset), ...patch }; ctrl().tune(preset, { ...patch }); return true; }
+export const sunOf = p => ({ ...(SUN_DEFAULT[p] || SUN_DEFAULT.day), ...(sunSet[p] || {}) });
+export function tuneSun(preset, patch) { if (!ctrl()?.tune) return false; sunSet[preset] = { ...sunOf(preset), ...patch }; ctrl().tune(preset, { ...patch }); return true; }
 function ensure3D() { if (!window.rta3DView?.renderer) document.querySelector('.tabs .tab[data-tab="view3d"]')?.click(); }
 
 // an hour of the day -> the preset and the sun (a mid-latitude summer day: up at 6, highest at 13, down at 20)

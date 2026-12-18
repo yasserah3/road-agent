@@ -57,7 +57,7 @@ function ensureVideoEditorTab() {
 }
 
 // Parse common cinematography specifiers from natural language
-function parseSpecifiers(raw) {
+export function parseSpecifiers(raw) {
   const t = lower(raw).replace(/\b(\d+)\s+(k|p|mm|fps)\b/g, '$1$2');
   const res =
     /\b(4k|uhd|2160p?)\b/.test(t) ? '4k'

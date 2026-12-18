@@ -457,11 +457,14 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
     let passes = img.passes ? [...img.passes] : [];
     let mem = null;
     if (!passes.length && img.data) { const c = document.createElement('canvas'); c.width = img.data.width; c.height = img.data.height; c.getContext('2d').putImageData(img.data, 0, 0); mem = c.toDataURL('image/png'); passes = [{ name: 'image', url: mem }]; if (img.basis?.passes) passes.push(...img.basis.passes.filter(p => p.name !== 'beauty')); }
-    passes.sort((a, b) => ((PASS_ORDER.indexOf(a.name) + 1 || (a.name === 'before' ? 1.5 : a.name === 'image' ? 0.5 : 99)) - (PASS_ORDER.indexOf(b.name) + 1 || (b.name === 'before' ? 1.5 : b.name === 'image' ? 0.5 : 99))));
+    // (a picture made of other pictures — a sheet, a series — keeps its own order and names: meta.order / meta.labels)
+    const order = Array.isArray(img.meta?.order) ? img.meta.order : null, names = img.meta?.labels || {};
+    if (order) passes.sort((a, b) => ((order.indexOf(a.name) + 1 || 999) - (order.indexOf(b.name) + 1 || 999)));
+    else passes.sort((a, b) => ((PASS_ORDER.indexOf(a.name) + 1 || (a.name === 'before' ? 1.5 : a.name === 'image' ? 0.5 : 99)) - (PASS_ORDER.indexOf(b.name) + 1 || (b.name === 'before' ? 1.5 : b.name === 'image' ? 0.5 : 99))));
     const url = p => p.url || passUrl(p.rid, p.name);
     const before = passes.find(p => p.name === 'before');
     v.innerHTML = `<div class="ag-vw">
-      <div class="ag-vw-h"><b>${esc(img.label || 'Render')}</b><div class="ag-vw-tabs" role="tablist">${passes.map((p, i) => `<button type="button" role="tab" data-i="${i}" data-pass="${esc(p.name)}" aria-selected="${i === 0}">${esc(passLabel(p.name))}</button>`).join('')}</div>
+      <div class="ag-vw-h"><b>${esc(img.label || 'Render')}</b><div class="ag-vw-tabs" role="tablist">${passes.map((p, i) => `<button type="button" role="tab" data-i="${i}" data-pass="${esc(p.name)}" aria-selected="${i === 0}">${esc(names[p.name] || passLabel(p.name))}</button>`).join('')}</div>
         ${before ? '<label class="ag-vw-cmp"><input type="checkbox" data-cmp> Compare with before</label>' : ''}
         <a class="ag-btn small" data-dl download>Download</a><button type="button" class="ag-vw-x" aria-label="Close (Esc)" title="Close (Esc)">×</button></div>
       <div class="ag-vw-img"><img alt=""><div class="ag-vw-before" hidden><img alt=""></div><div class="ag-vw-split" hidden></div></div>
@@ -539,7 +542,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   function keep(r, undoId) {
     const o = { skill: r.skill, name: r.name, ok: r.ok !== false, text: r.text || '', ms: r.ms, answer: !!r.answer };
     if (r.changes?.length) o.changes = r.changes.map(c => ({ what: String(c.what), from: String(c.from ?? '—'), to: String(c.to ?? '—') }));
-    if (r.image?.rid) o.image = { rid: r.image.rid, label: r.image.label, w: r.image.w, h: r.image.h, passes: r.image.passes, meta: { steps: r.image.meta?.steps || [] } };
+    if (r.image?.rid) o.image = { rid: r.image.rid, label: r.image.label, w: r.image.w, h: r.image.h, passes: r.image.passes, meta: { steps: r.image.meta?.steps || [], ...(r.image.meta?.order ? { order: r.image.meta.order, labels: r.image.meta.labels || {} } : {}) } };
     if (r.video) o.video = { draftId: r.video.draftId, url: r.video.url, label: r.video.label, width: r.video.width, height: r.video.height, fps: r.video.fps, duration: r.video.duration, mime: r.video.mime, sizeBytes: r.video.sizeBytes, source: r.video.source, status: r.video.status };
     if (r.swatches?.length) o.swatches = r.swatches.slice(0, 12);
     if (r.focus?.length) o.focus = r.focus.slice(0, 400);
