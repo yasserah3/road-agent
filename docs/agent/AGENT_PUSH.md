@@ -5,7 +5,7 @@ pushed after every step, so it is always current (also if the weekly usage limit
 For the whole agent see [AGENT_PHASES.md](AGENT_PHASES.md); for how to run and test it see
 [AGENT_HANDOFF.md](AGENT_HANDOFF.md).
 
-**Last updated:** 2026-12-16, after step D (more grammar, conditions & yes/no checks).
+**Last updated:** 2026-12-18, after step D2 (a second grammar round: 89.0 % → 98.9 % on the bank).
 
 ## Where it started
 
@@ -195,10 +195,56 @@ plan the same as before (only random node ids differ).
   - Live headless Chromium suite (`test_spatial_goals_live.py`): **8 / 8 passed**, 0 browser/HTTP errors.
   - Expanded paraphrase bank (`bank_expand.py`): **3,839 / 3,839 (100.00 %)**, 0 fails, 0 browser/HTTP errors.
 
+### D2 · a second grammar round (bank 1,548 → 1,720 of 1,739: 89.0 % → 98.9 %)
+
+The bank (1,739 sentences, scratchpad only, not in the repo) was rerun on main after the merges since D; these were
+fixed, with no sentence that passed before failing now:
+
+- **Conditions (`conditions.js`)**: politeness words are whole words (`so`, `now`, `just`, `ok` no longer cut the
+  start of “something”, “sort”, “nowhere”; the same fix in `parser.js` `stripPoliteLead`); “yet / now / already /
+  right now / at the moment” at the end of a check are dropped (“is it night yet?”); a curly apostrophe reads as one
+  (“if it’s night”); “let me know / inform me if X” asks X; the else part is taken off before the condition is split,
+  so “if the house is red make it blue, otherwise make it green” and “if it is night, otherwise make it night” (no
+  then part) work; “anything else / what else” is no else; sizes said with the measure after the number (“the
+  garage is over 5 m wide”, “at least 20 m tall”, “under 3 m high”); feature names “fps counter”, “frame cost
+  view”; a trailing “when / if …” is a condition only when it reads like one (“turn on the render when still” is a
+  control's name).
+- **The condition's subject (`subjectFor`)**: “if the sun is on, turn it off”, “if it is night and the lamps are off,
+  turn them on”, “if the fps counter is off turn it on”: a plain switch on “it / them” is said with the sun, lamps,
+  fps counter, frame cost view, meshlets or walk simulation named in the condition (objects are left to the plan).
+- **Questions (`skills/system.js` `info.check`)**: “what is the height / width / length / depth / size /
+  dimensions of X”, “what is the colour of X”, “how far away is X” (from the camera, mode `away`), “what is near /
+  next to X”, “is it day or night?” (mode `time`); `view.heat` leaves “is the frame cost view on?” to the check.
+- **Picking (`parser.js`, `brain.js`)**: “the third object” is an ordinal, not ⅓; “the object closest to / farthest
+  from X” measures from X (box gap, then centres; X itself left out, and for “closest” what X stands on, if anything
+  else is left); “near X” reaches from X's footprint (`max(x, z)`), not its height, so a tall thin tower is not near
+  everything 16 m away.
+- **Light**: “set the sun to quarter past seven in the morning” is the time of day (`light.time` 1.95 when the hour
+  is said of the sun / time / light; `light.sun` gives way on an hour); two plain numbers are no clock time (“set the
+  dash 2 to 9.2”, “from 2 to 9”) unless time / clock / sun / am / pm is said; an hour is not followed by a decimal;
+  “make the sky clear” is the weather (not the Generate tab's Clear button).
+- **Safety**: “don't delete / don't hide X” does nothing (the parser already said so; the plan still ran delete and
+  hide).
+- **Video editor skills (`skills/cinema_video.js`)**: speed and effects act only when the sentence speaks of the
+  video (video, clip, timeline, footage, LUT, grade, transition, title, slow motion, time-lapse, playback …) or a
+  video was just made (the conversation's subject), as `video.editor.grade` already did; so “make the house glow”,
+  “make the view faster”, “add some vignette” (the Look), “set the cloud speed to 1.2” reach their own skills.
+  Speed, effects, grade and audio give way when a control's whole name is said (as the feature skills do). Their 17
+  tests pass.
+- **Settings (`settings.set`)**: a control said by its whole name with what it is (“press the create camera button”)
+  or a name of three words or more that it can take (“turn on the render when still”) scores 2.3; “set the shortest
+  green to 20” with a number is the control, not paint; “undo the last two steps” undoes two.
+
+Left (19): judgement calls rather than errors — `camera.dof` / `camera.lens` for “aperture” / “lens” (studio
+camera skills), `chat.conversation` for “tell me a joke” / “blah blah”, `plants.do` for two Generate scatter
+controls, `training.sets` for “what does golden do?”, “name 1”, “cool look”, “what is the shadow quality?”,
+“press the make fly-through video button”, “set the video size to 1920 1080”, “don't skip hidden objects”.
+
 ## Doing now
 
-- **Phase 3 (dataset skills)** implemented on `feat/agent-phase-3-dataset-skills`, and **3D Spatial Geometry, Goal-Planning Engine & Automated CI** implemented and verified on `feat/agent-spatial-goal-ci` (ready for review / merge). Steps A–D & More C were merged into `main` in [yasserah3/road-agent#393](https://github.com/yasserah3/road-agent/pull/393).
+- Nothing in progress: D2 is on `claude/zen-goldberg-t04ax6`, waiting for review / merge.
 
 ## Next
 
-- Review / merge `feat/agent-spatial-goal-ci` (which builds on `feat/agent-phase-3-dataset-skills`) via PR, and continue adding regression tests alongside new skills.
+- The 19 left above, where a choice is wanted (e.g. should “aperture” set the 3D view's depth of field or a studio camera's).
+- Grow the bank with sentences from real use; rerun it after every agent change (no new failures allowed).

@@ -268,6 +268,8 @@ export const featureSkills = [
         || /\b(which|what) (objects?|parts?|meshes?|things?) (are|is) (heavy|costly|expensive)\b/.test(t)
         || /\bwhat('s| is) (heavy|costly|expensive|slow) in (the|this|my) (scene|view)\b/.test(t);
       if (!heat) return null;
+      // (“is the frame cost view on?”: a question about its state, which the check skill answers)
+      if (frame.kind === 'question' && /^\s*(is|are)\b/.test(t) && /\b(on|off|enabled|disabled|active|running|open|shown|visible)\s*\??\s*$/.test(t)) return null;
       const report = /\breport\b/.test(t);
       const parts = /\b(parts?|meshes|per mesh|each mesh)\b/.test(t) ? true : /\b(per object|objects)\b/.test(t) && !/\bwhich objects\b/.test(t) ? false : undefined;
       const now = !!window.rta3DHeat?.on;

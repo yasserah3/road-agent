@@ -13,7 +13,7 @@ import { parse, describeNP } from './parser.js';
 import { lemma, editDistance, fmtNum } from './language.js';
 import { producedBy } from './domain.js';
 import { subjectNow, pointsBack, describeSubject } from './senses.js';
-import { readStatement, checkStatement, CHECKABLE } from './conditions.js';
+import { readStatement, checkStatement, CHECKABLE, boxGap as boxGapOf } from './conditions.js';
 import { SemanticBank, computeConfidence, HypothesisReplyGenerator, CONFIDENCE_THRESHOLD } from './semantic_memory.js';
 
 // “it” as the parser writes it, for a change read about the objects a step acted on
@@ -443,7 +443,8 @@ export function resolveTargets(np, frame, ctx) {
     };
     const maxDistFor = b => {
       if (np.near.dist != null) return np.near.dist;
-      const sz = b.getSize(new K.THREE.Vector3()), maxSide = Math.max(sz.x, sz.y, sz.z);
+      // (from its footprint: a tall, thin tower does not reach further than a low one of the same size on the ground)
+      const sz = b.getSize(new K.THREE.Vector3()), maxSide = Math.max(sz.x, sz.z) || sz.y;
       return np.near.rel === 'beside' ? Math.max(1, 0.25 * maxSide) : Math.min(25, Math.max(2, 0.6 * maxSide));
     };
     list = list.filter(l => {
@@ -467,6 +468,25 @@ export function resolveTargets(np, frame, ctx) {
     const pick = pts.filter((_, i) => i % np.every === 0).map(p => p.l);
     const ord = n => n === 2 ? '2nd' : n === 3 ? '3rd' : n + 'th';
     return out(pick.map(l => l.id), 'every', `every ${ord(np.every)} of ${list.length} (${pick.map(l => l.name).join(', ')})`);
+  }
+  if (np.superlative?.from) {
+    // nearest to / farthest from another thing: the gap between their boxes (then their centres); the thing itself
+    // and, for “closest”, what it stands on (the ground under it) are left out
+    const ref = resolveTargets(np.superlative.from, frame, ctx);
+    if (!ref.ids.length) return out([], 'nomatch', `nothing matches “${describeNP(np.superlative.from)}”`);
+    const rs = new Set(ref.ids), rb = ref.ids.map(id => K.boxOf(id)).filter(Boolean);
+    const V = () => new K.THREE.Vector3();
+    const under = b => rb.some(r => b.max.y <= r.min.y + 0.05 && b.min.x <= r.min.x && b.max.x >= r.max.x && b.min.z <= r.min.z && b.max.z >= r.max.z);
+    let pool = list.filter(l => !rs.has(l.id) && K.boxOf(l.id));
+    if (np.superlative.order > 0 && rb.length) { const notUnder = pool.filter(l => !under(K.boxOf(l.id))); if (notUnder.length) pool = notUnder; }
+    if (!pool.length || !rb.length) return out([], 'nomatch', `nothing else to compare with ${ref.label}`);
+    const scored = pool.map(l => {
+      const b = K.boxOf(l.id), c = b.getCenter(V());
+      return { l, gap: Math.min(...rb.map(r => boxGapOf(b, r))), cd: Math.min(...rb.map(r => r.getCenter(V()).distanceTo(c))) };
+    }).sort((a, b) => ((a.gap - b.gap) || (a.cd - b.cd)) * np.superlative.order);
+    const n = np.count || 1, pick = scored.slice(0, n).map(x => x.l);
+    const nouns = n > 1 && np.words.length ? [...np.words.slice(0, -1), pluralWord(np.words[np.words.length - 1])] : np.words;
+    return out(pick.map(l => l.id), 'superlative', `the ${n > 1 ? n + ' ' : ''}${np.superlative.word} ${nouns.join(' ')} ${np.superlative.order > 0 ? 'to' : 'from'} ${ref.label} (${pick.map(l => l.name).join(', ')})`);
   }
   if (np.superlative) {
     const m = metric(np.superlative.key, list, ctx);
@@ -626,7 +646,7 @@ export class Brain {
         if (r.stop) break;
         continue;
       }
-      if (f.kind === 'command' && f.negated && !['disable', 'stop', 'hide', 'delete'].includes(f.act)) {
+      if (f.kind === 'command' && f.negated && !['disable', 'stop'].includes(f.act)) {
         thoughts.push(`Part ${i + 1}: said with “not” — nothing to do.`);
         steps.push({ skill: this.skills.get('chat.say'), args: { text: 'Okay — I will leave that as it is.' }, frame: f, score: 1, why: 'negated', gate });
         continue;

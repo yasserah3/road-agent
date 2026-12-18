@@ -105,7 +105,8 @@ export const materialSkills = [
       const { t, ask } = needTargets(frame, ctx);
       if (ask) return { score: 1.6, args: { color: frame.color, colorWord: frame.colorWord }, ask: { ...ask, slot: 'ids' } };
       // (“set the shortest green to 20”: the colour word is part of a control's name, and no object is meant)
-      if (!t.ids.length && frame.colorWord && ctx.K.labelsSaidIn?.(frame.text).some(x => x.n >= 2 && x.phrase.split(' ').includes(String(frame.colorWord).toLowerCase()))) return null;
+      // (… and with “to 20” after it the number is that control's value, whatever “the shortest” picked)
+      if ((!t.ids.length || frame.values.some(v => v.mode === 'to' && !v.unit)) && frame.colorWord && ctx.K.labelsSaidIn?.(frame.text).some(x => x.n >= 2 && x.phrase.split(' ').includes(String(frame.colorWord).toLowerCase()))) return null;
       if (!t.ids.length) { const th = thingNamed(frame); return { score: th ? 1.15 : 0.45, args: { color: frame.color, ids: [], missing: th ? frame.target.text : undefined }, why: th ? `No object matches “${frame.target.text}”.` : 'No object named or selected.' }; }
       return { score: (frame.act === 'paint' ? 1.7 : 1.35) + (t.how === 'name' ? 0.15 : 0), args: { ids: t.ids, targetLabel: t.label, color: frame.color, colorWord: frame.colorWord }, why: `Paint ${t.label} ${frame.colorWord || frame.color}.` };
     },

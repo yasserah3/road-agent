@@ -204,6 +204,15 @@ export const systemSkills = [
       } else if (ctl.kind === 'text') {
         if (frame.name || frame.quote || frame.toText) args.value = frame.quote || frame.name || frame.toText; else score -= 0.4;
       }
+      // a control said by its whole name with what it is (“press the create camera button”, “turn on the sharp when
+      // still switch”), or by a name of three words or more that it can take (“turn on the render when still”, “set
+      // the dash saudi 2 to 9.2”): the person points at that control, so another skill sharing a word gives way
+      {
+        const x = K.labelsSaidIn(frame.text).find(y => y.ctl === ctl), tt = ' ' + phraseOf(frame.text) + ' ';
+        const marked = x && / (button|switch|checkbox|toggle|slider|tab|setting) /.test(tt.slice(tt.indexOf(' ' + x.phrase + ' ') + x.phrase.length + 1, tt.indexOf(' ' + x.phrase + ' ') + x.phrase.length + 12));
+        const takes = ctl.kind === 'button' || ctl.kind === 'tab' ? false : args.value !== undefined;
+        if (x && x.n >= 2 && (marked && (args.press || args.value !== undefined) || x.n >= 3 && takes)) score = Math.max(score, 2.3);
+      }
       return { score, args, why: `Best control: “${ctl.label}” (${K.where(ctl)}), match ${top.score.toFixed(2)}${res[1] ? `; next “${res[1].ctl.label}” ${res[1].score.toFixed(2)}` : ''}.` };
     },
     async run(args, ctx) {
@@ -445,10 +454,29 @@ export const systemSkills = [
       const mDist = t.match(/\bhow\s+(?:far|close)(?:\s+apart)?\s+(?:is|are)\s+(.+?)\s+(?:from|to|and)\s+(.+?)\s*\??$/i)
         || t.match(/\bdistance\s+(?:between|from)\s+(.+?)\s+(?:and|to)\s+(.+?)\s*\??$/i);
       if (mDist) return { score: 1.85, args: { mode: 'distance', a: mDist[1].trim(), b: mDist[2].trim() }, sure: true, why: 'Measure distance.' };
-      const mCol = t.match(/\bwhat\s+colou?rs?\s+(?:is|are)\s+(.+?)\s*\??$/i);
+      // (“what is the height of the tower?”, “what are the dimensions of the garage?”)
+      const mSizeOf = t.match(/^(?:what|tell me)\s+(?:is|are|was)\s+the\s+(height|width|length|depth|size|dimensions?|measurements?)\s+of\s+(.+?)\s*\??$/i);
+      if (mSizeOf) {
+        const w = mSizeOf[1].toLowerCase(), dim = { height: 'tall', width: 'wide', length: 'long', depth: 'deep' }[w] || 'big';
+        return { score: 1.85, args: { mode: 'size', dim, target: mSizeOf[2].trim() }, sure: true, why: `Measure ${w}.` };
+      }
+      // (“how far away is the tower?”: from where the camera is)
+      const mAway = t.match(/^how\s+far(?:\s+away)?\s+(?:is|are)\s+(.+?)(?:\s+(?:away|from\s+(?:me|here|the\s+camera|the\s+view)))?\s*\??$/i);
+      if (mAway && !/\s(?:from|to|and)\s/i.test(mAway[1])) return { score: 1.85, args: { mode: 'away', target: mAway[1].trim() }, sure: true, why: 'Measure distance from the camera.' };
+      const mCol = t.match(/\bwhat\s+colou?rs?\s+(?:is|are)\s+(.+?)\s*\??$/i) || t.match(/^what\s+(?:is|are)\s+the\s+colou?rs?\s+of\s+(.+?)\s*\??$/i);
       if (mCol) return { score: 1.85, args: { mode: 'color', target: mCol[1].trim() }, sure: true, why: 'Read colour.' };
       if (frame.target?.near && /\b(which|what)\b/i.test(t)) {
         return { score: 1.85, args: { mode: 'near', np: frame.target }, sure: true, why: 'Find nearby objects.' };
+      }
+      // (“what is near the tower?”, “what is next to the house?”: any object near it)
+      const mNearQ = t.match(/^(?:what|which\s+objects?|which\s+things?|what\s+objects?)\s+(?:is|are)\s+(near(?:\s+to)?|close\s+to|next\s+to|beside|by)\s+(.+?)\s*\??$/i);
+      if (mNearQ) {
+        const ref = frame.target?.near?.np || frame.object2 || frame.target;
+        if (ref?.words?.length) return { score: 1.85, args: { mode: 'near', np: { words: ['object'], raw: ['objects'], all: true, near: { np: ref, rel: /^(next|beside|by)/i.test(mNearQ[1]) ? 'beside' : 'near', dist: null } } }, sure: true, why: 'Find nearby objects.' };
+      }
+      // (“is it day or night?”: which one it is)
+      if (/^is\s+it\s+(?:day|night|dawn|morning|evening|golden\s+hour)(?:\s*,)?\s+or\s+(?:day|night|dawn|morning|evening|golden\s+hour)\s*\??$/i.test(t)) {
+        return { score: 1.85, args: { mode: 'time' }, sure: true, why: 'Say the time of day.' };
       }
       const sup = frame.target?.superlative || frame.superlative;
       if (sup && /\b(which|what)\b/i.test(t)) {
@@ -495,6 +523,17 @@ export const systemSkills = [
           answer: true,
           focus: [la[0].id, lb[0].id],
         };
+      }
+      if (args.mode === 'time') {
+        return { text: `It is ${document.querySelector('[data-time3d][aria-pressed="true"]')?.textContent?.trim() || 'day'} in the scene now.`, answer: true };
+      }
+      if (args.mode === 'away') {
+        const ls = findLayers(args.target, ctx, { includeHidden: true });
+        if (!ls.length) return { text: `I could not find “${args.target}”.`, answer: true };
+        const b = ctx.K.boxOf(ls[0].id), cam = window.rta3DView?.camera;
+        if (!b || !cam || !ctx.THREE) return { text: 'I could not read where it is yet.', answer: true };
+        const p = b.clampPoint(cam.position, new ctx.THREE.Vector3()), d = p.distanceTo(cam.position);
+        return { text: d <= 0.01 ? `The camera is inside ${ls[0].name}.` : `${ls[0].name} is ${fmt(d, 2)} m from the camera (to its nearest side; ${fmt(b.getCenter(new ctx.THREE.Vector3()).distanceTo(cam.position), 2)} m to its centre).`, answer: true, focus: [ls[0].id] };
       }
       if (args.mode === 'color') {
         const ls = findLayers(args.target, ctx, { includeHidden: true });
@@ -919,7 +958,7 @@ export const systemSkills = [
   {
     id: 'chat.undo', name: 'Undo', cat: 'chat', acts: ['undo', 'revert', 'go', 'take', 'back'],
     summary: 'Undoes what the agent did last in this chat (each step can also be undone from its card).',
-    match(frame) { return frame.act === 'undo' || /^(undo|revert)\b|^(go back|take (it|that|this) back|put (it|that) back)( (one|a|the last) (step|change))?( please)?\s*[.!]?$/i.test(frame.text) ? { score: 1.8, args: { n: frame.values[0]?.num || (frame.target?.raw || []).map(Number).find(x => Number.isInteger(x) && x > 0) || 1 }, sure: true } : null; },
+    match(frame) { return frame.act === 'undo' || /^(undo|revert)\b|^(go back|take (it|that|this) back|put (it|that) back)( (one|a|the last) (step|change))?( please)?\s*[.!]?$/i.test(frame.text) ? { score: 1.8, args: { n: frame.values[0]?.num || (frame.target?.raw || []).map(Number).find(x => Number.isInteger(x) && x > 0) || (/^(step|change|thing|action|edit)s?$/.test(frame.target?.words?.[0] || '') && Number.isInteger(frame.target.count) && frame.target.count > 0 ? frame.target.count : 0) || 1 }, sure: true } : null; },
     remember: false,
     async run(args, ctx) { const n = await ctx.undoLast(Math.max(1, Math.min(20, args.n || 1))); return { text: n ? `Undid ${plural(n, 'step')}.` : 'There is nothing of mine to undo.' }; },
   },

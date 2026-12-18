@@ -27,6 +27,18 @@ export function getDraftMap() {
 
 const hasRx = (text, rx) => rx.test(String(text || ''));
 const lower = s => String(s || '').toLowerCase();
+// the Video Editor's own words: without one of them (or a video just made, the conversation's subject), “add grain”,
+// “make the house glow”, “make the view faster”, “remove the vignette” are about the scene, the view or a picture
+const VIDEO_WORDS = /\b(videos?|clips?|timeline|footage|reel|movie|montage|trailer|video\s+edit(?:or)?|editor|lut|grade|grading|transitions?|cross[- ]?dissolve|dissolve|crossfade|dip to black|fade to black|slide wipe|zoom cut|title|lower[- ]third|slow[- ]?mo|slow motion|time[- ]?lapse|speed ramp|playback)\b/;
+const videoMeant = (frame, ctx) => VIDEO_WORDS.test(lower(frame.text)) || !!ctx?.memory?.own?.pendingVideo || ctx?.memory?.subject?.kind === 'video';
+// a control said by its whole name (“press the mute audio track button”, “set the lut / look preset to archviz warm”):
+// the settings skill sets that control, as the feature skills let it (features.js controlSaid / yieldsTo)
+const CONTROL_ACTS = ['enable', 'disable', 'toggle', 'switch', 'set', 'turn', 'start', 'stop', 'press', 'change', 'apply', 'use', 'make', 'click', 'open', 'close'];
+function controlNamed(frame, ctx) {
+  const x = ctx?.K?.labelsSaidIn?.(frame.text)?.[0];
+  if (!x || !(x.n >= 3 || x.n >= 2 && /\b(button|switch|checkbox|toggle|slider|tab|setting|option|field|box)\b/.test(lower(frame.text)))) return false;
+  return CONTROL_ACTS.includes(frame.act) || frame.kind === 'question';
+}
 const cleanNum = (m, def = null) => (m ? Number(m) : def);
 
 const studioOf = ctx => ctx?.mockStudio || (typeof window !== 'undefined' ? window.rtaRenderStudio : null);
@@ -2159,10 +2171,11 @@ export const cinemaVideoSkills = [
       { name: 'speed', type: 'number', label: 'Speed multiplier', def: 1.5, min: 0.2, max: 8, step: 0.1 },
       { name: 'speedCurve', type: 'choice', options: ['', 'heroSlowMo'], def: '', label: 'Speed curve' },
     ],
-    match(frame) {
+    match(frame, ctx) {
       const t = lower(frame.text);
       if (!/\b(speed|slow[- ]?mo|slow motion|timelapse|time[- ]?lapse|faster|slower|playback rate|speed ramp)\b/.test(t)) return null;
       if (/\b(viewport|walk|fps|3d view)\b/.test(t) && !/\b(video|clip|timeline|playback|it)\b/.test(t)) return null;
+      if (!videoMeant(frame, ctx) || controlNamed(frame, ctx)) return null;
       const multM = /\b(\d+(?:\.\d+)?)\s*x\b/.exec(t) || /\bto\s+(\d+(?:\.\d+)?)\b/.exec(t);
       let speed = multM ? Number(multM[1]) : null;
       if (!speed) speed = /\b(slow[- ]?mo|slow motion|slower|half)\b/.test(t) ? 0.5 : /\b(timelapse|2x)\b/.test(t) ? 2.0 : 1.5;
@@ -2196,6 +2209,7 @@ export const cinemaVideoSkills = [
       const hasPendingVideo = !!ctx?.memory?.own?.pendingVideo || ctx?.memory?.subject?.kind === 'video';
       const mentionsVideoOrGrade = /\b(video|clip|timeline|footage|lut|grade|grading|lift|gamma|gain|teal\s*(?:&|and)?\s*orange|kodak)\b/.test(t);
       if (!mentionsVideoOrGrade && !hasPendingVideo) return null;
+      if (controlNamed(frame, ctx)) return null;
       const lut = parseColorLook(frame.text);
       const delta = {};
       if (/\b(warmer|warm up)\b/.test(t) && !lut) delta.temp = 12;
@@ -2240,9 +2254,10 @@ export const cinemaVideoSkills = [
       { name: 'subtitle', type: 'text', def: 'Architectural Showcase', label: 'Subtitle' },
       { name: 'transition', type: 'choice', options: ['', 'fx_dissolve', 'fx_dipblack', 'fx_slide', 'fx_zoom'], def: 'fx_dissolve', label: 'Transition' },
     ],
-    match(frame) {
+    match(frame, ctx) {
       const t = lower(frame.text);
       if (/\b(render|photo|screenshot|still|image)\b/.test(t)) return null;
+      if (!videoMeant(frame, ctx) || controlNamed(frame, ctx)) return null;
       const fxHits = [];
       if (/\bvignette\b/.test(t)) fxHits.push({ id: 'fx_vignette', name: 'Cinema Vignette' });
       if (/\bgrain\b/.test(t)) fxHits.push({ id: 'fx_grain', name: 'Film Grain' });
@@ -2333,9 +2348,10 @@ export const cinemaVideoSkills = [
       { name: 'muted', type: 'bool', def: false, label: 'Mute' },
       { name: 'eq', type: 'bool', def: false, label: 'Broadcast EQ' },
     ],
-    match(frame) {
+    match(frame, ctx) {
       const t = lower(frame.text);
       if (!/\b(audio|sound|volume|mute|unmute|eq|reverb|fade in|fade out|fairlight)\b/.test(t)) return null;
+      if (controlNamed(frame, ctx)) return null;
       const volM = /\b(\d{1,3})\s*%?\b/.exec(t);
       const muted = /\bunmute\b/.test(t) || frame.act === 'unmute' ? false : (/\bmute\b/.test(t) || frame.act === 'mute' ? true : undefined);
       const fade = /\bfade\b/.test(t) ? 0.8 : undefined;
