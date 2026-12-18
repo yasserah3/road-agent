@@ -28,7 +28,8 @@ function cleanSpaces(s) {
 }
 
 function splitElse(body) {
-  const m = body.match(/\b(?:otherwise|or\s+else|else|if\s+not)\b\s*,?\s*/i);
+  // (not “anything else”, “someone else”, “what else”)
+  const m = body.match(/\b(?:otherwise|or\s+else|(?<!\b(?:any|some|no|every)(?:thing|one|body|where)\s+|\bwhat\s+)else|if\s+not)\b\s*,?\s*/i);
   if (!m) return { then: cleanSpaces(body), elsePart: null };
   return {
     then: cleanSpaces(body.slice(0, m.index)),
@@ -59,6 +60,37 @@ function splitNoComma(rest) {
   return null;
 }
 
+// condition, then-part and else-part of what follows “if” (the else part is taken off first, so a comma before
+// “otherwise” does not end the condition: “if the house is red make it blue, otherwise make it green”)
+function condParts(body) {
+  const es = splitElse(body);
+  if (es.elsePart) {
+    const p = splitNoComma(es.then);
+    if (p && p[1]) return { cond: p[0], then: p[1], elsePart: es.elsePart };
+    // nothing to do when it holds, only otherwise: “if it is night, otherwise make it night”
+    if (es.then) return { cond: es.then, then: '', elsePart: es.elsePart };
+  }
+  const p = splitNoComma(body);
+  if (!p) return null;
+  const { then, elsePart } = splitElse(p[1]);
+  return then ? { cond: p[0], then, elsePart } : null;
+}
+
+// “if the sun is on, turn it off”: “it” is the sun (or the lamps, the fps counter …), which is no scene object,
+// so a plain switch on a pronoun is said with its name. Objects are left to the plan (it takes the condition's objects).
+const COND_THINGS = /\b((?:the\s+)?(?:sun(?:light)?|street\s*(?:lamps?|lights?)|lamps|fps\s+(?:counter|meter|overlay)|frame\s+cost\s+view|frame\s*rate\s+counter|heat\s*map|meshlets|walk\s+simulation))\s+(?:is|are)\b/gi;
+function subjectFor(cond, part) {
+  if (!part) return part;
+  const ms = [...String(cond || '').matchAll(COND_THINGS)];
+  if (!ms.length) return part;
+  let noun = ms[ms.length - 1][1].trim();
+  if (!/^the\s/i.test(noun)) noun = 'the ' + noun;
+  const rx = /^((?:turn|switch|put)\s+)(it|them)(\s+(?:on|off|back\s+on|back\s+off))$|^((?:turn|switch)\s+(?:on|off)\s+|enable\s+|disable\s+|hide\s+|show\s+)(it|them)$/i;
+  const m = part.match(rx);
+  if (!m) return part;
+  return m[1] ? m[1] + noun + m[3] : m[4] + noun;
+}
+
 export function splitCondition(text) {
   let s = String(text || '').trim().replace(/\s*[.]+\s*$/, '').trim();
   if (!s) return null;
@@ -68,7 +100,7 @@ export function splitCondition(text) {
   if (!withoutPolite) return null;
 
   // Rewrites: "tell me if / whether X", "check if X", "see if X", "do you know if X" -> "is X?"
-  const mAsk = withoutPolite.match(/^(?:(?:please\s+|can you\s+|could you\s+)?(?:tell me|check|see|find out|do you know))\s+(?:if|whether)\s+(.+?)\??$/i);
+  const mAsk = withoutPolite.match(/^(?:(?:please\s+|can you\s+|could you\s+)?(?:tell me|let me know|inform me|check|see|find out|do you know))\s+(?:if|whether)\s+(.+?)\??$/i);
   if (mAsk) {
     const inner = mAsk[1].trim();
     let q = inner;
@@ -83,7 +115,7 @@ export function splitCondition(text) {
   }
 
   // Strip leading polite/framing words before conditional splitting ("please if ...", "could you if ...", "go ahead and if ...")
-  const condBody = cleanSpaces(withoutPolite.replace(/^(?:(?:please|kindly|just|ok|okay|so|now|go\s+ahead(?:\s+and)?|(?:can|could|would|will)\s+you(?:\s+please)?)\s*,?\s*)+/i, ''));
+  const condBody = cleanSpaces(withoutPolite.replace(/^(?:(?:please|kindly|just|ok|okay|so|now|go\s+ahead(?:\s+and)?|(?:can|could|would|will)\s+you(?:\s+please)?)\b\s*,?\s*)+/i, ''));
   if (!condBody) return null;
 
   // Never split real questions ("when does sun rise?", "tell me when it is night", "what is red?")
@@ -99,15 +131,15 @@ export function splitCondition(text) {
     const pre = cleanSpaces(mPre[1]);
     const kw = mPre[2].toLowerCase();
     const body = mPre[3];
-    const parts = splitNoComma(body);
+    const parts = condParts(body);
     if (parts && pre) {
-      const { then, elsePart } = splitElse(parts[1]);
+      const { then, elsePart } = parts;
       if (then) {
         return {
           pre,
-          cond: { text: parts[0], negate: /^unless$/.test(kw) },
-          then,
-          else: elsePart,
+          cond: { text: parts.cond, negate: /^unless$/.test(kw) },
+          then: subjectFor(parts.cond, then),
+          else: subjectFor(parts.cond, elsePart),
         };
       }
     }
@@ -117,15 +149,15 @@ export function splitCondition(text) {
   const mLead = condBody.match(new RegExp(`^(${KW})\\s+(.+)$`, 'i'));
   if (mLead) {
     const kw = mLead[1].toLowerCase();
-    const parts = splitNoComma(mLead[2]);
+    const parts = condParts(mLead[2]);
     if (parts) {
-      const { then, elsePart } = splitElse(parts[1]);
-      if (then) {
+      const { then, elsePart } = parts;
+      if (then || elsePart) {
         return {
           pre: null,
-          cond: { text: parts[0], negate: /^unless$/.test(kw) },
-          then,
-          else: elsePart,
+          cond: { text: parts.cond, negate: /^unless$/.test(kw) },
+          then: subjectFor(parts.cond, then),
+          else: subjectFor(parts.cond, elsePart),
         };
       }
     }
@@ -138,7 +170,9 @@ export function splitCondition(text) {
     const kw = mTrail[2].toLowerCase();
     const tail = mTrail[3];
     const { then: condOnly, elsePart } = splitElse(tail);
-    if (preBody && condOnly && !/^\s*(?:to|for)\b/i.test(condOnly)) {
+    // (“turn on the render when still”: “when still” is part of a control's name; a condition reads as one)
+    const clauseLike = /\b(is|are|was|were|be|been|has|have|had|gets?|becomes?|turns?|does|do|did|can|could|will|would|i|you|we|they|it's|there's|selected|visible|hidden|night|day|dark|dawn|dusk|morning|evening|sunset|sunrise|noon|golden|ready|done|finished|not|no)\b/i.test(condOnly);
+    if (preBody && condOnly && clauseLike && !/^\s*(?:to|for)\b/i.test(condOnly)) {
       return {
         pre: null,
         cond: { text: condOnly, negate: /^unless$/.test(kw) },
@@ -275,9 +309,12 @@ function parseLengthNum(numStr, unitStr) {
 // ================================================================== read & check statements
 function normCond(s) {
   return String(s || '')
+    .replace(/[\u2018\u2019]/g, "'")   // (“it’s night”: a typed curly apostrophe)
     .trim()
-    .replace(/^(?:(?:please|kindly|just|ok|okay|so|now|go\s+ahead(?:\s+and)?|(?:can|could|would|will)\s+you(?:\s+(?:please|tell\s+me))?|tell\s+me)\s*,?\s*)+/i, '')
+    .replace(/^(?:(?:please|kindly|just|ok|okay|so|now|go\s+ahead(?:\s+and)?|(?:can|could|would|will)\s+you(?:\s+(?:please|tell\s+me))?|tell\s+me)\b\s*,?\s*)+/i, '')
     .replace(/[?!.]+$/g, '')
+    // (“is it night yet?”, “is the fog on right now?”: the time words add nothing to check)
+    .replace(/\s+(?:yet|already|now|right\s+now|at\s+the\s+moment|currently|at\s+present)\s*$/i, '')
     .replace(/\bcan't\b/gi, 'can not')
     .replace(/\bisn't\b/gi, 'is not')
     .replace(/\baren't\b/gi, 'are not')
@@ -399,10 +436,10 @@ export function readStatement(text, ctx) {
   }
 
   // 5. Features: fps, heat, meshlets, walk sim
-  const mFeat = stmt.match(/^(?:the\s+)?(fps(?:\s+meter)?|frame\s*rate|heat(?:\s*map)?|fps\s+heat|meshlets?|nanite|walk(?:\s+sim(?:ulation)?)?|first\s*person|fps\s+walk)\s+(?:is|are)\s+(on|off|enabled|disabled|active|running)$/i);
+  const mFeat = stmt.match(/^(?:the\s+)?(fps(?:\s+(?:meter|counter|overlay|display))?|frame\s*rate(?:\s+counter)?|frame\s+cost(?:\s+view)?|heat(?:\s*map)?|fps\s+heat|meshlets?|nanite|walk(?:\s+sim(?:ulation)?)?|first\s*person|fps\s+walk)\s+(?:is|are)\s+(on|off|enabled|disabled|active|running)$/i);
   if (mFeat) {
     const fw = mFeat[1].toLowerCase();
-    const feat = /meshlet|nanite/.test(fw) ? 'meshlets' : /heat/.test(fw) ? 'heat' : /walk|first|person/.test(fw) ? 'walk' : 'fps';
+    const feat = /meshlet|nanite/.test(fw) ? 'meshlets' : /heat|cost/.test(fw) ? 'heat' : /walk|first|person/.test(fw) ? 'walk' : 'fps';
     const wantOn = !/^(off|disabled)$/i.test(mFeat[2]);
     return wrap({ kind: 'feature', feat, wantOn, text: s });
   }
@@ -415,6 +452,20 @@ export function readStatement(text, ctx) {
     const state = /^(visible|shown)$/.test(stWord) ? 'visible' : /^(hidden|invisible)$/.test(stWord) ? 'hidden' : stWord === 'selected' ? 'selected' : 'deleted';
     if (findLayers(target, ctx, { includeHidden: true }).length || state === 'deleted' || /^(it|them|this|that)$/i.test(target)) {
       return wrap({ kind: 'objState', target, state, text: s });
+    }
+  }
+
+  // 7a. Size against a number said with the measure after it: "the garage is over 5 m wide", "the tower is at least 10 m tall"
+  const mSzNum = stmt.match(/^(.+?)\s+(?:is|are)\s+(over|more\s+than|above|greater\s+than|at\s+least|under|less\s+than|below|at\s+most|no\s+more\s+than)\s+([-+]?\d+(?:[.,]\d+)?)\s*([a-z]*)\s+(tall|high|wide|long|deep|big|large|across)$/i);
+  if (mSzNum) {
+    const left = mSzNum[1].trim(), rel = mSzNum[2].toLowerCase().replace(/\s+/g, ' ');
+    const unit = L.UNITS[(mSzNum[4] || 'm').toLowerCase()];
+    if ((!mSzNum[4] || (unit && unit[0] === 'length')) && (findLayers(left, ctx, { includeHidden: true }).length || /^(it|them|this|that)$/i.test(left))) {
+      const w = mSzNum[5].toLowerCase();
+      const dim = /^(tall|high)$/.test(w) ? 'height' : w === 'wide' ? 'width' : /^(long|deep)$/.test(w) ? 'depth' : 'size';
+      const dir = /^(under|less than|below|at most|no more than)$/.test(rel) ? -1 : 1;
+      const val = parseLengthNum(mSzNum[3].replace(',', '.'), mSzNum[4] || 'm');
+      if (val != null) return wrap({ kind: 'objSizeNum', target: left, dim, dir, eqOk: /^(at least|at most|no more than)$/.test(rel), val, rawRight: mSzNum[3] + (mSzNum[4] ? ' ' + mSzNum[4] : ''), text: s });
     }
   }
 
@@ -554,7 +605,7 @@ export function checkStatement(st, ctx) {
   if (st.kind === 'feature') {
     let on = false, label = st.feat;
     if (st.feat === 'fps') { on = !!document.querySelector('#view3d .rta-fps'); label = 'FPS meter'; }
-    else if (st.feat === 'heat') { on = !!window.rta3DHeat?.on; label = 'FPS heat map'; }
+    else if (st.feat === 'heat') { on = !!window.rta3DHeat?.on; label = 'Frame cost view'; }
     else if (st.feat === 'meshlets') { on = !!window.rtaMeshletController?.getSettings?.()?.enabled; label = 'Meshlets'; }
     else if (st.feat === 'walk') { on = !!document.body?.hasAttribute?.('data-rta-play'); label = 'Walk simulation'; }
     return { known: true, value: st.wantOn ? on : !on, says: `${label} is ${on ? 'on' : 'off'}`, ids: [] };

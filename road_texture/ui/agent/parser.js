@@ -68,7 +68,7 @@ export function plainEnglish(text) {
     const parseNum = w => /^\d+$/.test(w) ? +w : CW_NUM[w.toLowerCase()];
     const minRx = '((?:half|quarter|five|ten|fifteen|twenty(?:[-\\s]five)?|[1-5]?\\d)(?:\\s+minutes?)?)';
     const hrRx = '(midnight|noon|twelve|eleven|ten|nine|eight|seven|six|five|four|three|two|one|1[0-2]|0?[1-9]|2[0-3])';
-    const clockRx = new RegExp(`\\b${minRx}\\s+(past|to)\\s+${hrRx}(?:\\s*(am|pm|a\\.m\\.|p\\.m\\.))?(?:\\s+(?:in\\s+the\\s+)?(morning|afternoon|evening|night))?\\b`, 'gi');
+    const clockRx = new RegExp(`\\b${minRx}\\s+(past|to)\\s+${hrRx}(?![.,]\\d)(?:\\s*(am|pm|a\\.m\\.|p\\.m\\.))?(?:\\s+(?:in\\s+the\\s+)?(morning|afternoon|evening|night))?\\b`, 'gi');
     sub(clockRx, (m, minS, dir, hrS, ap, tod, off, all) => {
       const mc = minS.replace(/\s+minutes?$/i, '').trim().toLowerCase();
       const mins = mc === 'half' ? 30 : mc === 'quarter' ? 15 : parseNum(mc);
@@ -79,6 +79,8 @@ export function plainEnglish(text) {
         if (/\bfrom\s*$/i.test(all.slice(0, off))) return m;
         const looksTime = /\b(time|hour|clock|sun|sunlight|light|lighting|at|around|about|until|till|by|be|set|morning|afternoon|evening|night|day)\b/i.test(all) || ap || tod || !/^\d+$/.test(hrS);
         if (!looksTime) return m;
+        // (“set the dash 2 to 9”: two plain numbers are a value, not “2 minutes to 9”, unless the clock is named)
+        if (/^\d+$/.test(mc) && /^\d+$/.test(hrS) && !ap && !tod && !/\b(time|hour|clock|sun|sunlight|o'?clock)\b/i.test(all)) return m;
       }
       const hasAp = ap || tod;
       const wantPm = ap ? /^p/i.test(ap) : tod && /^(afternoon|evening|night)$/i.test(tod);
@@ -114,7 +116,7 @@ export function plainEnglish(text) {
 // Stage 1: strip outer polite framing before conditional splitting while keeping "tell me / see if|whether ..." intact
 export function stripPoliteLead(text) {
   let s = String(text || '').trim();
-  s = s.replace(/^\s*(?:(?:please|kindly|just|ok|okay|so|now)\s*,?\s*)+(?=\S)/i, '');
+  s = s.replace(/^\s*(?:(?:please|kindly|just|ok|okay|so|now)\b\s*,?\s*)+(?=\S)/i, '');   // (whole words: not “sort”, “nowhere”, “justify”)
   s = s.replace(/^\s*(?:(?:please|(?:can|could|would)\s+you)\s+(?:please\s+)?)?go\s+ahead\s+(?:and\s+)?/i, '');
   s = s.replace(/^\s*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?!(?:tell\s+me|see)\s+(?:if|whether)\b)/i, '');
   return s.trim() || String(text || '').trim();
@@ -473,7 +475,8 @@ function readSlots(toks, start, f, ctx) {
       if (c) { f.comparatives.push({ act: 'adjust', dir: w === 'more' ? 1 : -1, concept: c, word: w + ' ' + toks[i + 1].w }); f.concepts.push(c); f.trace.push(`“${w} ${toks[i + 1].w}”: ${c} ${w === 'more' ? 'up' : 'down'}.`); i++; continue; }
     }
     // factors ("twice", "half", "double")
-    if (L.FACTORS[w] != null) {
+    // (“the third object”, “every third tree”: an ordinal, not a factor of a third)
+    if (L.FACTORS[w] != null && !(w === 'third' && /^(the|every|each|this|that|my|our)$/.test(toks[i - 1]?.w || ''))) {
       const v = L.FACTORS[w];
       if (w === 'half' && toks[i + 1]?.w === 'a' && L.UNITS[toks[i + 2]?.w]) { f.value = { num: 0.5 * L.UNITS[toks[i + 2].w][1], unit: L.UNITS[toks[i + 2].w][0], raw: 'half a ' + toks[i + 2].w }; f.values.push(f.value); i += 2; continue; }
       if (w === 'third' && toks[i - 1]?.kind === 'num') { continue; }
@@ -659,6 +662,13 @@ function readSlots(toks, start, f, ctx) {
     }
     else { f.object2 = second.np; f.relation = second.rel || f.relation || (second.withWord ? 'with' : null); f.trace.push(`The second thing (${f.relation || 'with'}): ${describeNP(second.np)}.`); }
   }
+  // “the object closest to the tower”, “the tree farthest from the house”: nearest to that thing, not to the camera
+  if (f.target?.superlative?.key === 'distance' && f.object2 && !PLACE_ACTS.has(f.act) && f.target !== f.object2) {
+    f.target.superlative = { ...f.target.superlative, from: f.object2 };
+    f.superlative = f.target.superlative;
+    f.trace.push(`${f.target.superlative.word} to: ${describeNP(f.object2)}.`);
+    f.object2 = null; f.relation = null;
+  }
   if (!f.value && f.values.length) f.value = f.values[0];
 }
 
@@ -802,7 +812,7 @@ function refineAct(f) {
   const a = f.act;
   if (a === 'make' || a === 'change' || a === 'set' || a === 'apply' || a === 'turn' || a === 'switch') {
     if (f.time && namesNotLight(f)) { f.trace.push(`“${f.time.word}” is the value for ${describeNP(f.target)}, not the time of day.`); }
-    else if (f.time && (a !== 'set' || !f.target || f.concepts.includes('time') || f.concepts.includes('light') || f.concepts.includes('sun') || f.lookLike)) { f.altActs = [a]; f.act = 'time'; f.trace.push('… so it changes the time of day.'); return; }
+    else if ((f.time || (f.hour != null && f.target)) && (a !== 'set' || !f.target || f.concepts.includes('time') || f.concepts.includes('light') || f.concepts.includes('sun') || f.lookLike)) { f.altActs = [a]; f.act = 'time'; f.trace.push('… so it changes the time of day.'); return; }
     if (a === 'make' && f.count && (f.words.some(w => ['copy', 'duplicate', 'clone', 'instance'].includes(w)) || /^(cop|dup|clon|inst)/.test(f.countNoun || ''))) { f.act = /^inst/.test(f.countNoun || '') ? 'instance' : 'duplicate'; return; }
     if (a === 'make' && f.factor && f.target) { f.act = 'scale'; f.trace.push('… a factor, so it scales.'); return; }
     if (a === 'make' && f.comparatives.length) { f.act = f.comparatives[0].act; f.trace.push(`… “make … ${f.comparatives[0].word}” → ${f.act}.`); return; }

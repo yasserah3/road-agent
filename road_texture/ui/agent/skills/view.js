@@ -69,7 +69,7 @@ export const viewSkills = [
       // not the time of day (“make the render golden”, “change the look node to golden”, “make the house golden”)
       const sn = ctx ? senseOf(frame, ctx) : { sense: null };
       const elsewhere = sn.sense === 'render' || sn.sense === 'node' || sn.sense === 'view' || sn.sense === 'objects' && /\b(golden|gold|amber)\b/i.test(frame.text);
-      if (frame.hour != null) { const s = sunForHour(frame.hour); return { score: sn.sense === 'node' ? 0.5 : 1.6, args: s, why: `${Math.floor(frame.hour)}:${String(Math.round((frame.hour % 1) * 60)).padStart(2, '0')} → ${s.preset}, sun ${s.elev}° high from ${s.azim}°.`, sure: sn.sense !== 'node' }; }
+      if (frame.hour != null) { const s = sunForHour(frame.hour); return { score: sn.sense === 'node' ? 0.5 : frame.act === 'time' && /\b(sun|time|light|sky|clock)\b/.test(frame.target?.text || '') ? 1.95 : 1.6, args: s, why: `${Math.floor(frame.hour)}:${String(Math.round((frame.hour % 1) * 60)).padStart(2, '0')} → ${s.preset}, sun ${s.elev}° high from ${s.azim}°.`, sure: sn.sense !== 'node' }; }
       if (!frame.time) return null;
       const args = { preset: frame.time.preset, elev: frame.time.elev, azim: frame.time.azim, word: frame.time.word };
       if (elsewhere) return { score: 0.55, args, why: `“${frame.time.word}” could be the ${frame.time.preset} light, but ${sn.why ? sn.why.charAt(0).toLowerCase() + sn.why.slice(1) : 'this is about something else.'}` };
@@ -101,6 +101,8 @@ export const viewSkills = [
     match(frame) {
       const sun = frame.concepts.includes('sun') || /\bsun(light|shine)?\b/.test(frame.text);
       if (!sun) return null;
+      // (“set the sun to quarter past seven”: an hour is the time of day, which places the sun)
+      if (frame.hour != null && frame.act === 'time') return null;
       const args = {};
       const pct = frame.values.find(v => v.unit === '%' || !v.unit && v.num <= 200);
       const ang = frame.values.find(v => v.unit === 'angle');
@@ -206,12 +208,14 @@ export const viewSkills = [
     params: [{ name: 'mode', type: 'choice', options: ['sky', 'clear', 'haze', 'dust', 'fog', 'dense'], def: 'haze', label: 'Weather' }, { name: 'density', type: 'number', label: 'Density', min: 0, max: 200 }],
     match(frame) {
       const t = frame.text;
-      const mode = /\bdense fog|thick fog|heavy fog\b/.test(t) ? 'dense' : /\bfog|foggy|mist|misty\b/.test(t) ? 'fog' : /\bhaze|hazy\b/.test(t) ? 'haze' : /\bdust|dusty|sand ?storm\b/.test(t) ? 'dust' : /\bclear (?:the |a )?(sky|air|weather)|no fog|no haze|without fog|clean air\b/.test(t) ? 'clear' : null;
+      const mode = /\bdense fog|thick fog|heavy fog\b/.test(t) ? 'dense' : /\bfog|foggy|mist|misty\b/.test(t) ? 'fog' : /\bhaze|hazy\b/.test(t) ? 'haze' : /\bdust|dusty|sand ?storm\b/.test(t) ? 'dust' : /\bclear (?:the |a )?(sky|skies|air|weather)|\b(sky|air|weather) (?:is |to be |to |look )?clear\b|no fog|no haze|without fog|clean air\b/.test(t) ? 'clear' : null;
+      // (“make the sky clear”: the weather, not the Clear button of the Generate tab)
+      const skyClear = mode === 'clear' && /\b(sky|skies|air|weather)\b/.test(t);
       if (!mode && !frame.concepts.includes('fog')) return null;
       const off = ['disable', 'remove', 'clear', 'delete'].includes(frame.act) || frame.onoff === false;
       // (“clear the sky”: no haze; “clear the selection” is not the weather)
       const v = frame.values.find(x => !x.unit || x.unit === '%');
-      return { score: 1.5, args: { mode: off ? 'clear' : mode || 'haze', density: v ? v.num : undefined, factor: ['increase', 'decrease'].includes(frame.act) ? changeOf(frame).factor : undefined }, sure: true };
+      return { score: skyClear ? 2.2 : 1.5, args: { mode: off ? 'clear' : mode || 'haze', density: v ? v.num : undefined, factor: ['increase', 'decrease'].includes(frame.act) ? changeOf(frame).factor : undefined }, sure: true };
     },
     async run(args) {
       ensure3D();
