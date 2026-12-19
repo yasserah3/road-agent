@@ -48,12 +48,26 @@ if not exist "%SRC%\server.py" (
 echo Replacing the program files...
 robocopy "%SRC%\app" "app" /MIR /NFL /NDL /NJH /NJS /NP >nul
 robocopy "%SRC%\ui" "ui" /MIR /NFL /NDL /NJH /NJS /NP >nul
+if exist "%SRC%\tools" robocopy "%SRC%\tools" "tools" /E /XD node_modules /NFL /NDL /NJH /NJS /NP >nul
 copy /y "%SRC%\server.py" . >nul
 copy /y "%SRC%\requirements.txt" . >nul
 copy /y "%SRC%\README.md" . >nul
 
 echo Installing any new packages...
 python -m pip install -r requirements.txt --quiet
+
+if exist "tools\model_agent\package.json" (
+  where npm >nul 2>nul
+  if errorlevel 1 (
+    echo Model tools: Node.js was not found, so the Sculta engine was not installed.
+    echo Install Node.js from nodejs.org, then press "Install tools" in the Agent window.
+  ) else (
+    echo Installing the model tools ^(Sculta engine and texture canvas^)...
+    pushd "tools\model_agent"
+    call npm install --no-audit --no-fund
+    popd
+  )
+)
 
 rmdir /s /q "%TMPDIR%"
 echo.
