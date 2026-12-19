@@ -44,12 +44,12 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request
 
-PROVIDERS = ("none", "a1111", "comfyui", "openai", "stability")
-KEY_NAMES = ("openai", "stability")
+PROVIDERS = ("none", "a1111", "comfyui", "openai", "stability", "custom")
+KEY_NAMES = ("openai", "stability", "custom")
 DEFAULTS = {
     "provider": "none",
-    "urls": {"a1111": "http://127.0.0.1:7860", "comfyui": "http://127.0.0.1:8188"},
-    "models": {"openai": "gpt-image-1", "stability": "core", "comfyui_checkpoint": "", "a1111_controlnet": "", "a1111_checkpoint": ""},
+    "urls": {"a1111": "http://127.0.0.1:7860", "comfyui": "http://127.0.0.1:8188", "custom": ""},
+    "models": {"openai": "gpt-image-1", "stability": "core", "custom": "", "comfyui_checkpoint": "", "a1111_controlnet": "", "a1111_checkpoint": ""},
     "options": {"steps": 28, "cfg": 6.5, "sampler": "DPM++ 2M", "scheduler": "karras", "strength": 0.45, "guide_strength": 0.7, "timeout": 300},
     "workflows": {"comfyui_image": "", "comfyui_video": ""},
 }
@@ -156,6 +156,8 @@ def ready(s: dict, keys: dict) -> bool:
     p = s.get("provider")
     if p in ("a1111", "comfyui"):
         return bool(s["urls"].get(p))
+    if p == "custom":
+        return "custom" in keys and bool(s["urls"].get("custom"))
     if p in KEY_NAMES:
         return p in keys
     return False
@@ -415,20 +417,21 @@ def comfyui(s: dict, job: dict, workflow: str = "") -> dict:
 OPENAI_SIZES = ((1024, 1024), (1536, 1024), (1024, 1536))
 
 
-def openai(s: dict, job: dict, key: str) -> dict:
+def openai(s: dict, job: dict, key: str, base: str | None = None, model_key: str = "openai") -> dict:
+    base = (base or openai_base()).rstrip("/")
     w, h = min(OPENAI_SIZES, key=lambda wh: abs(wh[0] / wh[1] - job["width"] / job["height"]))
-    model = s["models"].get("openai") or "gpt-image-1"
+    model = s["models"].get(model_key) or "gpt-image-1"
     prompt = job["prompt"] + (f"\nAvoid: {job['negative']}" if job["negative"] else "")
     auth = {"Authorization": "Bearer " + key}
     if job["image"]:
         data, ctype = _multipart({"model": model, "prompt": prompt, "size": f"{w}x{h}", "n": job["count"]}, {"image": ("view.png", job["image"], _mime(job["image"]))})
-        _, _, raw = _http("POST", openai_base() + "/v1/images/edits", data=data, headers={**auth, "Content-Type": ctype}, timeout=job["timeout"])
+        _, _, raw = _http("POST", base + "/v1/images/edits", data=data, headers={**auth, "Content-Type": ctype}, timeout=job["timeout"])
         d = json.loads(raw)
     else:
         body = {"model": model, "prompt": prompt, "size": f"{w}x{h}", "n": job["count"]}
         if model.startswith("dall-e"):
             body["response_format"] = "b64_json"
-        d = _json("POST", openai_base() + "/v1/images/generations", body, headers=auth, timeout=job["timeout"])
+        d = _json("POST", base + "/v1/images/generations", body, headers=auth, timeout=job["timeout"])
     imgs = []
     for item in d.get("data") or []:
         if item.get("b64_json"):
@@ -493,6 +496,11 @@ def check(s: dict, keys: dict, provider: str) -> dict:
             return {"ok": False, "text": "No OpenAI key is saved yet."}
         _json("GET", openai_base() + "/v1/models", headers={"Authorization": "Bearer " + keys["openai"]}, timeout=t)
         return {"ok": True, "text": "OpenAI took the key."}
+    if provider == "custom":
+        if "custom" not in keys or not s["urls"].get("custom"):
+            return {"ok": False, "text": "The custom endpoint needs an address and a key."}
+        _json("GET", s["urls"]["custom"].rstrip("/") + "/v1/models", headers={"Authorization": "Bearer " + keys["custom"]}, timeout=t)
+        return {"ok": True, "text": "The custom endpoint took the key."}
     if provider == "stability":
         if "stability" not in keys:
             return {"ok": False, "text": "No Stability AI key is saved yet."}
@@ -523,7 +531,9 @@ def generate(store: Store, body: dict, video: bool = False) -> dict:
     if provider not in PROVIDERS or provider == "none":
         raise ValueError("No AI provider is set up yet: open the AI settings (say “set up AI”).")
     if provider in KEY_NAMES and provider not in keys:
-        raise ValueError(f"No {'OpenAI' if provider == 'openai' else 'Stability AI'} key is saved: add it in the AI settings window.")
+        raise ValueError(f"No {dict(openai='OpenAI', stability='Stability AI', custom='custom endpoint').get(provider, provider)} key is saved: add it in the AI settings window.")
+    if provider == "custom" and not s["urls"].get("custom"):
+        raise ValueError("The custom endpoint has no address: add it in the AI settings window.")
     job = job_of(s, body)
     if not job["prompt"]:
         raise ValueError("The prompt is empty.")
@@ -538,6 +548,8 @@ def generate(store: Store, body: dict, video: bool = False) -> dict:
         r = comfyui(s, job, s["workflows"].get("comfyui_image") or "")
     elif provider == "openai":
         r = openai(s, job, keys["openai"])
+    elif provider == "custom":
+        r = openai(s, job, keys["custom"], base=s["urls"]["custom"], model_key="custom")
     else:
         r = stability(s, job, keys["stability"])
     if not r["images"]:

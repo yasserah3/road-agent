@@ -10,6 +10,7 @@ import { createBlob, blobAvatar } from './blob.js';
 import { passUrl, PASS_INFO, PASS_ORDER } from './passes.js';
 import { revealControl } from './skills/system.js';
 import { mountTraining } from './training.js';
+import { mountSourceButton } from './model3d.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const api = async (url, opt = {}) => {
@@ -628,6 +629,7 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px'; };
   input.addEventListener('input', () => { grow(); blob.setMood(input.value ? 'listening' : 'idle'); });
   input.addEventListener('blur', () => { if (blob.mood === 'listening') blob.setMood('idle'); });
+  mountSourceButton($('.ag-bar'), input);      // where 3D models come from: the built-in Agent, a 3D API or an image API
   $('.ag-send').onclick = () => { const t = input.value; input.value = ''; grow(); send(t); };
   function suggest() {
     const box = $('.ag-suggest'); box.replaceChildren();

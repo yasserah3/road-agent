@@ -860,4 +860,6 @@ def register(app, root: Path, work: Path):
 
     from app import agent_genai
     agent_genai.register(app, work)
+    from app import agent_model3d
+    agent_model3d.register(app, work)
     return store
