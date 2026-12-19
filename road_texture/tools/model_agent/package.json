@@ -1,0 +1,9 @@
+{
+  "name": "road-texture-agent-model-tools",
+  "private": true,
+  "description": "Tools the built-in model agent runs: the Sculta modeling engine and a canvas for the program's own texture generator.",
+  "dependencies": {
+    "sculta-3d": "0.4.7",
+    "@napi-rs/canvas": "^0.1.0"
+  }
+}

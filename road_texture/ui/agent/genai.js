@@ -14,7 +14,7 @@ export const saveSettings = body => call('/api/agent/genai/settings', body);
 export const test = provider => call('/api/agent/genai/test', provider ? { provider } : {});
 export const generate = job => call('/api/agent/genai/generate', job);
 export const generateVideo = job => call('/api/agent/genai/video', job);
-export const PROVIDER_NAMES = { none: 'Not set up', a1111: 'Automatic1111 / Forge (this PC)', comfyui: 'ComfyUI (this PC)', openai: 'OpenAI images (your key)', stability: 'Stability AI (your key)' };
+export const PROVIDER_NAMES = { none: 'Not set up', a1111: 'Automatic1111 / Forge (this PC)', comfyui: 'ComfyUI (this PC)', openai: 'OpenAI images (your key)', stability: 'Stability AI (your key)', custom: 'Custom endpoint (your key)' };
 export const providerName = p => PROVIDER_NAMES[p] || p;
 
 // ------------------------------------------------------------------ the prompt writer

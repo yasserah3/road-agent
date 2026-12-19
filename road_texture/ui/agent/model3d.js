@@ -1,0 +1,306 @@
+// Where a 3D model made from a sentence comes from (app/agent_model3d.py):
+//   Agent      the program's own builder (recipes -> Sculta -> UVs -> the program's textures): free, offline, a fixed list of objects
+//   3D API     a 3D AI model with your own key: Meshy, Tripo, Rodin, or a custom address; text -> 3D and picture -> 3D
+//   Image API  an image model (the AI picture settings); the picture is turned into 3D when a 3D API is also set up
+// The button next to the message box shows and changes the source. A click on “3D API” or “Image API” opens a window to type
+// the key and choose the model (or type your own model name / address). Keys are typed only there; the page never gets them back.
+import * as G from './genai.js';
+import { importSceneFile } from '../model-upload.js';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+async function call(url, body) {
+  const r = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof d.detail === 'string' ? d.detail : `The server answered ${r.status}.`);
+  return d;
+}
+export const settings = () => call('/api/agent/model3d/settings');
+export const save = body => call('/api/agent/model3d/settings', body);
+export const test = body => call('/api/agent/model3d/test', body);
+export const install = () => call('/api/agent/model3d/install', {});
+
+// the last settings read (skills match sentences without waiting for the server)
+export let cache = null;
+export async function refresh() {
+  cache = await settings();
+  dispatchEvent(new CustomEvent('model-source-changed', { detail: cache }));
+  return cache;
+}
+export const SOURCE_NAMES = { agent: 'Agent', api3d: '3D API', image: 'Image API' };
+export function sourceLabel(s = cache) {
+  if (!s) return 'Agent';
+  if (s.source === 'api3d') return s.provider && s.provider !== 'none' ? `3D API · ${s.names[s.provider] || s.provider}` : '3D API';
+  if (s.source === 'image') return s.image?.provider && s.image.provider !== 'none' ? `Image API · ${G.providerName(s.image.provider).replace(/ \(.*\)/, '')}` : 'Image API';
+  return 'Agent';
+}
+
+// ------------------------------------------------------------------ running a job
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+export async function makeModel(text, { image, source, progress } = {}) {
+  const { id } = await call('/api/agent/model3d/jobs', { text, ...(image ? { image } : {}), ...(source ? { source } : {}) });
+  for (;;) {
+    const j = await call('/api/agent/model3d/jobs/' + id);
+    progress?.(j.message, j.progress);
+    if (j.state === 'done') return j.result;
+    if (j.state === 'error') { const e = new Error(j.message); e.kind = j.kind; throw e; }
+    await sleep(source === 'agent' || cache?.source === 'agent' ? 400 : 1500);
+  }
+}
+
+// put a model file in the scene “Agent models” through the program's own import (every part becomes a layer)
+export async function placeModel(url, name, status = () => {}, size = null) {
+  const blob = await (await fetch(url)).blob();
+  const file = new File([blob], (name || 'model').replace(/[^\w.-]+/g, '_') + '.glb', { type: 'model/gltf-binary' });
+  const get = async u => { const r = await fetch(u); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.detail || `The server answered ${r.status}.`); return d; };
+  const list = await get('/api/imported-scenes');
+  let doc = (list.scenes || []).filter(x => x.name === 'Agent models' && !x.attach).at(-1);
+  if (!doc) { const r = await fetch('/api/imported-scenes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Agent models' }) }); doc = await r.json(); if (!r.ok) throw new Error(doc.detail || 'The scene could not be made.'); }
+  const staged = await importSceneFile(doc.id, file, { role: 'asset', scale: 1 }, status);
+  const fresh = await get('/api/imported-scenes/' + doc.id);
+  const r = await fetch(`/api/imported-scenes/${doc.id}/imports/${staged.id}/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: fresh.revision, groups: staged.groups }) });
+  const applied = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof applied.detail === 'string' ? applied.detail : `The server answered ${r.status}.`);
+  try { await window.rtaSceneAPI?.open(doc.id); } catch { /* the scene is saved; the editor shows it when opened */ }
+  // side by side: the server remembers where the last model ended; every new layer moves by the same amount
+  try {
+    const known = new Set((fresh.layers || []).map(l => l.id));
+    const fresh_ = (applied.layers || []).filter(l => !known.has(l.id));
+    const fp = size ? Math.max(size[0] || 0, size[2] || 0) : 1;
+    const { x } = await call('/api/agent/model3d/placement', { scene: doc.id, footprint: fp });
+    if (x) for (const l of fresh_) await call(`/api/imported-scenes/${doc.id}/layers/${l.id}`, { position: [l.position[0] + x, l.position[1], l.position[2]] });
+  } catch (e) { console.warn('Model placement:', e); }
+  const before = (fresh.layers || []).length, after = (applied.layers || []).length;
+  return { sceneId: doc.id, objects: after && after >= before ? after - before : null, total: after || null };
+}
+
+// ------------------------------------------------------------------ windows
+const CSS = `
+#rtaMSrc { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: rgba(5,8,16,.55); }
+#rtaMSrc .gx { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; background: var(--panel, #111a2e); color: var(--ink, #e2e8f0);
+  border: 1px solid var(--line, #243049); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); font-size: 13px; }
+#rtaMSrc header { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line, #243049); }
+#rtaMSrc header h2 { margin: 0; font-size: 15px; flex: 1; }
+#rtaMSrc .gx-body { padding: 14px 16px; display: grid; gap: 12px; }
+#rtaMSrc label { display: grid; gap: 4px; color: var(--muted, #94a3b8); font-size: 12px; }
+#rtaMSrc input, #rtaMSrc select { font: inherit; color: var(--ink, #e2e8f0); background: var(--field, #0c1427); border: 1px solid var(--line, #243049); border-radius: 8px; padding: 7px 9px; }
+#rtaMSrc .gx-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#rtaMSrc .gx-note { color: var(--muted, #94a3b8); font-size: 12px; line-height: 1.45; margin: 0; }
+#rtaMSrc .gx-res { min-height: 18px; font-size: 12px; white-space: pre-wrap; }
+#rtaMSrc .gx-res.ok { color: #86efac; } #rtaMSrc .gx-res.bad { color: #fca5a5; }
+#rtaMSrc footer { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--line, #243049); }
+#rtaMSrc button { font: inherit; color: inherit; background: var(--panel-2, #18223a); border: 1px solid var(--line, #243049); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+#rtaMSrc button.primary { background: var(--grad, linear-gradient(135deg,#6366f1,#4f8cf0,#22d3ee)); border-color: transparent; color: #fff; font-weight: 600; }
+#rtaMSrc button.x { padding: 2px 9px; }
+#rtaMSrc [hidden] { display: none !important; }
+#rtaMSrc .gx-key { display: flex; gap: 6px; } #rtaMSrc .gx-key input { flex: 1; }
+#rtaMSrc .gx-chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: #1e2a46; margin: 2px 4px 2px 0; font-size: 11px; color: #cbd5e1; }
+#rtaSrcMenu { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 50; width: min(360px, 92vw); background: var(--panel, #111a2e); border: 1px solid var(--line, #243049); border-radius: 12px; box-shadow: 0 14px 40px #0008; padding: 6px; }
+#rtaSrcMenu button { display: grid; grid-template-columns: 18px 1fr; gap: 2px 8px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 8px 10px; color: var(--ink, #e2e8f0); cursor: pointer; font: inherit; }
+#rtaSrcMenu button:hover, #rtaSrcMenu button:focus-visible { background: #1e2a46; outline: 0; }
+#rtaSrcMenu button[aria-checked="true"] { background: #1a2542; }
+#rtaSrcMenu small { grid-column: 2; color: var(--muted, #94a3b8); font-size: 11.5px; line-height: 1.35; }
+#rtaSrcMenu .dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; background: #64748b; } #rtaSrcMenu .dot.on { background: #4ade80; }
+.ag-src { align-self: flex-end; height: 34px; flex: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+@media (max-width: 520px) { #rtaMSrc .gx-row { grid-template-columns: 1fr; } }`;
+function css() {
+  if (document.getElementById('rtaMSrcCss')) return;
+  const st = document.createElement('style'); st.id = 'rtaMSrcCss'; st.textContent = CSS; document.head.append(st);
+}
+
+const IMAGE_MODELS = { openai: ['gpt-image-1', 'dall-e-3', 'dall-e-2'], stability: ['core', 'ultra', 'sd3.5-large', 'sd3.5-large-turbo', 'sd3.5-medium'] };
+const keyField = (name, label, saved) => `<label>${label}<span class="gx-key"><input type="password" autocomplete="off" spellcheck="false" data-key="${name}" placeholder="${saved ? 'Saved — type a new one to replace it' : 'Paste your key here'}">${saved ? `<button type="button" data-unkey="${name}">Remove</button>` : ''}</span></label>`;
+// a model list with a “my own name” choice
+const modelField = (id, label, list, current, own = 'My own model name…') => {
+  const known = list.map(m => Array.isArray(m) ? m : [m, m]);
+  const isOwn = current && !known.some(([v]) => v === current);
+  return `<label>${label}<select data-msel="${id}">${known.map(([v, t]) => `<option value="${esc(v)}"${!isOwn && v === (current || '') ? ' selected' : ''}>${esc(t)}</option>`).join('')}<option value="__own"${isOwn ? ' selected' : ''}>${own}</option></select>
+    <input data-mown="${id}" value="${esc(isOwn ? current : '')}" placeholder="Type the exact model name" ${isOwn ? '' : 'hidden'}></label>`;
+};
+const modelValue = (box, id) => { const s = box.querySelector(`[data-msel="${id}"]`); return s.value === '__own' ? box.querySelector(`[data-mown="${id}"]`).value.trim() : s.value; };
+
+function shell(title, body, footer) {
+  css();
+  document.getElementById('rtaMSrc')?.remove();
+  const box = document.createElement('div');
+  box.id = 'rtaMSrc';
+  box.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
+  box.innerHTML = `<div class="gx" role="dialog" aria-modal="true" aria-labelledby="rtaMSrcT"><header><h2 id="rtaMSrcT">${title}</h2><button type="button" class="x" data-close aria-label="Close">×</button></header>
+    <div class="gx-body">${body}<div class="gx-res" role="status" aria-live="polite"></div></div><footer>${footer}</footer></div>`;
+  document.body.append(box);
+  return box;
+}
+function closing(box, resolve) {
+  const close = v => { box.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); close(null); } };
+  document.addEventListener('keydown', onKey, true);
+  box.addEventListener('click', e => { if (e.target === box || e.target.closest('[data-close]')) close(null); });
+  box.querySelectorAll('[data-msel]').forEach(sel => sel.addEventListener('change', () => { box.querySelector(`[data-mown="${sel.dataset.msel}"]`).hidden = sel.value !== '__own'; }));
+  return close;
+}
+
+// resolves with the saved settings, or null when closed without saving
+export async function openWindow(kind) {
+  const s = await refresh();
+  if (kind === 'api3d') return window3d(s);
+  if (kind === 'image') return windowImage(s);
+  return windowAgent(s);
+}
+
+function window3d(s) {
+  const p0 = s.provider !== 'none' ? s.provider : 'meshy';
+  const list = n => s.model_lists[n] || [];
+  const panel = n => `<div data-p="${n}">${keyField(n, `${esc(s.names[n])} API key`, s.keys_set[n])}${modelField('m_' + n, 'Model', list(n), s.models[n])}</div>`;
+  const box = shell('3D AI model', `
+    <p class="gx-note">The agent sends your sentence (or a picture) to the 3D model you choose and imports the textured result as layers. You pay the service directly with your own key; the key stays on this computer and is sent only to that service.</p>
+    <label>Service<select data-f="provider">${['meshy', 'tripo', 'rodin', 'custom'].map(k => `<option value="${k}"${k === p0 ? ' selected' : ''}>${esc(k === 'custom' ? 'Custom model / address…' : s.names[k])}</option>`).join('')}</select></label>
+    ${panel('meshy')}${panel('tripo')}${panel('rodin')}
+    <div data-p="custom">
+      <div class="gx-row"><label>It speaks the protocol of<select data-c="protocol">${['meshy', 'tripo', 'rodin'].map(k => `<option value="${k}"${k === s.custom.protocol ? ' selected' : ''}>${esc(s.names[k])}</option>`).join('')}</select></label>
+        <label>Address<input data-c="url" value="${esc(s.custom.url)}" placeholder="https://my-gateway.example.com"></label></div>
+      ${keyField('custom', 'Your key for this address', s.keys_set.custom)}
+      <label>Model name<input data-m="custom" value="${esc(s.models.custom)}" placeholder="the exact model name the service expects"></label>
+    </div>
+    <div class="gx-row"><label>Longest wait (s)<input type="number" min="30" max="3600" data-o="timeout" value="${esc(s.options.timeout)}"></label>
+      <label data-poly>Faces for “Smart topology” (0 = its default)<input type="number" min="0" max="300000" data-o="polycount" value="${esc(s.options.polycount)}"></label></div>`,
+    `<button type="button" data-test>Test key</button><button type="button" data-close>Cancel</button><button type="button" class="primary" data-save>Save and use</button>`);
+  const $ = q => box.querySelector(q), res = $('.gx-res'), sel = $('[data-f="provider"]');
+  const show = () => { box.querySelectorAll('[data-p]').forEach(el => el.hidden = el.dataset.p !== sel.value); $('[data-poly]').hidden = sel.value !== 'meshy'; };
+  sel.addEventListener('change', show); show();
+  const unkeys = new Set();
+  box.querySelectorAll('[data-unkey]').forEach(b => b.addEventListener('click', () => { unkeys.add(b.dataset.unkey); b.previousElementSibling.placeholder = 'Will be removed on Save'; b.remove(); }));
+  const collect = () => {
+    const body = { source: 'api3d', provider: sel.value, models: { meshy: modelValue(box, 'm_meshy'), tripo: modelValue(box, 'm_tripo'), rodin: modelValue(box, 'm_rodin'), custom: $('[data-m="custom"]').value.trim() },
+      custom: { protocol: $('[data-c="protocol"]').value, url: $('[data-c="url"]').value.trim() }, options: {}, keys: {} };
+    box.querySelectorAll('[data-o]').forEach(el => body.options[el.dataset.o] = el.value);
+    box.querySelectorAll('[data-key]').forEach(el => { if (el.value.trim()) body.keys[el.dataset.key] = el.value.trim(); });
+    for (const k of unkeys) if (!body.keys[k]) body.keys[k] = null;
+    return body;
+  };
+  return new Promise(resolve => {
+    const close = closing(box, resolve);
+    $('[data-save]').addEventListener('click', async () => {
+      res.className = 'gx-res'; res.textContent = 'Saving…';
+      try { const saved = await save(collect()); await refresh(); close(saved); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
+    });
+    $('[data-test]').addEventListener('click', async () => {
+      res.className = 'gx-res'; res.textContent = 'Saving and testing…';
+      try {
+        await save(collect()); box.querySelectorAll('[data-key]').forEach(el => { if (el.value) { el.value = ''; el.placeholder = 'Saved — type a new one to replace it'; } });
+        const r = await test({ source: 'api3d', provider: sel.value }); res.className = 'gx-res ' + (r.ok ? 'ok' : 'bad'); res.textContent = r.text;
+      } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
+    });
+    sel.focus();
+  });
+}
+
+async function windowImage(s) {
+  const g = await G.settings();
+  const keep = ['none', 'openai', 'stability', 'custom', 'a1111', 'comfyui'];
+  const p0 = g.provider;
+  const box = shell('Image model', `
+    <p class="gx-note">The agent first makes a picture of what you ask for with this image model${s.ready.api3d ? `, then turns it into a 3D model with ${esc(s.names[s.provider])}` : ' (set up a 3D API too and the picture is turned into 3D)'}. Online services need your own key; a model on this PC (Automatic1111 / Forge, ComfyUI) is free.</p>
+    <label>Service<select data-f="provider">${keep.map(k => `<option value="${k}"${k === p0 ? ' selected' : ''}>${esc(k === 'custom' ? 'Custom model / address…' : G.PROVIDER_NAMES[k])}</option>`).join('')}</select></label>
+    <div data-p="openai">${keyField('openai', 'OpenAI API key', g.keys_set.openai)}${modelField('im_openai', 'Model', IMAGE_MODELS.openai, g.models.openai)}</div>
+    <div data-p="stability">${keyField('stability', 'Stability AI API key', g.keys_set.stability)}${modelField('im_stability', 'Model', IMAGE_MODELS.stability, g.models.stability)}</div>
+    <div data-p="custom"><p class="gx-note">Any service that answers like OpenAI’s image API (<code>/v1/images/generations</code>): your own gateway, a local server, or another provider.</p>
+      <label>Address<input data-u="custom" value="${esc(g.urls.custom)}" placeholder="https://my-gateway.example.com"></label>
+      ${keyField('custom', 'Your key for this address', g.keys_set.custom)}<label>Model name<input data-m="custom" value="${esc(g.models.custom)}" placeholder="the exact model name the service expects"></label></div>
+    <div data-p="a1111"><div class="gx-row"><label>Address<input data-u="a1111" value="${esc(g.urls.a1111)}"></label><label>Checkpoint (empty = the loaded one)<input data-m="a1111_checkpoint" value="${esc(g.models.a1111_checkpoint)}"></label></div></div>
+    <div data-p="comfyui"><div class="gx-row"><label>Address<input data-u="comfyui" value="${esc(g.urls.comfyui)}"></label><label>Checkpoint (empty = the first one)<input data-m="comfyui_checkpoint" value="${esc(g.models.comfyui_checkpoint)}"></label></div></div>
+    <p class="gx-note" data-b3d></p>`,
+    `<button type="button" data-test>Test connection</button><button type="button" data-close>Cancel</button><button type="button" class="primary" data-save>Save and use</button>`);
+  const $ = q => box.querySelector(q), res = $('.gx-res'), sel = $('[data-f="provider"]');
+  const show = () => box.querySelectorAll('[data-p]').forEach(el => el.hidden = el.dataset.p !== sel.value);
+  sel.addEventListener('change', show); show();
+  $('[data-b3d]').innerHTML = s.ready.api3d ? '' : 'Tip: without a 3D API the result is a picture only. Press the model button → “3D API” to add one.';
+  const unkeys = new Set();
+  box.querySelectorAll('[data-unkey]').forEach(b => b.addEventListener('click', () => { unkeys.add(b.dataset.unkey); b.previousElementSibling.placeholder = 'Will be removed on Save'; b.remove(); }));
+  const collect = () => {
+    const body = { provider: sel.value, urls: {}, models: { openai: modelValue(box, 'im_openai'), stability: modelValue(box, 'im_stability') }, keys: {} };
+    box.querySelectorAll('[data-u]').forEach(el => body.urls[el.dataset.u] = el.value.trim());
+    box.querySelectorAll('[data-m]').forEach(el => body.models[el.dataset.m] = el.value.trim());
+    box.querySelectorAll('[data-key]').forEach(el => { if (el.value.trim()) body.keys[el.dataset.key] = el.value.trim(); });
+    for (const k of unkeys) if (!body.keys[k]) body.keys[k] = null;
+    return body;
+  };
+  return new Promise(resolve => {
+    const close = closing(box, resolve);
+    $('[data-save]').addEventListener('click', async () => {
+      res.className = 'gx-res'; res.textContent = 'Saving…';
+      try { await G.saveSettings(collect()); const saved = await save({ source: 'image' }); await refresh(); close(saved); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
+    });
+    $('[data-test]').addEventListener('click', async () => {
+      res.className = 'gx-res'; res.textContent = 'Saving and testing…';
+      try {
+        await G.saveSettings(collect()); box.querySelectorAll('[data-key]').forEach(el => { if (el.value) { el.value = ''; el.placeholder = 'Saved — type a new one to replace it'; } });
+        const r = await G.test(sel.value); res.className = 'gx-res ' + (r.ok ? 'ok' : 'bad'); res.textContent = r.text;
+      } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
+    });
+    sel.focus();
+  });
+}
+
+function windowAgent(s) {
+  const t = s.tools;
+  const box = shell('Built-in model agent', `
+    <p class="gx-note">The agent builds the model itself from a sentence, with the Sculta modeling engine and the program’s own textures: free, offline, no key. It can build:</p>
+    <div>${s.objects.map(o => `<span class="gx-chip">${esc(o.name)}</span>`).join('')}</div>
+    <p class="gx-note">Say sizes, counts and colours: “a modern 3-seater sofa 2.4 m wide in grey”, “a modern two storey villa with a pool”. For anything else choose a 3D API.</p>
+    <p class="gx-note">${t.ready ? 'The tools are installed.' : `Missing: ${esc(t.missing.join(', '))}. ${esc(t.how)}`}</p>`,
+    `${t.ready ? '' : '<button type="button" data-install>Install tools</button>'}<button type="button" data-close>Close</button>`);
+  return new Promise(resolve => {
+    const close = closing(box, resolve), res = box.querySelector('.gx-res');
+    box.querySelector('[data-install]')?.addEventListener('click', async ev => {
+      ev.target.disabled = true; res.className = 'gx-res'; res.textContent = 'Installing (this can take a minute)…';
+      try { const r = await install(); res.className = 'gx-res ' + (r.ok ? 'ok' : 'bad'); res.textContent = r.ok ? 'Installed.' : r.text; await refresh(); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
+      ev.target.disabled = false;
+    });
+  });
+}
+
+// ------------------------------------------------------------------ the button and its menu
+export function mountSourceButton(bar, beforeEl) {
+  css();
+  const wrap = document.createElement('span');
+  // above the agent's animated blob, which lies over the top of the message bar and would take the clicks
+  wrap.style.cssText = 'position:relative;z-index:3;display:inline-flex;align-self:flex-end;flex:none';
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'ag-btn small ag-src'; btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
+  btn.title = 'Where 3D models come from: the built-in Agent, a 3D API or an image API';
+  btn.dataset.noUndo = '';
+  const paint = () => { btn.textContent = '⬡ ' + sourceLabel() + ' ▾'; };
+  paint();
+  wrap.append(btn);
+  bar.insertBefore(wrap, beforeEl);
+  addEventListener('model-source-changed', paint);
+  let menu = null;
+  const closeMenu = () => { menu?.remove(); menu = null; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); };
+  const away = e => { if (menu && !wrap.contains(e.target)) closeMenu(); };
+  async function open() {
+    const s = await refresh().catch(() => cache); if (!s) return;
+    menu = document.createElement('div'); menu.id = 'rtaSrcMenu'; menu.setAttribute('role', 'menu');
+    const item = (k, name, desc, ready) => `<button type="button" role="menuitemradio" aria-checked="${s.source === k}" data-k="${k}"><span class="dot${ready ? ' on' : ''}" title="${ready ? 'Ready' : 'Needs setup'}"></span><b>${name}</b><small>${desc}</small></button>`;
+    menu.innerHTML = item('agent', 'Agent (built-in)', `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, s.ready.agent)
+      + item('api3d', '3D API…', `Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.`, s.ready.api3d)
+      + item('image', 'Image API…', `OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.`, s.ready.image);
+    wrap.append(menu); btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', away, true);
+    menu.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); btn.focus(); } });
+    menu.addEventListener('click', async e => {
+      const b = e.target.closest('[data-k]'); if (!b) return;
+      closeMenu();
+      const k = b.dataset.k;
+      try {
+        await save({ source: k }); await refresh();
+        if (k === 'api3d' || k === 'image') await openWindow(k);
+        else if (!(cache?.ready.agent)) await openWindow('agent');
+      } catch (err) { console.error('Model source:', err); }
+      paint();
+    });
+    menu.querySelector('[aria-checked="true"]')?.focus();
+  }
+  btn.addEventListener('click', () => menu ? closeMenu() : open());
+  refresh().then(paint).catch(() => {});
+  return { button: btn, paint };
+}
