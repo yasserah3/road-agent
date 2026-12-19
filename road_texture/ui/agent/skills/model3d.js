@@ -21,7 +21,7 @@ const SECRET = /\b(sk-[a-z0-9_-]{16,}|sk-proj-[a-z0-9_-]{10,}|msy_[a-z0-9]{12,}|
 const FALLBACK_WORDS = ['sofa', 'couch', 'settee', 'nesting table', 'coffee table', 'pendant lamp', 'pendant light', 'hanging lamp', 'villa'];
 const words = () => (M3.cache?.objects || []).flatMap(o => o.words).concat(FALLBACK_WORDS);
 
-const offerSource = (source, label) => ({ label, skill: 'model.source', args: { source } });
+const offerSource = (source, label, pending) => ({ label, skill: 'model.source', args: { source, ...(pending ? { pending } : {}) } });
 const canvasOfUrl = async url => M.canvasOf(await M.loadImage(url));
 
 export const model3dSkills = [
@@ -48,8 +48,11 @@ export const model3dSkills = [
       const s = await M3.refresh();
       const src = s.source;
       if (!s.ready[src]) {
-        const how = src === 'agent' ? `The built-in Agent’s tools are missing (${s.tools.missing.join(', ')}). ${s.tools.how}` : src === 'api3d' ? 'No 3D API is set up yet: it needs a service and your key.' : 'No image model is set up yet: it needs a service and your key.';
-        return { ok: false, text: how, offer: offerSource(src, src === 'agent' ? 'Open the Agent tools' : 'Set it up') };
+        const waiting = src === 'agent' ? '' : s.waiting?.[src] || 'Not set up yet';
+        const how = src === 'agent'
+          ? `The built-in Agent’s tools are not installed yet (${s.tools.missing.join(', ')}). Press “Install Sculta” (About → Update, or the model button → Agent): no restart is needed.`
+          : `${waiting}. Nothing was sent anywhere. Enter it in the model window and I will build “${args.text}” as soon as you say so.`;
+        return { ok: false, text: how, offer: offerSource(src, src === 'agent' ? 'Install Sculta' : 'Enter it now', args.text) };
       }
       let r;
       try { r = await M3.makeModel(args.text, { progress: (m, f) => ctx.progress?.(m, f) }); }
@@ -116,10 +119,14 @@ export const model3dSkills = [
       return { score: 2.7, sure: true, args: { source }, why: 'Open the model source window.' };
     },
     async run(args) {
+      const pending = args.pending ? String(args.pending) : '';
       const warn = args.secret ? 'That looks like a key in the chat: I did not use it. Type keys only in the model window (a password field). If it was a real key, it is now in this chat’s history — delete the chat, or make a new key at the service.\n\n' : '';
       const saved = await M3.openWindow(args.source || 'api3d');
       if (!saved) return { text: warn + 'Closed the window without changes.' };
-      return { text: warn + `3D models now come from: ${M3.sourceLabel(saved)}.${saved.ready[saved.source] ? ' Try “make a modern 3-seater sofa”.' : ' It is not ready yet (a key or tool is missing).'}`, changes: [{ what: 'Model source', from: '—', to: M3.sourceLabel(saved) }] };
+      const ready = saved.ready[saved.source];
+      return { text: warn + `3D models now come from: ${M3.sourceLabel(saved)}.${ready ? (pending ? '' : ' It is wired: try “make a modern 3-seater sofa”.') : ` Still ${(M3.waitingText(saved) || 'not ready').toLowerCase()}.`}`,
+        changes: [{ what: 'Model source', from: '—', to: M3.sourceLabel(saved) }],
+        offer: ready && pending ? { label: `Make “${pending.slice(0, 40)}” now`, skill: 'model.make', args: { text: pending } } : null };
     },
   },
   {

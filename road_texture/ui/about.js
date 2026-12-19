@@ -336,15 +336,62 @@
         <div class="rta-up-row" style="margin:0"><button type="button" class="rta-about-btn primary" data-up-yes>Stop, update and restart</button><button type="button" class="rta-about-btn" data-up-no>Cancel</button></div>
       </div>
       <div class="rta-up-busy" data-up-busy role="status" aria-live="polite" hidden><span class="rta-up-spin" aria-hidden="true"></span><span data-up-text></span></div>
+      <h4>Model tools (built-in Agent)</h4>
+      <div class="rta-up-card" data-tools><p class="rta-st-note">Checking…</p></div>
       <h4>Last update</h4>
       ${last ? `<p>${esc(when(last.finished || last.at))} · ${last.ok ? '<span class="rta-up-ok">finished</span>' : '<span class="rta-up-bad">failed (exit code ' + esc(last.code) + ')</span>'}
          ${last.commit_before || last.commit_after ? ' · commit ' + esc(last.commit_before || '?') + ' → ' + esc(last.commit_after || '?') + (last.commit_before && last.commit_before === last.commit_after ? ' (no new changes)' : '') : ''}</p>
          <pre class="rta-up-log">${esc(last.log || '(no output)')}</pre>`
         : '<p class="rta-st-note">No update has been run from here yet.</p>'}`;
+    loadTools(pane);
     const ask = pane.querySelector('[data-up-ask]');
     pane.querySelector('[data-up-go]').addEventListener('click', () => { ask.hidden = false; ask.querySelector('[data-up-yes]').focus(); });
     pane.querySelector('[data-up-no]').addEventListener('click', () => { ask.hidden = true; pane.querySelector('[data-up-go]').focus(); });
     pane.querySelector('[data-up-yes]').addEventListener('click', () => runUpdate(pane, info.started));
+  }
+
+  // the Sculta engine and the texture canvas of the built-in Agent (npm install in tools/model_agent): one button, no restart
+  async function loadTools(pane) {
+    const box = pane.querySelector('[data-tools]');
+    if (!box) return;
+    let t;
+    try {
+      const r = await fetch('/api/agent/model3d/tools', {cache: 'no-store'});
+      if (!r.ok) throw new Error('server answered ' + r.status);
+      t = await r.json();
+    } catch (e) { box.innerHTML = '<p class="rta-st-note">Could not read the tools (' + esc(e.message || e) + ').</p>'; return; }
+    const ok = x => '<span class="rta-up-ok">' + x + '</span>', bad = x => '<span class="rta-up-bad">' + x + '</span>';
+    const running = t.install && t.install.state === 'running';
+    box.innerHTML = `<dl>
+        <dt>Sculta engine</dt><dd>${t.sculta ? ok('installed') + (t.sculta_version ? ' · ' + esc(t.sculta_version) : '') : bad('not installed')}</dd>
+        <dt>Texture canvas</dt><dd>${t.canvas ? ok('installed') : bad('not installed')}</dd>
+        <dt>Node.js</dt><dd>${t.node ? ok('found') + (t.node_version ? ' · ' + esc(t.node_version) : '') : bad('not found') + ' — install it from <code>nodejs.org</code> first'}</dd>
+        <dt>Folder</dt><dd><code>${esc(t.folder || '')}</code></dd>
+      </dl>
+      <div class="rta-up-row"><button type="button" class="rta-about-btn${t.ready ? '' : ' primary'}" data-tools-go ${t.node && !running ? '' : 'disabled'}>${t.ready ? 'Reinstall Sculta' : 'Install Sculta'}</button>
+        <span class="rta-st-note">${t.ready ? 'Ready: the Agent builds models without restarting.' : 'Downloads the Sculta engine (about 1 MB) and the texture canvas. No restart is needed.'}</span></div>
+      <div class="rta-up-busy" data-tools-busy role="status" aria-live="polite" ${running ? '' : 'hidden'}><span class="rta-up-spin" aria-hidden="true"></span><span data-tools-text>${esc(running ? t.install.text : '')}</span></div>
+      <p data-tools-result class="rta-st-note" ${t.install && (t.install.state === 'error') ? '' : 'hidden'}>${t.install && t.install.state === 'error' ? bad(esc(t.install.text)) : ''}</p>`;
+    const go = box.querySelector('[data-tools-go]'), busy = box.querySelector('[data-tools-busy]');
+    const watch = async () => {
+      go.disabled = true; busy.hidden = false;
+      for (let i = 0; i < 600 && pane.isConnected; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        let cur;
+        try { cur = await (await fetch('/api/agent/model3d/tools', {cache: 'no-store'})).json(); } catch (_) { continue; }
+        busy.querySelector('[data-tools-text]').textContent = (cur.install && cur.install.text) || 'Installing…';
+        if (cur.install && cur.install.state !== 'running') { window.dispatchEvent(new Event('model-tools-changed')); await loadTools(pane); return; }
+      }
+    };
+    go.addEventListener('click', async () => {
+      go.disabled = true; busy.hidden = false; busy.querySelector('[data-tools-text]').textContent = 'Starting the install…';
+      try {
+        const r = await fetch('/api/agent/model3d/install', {method: 'POST'});
+        if (!r.ok) throw new Error('server answered ' + r.status);
+      } catch (e) { busy.hidden = true; go.disabled = false; const res = box.querySelector('[data-tools-result]'); res.hidden = false; res.innerHTML = bad('The install did not start: ' + esc(e.message || e)); return; }
+      watch();
+    });
+    if (running) watch();
   }
 
   async function runUpdate(pane, startedBefore) {
