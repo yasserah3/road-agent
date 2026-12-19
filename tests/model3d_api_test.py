@@ -332,6 +332,135 @@ class Model3D(RestoredBaseline):
             self.assertEqual(self.client.get(path).status_code, 404, path)
 
 
+class ToolsInstall(RestoredBaseline):
+    """The Install Sculta button: npm install in the background, status while it runs, ready when it is done (no restart)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        local_client(cls)
+
+    def setUp(self):
+        if os.name == "nt":
+            self.skipTest("uses a fake npm shell script")
+        import tempfile, stat
+        from app import agent_model3d
+        self.agent_model3d = agent_model3d
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tools = os.path.join(self.tmp.name, "tools")
+        os.makedirs(self.tools)
+        open(os.path.join(self.tools, "package.json"), "w").write("{}")
+        self.bin = os.path.join(self.tmp.name, "bin")
+        os.makedirs(self.bin)
+        self.log = os.path.join(self.tmp.name, "npm.log")
+        self.old = {k: os.environ.get(k) for k in ("PATH", "RTA_MODEL_TOOLS", "RTA_SCULTA")}
+        os.environ["RTA_MODEL_TOOLS"] = self.tools
+        os.environ.pop("RTA_SCULTA", None)
+        os.environ["PATH"] = self.bin + os.pathsep + os.environ["PATH"]
+        agent_model3d.INSTALL.update(state="idle", text="", started=0.0, finished=0.0)
+
+    def tearDown(self):
+        for k, v in self.old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.tmp.cleanup()
+
+    def fake_npm(self, ok=True, delay=0.6):
+        import stat
+        body = f"""#!/bin/sh
+echo "$PWD $@" >> "{self.log}"
+sleep {delay}
+""" + ("""mkdir -p node_modules/.bin node_modules/@napi-rs/canvas
+printf '#!/bin/sh\necho "sculta 9.9.9"\n' > node_modules/.bin/sculta
+chmod +x node_modules/.bin/sculta
+echo "added 4 packages"
+""" if ok else 'echo "npm ERR! network" >&2\nexit 1\n')
+        path = os.path.join(self.bin, "npm")
+        open(path, "w").write(body.replace("\\n", "\n"))
+        os.chmod(path, os.stat(path).st_mode | stat.S_IEXEC)
+
+    def wait(self):
+        for _ in range(100):
+            t = self.client.get("/api/agent/model3d/tools").json()
+            if t["install"]["state"] != "running":
+                return t
+            time.sleep(0.1)
+        self.fail("the install did not finish")
+
+    def test_before_the_install_the_tools_are_reported_missing(self):
+        t = self.client.get("/api/agent/model3d/tools").json()
+        self.assertFalse(t["ready"])
+        self.assertFalse(t["sculta"])
+        self.assertIn("the Sculta modeling engine", t["missing"])
+        self.assertEqual(t["install"]["state"], "idle")
+        self.assertEqual(t["folder"], self.tools)
+
+    def test_the_button_installs_sculta_in_the_background_and_it_is_usable_without_a_restart(self):
+        self.fake_npm()
+        r = self.client.post("/api/agent/model3d/install")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["install"]["state"], "running")
+        again = self.client.post("/api/agent/model3d/install").json()           # a second press while it runs
+        self.assertEqual(again["install"]["state"], "running")
+        t = self.wait()
+        self.assertEqual(t["install"]["state"], "done", t["install"])
+        self.assertTrue(t["ready"])
+        self.assertEqual((t["sculta"], t["canvas"]), (True, True))
+        self.assertEqual(t["sculta_version"], "sculta 9.9.9")
+        self.assertEqual(open(self.log).read().count("install --no-audit --no-fund"), 1)     # npm ran once, in the tools folder
+        self.assertIn(os.path.realpath(self.tools), os.path.realpath(open(self.log).read().split(" install")[0].strip()))
+        self.assertTrue(self.client.get("/api/agent/model3d/settings").json()["ready"]["agent"])
+
+    def test_a_failed_install_says_why_and_can_be_pressed_again(self):
+        self.fake_npm(ok=False, delay=0.1)
+        self.client.post("/api/agent/model3d/install")
+        t = self.wait()
+        self.assertEqual(t["install"]["state"], "error")
+        self.assertIn("npm ERR! network", t["install"]["text"])
+        self.assertFalse(t["ready"])
+        self.fake_npm(ok=True, delay=0.1)
+        self.client.post("/api/agent/model3d/install")
+        self.assertEqual(self.wait()["install"]["state"], "done")
+
+    def test_without_node_the_button_says_so(self):
+        os.environ["PATH"] = os.path.join(self.tmp.name, "nothing")
+        self.client.post("/api/agent/model3d/install")
+        t = self.wait()
+        self.assertEqual(t["install"]["state"], "error")
+        self.assertIn("nodejs.org", t["install"]["text"])
+
+    def test_only_the_programs_own_page_may_press_it(self):
+        self.fake_npm()
+        r = self.client.post("/api/agent/model3d/install", headers={"Origin": "http://evil.example"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.client.get("/api/agent/model3d/tools").json()["install"]["state"], "idle")
+
+
+class WaitingForKeys(Model3D):
+    """A source that needs a key says what it is waiting for, and is wired the moment the key is entered."""
+
+    def test_waiting_states_then_ready_when_the_key_arrives(self):
+        s = self.client.get("/api/agent/model3d/settings").json()
+        self.assertEqual(s["waiting"]["api3d"], "Choose a 3D service")
+        self.assertEqual(s["waiting"]["image"], "Choose an image service")
+        s = self.save(source="api3d", provider="tripo")
+        self.assertEqual(s["waiting"]["api3d"], "Waiting for your Tripo key")
+        self.assertFalse(s["ready"]["api3d"])
+        j = self.job(text="a chair")                                  # asked before the key: a clear message, nothing sent out
+        self.assertEqual((j["state"], j["kind"]), ("error", "setup"))
+        self.assertEqual(len(self.posts("/v2/openapi/task")), 0)
+        s = self.save(keys={"tripo": "tsk_now"})                      # the key is entered: wired at once, no restart
+        self.assertIsNone(s["waiting"]["api3d"])
+        self.assertTrue(s["ready"]["api3d"])
+        self.assertEqual(self.job(text="a chair")["state"], "done")
+        s = self.save(provider="custom", custom={"protocol": "meshy", "url": ""})
+        self.assertEqual(s["waiting"]["api3d"], "Waiting for the address")
+        r = self.client.post("/api/agent/genai/settings", json={"provider": "openai"}).json()
+        self.assertEqual(self.client.get("/api/agent/model3d/settings").json()["waiting"]["image"], "Waiting for your OpenAI key")
+
+
 class BuiltInBuilder(RestoredBaseline):
     @classmethod
     def setUpClass(cls):

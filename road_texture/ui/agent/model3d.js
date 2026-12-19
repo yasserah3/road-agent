@@ -19,6 +19,7 @@ export const settings = () => call('/api/agent/model3d/settings');
 export const save = body => call('/api/agent/model3d/settings', body);
 export const test = body => call('/api/agent/model3d/test', body);
 export const install = () => call('/api/agent/model3d/install', {});
+export const tools = () => call('/api/agent/model3d/tools');
 
 // the last settings read (skills match sentences without waiting for the server)
 export let cache = null;
@@ -28,12 +29,15 @@ export async function refresh() {
   return cache;
 }
 export const SOURCE_NAMES = { agent: 'Agent', api3d: '3D API', image: 'Image API' };
+// a source that needs a key says so on the button until the key is entered (then it is used at once, no restart)
+const tail = w => !w ? '' : /key/.test(w) ? ' · waiting for key' : /address/.test(w) ? ' · needs address' : ' · set up';
 export function sourceLabel(s = cache) {
   if (!s) return 'Agent';
-  if (s.source === 'api3d') return s.provider && s.provider !== 'none' ? `3D API · ${s.names[s.provider] || s.provider}` : '3D API';
-  if (s.source === 'image') return s.image?.provider && s.image.provider !== 'none' ? `Image API · ${G.providerName(s.image.provider).replace(/ \(.*\)/, '')}` : 'Image API';
-  return 'Agent';
+  if (s.source === 'api3d') return (s.provider && s.provider !== 'none' ? `3D API · ${s.names[s.provider] || s.provider}` : '3D API') + tail(s.waiting?.api3d);
+  if (s.source === 'image') return (s.image?.provider && s.image.provider !== 'none' ? `Image API · ${G.providerName(s.image.provider).replace(/ \(.*\)/, '')}` : 'Image API') + tail(s.waiting?.image);
+  return s.ready?.agent === false ? 'Agent · install tools' : 'Agent';
 }
+export const waitingText = (s = cache) => (s?.source === 'api3d' ? s.waiting?.api3d : s?.source === 'image' ? s.waiting?.image : s && !s.ready?.agent ? 'The built-in Agent needs its tools: press Install Sculta' : null) || '';
 
 // ------------------------------------------------------------------ running a job
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -101,7 +105,7 @@ const CSS = `
 #rtaSrcMenu button[aria-checked="true"] { background: #1a2542; }
 #rtaSrcMenu small { grid-column: 2; color: var(--muted, #94a3b8); font-size: 11.5px; line-height: 1.35; }
 #rtaSrcMenu .dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; background: #64748b; } #rtaSrcMenu .dot.on { background: #4ade80; }
-.ag-src { align-self: flex-end; height: 34px; flex: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.ag-src { align-self: flex-end; height: 34px; flex: none; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 @media (max-width: 520px) { #rtaMSrc .gx-row { grid-template-columns: 1fr; } }`;
 function css() {
   if (document.getElementById('rtaMSrcCss')) return;
@@ -247,15 +251,31 @@ function windowAgent(s) {
     <p class="gx-note">The agent builds the model itself from a sentence, with the Sculta modeling engine and the program’s own textures: free, offline, no key. It can build:</p>
     <div>${s.objects.map(o => `<span class="gx-chip">${esc(o.name)}</span>`).join('')}</div>
     <p class="gx-note">Say sizes, counts and colours: “a modern 3-seater sofa 2.4 m wide in grey”, “a modern two storey villa with a pool”. For anything else choose a 3D API.</p>
-    <p class="gx-note">${t.ready ? 'The tools are installed.' : `Missing: ${esc(t.missing.join(', '))}. ${esc(t.how)}`}</p>`,
-    `${t.ready ? '' : '<button type="button" data-install>Install tools</button>'}<button type="button" data-close>Close</button>`);
+    <p class="gx-note" data-state>${t.ready ? `The tools are installed${t.sculta_version ? ' (' + esc(t.sculta_version) + ')' : ''}.` : `Not installed yet: ${esc(t.missing.join(', '))}. ${t.node ? 'Press Install Sculta (no restart needed).' : esc(t.how)}`}</p>`,
+    `${t.ready ? '' : '<button type="button" class="primary" data-install>Install Sculta</button>'}<button type="button" data-close>Close</button>`);
   return new Promise(resolve => {
-    const close = closing(box, resolve), res = box.querySelector('.gx-res');
-    box.querySelector('[data-install]')?.addEventListener('click', async ev => {
-      ev.target.disabled = true; res.className = 'gx-res'; res.textContent = 'Installing (this can take a minute)…';
-      try { const r = await install(); res.className = 'gx-res ' + (r.ok ? 'ok' : 'bad'); res.textContent = r.ok ? 'Installed.' : r.text; await refresh(); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
-      ev.target.disabled = false;
+    const close = closing(box, resolve), res = box.querySelector('.gx-res'), state = box.querySelector('[data-state]');
+    const btn = box.querySelector('[data-install]');
+    const watch = async () => {
+      for (let i = 0; i < 600 && box.isConnected; i++) {
+        await sleep(1000);
+        const cur = await tools().catch(() => null);
+        if (!cur) continue;
+        res.className = 'gx-res'; res.textContent = cur.install.text || 'Installing…';
+        if (cur.install.state !== 'running') {
+          await refresh();
+          const ok = cur.install.state === 'done' && cur.ready;
+          res.className = 'gx-res ' + (ok ? 'ok' : 'bad'); res.textContent = ok ? 'Installed: the Agent can build models now.' : cur.install.text;
+          if (ok) { state.textContent = `The tools are installed${cur.sculta_version ? ' (' + cur.sculta_version + ')' : ''}.`; btn?.remove(); } else if (btn) btn.disabled = false;
+          return;
+        }
+      }
+    };
+    btn?.addEventListener('click', async () => {
+      btn.disabled = true; res.className = 'gx-res'; res.textContent = 'Starting the install…';
+      try { await install(); watch(); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; btn.disabled = false; }
     });
+    if (t.install?.state === 'running') { btn && (btn.disabled = true); watch(); }
   });
 }
 
@@ -269,21 +289,22 @@ export function mountSourceButton(bar, beforeEl) {
   btn.type = 'button'; btn.className = 'ag-btn small ag-src'; btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
   btn.title = 'Where 3D models come from: the built-in Agent, a 3D API or an image API';
   btn.dataset.noUndo = '';
-  const paint = () => { btn.textContent = '⬡ ' + sourceLabel() + ' ▾'; };
+  const paint = () => { btn.textContent = '⬡ ' + sourceLabel() + ' ▾'; btn.title = waitingText() || 'Where 3D models come from: the built-in Agent, a 3D API or an image API'; };
   paint();
   wrap.append(btn);
   bar.insertBefore(wrap, beforeEl);
   addEventListener('model-source-changed', paint);
+  addEventListener('model-tools-changed', () => refresh().then(paint).catch(() => {}));      // Sculta was installed in About → Update
   let menu = null;
   const closeMenu = () => { menu?.remove(); menu = null; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); };
   const away = e => { if (menu && !wrap.contains(e.target)) closeMenu(); };
   async function open() {
     const s = await refresh().catch(() => cache); if (!s) return;
     menu = document.createElement('div'); menu.id = 'rtaSrcMenu'; menu.setAttribute('role', 'menu');
-    const item = (k, name, desc, ready) => `<button type="button" role="menuitemradio" aria-checked="${s.source === k}" data-k="${k}"><span class="dot${ready ? ' on' : ''}" title="${ready ? 'Ready' : 'Needs setup'}"></span><b>${name}</b><small>${desc}</small></button>`;
-    menu.innerHTML = item('agent', 'Agent (built-in)', `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, s.ready.agent)
-      + item('api3d', '3D API…', `Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.`, s.ready.api3d)
-      + item('image', 'Image API…', `OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.`, s.ready.image);
+    const item = (k, name, desc, ready, waiting) => `<button type="button" role="menuitemradio" aria-checked="${s.source === k}" data-k="${k}"><span class="dot${ready ? ' on' : ''}" title="${ready ? 'Ready' : 'Needs setup'}"></span><b>${name}</b><small>${desc}${waiting ? ` <b style="color:#fbbf24">${esc(waiting)}</b>` : ''}</small></button>`;
+    menu.innerHTML = item('agent', 'Agent (built-in)', `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, s.ready.agent, s.ready.agent ? '' : 'Tools not installed: press Install Sculta.')
+      + item('api3d', '3D API…', `Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.`, s.ready.api3d, s.waiting?.api3d)
+      + item('image', 'Image API…', `OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.`, s.ready.image, s.waiting?.image);
     wrap.append(menu); btn.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', away, true);
     menu.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); btn.focus(); } });
@@ -292,7 +313,10 @@ export function mountSourceButton(bar, beforeEl) {
       closeMenu();
       const k = b.dataset.k;
       try {
-        await save({ source: k }); await refresh();
+        // choosing a key-based source names a service at once, so the button can say whose key it is waiting for
+        await save({ source: k, ...(k === 'api3d' && cache?.provider === 'none' ? { provider: 'meshy' } : {}) });
+        if (k === 'image') { const g = await G.settings().catch(() => null); if (g && g.provider === 'none') await G.saveSettings({ provider: 'openai' }); }
+        await refresh();
         if (k === 'api3d' || k === 'image') await openWindow(k);
         else if (!(cache?.ready.agent)) await openWindow('agent');
       } catch (err) { console.error('Model source:', err); }

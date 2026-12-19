@@ -5,7 +5,10 @@ Runs the update the About window's Update button asks for (started by app/about.
      closes when that process ends) and for the port to be free;
   2. runs git-update.bat in its own folder, showing its output here and keeping it in
      <dir>/update.log, with the result in <dir>/update.json;
-  3. starts "python server.py" again in the program folder, in this window, and stays with it
+  3. when the update worked, installs the tools of the built-in model agent (the Sculta engine and the texture
+     canvas: ``npm install`` in tools/model_agent), when Node.js is there; a failure here only warns, it never
+     fails the update (the Agent's model button has an Install tools button as a second way);
+  4. starts "python server.py" again in the program folder, in this window, and stays with it
      (Ctrl+C here stops the server, as in the window it was started from before).
 
 Standard library only.
@@ -13,6 +16,7 @@ Standard library only.
 import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -99,6 +103,50 @@ def run_script(script, log, limit=900):
     return code
 
 
+def install_model_tools(root, log, limit=420):
+    """npm install in <root>/tools/model_agent (the built-in model agent's Sculta engine and texture canvas).
+
+    Returns {'ok': bool, 'skipped': reason or None}. Never raises: the update itself has already worked.
+    """
+    folder = Path(root) / 'tools' / 'model_agent'
+    if not (folder / 'package.json').is_file():
+        return {'ok': True, 'skipped': 'this version has no model tools'}
+    npm = shutil.which('npm')
+
+    def say(text):
+        print('  ' + text, flush=True)
+        log.write(text + '\n')
+        log.flush()
+    if not npm:
+        say('Model tools: Node.js (npm) was not found, so the Sculta engine was not installed. '
+            'Install Node.js from nodejs.org, then press "Install tools" in the Agent window.')
+        return {'ok': False, 'skipped': 'npm not found'}
+    say('Model tools: installing the Sculta engine and the texture canvas (npm install)...')
+    try:
+        p = subprocess.Popen([npm, 'install', '--no-audit', '--no-fund'], cwd=str(folder), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        killed = []
+        timer = threading.Timer(limit, lambda: (killed.append(1), p.kill()))
+        timer.start()
+        try:
+            for raw in iter(p.stdout.readline, b''):
+                say(decode(raw).rstrip('\r\n'))
+            code = p.wait()
+        finally:
+            timer.cancel()
+    except OSError as e:
+        say('Model tools: could not run npm: %s' % e)
+        return {'ok': False, 'skipped': 'npm could not run'}
+    if killed:
+        say('Model tools: stopped after %d minutes.' % (limit // 60))
+    if code != 0:
+        say('Model tools: npm install failed (exit code %s). The update itself worked; press "Install tools" in the '
+            'Agent window to try again.' % code)
+        return {'ok': False, 'skipped': None}
+    say('Model tools: ready.')
+    return {'ok': True, 'skipped': None}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', required=True)
@@ -139,7 +187,15 @@ def main():
             log.write('Could not run it: %s\n' % e)
             print('  Could not run it: %s' % e, flush=True)
             code = -1
-    info.update(code=code, ok=code == 0, finished=now(), commit_after=git_short(root))
+    tools = None
+    if code == 0:
+        with open(d / 'update.log', 'a', encoding='utf-8') as log:
+            try:
+                tools = install_model_tools(root, log)
+            except Exception as e:      # noqa: BLE001 - the update worked; never let this stop the restart
+                log.write('Model tools: %s\n' % e)
+                tools = {'ok': False, 'skipped': str(e)}
+    info.update(code=code, ok=code == 0, finished=now(), commit_after=git_short(root), model_tools=tools)
     try:
         (d / 'update.json').write_text(json.dumps(info, indent=1), encoding='utf-8')
     except OSError:

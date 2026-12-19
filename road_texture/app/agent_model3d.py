@@ -16,7 +16,8 @@ Routes (POST ones only from the program's own page on this computer):
 GET  /api/agent/model3d/settings
 POST /api/agent/model3d/settings  {source, provider, models, custom: {protocol, url}, options, keys: {name: "…" | null}}
 POST /api/agent/model3d/test      {provider?}
-POST /api/agent/model3d/install   (npm install of the tools of the built-in builder)
+GET  /api/agent/model3d/tools     Sculta / Node / canvas status and what the Install button is doing
+POST /api/agent/model3d/install   start the npm install of the tools of the built-in builder (in the background)
 POST /api/agent/model3d/placement {scene, footprint}            -> {x}  (next free spot along x in the scene)
 POST /api/agent/model3d/jobs      {text, source?, image?}        -> {id}
 GET  /api/agent/model3d/jobs/{id}                                 -> {state, message, progress, result?}
@@ -63,6 +64,30 @@ DEFAULTS = {
 MAX_GLB = 256 * 1024 * 1024
 LOCK = threading.Lock()
 JOBS: dict[str, dict] = {}
+INSTALL = {"state": "idle", "text": "", "started": 0.0, "finished": 0.0}      # the Install Sculta button (one at a time)
+
+
+def tools_info() -> dict:
+    """Sculta / Node / canvas status plus what the Install button is doing."""
+    return {**MRT.status(), "install": {k: INSTALL[k] for k in ("state", "text", "started", "finished")}, "folder": str(MRT.tools_dir())}
+
+
+def start_install() -> dict:
+    """npm install of the tools in the background (a second press while one runs does nothing)."""
+    with LOCK:
+        if INSTALL["state"] == "running":
+            return tools_info()
+        INSTALL.update(state="running", text="Installing the Sculta engine and the texture canvas…", started=time.time(), finished=0.0)
+
+    def run():
+        try:
+            r = MRT.install()
+            ok = bool(r.get("ok")) and MRT.status()["ready"]
+            INSTALL.update(state="done" if ok else "error", text="Installed." if ok else (r.get("text") or "The install did not finish.")[-500:], finished=time.time())
+        except Exception as e:      # noqa: BLE001 - the page needs a message
+            INSTALL.update(state="error", text=f"{type(e).__name__}: {e}", finished=time.time())
+    threading.Thread(target=run, daemon=True).start()
+    return tools_info()
 
 
 def base_of(name: str) -> str:
@@ -162,6 +187,29 @@ class Store:
             return "custom" in keys and bool(s["custom"]["url"])
         return p in KEY_NAMES and p in keys
 
+    def _waiting_3d(self, s: dict, keys: dict) -> str | None:
+        """What the 3D API is waiting for (None = ready)."""
+        p = s["provider"]
+        if p == "none":
+            return "Choose a 3D service"
+        if p == "custom" and not s["custom"]["url"]:
+            return "Waiting for the address"
+        if p not in keys:
+            return f"Waiting for your {NAMES[p]} key"
+        return None
+
+    @staticmethod
+    def _waiting_image(gen: dict) -> str | None:
+        p = gen["provider"]
+        if p == "none":
+            return "Choose an image service"
+        if gen.get("ready"):
+            return None
+        if p == "custom" and not (gen["urls"] or {}).get("custom"):
+            return "Waiting for the address"
+        name = IMAGE_NAMES.get(p, p)
+        return f"Waiting for your {name} key" if p in G.KEY_NAMES else f"Waiting for {name} to be reachable"
+
     def place(self, scene: str, footprint: float, gap: float = 0.8) -> float:
         """Where along x the next model goes in a scene: models stand side by side, centred on their own origin."""
         placed = self._read("placed.json")
@@ -177,8 +225,9 @@ class Store:
         gen = G.Store(self.work).public()
         s["keys_set"] = {k: k in keys for k in KEY_NAMES}
         s["ready"] = {"agent": MRT.status()["ready"], "api3d": self.api3d_ready(s, keys), "image": bool(gen.get("ready"))}
-        s["tools"] = MRT.status()
+        s["tools"] = tools_info()
         s["objects"] = MR.known_objects()
+        s["waiting"] = {"api3d": self._waiting_3d(s, keys), "image": self._waiting_image(gen)}
         s["model_lists"] = MODELS
         s["names"] = NAMES
         s["image"] = {"provider": gen["provider"], "provider_name": gen["provider"], "model": (gen["models"] or {}).get(gen["provider"], ""),
@@ -520,14 +569,14 @@ def register(app, work: Path):
                 return {"ok": False, "text": str(e)}
         return await asyncio.to_thread(check3d, store, body.get("provider") or s["provider"])
 
+    @app.get("/api/agent/model3d/tools")
+    def agent_model3d_tools():
+        return tools_info()
+
     @app.post("/api/agent/model3d/install")
     async def agent_model3d_install(req: Request):
         own_page_only(req)
-        import asyncio
-        try:
-            return await asyncio.to_thread(MRT.install)
-        except Exception as e:      # noqa: BLE001
-            return {"ok": False, "text": f"{type(e).__name__}: {e}"}
+        return start_install()
 
     @app.post("/api/agent/model3d/jobs")
     async def agent_model3d_start(req: Request):
