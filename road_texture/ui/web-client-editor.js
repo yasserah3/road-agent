@@ -3673,7 +3673,6 @@ body.rta-wm-open .rta-int-hud{display:none}
     const onPointerMove = e => {
       if (!editMode || !walk?.on || e.target !== renderer?.domElement) return;
       pointerPos = [e.clientX, e.clientY];
-      if (ignoreRoot) ignoreRoot = null;
     };
     const onDown = e => {
       if (e.button !== 0 || e.target !== renderer?.domElement) return;
@@ -3733,6 +3732,7 @@ body.rta-wm-open .rta-int-hud{display:none}
           ray.setFromCamera(mouse, camera); ray.far = 10000;
           const hit = ray.intersectObjects(aimTargets(), false)[0];
           const root = hit ? rootOf(hit.object) : null;
+          if (ignoreRoot && root !== ignoreRoot) ignoreRoot = null;
           setHover(root && root !== ignoreRoot && choicesOf(root).count ? root : null, hit);
           return;
         }
