@@ -1914,13 +1914,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
 
   window.addEventListener('keydown', e => {
     if (e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
-    if ((e.key === 'm' || e.key === 'M') && isFree?.()) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (simMatActive) closeSimMaterialEditor({ apply: false });
-      else openSimMaterialEditorFromCrosshair();
-      return;
-    }
+    // Material editing is intentionally available only through Play Simulation's TAB tools.
     if (e.key === 'Escape') {
       if (simMatActive) {
         e.preventDefault();
