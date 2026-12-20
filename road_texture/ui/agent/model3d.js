@@ -52,31 +52,88 @@ export async function makeModel(text, { image, source, progress } = {}) {
   }
 }
 
-// put a model file in the scene “Agent models” through the program's own import (every part becomes a layer)
-export async function placeModel(url, name, status = () => {}, size = null) {
-  const blob = await (await fetch(url)).blob();
-  const file = new File([blob], (name || 'model').replace(/[^\w.-]+/g, '_') + '.glb', { type: 'model/gltf-binary' });
-  const get = async u => { const r = await fetch(u); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.detail || `The server answered ${r.status}.`); return d; };
-  const list = await get('/api/imported-scenes');
-  let doc = (list.scenes || []).filter(x => x.name === 'Agent models' && !x.attach).at(-1);
-  if (!doc) { const r = await fetch('/api/imported-scenes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Agent models' }) }); doc = await r.json(); if (!r.ok) throw new Error(doc.detail || 'The scene could not be made.'); }
-  const staged = await importSceneFile(doc.id, file, { role: 'asset', scale: 1 }, status);
-  const fresh = await get('/api/imported-scenes/' + doc.id);
-  const r = await fetch(`/api/imported-scenes/${doc.id}/imports/${staged.id}/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: fresh.revision, groups: staged.groups }) });
-  const applied = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof applied.detail === 'string' ? applied.detail : `The server answered ${r.status}.`);
-  try { await window.rtaSceneAPI?.open(doc.id); } catch { /* the scene is saved; the editor shows it when opened */ }
-  // side by side: the server remembers where the last model ended; every new layer moves by the same amount
-  try {
-    const known = new Set((fresh.layers || []).map(l => l.id));
-    const fresh_ = (applied.layers || []).filter(l => !known.has(l.id));
-    const fp = size ? Math.max(size[0] || 0, size[2] || 0) : 1;
-    const { x } = await call('/api/agent/model3d/placement', { scene: doc.id, footprint: fp });
-    if (x) for (const l of fresh_) await call(`/api/imported-scenes/${doc.id}/layers/${l.id}`, { position: [l.position[0] + x, l.position[1], l.position[2]] });
-  } catch (e) { console.warn('Model placement:', e); }
-  const before = (fresh.layers || []).length, after = (applied.layers || []).length;
-  return { sceneId: doc.id, objects: after && after >= before ? after - before : null, total: after || null };
+// A generated model stays as a chat attachment until the user approves it.
+import { reviewSceneImport } from '../imported-scene-editor.js';
+
+async function chooseTargetScene() {
+  const current = window.rtaSceneAPI?.current;
+  if (current?.id) return current.id;
+  const scenes = await call('/api/imported-scenes');
+  const list = (scenes.scenes || []).filter(s => !s.attach);
+  return new Promise(resolve => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:0;z-index:12000;display:grid;place-items:center;background:#0009;padding:16px';
+    const options = list.map(s => `<option value="${esc(s.id)}">${esc(s.name || s.id)}</option>`).join('');
+    box.innerHTML = `<section style="width:min(460px,100%);background:var(--panel,#111a2e);color:var(--ink,#e2e8f0);border:1px solid var(--line,#334155);border-radius:12px;padding:18px;box-shadow:0 20px 60px #0008">
+      <h3 style="margin:0 0 8px">Add model to a scene</h3><p style="color:var(--muted,#94a3b8);font-size:13px">There is no scene open. Open an existing scene or create a new one for this model.</p>
+      <label style="display:block;margin:12px 0 6px;font-size:12px">Existing scene<select data-scene style="width:100%;padding:8px;background:var(--field,#0c1427);color:inherit;border:1px solid var(--line,#334155);border-radius:7px"><option value="">Choose a scene…</option>${options}</select></label>
+      <label style="display:block;margin:12px 0 6px;font-size:12px">New scene name<input data-name value="My scene" maxlength="160" style="width:100%;box-sizing:border-box;padding:8px;background:var(--field,#0c1427);color:inherit;border:1px solid var(--line,#334155);border-radius:7px"></label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:16px">
+       <button data-cancel>Cancel</button><button data-open>Open selected scene</button><button data-create class="primary">Create new scene</button>
+      </div></section>`;
+    document.body.append(box);
+    const finish = value => { box.remove(); resolve(value); };
+    box.querySelector('[data-cancel]').onclick = () => finish(null);
+    box.querySelector('[data-open]').onclick = () => { const id = box.querySelector('[data-scene]').value; if (id) finish(id); };
+    box.querySelector('[data-create]').onclick = async () => {
+      const name = box.querySelector('[data-name]').value.trim() || 'My scene';
+      const b = box.querySelector('[data-create]'); b.disabled = true; b.textContent = 'Creating…';
+      try { const doc = await call('/api/imported-scenes', { name }); finish(doc.id); }
+      catch (e) { b.disabled = false; b.textContent = 'Create new scene'; alert(e.message); }
+    };
+  });
 }
+
+export async function approveModelPreview(model, status = () => {}) {
+  if (!model?.id || !model?.glb_url) throw new Error('This model preview is no longer available.');
+  let sceneId = window.rtaSceneAPI?.current?.id || null;
+  if (!sceneId) sceneId = await chooseTargetScene();
+  if (!sceneId) return { cancelled: true };
+  document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
+  if (window.rtaSceneAPI?.current?.id !== sceneId) {
+    document.querySelector('.tabs .tab[data-tab="view3d"]')?.click();
+    for (let i = 0; i < 80 && !window.rtaSceneAPI?.open; i++) await new Promise(resolve => setTimeout(resolve, 100));
+    if (!window.rtaSceneAPI?.open) throw new Error('The 3D scene editor did not finish opening.');
+    await window.rtaSceneAPI.open(sceneId);
+  }
+  const blob = await (await fetch(model.glb_url)).blob();
+  const file = new File([blob], (model.name || 'model').replace(/[^\\w.-]+/g, '_') + '.glb', { type: 'model/gltf-binary' });
+  status('Preparing the model for scene import…');
+  const staged = await importSceneFile(sceneId, file, { role: 'asset', scale: 1 }, status);
+  status('Review the model parts before adding them…');
+  const groups = await reviewSceneImport(staged, 'asset', 'environment');
+  if (!groups?.length) return { cancelled: true };
+  const fresh = await call('/api/imported-scenes/' + sceneId);
+  const applied = await call('/api/imported-scenes/' + sceneId + '/imports/' + staged.id + '/apply', { revision: fresh.revision, groups });
+  await window.rtaSceneAPI?.refresh?.();
+  return { sceneId, added: (applied.layers || []).length, name: model.name };
+}
+
+export async function downloadModelPreview(model) {
+  if (!model?.id) throw new Error('This model preview is no longer available.');
+  const format = await new Promise(resolve => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:0;z-index:12000;display:grid;place-items:center;background:#0009;padding:16px';
+    box.innerHTML = `<section style="width:min(380px,100%);background:var(--panel,#111a2e);color:var(--ink,#e2e8f0);border:1px solid var(--line,#334155);border-radius:12px;padding:18px">
+      <h3 style="margin:0 0 8px">Save 3D model to your PC</h3><p style="font-size:12px;color:var(--muted,#94a3b8)">Choose the model format. A ZIP will include the model and a textures folder.</p>
+      <div style="display:grid;gap:7px;margin:14px 0"><label><input type="radio" name="rta-model-format" value="fbx" checked> FBX</label><label><input type="radio" name="rta-model-format" value="obj"> OBJ</label><label><input type="radio" name="rta-model-format" value="glb"> GLB</label></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button data-cancel>Cancel</button><button data-save class="primary">Download ZIP</button></div></section>`;
+    document.body.append(box);
+    const finish = value => { box.remove(); resolve(value); };
+    box.querySelector('[data-cancel]').onclick = () => finish(null);
+    box.querySelector('[data-save]').onclick = () => finish(box.querySelector('input:checked')?.value || 'glb');
+  });
+  if (!format) return;
+  const url = '/api/agent/model3d/download/' + encodeURIComponent(model.id) + '?format=' + encodeURIComponent(format) + '&name=' + encodeURIComponent(model.name || '3d-model');
+  const response = await fetch(url);
+  if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || 'The model ZIP could not be prepared.'); }
+  const blob = await response.blob(), href = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = href;
+  a.download = (model.name || '3d-model').replace(/[^\\w.-]+/g, '_') + '.zip';
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+
+export { mountModelPreview } from './model-preview.js';
 
 // ------------------------------------------------------------------ windows
 const CSS = `
@@ -203,7 +260,7 @@ async function windowImage(s) {
   const keep = ['none', 'openai', 'stability', 'custom', 'a1111', 'comfyui'];
   const p0 = g.provider && g.provider !== 'none' ? g.provider : 'openai';
   const box = shell('Image model', `
-    <p class="gx-note">The agent first makes a picture of what you ask for with this image model${s.ready.api3d ? `, then turns it into a 3D model with ${esc(s.names[s.provider])}` : ' (set up a 3D API too and the picture is turned into 3D)'}. Online services need your own key; a model on this PC (Automatic1111 / Forge, ComfyUI) is free.</p>
+    <p class="gx-note">The agent first makes a picture of what you ask for with this image model${s.ready.api3d ? `, then turns it into a 3D model with ${esc(s.names[s.provider])}` : ' (set up a 3D API too and the picture is turned into 3D)'}. 3D results appear as an interactive chat preview before you approve import or save. Online services need your own key; a model on this PC (Automatic1111 / Forge, ComfyUI) is free.</p>
     <label>Service<select data-f="provider">${keep.map(k => `<option value="${k}"${k === p0 ? ' selected' : ''}>${esc(k === 'custom' ? 'Custom model / address…' : G.PROVIDER_NAMES[k])}</option>`).join('')}</select></label>
     <div data-p="openai">${keyField('openai', 'OpenAI API key', g.keys_set.openai)}${modelField('im_openai', 'Model', IMAGE_MODELS.openai, g.models.openai)}</div>
     <div data-p="stability">${keyField('stability', 'Stability AI API key', g.keys_set.stability)}${modelField('im_stability', 'Model', IMAGE_MODELS.stability, g.models.stability)}</div>

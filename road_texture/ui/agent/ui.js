@@ -10,7 +10,7 @@ import { createBlob, blobAvatar } from './blob.js';
 import { passUrl, PASS_INFO, PASS_ORDER } from './passes.js';
 import { revealControl } from './skills/system.js';
 import { mountTraining } from './training.js';
-import { mountSourceButton } from './model3d.js';
+import { mountSourceButton, mountModelPreview, approveModelPreview, downloadModelPreview } from './model3d.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const api = async (url, opt = {}) => {
@@ -389,6 +389,11 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       ${r.text ? `<p class="ag-card-t">${esc(r.text)}</p>` : ''}
       ${(r.changes || []).length ? `<table class="ag-chg"><tr><th>Changed</th><th>From</th><th></th><th>To</th></tr>${r.changes.map(x => `<tr><td>${esc(x.what)}</td><td>${esc(x.from)}</td><td>→</td><td><b>${esc(x.to)}</b></td></tr>`).join('')}</table>` : ''}
       ${(r.swatches || []).length ? `<div class="ag-sw">${r.swatches.map(h => `<i style="background:${esc(h)}" title="${esc(h)}"></i>`).join('')}</div>` : ''}`;
+    if (r.modelPreview) {
+      const preview = document.createElement('div'); preview.className = 'ag-model-preview';
+      c.append(preview);
+      mountModelPreview(preview, r.modelPreview);
+    }
     if (r.image) c.append(renderThumb(r.image));
     if (r.video) c.append(renderVideoCard(r.video));
     const acts = document.createElement('div'); acts.className = 'ag-card-a';
@@ -397,6 +402,22 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
       if (!undoMap.has(r.undoId) && !r.undone) u.title = 'Undo is kept until the page reloads.';
       u.onclick = async () => { await undoOne(r.undoId); r.undone = true; saveSoon(); u.textContent = 'Undone'; u.disabled = true; };
       acts.append(u);
+    }
+    if (r.modelPreview && !faded) {
+      const approve = document.createElement('button'); approve.type = 'button'; approve.className = 'ag-btn small primary'; approve.textContent = 'Approve & add to scene';
+      approve.onclick = async () => {
+        approve.disabled = true; approve.textContent = 'Adding…';
+        try { const out = await approveModelPreview(r.modelPreview, t => { approve.textContent = t || 'Adding…'; }); if (out.cancelled) { approve.disabled = false; approve.textContent = 'Approve & add to scene'; return; } approve.textContent = 'Added to scene'; note('Added “' + (out.name || r.modelPreview.name) + '” to the scene.'); }
+        catch (e) { approve.disabled = false; approve.textContent = 'Approve & add to scene'; note('Import failed: ' + e.message); }
+      };
+      const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'ag-btn small'; dl.textContent = 'Save to PC';
+      dl.onclick = async () => {
+        dl.disabled = true; dl.textContent = 'Choose format…';
+        try { await downloadModelPreview(r.modelPreview); dl.textContent = 'Save to PC'; }
+        catch (e) { dl.textContent = 'Save to PC'; note(e.message); }
+        finally { dl.disabled = false; }
+      };
+      acts.append(approve, dl);
     }
     if (r.offer && !faded) { const o = document.createElement('button'); o.type = 'button'; o.className = 'ag-btn small primary'; o.textContent = r.offer.label; o.onclick = () => runDirect(r.offer.skill, r.offer.args, r.offer.label); acts.append(o); }
     if (!faded && Array.isArray(r.actions)) {
