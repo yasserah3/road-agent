@@ -356,6 +356,9 @@ await test('Play Simulation owns TAB tools, object-only material editing, GPS, w
   const editor = await readFile(new URL('../road_texture/ui/web-client-editor.js', import.meta.url), 'utf8');
   const walk = await readFile(new URL('../road_texture/ui/walk-sim.js', import.meta.url), 'utf8');
   for (const tab of ['materials','gps','day','buildings','photo','weather']) assert.match(web, new RegExp('data-rpt-tab="' + tab + '"'));
+  assert.match(web, /const setupPlayTools=\(\)=>\{\s*if\(walkSim&&clientEditor\)\{/, 'Play tools are initialized inside a local setup function, not by returning from viewerRuntime');
+  assert.match(web, /return null;\s*\};\s*playTools=setupPlayTools\(\);/, 'viewer initialization continues after Play tools are created');
+  assert.match(web, /body\[data-rta-play\] #clientEditorToggle/, 'the regular Wizard is hidden during simulation');
   assert.match(web, /onKey:e=>\(playTools\?\.key\?\.\(e\)===true\)/, 'Tab is handled by the walk simulation before browser focus navigation');
   assert.match(web, /clientEditor\.showTab\('measure'\)/, 'GPS uses the existing top-view route measurement mode');
   assert.match(web, /await focusBuilding\(bounds\)/, 'building selection uses the smooth camera focus transition');
