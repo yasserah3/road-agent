@@ -664,6 +664,7 @@ class Pool:
                     break
                 self.busy[k] = job
             res = None
+            retry = False
             try:
                 p = self.procs[k]
                 if p is None or p.poll() is not None:
@@ -704,6 +705,12 @@ class Pool:
                     self.procs[k] = None
             except Exception as e:
                 res = {"ok": False, "error": str(e)}
+                # A child can die under memory pressure after partially writing a
+                # tile. Retry that process-level failure once; task-level errors
+                # returned by the worker are not retried.
+                if int(job.get("_worker_retries", 0)) < 1:
+                    job["_worker_retries"] = int(job.get("_worker_retries", 0)) + 1
+                    retry = True
                 try:
                     if self.procs[k] is not None:
                         self.procs[k].kill()
@@ -714,6 +721,11 @@ class Pool:
                 with self.lock:
                     self.busy.pop(k, None)
                     self.lock.notify_all()
+            if retry:
+                with self.lock:
+                    self.queue.insert(0, job)
+                    self.lock.notify_all()
+                continue
             try:
                 job["fn"](res)
             except Exception as e:                      # the server's own bookkeeping
