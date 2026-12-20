@@ -1676,7 +1676,7 @@ function patchNote(s){
   note(`${(w/1000).toFixed(1)} × ${(h/1000).toFixed(1)} km in ${s.total} patches of ${(PATCHES.patchM/1000).toFixed(0)} km: `
     +(done?'all built. ':`${s.ready} built so far, the rest on the way, nearest you first. `)
     +`${stats.count}/${PATCH_MAX_LOADED} loaded (${Math.round(stats.bytes/1048576)} MB geometry); full detail within ${(PATCH_NEAR/1000).toFixed(1)} km.`
-    +(PATCHES.dotsSkipped?' Dots skipped to save memory on this large map.':'')+(PATCHES.warning?' Note: '+PATCHES.warning+'.':''));
+    +'Workers: '+(s.workers||0)+' processes ('+(s.workers_active||0)+' active, '+(s.workers_waiting||0)+' queued; recycle every '+(s.worker_jobs_before_recycle||4)+' patches). '+(PATCHES.dotsSkipped?' Dots skipped to save memory on this large map.':'')+(PATCHES.warning?' Note: '+PATCHES.warning+'.':''));
 }
 
 const patchLine = s => s.prepared === false && !s.ready ? 'preparing the whole map once (its junctions, streets and paved areas)'
@@ -1980,6 +1980,7 @@ function dotMaterial(size,building=0){
 async function loadDots(gid){
   const r = await fetch('/api/points', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...window.exportSettings(), generation: gid }) });
+  if(r.status===413) return null;
   if(!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'the dots could not be made');
   const buf = await r.arrayBuffer();
   const n = new DataView(buf).getUint32(0, true);
@@ -2006,7 +2007,8 @@ async function showDots(gid, all, early){
   if(DOTS_PREF.look !== 'dots') return null;
   const mine = DOTS = { gid, loading: true };
   try{
-    const d = (early && await early) || await loadDots(gid);
+    const d = early ? await early : await loadDots(gid);
+    if(!d){ if(DOTS===mine)DOTS=null; return null; }
     if(DOTS !== mine){ disposeDots(d); return null; }
     DOTS = d; d.all = all;
     DOTS_U.uMaxH.value = Math.max(1, d.head.max_h); DOTS_U.uCell.value = d.head.patch_m;
