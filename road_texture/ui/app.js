@@ -897,6 +897,13 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
 
   /* ------------------------------------------------ generate */
   const genRow = $('#genMaskRow');
+  // Explicit pre-generation option; standard scheduling remains the default.
+  const specializedWorkersToggle = $('#specializedWorkers');
+  try { specializedWorkersToggle.checked = localStorage.getItem('rta.specializedWorkers') === '1'; } catch(_) {}
+  specializedWorkersToggle.addEventListener('change', () => {
+    try { localStorage.setItem('rta.specializedWorkers', specializedWorkersToggle.checked ? '1' : '0'); } catch(_) {}
+    log(specializedWorkersToggle.checked ? 'Specialized worker mode enabled for the next generation.' : 'Standard worker scheduling selected for the next generation.');
+  });
   const loadGen = () => pick(async f => {
     status('Uploading…');
     try{
@@ -1579,7 +1586,7 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     log('Generating: junctions first, then material, wear and markings.');
     try{
       const res = await api('/api/generate', { method:'POST', headers:{'Content-Type':'application/json'}, job:'Generating the texture',
-        body: JSON.stringify({ ...textureSnapshot().texture, snapshot: textureSnapshot() }) });
+        body: JSON.stringify({ ...textureSnapshot().texture, snapshot: textureSnapshot(), specialized_workers: specializedWorkersToggle.checked }) });
       S.gen.result = res;
       S.gen.updateRevision=0;$('#btnUpdate2d').disabled=false;renderTextureLogs();
       S.gen.marksPainted = marksKey();                                     // the lines' settings the texture has

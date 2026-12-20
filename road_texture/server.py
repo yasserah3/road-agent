@@ -2272,6 +2272,8 @@ def generate(payload: dict):
                                               lane_picks, streets["nomark"], marks, presets, _bridges_of(base, rec))
     # made from coordinates: the texture made in the satellite analysis's tiles (app/tiled.py)
     tiles_cfg = _texture_tiles(base, payload)
+    if tiles_cfg:
+        tiles_cfg["specialized_workers"] = bool(payload.get("specialized_workers", False))
     gen_params = {
         "marks": marks,
         "line_ends": line_ends,
@@ -2296,6 +2298,7 @@ def generate(payload: dict):
         "match_tone": _priming_tone() if payload.get("match_material") else None,
         "soft_edges": bool(payload.get("soft_edges", True)),
         "street_material": _street_material(payload),
+        "specialized_workers": bool(payload.get("specialized_workers", False)),
     }
     gen_params["_geometry_cache"] = str(ARTIFACTS / f"gen_{gid}_geometry.cache")
     gen_params["_surface_cache"] = str(ARTIFACTS / f"gen_{gid}_surface.npz")
@@ -2361,6 +2364,7 @@ def generate(payload: dict):
     from app import caches as CA
     _, freed = CA.release(ARTIFACTS, keep={gid})
     return {"ok": True, "id": gid, "urls": urls, "summary": res, "decisions": decisions, "caches_freed": freed,
+            "worker_mode": "specialized" if payload.get("specialized_workers") else "standard",
             "routes": routes, "inner_streets": streets["report"], "project_areas": streets["project_areas"],
             "dash_share": round(dash_share, 3),
             "islands": {"count": len(islands), "url": f"/api/artifact/{gid}_islands"},

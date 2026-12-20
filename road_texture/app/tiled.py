@@ -404,9 +404,12 @@ class Run:
         p = pool()
         for task in tasks:
             # Background texture work yields to interactive/visible 3D patch jobs.
-            priority = -2 if kind == "finish_tile" else -1
+            specialized = bool(self.cfg.get("specialized_workers"))
+            # Stage-aware priorities: synthesis before finishing; visible 3D patch
+            # work retains its higher priority in the same shared scheduler.
+            priority = (-1.5 if kind == "finish_tile" else -0.5) if specialized else (-2 if kind == "finish_tile" else -1)
             p.submit({"key": f"{kind}:{self.dir.name}:{task['id']}", "priority": priority,
-                      "fn": answer(task), "task": task})
+                      "specialized_workers": specialized, "fn": answer(task), "task": task})
         while not done.wait(0.25):
             pass
         if failed:
