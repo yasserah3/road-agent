@@ -691,6 +691,7 @@ def _run(folder, area, jid):
                 task = {"kind": "tile", "dir": str(folder / "analysis"), "mpp": area["mpp"], "stats": info["stats"],
                         "id": t["id"], "core": t["core"], "ctx": t["ctx"]}
                 p.submit({"key": f"sat:{key}:{t['id']}", "priority": -1,
+                          "specialized_workers": bool(area.get("specialized_workers")),
                           "fn": take(t), "task": task})
             while not done.wait(1.0):
                 pass
