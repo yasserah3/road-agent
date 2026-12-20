@@ -533,7 +533,7 @@ class Pool:
         self.jobs_failed = 0
         self.peak_worker_gb = 0.0
         self.total_seconds = 0.0
-        self.stage_completed, self.stage_failed, self.stage_seconds = {}, {}, {}
+        self.stage_completed, self.stage_failed, self.stage_seconds, self.stage_peak_gb = {}, {}, {}, {}
         self.exclusive_pending, self.exclusive_active, self.exclusive_stage = 0, False, None
         self.exclusive_seconds = {}
         for k in range(self.n):
@@ -595,7 +595,8 @@ class Pool:
                                   "completed": self.stage_completed.get(name, 0),
                                   "failed": self.stage_failed.get(name, 0),
                                   "average_seconds": round(self.stage_seconds.get(name, 0.0) /
-                                      max(1, self.stage_completed.get(name, 0)), 2)}
+                                      max(1, self.stage_completed.get(name, 0)), 2),
+                                  "peak_worker_gb": round(self.stage_peak_gb.get(name, 0.0), 2)}
                            for name in stages}
             return {"workers": self.n, "active_limit": workers(), "active": len(self.busy), "queued": len(self.queue),
                     "completed": self.jobs_completed, "failed": self.jobs_failed,
@@ -620,13 +621,19 @@ class Pool:
                 self.lock.wait(timeout=0.5)
             self.exclusive_pending -= 1
             self.exclusive_active, self.exclusive_stage = True, str(stage)
+        succeeded = False
         try:
-            return callback()
+            result = callback()
+            succeeded = True
+            return result
         finally:
             elapsed = time.time() - started
             with self.lock:
                 self.exclusive_seconds[str(stage)] = self.exclusive_seconds.get(str(stage), 0.0) + elapsed
-                self.stage_completed[str(stage)] = self.stage_completed.get(str(stage), 0) + 1
+                if succeeded:
+                    self.stage_completed[str(stage)] = self.stage_completed.get(str(stage), 0) + 1
+                else:
+                    self.stage_failed[str(stage)] = self.stage_failed.get(str(stage), 0) + 1
                 self.stage_seconds[str(stage)] = self.stage_seconds.get(str(stage), 0.0) + elapsed
                 self.exclusive_active, self.exclusive_stage = False, None
                 self.lock.notify_all()
@@ -682,6 +689,7 @@ class Pool:
                     peak = res.get("peak_gb")
                     if peak is not None:
                         self.peak_worker_gb = max(self.peak_worker_gb, float(peak))
+                        self.stage_peak_gb[stage] = max(self.stage_peak_gb.get(stage, 0.0), float(peak))
                 if recycle:
                     # The child has flushed its final result and is exiting. Reap it
                     # now; the next queued patch gets a fresh address space.
