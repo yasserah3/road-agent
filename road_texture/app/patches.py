@@ -45,6 +45,7 @@ MAX_PATCH_WORKERS = 3      # hard ceiling; each process can hold a large map's w
 WORKER_MAX_JOBS = 4        # heavy 3D patch jobs per child before recycling
 TEXTURE_WORKER_MAX_JOBS = 12
 FINISH_WORKER_MAX_JOBS = 16
+ANALYSIS_WORKER_MAX_JOBS = 8
 MARGIN_M = 100.0          # built with this much of its neighbours around it, then cut to its square
 BIG_KM2 = 4.0             # maps bigger than this are built in patches
 
@@ -656,6 +657,11 @@ def _worker():
                 from app import tiled as tiled_app
                 info = tiled_app.TASKS[kind](task)
                 ans = {"ok": True, "info": info}
+            elif kind == "tile":
+                # Satellite analysis tiles share the same CPU/RAM budget too.
+                from app import sat_analysis as sat_app
+                info = sat_app.analyse_tile(task)
+                ans = {"ok": True, "info": info}
             else:
                 info = build(task["store"], task["args"], task["patch"], task["out"])
                 ans = {"ok": True, "info": info}
@@ -676,7 +682,8 @@ def _worker():
         completed += 1
         kind = (task or {}).get("kind")
         limit = (TEXTURE_WORKER_MAX_JOBS if kind == "texture_tile" else
-                 FINISH_WORKER_MAX_JOBS if kind == "finish_tile" else WORKER_MAX_JOBS)
+                 FINISH_WORKER_MAX_JOBS if kind == "finish_tile" else
+                 ANALYSIS_WORKER_MAX_JOBS if kind == "tile" else WORKER_MAX_JOBS)
         recycle = completed >= limit
         if recycle:
             ans["_recycle_worker"] = True
