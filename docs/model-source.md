@@ -10,7 +10,7 @@ The button left of the Agent's message box chooses who makes a 3D model from a s
 | **Image API** | The AI picture settings (OpenAI, Stability, Automatic1111, ComfyUI, or a custom OpenAI-compatible address). The picture is turned into 3D when a 3D API is also set. | Your own key / address |
 
 Keys are saved in `<workspace>/agent/model3d/keys.json` (3D) and `agent/genai/keys.json` (images); the page never reads them back.
-Results are imported through the normal imported-scene import into the scene **Agent models**, side by side, one layer per part.
+Generated models first appear as an interactive, orbitable preview inside the chat. They do not create a project or modify a scene automatically. **Approve & add to scene** imports the reviewed model parts into the currently open scene; if no scene is open, the user chooses an existing scene or creates one. **Save to PC** offers FBX, OBJ or GLB and downloads a ZIP containing the model plus a `textures/` folder.
 
 Backend: `app/agent_model3d.py` (routes under `/api/agent/model3d/…`). UI: `ui/agent/model3d.js`, `ui/agent/skills/model3d.js`.
 Tests: `tests/model3d_api_test.py` (fake Meshy / Tripo / Rodin / OpenAI-style servers; the built-in builder tests skip when the tools are missing).
