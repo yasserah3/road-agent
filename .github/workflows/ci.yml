@@ -31,7 +31,7 @@ jobs:
           for f in road_texture/ui/agent/*.js road_texture/ui/agent/skills/*.js; do
             node --check "$f"
           done
-          python -m py_compile road_texture/app/agent.py road_texture/app/agent_training.py road_texture/app/agent_learn.py road_texture/app/agent_phase3.py road_texture/app/coords.py road_texture/app/footprints.py road_texture/app/large_areas.py road_texture/app/generation.py road_texture/server.py
+          python -m py_compile road_texture/app/agent.py road_texture/app/agent_training.py road_texture/app/agent_learn.py road_texture/app/agent_phase3.py road_texture/app/coords.py road_texture/app/footprints.py road_texture/app/large_areas.py road_texture/app/patches.py road_texture/app/pointcloud.py road_texture/app/generation.py road_texture/server.py
 
       - name: Run Agent Node unit suites (parser, conditions, spatial, goals)
         run: |
@@ -39,4 +39,4 @@ jobs:
 
       - name: Run Python API & area processing tests
         run: |
-          python -m pytest -v tests/agent_phase3_api_test.py tests/footprint_detection_test.py tests/large_areas_test.py tests/coords_optimization_test.py
+          python -m pytest -v tests/agent_phase3_api_test.py tests/footprint_detection_test.py tests/large_areas_test.py tests/coords_optimization_test.py tests/patch_workers_test.py
