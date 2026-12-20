@@ -44,6 +44,13 @@ class PatchWorkerBudget(unittest.TestCase):
             self.assertIs(TL.pool(), shared_pool)
             shared.assert_called_once_with()
 
+    def test_satellite_analysis_uses_the_same_global_pool(self):
+        from app import sat_analysis as SA
+        shared_pool = object()
+        with patch.object(PT, "shared_pool", return_value=shared_pool) as shared:
+            self.assertIs(SA.pool(), shared_pool)
+            shared.assert_called_once_with()
+
     def test_texture_worker_recycles_after_a_larger_batch(self):
         tasks = "".join(json.dumps({"kind": "texture_tile", "id": str(i)}) + "\n"
                         for i in range(PT.TEXTURE_WORKER_MAX_JOBS))
