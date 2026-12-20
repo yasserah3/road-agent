@@ -4237,8 +4237,10 @@ def patches_start(payload: dict):
     if shared_kw["dash_cfg"].get("marks"):
         shared_kw["dash_cfg"]["marks"] = {k:v for k,v in shared_kw["dash_cfg"]["marks"].items() if k != "centre_groups"}
     base_sig = hashlib.sha1(pickle.dumps(shared_kw, protocol=pickle.HIGHEST_PROTOCOL)).hexdigest()[:16]
-    road = np.array(Image.open(rec["path"]).convert("L")) > 127
+    with Image.open(rec["path"]) as road_image:
+        road = np.asarray(road_image.convert("L")) > 127
     grid = [g for g in PT.grid(W, H, mpp, road=road) if g["road"] > 0]
+    del road
     cam = payload.get("camera")
     plan_id = uuid.uuid4().hex[:12]
     pl = {"id": plan_id, "gid": gid, "store": store, "store_key": store_key, "folder": folder, "args": args_path,
@@ -4289,13 +4291,16 @@ def _patch_state(pl):
         ready = [p for p in ps if p["state"] == "ready"]
         times = [p.get("seconds") for p in ready if p.get("seconds")]
         left_n = sum(1 for p in ps if p["state"] in ("queued", "building", "waiting"))
-        n_work = _patch_pool.n if _patch_pool else 1
+        pool_stats = _patch_pool.status() if _patch_pool else {"workers": 0, "active": 0, "queued": 0}
+        n_work = pool_stats["workers"] or 1
         avg = (sum(times) / len(times)) if times else None
         return {"plan": pl["id"], "prepared": pl["prepared"], "error": pl["error"],
                 "patches": [{"id": p["id"], "m": p["m"], "road": p["road"], "state": p["state"],
                              "url": p["url"] if p["state"] == "ready" else None, "error": p.get("error")} for p in ps],
                 "ready": len(ready), "total": len(ps), "elapsed": round(time.time() - pl["started"], 1),
                 "left": round(avg * left_n / n_work, 0) if avg else None, "workers": n_work,
+                "workers_active": pool_stats["active"], "workers_waiting": pool_stats["queued"],
+                "worker_jobs_before_recycle": PT.WORKER_MAX_JOBS,
                 "finished": pl["finished"] is not None}
 
 
@@ -4341,23 +4346,36 @@ def patches_ground(plan_id: str):
         raise HTTPException(404, "no such plan")
     out = pl["folder"] / f"ground_{pl['base_sig']}.jpg"
     if not out.exists():
-        im = Image.open(pl["kw"]["result_path"]).convert("RGB")
+        with Image.open(pl["kw"]["result_path"]) as source:
+            im = source.convert("RGB")
+        # The far-ground image is deliberately bounded on both axes.
         k = min(1.0, 4096 / max(im.size))
         size = (max(1, round(im.width * k)), max(1, round(im.height * k)))
         if k < 1.0:
-            im = im.resize(size, Image.LANCZOS)
-        # the blocks and islands as the patches pave them (seen from afar: the paving's own
-        # colour), so a patch coming in does not show as a light square on a dark map
+            resized = im.resize(size, Image.LANCZOS)
+            im.close()
+            im = resized
+        # Match the blocks and islands to the paving colour so a patch coming
+        # in does not appear as a light square on the far-ground image.
         tiles = pl["kw"]["tileset"]["tiles"]
         pave = (tiles.get("block") or tiles.get("sidewalk") or [None])[0]
         if pave and Path(pave["path"]).exists():
-            colour = np.asarray(Image.open(pave["path"]).convert("RGB"), np.float32).reshape(-1, 3).mean(axis=0)
-            road = np.asarray(Image.open(pl["kw"]["mask_path"]).convert("L").resize(size, Image.BILINEAR),
-                              np.float32)[..., None] / 255.0
-            im = Image.fromarray(np.clip(np.asarray(im, np.float32) * road + colour * (1 - road), 0, 255).astype(np.uint8))
+            with Image.open(pave["path"]) as tile:
+                colour = np.asarray(tile.convert("RGB"), np.float32).reshape(-1, 3).mean(axis=0)
+            with Image.open(pl["kw"]["mask_path"]) as mask_image:
+                road_image = mask_image.convert("L").resize(size, Image.BILINEAR)
+            road = np.asarray(road_image, np.float32)[..., None] / 255.0
+            mixed = Image.fromarray(np.clip(np.asarray(im, np.float32) * road + colour * (1 - road), 0, 255).astype(np.uint8))
+            im.close()
+            im = mixed
+            road_image.close()
+            del road, mixed
         tmp = out.with_suffix(".tmp.jpg")
-        im.save(tmp, "JPEG", quality=88)
-        os.replace(tmp, out)
+        try:
+            im.save(tmp, "JPEG", quality=88)
+            os.replace(tmp, out)
+        finally:
+            im.close()
     return FileResponse(out, media_type="image/jpeg")
 
 
@@ -4376,6 +4394,10 @@ def points(payload: dict):
     from app import pointcloud as PC
     gid, art, result, rec, _, _, _, _ = _export_inputs(payload)
     mpp = float(art["meta"]["scale"])
+    with Image.open(rec["path"]) as source_image:
+        source_w, source_h = source_image.size
+    if source_w * source_h * mpp * mpp > PC.MAX_AREA_M2:
+        raise HTTPException(413, "Point clouds are disabled above 36 km²; the streamed patch model and far-ground texture remain available.")
     sw = bool(payload.get("sidewalks", True))
     h = float(payload.get("sw_height_cm", 10)) / 100.0
     sw_m, sw_h = (float(payload.get("sw_max_m", 2.5)), h) if sw else (None, None)
@@ -4417,6 +4439,8 @@ def points(payload: dict):
         except Exception:
             continue
         for oid, cc, a, _, k in spots:
+            if len(objects) >= PC.OBJECT_INSTANCES_MAX:
+                break
             meta = sc["objects"][oid]["meta"]
             s, _, w, d = PL.sized(meta)
             hh = float(meta.get("height_m") or max(w, d)) * s
@@ -4428,20 +4452,34 @@ def points(payload: dict):
                 hk = k
             objects.append((round(float(cc[0]), 2), round(float(cc[1]), 2), round(float(a), 4),
                             round(w * k, 2), round(d * k, 2), round(hh * hk, 2), block_h or 0.0))
+        if len(objects) >= PC.OBJECT_INSTANCES_MAX:
+            break
 
     def stamp(path):
         return [str(path), Path(path).stat().st_mtime if path and Path(path).exists() else None]
     key = hashlib.sha1(json.dumps([1, gid, stamp(rec["path"]), stamp(result["path"]), mpp, sw_m, sw_h, block_h,
-                                   sidewalk_rgb, block_rgb, objects, PC.MAX_POINTS, PT.PATCH_M]).encode()).hexdigest()[:16]
+                                   sidewalk_rgb, block_rgb, objects, PC.MAX_POINTS, PC.OBJECT_POINTS,
+                                   PC.OBJECT_INSTANCES_MAX, PC.MAX_AREA_M2, PT.PATCH_M]).encode()).hexdigest()[:16]
     POINTS_DIR.mkdir(parents=True, exist_ok=True)
     out = POINTS_DIR / f"points_{key}.bin"
     if not out.exists():
-        road = np.array(Image.open(rec["path"]).convert("L")) > 127
-        colours = np.asarray(Image.open(result["path"]).convert("RGB"))
-        data = PC.build(road, colours, mpp, PT.PATCH_M, sw_m, sw_h, block_h, sidewalk_rgb, block_rgb, objects)
-        tmp = out.with_suffix(".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, out)
+        with Image.open(rec["path"]) as road_image:
+            road = np.asarray(road_image.convert("L")) > 127
+        with Image.open(result["path"]) as colour_image:
+            colours = np.asarray(colour_image.convert("RGB"))
+        try:
+            data = PC.build(road, colours, mpp, PT.PATCH_M, sw_m, sw_h, block_h, sidewalk_rgb, block_rgb, objects)
+            tmp = out.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            os.replace(tmp, out)
+        finally:
+            # These arrays can be large; do not retain them in the API process
+            # after the binary preview has been written.
+            del road, colours
+            if "data" in locals():
+                del data
+            import gc
+            gc.collect()
         for old in sorted(POINTS_DIR.glob("points_*.bin"), key=lambda f: f.stat().st_mtime, reverse=True)[POINTS_KEEP:]:
             try:
                 old.unlink()
