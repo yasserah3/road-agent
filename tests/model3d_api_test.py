@@ -1,6 +1,8 @@
 """Model source API: settings and keys, the Meshy / Tripo / Rodin / custom 3D connectors (against fake servers that follow
 each service's documented flow), the image path, and the built-in builder (needs the tools: npm install in road_texture/tools/model_agent)."""
 import base64
+import io
+import zipfile
 import json
 import os
 import re
@@ -199,6 +201,19 @@ class Model3D(RestoredBaseline):
         glb = self.client.get(j["result"]["glb_url"])
         self.assertEqual(glb.content[:4], b"glTF")
         self.assertEqual(j["result"]["provider_name"], "Meshy")
+
+    def test_generated_model_downloads_as_fbx_obj_and_glb_zips(self):
+        self.save(source="api3d", provider="meshy", keys={"meshy": "msy_ok"})
+        job = self.job(text="a textured test chair")
+        self.assertEqual(job["state"], "done", job)
+        mid = job["result"]["id"]
+        for fmt, ext in (("fbx", ".fbx"), ("obj", ".obj"), ("glb", ".glb")):
+            response = self.client.get(f"/api/agent/model3d/download/{mid}", params={"format": fmt, "name": "Test chair"})
+            self.assertEqual(response.status_code, 200, response.text)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                names = archive.namelist()
+                self.assertTrue(any(n.endswith(ext) for n in names), (fmt, names))
+                self.assertTrue(any(n.startswith("textures/") for n in names), (fmt, names))
 
     def test_the_prompt_is_cleaned_however_3d_is_spelled(self):
         from app.agent_model3d import prompt_of
