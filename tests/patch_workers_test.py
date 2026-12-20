@@ -51,6 +51,33 @@ class PatchWorkerBudget(unittest.TestCase):
             self.assertIs(SA.pool(), shared_pool)
             shared.assert_called_once_with()
 
+    def test_worker_kinds_map_to_independent_processing_stages(self):
+        self.assertEqual(PT.worker_stage({"kind": "tile"}), "satellite_analysis")
+        self.assertEqual(PT.worker_stage({"kind": "texture_tile"}), "texture_synthesis")
+        self.assertEqual(PT.worker_stage({"kind": "finish_tile"}), "texture_finishing")
+        self.assertEqual(PT.worker_stage({"kind": "patch"}), "geometry")
+        self.assertEqual(PT.worker_stage({"stage": "decals"}), "decals")
+
+    def test_specialized_stage_caps_stay_inside_the_single_pool(self):
+        self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["satellite_analysis"], 2)
+        self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["texture_synthesis"], 2)
+        self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["geometry"], 1)
+        self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["texture_finishing"], 1)
+        self.assertLessEqual(max(PT.SPECIALIZED_STAGE_LIMITS.values()), PT.MAX_PATCH_WORKERS)
+
+    def test_exclusive_decal_stage_is_recorded_by_master_scheduler(self):
+        pool = PT.Pool(n=1)
+        try:
+            result = pool.run_exclusive("decals", lambda: "completed")
+            self.assertEqual(result, "completed")
+            state = pool.status()
+            self.assertFalse(state["exclusive_active"])
+            self.assertEqual(state["stages"]["decals"]["completed"], 1)
+        finally:
+            for proc in pool.procs:
+                if proc is not None:
+                    proc.kill()
+
     def test_texture_worker_recycles_after_a_larger_batch(self):
         tasks = "".join(json.dumps({"kind": "texture_tile", "id": str(i)}) + "\n"
                         for i in range(PT.TEXTURE_WORKER_MAX_JOBS))
