@@ -496,6 +496,22 @@ _SHARED_POOL = None
 _SHARED_POOL_LOCK = threading.Lock()
 
 
+def worker_stage(task):
+    """Stable processing-stage name shared by every worker kind."""
+    explicit = (task or {}).get("stage")
+    if explicit:
+        return str(explicit)
+    kind = str((task or {}).get("kind", "geometry"))
+    return {"prepare": "shared_prepare", "tile": "satellite_analysis",
+            "texture_tile": "texture_synthesis", "finish_tile": "texture_finishing"}.get(kind, "geometry")
+
+
+SPECIALIZED_STAGE_LIMITS = {
+    "shared_prepare": 1, "satellite_analysis": 2, "texture_synthesis": 2,
+    "geometry": 1, "texture_finishing": 1,
+}
+
+
 class Pool:
     """
     Worker processes that build patches (python -m app.patches --worker): each
@@ -517,6 +533,9 @@ class Pool:
         self.jobs_failed = 0
         self.peak_worker_gb = 0.0
         self.total_seconds = 0.0
+        self.stage_completed, self.stage_failed, self.stage_seconds = {}, {}, {}
+        self.exclusive_pending, self.exclusive_active, self.exclusive_stage = 0, False, None
+        self.exclusive_seconds = {}
         for k in range(self.n):
             t = threading.Thread(target=self._run, args=(k,), daemon=True)
             t.start()
@@ -561,15 +580,56 @@ class Pool:
             for job in self.queue:
                 kind = str((job.get("task") or {}).get("kind", "patch"))
                 kinds[kind] = kinds.get(kind, 0) + 1
-            active_kinds = {}
+            active_kinds, queued_stages, active_stages = {}, {}, {}
+            for job in self.queue:
+                stage = worker_stage(job.get("task"))
+                queued_stages[stage] = queued_stages.get(stage, 0) + 1
             for job in self.busy.values():
                 kind = str((job.get("task") or {}).get("kind", "patch"))
                 active_kinds[kind] = active_kinds.get(kind, 0) + 1
+                stage = worker_stage(job.get("task"))
+                active_stages[stage] = active_stages.get(stage, 0) + 1
+            stages = sorted(set(self.stage_completed) | set(self.stage_failed) | set(self.stage_seconds)
+                            | set(queued_stages) | set(active_stages))
+            stage_stats = {name: {"active": active_stages.get(name, 0), "queued": queued_stages.get(name, 0),
+                                  "completed": self.stage_completed.get(name, 0),
+                                  "failed": self.stage_failed.get(name, 0),
+                                  "average_seconds": round(self.stage_seconds.get(name, 0.0) /
+                                      max(1, self.stage_completed.get(name, 0)), 2)}
+                           for name in stages}
             return {"workers": self.n, "active_limit": workers(), "active": len(self.busy), "queued": len(self.queue),
                     "completed": self.jobs_completed, "failed": self.jobs_failed,
                     "peak_worker_gb": round(self.peak_worker_gb, 2),
                     "average_seconds": round(self.total_seconds / self.jobs_completed, 2) if self.jobs_completed else None,
-                    "queued_by_kind": kinds, "active_by_kind": active_kinds}
+                    "queued_by_kind": kinds, "active_by_kind": active_kinds, "stages": stage_stats,
+                    "exclusive_pending": self.exclusive_pending, "exclusive_active": self.exclusive_active,
+                    "exclusive_stage": self.exclusive_stage}
+
+    def run_exclusive(self, stage, callback):
+        """Run a non-parallel artifact mutation after worker jobs drain.
+
+        Decal repaint updates several shared image/artifact files and is not safe
+        to split across subprocesses. Specialized mode runs it as a serialized
+        stage under this scheduler: queued work pauses and active jobs drain.
+        """
+        started = time.time()
+        with self.lock:
+            self.exclusive_pending += 1
+            self.lock.notify_all()
+            while self.busy or self.exclusive_active:
+                self.lock.wait(timeout=0.5)
+            self.exclusive_pending -= 1
+            self.exclusive_active, self.exclusive_stage = True, str(stage)
+        try:
+            return callback()
+        finally:
+            elapsed = time.time() - started
+            with self.lock:
+                self.exclusive_seconds[str(stage)] = self.exclusive_seconds.get(str(stage), 0.0) + elapsed
+                self.stage_completed[str(stage)] = self.stage_completed.get(str(stage), 0) + 1
+                self.stage_seconds[str(stage)] = self.stage_seconds.get(str(stage), 0.0) + elapsed
+                self.exclusive_active, self.exclusive_stage = False, None
+                self.lock.notify_all()
 
     def _run(self, k):
         while True:
@@ -577,19 +637,16 @@ class Pool:
                 while True:
                     # Re-evaluate available physical RAM while jobs are running. All
                     # stages still share one global process/RAM budget.
-                    if not self.queue or len(self.busy) >= workers():
+                    if self.exclusive_pending or self.exclusive_active or not self.queue or len(self.busy) >= workers():
                         self.lock.wait(timeout=0.5)
                         continue
                     job_index = None
                     for index, candidate in enumerate(self.queue):
                         if candidate.get("specialized_workers"):
-                            kind = str((candidate.get("task") or {}).get("kind", "patch"))
+                            stage = worker_stage(candidate.get("task"))
                             active = sum(1 for running in self.busy.values()
-                                         if str((running.get("task") or {}).get("kind", "patch")) == kind)
-                            # Limit synthesis and finishing independently without creating
-                            # separate pools or multiplying the memory budget.
-                            stage_cap = {"texture_tile": 2, "finish_tile": 1}.get(kind, self.n)
-                            if active >= stage_cap:
+                                         if worker_stage(running.get("task")) == stage)
+                            if active >= SPECIALIZED_STAGE_LIMITS.get(stage, self.n):
                                 continue
                         job_index = index
                         break
@@ -613,11 +670,15 @@ class Pool:
                 res = json.loads(line)
                 recycle = bool(res.pop("_recycle_worker", False))
                 res.setdefault("seconds", round(time.time() - t0, 1))
+                stage = worker_stage(job.get("task"))
                 with self.lock:
                     self.jobs_completed += 1
                     self.total_seconds += float(res.get("seconds") or 0)
+                    self.stage_completed[stage] = self.stage_completed.get(stage, 0) + 1
+                    self.stage_seconds[stage] = self.stage_seconds.get(stage, 0.0) + float(res.get("seconds") or 0)
                     if not res.get("ok"):
                         self.jobs_failed += 1
+                        self.stage_failed[stage] = self.stage_failed.get(stage, 0) + 1
                     peak = res.get("peak_gb")
                     if peak is not None:
                         self.peak_worker_gb = max(self.peak_worker_gb, float(peak))
