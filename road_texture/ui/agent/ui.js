@@ -410,11 +410,11 @@ export function mountAgent(pane, { K, skills, brain, THREE }) {
         try { const out = await approveModelPreview(r.modelPreview, t => { approve.textContent = t || 'Adding…'; }); if (out.cancelled) { approve.disabled = false; approve.textContent = 'Approve & add to scene'; return; } approve.textContent = 'Added to scene'; note('Added “' + (out.name || r.modelPreview.name) + '” to the scene.'); }
         catch (e) { approve.disabled = false; approve.textContent = 'Approve & add to scene'; note('Import failed: ' + e.message); }
       };
-      const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'ag-btn small'; dl.textContent = 'Download ZIP';
+      const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'ag-btn small'; dl.textContent = 'Save to PC';
       dl.onclick = async () => {
-        dl.disabled = true; dl.textContent = 'Preparing ZIP…';
-        try { await downloadModelPreview(r.modelPreview, 'glb'); dl.textContent = 'Downloaded GLB ZIP'; }
-        catch (e) { dl.textContent = 'Download ZIP'; note(e.message); }
+        dl.disabled = true; dl.textContent = 'Choose format…';
+        try { await downloadModelPreview(r.modelPreview); dl.textContent = 'Save to PC'; }
+        catch (e) { dl.textContent = 'Save to PC'; note(e.message); }
         finally { dl.disabled = false; }
       };
       acts.append(approve, dl);
