@@ -558,7 +558,7 @@ async function viewerRuntime() {
       try {
         const clientCode = lookURL ? libs.clientEditor.replaceAll('./web-look.js', lookURL) : libs.clientEditor;
         const {setupClientEditor} = await import(moduleURL(clientCode));
-        clientEditor = setupClientEditor({THREE, scene, camera, controls, renderer, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer, isFree: () => free, setFree: v => setFree(v)});
+        clientEditor = setupClientEditor({THREE, scene, camera, controls, renderer, lighting, getGrade: () => grade, onGradeChange: () => grade?.markDirty?.(), home, levels: data.levels || null, activeLevel: data.activeLevel || 'main', onLevelSwitch: applyLevelInViewer, isFree: () => free, setFree: v => setFree(v), geoRef: data.geoRef || null});
       } catch (error) { console.warn('Client editor could not start:', error); }
     }
     if (Array.isArray(data.levels) && data.levels.length) {
@@ -640,10 +640,10 @@ async function viewerRuntime() {
       if (menuButton && menu) {
         const speeds = document.querySelector('header .hdr-speeds'); if (speeds) menu.append(speeds);
         [...menu.children].forEach((b, i) => b.style.setProperty('--i', i));
-        const openMenu = open => { menu.classList.toggle('open', open); menuButton.setAttribute('aria-expanded', String(open)); menuButton.setAttribute('aria-label', open ? 'Close menu' : 'Open menu'); };
+        const openMenu = open => { menu.classList.toggle('open', open); if (!open) menu.classList.remove('wizard-open'); menuButton.setAttribute('aria-expanded', String(open)); menuButton.setAttribute('aria-label', open ? 'Close menu' : 'Open menu'); };
         menuButton.onclick = () => { openMenu(!menu.classList.contains('open')); menuButton.blur(); };
         // a control that opens a panel closes the menu, so the panel is not covered; on/off switches keep it open
-        menu.addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.parentElement === menu && !b.hasAttribute('aria-pressed')) openMenu(false); });
+        menu.addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.parentElement === menu && b.id !== 'clientEditorToggle' && !b.hasAttribute('aria-pressed')) openMenu(false); });
         window.addEventListener('keydown', e => { if (e.key === 'Escape' && menu.classList.contains('open')) openMenu(false); });
       }
       const moved = new Set();
@@ -903,7 +903,7 @@ async function viewerRuntime() {
       }catch(error){walkSim=null;console.warn('Walk simulation unavailable:',error);}
     }
     {const play=document.getElementById('cePlayWalk'),tab=document.querySelector('[data-ce-tab="walk"]');
-      if(play&&walkSim)play.onclick=()=>{const close=document.getElementById('clientEditorClose');if(document.getElementById('clientEditorPanel')?.hidden===false)close?.click();walkSim.start();};
+      if(play&&walkSim)play.onclick=()=>{document.getElementById('sceneMenu')?.classList.remove('open','wizard-open');document.getElementById('menuToggle')?.setAttribute('aria-expanded','false');walkSim.start();};
       else if(tab)tab.hidden=true;}
     // Public extension point for future UI, hotspots, selection and scene interactions.
     const updateState=async next=>{
@@ -1041,9 +1041,184 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
 <header>
   <button id="menuToggle" class="glass" aria-expanded="false" aria-controls="sceneMenu" aria-label="Open menu" title="Menu"><span></span><span></span><span></span></button>
   <div class="brand glass"><span class="brand-title"><span class="brand-dot"></span>Road Agent</span><span id="status" role="status">Loading…</span></div>
-  <nav id="sceneMenu" class="glass" aria-label="Scene controls"><button id="mode" aria-pressed="false">Free camera</button><button id="home">Reset view</button><button id="viewsToggle" aria-expanded="false" aria-controls="viewsPanel" hidden title="The views saved for this scene">Views</button><button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button><button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button><button id="clientEditorToggle" aria-expanded="false" aria-controls="clientEditorPanel" title="Sky, weather, lamps, look/LUT, materials and camera">Client Editor</button><button id="trafficToggle" aria-pressed="false" hidden title="Cars, people and traffic lights">Traffic</button><button id="trafficLanesToggle" aria-pressed="false" hidden title="Show how and which way the cars drive">Lanes</button><button id="clipToggle" aria-expanded="false" aria-controls="clipPanel" title="Camera clip: how close and how far the camera draws">Clip</button><button id="fullscreen">Fullscreen</button></nav>
+  <nav id="sceneMenu" class="glass" aria-label="Scene controls">
+    <button id="mode" aria-pressed="false">Free camera</button>
+    <button id="home">Reset view</button>
+    <button id="viewsToggle" aria-expanded="false" aria-controls="viewsPanel" hidden title="The views saved for this scene">Views</button>
+    <button id="buildingSearchToggle" aria-expanded="false" aria-controls="buildingSearchPanel">Buildings</button>
+    <button id="buildingInfoToggle" aria-expanded="false" aria-controls="buildingInfoPanel">Building info</button>
+    <button id="clientEditorToggle" aria-expanded="false" aria-controls="clientEditorPanel" title="Look / LUT, GPS, camera and walk">Wizard</button>
+    <button id="trafficToggle" aria-pressed="false" hidden title="Cars, people and traffic lights">Traffic</button>
+    <button id="trafficLanesToggle" aria-pressed="false" hidden title="Show how and which way the cars drive">Lanes</button>
+    <button id="clipToggle" aria-expanded="false" aria-controls="clipPanel" title="Camera clip: how close and how far the camera draws">Clip</button>
+    <button id="fullscreen">Fullscreen</button>
+    <div id="clientEditorPanel" aria-label="Wizard" hidden>
+      <div class="wiz-head"><button type="button" id="wizardBack" aria-label="Back to main menu">← Menu</button><strong id="wizardTitle">Wizard</strong></div>
+      <div class="ce-tabs" role="menu" aria-label="Wizard options">
+        <button type="button" data-ce-tab="look" data-ce-label="Look / LUT" aria-pressed="false">Look / LUT</button>
+        <button type="button" data-ce-tab="measure" data-ce-label="GPS" aria-pressed="false">GPS</button>
+        <button type="button" data-ce-tab="camera" data-ce-label="Camera" aria-pressed="false">Camera</button>
+        <button type="button" data-ce-tab="walk" data-ce-label="Walk" aria-pressed="false">Walk</button>
+      </div>
+      <div data-ce-pane="look" hidden>
+        <label>Look / LUT preset<select id="ceLookPreset" aria-label="Look or LUT preset"></select></label>
+        <label>LUT / Grade mix<span id="ceLookLutMixVal">100%</span><input id="ceLookLutMix" type="range" min="0" max="1" step="0.05" value="1"></label>
+        <label>Exposure<span id="ceLookExposureVal">0.00 EV</span><input id="ceLookExposure" type="range" min="-2" max="2" step="0.05" value="0"></label>
+        <label>Contrast<span id="ceLookContrastVal">0.00</span><input id="ceLookContrast" type="range" min="-1" max="1" step="0.05" value="0"></label>
+        <label>Saturation<span id="ceLookSaturationVal">1.00</span><input id="ceLookSaturation" type="range" min="0" max="2" step="0.05" value="1"></label>
+        <label>Warmth<span id="ceLookWarmthVal">0.00</span><input id="ceLookWarmth" type="range" min="-1" max="1" step="0.05" value="0"></label>
+        <label>Vignette<span id="ceLookVignetteVal">0.00</span><input id="ceLookVignette" type="range" min="0" max="1" step="0.05" value="0"></label>
+        <label title="Sun rays through the haze between buildings and trees">Light shafts<span id="ceLookShaftsVal">0%</span><input id="ceLookShafts" type="range" min="0" max="200" step="5" value="0" aria-label="Light shafts"></label>
+        <button type="button" class="ce-btn" id="ceLookReset">Reset look</button>
+      </div>
+      <div data-ce-pane="measure" hidden>
+        <div class="gps-card" id="ceGpsCard">
+          <div class="gps-rail" aria-hidden="true"></div>
+          <div class="gps-row active-from" id="ceGpsFromRow">
+            <span class="gps-dot from" aria-hidden="true"></span>
+            <div class="gps-field">
+              <small>From</small>
+              <strong id="ceMeasureA" class="placeholder">Click start point…</strong>
+              <span id="ceMeasureACoords" class="gps-coords" hidden></span>
+            </div>
+          </div>
+          <div class="gps-row" id="ceGpsToRow">
+            <span class="gps-dot to" aria-hidden="true"></span>
+            <div class="gps-field">
+              <small>To</small>
+              <strong id="ceMeasureB" class="placeholder">Click destination…</strong>
+              <span id="ceMeasureBCoords" class="gps-coords" hidden></span>
+            </div>
+          </div>
+          <button type="button" id="ceMeasureSwap" title="Swap From and To" aria-label="Swap From and To" disabled><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M7 4l-3 3M7 4l3 3M17 20V4M17 20l-3-3M17 20l3-3"/></svg></button>
+        </div>
+        <div class="ce-mat-status" id="ceMeasureStatus" style="margin-top:8px">Top view active. Click the <b>first building</b> to set <b>From</b>.</div>
+        <div id="ceMeasureResult" class="gps-summary" hidden>
+          <div class="gps-dist-row">
+            <strong id="ceMeasureDist" class="gps-dist-main">—</strong>
+            <span id="ceMeasureDirect" class="gps-dist-sub"></span>
+          </div>
+          <div class="gps-modes" role="group" aria-label="Travel estimates">
+            <div class="gps-mode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-4.5L7 6h10l2 5.5V16M4 16h16M7.5 19v-3M16.5 19v-3"/></svg>
+              <strong id="ceGpsCarTime">—</strong>
+              <span id="ceGpsCarDist">Car</span>
+            </div>
+            <div class="gps-mode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-8h4l4 8M10 9l-2-3M14 9h3"/></svg>
+              <strong id="ceGpsCycleTime">—</strong>
+              <span id="ceGpsCycleDist">Cycle</span>
+            </div>
+            <div class="gps-mode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M12 7v5l3 3 1 5M12 12l-3 3-1 5M9 11l3-1 3 2"/></svg>
+              <strong id="ceGpsWalkTime">—</strong>
+              <span id="ceGpsWalkDist">Walk</span>
+            </div>
+          </div>
+          <span id="ceMeasureMeta" hidden></span>
+          <button type="button" class="gps-ride-btn" id="ceBookRideBtn" aria-expanded="false" aria-controls="ridePopover">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-4l2-5h10l2 5v4M3 16h18M7 19v-3M17 19v-3"/><circle cx="8" cy="13" r="1"/><circle cx="16" cy="13" r="1"/></svg>
+            Book a ride
+          </button>
+        </div>
+        <div class="gps-actions">
+          <button type="button" class="ce-btn" id="ceMeasureClear">Clear</button>
+          <button type="button" class="ce-btn" id="ceMeasureTopView">Top view</button>
+          <button type="button" class="ce-btn" id="ceMeasureRestoreCam">Restore</button>
+        </div>
+      </div>
+      <div data-ce-pane="walk" hidden>
+        <button type="button" class="ce-btn" id="cePlayWalk" style="margin-top:0;font-weight:650;border-color:rgba(52,245,197,.45)">▶ Play walk simulation</button>
+        <div class="ce-mat-status" style="margin-top:8px">Walk the scene from its start point at eye height. <b>W A S D</b> or the arrows walk · the <b>mouse</b> looks · <b>Shift</b> runs · <b>Esc</b> stops and puts the camera back. Walls and objects with a collider stop you. Shortcut: <b>Alt+P</b>.</div>
+      </div>
+      <div data-ce-pane="camera" hidden>
+        <label>Field of view<span id="ceCamFovVal">50°</span><input id="ceCamFov" type="range" min="25" max="90" step="1" value="50"></label>
+        <button type="button" class="ce-btn" id="ceCamReset">Reset camera view</button>
+      </div>
+    </div>
+  </nav>
   <div class="hdr-speeds glass" aria-label="Navigation speed"><label title="Mouse-wheel zoom sensitivity in both camera modes.">Scroll <input id="scrollSpeed" type="range" min="0.25" max="4" step="0.25" value="1" aria-label="Scroll speed multiplier"><output id="scrollSpeedValue" for="scrollSpeed">1×</output></label><label title="WASD and Q/E movement in Free camera. Mouse-wheel zoom is independent.">Walk <input id="speed" type="range" min="1" max="100" value="12" aria-label="Walk speed in metres per second" disabled><output id="speedValue" for="speed">12 m/s</output></label></div>
 </header>
+<div id="lightQuickBar" class="glass" role="toolbar" aria-label="Daytime and light settings">
+  <button type="button" data-light-time="dawn" title="Dawn" aria-label="Dawn" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M5.6 8.6l2.1 2.1M18.4 8.6l-2.1 2.1M3 17h18M7 17a5 5 0 0 1 10 0M8 21h8"/></svg></button>
+  <button type="button" data-light-time="golden" title="Golden hour" aria-label="Golden hour" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v2M4.9 10.9l1.4 1.4M19.1 10.9l-1.4 1.4M2 16h20M6 16a6 6 0 0 1 12 0M6 20h12"/></svg></button>
+  <button type="button" data-light-time="day" title="Day" aria-label="Day" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg></button>
+  <button type="button" data-light-time="night" title="Night" aria-label="Night" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+  <span class="lq-sep" aria-hidden="true"></span>
+  <button type="button" id="lightingToggle" aria-expanded="false" aria-controls="lightingPanel" title="Light &amp; weather settings" aria-label="Light and weather settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></button>
+</div>
+<aside id="lightingPanel" class="glass" aria-label="Light and weather settings" hidden>
+  <div class="lp-head"><h3 id="lightHeading">Sun &amp; sky</h3><button type="button" id="lightingClose" aria-label="Close light settings">×</button></div>
+  <div class="lp-sec-title">Weather</div>
+  <div class="weather-icons" role="group" aria-label="Weather condition">
+    <button type="button" data-weather-mode="sky" title="From sky" aria-label="From sky" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/></svg></button>
+    <button type="button" data-weather-mode="clear" title="Clear" aria-label="Clear" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></button>
+    <button type="button" data-weather-mode="haze" title="Haze" aria-label="Haze" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18M5 14h14M4 18h16"/><path d="M8 10a4 4 0 0 1 8 0"/></svg></button>
+    <button type="button" data-weather-mode="dust" title="Dust" aria-label="Dust" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 9h10a2.5 2.5 0 1 0-2-4M3 13h14a2.5 2.5 0 1 1-2 4M3 17h7"/><circle cx="18" cy="8" r="1"/><circle cx="15" cy="19" r="1"/></svg></button>
+    <button type="button" data-weather-mode="fog" title="Fog" aria-label="Fog" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 14a4 4 0 0 1 .6-7.9A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 .5 7H6z"/><path d="M4 17h16M7 20h10"/></svg></button>
+    <button type="button" data-weather-mode="dense" title="Dense fog" aria-label="Dense fog" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7h18M3 11h18M3 15h18M3 19h18"/></svg></button>
+    <button type="button" data-weather-mode="rain" title="Rain" aria-label="Rain" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 13a4 4 0 0 1 .6-7.9A5.5 5.5 0 0 1 17 6a3.5 3.5 0 0 1 .5 7H6z"/><path d="M8 16l-1.5 4M12 16l-1.5 4M16 16l-1.5 4"/></svg></button>
+  </div>
+  <select id="ceWeatherMode" aria-label="Weather condition" hidden><option value="sky">From sky</option><option value="clear">Clear</option><option value="haze">Haze</option><option value="dust">Dust</option><option value="fog">Fog</option><option value="dense">Dense fog</option><option value="rain">Rain</option></select>
+  <label>Density<span id="ceWeatherDensityVal">100%</span><input id="ceWeatherDensity" type="range" min="0" max="200" step="5" value="100" aria-label="Weather density"></label>
+  <div class="lp-sec">
+    <div class="lp-sec-title">Sky &amp; Sun</div>
+    <label>Sky<select id="skyPreset" aria-label="Sky preset"><option value="physical">Physical sky</option></select></label><img id="skyPreview" alt="Selected sky preview" hidden style="width:100%;border-radius:8px;margin-bottom:8px">
+    <label><span id="sunAzimuthLabel" style="float:none">Sun direction</span><span id="sunAzimuthValue"></span><input id="sunAzimuth" type="range" min="0" max="359" step="1" aria-label="Sun direction"></label>
+    <label><span id="sunElevationLabel" style="float:none">Sun height</span><span id="sunElevationValue"></span><input id="sunElevation" type="range" min="1" max="89" step="1" aria-label="Sun height"></label>
+    <label><span id="sunPowerLabel" style="float:none">Sun strength</span><span id="sunPowerValue"></span><input id="sunPower" type="range" min="0" max="300" step="1" aria-label="Sun strength"></label>
+    <label>Sky rotation<span id="skyRotateValue"></span><input id="skyRotate" type="range" min="0" max="359" step="1" aria-label="Sky rotation"></label>
+    <label>Sky strength<span id="skyPowerValue"></span><input id="skyPower" type="range" min="-3" max="3" step="0.1" aria-label="Sky strength"></label>
+    <label title="Sun rays through the haze between buildings and trees (visible when facing the sun)">Light shafts<span id="ceLightShaftsVal">0%</span><input id="ceLightShafts" type="range" min="0" max="200" step="5" value="0" aria-label="Light shafts"></label>
+    <label hidden><input id="bakedLight" type="checkbox" disabled> Use exported baked light</label>
+    <button id="restoreLight" data-light-time="saved" hidden>Restore exported light</button><p id="lightingStatus" role="status" hidden></p>
+  </div>
+  <div class="lp-sec">
+    <div class="lp-sec-title">Street Lamps</div>
+    <label>Strength<span id="lampPowerValue"></span><input id="lampPower" type="range" min="0" max="300" step="1" aria-label="Street lamp strength"></label>
+    <label><span class="ce-swatch" id="ceLampSwatch" style="float:none"></span>Color temp<span id="ceLampTempVal">3200 K</span><input id="ceLampTemp" type="range" min="2000" max="10000" step="100" value="3200" aria-label="Street lamp temperature in Kelvin"></label>
+  </div>
+</aside>
+<nav id="levelsDock" class="glass" aria-label="Project levels" hidden></nav>
+<div id="gpsRouteHud" class="glass" role="region" aria-label="GPS travel estimates" hidden>
+  <div class="gps-hud-chip" title="By car">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-4.5L7 6h10l2 5.5V16M4 16h16M7.5 19v-3M16.5 19v-3"/></svg>
+    <div class="ghc-txt"><strong id="hudCarTime">—</strong><span id="hudCarDist">Car</span></div>
+  </div>
+  <div class="gps-hud-chip" title="By cycle">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17l4-8h4l4 8M10 9l-2-3M14 9h3"/></svg>
+    <div class="ghc-txt"><strong id="hudCycleTime">—</strong><span id="hudCycleDist">Cycle</span></div>
+  </div>
+  <div class="gps-hud-chip" title="By walk">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M12 7v5l3 3 1 5M12 12l-3 3-1 5M9 11l3-1 3 2"/></svg>
+    <div class="ghc-txt"><strong id="hudWalkTime">—</strong><span id="hudWalkDist">Walk</span></div>
+  </div>
+  <span class="gps-hud-sep" aria-hidden="true"></span>
+  <button type="button" id="gpsBookRideBtn" aria-expanded="false" aria-controls="ridePopover">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-4l2-5h10l2 5v4M3 16h18M7 19v-3M17 19v-3"/></svg>
+    Book a ride
+  </button>
+</div>
+<aside id="ridePopover" class="glass" aria-label="Book a ride providers" hidden>
+  <div class="ride-head"><strong>Book a ride</strong><button type="button" id="rideClose" aria-label="Close ride options">×</button></div>
+  <div class="ride-route" id="rideRouteSummary">Select <b>From</b> and <b>To</b> points first.</div>
+  <div class="ride-geo-row" id="rideGeoRow">
+    <span id="rideGeoStatus">Origin: not set</span>
+    <button type="button" id="rideGeoToggle">Set origin</button>
+  </div>
+  <form id="rideGeoForm" hidden>
+    <label>Origin lat<input id="rideOriginLat" type="number" step="0.000001" placeholder="24.7136"></label>
+    <label>Origin lng<input id="rideOriginLng" type="number" step="0.000001" placeholder="46.6753"></label>
+    <label class="ride-geo-full" style="flex-direction:row;align-items:center;gap:6px">North°<input id="rideOriginNorth" type="number" step="0.1" value="0" style="width:68px"><button type="submit" id="rideOriginSave">Apply</button></label>
+  </form>
+  <div class="ride-list" id="rideList"></div>
+  <div class="ride-maps" id="rideMapsLinks" hidden>
+    <a id="rideGmapsLink" target="_blank" rel="noopener noreferrer">Google Maps</a>
+    <a id="rideWazeLink" target="_blank" rel="noopener noreferrer">Waze</a>
+  </div>
+  <div class="ride-confirm" id="rideConfirm" hidden></div>
+</aside>
+
 <style>#buildingSearchPanel{position:fixed;left:18px;top:82px;width:308px;max-width:calc(100% - 36px);max-height:calc(100vh - 104px);overflow:auto;padding:18px;scrollbar-width:thin;scrollbar-color:#34f5c555 #0b141d;transform:perspective(1100px) rotateY(11deg) rotateX(1.5deg);transform-origin:left center;transition:transform .28s cubic-bezier(.22,1,.36,1),box-shadow .28s}#buildingSearchPanel:hover,#buildingSearchPanel:focus-within{transform:perspective(1100px) rotateY(4deg) rotateX(0.5deg)}#buildingSearchPanel h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--hud-accent);margin:0 30px 14px 0}#buildingSearchClose{position:absolute;right:10px;top:10px;padding:4px 9px}#buildingSearchPanel label{display:block;font-size:11.5px;color:var(--hud-muted);margin-top:12px}#buildingSearchPanel input,#buildingSearchPanel select{box-sizing:border-box;display:block;width:100%;margin-top:6px;padding:9px 10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);border-radius:10px;color:#fff;font:inherit}#buildingSearchPanel p{font-size:12px;line-height:1.5;color:var(--hud-muted)}#buildingSearchResults{list-style:none;padding:0;margin:12px 0}#buildingSearchResults button{display:block;width:100%;text-align:left;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1);margin:6px 0;padding:11px 12px;overflow-wrap:anywhere}#buildingSearchResults button:hover{border-color:rgba(52,245,197,.45);background:rgba(52,245,197,.08)}#buildingSearchResults strong,#buildingSearchResults span{display:block}#buildingSearchResults span{margin-top:4px;color:var(--hud-muted);font-size:11px}#buildingSearchPagination{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px}#buildingSearchPagination button{padding:7px 10px}button:disabled{opacity:.4;cursor:default}@media(max-width:900px){#buildingSearchPanel{left:10px;top:82px}}@media(max-width:650px){body #buildingSearchPanel,body #buildingInfoPanel,body #clientEditorPanel{top:116px;max-height:calc(100vh - 130px);transform:none!important}}</style>
 <aside id="buildingSearchPanel" class="glass" aria-label="Find buildings" hidden><button id="buildingSearchClose" aria-label="Close building search">×</button><h2>Find buildings</h2><label>Search name or copy ID<input id="buildingSearchInput" type="search" maxlength="200" autocomplete="off" placeholder="e.g. Garden Villa"></label><label>Category<select id="buildingCategoryFilter"></select></label><label>Status<select id="buildingStatusFilter"></select></label><p id="buildingSearchCount" role="status" aria-live="polite"></p><button id="buildingSearchClear">Clear filters</button><p>Filters hide non-matching buildings. Roads and ground stay visible. Select a result to focus its camera view.</p><p id="buildingSearchEmpty"></p><ul id="buildingSearchResults" aria-label="Matching buildings"></ul><div id="buildingSearchPagination"><button id="buildingSearchPrevious" aria-label="Previous building results">Previous</button><span id="buildingSearchPage"></span><button id="buildingSearchNext" aria-label="Next building results">Next</button></div></aside>
 <style>
@@ -1112,110 +1287,7 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
 <style>#viewsPanel{position:fixed;right:18px;top:82px;width:268px;max-width:calc(100% - 36px);max-height:calc(100vh - 104px);overflow:auto;padding:16px;transform:perspective(1100px) rotateY(-12deg) rotateX(1.5deg);transform-origin:right center;transition:transform .28s cubic-bezier(.22,1,.36,1)}#viewsPanel:hover,#viewsPanel:focus-within{transform:perspective(1100px) rotateY(-4deg) rotateX(0.5deg)}#viewsPanel h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--hud-accent);display:flex;justify-content:space-between;align-items:center;margin:0 0 10px}#viewsList{list-style:none;margin:0;padding:0;display:grid;gap:6px}#viewsList button{width:100%;text-align:left;background:rgba(255,255,255,.05);padding:9px 12px}#viewsList button[aria-current=true]{border-color:rgba(52,245,197,.55);background:var(--hud-accent-soft);color:var(--hud-accent)}@media(max-width:650px){#viewsPanel{top:116px;right:8px;width:240px;transform:none!important}}</style>
 <style>#clientEditorPanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(460px,calc(100vw - 32px));max-height:min(580px,calc(100vh - 96px));z-index:30;overflow:auto;padding:16px 18px;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.62);scrollbar-width:thin;scrollbar-color:#34f5c555 #0b141d}#clientEditorPanel h2{font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--hud-accent);display:flex;justify-content:space-between;align-items:center;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1);cursor:grab;user-select:none}.ce-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:12px;background:rgba(255,255,255,.04);padding:4px;border-radius:10px;border:1px solid rgba(255,255,255,.1)}.ce-tabs button{padding:7px 6px;font-size:12px;border-radius:7px;color:var(--hud-muted)}.ce-tabs button[aria-pressed=true]{background:var(--hud-accent-soft);color:var(--hud-accent);border-color:rgba(52,245,197,.45)}#clientEditorPanel label{display:block;margin:10px 0;font-size:12.5px}#clientEditorPanel label span{float:right;color:var(--hud-muted)}#clientEditorPanel input[type=range]{display:block;width:100%;margin-top:6px;accent-color:var(--hud-accent)}#clientEditorPanel input[type=color]{display:block;width:100%;height:34px;margin-top:6px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:#121e29;padding:2px;cursor:pointer}#clientEditorPanel select{display:block;width:100%;margin-top:6px;background:#121e29;color:white;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:8px}#clientEditorPanel input[type=checkbox]{width:auto}#clientEditorPanel .presets{display:flex;flex-wrap:wrap;gap:4px}#clientEditorPanel .presets button{flex:1;background:rgba(255,255,255,.06);padding:8px;font-size:12px}#clientEditorPanel p{font-size:12px;line-height:1.5;color:var(--hud-muted)}.ce-btn{width:100%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.18);margin-top:10px;padding:9px}.ce-swatch{display:inline-block;width:14px;height:14px;border-radius:4px;vertical-align:middle;margin-right:6px;border:1px solid #ffffff66}#restoreLight{width:100%;border-color:rgba(52,245,197,.4)}.ce-edit-toggle{display:flex!important;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.14);cursor:pointer;margin:0 0 8px!important;font-weight:600}.ce-edit-toggle.active{background:rgba(52,245,197,.14);border-color:rgba(52,245,197,.55);color:var(--hud-accent)}.ce-mat-status{font-size:11.5px;padding:7px 10px;border-radius:8px;background:rgba(11,17,32,.65);border:1px solid rgba(255,255,255,.1);color:var(--hud-muted);margin-bottom:8px;line-height:1.4}.ce-slots-box{margin-bottom:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(52,245,197,.32)}.ce-slots-hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;font-weight:600;color:var(--hud-accent);margin-bottom:6px}.ce-slots-list{display:flex;flex-wrap:wrap;gap:5px}.ce-slot-pill{padding:4px 9px;font-size:11px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.18);color:#e2e8f0;cursor:pointer}.ce-slot-pill.active{background:var(--hud-accent-soft);border-color:var(--hud-accent);color:var(--hud-accent);font-weight:600}.ce-mat-tree{display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;padding-right:2px;margin-bottom:10px;scrollbar-width:thin}.ce-mat-cat{flex-shrink:0;border-radius:8px;background:rgba(11,17,32,.65);border:1px solid rgba(255,255,255,.12);overflow:hidden}.ce-mat-cat.special{border-color:rgba(52,245,197,.45)}.ce-mat-cat-row{display:flex;align-items:center;gap:7px;padding:6px 8px}.ce-mat-exp{width:22px;height:22px;padding:0;border-radius:5px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:var(--hud-accent);font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0}.ce-mat-children{display:flex;flex-direction:column;gap:4px;padding:4px 8px 7px 32px;border-top:1px solid rgba(255,255,255,.08);background:rgba(5,9,18,.45)}.ce-mat-var{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:5px 7px;border-radius:7px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e2e8f0;cursor:pointer;font-size:11.5px}.ce-mat-var:hover{border-color:rgba(52,245,197,.55);background:rgba(52,245,197,.1)}.ce-mat-thumb{width:26px;height:26px;border-radius:6px;flex-shrink:0;object-fit:cover;border:1px solid rgba(255,255,255,.22);background:#1e293b}@media(max-width:650px){#clientEditorPanel{width:calc(100vw - 16px);max-height:calc(100vh - 120px)}}</style>
 <aside id="viewsPanel" class="glass" aria-label="Saved views" hidden><h2>Views <button id="viewsClose" aria-label="Close views">×</button></h2><ol id="viewsList"></ol></aside>
-<aside id="clientEditorPanel" class="glass" aria-label="Client Editor" hidden>
-<h2><span>Client Editor</span><span style="display:flex;gap:4px;align-items:center"><button type="button" id="clientEditorPopout" title="Open in separate window (move to another screen)" aria-label="Pop out Client Editor">↗</button><button id="clientEditorClose" aria-label="Close Client Editor">×</button></span></h2>
-<div class="ce-tabs" role="tablist" aria-label="Editor sections">
-  <button type="button" data-ce-tab="sky" aria-pressed="true">Sky &amp; Time</button>
-  <button type="button" data-ce-tab="levels" aria-pressed="false" hidden>Levels</button>
-  <button type="button" data-ce-tab="weather" aria-pressed="false">Weather</button>
-  <button type="button" data-ce-tab="lamps" aria-pressed="false">Lamps</button>
-  <button type="button" data-ce-tab="look" aria-pressed="false">Look / LUT</button>
-  <button type="button" data-ce-tab="materials" aria-pressed="false">Materials</button>
-  <button type="button" data-ce-tab="measure" aria-pressed="false">Measure</button>
-  <button type="button" data-ce-tab="camera" aria-pressed="false">Camera</button>
-  <button type="button" data-ce-tab="walk" aria-pressed="false">Walk</button>
-</div>
-<div data-ce-pane="levels" hidden>
-  <div id="ceLevelsList" style="display:flex;flex-direction:column;gap:6px"></div>
-  <p id="ceLevelsNote" style="margin-top:10px"></p>
-</div>
-<div data-ce-pane="sky">
-  <div id="lightingPanel">
-  <h3 id="lightHeading" style="font-size:12.5px;margin:0 0 8px;color:var(--hud-accent)">Sun &amp; sky</h3>
-  <label>Sky<select id="skyPreset" aria-label="Sky preset"><option value="physical">Physical sky</option></select></label><img id="skyPreview" alt="Selected sky preview" hidden style="width:100%;border-radius:8px;margin-bottom:8px">
-  <div class="presets"><button data-light-time="dawn">Dawn</button><button data-light-time="golden">Golden hour</button><button data-light-time="day">Day</button><button data-light-time="night">Night</button></div>
-  <label><span id="sunAzimuthLabel" style="float:none">Sun direction</span><span id="sunAzimuthValue"></span><input id="sunAzimuth" type="range" min="0" max="359" step="1" aria-label="Sun direction"></label>
-  <label><span id="sunElevationLabel" style="float:none">Sun height</span><span id="sunElevationValue"></span><input id="sunElevation" type="range" min="1" max="89" step="1" aria-label="Sun height"></label>
-  <label><span id="sunPowerLabel" style="float:none">Sun strength</span><span id="sunPowerValue"></span><input id="sunPower" type="range" min="0" max="300" step="1" aria-label="Sun strength"></label>
-  <label>Sky rotation<span id="skyRotateValue"></span><input id="skyRotate" type="range" min="0" max="359" step="1" aria-label="Sky rotation"></label>
-  <label>Sky strength<span id="skyPowerValue"></span><input id="skyPower" type="range" min="-3" max="3" step="0.1" aria-label="Sky strength"></label>
-  <label title="Sun rays through the haze between buildings and trees (visible when facing the sun)">Light shafts<span id="ceLightShaftsVal">0%</span><input id="ceLightShafts" type="range" min="0" max="200" step="5" value="0" aria-label="Light shafts"></label>
-  <label hidden><input id="bakedLight" type="checkbox" disabled> Use exported baked light</label>
-  <button id="restoreLight" data-light-time="saved" hidden>Restore exported light</button><p id="lightingStatus" role="status" hidden></p>
-  </div>
-</div>
-<div data-ce-pane="weather" hidden>
-  <label>Condition<select id="ceWeatherMode" aria-label="Weather condition"><option value="sky">From sky</option><option value="clear">Clear</option><option value="haze">Haze</option><option value="dust">Dust</option><option value="fog">Fog</option><option value="dense">Dense fog</option><option value="rain">Rain</option></select></label>
-  <label>Density<span id="ceWeatherDensityVal">100%</span><input id="ceWeatherDensity" type="range" min="0" max="200" step="5" value="100" aria-label="Weather density"></label>
-  <p>Switch between clear air, haze, dust, fog, or animated rain.</p>
-</div>
-<div data-ce-pane="lamps" hidden>
-  <label>Street lamps strength<span id="lampPowerValue"></span><input id="lampPower" type="range" min="0" max="300" step="1" aria-label="Street lamp strength"></label>
-  <label><span class="ce-swatch" id="ceLampSwatch"></span>Color temperature<span id="ceLampTempVal">3200 K</span><input id="ceLampTemp" type="range" min="2000" max="10000" step="100" value="3200" aria-label="Street lamp temperature in Kelvin"></label>
-  <p>Adjust street lamp brightness and Kelvin warmth (2000 K warm amber to 10000 K cool daylight).</p>
-</div>
-<div data-ce-pane="look" hidden>
-  <label>Look / LUT preset<select id="ceLookPreset" aria-label="Look or LUT preset"></select></label>
-  <label>LUT / Grade mix<span id="ceLookLutMixVal">100%</span><input id="ceLookLutMix" type="range" min="0" max="1" step="0.05" value="1"></label>
-  <label>Exposure<span id="ceLookExposureVal">0.00 EV</span><input id="ceLookExposure" type="range" min="-2" max="2" step="0.05" value="0"></label>
-  <label>Contrast<span id="ceLookContrastVal">0.00</span><input id="ceLookContrast" type="range" min="-1" max="1" step="0.05" value="0"></label>
-  <label>Saturation<span id="ceLookSaturationVal">1.00</span><input id="ceLookSaturation" type="range" min="0" max="2" step="0.05" value="1"></label>
-  <label>Warmth<span id="ceLookWarmthVal">0.00</span><input id="ceLookWarmth" type="range" min="-1" max="1" step="0.05" value="0"></label>
-  <label>Vignette<span id="ceLookVignetteVal">0.00</span><input id="ceLookVignette" type="range" min="0" max="1" step="0.05" value="0"></label>
-  <label title="Sun rays through the haze between buildings and trees">Light shafts<span id="ceLookShaftsVal">0%</span><input id="ceLookShafts" type="range" min="0" max="200" step="5" value="0" aria-label="Light shafts"></label>
-  <button type="button" class="ce-btn" id="ceLookReset">Reset look</button>
-</div>
-<div data-ce-pane="materials" hidden>
-  <label class="ce-edit-toggle" id="ceEditMatToggleWrap"><input type="checkbox" id="ceEditMatMode"> Edit Objects</label>
-  <div class="ce-mat-status" id="ceEditMatStatus">Check <b>Edit Objects</b> to select an object, pick its material slots, preview materials, and click <b>Apply</b> or <b>Cancel</b>.</div>
-  <div class="ce-slots-box" id="ceMatSlotsBox" hidden>
-    <div class="ce-slots-hdr">
-      <span id="ceMatObjTitle">Selected Object</span>
-      <button type="button" id="ceMatBackObj" style="padding:3px 8px;font-size:10.5px" title="Return to object selection (Esc)">← Objects (ESC)</button>
-    </div>
-    <div class="ce-slots-list" id="ceMatSlotsList"></div>
-  </div>
-  <div id="ceMatActionBar" class="ce-mat-actions" hidden>
-    <button type="button" class="ce-btn ce-act-cancel" id="ceMatCancelBtn">✕ Cancel</button>
-    <button type="button" class="ce-btn ce-act-apply" id="ceMatApplyBtn">✓ Apply</button>
-  </div>
-  <div style="font-size:11px;font-weight:600;color:var(--hud-accent);margin-bottom:5px;letter-spacing:.04em;text-transform:uppercase" id="ceMatPresetTitle">Exported Materials</div>
-  <div class="ce-mat-tree" id="ceMatTree"></div>
-  <details style="margin-top:6px">
-    <summary style="cursor:pointer;font-size:11.5px;color:var(--hud-muted);user-select:none">Fine-Tune Selected Slot</summary>
-    <label style="display:none">Object material<select id="ceMatSelect" aria-label="Scene material"></select></label>
-    <label id="ceMatPackageRow" hidden>Material package<select id="ceMatPackage" aria-label="Object material package"></select></label>
-    <label>Base color<input id="ceMatColor" type="color" value="#ffffff" aria-label="Material base color"></label>
-    <label>Roughness<span id="ceMatRoughnessVal">0.50</span><input id="ceMatRoughness" type="range" min="0" max="1" step="0.02" value="0.5"></label>
-    <label>Metalness<span id="ceMatMetalnessVal">0.00</span><input id="ceMatMetalness" type="range" min="0" max="1" step="0.02" value="0"></label>
-    <label>Emissive<span id="ceMatEmissiveVal">0.00</span><input id="ceMatEmissive" type="range" min="0" max="5" step="0.1" value="0"></label>
-    <button type="button" class="ce-btn" id="ceMatReset">Reset slot material</button>
-  </details>
-</div>
-<div data-ce-pane="measure" hidden>
-  <button type="button" class="ce-btn" id="ceMeasureToggle" style="margin-top:0;font-weight:650;border-color:rgba(52,245,197,.45)">📐 Start Measure (Top View)</button>
-  <div class="ce-mat-status" id="ceMeasureStatus" style="margin-top:8px">Click <b>Start Measure</b> to switch to Top View and pick two buildings to measure the shortest street route.</div>
-  <div id="ceMeasureResult" hidden style="padding:10px 12px;border-radius:10px;background:rgba(11,17,32,.72);border:1px solid rgba(52,245,197,.35);display:flex;flex-direction:column;gap:6px;margin-top:8px">
-    <div style="display:flex;justify-content:space-between;font-size:11.5px"><span style="color:var(--hud-muted)">Start (A)</span><strong id="ceMeasureA" style="color:#fff">—</strong></div>
-    <div style="display:flex;justify-content:space-between;font-size:11.5px"><span style="color:var(--hud-muted)">Destination (B)</span><strong id="ceMeasureB" style="color:#fff">—</strong></div>
-    <div style="height:1px;background:rgba(255,255,255,.1);margin:2px 0"></div>
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:12px;color:var(--hud-muted)">Street Distance</span><strong id="ceMeasureDist" style="font-size:18px;color:var(--hud-accent)">—</strong></div>
-    <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--hud-muted)"><span id="ceMeasureMeta"></span><span id="ceMeasureDirect"></span></div>
-  </div>
-  <div style="display:flex;gap:6px;margin-top:8px">
-    <button type="button" class="ce-btn" id="ceMeasureClear" style="margin-top:0;flex:1">Clear Path</button>
-    <button type="button" class="ce-btn" id="ceMeasureRestoreCam" style="margin-top:0;flex:1">Restore View</button>
-  </div>
-</div>
-<div data-ce-pane="walk" hidden>
-  <button type="button" class="ce-btn" id="cePlayWalk" style="margin-top:0;font-weight:650;border-color:rgba(52,245,197,.45)">▶ Play walk simulation</button>
-  <div class="ce-mat-status" style="margin-top:8px">Walk the scene from its start point at eye height. <b>W A S D</b> or the arrows walk · the <b>mouse</b> looks · <b>Shift</b> runs · <b>Esc</b> stops and puts the camera back. Walls and objects with a collider stop you. Shortcut: <b>Alt+P</b>.</div>
-</div>
-<div data-ce-pane="camera" hidden>
-  <label>Field of view<span id="ceCamFovVal">50°</span><input id="ceCamFov" type="range" min="25" max="90" step="1" value="50"></label>
-  <button type="button" class="ce-btn" id="ceCamReset">Reset camera view</button>
-</div>
-</aside>
+
 <style>
   .ce-mat-actions{display:flex;gap:6px;margin:6px 0 8px}
   .ce-mat-actions .ce-btn{margin:0;flex:1;font-weight:700;padding:7px 10px}
@@ -1246,6 +1318,161 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
 <style>#clipPanel{position:fixed;right:18px;top:82px;width:280px;max-width:calc(100% - 36px);padding:16px;transform:perspective(1100px) rotateY(-12deg) rotateX(1.5deg);transform-origin:right center;transition:transform .28s cubic-bezier(.22,1,.36,1)}#clipPanel:hover,#clipPanel:focus-within{transform:perspective(1100px) rotateY(-4deg) rotateX(0.5deg)}#clipPanel h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--hud-accent);display:flex;justify-content:space-between;align-items:center;margin:0 0 8px}#clipPanel label{display:block;margin:12px 0}#clipPanel select,#clipPanel input{display:block;width:100%;margin-top:6px;background:rgba(255,255,255,.06);color:white;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:8px;box-sizing:border-box}#clipPanel input:disabled{opacity:.6}#clipPanel p{font-size:12px;line-height:1.5;color:var(--hud-muted);margin:8px 0 0}@media(max-width:650px){#clipPanel{top:116px;right:8px;transform:none!important}}</style><aside id="clipPanel" class="glass" aria-label="Camera clip" hidden><h2>Camera clip<button id="clipClose" aria-label="Close camera clip">×</button></h2><label>Clip<select id="clipMode"><option value="auto">Auto (fits the scene)</option><option value="manual">Manual</option></select></label><label>Near clip (m)<input id="clipNear" type="number" min="0.001" max="1000" step="0.1"></label><label>Far clip (m)<input id="clipFar" type="number" min="1" max="10000000" step="100"></label><p id="clipNow">Now: …</p><p>Flat layers a few centimetres apart (road, pavement, ground) flicker when the near clip is too small for the far clip. Raise Near clip or lower Far clip; too large a near clip cuts off what is close to the camera.</p></aside>
 <div id="loading" class="glass" role="status">Opening your scene…</div>
 <div id="loadScreen" style="position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#080e16;color:#e2e8f0;font:14px system-ui,sans-serif"><div style="width:min(420px,80vw);text-align:center"><div style="font-weight:600;letter-spacing:.04em;margin-bottom:14px">Loading the scene…</div><div style="height:6px;border-radius:999px;background:#162230;overflow:hidden"><div id="loadBar" style="height:100%;width:4%;background:linear-gradient(90deg,#10b981,#34f5c5);transition:width .3s"></div></div><div id="loadText" style="margin-top:10px;font-size:12px;color:#8fa8bc"></div></div></div>
+<style>
+/* Wizard lives inline inside #sceneMenu (never a hovering modal) */
+body:not(.rta-mobile) #sceneMenu.wizard-open{width:284px;transition:width .24s cubic-bezier(.22,1,.36,1),opacity .26s ease,transform .38s cubic-bezier(.22,1,.36,1)}
+body:not(.rta-mobile) #sceneMenu.wizard-open>button,body:not(.rta-mobile) #sceneMenu.wizard-open>.hdr-speeds{display:none!important}
+#clientEditorPanel{display:block;width:100%;padding:2px 2px 4px;background:none;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-radius:0;animation:rtaPaneIn .22s cubic-bezier(.22,1,.36,1)}
+#clientEditorPanel[hidden]{display:none!important}
+.wiz-head{display:flex;align-items:center;gap:8px;padding:2px 2px 8px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,.1)}
+.wiz-head strong{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--hud-accent);flex:1;text-align:right;padding-right:4px}
+#wizardBack{padding:5px 9px;font-size:11.5px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:var(--hud-text)}
+#wizardBack:hover{border-color:rgba(52,245,197,.45);color:var(--hud-accent)}
+.ce-tabs{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;background:none;border:0}
+.ce-tabs[hidden]{display:none!important}
+.ce-tabs button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;font-size:12.5px;border-radius:10px;color:var(--hud-text)}
+.ce-tabs button::after{content:'';margin-left:auto;width:6px;height:6px;border-right:1.6px solid currentColor;border-top:1.6px solid currentColor;transform:rotate(45deg);opacity:.45}
+.ce-tabs button[aria-pressed=true]{background:var(--hud-accent-soft);color:var(--hud-accent);border-color:rgba(52,245,197,.45)}
+#clientEditorPanel [data-ce-pane]{padding:4px 4px 2px;animation:rtaPaneIn .2s cubic-bezier(.22,1,.36,1)}
+#clientEditorPanel label{display:block;margin:10px 0;font-size:12px;color:var(--hud-text);white-space:normal}
+#clientEditorPanel label span{float:right;color:var(--hud-muted)}
+#clientEditorPanel input[type=range]{display:block;width:100%;margin-top:6px;accent-color:var(--hud-accent)}
+#clientEditorPanel select{display:block;width:100%;margin-top:6px;background:#121e29;color:white;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:7px 9px}
+#clientEditorPanel p{font-size:11.5px;line-height:1.45;color:var(--hud-muted)}
+.ce-btn{width:100%;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.18);margin-top:10px;padding:9px}
+.ce-mat-status{font-size:11.5px;padding:7px 10px;border-radius:8px;background:rgba(11,17,32,.65);border:1px solid rgba(255,255,255,.1);color:var(--hud-muted);margin-bottom:8px;line-height:1.4}
+@keyframes rtaPaneIn{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+
+/* Top-right quick light bar + dropdown settings popover */
+#lightQuickBar{position:fixed;top:14px;right:18px;z-index:24;display:flex;align-items:center;gap:3px;padding:5px;border-radius:14px}
+#lightQuickBar button{width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:10px;color:var(--hud-text)}
+#lightQuickBar button svg{width:18px;height:18px}
+#lightQuickBar .lq-sep{width:1px;height:20px;background:rgba(255,255,255,.14);margin:0 2px}
+#lightingPanel{position:fixed;top:68px;right:18px;z-index:26;width:min(324px,calc(100vw - 32px));max-height:calc(100vh - 96px);overflow:auto;padding:14px 15px;border-radius:16px;box-shadow:0 20px 56px rgba(0,0,0,.6);scrollbar-width:thin;scrollbar-color:#34f5c555 #0b141d;transform-origin:top right;animation:rtaLightIn .2s cubic-bezier(.22,1,.36,1)}
+@keyframes rtaLightIn{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
+#lightingPanel .lp-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1)}
+#lightingPanel .lp-head h3{margin:0;font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--hud-accent)}
+#lightingClose{width:28px;height:28px;padding:0;font-size:18px;line-height:1;display:grid;place-items:center;border-radius:8px;color:var(--hud-muted)}
+#lightingClose:hover{color:#fff}
+.weather-icons{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;padding:4px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);margin-bottom:8px}
+.weather-icons button{height:32px;padding:0;display:grid;place-items:center;border-radius:7px;color:var(--hud-muted)}
+.weather-icons button svg{width:16px;height:16px}
+.weather-icons button[aria-pressed=true]{background:var(--hud-accent-soft);color:var(--hud-accent);border-color:rgba(52,245,197,.45)}
+#lightingPanel label{display:block;margin:9px 0;font-size:12px;color:var(--hud-text);white-space:normal}
+#lightingPanel label span{float:right;color:var(--hud-muted)}
+#lightingPanel input[type=range]{display:block;width:100%;margin-top:5px;accent-color:var(--hud-accent)}
+#lightingPanel select{display:block;width:100%;margin-top:5px;background:#121e29;color:white;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:7px 9px}
+#lightingPanel .lp-sec{margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.1)}
+#lightingPanel .lp-sec-title{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--hud-muted);margin:0 0 6px}
+.ce-swatch{display:inline-block;width:13px;height:13px;border-radius:4px;vertical-align:middle;margin-right:6px;border:1px solid #ffffff66}
+#restoreLight{width:100%;margin-top:8px;border-color:rgba(52,245,197,.4)}
+
+/* Bottom-right levels icon dock */
+#levelsDock{position:fixed;right:18px;bottom:18px;z-index:24;display:flex;align-items:center;gap:5px;padding:6px;border-radius:14px}
+#levelsDock[hidden]{display:none!important}
+#levelsDock .lvl-btn{min-width:40px;height:40px;padding:0 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:10px;color:var(--hud-text);font-size:10.5px;font-weight:700;letter-spacing:.04em}
+#levelsDock .lvl-btn svg{width:15px;height:15px;opacity:.85}
+#levelsDock .lvl-btn[aria-pressed=true]{background:var(--hud-accent-soft);border-color:rgba(52,245,197,.55);color:var(--hud-accent);box-shadow:0 0 12px rgba(52,245,197,.18)}
+
+/* GPS From / To card inside Wizard */
+.gps-card{position:relative;display:flex;flex-direction:column;gap:6px;padding:10px 36px 10px 10px;border-radius:12px;background:rgba(11,17,32,.72);border:1px solid rgba(255,255,255,.12);margin-top:2px}
+.gps-rail{position:absolute;left:18px;top:24px;bottom:24px;width:2px;background:linear-gradient(180deg,rgba(66,133,244,.8),rgba(239,68,68,.8));border-radius:2px;pointer-events:none}
+.gps-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:9px;border:1px solid transparent;background:rgba(255,255,255,.03);transition:border-color .18s,background .18s}
+.gps-row.active-from{border-color:rgba(66,133,244,.65);background:rgba(66,133,244,.1)}
+.gps-row.active-to{border-color:rgba(239,68,68,.65);background:rgba(239,68,68,.1)}
+.gps-dot{width:10px;height:10px;border-radius:50%;flex:none;position:relative;z-index:1;box-shadow:0 0 0 3px rgba(11,17,32,.9)}
+.gps-dot.from{background:#4285f4;box-shadow:0 0 0 3px rgba(66,133,244,.25)}
+.gps-dot.to{background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.25)}
+.gps-field{min-width:0;flex:1}
+.gps-field small{display:block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--hud-muted);line-height:1.1}
+.gps-field strong{display:block;font-size:12.5px;color:#fff;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.gps-field strong.placeholder{color:var(--hud-muted);font-weight:400}
+.gps-field .gps-coords{display:block;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(52,245,197,.85);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gps-field .gps-coords[hidden]{display:none!important}
+#ceMeasureSwap{position:absolute;right:7px;top:50%;transform:translateY(-50%);width:24px;height:28px;padding:0;display:grid;place-items:center;border-radius:8px;color:var(--hud-muted);background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12)}
+#ceMeasureSwap:hover:not(:disabled){color:var(--hud-accent);border-color:rgba(52,245,197,.45)}
+.gps-summary{padding:10px 12px;border-radius:11px;background:rgba(11,17,32,.72);border:1px solid rgba(52,245,197,.32);margin-top:8px;display:flex;flex-direction:column;gap:8px}
+.gps-summary[hidden]{display:none!important}
+.gps-dist-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.gps-dist-row .gps-dist-main{font-size:19px;font-weight:700;color:var(--hud-accent);letter-spacing:-.01em}
+.gps-dist-row .gps-dist-sub{font-size:11px;color:var(--hud-muted)}
+.gps-modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.gps-mode{display:flex;flex-direction:column;align-items:center;gap:2px;padding:7px 4px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);text-align:center}
+.gps-mode svg{width:15px;height:15px;color:var(--hud-accent);opacity:.9}
+.gps-mode strong{font-size:11.5px;color:#fff;font-weight:650}
+.gps-mode span{font-size:10px;color:var(--hud-muted);line-height:1.1}
+.gps-ride-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 12px;margin-top:0;border-radius:10px;background:rgba(52,245,197,.16);border:1px solid rgba(52,245,197,.5);color:var(--hud-accent);font-weight:650;font-size:12.5px}
+.gps-ride-btn:hover{background:rgba(52,245,197,.26)}
+.gps-ride-btn svg{width:15px;height:15px}
+.gps-actions{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin-top:8px}
+.gps-actions .ce-btn{margin-top:0;padding:7px 4px;font-size:11px}
+
+/* Bottom-center on-screen GPS distance & Book a ride bar */
+#gpsRouteHud{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:25;display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:16px;box-shadow:0 16px 42px rgba(0,0,0,.52);animation:rtaGpsBarIn .22s cubic-bezier(.22,1,.36,1);max-width:calc(100vw - 24px)}
+#gpsRouteHud[hidden]{display:none!important}
+@keyframes rtaGpsBarIn{from{opacity:0;transform:translate(-50%,10px)}to{opacity:1;transform:translate(-50%,0)}}
+.gps-hud-chip{display:flex;align-items:center;gap:7px;padding:6px 10px;border-radius:11px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);white-space:nowrap}
+.gps-hud-chip svg{width:16px;height:16px;color:var(--hud-accent);flex:none}
+.gps-hud-chip .ghc-txt{display:flex;flex-direction:column;line-height:1.15}
+.gps-hud-chip strong{font-size:12px;color:#fff;font-weight:650}
+.gps-hud-chip span{font-size:10px;color:var(--hud-muted)}
+.gps-hud-sep{width:1px;height:26px;background:rgba(255,255,255,.14);margin:0 2px;flex:none}
+#gpsBookRideBtn{display:inline-flex;align-items:center;gap:7px;padding:9px 13px;border-radius:11px;background:rgba(52,245,197,.18);border:1px solid rgba(52,245,197,.55);color:var(--hud-accent);font-weight:700;font-size:12px;white-space:nowrap;flex:none}
+#gpsBookRideBtn:hover{background:rgba(52,245,197,.28)}
+#gpsBookRideBtn svg{width:15px;height:15px}
+
+/* Small Book a ride popover window */
+#ridePopover{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:32;width:min(312px,calc(100vw - 24px));max-height:calc(100vh - 104px);overflow:auto;padding:13px;border-radius:16px;box-shadow:0 22px 58px rgba(0,0,0,.64);animation:rtaLightIn .18s cubic-bezier(.22,1,.36,1)}
+#ridePopover[hidden]{display:none!important}
+.ride-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1)}
+.ride-head strong{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--hud-accent)}
+#rideClose{width:26px;height:26px;padding:0;font-size:17px;line-height:1;display:grid;place-items:center;border-radius:8px;color:var(--hud-muted)}
+#rideClose:hover{color:#fff}
+.ride-route{font-size:11px;color:var(--hud-muted);margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ride-route b{color:#fff;font-weight:600}
+.ride-geo-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:9px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);margin-bottom:8px;font-size:10.5px;color:var(--hud-muted)}
+.ride-geo-row.missing{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.08);color:#fde68a}
+.ride-geo-row span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+#rideGeoToggle{padding:3px 7px;font-size:10px;border-radius:6px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.14);color:var(--hud-text);flex:none}
+#rideGeoForm{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px;border-radius:10px;background:rgba(11,17,32,.78);border:1px solid rgba(255,255,255,.12);margin-bottom:8px}
+#rideGeoForm[hidden]{display:none!important}
+#rideGeoForm label{font-size:10px;color:var(--hud-muted);display:flex;flex-direction:column;gap:3px}
+#rideGeoForm input{width:100%;box-sizing:border-box;padding:5px 7px;border-radius:7px;background:#121e29;border:1px solid rgba(255,255,255,.2);color:#fff;font:11px ui-monospace,SFMono-Regular,Menlo,monospace}
+#rideGeoForm .ride-geo-full{grid-column:1/-1;display:flex;gap:6px;align-items:center}
+#rideOriginSave{padding:6px 10px;border-radius:7px;background:rgba(52,245,197,.18);border:1px solid rgba(52,245,197,.5);color:var(--hud-accent);font-size:11px;font-weight:650;flex:1}
+.ride-list{display:flex;flex-direction:column;gap:6px}
+.ride-item{width:100%;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:11px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#fff;text-align:left;text-decoration:none;transition:border-color .16s,background .16s,transform .14s;cursor:pointer;font:inherit}
+.ride-item:hover{border-color:rgba(52,245,197,.5);background:rgba(52,245,197,.1);transform:translateY(-1px)}
+.ride-logo{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-weight:800;font-size:11px;letter-spacing:-.02em;flex:none}
+.ride-logo.uber{background:#0b0b0b;color:#fff;border:1px solid rgba(255,255,255,.22)}
+.ride-logo.indrive{background:#b2f149;color:#111a05}
+.ride-logo.didi{background:#ff7a00;color:#fff}
+.ride-meta{min-width:0;flex:1}
+.ride-meta strong{display:block;font-size:12.5px;color:#fff;line-height:1.2}
+.ride-meta span{display:block;font-size:10.5px;color:var(--hud-muted);margin-top:2px}
+.ride-price{text-align:right;flex:none}
+.ride-price strong{display:block;font-size:11px;color:var(--hud-accent)}
+.ride-price span{display:block;font-size:9.5px;color:var(--hud-muted)}
+.ride-maps{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.1)}
+.ride-maps[hidden]{display:none!important}
+.ride-maps a{flex:1;text-align:center;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);color:var(--hud-text);font-size:11px;text-decoration:none}
+.ride-maps a:hover{border-color:rgba(52,245,197,.45);color:var(--hud-accent)}
+.ride-confirm{margin-top:8px;padding:10px;border-radius:11px;background:rgba(11,17,32,.78);border:1px solid rgba(52,245,197,.35);font-size:11px;color:var(--hud-text);line-height:1.45}
+.ride-confirm[hidden]{display:none!important}
+.ride-confirm code{display:block;margin-top:4px;font-size:10px;color:var(--hud-accent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.ride-confirm-actions{display:flex;gap:6px;margin-top:8px}
+.ride-confirm-actions button,.ride-confirm-actions a{flex:1;text-align:center;padding:6px 8px;font-size:11px;border-radius:8px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);color:#fff;text-decoration:none;cursor:pointer;font-family:inherit}
+.ride-confirm-actions .primary{background:rgba(52,245,197,.18);border-color:rgba(52,245,197,.5);color:var(--hud-accent);font-weight:650}
+
+@media(max-width:650px){#lightQuickBar{top:8px;right:8px;padding:3px}#lightQuickBar button{width:32px;height:32px}#lightingPanel{top:52px;right:8px;left:8px;width:auto}#levelsDock{right:8px;bottom:76px}#gpsRouteHud{bottom:10px;padding:5px;gap:4px;overflow-x:auto}.gps-hud-chip{padding:5px 7px}.gps-hud-chip span{display:none}#gpsBookRideBtn{padding:7px 10px;font-size:11.5px}#ridePopover{bottom:66px}}
+
+/* The Wizard is an inline child of the scene menu, not a floating editor panel. */
+#clientEditorPanel{position:relative!important;inset:auto!important;transform:none!important;width:100%!important;height:auto!important;max-height:none!important;min-width:0;overflow:visible!important;box-sizing:border-box;z-index:auto!important;display:block!important;background:none!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;border-radius:0!important}
+body:not(.rta-mobile) #sceneMenu.wizard-open #clientEditorPanel{display:block!important;grid-template-columns:none!important;grid-template-rows:none!important;column-gap:0!important;overflow:visible!important}
+body:not(.rta-mobile) #sceneMenu.wizard-open #clientEditorPanel>.ce-tabs{grid-column:auto!important;grid-row:auto!important;align-self:stretch!important;max-height:none!important;overflow:visible!important}
+body:not(.rta-mobile) #sceneMenu.wizard-open #clientEditorPanel>[data-ce-pane]{grid-column:auto!important;grid-row:auto!important;min-height:0;overflow:visible!important}
+
+</style>
 <script id="road-scene" type="application/json">${scriptJSON(state)}</script>
 <script id="road-libraries" type="application/json">${scriptJSON(libraries)}</script>
 <script>(${runtime})();</script>
