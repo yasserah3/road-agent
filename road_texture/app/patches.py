@@ -470,16 +470,21 @@ def free_gb():
     return None
 
 
-def workers():
-    """A bounded worker count, limited by CPU, free RAM and an explicit hard ceiling."""
-    n = max(1, (os.cpu_count() or 2) - 1)
-    cap = min(n, MAX_PATCH_WORKERS)
+def worker_ceiling():
+    """Maximum process slots before the live RAM budget is applied."""
+    cap = min(max(1, (os.cpu_count() or 2) - 1), MAX_PATCH_WORKERS)
     requested = os.environ.get("ROAD_AGENT_PATCH_WORKERS")
     if requested:
         try:
             cap = min(cap, max(1, int(requested)))
         except (TypeError, ValueError):
             pass
+    return max(1, cap)
+
+
+def workers():
+    """A live worker limit, recalculated from CPU ceiling and currently available RAM."""
+    cap = worker_ceiling()
     gb = free_gb()
     if gb is None:
         return max(1, min(cap, 2))
@@ -501,7 +506,7 @@ class Pool:
     """
 
     def __init__(self, n=None, module="app.patches"):
-        self.n = max(1, min(int(workers() if n is None else n), MAX_PATCH_WORKERS))
+        self.n = max(1, min(int(worker_ceiling() if n is None else n), MAX_PATCH_WORKERS))
         self.module = module                  # the workers' module (python -m <module> --worker)
         self.lock = threading.Condition()
         self.queue = []                       # [job]: {"key", "fn": callable(result) , "task": dict}
@@ -557,7 +562,7 @@ class Pool:
             for job in self.queue:
                 kind = str((job.get("task") or {}).get("kind", "patch"))
                 kinds[kind] = kinds.get(kind, 0) + 1
-            return {"workers": self.n, "active": len(self.busy), "queued": len(self.queue),
+            return {"workers": self.n, "active_limit": workers(), "active": len(self.busy), "queued": len(self.queue),
                     "completed": self.jobs_completed, "failed": self.jobs_failed,
                     "peak_worker_gb": round(self.peak_worker_gb, 2),
                     "average_seconds": round(self.total_seconds / self.jobs_completed, 2) if self.jobs_completed else None,
