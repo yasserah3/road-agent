@@ -4292,7 +4292,7 @@ def _patch_state(pl):
         times = [p.get("seconds") for p in ready if p.get("seconds")]
         left_n = sum(1 for p in ps if p["state"] in ("queued", "building", "waiting"))
         pool_stats = _patch_pool.status() if _patch_pool else {"workers": 0, "active": 0, "queued": 0}
-        n_work = pool_stats["workers"] or 1
+        n_work = pool_stats.get("active_limit") or pool_stats["workers"] or 1
         avg = (sum(times) / len(times)) if times else None
         return {"plan": pl["id"], "prepared": pl["prepared"], "error": pl["error"],
                 "patches": [{"id": p["id"], "m": p["m"], "road": p["road"], "state": p["state"],
