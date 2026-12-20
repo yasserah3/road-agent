@@ -1571,8 +1571,59 @@ window.openLargeRoadScene=async(doc,ids)=>{
 // square). Pressing Update view after a change swaps in only the patches it changed.
 // Every patch's file holds its own copy of the same materials: the view keeps one of
 // each (by name, for one set of settings), so the graphics card holds each once
-const PATCH_NEAR = 1600, PATCH_FAR = 2800, PATCH_LOADS = 2;
+const LOW_MEM = (() => { const dm = typeof navigator !== 'undefined' ? (Number(navigator.deviceMemory) || 0) : 0; return dm > 0 && dm <= 4; })();
+const PATCH_NEAR = LOW_MEM ? 1100 : 1600, PATCH_FAR = LOW_MEM ? 1900 : 2800;
+const PATCH_LOADS = LOW_MEM ? 1 : 2, PATCH_MAX_LOADED = LOW_MEM ? 4 : 9;
+const PATCH_BUDGET_BYTES = (LOW_MEM ? 256 : 768) * 1024 * 1024, LARGE_MAP_DOTS_MAX_M2 = 36e6;
 let PATCHES = null;
+function heapPressureHigh(){
+  const mem = typeof performance !== 'undefined' ? performance.memory : null;
+  return !!(mem && mem.jsHeapSizeLimit > 0 && mem.usedJSHeapSize / mem.jsHeapSizeLimit > 0.72);
+}
+function estimateObjectBytes(root){
+  const seen = new Set(); let bytes = 0;
+  root.traverse(o => { const g=o.geometry; if(!g||seen.has(g))return; seen.add(g);
+    if(g.index?.array?.byteLength)bytes+=g.index.array.byteLength;
+    for(const a of Object.values(g.attributes||{})){const n=a?.array?.byteLength;if(n)bytes+=n;}
+  }); return bytes;
+}
+function loadedPatchStats(P=PATCHES){
+  let count=0,bytes=0; if(P)for(const it of P.items.values())if(it.obj){count++;bytes+=it.bytes||0;}
+  return {count,bytes};
+}
+function costIsHugeForDots(c){
+  return !!(c&&((c.area_m2||0)>LARGE_MAP_DOTS_MAX_M2||(c.w_m&&c.h_m&&c.w_m*c.h_m>LARGE_MAP_DOTS_MAX_M2)||
+    (Array.isArray(c.size_m)&&c.size_m[0]*c.size_m[1]>LARGE_MAP_DOTS_MAX_M2)||(c.patches||0)>36));
+}
+function collectMaterialTextures(m,out){
+  if(!m)return;
+  for(const k of TEXTURE_SLOTS)if(m[k]?.isTexture)out.add(m[k]);
+  for(const v of Object.values(m))if(v?.isTexture)out.add(v);
+  const r=RELIEF.get(m);if(r)for(const t of [r.map,r.pattern,r.mix?.map,r.mix?.normal,r.mix?.orh])if(t?.isTexture)out.add(t);
+}
+function buildKeepSets(mats){
+  const keepTex=new Set(),keepSrc=new Set();
+  for(const m of mats){const ts=new Set();collectMaterialTextures(m,ts);for(const t of ts){keepTex.add(t);if(t.source?.data)keepSrc.add(t.source.data);}}
+  return {keepTex,keepSrc};
+}
+function disposeMaterialSafe(m,keepTex=new Set(),keepSrc=new Set()){
+  if(!m)return;const ts=new Set();collectMaterialTextures(m,ts);
+  for(const t of ts){if(t===dotTex||keepTex.has(t))continue;try{t.dispose();}catch(_){}
+    const d=t.source?.data;if(d&&typeof d.close==='function'&&!keepSrc.has(d))try{d.close();}catch(_){}}
+  RELIEF.delete(m);try{m.dispose();}catch(_){}
+}
+function prunePatchMaterials(candidates,P=PATCHES){
+  if(!candidates?.size)return;const used=new Set();
+  if(P)for(const m of P.mats.values())used.add(m);
+  if(world)world.traverse(o=>{if(o.isMesh)for(const m of [].concat(o.material||[]))if(m)used.add(m);});
+  const {keepTex,keepSrc}=buildKeepSets(used);
+  for(const m of candidates)if(!used.has(m)){disposeMaterialSafe(m,keepTex,keepSrc);P?.oldMats?.delete(m);}
+}
+function disposeDetachedScene(root,P=PATCHES){
+  const mats=new Set();root.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}
+    if(o.isMesh)for(const m of [].concat(o.material||[]))if(m)mats.add(m);});
+  prunePatchMaterials(mats,P);
+}
 
 async function generatePatches(keep, gid){
   busy = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
