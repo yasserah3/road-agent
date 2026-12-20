@@ -620,7 +620,7 @@ async function viewerRuntime() {
       if (ch) ch.hidden = !free || !!window.__rtaSimMatEditing;
       if (lh) lh.hidden = !free || !!window.__rtaSimMatEditing;
       status.textContent = MOBILE ? (free ? 'Drag to look · Joystick to walk · ▲ ▼ up and down · Tap a building' : 'Drag to orbit · Pinch to zoom · Two fingers to pan · Tap a building')
-        : free ? 'Drag to look · WASD move · Q/E down/up · Aim & press M to edit materials' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
+        : free ? 'Drag to look · WASD move · Q/E down/up · Shift faster' : 'Drag to orbit under cursor · Scroll towards cursor · Click a building for info';
     };
     mode.onclick = () => { setFree(!free); mode.blur(); };
     renderer.domElement.addEventListener('wheel', event => {
@@ -1371,7 +1371,7 @@ body:not(.rta-mobile) #clientEditorPanel>[data-ce-pane]{grid-column:2;grid-row:2
   #simMatTree{overflow:auto;max-height:46vh;display:flex;flex-direction:column;gap:5px;padding-right:2px}
 </style>
 <div id="simCrosshair" hidden></div>
-<div id="simLookHint" hidden>Aim at an object · Press <b style="color:#34f5c5">[M]</b> to Edit Materials</div>
+<div id="simLookHint" hidden>W A S D move · Q / E down / up · Shift faster</div>
 <aside id="simMaterialPanel" aria-label="Simulation material editor" hidden>
   <h3><span id="simMatObjTitle">Object Materials</span><button type="button" id="simMatCloseBtn" style="background:none;border:none;color:#94a3b8;font-size:17px;cursor:pointer" aria-label="Cancel">×</button></h3>
   <div style="font-size:11px;color:#94a3b8;line-height:1.35" id="simMatHint">Click a slot pill or click directly on any surface of this object, preview materials below, then Apply or Cancel.</div>
