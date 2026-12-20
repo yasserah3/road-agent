@@ -3277,8 +3277,8 @@ body.rta-wm-open .rta-int-hud{display:none}
     const infoOf = root => {
       const ro = findRoadObject(root);
       if (!ro) return null;
-      const role = String(ro.scene_role || ro.role || ro.kind || ro.object_group || ro.properties?.type || '').toLowerCase();
-      if (role === 'building' || role.includes('building') || ro.is_building === true || root.userData?.rta_building === true) return null;
+      const roles = [ro.scene_role, ro.role, ro.kind, ro.type, ro.object_group, ro.properties?.type, ro.properties?.object_type].map(v => String(v || '').toLowerCase());
+      if (roles.some(role => role === 'building' || role.includes('building')) || ro.is_building === true || root.userData?.rta_building === true) return null;
       return {
         objectId: ro.object_id || ro.id || '',
         copyId: ro.copy_id || '',
