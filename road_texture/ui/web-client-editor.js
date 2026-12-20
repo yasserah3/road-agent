@@ -3699,7 +3699,7 @@ body.rta-wm-open .rta-int-hud{display:none}
       if (slot) chooseSlot(slot);
     };
     addEventListener('pointermove', onPointerMove, true);
-    addEventListener('pointerleave', () => { if (editMode) { pointerPos = null; clearHover(); } }, true);
+    addEventListener('pointerleave', () => { if (editMode && !S.open) { pointerPos = null; clearHover(); } }, true);
     addEventListener('pointerdown', onDown, true);
     addEventListener('pointerup', onUp, true);
     addEventListener('keydown', e => {
