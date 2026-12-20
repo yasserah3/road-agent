@@ -1365,7 +1365,7 @@ def cancel_all():
     return n
 
 
-def start(bounds, zoom, settings, root, register, jid=None, cancel_event=None):
+def start(bounds, zoom, settings, root, register, jid=None, cancel_event=None, specialized_workers=False):
     """
     Starts an area's job in a thread: download (or reuse), crop, alpha, OSM roads,
     previews; register(alpha_path, info) makes the alpha a street mask and returns its
@@ -1378,7 +1378,8 @@ def start(bounds, zoom, settings, root, register, jid=None, cancel_event=None):
         raise ValueError("set the path of Universal Maps Downloader's downloader.exe first")
     jid = jid or uuid.uuid4().hex[:12]
     job = {"id": jid, "key": area_key(bounds, zoom), "state": "queued", "error": None, "result": None,
-           "log": [], "cancel": False, "cancel_event": cancel_event}
+           "log": [], "cancel": False, "cancel_event": cancel_event,
+           "specialized_workers": bool(specialized_workers)}
     _jobs[jid] = job
     threading.Thread(target=_run, args=(job, est, dict(settings), Path(root), register), daemon=True).start()
     return jid
@@ -1408,6 +1409,7 @@ def _run(job, est, settings, root, register):
                 from app import sat_analysis as SA
                 key = job["result"]["area"]["key"]
                 area = json.loads((root / key / "area.json").read_text())
+                area["specialized_workers"] = bool(job.get("specialized_workers"))
                 job["result"]["analysis"] = {"job": SA.start(root / key, area)}
             except Exception as e:                   # the alpha stands without it
                 job["log"].append(f"the satellite analysis could not start: {e}")

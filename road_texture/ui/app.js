@@ -1048,7 +1048,8 @@ const UI_VERSION = '2026.10.18-coords20';   // must match VERSION in server.py
     const end = (ok, extra) => { job.done(ok, extra); CO.running = false; CO.job = null; $('#btnCoordsStop').hidden = true; coEstimate(); };
     try{
       const r = await api('/api/coords/start', { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, method, progress: job.id }) });
+        body: JSON.stringify({ bounds: coBounds(), zoom: +$('#coZoom').value, method, progress: job.id,
+          specialized_workers: specializedWorkersToggle.checked }) });
       CO.job = r.job;
       let seenLog = 0, lastStage = '';
       const flushLogs = st => {

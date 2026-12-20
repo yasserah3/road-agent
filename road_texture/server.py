@@ -4773,7 +4773,8 @@ def coords_start(payload: dict):
         s["method"] = payload["method"]
     try:
         jid = CO.start(payload.get("bounds") or {}, payload.get("zoom", s.get("zoom", 20)), s, COORDS,
-                       _coords_register, jid=str(payload["progress"])[:64] if payload.get("progress") else None)
+                       _coords_register, jid=str(payload["progress"])[:64] if payload.get("progress") else None,
+                       specialized_workers=bool(payload.get("specialized_workers", False)))
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"job": jid}
