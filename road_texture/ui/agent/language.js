@@ -43,6 +43,12 @@ export function tokenize(text, opt = {}) {
     else if (m[9]) out.push({ kind: 'punct', t: m[9], w: m[9], s, e });
     else if (m[10]) out.push({ kind: 'sym', t: m[10], w: m[10], s, e });
   }
+  for (let i = 0; i < out.length - 1; i++) {
+    const a = out[i], b = out[i + 1];
+    if (a.kind === 'num' && /^[234]$/.test(a.t) && b.kind === 'word' && b.w === 'd' && a.e === b.s) {
+      out.splice(i, 2, { kind: 'word', t: a.t + b.t, w: a.t + 'd', s: a.s, e: b.e });
+    }
+  }
   if (opt.fix) {
     const eq = out.findIndex(t => t.w === '=');
     out.forEach((t, k) => { if (t.kind === 'word' && (eq < 0 || k > eq)) { t.w = t.w.replace(/'s$/, ''); const f = opt.fix(t.w); if (f && f !== t.w) { t.fixed = t.w; t.w = f; t.t = f; } } });   // (the clause's text reads the fixed word too)

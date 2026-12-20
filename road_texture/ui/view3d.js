@@ -233,7 +233,7 @@ const CLOUDS = (() => {
 const saveClouds = () => { try{ localStorage.setItem('rta.view3d.clouds', JSON.stringify(CLOUDS)); }catch(e){} };
 let envScene, pmrem, envRT = null, nightTex = null, stars = null, ground, skyNow = null, skyToken = 0, sunBase = 1,linkedFov=null,linkedTimes=null;
 let sun, hemi, world = null, lamps = null, time = 'day', radius = 300, centre = new THREE.Vector3();
-let visible = false, running = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, clouds3D = null, trafficAt = 0, webExporting = false, modelExporting = false;
+let visible = false, running = false, webglLost = false, poolAt = null, photo = null, busy = false, trafficPanel = null, decals3D = null, clouds3D = null, trafficAt = 0, webExporting = false, modelExporting = false;
 
 // ----------------------------------------------------------------- set up
 function init(){
@@ -250,9 +250,21 @@ function init(){
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;   // three.js r180+ removed PCFSoftShadowMap (a pass that skips the shadow update then built shaders without shadows); softness comes from shadow.radius
   renderer.domElement.style.display = 'block';
+  renderer.domElement.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); webglLost = true; running = false; endDots();
+    heavyLod?.release?.(); batchDraw?.dispose?.(); occlusion?.reset?.(); renderer?.renderLists?.dispose?.();
+    if(PATCHES) for(const it of PATCHES.items.values()) if(it.obj) unloadPatch(it,{quiet:true});
+    note('Graphics memory ran out (WebGL context lost). Cached patches and previews were released; waiting for restoration…',true);
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    webglLost=false; accDirty=true; bvhFor=null; poolAt=null; renderer.resetState();
+    if(visible&&!document.hidden&&!running){running=true;requestAnimationFrame(loop);}
+    if(PATCHES){note('Graphics context restored. Reloading nearby patches…');patchesTick();}
+  });
   host.appendChild(renderer.domElement);
 
   scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0b1120);
   camera = new THREE.PerspectiveCamera(45, 1, 0.5, 8000);
   const origUpdateCameraProj = camera.updateProjectionMatrix.bind(camera);
   camera._ortho = { active: false, halfH: 25 };
@@ -626,7 +638,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => keys.clear());
-document.addEventListener('visibilitychange',()=>{keys.clear();trafficAt=0;if(!document.hidden&&visible&&!running){running=true;requestAnimationFrame(loop);}});
+document.addEventListener('visibilitychange',()=>{keys.clear();trafficAt=0;if(!document.hidden&&visible&&!running&&!webglLost){running=true;requestAnimationFrame(loop);}});
 
 // a step of walking, at a pace that suits the height: slow in the street, fast from above
 function walk(){
@@ -815,7 +827,9 @@ function setTime(name, render = true){
     sun.intensity = sunBase * LIGHT.sun;
     // exposed as the time of day it stands for (Strength then brightens or darkens it)
     const kind = SKY_KINDS[h.kind] || SKY_KINDS.day;
-    const exposure = kind.exposure || kind.bias * Math.PI / Math.max(h.level * h.scale, 1e-6);
+    const rawLevel=Number(h.level)*Number(h.scale);
+    const rawExposure=kind.exposure||(Number.isFinite(rawLevel)&&rawLevel>1e-4?kind.bias*Math.PI/rawLevel:1.0);
+    const exposure=THREE.MathUtils.clamp(Number.isFinite(rawExposure)?rawExposure:1.0,0.002,4.0);
     renderer.toneMappingExposure = exposure;
     setBloom(t, exposure);
     msg.textContent = '';
@@ -835,8 +849,9 @@ function setTime(name, render = true){
     sun.color.set(t.color);
     sunBase = t.sun * physicalSkyPose(t,SKY).gain;
     sun.intensity = sunBase * LIGHT.sun;
-    renderer.toneMappingExposure = t.exposure;
-    setBloom(t, t.exposure);
+    const exposure=THREE.MathUtils.clamp(Number.isFinite(Number(t.exposure))?Number(t.exposure):1.0,0.002,4.0);
+    renderer.toneMappingExposure=exposure;
+    setBloom(t,exposure);
     return;
   }
   // dawn and day: Blender's sky, worked out the first time
@@ -1530,14 +1545,23 @@ window.openLargeRoadScene=async(doc,ids)=>{
     if(state.cancelled||LARGE_ROAD_SCENE!==state)return;
     try{
       const response=await fetch('/api/large-areas/'+state.id);if(!response.ok)throw new Error('Could not read road project progress');const latest=await response.json();
+      let changed=false;
       for(const patch of latest.patches){
         if(state.cancelled||LARGE_ROAD_SCENE!==state)return;
         if(!state.wanted.has(patch.id)||patch.model_state!=='ready'||patch.model_revision!==latest.revision||state.loaded.get(patch.id)?.url===patch.model)continue;
-        const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled){disposeAreaModel(gltf.scene);return;}
-        const old=state.loaded.get(patch.id);if(old){world.remove(old.root);disposeAreaModel(old.root);}
-        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
-        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,lamps,traffic});buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));trafficPanel?.setScene('generated',[...state.loaded.values()].flatMap(p=>p.traffic||[]));
+        while(state.loaded.size>=PATCH_MAX_LOADED&&!state.loaded.has(patch.id)){
+          const t=controls.target;let farId=null,farD=-1;
+          for(const [id,entry] of state.loaded){const d=entry.m?patchDist(entry.m,t.x,t.z):0;if(d>farD){farD=d;farId=id;}}
+          if(!farId)break;
+          const victim=state.loaded.get(farId);state.loaded.delete(farId);world.remove(victim.root);disposeAreaModel(victim.root);changed=true;
+        }
+        const gltf=await new GLTFLoader().loadAsync(patch.model);if(state.cancelled||LARGE_ROAD_SCENE!==state){disposeAreaModel(gltf.scene);return;}
+        const previous=state.loaded.get(patch.id);if(previous){world.remove(previous.root);disposeAreaModel(previous.root);}
+        gltf.scene.name=patch.id;prepare(gltf.scene);world.add(gltf.scene);let lamps=[],traffic=[];
+        try{const r=await fetch(patch.model.replace('.glb','.json')),report=await r.json();lamps=report.lamps||[];traffic=report.traffic||[];}catch(_){}
+        state.loaded.set(patch.id,{url:patch.model,root:gltf.scene,m:patch.m,lamps,traffic});changed=true;
       }
+      if(changed){buildLamps([...state.loaded.values()].flatMap(p=>p.lamps));trafficPanel?.setScene('generated',[...state.loaded.values()].flatMap(p=>p.traffic||[]));renderer?.renderLists?.dispose?.();}
       note(`Road area: ${state.loaded.size} of ${state.wanted.size} selected patches visible. ${latest.stage}. Unfinished patches are hidden.`);
       $('#btnPhoto').disabled=!state.loaded.size;$('#btnSaveImg').disabled=!state.loaded.size;$('#btnBake').disabled=!state.loaded.size;$('#btnExportWeb').disabled=!state.loaded.size;$('#btnScene3dUpdate').disabled=false;
       builtFrom='large-area:'+doc.id;
@@ -1556,17 +1580,69 @@ window.openLargeRoadScene=async(doc,ids)=>{
 // square). Pressing Update view after a change swaps in only the patches it changed.
 // Every patch's file holds its own copy of the same materials: the view keeps one of
 // each (by name, for one set of settings), so the graphics card holds each once
-const PATCH_NEAR = 1600, PATCH_FAR = 2800, PATCH_LOADS = 2;
+const LOW_MEM = (() => { const dm = typeof navigator !== 'undefined' ? (Number(navigator.deviceMemory) || 0) : 0; return dm > 0 && dm <= 4; })();
+const PATCH_NEAR = LOW_MEM ? 1100 : 1600, PATCH_FAR = LOW_MEM ? 1900 : 2800;
+const PATCH_LOADS = LOW_MEM ? 1 : 2, PATCH_MAX_LOADED = LOW_MEM ? 4 : 9;
+const PATCH_BUDGET_BYTES = (LOW_MEM ? 256 : 768) * 1024 * 1024, LARGE_MAP_DOTS_MAX_M2 = 36e6;
 let PATCHES = null;
+function heapPressureHigh(){
+  const mem = typeof performance !== 'undefined' ? performance.memory : null;
+  return !!(mem && mem.jsHeapSizeLimit > 0 && mem.usedJSHeapSize / mem.jsHeapSizeLimit > 0.72);
+}
+function estimateObjectBytes(root){
+  const seen = new Set(); let bytes = 0;
+  root.traverse(o => { const g=o.geometry; if(!g||seen.has(g))return; seen.add(g);
+    if(g.index?.array?.byteLength)bytes+=g.index.array.byteLength;
+    for(const a of Object.values(g.attributes||{})){const n=a?.array?.byteLength;if(n)bytes+=n;}
+  }); return bytes;
+}
+function loadedPatchStats(P=PATCHES){
+  let count=0,bytes=0; if(P)for(const it of P.items.values())if(it.obj){count++;bytes+=it.bytes||0;}
+  return {count,bytes};
+}
+function costIsHugeForDots(c){
+  return !!(c&&((c.area_m2||0)>LARGE_MAP_DOTS_MAX_M2||(c.w_m&&c.h_m&&c.w_m*c.h_m>LARGE_MAP_DOTS_MAX_M2)||
+    (Array.isArray(c.size_m)&&c.size_m[0]*c.size_m[1]>LARGE_MAP_DOTS_MAX_M2)||(c.patches||0)>36));
+}
+function collectMaterialTextures(m,out){
+  if(!m)return;
+  for(const k of TEXTURE_SLOTS)if(m[k]?.isTexture)out.add(m[k]);
+  for(const v of Object.values(m))if(v?.isTexture)out.add(v);
+  const r=RELIEF.get(m);if(r)for(const t of [r.map,r.pattern,r.mix?.map,r.mix?.normal,r.mix?.orh])if(t?.isTexture)out.add(t);
+}
+function buildKeepSets(mats){
+  const keepTex=new Set(),keepSrc=new Set();
+  for(const m of mats){const ts=new Set();collectMaterialTextures(m,ts);for(const t of ts){keepTex.add(t);if(t.source?.data)keepSrc.add(t.source.data);}}
+  return {keepTex,keepSrc};
+}
+function disposeMaterialSafe(m,keepTex=new Set(),keepSrc=new Set()){
+  if(!m)return;const ts=new Set();collectMaterialTextures(m,ts);
+  for(const t of ts){if(t===dotTex||keepTex.has(t))continue;try{t.dispose();}catch(_){}
+    const d=t.source?.data;if(d&&typeof d.close==='function'&&!keepSrc.has(d))try{d.close();}catch(_){}}
+  RELIEF.delete(m);try{m.dispose();}catch(_){}
+}
+function prunePatchMaterials(candidates,P=PATCHES){
+  if(!candidates?.size)return;const used=new Set();
+  if(P)for(const m of P.mats.values())used.add(m);
+  if(world)world.traverse(o=>{if(o.isMesh)for(const m of [].concat(o.material||[]))if(m)used.add(m);});
+  const {keepTex,keepSrc}=buildKeepSets(used);
+  for(const m of candidates)if(!used.has(m)){disposeMaterialSafe(m,keepTex,keepSrc);P?.oldMats?.delete(m);}
+}
+function disposeDetachedScene(root,P=PATCHES){
+  const mats=new Set();root.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}
+    if(o.isMesh)for(const m of [].concat(o.material||[]))if(m)mats.add(m);});
+  prunePatchMaterials(mats,P);
+}
 
 async function generatePatches(keep, gid){
   busy = true; $('#btnScene3d').disabled = true; $('#btnScene3dUpdate').disabled = true;
   stopPhoto();
   const update = keep && PATCHES && PATCHES.gid === gid && world;
   const job = window.trackJob ? window.trackJob(update ? 'Updating the 3D scene (patches)' : 'Building the 3D scene in 1 km patches') : null;
+  const cost=window.modelCost&&window.modelCost(), skipDotsForSize=costIsHugeForDots(cost);
   // the dots first, then the patches: alone the server makes them in about a second (2.2 x 1.7 km
   // map), alongside the map's preparation for the patches (the same process) they took 17 s
-  const early = !update && DOTS_PREF.look === 'dots' ? loadDots(gid).catch(e => { console.warn('Dots:', e); return null; }) : null;
+  const early = !update && !skipDotsForSize && DOTS_PREF.look === 'dots' ? loadDots(gid).catch(e => { console.warn('Dots:', e); return null; }) : null;
   if(early) await Promise.race([early, new Promise(r => setTimeout(r, 10000))]);
   try{
     const t = controls.target;
@@ -1596,23 +1672,25 @@ async function generatePatches(keep, gid){
 
 // the scene's note: the map, how many of its patches are built, what the view shows
 function patchNote(s){
-  const [w, h] = PATCHES.size, done = s.ready >= s.total;
-  note(`${(w / 1000).toFixed(1)} × ${(h / 1000).toFixed(1)} km in ${s.total} patches of ${(PATCHES.patchM / 1000).toFixed(0)} km: `
-    + (done ? 'all built. ' : `${s.ready} built so far, the rest on the way, nearest you first. `)
-    + `Full detail within ${(PATCH_NEAR / 1000).toFixed(1)} km of where you look; further out the texture, flat.`
-    + (PATCHES.warning ? ' Note: ' + PATCHES.warning + '.' : ''));
+  const [w,h]=PATCHES.size,done=s.ready>=s.total,stats=loadedPatchStats();
+  note(`${(w/1000).toFixed(1)} × ${(h/1000).toFixed(1)} km in ${s.total} patches of ${(PATCHES.patchM/1000).toFixed(0)} km: `
+    +(done?'all built. ':`${s.ready} built so far, the rest on the way, nearest you first. `)
+    +`${stats.count}/${PATCH_MAX_LOADED} loaded (${Math.round(stats.bytes/1048576)} MB geometry); full detail within ${(PATCH_NEAR/1000).toFixed(1)} km.`
+    +(PATCHES.dotsSkipped?' Dots skipped to save memory on this large map.':'')+(PATCHES.warning?' Note: '+PATCHES.warning+'.':''));
 }
 
 const patchLine = s => s.prepared === false && !s.ready ? 'preparing the whole map once (its junctions, streets and paved areas)'
   : `${s.ready} of ${s.total} patches built`;
 
 function endPatches(){
-  if(!PATCHES) return;
-  clearInterval(PATCHES.timer);
-  controls.removeEventListener('change', PATCHES.onMove);
-  if(PATCHES.job) PATCHES.job.done(true, 'stopped: another scene');
-  for(const m of PATCHES.mats.values()) disposeMaterial(m);
-  if(PATCHES.flatMat){ if(PATCHES.flatMat.map) PATCHES.flatMat.map.dispose(); PATCHES.flatMat.dispose(); }
+  if(!PATCHES)return;
+  const P=PATCHES;P.cancelled=true;clearInterval(P.timer);controls.removeEventListener('change',P.onMove);
+  if(P.job)P.job.done(true,'stopped: another scene');
+  const mats=new Set(P.mats.values());for(const m of P.oldMats||[])mats.add(m);
+  for(const m of mats)disposeMaterialSafe(m);
+  P.mats.clear();P.oldMats?.clear?.();
+  if(P.flat)P.flat.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}});
+  if(P.flatMat){if(P.flatMat.map){P.flatMat.map.dispose();P.flatMat.map.source?.data?.close?.();}P.flatMat.dispose();}
   PATCHES = null;
   endDots();
   buildPicking = false; host.style.cursor = ''; markBuildPoint(null); buildFromUI();
@@ -1634,8 +1712,9 @@ async function startPatches(res, gid, early){
   worldBase = worldParts = null;
   const g = scene.getObjectByName('grid'); if(g) scene.remove(g);
   const [Wm, Hm] = res.size_m, P = res.patch_m;
-  PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), loading: 0,
-              flat: new THREE.Group(), flatMat: null, timer: null, focusAt: 0, finished: false, job: null };
+  const hugeMap=Wm*Hm>LARGE_MAP_DOTS_MAX_M2;
+  PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), oldMats:new Set(), loading: 0,
+              flat: new THREE.Group(), flatMat: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
@@ -1643,8 +1722,8 @@ async function startPatches(res, gid, early){
   PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95 });
   const mine = PATCHES;
   loadTexture(res.ground).then(tex => {
-    if(PATCHES !== mine){ tex.dispose(); return; }
-    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    if(PATCHES !== mine||mine.cancelled){tex.dispose();tex.source?.data?.close?.();return;}
+    tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=Math.min(hugeMap?4:8,renderer.capabilities.getMaxAnisotropy());
     mine.flatMat.map = tex; mine.flatMat.color.set(0xffffff); mine.flatMat.needsUpdate = true;
   }).catch(() => {});
   const nx = Math.ceil(Wm / P - 1e-9), nz = Math.ceil(Hm / P - 1e-9);
@@ -1663,13 +1742,14 @@ async function startPatches(res, gid, early){
     PATCHES.flat.add(sq);
   }
   updatePatches(res);
-  showDots(gid, false, early);                                       // the map as dots while it is built
+  if(hugeMap){endDots();if(early)early.then(d=>{if(d)disposeDots(d);}).catch(()=>{});}
+  else showDots(gid,false,early);
   frame(new THREE.Vector3(0, 0, 0), Math.min(900, Math.max(Wm, Hm) / 2));
   // as far out as the haze lets the map show (further, the sky's haze covers it all)
   controls.maxDistance = Math.min(4500, Math.max(Wm, Hm) * 1.1);
   PATCHES.onMove = () => { patchesTick(); patchFocus(); };
   controls.addEventListener('change', PATCHES.onMove);
-  PATCHES.timer = setInterval(patchPoll, 1500);
+  PATCHES.timer = setInterval(patchPoll, 2500);
   buildFromUI();
 }
 
@@ -1677,7 +1757,7 @@ async function startPatches(res, gid, early){
 // file changed is swapped when the new one is in, the others stay as they are
 function updatePatches(res){
   PATCHES.plan = res.plan;
-  if(res.base_sig !== PATCHES.base){ PATCHES.base = res.base_sig; PATCHES.oldMats = PATCHES.mats; PATCHES.mats = new Map(); }
+  if(res.base_sig!==PATCHES.base){PATCHES.base=res.base_sig;if(!PATCHES.oldMats)PATCHES.oldMats=new Set();for(const m of PATCHES.mats.values())PATCHES.oldMats.add(m);PATCHES.mats=new Map();prunePatchMaterials(PATCHES.oldMats,PATCHES);}
   PATCHES.finished = false;
   patchStates(res);
 }
@@ -1723,9 +1803,10 @@ async function patchPoll(){
 function patchFocus(){
   if(!PATCHES || PATCHES.finished) return;
   const now = performance.now();
-  if(now - PATCHES.focusAt < 1000) return;
-  PATCHES.focusAt = now;
-  const t = controls.target, at = PATCHES.pin || [t.x, t.z];
+  if(now-PATCHES.focusAt<2000)return;
+  const t=controls.target,at=PATCHES.pin||[t.x,t.z];
+  if(PATCHES.focusPos&&Math.hypot(at[0]-PATCHES.focusPos[0],at[1]-PATCHES.focusPos[1])<50)return;
+  PATCHES.focusAt=now;PATCHES.focusPos=[at[0],at[1]];
   fetch('/api/patches/focus/' + PATCHES.plan, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ camera: at }) }).catch(() => {});
 }
@@ -1733,17 +1814,37 @@ function patchFocus(){
 const patchDist = (m, x, z) => Math.hypot(Math.max(m[0] - x, 0, x - m[2]), Math.max(m[1] - z, 0, z - m[3]));
 
 // which patches the view holds: the built ones near where you look, nearest first
+function evictPatchFor(targetDist,incomingBytes=0,excludeId=null,reserveSlot=false){
+  if(!PATCHES)return false;const t=controls.target;let evicted=false;
+  for(;;){const {count,bytes}=loadedPatchStats(),pressure=heapPressureHigh();
+    const slotOver=count+(reserveSlot?1:0)>PATCH_MAX_LOADED,byteOver=bytes+incomingBytes>PATCH_BUDGET_BYTES;
+    if(!pressure&&!slotOver&&!byteOver)break;if(count<=1)break;
+    const candidates=[];for(const it of PATCHES.items.values())if(it.obj&&it.id!==excludeId)candidates.push({it,d:patchDist(it.m,t.x,t.z)});
+    if(!candidates.length)break;candidates.sort((a,b)=>(b.d-a.d)||((a.it.lastUsed||0)-(b.it.lastUsed||0)));
+    const victim=candidates[0];if(!pressure&&victim.d<=targetDist&&!byteOver)break;
+    unloadPatch(victim.it,{quiet:true});evicted=true;
+  }return evicted;
+}
 function patchesTick(){
-  if(!PATCHES) return;
-  const t = controls.target, want = [];
+  if(!PATCHES||webglLost)return;
+  const t=controls.target,now=performance.now(),want=[];let unloaded=false;
   for(const it of PATCHES.items.values()){
-    const d = patchDist(it.m, t.x, t.z);
-    if(it.obj && d > PATCH_FAR) unloadPatch(it);
-    else if(it.url && d < PATCH_NEAR && it.objUrl !== it.url && !it.loading) want.push([d, it]);
+    const d=patchDist(it.m,t.x,t.z);
+    if(it.obj&&d>PATCH_FAR){unloadPatch(it,{quiet:true});unloaded=true;}
+    else if(it.obj&&d<PATCH_NEAR)it.lastUsed=now;
+    if(it.url&&d<PATCH_NEAR&&it.objUrl!==it.url&&it.failedUrl!==it.url&&!it.loading)want.push([d,it]);
   }
-  want.sort((a, b) => a[0] - b[0]);
-  for(const [, it] of want){
-    if(PATCHES.loading >= PATCH_LOADS) break;
+  if(heapPressureHigh()&&evictPatchFor(0,0))unloaded=true;
+  if(unloaded){groundVis();patchLamps();heavyLod?.release?.();batchDraw?.dispose?.();occlusion?.reset?.();renderer?.renderLists?.dispose?.();bvhFor=null;poolAt=null;}
+  want.sort((a,b)=>a[0]-b[0]);
+  for(const [d,it] of want){
+    if(PATCHES.loading>=PATCH_LOADS)break;
+    const {count,bytes}=loadedPatchStats();
+    if(count+PATCHES.loading>=PATCH_MAX_LOADED||bytes>=PATCH_BUDGET_BYTES||heapPressureHigh()){
+      evictPatchFor(d,0,it.id,true);
+      const after=loadedPatchStats();
+      if(after.count+PATCHES.loading>=PATCH_MAX_LOADED&&after.count>0)continue;
+    }
     loadPatch(it);
   }
 }
@@ -1753,27 +1854,32 @@ async function loadPatch(it){
   it.loading = true; P.loading++;
   try{
     const gltf = await new GLTFLoader().loadAsync(url);
-    if(PATCHES !== P){ gltf.scene.traverse(o => { if(o.geometry) o.geometry.dispose(); }); return; }
-    await loadRelief(gltf);
-    // one material of each name: the one already in the view, or this one kept for the others
-    const spare = new Set();
+    if(PATCHES!==P||P.cancelled||webglLost||patchDist(it.m,controls.target.x,controls.target.z)>PATCH_FAR){disposeDetachedScene(gltf.scene,PATCHES===P?P:null);return;}
+    const spare=new Set(),newMats=new Set();
     gltf.scene.traverse(o => {
       if(!o.isMesh) return;
       const swap = m => {
         const have = P.mats.get(m.name);
-        if(have && have !== m){ spare.add(m); return have; }
-        if(!have) P.mats.set(m.name, m);
+        if(have&&have!==m){spare.add(m);return have;}
+        if(!have){P.mats.set(m.name,m);newMats.add(m);}
         return m;
       };
       o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
     });
-    for(const m of spare) disposeMaterial(m);
+    if(newMats.size)await loadRelief(gltf,{onlyMats:newMats});
+    if(PATCHES!==P||P.cancelled||webglLost||patchDist(it.m,controls.target.x,controls.target.z)>PATCH_FAR){
+      for(const m of newMats)if(P.mats.get(m.name)===m)P.mats.delete(m.name);
+      disposeDetachedScene(gltf.scene,PATCHES===P?P:null);
+      prunePatchMaterials(new Set([...spare,...newMats]),PATCHES===P?P:null);return;
+    }
+    if(spare.size){const {keepTex,keepSrc}=buildKeepSets(P.mats.values());for(const m of spare)disposeMaterialSafe(m,keepTex,keepSrc);}
     prepare(gltf.scene);
     gltf.scene.name = 'patch_' + it.id;
     const old = it.obj;
     world.add(gltf.scene);
-    it.obj = gltf.scene; it.objUrl = url;
-    if(old) dropPatchObject(old);
+    it.obj=gltf.scene;it.objUrl=url;it.bytes=estimateObjectBytes(gltf.scene);it.lastUsed=performance.now();
+    if(old)dropPatchObject(old);
+    evictPatchFor(patchDist(it.m,controls.target.x,controls.target.z),0,it.id);
     groundVis();
     try{
       const r = await fetch(url.replace(/\.glb$/, '.json'));
@@ -1785,33 +1891,29 @@ async function loadPatch(it){
   }catch(e){
     it.failedUrl = url;
   }finally{
-    it.loading = false; P.loading--;
-    if(PATCHES === P) patchesTick();
+    it.loading=false;P.loading--;
+    if(PATCHES===P&&!webglLost)patchesTick();
   }
 }
 
 function dropPatchObject(obj){
   world.remove(obj);
   const mats = new Set();
-  obj.traverse(o => { if(o.geometry) o.geometry.dispose(); if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
-  // a material no patch in the view uses any more, from settings the view no longer builds with
-  const used = new Set();
-  world.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) used.add(m); });
-  for(const m of mats) if(!used.has(m) && ![...PATCHES.mats.values()].includes(m)) disposeMaterial(m);
+  obj.traverse(o=>{if(o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose?.();}if(o.isMesh)for(const m of [].concat(o.material||[]))if(m)mats.add(m);});
+  if(PATCHES?.oldMats)for(const m of PATCHES.oldMats)mats.add(m);
+  prunePatchMaterials(mats,PATCHES);
 }
 
-function unloadPatch(it){
-  dropPatchObject(it.obj);
-  it.obj = null; it.objUrl = null; it.lamps = [];
-  groundVis();
-  patchLamps();
-  bvhFor = null; poolAt = null;
+function unloadPatch(it,opts){
+  if(!it.obj)return;dropPatchObject(it.obj);
+  it.obj=null;it.objUrl=null;it.lamps=[];it.bytes=0;it.lastUsed=0;
+  if(!opts?.quiet){groundVis();patchLamps();heavyLod?.release?.();batchDraw?.dispose?.();occlusion?.reset?.();renderer?.renderLists?.dispose?.();bvhFor=null;poolAt=null;}
 }
 
 // the street lamps of the patches in the view
 function patchLamps(){
-  const all = [];
-  for(const it of PATCHES.items.values()) if(it.obj) all.push(...it.lamps);
+  if(!PATCHES)return;const all=[];
+  for(const it of PATCHES.items.values())if(it.obj)all.push(...it.lamps);
   buildLamps(all);
 }
 
@@ -1841,9 +1943,9 @@ function dotTexture(){
   return dotTex;
 }
 
-function dotMaterial(size){
+function dotMaterial(size,building=0){
   const m = new THREE.PointsMaterial({ size, sizeAttenuation: true, vertexColors: true, alphaMap: dotTexture(), alphaTest: 0.5 });
-  m.userData.uBuild = { value: 0 };
+  m.userData.uBuild = { value: building };
   m.onBeforeCompile = sh => {
     sh.uniforms.uBuild = m.userData.uBuild;
     for(const k of Object.keys(DOTS_U)) sh.uniforms[k] = DOTS_U[k];
@@ -1868,7 +1970,7 @@ function dotMaterial(size){
 		float band = 1.0 - smoothstep( 0.0, 0.06, abs( s - 0.5 ) );
 		diffuseColor.rgb = diffuseColor.rgb * ( 1.0 + 0.25 * uBuild * sin( uTime * 2.5 ) ) + uBuild * band * vec3( 0.45, 0.9, 1.0 );
 	}
-	diffuseColor.rgb *= uLift;                                    // the same on screen by day or night`);
+	diffuseColor.rgb = clamp(diffuseColor.rgb * uLift, vec3(0.0), vec3(6.0)); // cap shader brightness`);
   };
   m.customProgramCacheKey = () => 'dots1';
   return m;
@@ -1884,17 +1986,18 @@ async function loadDots(gid){
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
   const pos = new Float32Array(buf, 4 + n, head.count * 3), col = new Uint8Array(buf, 4 + n + head.count * 12, head.count * 3);
   const group = new THREE.Group(); group.name = 'Map as dots';
+  const idleMat=dotMaterial(head.spacing_m*1.25,0),buildMat=dotMaterial(head.spacing_m*1.25,1);
   const cells = new Map();
   for(const c of head.cells){
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(c.start * 3, (c.start + c.count) * 3), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col.subarray(c.start * 3, (c.start + c.count) * 3), 3, true));
     geo.computeBoundingSphere();
-    const pts = new THREE.Points(geo, dotMaterial(head.spacing_m * 1.25));
+    const pts = new THREE.Points(geo, idleMat);
     pts.name = 'dots_' + c.id; pts.frustumCulled = true;
     group.add(pts); cells.set(c.id, pts);
   }
-  return { gid, head, group, cells, building: new Set(), all: false };
+  return { gid, head, group, cells, idleMat, buildMat, building: new Set(), all: false };
 }
 
 // the map as dots while it is built: shown at once (the server makes them in seconds)
@@ -1920,9 +2023,11 @@ async function showDots(gid, all, early){
 }
 
 function disposeDots(d){
-  if(!d || !d.group) return;
-  d.group.traverse(o => { if(o.isPoints){ o.geometry.dispose(); o.material.dispose(); } });
-  if(d.group.parent) d.group.parent.remove(d.group);
+  if(!d)return;
+  if(d.group){d.group.traverse(o=>{if(o.isPoints&&o.geometry){o.geometry.disposeBoundsTree?.();o.geometry.dispose();}});
+    if(d.group.parent)d.group.parent.remove(d.group);d.group=null;}
+  d.idleMat?.dispose?.();d.buildMat?.dispose?.();d.idleMat=null;d.buildMat=null;d.cells?.clear?.();
+  renderer?.renderLists?.dispose?.();
 }
 
 function endDots(){
@@ -1938,7 +2043,8 @@ function groundVis(){
     for(const [id, pts] of DOTS.cells){
       const it = PATCHES && PATCHES.items.get(id);
       pts.visible = !(it && it.obj);
-      pts.material.userData.uBuild.value = DOTS.all || (it && it.state === 'building') ? 1 : 0;
+      const nextMat=(DOTS.all||(it&&it.state==='building'))?DOTS.buildMat:DOTS.idleMat;
+      if(nextMat&&pts.material!==nextMat)pts.material=nextMat;
     }
   }
   if(PATCHES) for(const sq of PATCHES.flat.children){
@@ -1977,7 +2083,8 @@ function buildFromUI(){
 function dotsTick(){
   if(!DOTS || !DOTS.group) return;
   DOTS_U.uTime.value = performance.now() / 1000;
-  DOTS_U.uLift.value = 1 / Math.max(renderer.toneMappingExposure, 1e-3);
+  const exp=Number.isFinite(renderer?.toneMappingExposure)?renderer.toneMappingExposure:1;
+  DOTS_U.uLift.value=THREE.MathUtils.clamp(1/Math.max(exp,1e-2),0.1,40);
 }
 
 // the parts of the model the server builds again on their own (app/model3d.py)
@@ -3161,9 +3268,10 @@ async function singleTextureRelief(m, r, parser){
   useSingleTextureRelief(m, r);
 }
 const RELIEF_U = { reliefScale: { value: LIGHT.relief }, reliefFar: { value: 40 } };
-async function loadRelief(gltf, { layoutSurface = false } = {}){
+async function loadRelief(gltf, { layoutSurface = false, onlyMats = null } = {}){
   const mats = new Set();
-  gltf.scene.traverse(o => { if(o.isMesh) for(const m of [].concat(o.material)) mats.add(m); });
+  if(onlyMats){for(const m of onlyMats)if(m)mats.add(m);}
+  else gltf.scene.traverse(o=>{if(o.isMesh)for(const m of [].concat(o.material))mats.add(m);});
   const tex = async (i, srgb) => { const t = await gltf.parser.getDependency('texture', i); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   await Promise.all([...mats].map(async m => {
     await applyHeightBump(m, gltf.parser);                         // ordinary height detail remains a bump map, not POM
@@ -3981,7 +4089,7 @@ async function bakeOne(label = ''){
 }
 
 function loop(){
-  if(!visible||document.hidden){ running = false;trafficAt=0; return; }
+  if(!visible||document.hidden||webglLost){ running = false;trafficAt=0; return; }
   if(FPS.on) fpsTick();
   if(document.querySelector('dialog[open] .studio-canvas')){trafficAt=0;requestAnimationFrame(loop);return;}
   // Keep the captured view still and let packaging use the CPU/GPU budget. UI
