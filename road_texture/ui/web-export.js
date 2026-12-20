@@ -482,7 +482,7 @@ async function viewerRuntime() {
     const camera = new THREE.PerspectiveCamera(data.camera.fov, 1, data.camera.near, data.camera.far);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    let floors=null,walkSim=null;
+    let floors=null,walkSim=null,playTools=null,playPhotoMode=false;
     const {createWebNavigation,createSceneDepthController,levelCamera:level} = await import(moduleURL(libs.navigation));levelCamera=level||null;
     const depth=createSceneDepthController(THREE,camera,{target:()=>controls.target,clip:data.camera.clip});depth.setScene(scene);
     // Camera clip panel: Auto fits the scene; Manual uses the typed near/far (metres).
@@ -761,8 +761,8 @@ async function viewerRuntime() {
       traffic?.update(dt);
       clouds?.update(dt, camera);
       clientEditor?.walkMaterials?.update(!!walkSim?.on);
-      if (walkSim?.on) walkSim.step(dt);
-      else if (free && !window.__rtaSimMatEditing) {
+      if (walkSim?.on && !playPhotoMode) walkSim.step(dt);
+      else if ((free || playPhotoMode) && !window.__rtaSimMatEditing) {
         camera.getWorldDirection(forward); forward.y = 0;
         if (forward.lengthSq() < 1e-8) forward.set(0, 0, -1); forward.normalize();
         right.crossVectors(forward, camera.up).normalize(); move.set(0, 0, 0);
@@ -792,6 +792,7 @@ async function viewerRuntime() {
           }
         }
       } else if(controls.enabled)controls.update();
+      if (playPhotoMode && controls.enabled) controls.update();
       if(!floors?.handlesCamera&&(free||controls.enabled))navigation.constrain();
       plantFields?.update(camera);mobileCuller?.update(now,camera);
       depth.update();
@@ -895,7 +896,7 @@ async function viewerRuntime() {
         const doc={walk_start:data.walkStart||null,character:data.character||null};
         walkSim=createWalkSim(THREE,{viewer:true,host:renderer.domElement,renderer:()=>renderer,camera:()=>camera,controls:()=>controls,world:()=>scene,colliders:()=>[scene],doc:()=>doc,
           note:text=>{status.textContent=text;},invalidate:()=>{},hidden:()=>false,floorView:()=>!!(floors?.isOpen||floors?.handlesCamera||floors?.isLocked||heroMoving),
-          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},onKey:e=>clientEditor?.walkMaterials?.key(e)===true,
+          transformMode:()=>'translate',otherGizmo:()=>false,clearSelection:()=>{},onKey:e=>(playTools?.key?.(e)===true)||(clientEditor?.walkMaterials?.key(e)===true),
           beforePlay:()=>{setFree(false);clearKeys();selection?.clear?.();},
           interior:{start:cam=>{if(!interior||!data.interiorSetup)return null;interior.begin({camera:cam,metre:1,contains:()=>true});return interior;},stop:()=>{if(interior?.walking)interior.end();}}});
         clientEditor?.walkMaterials?.attach(walkSim);
