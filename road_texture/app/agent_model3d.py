@@ -622,7 +622,7 @@ def register(app, work: Path):
         glb = MB.out_dir(work) / mid / "model.glb"
         if not glb.is_file():
             raise HTTPException(404, "The generated 3D model is no longer available.")
-        stem = re.sub(r"[^\\w .()+,'&-]+", "_", str(name or "3d-model"), flags=re.UNICODE).strip(" .")[:100] or "3d-model"
+        stem = re.sub(r"[^\w .()+,'&-]+", "_", str(name or "3d-model"), flags=re.UNICODE).strip(" .")[:100] or "3d-model"
         out_dir = Path(work) / "agent" / "model3d" / "exports"
         out_dir.mkdir(parents=True, exist_ok=True)
         out = out_dir / (mid + "_" + fmt + ".zip")
@@ -637,6 +637,9 @@ def register(app, work: Path):
                     ext = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp" }
                     for index, (raw, mime) in enumerate(model.get("images", []), 1):
                         archive.writestr(f"textures/texture_{index:03d}{ext.get(mime, '.bin')}", raw)
+            with zipfile.ZipFile(out, "a", zipfile.ZIP_DEFLATED) as archive:
+                if not any(item.startswith("textures/") for item in archive.namelist()):
+                    archive.writestr("textures/", b"")
         except Exception as exc:
             out.unlink(missing_ok=True)
             raise HTTPException(500, f"Could not package the {fmt.upper()} model: {exc}")
