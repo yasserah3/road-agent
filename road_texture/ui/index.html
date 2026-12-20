@@ -993,6 +993,8 @@
           <button class="btn secondary" id="btnGenJunctions" disabled>Detect junctions</button>
           <button class="btn secondary" type="button" id="btnUpdate2d" disabled>Update 2D texture</button>
           <div id="textureLogs" class="note" hidden><a id="textureSettingsLog" download>Saved values</a> · <a id="textureUpdatesLog" download>Update history</a></div>
+          <div class="field" style="margin-top:8px"><label for="specializedWorkers">Specialized worker mode</label><input type="checkbox" id="specializedWorkers" style="justify-self:start;accent-color:var(--blue)" title="Use stage-aware worker scheduling for satellite, texture and finishing jobs"></div>
+          <div class="note" style="margin:-2px 0 8px">Optional. ON uses stage-aware scheduling under the same shared CPU/RAM limit. OFF keeps the standard scheduler. Geometry and decal generation remain in their existing 3D patch pipeline.</div>
           <button class="btn" id="btnGenerate" disabled>Generate texture</button>
           <div style="margin-top:14px;font-weight:600;font-size:13px">3D model</div>
           <div class="field"><label for="meshMode">Mesh</label>
