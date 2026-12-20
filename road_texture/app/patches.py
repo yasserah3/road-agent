@@ -517,7 +517,6 @@ class Pool:
         self.jobs_failed = 0
         self.peak_worker_gb = 0.0
         self.total_seconds = 0.0
-        self.kind_counts = {}
         for k in range(self.n):
             t = threading.Thread(target=self._run, args=(k,), daemon=True)
             t.start()
@@ -562,11 +561,15 @@ class Pool:
             for job in self.queue:
                 kind = str((job.get("task") or {}).get("kind", "patch"))
                 kinds[kind] = kinds.get(kind, 0) + 1
+            active_kinds = {}
+            for job in self.busy.values():
+                kind = str((job.get("task") or {}).get("kind", "patch"))
+                active_kinds[kind] = active_kinds.get(kind, 0) + 1
             return {"workers": self.n, "active_limit": workers(), "active": len(self.busy), "queued": len(self.queue),
                     "completed": self.jobs_completed, "failed": self.jobs_failed,
                     "peak_worker_gb": round(self.peak_worker_gb, 2),
                     "average_seconds": round(self.total_seconds / self.jobs_completed, 2) if self.jobs_completed else None,
-                    "queued_by_kind": kinds}
+                    "queued_by_kind": kinds, "active_by_kind": active_kinds}
 
     def _run(self, k):
         while True:
@@ -677,11 +680,12 @@ def _worker():
         try:
             import resource
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-            ans["peak_gb"] = round(peak / (1e9 if sys.platform == "win32" else 1e6), 2)
+            ans["peak_gb"] = round(peak / (1e9 if sys.platform in ("win32", "darwin") else 1e6), 2)
         except Exception:
             try:
                 import psutil
-                ans["peak_gb"] = round(psutil.Process().memory_info().rss / 1e9, 2)
+                memory = psutil.Process().memory_info()
+                ans["peak_gb"] = round(getattr(memory, "peak_wset", memory.rss) / 1e9, 2)
             except Exception:
                 pass
         completed += 1
