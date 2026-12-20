@@ -4306,6 +4306,7 @@ def _patch_state(pl):
                 "worker_peak_gb": pool_stats.get("peak_worker_gb", 0),
                 "worker_average_seconds": pool_stats.get("average_seconds"),
                 "worker_queue_by_kind": pool_stats.get("queued_by_kind", {}),
+                "worker_active_by_kind": pool_stats.get("active_by_kind", {}),
                 "worker_jobs_before_recycle": PT.WORKER_MAX_JOBS,
                 "finished": pl["finished"] is not None}
 
