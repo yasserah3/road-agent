@@ -1630,9 +1630,10 @@ async function generatePatches(keep, gid){
   stopPhoto();
   const update = keep && PATCHES && PATCHES.gid === gid && world;
   const job = window.trackJob ? window.trackJob(update ? 'Updating the 3D scene (patches)' : 'Building the 3D scene in 1 km patches') : null;
+  const cost=window.modelCost&&window.modelCost(), skipDotsForSize=costIsHugeForDots(cost);
   // the dots first, then the patches: alone the server makes them in about a second (2.2 x 1.7 km
   // map), alongside the map's preparation for the patches (the same process) they took 17 s
-  const early = !update && DOTS_PREF.look === 'dots' ? loadDots(gid).catch(e => { console.warn('Dots:', e); return null; }) : null;
+  const early = !update && !skipDotsForSize && DOTS_PREF.look === 'dots' ? loadDots(gid).catch(e => { console.warn('Dots:', e); return null; }) : null;
   if(early) await Promise.race([early, new Promise(r => setTimeout(r, 10000))]);
   try{
     const t = controls.target;
@@ -1662,11 +1663,11 @@ async function generatePatches(keep, gid){
 
 // the scene's note: the map, how many of its patches are built, what the view shows
 function patchNote(s){
-  const [w, h] = PATCHES.size, done = s.ready >= s.total;
-  note(`${(w / 1000).toFixed(1)} × ${(h / 1000).toFixed(1)} km in ${s.total} patches of ${(PATCHES.patchM / 1000).toFixed(0)} km: `
-    + (done ? 'all built. ' : `${s.ready} built so far, the rest on the way, nearest you first. `)
-    + `Full detail within ${(PATCH_NEAR / 1000).toFixed(1)} km of where you look; further out the texture, flat.`
-    + (PATCHES.warning ? ' Note: ' + PATCHES.warning + '.' : ''));
+  const [w,h]=PATCHES.size,done=s.ready>=s.total,stats=loadedPatchStats();
+  note(`${(w/1000).toFixed(1)} × ${(h/1000).toFixed(1)} km in ${s.total} patches of ${(PATCHES.patchM/1000).toFixed(0)} km: `
+    +(done?'all built. ':`${s.ready} built so far, the rest on the way, nearest you first. `)
+    +`${stats.count}/${PATCH_MAX_LOADED} loaded (${Math.round(stats.bytes/1048576)} MB geometry); full detail within ${(PATCH_NEAR/1000).toFixed(1)} km.`
+    +(PATCHES.dotsSkipped?' Dots skipped to save memory on this large map.':'')+(PATCHES.warning?' Note: '+PATCHES.warning+'.':''));
 }
 
 const patchLine = s => s.prepared === false && !s.ready ? 'preparing the whole map once (its junctions, streets and paved areas)'
@@ -1700,8 +1701,9 @@ async function startPatches(res, gid, early){
   worldBase = worldParts = null;
   const g = scene.getObjectByName('grid'); if(g) scene.remove(g);
   const [Wm, Hm] = res.size_m, P = res.patch_m;
-  PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), loading: 0,
-              flat: new THREE.Group(), flatMat: null, timer: null, focusAt: 0, finished: false, job: null };
+  const hugeMap=Wm*Hm>LARGE_MAP_DOTS_MAX_M2;
+  PATCHES = { gid, plan: res.plan, base: res.base_sig, size: [Wm, Hm], items: new Map(), mats: new Map(), oldMats:new Set(), loading: 0,
+              flat: new THREE.Group(), flatMat: null, timer: null, focusAt: 0, focusPos:null, finished: false, cancelled:false, dotsSkipped:hugeMap&&DOTS_PREF.look==='dots', job: null };
   PATCHES.flat.name = 'Map texture (far)';
   world.add(PATCHES.flat);
   // the flat map: every 1 km square of it, the texture's part on each (plain grey until
@@ -1709,8 +1711,8 @@ async function startPatches(res, gid, early){
   PATCHES.flatMat = new THREE.MeshStandardMaterial({ color: 0x55595e, roughness: 0.95 });
   const mine = PATCHES;
   loadTexture(res.ground).then(tex => {
-    if(PATCHES !== mine){ tex.dispose(); return; }
-    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    if(PATCHES !== mine||mine.cancelled){tex.dispose();tex.source?.data?.close?.();return;}
+    tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=Math.min(hugeMap?4:8,renderer.capabilities.getMaxAnisotropy());
     mine.flatMat.map = tex; mine.flatMat.color.set(0xffffff); mine.flatMat.needsUpdate = true;
   }).catch(() => {});
   const nx = Math.ceil(Wm / P - 1e-9), nz = Math.ceil(Hm / P - 1e-9);
@@ -1729,13 +1731,14 @@ async function startPatches(res, gid, early){
     PATCHES.flat.add(sq);
   }
   updatePatches(res);
-  showDots(gid, false, early);                                       // the map as dots while it is built
+  if(hugeMap){endDots();if(early)early.then(d=>{if(d)disposeDots(d);}).catch(()=>{});}
+  else showDots(gid,false,early);
   frame(new THREE.Vector3(0, 0, 0), Math.min(900, Math.max(Wm, Hm) / 2));
   // as far out as the haze lets the map show (further, the sky's haze covers it all)
   controls.maxDistance = Math.min(4500, Math.max(Wm, Hm) * 1.1);
   PATCHES.onMove = () => { patchesTick(); patchFocus(); };
   controls.addEventListener('change', PATCHES.onMove);
-  PATCHES.timer = setInterval(patchPoll, 1500);
+  PATCHES.timer = setInterval(patchPoll, 2500);
   buildFromUI();
 }
 
@@ -1743,7 +1746,7 @@ async function startPatches(res, gid, early){
 // file changed is swapped when the new one is in, the others stay as they are
 function updatePatches(res){
   PATCHES.plan = res.plan;
-  if(res.base_sig !== PATCHES.base){ PATCHES.base = res.base_sig; PATCHES.oldMats = PATCHES.mats; PATCHES.mats = new Map(); }
+  if(res.base_sig!==PATCHES.base){PATCHES.base=res.base_sig;if(!PATCHES.oldMats)PATCHES.oldMats=new Set();for(const m of PATCHES.mats.values())PATCHES.oldMats.add(m);PATCHES.mats=new Map();prunePatchMaterials(PATCHES.oldMats,PATCHES);}
   PATCHES.finished = false;
   patchStates(res);
 }
@@ -1789,9 +1792,10 @@ async function patchPoll(){
 function patchFocus(){
   if(!PATCHES || PATCHES.finished) return;
   const now = performance.now();
-  if(now - PATCHES.focusAt < 1000) return;
-  PATCHES.focusAt = now;
-  const t = controls.target, at = PATCHES.pin || [t.x, t.z];
+  if(now-PATCHES.focusAt<2000)return;
+  const t=controls.target,at=PATCHES.pin||[t.x,t.z];
+  if(PATCHES.focusPos&&Math.hypot(at[0]-PATCHES.focusPos[0],at[1]-PATCHES.focusPos[1])<50)return;
+  PATCHES.focusAt=now;PATCHES.focusPos=[at[0],at[1]];
   fetch('/api/patches/focus/' + PATCHES.plan, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ camera: at }) }).catch(() => {});
 }
