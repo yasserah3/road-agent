@@ -574,11 +574,25 @@ class Pool:
     def _run(self, k):
         while True:
             with self.lock:
-                while not self.queue or len(self.busy) >= workers():
-                    # Re-evaluate available physical RAM while jobs are running. Both
-                    # texture and 3D work share this gate and cannot each claim a full pool.
-                    self.lock.wait(timeout=0.5)
-                job = self.queue.pop(0)
+                while True:
+                    # Re-evaluate available physical RAM while jobs are running. All
+                    # stages still share one global process/RAM budget.
+                    if not self.queue or len(self.busy) >= workers():
+                        self.lock.wait(timeout=0.5)
+                        continue
+                    candidate = self.queue[0]
+                    if candidate.get("specialized_workers"):
+                        kind = str((candidate.get("task") or {}).get("kind", "patch"))
+                        active = sum(1 for running in self.busy.values()
+                                     if str((running.get("task") or {}).get("kind", "patch")) == kind)
+                        # Limit synthesis and finishing independently without creating
+                        # separate pools or multiplying the memory budget.
+                        stage_cap = {"texture_tile": 2, "finish_tile": 1}.get(kind, self.n)
+                        if active >= stage_cap:
+                            self.lock.wait(timeout=0.5)
+                            continue
+                    job = self.queue.pop(0)
+                    break
                 self.busy[k] = job
             res = None
             try:
