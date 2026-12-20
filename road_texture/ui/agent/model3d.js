@@ -280,6 +280,7 @@ function windowAgent(s) {
 }
 
 // ------------------------------------------------------------------ the button and its menu
+// One menu at a time, however fast the button is pressed; a switch that fails says why on the button instead of doing nothing.
 export function mountSourceButton(bar, beforeEl) {
   css();
   const wrap = document.createElement('span');
@@ -287,44 +288,69 @@ export function mountSourceButton(bar, beforeEl) {
   wrap.style.cssText = 'position:relative;z-index:3;display:inline-flex;align-self:flex-end;flex:none';
   const btn = document.createElement('button');
   btn.type = 'button'; btn.className = 'ag-btn small ag-src'; btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
-  btn.title = 'Where 3D models come from: the built-in Agent, a 3D API or an image API';
   btn.dataset.noUndo = '';
-  const paint = () => { btn.textContent = '⬡ ' + sourceLabel() + ' ▾'; btn.title = waitingText() || 'Where 3D models come from: the built-in Agent, a 3D API or an image API'; };
+  let note = '', noteTimer = 0, busy = false, opening = false;
+  const paint = () => {
+    btn.textContent = '⬡ ' + (busy ? 'Switching…' : sourceLabel()) + ' ▾';
+    btn.title = note || waitingText() || 'Where 3D models come from: the built-in Agent, a 3D API or an image API';
+    btn.style.outline = note ? '1px solid #f87171' : '';
+  };
+  const flash = msg => { note = msg; paint(); clearTimeout(noteTimer); noteTimer = setTimeout(() => { note = ''; paint(); }, 9000); };
   paint();
   wrap.append(btn);
   bar.insertBefore(wrap, beforeEl);
   addEventListener('model-source-changed', paint);
   addEventListener('model-tools-changed', () => refresh().then(paint).catch(() => {}));      // Sculta was installed in About → Update
-  let menu = null;
-  const closeMenu = () => { menu?.remove(); menu = null; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); };
-  const away = e => { if (menu && !wrap.contains(e.target)) closeMenu(); };
-  async function open() {
-    const s = await refresh().catch(() => cache); if (!s) return;
-    menu = document.createElement('div'); menu.id = 'rtaSrcMenu'; menu.setAttribute('role', 'menu');
-    const item = (k, name, desc, ready, waiting) => `<button type="button" role="menuitemradio" aria-checked="${s.source === k}" data-k="${k}"><span class="dot${ready ? ' on' : ''}" title="${ready ? 'Ready' : 'Needs setup'}"></span><b>${name}</b><small>${desc}${waiting ? ` <b style="color:#fbbf24">${esc(waiting)}</b>` : ''}</small></button>`;
-    menu.innerHTML = item('agent', 'Agent (built-in)', `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, s.ready.agent, s.ready.agent ? '' : 'Tools not installed: press Install Sculta.')
-      + item('api3d', '3D API…', `Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.`, s.ready.api3d, s.waiting?.api3d)
-      + item('image', 'Image API…', `OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.`, s.ready.image, s.waiting?.image);
-    wrap.append(menu); btn.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', away, true);
-    menu.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); btn.focus(); } });
-    menu.addEventListener('click', async e => {
-      const b = e.target.closest('[data-k]'); if (!b) return;
-      closeMenu();
-      const k = b.dataset.k;
-      try {
-        // choosing a key-based source names a service at once, so the button can say whose key it is waiting for
-        await save({ source: k, ...(k === 'api3d' && cache?.provider === 'none' ? { provider: 'meshy' } : {}) });
-        if (k === 'image') { const g = await G.settings().catch(() => null); if (g && g.provider === 'none') await G.saveSettings({ provider: 'openai' }); }
-        await refresh();
-        if (k === 'api3d' || k === 'image') await openWindow(k);
-        else if (!(cache?.ready.agent)) await openWindow('agent');
-      } catch (err) { console.error('Model source:', err); }
-      paint();
-    });
-    menu.querySelector('[aria-checked="true"]')?.focus();
+  const menus = () => document.querySelectorAll('#rtaSrcMenu');
+  const closeMenu = () => { menus().forEach(m => m.remove()); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); };
+  const away = e => { if (menus().length && !wrap.contains(e.target)) closeMenu(); };
+
+  async function pick(k) {
+    if (busy) return;
+    busy = true; paint(); note = '';
+    try {
+      // choosing a key-based source names a service at once, so the button can say whose key it is waiting for
+      await save({ source: k, ...(k === 'api3d' && cache?.provider === 'none' ? { provider: 'meshy' } : {}) });
+      if (k === 'image') { const g = await G.settings().catch(() => null); if (g && g.provider === 'none') await G.saveSettings({ provider: 'openai' }); }
+      await refresh();
+      busy = false; paint();
+      if (k === 'api3d' || k === 'image') await openWindow(k);
+      else if (!(cache?.ready.agent)) await openWindow('agent');
+    } catch (err) {
+      console.error('Model source:', err);
+      busy = false;
+      flash(`Could not switch to ${SOURCE_NAMES[k]}: ${err.message || err}`);
+      await refresh().catch(() => {});
+    }
+    busy = false; paint();
   }
-  btn.addEventListener('click', () => menu ? closeMenu() : open());
+
+  // The menu appears at once from the last settings read (a slow computer must not make you wait, and click again),
+  // then fills in the current state when the server answers.
+  function open() {
+    if (opening || busy) return;
+    opening = true;
+    try {
+      closeMenu();
+      const menu = document.createElement('div'); menu.id = 'rtaSrcMenu'; menu.setAttribute('role', 'menu');
+      const item = (s, k, name, desc, ready, waiting) => `<button type="button" role="menuitemradio" aria-checked="${s.source === k}" data-k="${k}"><span class="dot${ready ? ' on' : ''}" title="${ready ? 'Ready' : 'Needs setup'}"></span><b>${name}</b><small>${desc}${waiting ? ` <b style="color:#fbbf24">${esc(waiting)}</b>` : ''}</small></button>`;
+      const render = (s, first) => {
+        menu.innerHTML = item(s, 'agent', 'Agent (built-in)', `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, s.ready.agent, s.ready.agent ? '' : 'Tools not installed: press Install Sculta.')
+          + item(s, 'api3d', '3D API…', `Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.`, s.ready.api3d, s.waiting?.api3d)
+          + item(s, 'image', 'Image API…', `OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.`, s.ready.image, s.waiting?.image);
+        if (first) menu.querySelector('[aria-checked="true"]')?.focus();
+      };
+      if (cache) render(cache, true);
+      else menu.innerHTML = '<small style="display:block;padding:8px 10px;color:#94a3b8">Reading the model settings…</small>';
+      wrap.append(menu); btn.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', away, true);
+      menu.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); btn.focus(); } });
+      menu.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; closeMenu(); pick(b.dataset.k); });
+      refresh().then(s => { if (menu.isConnected) render(s, !cache || menu.querySelector(':focus') === null); })
+        .catch(() => { if (menu.isConnected && !cache) { closeMenu(); flash('Could not read the model settings: is the server running?'); } });
+    } finally { opening = false; }
+  }
+  btn.addEventListener('click', () => { if (menus().length) closeMenu(); else open(); });
   refresh().then(paint).catch(() => {});
   return { button: btn, paint };
 }
