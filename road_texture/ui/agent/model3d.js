@@ -106,8 +106,21 @@ export async function approveModelPreview(model, status = () => {}) {
   return { sceneId, added: (applied.layers || []).length, name: model.name };
 }
 
-export async function downloadModelPreview(model, format = 'glb') {
+export async function downloadModelPreview(model) {
   if (!model?.id) throw new Error('This model preview is no longer available.');
+  const format = await new Promise(resolve => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:0;z-index:12000;display:grid;place-items:center;background:#0009;padding:16px';
+    box.innerHTML = `<section style="width:min(380px,100%);background:var(--panel,#111a2e);color:var(--ink,#e2e8f0);border:1px solid var(--line,#334155);border-radius:12px;padding:18px">
+      <h3 style="margin:0 0 8px">Save 3D model to your PC</h3><p style="font-size:12px;color:var(--muted,#94a3b8)">Choose the model format. A ZIP will include the model and a textures folder.</p>
+      <div style="display:grid;gap:7px;margin:14px 0"><label><input type="radio" name="rta-model-format" value="fbx" checked> FBX</label><label><input type="radio" name="rta-model-format" value="obj"> OBJ</label><label><input type="radio" name="rta-model-format" value="glb"> GLB</label></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button data-cancel>Cancel</button><button data-save class="primary">Download ZIP</button></div></section>`;
+    document.body.append(box);
+    const finish = value => { box.remove(); resolve(value); };
+    box.querySelector('[data-cancel]').onclick = () => finish(null);
+    box.querySelector('[data-save]').onclick = () => finish(box.querySelector('input:checked')?.value || 'glb');
+  });
+  if (!format) return;
   const url = '/api/agent/model3d/download/' + encodeURIComponent(model.id) + '?format=' + encodeURIComponent(format);
   const response = await fetch(url);
   if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.detail || 'The model ZIP could not be prepared.'); }
