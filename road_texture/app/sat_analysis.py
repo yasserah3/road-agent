@@ -656,7 +656,22 @@ def _run(folder, area, jid):
     with prog.job(jid, "Satellite analysis", [("prepare", 1.0), ("tiles", 12.0), ("pictures", 1.0)]):
         try:
             prog.stage("prepare", "preparing the satellite and the alpha")
-            info = prepare(folder, area)
+            if area.get("specialized_workers"):
+                prepared, answer = threading.Event(), {}
+                def prepared_result(res):
+                    answer.update(res)
+                    prepared.set()
+                pool().submit({"key": f"sat-prepare:{key}", "priority": -1,
+                               "specialized_workers": True,
+                               "task": {"kind": "sat_prepare", "folder": str(folder), "area": area},
+                               "fn": prepared_result})
+                while not prepared.wait(0.25):
+                    pass
+                if not answer.get("ok"):
+                    raise RuntimeError(answer.get("error") or "satellite preparation worker failed")
+                info = answer.get("info") or {}
+            else:
+                info = prepare(folder, area)
             grid = tile_grid(info["w"], info["h"], mpp=float(area["mpp"]))
             run["total"] = len(grid)
             run["grid"] = [{"id": t["id"], "core": t["core"], "row": t["row"], "col": t["col"]} for t in grid]
@@ -691,6 +706,7 @@ def _run(folder, area, jid):
                 task = {"kind": "tile", "dir": str(folder / "analysis"), "mpp": area["mpp"], "stats": info["stats"],
                         "id": t["id"], "core": t["core"], "ctx": t["ctx"]}
                 p.submit({"key": f"sat:{key}:{t['id']}", "priority": -1,
+                          "specialized_workers": bool(area.get("specialized_workers")),
                           "fn": take(t), "task": task})
             while not done.wait(1.0):
                 pass

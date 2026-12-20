@@ -2342,7 +2342,9 @@ def generate(payload: dict):
     for part in ("open", "edge", "junction"):
         mem.tick_cooldowns(part)
     mem.add_artifact(f"{gid}_map", "generation_map", map_path,
-                     {"mask": rec["id"], "base_mask": base["id"], "streets_sig": streets["sig"],
+                     {"mask": rec["id"], "base_mask": base["id"], "specialized_workers": bool(payload.get("specialized_workers")),
+                      "worker_mode": "specialized" if payload.get("specialized_workers") else "standard",
+                      "streets_sig": streets["sig"],
                       **({"project_islands": streets["project_areas"], "lines_path": streets["lines_path"]}
                          if streets["project_areas"] else {}),
                       "soft_edges": bool(payload.get("soft_edges", True)),
@@ -3535,9 +3537,15 @@ def apply_decals(payload: dict):
         raise HTTPException(400, "unknown generation: run Generate texture first")
     area = LN.area_check(payload["mark_area"] if "mark_area" in payload
                          else _load_area(mem.image(art["meta"].get("base_mask") or art["meta"]["mask"])))
-    return _lay_decals(gid, payload.get("layers"), "painted" if payload.get("mode") == "painted" else "separate",
-                       int(payload.get("seed", 7)), area, bool(payload.get("whole")),
-                       _marks_overrides(payload.get("marks")))
+    lay = lambda: _lay_decals(gid, payload.get("layers"), "painted" if payload.get("mode") == "painted" else "separate",
+                              int(payload.get("seed", 7)), area, bool(payload.get("whole")),
+                              _marks_overrides(payload.get("marks")))
+    # Decal repaint mutates the base result, composite texture and placement
+    # artifacts together. It is intentionally serialized by the master worker
+    # scheduler in specialized mode instead of being split into unsafe writers.
+    if (art.get("meta") or {}).get("specialized_workers"):
+        return _patches_pool().run_exclusive("decals", lay)
+    return lay()
 
 
 def _marks_overrides(raw):
@@ -4135,8 +4143,10 @@ def _patch_submit(pl):
                 continue
             _patch_inflight[p["file"]] = []
             p["state"] = "building"
-            task = {"store": str(pl["store"]), "args": str(pl["args"]), "patch": {"keep": p["keep"]}, "out": p["file"]}
-            pool.submit({"plan": pl["id"], "pid": p["id"], "patch_m": p["m"], "task": task,
+            task = {"store": str(pl["store"]), "args": str(pl["args"]), "patch": {"keep": p["keep"]},
+                    "out": p["file"], "stage": "geometry"}
+            pool.submit({"plan": pl["id"], "pid": p["id"], "patch_m": p["m"],
+                         "specialized_workers": bool(pl.get("specialized_workers")), "task": task,
                          "fn": functools.partial(_patch_done, pl["id"], p["id"], p["file"])})
     pool.reorder(_patch_order(pl))
 
@@ -4249,6 +4259,7 @@ def patches_start(payload: dict):
     plan_id = uuid.uuid4().hex[:12]
     pl = {"id": plan_id, "gid": gid, "store": store, "store_key": store_key, "folder": folder, "args": args_path,
           "kw": kw, "base_sig": base_sig, "grid": grid, "W": W, "H": H, "started": time.time(),
+          "specialized_workers": bool(payload.get("specialized_workers", (art.get("meta") or {}).get("specialized_workers", False))),
           "camera": (float(cam[0]), float(cam[1])) if isinstance(cam, (list, tuple)) and len(cam) == 2 else (0.0, 0.0),
           "prepared": (store / "done").exists(), "error": None, "finished": None,
           "patches": [{"id": g["id"], "keep": list(g["keep"]), "m": list(g["m"]), "road": g["road"],
@@ -4272,8 +4283,8 @@ def patches_start(payload: dict):
             task = {"kind": "prepare", "store": str(store), "mask": rec["path"],
                     "base": inner["base_mask_path"] if inner else None, "kerb": kerb, "output_scale": scale, "mpp": mpp,
                     "result": kw["result_path"], "markings": kw["markings_path"], "variation": kw["variation"]}
-            pool.submit({"plan": plan_id, "kind": "prepare", "task": task,
-                         "fn": functools.partial(_patch_prepare_done, plan_id)})
+            pool.submit({"plan": plan_id, "kind": "prepare", "specialized_workers": pl["specialized_workers"],
+                         "task": task, "fn": functools.partial(_patch_prepare_done, plan_id)})
             pool.reorder(_patch_order(pl))
     return dict(_patch_state(pl), materials_used=used, streets_warning=stale, base_sig=base_sig,
                 size_m=[round(W * mpp, 1), round(H * mpp, 1)], patch_m=PT.PATCH_M,
@@ -4311,6 +4322,9 @@ def _patch_state(pl):
                 "worker_average_seconds": pool_stats.get("average_seconds"),
                 "worker_queue_by_kind": pool_stats.get("queued_by_kind", {}),
                 "worker_active_by_kind": pool_stats.get("active_by_kind", {}),
+                "worker_stages": pool_stats.get("stages", {}),
+                "worker_exclusive_active": pool_stats.get("exclusive_active", False),
+                "worker_exclusive_stage": pool_stats.get("exclusive_stage"),
                 "worker_jobs_before_recycle": PT.WORKER_MAX_JOBS,
                 "finished": pl["finished"] is not None}
 
@@ -4806,13 +4820,14 @@ def coords_analysis(key: str):
 
 
 @app.post("/api/coords/analyse/{key}")
-def coords_analyse(key: str):
+def coords_analyse(key: str, specialized_workers: bool = False):
     """The satellite analysis of an area again (or for the first time)."""
     from app import sat_analysis as SA
     folder = COORDS / key
     if not re.fullmatch(r"[0-9a-f]{12}", key) or not (folder / "area.json").exists():
         raise HTTPException(404, "unknown area")
     area = json.loads((folder / "area.json").read_text())
+    area["specialized_workers"] = bool(specialized_workers)
     if not (folder / "alpha.png").exists():
         raise HTTPException(409, "make the area's alpha first")
     return {"job": SA.start(folder, area)}
