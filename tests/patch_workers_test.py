@@ -52,6 +52,7 @@ class PatchWorkerBudget(unittest.TestCase):
             shared.assert_called_once_with()
 
     def test_worker_kinds_map_to_independent_processing_stages(self):
+        self.assertEqual(PT.worker_stage({"kind": "sat_prepare"}), "satellite_prepare")
         self.assertEqual(PT.worker_stage({"kind": "tile"}), "satellite_analysis")
         self.assertEqual(PT.worker_stage({"kind": "texture_tile"}), "texture_synthesis")
         self.assertEqual(PT.worker_stage({"kind": "finish_tile"}), "texture_finishing")
@@ -59,6 +60,7 @@ class PatchWorkerBudget(unittest.TestCase):
         self.assertEqual(PT.worker_stage({"stage": "decals"}), "decals")
 
     def test_specialized_stage_caps_stay_inside_the_single_pool(self):
+        self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["satellite_prepare"], 1)
         self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["satellite_analysis"], 2)
         self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["texture_synthesis"], 2)
         self.assertEqual(PT.SPECIALIZED_STAGE_LIMITS["geometry"], 1)
