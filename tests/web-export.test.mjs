@@ -351,4 +351,22 @@ await test('global illumination and indirect light are preserved in the live vie
   assert.match(html, /Global illumination and indirect light/, 'the 3D tab explains the GI and export behavior to the user');
 });
 
+await test('Play Simulation owns TAB tools, object-only material editing, GPS, weather and photo capture', async () => {
+  const web = await readFile(new URL('../road_texture/ui/web-export.js', import.meta.url), 'utf8');
+  const editor = await readFile(new URL('../road_texture/ui/web-client-editor.js', import.meta.url), 'utf8');
+  const walk = await readFile(new URL('../road_texture/ui/walk-sim.js', import.meta.url), 'utf8');
+  for (const tab of ['materials','gps','day','buildings','photo','weather']) assert.match(web, new RegExp('data-rpt-tab="' + tab + '"'));
+  assert.match(web, /onKey:e=>\(playTools\?\.key\?\.\(e\)===true\)/, 'Tab is handled by the walk simulation before browser focus navigation');
+  assert.match(web, /clientEditor\.showTab\('measure'\)/, 'GPS uses the existing top-view route measurement mode');
+  assert.match(web, /await focusBuilding\(bounds\)/, 'building selection uses the smooth camera focus transition');
+  assert.match(web, /renderer\.domElement\.toBlob/, 'Photo Mode saves the post-processed viewport as PNG');
+  assert.match(web, /data-rpt-mount="weather"/, 'weather controls are hosted inside the Play panel');
+  assert.match(editor, /enterMode\(\)/);
+  assert.match(editor, /roles\.some\(role => role === 'building' \|\| role\.includes\('building'\)\)/, 'building-role objects cannot be selected for material editing');
+  assert.match(editor, /ignoreRoot = aimRoot \|\| S\.root/, 'Escape deselects the selected material object');
+  assert.match(editor, /showTab: setWizardView/, 'Play tools can switch the existing Wizard tabs');
+  assert.doesNotMatch(editor, /if \(\(e\.key === 'm' \|\| e\.key === 'M'\) && isFree\?\.\(\)\)/, 'M-key material editing is disabled outside Play Simulation');
+  assert.match(walk, /o\.afterStop\?\.\(\)/, 'normal viewer controls are restored when Play Simulation stops');
+});
+
 console.log(`${count + 1} web export tests passed`);
