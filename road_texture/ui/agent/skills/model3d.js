@@ -14,11 +14,10 @@ const whole = (frame, ctx) => lower(frame.raw || frame.text || ctx?.parsed?.text
 const CREATE = /\b(make|build|create|generate|model|design|produce|craft|construct|give me|i need|i want)\b/;
 const PICTURE = /\b(pictures?|images?|photos?|photographs?|renders?|renderings?|videos?|clips?|animations?|wallpapers?|posters?|illustrations?|paintings?|screenshots?|stills?)\b/;
 const THREED = /\b(3 ?d|three[- ]?d)\s*(model|mesh|asset|object)s?\b|\b(model|mesh) of\b/;
-// a sentence about something that already exists (object skills) or about other parts of the program
 const CHANGE = /\b(bigger|smaller|taller|wider|longer|shorter|thicker|thinner|glossy|matte|darker|lighter|brighter|rougher|smoother|move|rotate|turn|delete|remove|hide|show|duplicate|copy|scale|resize|recolou?r|repaint|rename|select|isolate|align|undo|restore)\b/;
 const OTHER = /\b(report|summary|list|plan|schedule|note|notes|chat|template|node|skill|skills|camera|light|lighting|sky|sun|scene|material|texture|road|street|project|dataset|animation|video|shot|render|look|grade|sequence|story|scenario)\b/;
 const SECRET = /\b(sk-[a-z0-9_-]{16,}|sk-proj-[a-z0-9_-]{10,}|msy_[a-z0-9]{12,}|tsk_[a-z0-9]{12,})\b/i;
-const FALLBACK_WORDS = ['sofa', 'couch', 'settee', 'nesting table', 'coffee table', 'pendant lamp', 'pendant light', 'hanging lamp', 'villa'];
+const FALLBACK_WORDS = ['sofa', 'couch', 'settee', 'nesting table', 'coffee table', 'pendant lamp', 'pendant light', 'hanging lamp', 'villa', 'chair', 'armchair', 'stool', 'bench', 'desk', 'dining table', 'side table', 'bed', 'cabinet', 'bookshelf', 'lamp', 'vase', 'planter', 'crate', 'barrel', 'statue', 'fountain'];
 const words = () => (M3.cache?.objects || []).flatMap(o => o.words).concat(FALLBACK_WORDS);
 
 const offerSource = (source, label, pending) => ({ label, skill: 'model.source', args: { source, ...(pending ? { pending } : {}) } });
@@ -35,14 +34,26 @@ export const model3dSkills = [
       const t = whole(frame, ctx);
       if (!CREATE.test(t) || SECRET.test(t) || CHANGE.test(t)) return null;
       if (/\b(set ?up|settings?|connect|configure|key|status|switch|choose|which|what can)\b/.test(t)) return null;
-      const threeD = THREED.test(t), recipe = words().some(w => t.includes(w));
+      const threeD = THREED.test(t), threeDAdj = /\b(3 ?d|three[- ]?d)\b/.test(t), recipe = words().some(w => t.includes(w));
       if (PICTURE.test(t) && !threeD) return null;
-      if (OTHER.test(t) && !recipe && !threeD) return null;
+      const otherText = (threeDAdj || recipe) ? t.replace(/\b[a-z]+\s+materials?\b|\bmaterials?\b/g, '') : t;
+      if (OTHER.test(otherText) && !recipe && !threeD) return null;
       if (namedObjects(frame, ctx).ids.length) return null;
       const src = M3.cache?.source || 'agent';
-      if (src === 'agent' && !recipe && !threeD) return null;
-      if (src !== 'agent' && !recipe && !threeD && !/\b(a|an|some|one|two|three|four)\s+[a-z]/.test(t)) return null;
-      return { score: 2.8, sure: true, args: { text: t }, why: `A 3D model from the sentence, made by ${M3.sourceLabel()}.` };
+      const wantModel = threeD || recipe || threeDAdj;
+      if (src === 'agent' && !wantModel) return null;
+      if (src !== 'agent' && !wantModel && !/\b(a|an|some|one|two|three|four)\s+[a-z]/.test(t)) return null;
+      const fullText = ctx?.parsed?.text ? lower(ctx.parsed.text) : t;
+      return { score: 2.8, sure: true, args: { text: fullText }, why: `A 3D model from the sentence, made by ${M3.sourceLabel()}.` };
+    },
+    absorb(frame, args) {
+      const t = lower(frame?.text || '');
+      if (!t || frame?.kind !== 'command') return null;
+      if (/\b(show|open|view|see|move|rotate|turn|delete|remove|hide|select|scale|resize|save|export|render|shoot|video|camera|light|sky|sun)\b/.test(t)) return null;
+      if (!/^make\s+(?:it|them|this|that)\b/.test(t) && !/^(?:with|in)\s+/.test(t)) return null;
+      const prev = String(args?.text || '');
+      const text = prev && prev.includes(t) ? prev : `${prev} ${t}`.trim();
+      return { args: { ...args, text }, why: 'Added styling details to the 3D model description.' };
     },
     async run(args, ctx) {
       const s = await M3.refresh();
