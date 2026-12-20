@@ -941,7 +941,7 @@ async function viewerRuntime() {
         for(const row of rows){const b=document.createElement('button'),name=document.createElement('strong'),meta=document.createElement('small');b.type='button';name.textContent=row.properties?.name||row.name||'Building';meta.textContent=[row.properties?.category,row.copy_id?'Copy '+row.copy_id:''].filter(Boolean).join(' · ')||'Building';b.append(name,meta);b.onclick=async()=>{const bounds=selection?.bounds?.(row.id);if(bounds){await focusBuilding(bounds);controls.enabled=false;}};list.append(b);}
       };
       $p('.rpt-search').addEventListener('input',renderBuildings);
-      const endPhoto=()=>{if(!playPhotoMode)return;playPhotoMode=false;document.body.classList.remove('rta-play-photo');restorePose(photoSaved);photoSaved=null;setFree(false);controls.enabled=false;};
+      const endPhoto=(restore=true)=>{if(!playPhotoMode)return;playPhotoMode=false;document.body.classList.remove('rta-play-photo');if(restore)restorePose(photoSaved);photoSaved=null;setFree(false);controls.enabled=false;};
       const activate=name=>{
         if(name!=='gps'&&gpsPane&&!gpsPane.hidden)clientEditor.showTab('walk');
         if(name!=='photo'&&playPhotoMode)endPhoto();
@@ -962,7 +962,7 @@ async function viewerRuntime() {
         if(active==='gps')clientEditor.showTab('walk');if(playPhotoMode)endPhoto();hidePanes();panel.hidden=true;isOpen=false;await restorePanelCamera();if(walkSim?.on)walkSim.resume();
       };
       const onStart=()=>{mountNodes();document.getElementById('sceneMenu')?.classList.remove('open','wizard-open');document.getElementById('menuToggle')?.setAttribute('aria-expanded','false');clientEditor.close?.();clientEditor.showTab(null);panelSavedPose=null;photoSaved=null;panel.hidden=true;isOpen=false;active='home';};
-      const onStop=async()=>{if(active==='materials')await clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';panelSavedPose=null;photoSaved=null;restoreNodes();controls.enabled=true;};
+      const onStop=async()=>{if(active==='materials')await clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto(false);clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';panelSavedPose=null;photoSaved=null;restoreNodes();controls.enabled=true;};
       const key=e=>{
         if(e.code==='Tab'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){
           e.preventDefault();if(active==='materials'){clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;}else if(isOpen)close();else open();return true;
