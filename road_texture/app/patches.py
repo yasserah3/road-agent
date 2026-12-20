@@ -711,6 +711,11 @@ class Pool:
                 if int(job.get("_worker_retries", 0)) < 1:
                     job["_worker_retries"] = int(job.get("_worker_retries", 0)) + 1
                     retry = True
+                else:
+                    stage = worker_stage(job.get("task"))
+                    with self.lock:
+                        self.jobs_failed += 1
+                        self.stage_failed[stage] = self.stage_failed.get(stage, 0) + 1
                 try:
                     if self.procs[k] is not None:
                         self.procs[k].kill()
