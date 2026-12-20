@@ -3648,7 +3648,6 @@ body.rta-wm-open .rta-int-hud{display:none}
       if (!root) return;
       if (on) {
         if (hoverLift?.root === root) return;
-        clearHover();
         const parent = root.parent;
         hoverLift = { root, position: root.position.clone() };
         if (parent) {
@@ -3706,11 +3705,12 @@ body.rta-wm-open .rta-int-hud{display:none}
       if (slot) chooseSlot(slot);
     };
     addEventListener('pointermove', onPointerMove, true);
+    addEventListener('pointerleave', () => { if (editMode) { pointerPos = null; clearHover(); } }, true);
     addEventListener('pointerdown', onDown, true);
     addEventListener('pointerup', onUp, true);
     addEventListener('keydown', e => {
       if (e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
-      if (S.open && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(false); return; }
+      if (S.open && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); ignoreRoot = aimRoot || S.root; close(false); return; }
       if (editMode && e.key === 'Escape' && !S.open) { e.preventDefault(); e.stopImmediatePropagation(); ignoreRoot = aimRoot; clearHover(); return; }
       if (!S.open) return;
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); undo(); }
