@@ -3200,6 +3200,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
     const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let walk = null, built = false, prompt = null, panel = null, bar = null;
     let aimAt = 0, aimRoot = null, aimHit = null, targets = null, targetsAt = 0;
+    let editMode = false, pointerPos = null, hoverLift = null, hoverGlow = null, ignoreRoot = null;
     const choiceCache = new WeakMap();
     const ray = new THREE.Raycaster();
     const center = new THREE.Vector2(0, 0);
@@ -3209,7 +3210,7 @@ export function setupClientEditor({ THREE, scene, camera, controls = null, rende
 .rta-wm-prompt.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
 .rta-wm-prompt kbd,.rta-wm-bar kbd{display:inline-block;min-width:20px;padding:2px 6px;border-radius:6px;background:#34f5c5;color:#05201a;font:700 12px/1.2 system-ui,sans-serif;text-align:center}
 .rta-wm-prompt small{color:#94a3b8;font-size:12px;max-width:240px;overflow:hidden;text-overflow:ellipsis}
-.rta-wm-panel{position:fixed;left:16px;top:16px;bottom:16px;width:min(310px,calc(100vw - 32px));z-index:40;display:flex;flex-direction:column;border-radius:16px;border:1px solid rgba(148,163,184,.22);background:rgba(10,16,24,.86);backdrop-filter:blur(12px);color:#e2e8f0;font:13px/1.35 system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.45);transform:translateX(calc(-100% - 24px));opacity:0;transition:transform .38s cubic-bezier(.2,.8,.2,1),opacity .3s ease;overflow:hidden}
+.rta-wm-panel{position:fixed;left:16px;top:auto;bottom:76px;height:min(62vh,540px);width:min(330px,calc(100vw - 32px));z-index:40;display:flex;flex-direction:column;border-radius:16px;border:1px solid rgba(148,163,184,.22);background:rgba(10,16,24,.86);backdrop-filter:blur(12px);color:#e2e8f0;font:13px/1.35 system-ui,sans-serif;box-shadow:0 18px 50px rgba(0,0,0,.45);transform:translateX(calc(-100% - 24px));opacity:0;transition:transform .38s cubic-bezier(.2,.8,.2,1),opacity .3s ease;overflow:hidden}
 .rta-wm-panel.open{transform:none;opacity:1}
 .rta-wm-head{display:flex;align-items:flex-start;gap:10px;padding:14px 14px 10px}
 .rta-wm-head h3{margin:0;font-size:15px;font-weight:650;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -3282,6 +3283,8 @@ body.rta-wm-open .rta-int-hud{display:none}
     const infoOf = root => {
       const ro = findRoadObject(root);
       if (!ro) return null;
+      const role = String(ro.scene_role || ro.role || ro.kind || ro.object_group || ro.properties?.type || '').toLowerCase();
+      if (role === 'building' || role.includes('building') || ro.is_building === true || root.userData?.rta_building === true) return null;
       return {
         objectId: ro.object_id || ro.id || '',
         copyId: ro.copy_id || '',
@@ -3307,7 +3310,7 @@ body.rta-wm-open .rta-int-hud{display:none}
       if (!mesh || !findRoadObject(mesh)) return null;
       const root = findLogicalObject(mesh);
       for (let p = mesh; p; p = p.parent) if (p.userData?.rta_foliage) return null;
-      return root;
+      return infoOf(root) ? root : null;
     };
     const aimTargets = () => {
       const now = performance.now();
@@ -3595,6 +3598,7 @@ body.rta-wm-open .rta-int-hud{display:none}
       S.busy = true;
       S.open = true;
       walk.pause?.();
+      if (editMode && controls) controls.enabled = false;
       document.body.classList.add('rta-wm-open');
       showPrompt(null);
       S.root = root;
@@ -3604,7 +3608,7 @@ body.rta-wm-open .rta-int-hud{display:none}
       S.slot = hitSlot || S.slots[0] || null;
       S.undo = [];
       S.start = S.slots.map(snap);
-      S.cam = { pos: camera.position.clone(), quat: camera.quaternion.clone(), target: controls?.target?.clone?.() || null };
+      S.cam = editMode ? null : { pos: camera.position.clone(), quat: camera.quaternion.clone(), target: controls?.target?.clone?.() || null };
       panel.querySelector('[data-wm-title]').textContent = c.info.name;
       panel.querySelector('[data-wm-sub]').textContent = S.slots.length === 1 ? '1 material slot' : `${S.slots.length} material slots`;
       renderSlots();
@@ -3613,8 +3617,7 @@ body.rta-wm-open .rta-int-hud{display:none}
       bar.hidden = true;
       panel.hidden = false;
       requestAnimationFrame(() => panel.classList.add('open'));
-      const pose = focusPose(root, hit);
-      await fly(pose.pos, pose.quat, 650);
+      if (!editMode) { const pose = focusPose(root, hit); await fly(pose.pos, pose.quat, 650); }
       S.busy = false;
       if (S.open) pulse(S.slot);
     }
@@ -3637,43 +3640,106 @@ body.rta-wm-open .rta-int-hud{display:none}
       S.root = null; S.slots = []; S.slot = null; S.undo = []; S.start = null; S.cam = null;
       document.body.classList.remove('rta-wm-open');
       aimAt = 0;
-      if (walk?.on) walk.resume?.();
+      if (editMode) { clearHover(); }
+      else if (walk?.on) walk.resume?.();
     }
 
-    // clicks on the object while the panel is open choose its slot (and nothing else reacts to them)
+    const setLift = (root, on) => {
+      if (!root) return;
+      if (on) {
+        if (hoverLift?.root === root) return;
+        clearHover();
+        const parent = root.parent;
+        hoverLift = { root, position: root.position.clone() };
+        if (parent) {
+          root.updateMatrixWorld(true);
+          const world = root.getWorldPosition(new THREE.Vector3()); world.y += 0.09;
+          root.position.copy(parent.worldToLocal(world));
+        } else root.position.y += 0.09;
+        root.updateMatrixWorld(true);
+        try { hoverGlow = buildBlueHighlight(root, null, { name: '__rta_material_hover__', colorHex: 0x34f5c5, opacity: 0.22, withBox: true }); scene.add(hoverGlow); } catch {}
+        onGradeChange?.();
+      } else if (hoverLift?.root === root) clearHover();
+    };
+    function clearHover() {
+      if (hoverLift?.root) { hoverLift.root.position.copy(hoverLift.position); hoverLift.root.updateMatrixWorld(true); }
+      hoverLift = null;
+      if (hoverGlow) { disposeHighlightGroup(hoverGlow); hoverGlow = null; }
+      aimRoot = null; aimHit = null;
+      onGradeChange?.();
+    }
+    const setHover = (root, hit) => {
+      if (root === aimRoot) { aimHit = hit || aimHit; return; }
+      clearHover();
+      if (!root) return;
+      aimRoot = root; aimHit = hit || null;
+      setLift(root, true);
+    };
+
+    // While in material edit mode the pointer selects an object; in the editor panel it selects a slot.
+    const onPointerMove = e => {
+      if (!editMode || !walk?.on || e.target !== renderer?.domElement) return;
+      pointerPos = [e.clientX, e.clientY];
+      if (ignoreRoot) ignoreRoot = null;
+    };
     const onDown = e => {
-      if (!S.open || e.button !== 0 || e.target !== renderer?.domElement) return;
+      if (e.button !== 0 || e.target !== renderer?.domElement) return;
+      if (!editMode && !S.open) return;
       S.down = [e.clientX, e.clientY];
+      if (editMode && !S.open) { e.preventDefault(); e.stopImmediatePropagation(); }
     };
     const onUp = e => {
-      if (!S.open || !S.down || e.button !== 0) return;
-      const [x, y] = S.down;
-      S.down = null;
+      if (!S.down || e.button !== 0) return;
+      const [x, y] = S.down; S.down = null;
       if (e.target !== renderer?.domElement || Math.hypot(e.clientX - x, e.clientY - y) > 6) return;
       e.stopImmediatePropagation();
       const hit = raycastSceneAt(e.clientX, e.clientY);
+      if (editMode && !S.open) {
+        const root = hit ? rootOf(hit.object) : null;
+        if (root && root !== ignoreRoot && choicesOf(root).count) openFor(root, hit);
+        return;
+      }
+      if (!S.open) return;
       if (!hit) return;
       const idx = hit.face?.materialIndex ?? 0;
-      const s = S.slots.find(sl => sl.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === idx)));
-      if (s) chooseSlot(s);
+      const slot = S.slots.find(sl => sl.refs.some(r => r.mesh === hit.object && (!r.isArray || r.slotIdx === idx)));
+      if (slot) chooseSlot(slot);
     };
+    addEventListener('pointermove', onPointerMove, true);
     addEventListener('pointerdown', onDown, true);
     addEventListener('pointerup', onUp, true);
     addEventListener('keydown', e => {
-      if (!S.open || e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
-      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(false); }
-      else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); undo(); }
+      if (e.target?.closest?.('input,textarea,select,[contenteditable]')) return;
+      if (S.open && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); close(false); return; }
+      if (editMode && e.key === 'Escape' && !S.open) { e.preventDefault(); e.stopImmediatePropagation(); ignoreRoot = aimRoot; clearHover(); return; }
+      if (!S.open) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) { e.preventDefault(); e.stopImmediatePropagation(); undo(); }
       else if (e.key === 'Enter' && dirty()) { e.preventDefault(); e.stopImmediatePropagation(); close(true); }
     }, true);
 
     return {
       attach(w) { walk = w; },
       get open() { return S.open; },
-      // every frame of the viewer: the walk's aim, a few times a second
+      // Called every frame: material edit mode uses the free pointer; normal play has no material UI.
       update(walking) {
         if (!walking) {
           if (S.open && !S.busy) close(false);
           if (aimRoot) showPrompt(null);
+          return;
+        }
+        if (editMode) {
+          if (S.open || !pointerPos || walk?.paused !== true) return;
+          const now = performance.now();
+          if (now - aimAt < 80) return;
+          aimAt = now;
+          if (!packagesByObject.size && scene.getObjectByName('__rta_material_packages__')) collectPackages();
+          const rect = renderer?.domElement?.getBoundingClientRect();
+          if (!rect?.width || !rect?.height) { clearHover(); return; }
+          const mouse = new THREE.Vector2((pointerPos[0] - rect.left) / rect.width * 2 - 1, -(pointerPos[1] - rect.top) / rect.height * 2 + 1);
+          ray.setFromCamera(mouse, camera); ray.far = 10000;
+          const hit = ray.intersectObjects(aimTargets(), false)[0];
+          const root = hit ? rootOf(hit.object) : null;
+          setHover(root && root !== ignoreRoot && choicesOf(root).count ? root : null, hit);
           return;
         }
         if (S.open || walk?.paused) return;
@@ -3687,11 +3753,27 @@ body.rta-wm-open .rta-int-hud{display:none}
         const hit = ray.intersectObjects(aimTargets(), false)[0];
         const root = hit ? rootOf(hit.object) : null;
         aimHit = root ? hit : null;
-        showPrompt(root && choicesOf(root).count ? root : null);
+        showPrompt(null);
       },
-      // the walk's keys: M opens the changer for the object looked at
+      enterMode() {
+        if (!walk?.on || editMode) return false;
+        build(); editMode = true; pointerPos = null; ignoreRoot = null;
+        walk.pause?.(); if (controls) controls.enabled = false;
+        showPrompt(null); document.body.classList.add('rta-wm-edit-mode');
+        return true;
+      },
+      async exitMode() {
+        if (!editMode) return false;
+        if (S.open) await close(false);
+        editMode = false; pointerPos = null; ignoreRoot = null; clearHover();
+        document.body.classList.remove('rta-wm-edit-mode');
+        if (controls) controls.enabled = false;
+        if (walk?.on) walk.resume?.();
+        return true;
+      },
+      get editMode() { return editMode; },
       key(e) {
-        if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !aimRoot || S.open) return false;
+        if (editMode || e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || !aimRoot || S.open) return false;
         openFor(aimRoot, aimHit);
         return true;
       },
