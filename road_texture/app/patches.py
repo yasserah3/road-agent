@@ -502,12 +502,12 @@ def worker_stage(task):
     if explicit:
         return str(explicit)
     kind = str((task or {}).get("kind", "geometry"))
-    return {"prepare": "shared_prepare", "tile": "satellite_analysis",
+    return {"prepare": "shared_prepare", "sat_prepare": "satellite_prepare", "tile": "satellite_analysis",
             "texture_tile": "texture_synthesis", "finish_tile": "texture_finishing"}.get(kind, "geometry")
 
 
 SPECIALIZED_STAGE_LIMITS = {
-    "shared_prepare": 1, "satellite_analysis": 2, "texture_synthesis": 2,
+    "shared_prepare": 1, "satellite_prepare": 1, "satellite_analysis": 2, "texture_synthesis": 2,
     "geometry": 1, "texture_finishing": 1,
 }
 
@@ -752,6 +752,10 @@ def _worker():
                 # The texture and 3D queues deliberately use this same process pool.
                 from app import tiled as tiled_app
                 info = tiled_app.TASKS[kind](task)
+                ans = {"ok": True, "info": info}
+            elif kind == "sat_prepare":
+                from app import sat_analysis as sat_app
+                info = sat_app.prepare(Path(task["folder"]), task["area"])
                 ans = {"ok": True, "info": info}
             elif kind == "tile":
                 # Satellite analysis tiles share the same CPU/RAM budget too.
