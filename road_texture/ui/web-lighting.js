@@ -890,6 +890,12 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
       $(id+'Label').textContent=name+' '+suffix;$(id).setAttribute('aria-label',name+' '+suffix);
     }
     for (const [key, id] of Object.entries(ids)) {$(id).value = settings[key]; $(id + 'Value').textContent = Math.round(settings[key] * 10) / 10 + (['azimuth','elevation','rotation'].includes(key) ? '°' : key === 'sky' ? ' EV' : '%');}
+    const activeTime = settings.mode === 'saved' ? (data.lighting?.time || '') : settings.mode;
+    for (const b of document.querySelectorAll('[data-light-time]')) {
+      const m = b.dataset.lightTime;
+      if (m === 'saved') continue;
+      b.setAttribute('aria-pressed', String(m === activeTime));
+    }
   };
   const moveSun = () => {
     const az = THREE.MathUtils.degToRad(settings.azimuth - settings.rotation), el = THREE.MathUtils.degToRad(settings.elevation);
@@ -1044,8 +1050,24 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     fills.forEach(o=>o.intensity=0);pickBake({sky:id});setBake(!!bakeHere);applyStrength();
   };
   $('skyPreset').onchange=()=>selectSky($('skyPreset').value).catch(error=>{$('lightingStatus').textContent=error.message;});
-  if ($('lightingToggle')) $('lightingToggle').onclick = () => {$('lightingPanel').hidden = !$('lightingPanel').hidden; $('lightingToggle').setAttribute('aria-expanded', String(!$('lightingPanel').hidden));};
-  if ($('lightingClose')) $('lightingClose').onclick = () => {$('lightingPanel').hidden = true; if ($('lightingToggle')) $('lightingToggle').setAttribute('aria-expanded','false');};
+  const setLightOpen = open => {
+    const lp = $('lightingPanel'), lt = $('lightingToggle');
+    if (lp) lp.hidden = !open;
+    if (lt) lt.setAttribute('aria-expanded', String(open));
+  };
+  if ($('lightingToggle')) $('lightingToggle').onclick = e => { e?.stopPropagation?.(); setLightOpen(!!$('lightingPanel')?.hidden); $('lightingToggle').blur(); };
+  if ($('lightingClose')) $('lightingClose').onclick = () => setLightOpen(false);
+  const onLightOutside = e => {
+    const lp = $('lightingPanel');
+    if (!lp || lp.hidden) return;
+    if (e.target.closest?.('#lightingPanel,#lightQuickBar')) return;
+    setLightOpen(false);
+  };
+  const onLightKey = e => {
+    if (e.key === 'Escape' && $('lightingPanel') && !$('lightingPanel').hidden) setLightOpen(false);
+  };
+  document.addEventListener('pointerdown', onLightOutside, true);
+  window.addEventListener('keydown', onLightKey);
   // Staggered background warm-up: pre-computes physical skies + PMREM env maps and any baked
   // maps with breathing room between each step so page startup stays smooth and time clicks are instant.
   if (typeof setTimeout === 'function' && libs.sky) {
@@ -1206,7 +1228,7 @@ export async function setupWebLighting({THREE, scene, renderer, camera, controls
     generated=null;restore();
   }
   applyWeather();
-  const dispose=()=>{disposed=true;stopAnim();revision++;clearTimeout(timer);scheduler?.dispose();pmrem?.dispose?.();if(rain){scene.remove(rain);rain.geometry.dispose();rain.material.dispose();rain=null;}uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values())disposeSkyEntry(value);physicalCache.clear();for(const value of skyCache.values())disposeSkyEntry(value);skyCache.clear();};
+  const dispose=()=>{disposed=true;document.removeEventListener('pointerdown',onLightOutside,true);window.removeEventListener('keydown',onLightKey);stopAnim();revision++;clearTimeout(timer);scheduler?.dispose();pmrem?.dispose?.();if(rain){scene.remove(rain);rain.geometry.dispose();rain.material.dispose();rain=null;}uniforms?.bakeMap.value?.dispose();uniforms?.vbMap.value?.dispose();for(const value of physicalCache.values())disposeSkyEntry(value);physicalCache.clear();for(const value of skyCache.values())disposeSkyEntry(value);skyCache.clear();};
   const applyLevelLightingRules = async (rules = null) => {
     const allowedTimes = Array.isArray(rules?.times) ? new Set(rules.times) : null;
     const allowedHdris = Array.isArray(rules?.hdris) ? new Set(rules.hdris) : null;

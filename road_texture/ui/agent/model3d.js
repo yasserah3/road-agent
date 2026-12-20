@@ -173,8 +173,8 @@ function window3d(s) {
   sel.addEventListener('change', show); show();
   const unkeys = new Set();
   box.querySelectorAll('[data-unkey]').forEach(b => b.addEventListener('click', () => { unkeys.add(b.dataset.unkey); b.previousElementSibling.placeholder = 'Will be removed on Save'; b.remove(); }));
-  const collect = () => {
-    const body = { source: 'api3d', provider: sel.value, models: { meshy: modelValue(box, 'm_meshy'), tripo: modelValue(box, 'm_tripo'), rodin: modelValue(box, 'm_rodin'), custom: $('[data-m="custom"]').value.trim() },
+  const collect = (includeSource = true) => {
+    const body = { ...(includeSource ? { source: 'api3d' } : {}), provider: sel.value, models: { meshy: modelValue(box, 'm_meshy'), tripo: modelValue(box, 'm_tripo'), rodin: modelValue(box, 'm_rodin'), custom: $('[data-m="custom"]').value.trim() },
       custom: { protocol: $('[data-c="protocol"]').value, url: $('[data-c="url"]').value.trim() }, options: {}, keys: {} };
     box.querySelectorAll('[data-o]').forEach(el => body.options[el.dataset.o] = el.value);
     box.querySelectorAll('[data-key]').forEach(el => { if (el.value.trim()) body.keys[el.dataset.key] = el.value.trim(); });
@@ -185,12 +185,12 @@ function window3d(s) {
     const close = closing(box, resolve);
     $('[data-save]').addEventListener('click', async () => {
       res.className = 'gx-res'; res.textContent = 'Saving…';
-      try { const saved = await save(collect()); await refresh(); close(saved); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
+      try { const saved = await save(collect(true)); await refresh(); close(saved); } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
     });
     $('[data-test]').addEventListener('click', async () => {
       res.className = 'gx-res'; res.textContent = 'Saving and testing…';
       try {
-        await save(collect()); box.querySelectorAll('[data-key]').forEach(el => { if (el.value) { el.value = ''; el.placeholder = 'Saved — type a new one to replace it'; } });
+        await save(collect(false)); box.querySelectorAll('[data-key]').forEach(el => { if (el.value) { el.value = ''; el.placeholder = 'Saved — type a new one to replace it'; } });
         const r = await test({ source: 'api3d', provider: sel.value }); res.className = 'gx-res ' + (r.ok ? 'ok' : 'bad'); res.textContent = r.text;
       } catch (e) { res.className = 'gx-res bad'; res.textContent = e.message; }
     });
@@ -201,7 +201,7 @@ function window3d(s) {
 async function windowImage(s) {
   const g = await G.settings();
   const keep = ['none', 'openai', 'stability', 'custom', 'a1111', 'comfyui'];
-  const p0 = g.provider;
+  const p0 = g.provider && g.provider !== 'none' ? g.provider : 'openai';
   const box = shell('Image model', `
     <p class="gx-note">The agent first makes a picture of what you ask for with this image model${s.ready.api3d ? `, then turns it into a 3D model with ${esc(s.names[s.provider])}` : ' (set up a 3D API too and the picture is turned into 3D)'}. Online services need your own key; a model on this PC (Automatic1111 / Forge, ComfyUI) is free.</p>
     <label>Service<select data-f="provider">${keep.map(k => `<option value="${k}"${k === p0 ? ' selected' : ''}>${esc(k === 'custom' ? 'Custom model / address…' : G.PROVIDER_NAMES[k])}</option>`).join('')}</select></label>
@@ -305,17 +305,64 @@ export function mountSourceButton(bar, beforeEl) {
   const closeMenu = () => { menus().forEach(m => m.remove()); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); };
   const away = e => { if (menus().length && !wrap.contains(e.target)) closeMenu(); };
 
+  function menuItemsData(s) {
+    return [
+      { k: 'agent', name: 'Agent (built-in)', desc: `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, ready: !!s.ready.agent, waiting: s.ready.agent ? '' : 'Tools not installed: press Install Sculta.' },
+      { k: 'api3d', name: '3D API…', desc: 'Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.', ready: !!s.ready.api3d, waiting: s.waiting?.api3d || '' },
+      { k: 'image', name: 'Image API…', desc: 'OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.', ready: !!s.ready.image, waiting: s.waiting?.image || '' },
+    ];
+  }
+
+  function buildMenuRows(menu, s) {
+    const items = menuItemsData(s);
+    menu.innerHTML = items.map(it =>
+      `<button type="button" role="menuitemradio" aria-checked="${s.source === it.k}" data-k="${it.k}">`
+      + `<span class="dot${it.ready ? ' on' : ''}" title="${it.ready ? 'Ready' : 'Needs setup'}"></span>`
+      + `<b>${esc(it.name)}</b>`
+      + `<small><span data-desc>${esc(it.desc)}</span><b data-wait style="color:#fbbf24;margin-left:4px"${it.waiting ? '' : ' hidden'}>${esc(it.waiting)}</b></small>`
+      + `</button>`
+    ).join('');
+    menu.dataset.built = '1';
+    menu.querySelector('[aria-checked="true"]')?.focus();
+  }
+
+  // Update existing menu rows in place so keyboard focus and hover state are never interrupted.
+  function patchMenuRows(menu, s) {
+    for (const it of menuItemsData(s)) {
+      const row = menu.querySelector(`button[data-k="${it.k}"]`);
+      if (!row) continue;
+      const checked = String(s.source === it.k);
+      if (row.getAttribute('aria-checked') !== checked) row.setAttribute('aria-checked', checked);
+      const dot = row.querySelector('.dot');
+      if (dot) {
+        const wantTitle = it.ready ? 'Ready' : 'Needs setup';
+        if (dot.classList.contains('on') !== it.ready) dot.classList.toggle('on', it.ready);
+        if (dot.getAttribute('title') !== wantTitle) dot.setAttribute('title', wantTitle);
+      }
+      const descEl = row.querySelector('[data-desc]');
+      if (descEl && descEl.textContent !== it.desc) descEl.textContent = it.desc;
+      const waitEl = row.querySelector('[data-wait]');
+      if (waitEl) {
+        if (waitEl.textContent !== it.waiting) waitEl.textContent = it.waiting;
+        if (waitEl.hidden !== !it.waiting) waitEl.hidden = !it.waiting;
+      }
+    }
+  }
+
   async function pick(k) {
     if (busy) return;
+    // Key-based sources only commit once the user clicks "Save and use" in the modal, so Cancel never switches sources.
+    if (k === 'api3d' || k === 'image') {
+      try { await openWindow(k); } catch (err) { console.error('Model source:', err); flash(`Could not open ${SOURCE_NAMES[k]}: ${err.message || err}`); }
+      paint();
+      return;
+    }
     busy = true; paint(); note = '';
     try {
-      // choosing a key-based source names a service at once, so the button can say whose key it is waiting for
-      await save({ source: k, ...(k === 'api3d' && cache?.provider === 'none' ? { provider: 'meshy' } : {}) });
-      if (k === 'image') { const g = await G.settings().catch(() => null); if (g && g.provider === 'none') await G.saveSettings({ provider: 'openai' }); }
+      await save({ source: 'agent' });
       await refresh();
       busy = false; paint();
-      if (k === 'api3d' || k === 'image') await openWindow(k);
-      else if (!(cache?.ready.agent)) await openWindow('agent');
+      if (!(cache?.ready.agent)) await openWindow('agent');
     } catch (err) {
       console.error('Model source:', err);
       busy = false;
@@ -325,29 +372,27 @@ export function mountSourceButton(bar, beforeEl) {
     busy = false; paint();
   }
 
-  // The menu appears at once from the last settings read (a slow computer must not make you wait, and click again),
-  // then fills in the current state when the server answers.
+  // The menu appears at once from the last settings read, then updates changed fields in place when the server answers.
   function open() {
     if (opening || busy) return;
     opening = true;
     try {
       closeMenu();
+      const hadCache = Boolean(cache);
       const menu = document.createElement('div'); menu.id = 'rtaSrcMenu'; menu.setAttribute('role', 'menu');
-      const item = (s, k, name, desc, ready, waiting) => `<button type="button" role="menuitemradio" aria-checked="${s.source === k}" data-k="${k}"><span class="dot${ready ? ' on' : ''}" title="${ready ? 'Ready' : 'Needs setup'}"></span><b>${name}</b><small>${desc}${waiting ? ` <b style="color:#fbbf24">${esc(waiting)}</b>` : ''}</small></button>`;
-      const render = (s, first) => {
-        menu.innerHTML = item(s, 'agent', 'Agent (built-in)', `Builds ${s.objects.map(o => o.name).join(', ')} — free, offline, no key.`, s.ready.agent, s.ready.agent ? '' : 'Tools not installed: press Install Sculta.')
-          + item(s, 'api3d', '3D API…', `Meshy, Tripo, Rodin or your own: any object from text or a picture. Key and model in the next window.`, s.ready.api3d, s.waiting?.api3d)
-          + item(s, 'image', 'Image API…', `OpenAI, Stability, your own address…: makes a picture, then 3D when a 3D API is set.`, s.ready.image, s.waiting?.image);
-        if (first) menu.querySelector('[aria-checked="true"]')?.focus();
-      };
-      if (cache) render(cache, true);
-      else menu.innerHTML = '<small style="display:block;padding:8px 10px;color:#94a3b8">Reading the model settings…</small>';
       wrap.append(menu); btn.setAttribute('aria-expanded', 'true');
+      if (hadCache) buildMenuRows(menu, cache);
+      else menu.innerHTML = '<small style="display:block;padding:8px 10px;color:#94a3b8">Reading the model settings…</small>';
       document.addEventListener('pointerdown', away, true);
       menu.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); btn.focus(); } });
       menu.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; closeMenu(); pick(b.dataset.k); });
-      refresh().then(s => { if (menu.isConnected) render(s, !cache || menu.querySelector(':focus') === null); })
-        .catch(() => { if (menu.isConnected && !cache) { closeMenu(); flash('Could not read the model settings: is the server running?'); } });
+      refresh().then(s => {
+        if (!menu.isConnected) return;
+        if (menu.dataset.built) patchMenuRows(menu, s);
+        else buildMenuRows(menu, s);
+      }).catch(() => {
+        if (menu.isConnected && !hadCache) { closeMenu(); flash('Could not read the model settings: is the server running?'); }
+      });
     } finally { opening = false; }
   }
   btn.addEventListener('click', () => { if (menus().length) closeMenu(); else open(); });
