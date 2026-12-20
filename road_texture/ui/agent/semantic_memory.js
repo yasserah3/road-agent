@@ -616,7 +616,8 @@ function defaultArgsForSkill(skill, frame) {
   const args = {};
   if (frame) args.frame = frame;
   if (frame?.target) args.target = frame.target;
-  if (frame?.colors?.length) args.color = frame.colors[0].hex || frame.colors[0].name;
+  const wantsColor = (skill.params || []).some(p => /colou?r|tint|hex/i.test(p.name)) || /\b(paint|colou?r|tint)\b/i.test(`${skill.id || ''} ${skill.name || ''}`);
+  if (frame?.colors?.length && wantsColor) args.color = frame.colors[0].hex || frame.colors[0].name;
   for (const p of skill.params || []) {
     if (p.def !== undefined && !(p.name in args)) args[p.name] = p.def;
   }
