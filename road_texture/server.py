@@ -4283,8 +4283,8 @@ def patches_start(payload: dict):
             task = {"kind": "prepare", "store": str(store), "mask": rec["path"],
                     "base": inner["base_mask_path"] if inner else None, "kerb": kerb, "output_scale": scale, "mpp": mpp,
                     "result": kw["result_path"], "markings": kw["markings_path"], "variation": kw["variation"]}
-            pool.submit({"plan": plan_id, "kind": "prepare", "task": task,
-                         "fn": functools.partial(_patch_prepare_done, plan_id)})
+            pool.submit({"plan": plan_id, "kind": "prepare", "specialized_workers": pl["specialized_workers"],
+                         "task": task, "fn": functools.partial(_patch_prepare_done, plan_id)})
             pool.reorder(_patch_order(pl))
     return dict(_patch_state(pl), materials_used=used, streets_warning=stale, base_sig=base_sig,
                 size_m=[round(W * mpp, 1), round(H * mpp, 1)], patch_m=PT.PATCH_M,
