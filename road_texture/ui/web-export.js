@@ -948,7 +948,7 @@ async function viewerRuntime() {
         if(name==='day'||name==='weather'||name==='buildings')clientEditor.showTab('walk');
         if(name==='buildings')renderBuildings();
         if(name==='photo'){clientEditor.showTab('look');if(lookPane)lookPane.hidden=false;if(cameraPane)cameraPane.hidden=false;playPhotoMode=true;document.body.classList.add('rta-play-photo');setFree(true);controls.enabled=true;}
-        if(name==='materials'){clientEditor.showTab('walk');panel.hidden=true;if(!clientEditor.walkMaterials?.enterMode?.()){panel.hidden=false;return;}active='materials';}
+        if(name==='materials'){clientEditor.showTab('walk');panel.hidden=true;isOpen=false;if(!clientEditor.walkMaterials?.enterMode?.()){panel.hidden=false;isOpen=true;return;}active='materials';}
       };
       let active='home',isOpen=false;
       const open=()=>{if(!walkSim?.on)return;walkSim.pause();clientEditor.showTab('walk');hidePanes();panel.hidden=false;isOpen=true;active='home';activate('home');};
@@ -957,7 +957,7 @@ async function viewerRuntime() {
         if(active==='gps')clientEditor.showTab('walk');if(playPhotoMode)endPhoto();hidePanes();panel.hidden=true;isOpen=false;if(walkSim?.on)walkSim.resume();
       };
       const onStart=()=>{mountNodes();clientEditor.showTab(null);panel.hidden=true;isOpen=false;active='home';};
-      const onStop=()=>{if(active==='materials')clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';restoreNodes();};
+      const onStop=()=>{if(active==='materials')clientEditor.walkMaterials?.exitMode?.();if(playPhotoMode)endPhoto();clientEditor.showTab(null);hidePanes();panel.hidden=true;isOpen=false;active='home';restoreNodes();controls.enabled=true;};
       const key=e=>{
         if(e.code==='Tab'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.('input,textarea,select,[contenteditable]')){
           e.preventDefault();if(active==='materials'){clientEditor.walkMaterials?.exitMode?.();active='home';isOpen=false;panel.hidden=true;}else if(isOpen)close();else open();return true;
