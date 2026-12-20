@@ -4506,6 +4506,33 @@ async function exportWebScene(target, {fileSuffix = ''} = {}) {
     state.look = captureLook(look.settings, look.lut);
     state.dof = { on: !forMobile && DOF.on, fstop: DOF.fstop, focusDistance: DOF.on ? focusDistance(true) : DOF.distance };
     state.weather = { ...WEATHER };
+    // Export real-world GPS geo-reference when the scene came from map coordinates
+    state.geoRef = (() => {
+      const fromScene = importedScene?.geo_ref || window.rtaSceneAPI?.current?.geo_ref || null;
+      if (fromScene && Number.isFinite(Number(fromScene.originLat)) && Number.isFinite(Number(fromScene.originLng))) {
+        return {
+          originLat: Number(fromScene.originLat),
+          originLng: Number(fromScene.originLng),
+          northDeg: Number(fromScene.northDeg) || 0,
+          bounds: Array.isArray(fromScene.bounds) && fromScene.bounds.length === 4 ? fromScene.bounds.map(Number) : null,
+          source: String(fromScene.source || 'scene'),
+        };
+      }
+      const lp = window.LargeRoadAreas?.project?.();
+      if (lp?.kind === 'coords' && Array.isArray(lp.bounds) && lp.bounds.length === 4 && lp.bounds.every(v => Number.isFinite(Number(v)))) {
+        const [west, east, north, south] = lp.bounds.map(Number);
+        return { originLat: (north + south) / 2, originLng: (west + east) / 2, northDeg: 0, bounds: [west, east, north, south], source: 'large-areas' };
+      }
+      const rawVals = ['coLeft', 'coRight', 'coTop', 'coBottom'].map(id => String($('#' + id)?.value ?? '').trim());
+      if (rawVals.every(s => s !== '')) {
+        const vals = rawVals.map(Number);
+        if (vals.every(v => Number.isFinite(v)) && (vals[0] !== vals[1] || vals[2] !== vals[3])) {
+          const [west, east, north, south] = vals;
+          return { originLat: (north + south) / 2, originLng: (west + east) / 2, northDeg: 0, bounds: [west, east, north, south], source: 'coords' };
+        }
+      }
+      return null;
+    })();
     const expectedBuildings=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building'&&layer.object_group!=='surrounding').length||0;
     if(state.exportStats.selectableObjects<expectedBuildings)throw new Error(`The scene has ${expectedBuildings} visible building layers, but only ${state.exportStats.selectableObjects} selectable identities reached export. Reopen the saved scene or Update view before exporting.`);
     const expectedCopies=importedScene?.layers?.filter(layer=>layer.visible&&layer.role==='building'&&layer.object_group!=='surrounding').map(layer=>layer.id)||[];
